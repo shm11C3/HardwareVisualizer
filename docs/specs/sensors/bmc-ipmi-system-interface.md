@@ -651,7 +651,9 @@ inside a sampling pass.
 
 All fixtures are synthetic; no BMC dump exists. Byte strings are
 response data after the completion code unless stated. "Record" means
-the Full Sensor Record bytes 1 onward.
+the Full Sensor Record bytes 1 onward. A retry after `D(1)` = 2 s assumes the
+failure is the interface's first consecutive *rediscovery eligible*
+failure; later consecutive failures follow `D(n)`.
 
 | Case | Expected result |
 | --- | --- |
@@ -714,7 +716,7 @@ the Full Sensor Record bytes 1 onward.
 | First header read (Record ID `0000h`) returns `CBh` and the reported record count is 12 | Discovery ends *rediscovery eligible*. |
 | Header read succeeds with next Record ID `0013h`, body read returns `CAh` | Record skipped, *needs incremental read*; enumeration continues at `0013h`. |
 | Header read succeeds, body read returns `CBh` | Discovery ends *rediscovery eligible*; nothing published. |
-| Header read succeeds, body read returns `FFh` | Discovery ends *rediscovery eligible*; nothing cached or published; retried after `D(1)` = 2 s. |
+| Header read succeeds, body read returns `FFh`; this is the first or second consecutive body-read `FFh` for that record, and the interface has no earlier consecutive eligible failure | Discovery ends *rediscovery eligible*; nothing cached or published; retried after `D(1)` = 2 s. On the third consecutive `FFh` for the record, the record is skipped instead (step 4.7). |
 | Records `0004h` (readable temperature) and `0009h` (fan) in one repository; the body read of `0009h` returns `FFh` on every attempt, the repository is unchanged, and no other eligible failure precedes the first attempt | Attempts at 0 s and 2 s end *rediscovery eligible* with nothing published. The attempt at 6 s skips `0009h` with reason *persistent unspecified error* (Record ID and header in diagnostics), completes, and publishes the `0004h` temperature. Later rediscoveries in the session skip `0009h` on its first `FFh`. |
 | After that skip, a Repository Info check finds a changed addition timestamp | The count and skip for `0009h` are cleared; the next discovery reads `0009h` again from a fresh count. |
 | `0009h` body read returns `FFh` on the 1st attempt and succeeds on the 2nd | Count cleared; `0009h` is cached and published. |
