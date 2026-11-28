@@ -364,8 +364,9 @@ reading. They do not depend on any vendor, board or firmware identity
       record with reason *needs incremental read*; this revision does
       not reserve the repository (Open question 4). S1 §33.12 also allows
       `FFh` for that condition, but `FFh` is the generic unspecified error
-      (S1 Table 5-2). A body-read `FFh` is therefore treated as transient
-      and ends discovery as *rediscovery eligible* (step 4.6).
+      (S1 Table 5-2). A body-read `FFh` is therefore first treated as transient
+      and ends discovery as *rediscovery eligible* (step 4.6), bounded by
+      the per-record `FFh` retry limit below.
    4. Apply Record selection. Keep the selected records' decode fields,
       keyed by (owner ID, owner LUN byte, sensor number).
    5. Continue with the next Record ID. Stop at next Record ID `FFFFh`.
@@ -389,9 +390,32 @@ reading. They do not depend on any vendor, board or firmware identity
       - Body read fails after a successful header read. The next Record
         ID is already known. `CAh`, `C7h`, `C8h` or `C9h` skips the record
         as in step 4.3, and enumeration continues with that next Record
-        ID. `FFh`, `CBh`, any other non-zero completion code, a
-        transport timeout or failure, or a malformed body response ends
-        discovery as *rediscovery eligible* without publishing anything.
+        ID. `FFh` follows the per-record retry limit below. `CBh`, any
+        other non-zero completion code, a transport timeout or failure,
+        or a malformed body response ends discovery as *rediscovery
+        eligible* without publishing anything.
+   7. Per-record `FFh` retry limit (product policy). The interface keeps,
+      for the session, a count of consecutive discovery attempts in which
+      the body read of the same record returned `FFh`. The record is
+      identified by its Record ID together with its five header bytes.
+      - On the 1st and 2nd such attempt, `FFh` ends discovery as
+        *rediscovery eligible*, so the retries follow the discovery
+        cadence `D(n)`: 2 s, then 4 s.
+      - On the 3rd consecutive attempt, `FFh` skips that record with
+        reason *persistent unspecified error*, keeps it in the
+        diagnostics with its Record ID and header bytes, and enumeration
+        continues with the next Record ID. Discovery can then complete
+        and cache every other selected record.
+      - Once skipped, the record still gets one body read in each later
+        discovery of the session, including rediscovery after a cache
+        drop or cache expiry. An `FFh` there skips it at once and never
+        restarts discovery; a success clears the skip.
+      - The count and the skip are cleared when the record's body read
+        succeeds, when its header bytes change, or when a Get SDR
+        Repository Info check finds a changed record count or timestamp.
+        The next discovery then reads the record again with a fresh count.
+      - A skipped record is not cached, so it is neither sampled nor
+        revalidated.
 5. Send Get SDR Repository Info again. If the record count or either
    timestamp changed during enumeration, discard the result and end
    discovery as *rediscovery eligible* (the repository changed under the
@@ -629,6 +653,9 @@ the Full Sensor Record bytes 1 onward.
 | Header read succeeds with next Record ID `0013h`, body read returns `CAh` | Record skipped, *needs incremental read*; enumeration continues at `0013h`. |
 | Header read succeeds, body read returns `CBh` | Discovery ends *rediscovery eligible*; nothing published. |
 | Header read succeeds, body read returns `FFh` | Discovery ends *rediscovery eligible*; nothing cached or published; retried after `D(1)` = 2 s. |
+| Records `0004h` (readable temperature) and `0009h` (fan) in one repository; the body read of `0009h` returns `FFh` on every attempt, the repository is unchanged | Attempts at 0 s and 2 s end *rediscovery eligible* with nothing published. The attempt at 6 s skips `0009h` with reason *persistent unspecified error* (Record ID and header in diagnostics), completes, and publishes the `0004h` temperature. Later rediscoveries in the session skip `0009h` on its first `FFh`. |
+| After that skip, a Repository Info check finds a changed addition timestamp | The count and skip for `0009h` are cleared; the next discovery reads `0009h` again from a fresh count. |
+| `0009h` body read returns `FFh` on the 1st attempt and succeeds on the 2nd | Count cleared; `0009h` is cached and published. |
 | Header read succeeds, body read returns `C7h`, `C8h` or `C9h` | Record skipped, *needs incremental read*; enumeration continues. |
 | Repository Info record count or timestamp differs after enumeration | Result discarded; *rediscovery eligible*. |
 | Two selected records with key (`20h`, `00h`, `30h`) | Both dropped. |
@@ -714,8 +741,9 @@ the Full Sensor Record bytes 1 onward.
    policy and can change without a hardware fact.
    No source states how often a BMC refreshes its stored readings. The
    2-second pass interval, the 5-second wait, the 60-second staleness
-   check, one record revalidation per pass and the 180-second cache age
-   bound are chosen, not documented.
+   check, one record revalidation per pass, the 180-second cache age
+   bound and the three-attempt per-record `FFh` retry limit are chosen,
+   not documented.
 10. Non-blocking for #2525 Windows scope: the driver binds only through
     `ACPI\IPI0001` in the observed package, and a host without that
     device has no instance, which is handled as Unsupported.
@@ -728,4 +756,4 @@ the Full Sensor Record bytes 1 onward.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; the cache expires 180 seconds after its last successful validation; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; the cache expires 180 seconds after its last successful validation; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact; a per-record limit of three consecutive discovery attempts bounds the body-read `FFh` retries, after which that record is skipped and recorded in diagnostics so other records publish, and it is read again only after a repository change, a header change or a successful body read. |
