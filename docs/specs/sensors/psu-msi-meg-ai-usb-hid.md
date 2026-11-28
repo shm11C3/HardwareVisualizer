@@ -38,6 +38,7 @@ module, the application would have to send every request itself.
 | S12 | [Corsair HXi/RMi specification](psu-corsair-hxi-rmi-linux-hwmon.md) revision 1, Sources S2 and S6 | Repository specification. Reused for the hwmon sysfs ABI units (primary there) and for the hwmon core facts (lead-only there): a per-device lock is held across each attribute read, and a thermal zone is registered only for a device with a device-tree node. |
 | S13 | Design pull request [#2827](https://github.com/shm11C3/HardwareVisualizer/pull/2827), `docs/design/external-sensor-devices.md` (open) | Repository design proposal: the External Sensor Device model with its `PowerSupply` kind, role-tagged channels, live-only on-demand sampling at most once per second, and Windows and macOS providers out of scope. |
 | S14 | boboom66, `msi-psu-monitor` at commit `ec439fae6959c96183f5d8205d274d79a336229f`, `docs/protocol.md` (SHA-256 `0e94e0384912d9686f5b7892e047533010e739f125404f0dd8146556949b2b74`), MIT | **Excluded.** The document cites line numbers of decompiled MSI Center source and an unnamed vendor protocol revision. No fact in this document rests on it. It is listed so that reviewers know it was seen and rejected (Open question N5). |
+| S15 | Linux kernel documentation [`Documentation/core-api/timekeeping.rst`](https://github.com/torvalds/linux/blob/master/Documentation/core-api/timekeeping.rst) at `master` as of 2026-11-29, file SHA-256 `bb29f74820c78aaef2e877f0d56e3224fe52612d0d3d1cbc8cf3851e3061aff9`, section on `ktime_get` | Primary: the kernel's `ktime_get` time base is `CLOCK_MONOTONIC`, which starts at boot and stops during suspend. S5 takes its reuse-window timestamps with that function, so the application's `CLOCK_MONOTONIC` readings and the driver's timestamps share one clock. |
 
 ## Target inventory and disposition
 
@@ -86,7 +87,7 @@ Candidate L (Linux, out-of-tree `msi-psu` endpoint):
 | That HID device's `subsystem` link resolves to `/sys/bus/hid` and its `driver` link resolves to `/sys/bus/hid/drivers/msi-psu` | mechanism: the bound driver defines the ABI and the PSU requests behind each read. Which code that name stands for is Open question L1. | S5 |
 | Exactly one hwmon child `<hid device>/hwmon/hwmonN` exists, its `name` is `msipsu`, its `device` link resolves to the same HID device, and `/sys/class/hwmon/hwmonN` resolves to that child | mechanism: hwmon chip kind and ownership | S5, S12 |
 | Per channel, the label file exists and equals the label in Published attributes | mechanism: the channel metadata detects a changed assignment | S5 |
-| A bulk-derived value is published only from a read group whose opening and closing `in1_input` reads both pass the +12 V range and are equal (Read procedure steps 4–6) | safety: every reply a published value can come from has passed the +12 V check; excludes the zero-initialized, failed-read and wrong-layout data described in Quirks | S5, S6, S7 |
+| A bulk-derived value is published only from a read group whose opening `in1_input` read starts at least 50 ms after the previous bulk-derived read completed, whose reads all complete within 45 ms of the opening read's start, and whose opening and closing `in1_input` reads both pass the +12 V range and are equal (Read procedure steps 4–6) | safety: every reply a published value can come from has passed the +12 V check; excludes the zero-initialized, failed-read and wrong-layout data described in Quirks | S5, S6, S7 |
 | Per value, the value is within its admitted range in Read procedure | mechanism (plausibility) | S1, S12, [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 Candidate W (Windows, application-originated HID exchange):
@@ -221,43 +222,59 @@ Why the Candidate L read path would be safe:
    and do not write `new_id`.
 3. Read each channel's label once per qualification. A label that
    differs from Published attributes makes that channel Unavailable.
-4. Read bulk-derived channels in read groups. Times below are on the
-   application's monotonic clock. A group starts with an opening read
-   of `in1_input`, which begins at least 60 ms after the start of the
-   previous bulk-derived read of this PSU. If `in1` is not qualified in
-   step 3, the opening read fails, or its value is outside the +12 V
-   range below, mark every unread bulk-derived channel Unavailable for
-   this sample and go to step 7.
+4. Read bulk-derived channels in read groups. Times below are taken
+   from `CLOCK_MONOTONIC`, the clock the driver's timestamps use (S15).
+   A read *starts* just before the application issues it and
+   *completes* when it returns. A group starts with an opening read of
+   `in1_input`. It starts at least 50 ms after the previous
+   bulk-derived read of this PSU completed, whether that read succeeded
+   or failed and whichever sample or group it belonged to. If `in1` is
+   not qualified in step 3, the opening read fails, or its value is
+   outside the +12 V range below, mark every unread bulk-derived
+   channel Unavailable for this sample and go to step 7.
 5. Then read the other unread bulk-derived inputs of the sample one at
    a time, in this order: `in2`, `in3`, `curr1`, `curr2`, `curr3`,
-   `power1`, `temp1`, `fan1`. Begin a channel read only while less than
-   30 ms have passed since the opening read began. Stop the channel
+   `power1`, `temp1`, `fan1`. Start a channel read only while less than
+   30 ms have passed since the opening read started. Stop the channel
    reads at the first failed read; mark that channel and every later
    bulk-derived channel Unavailable for this sample (Quirks: a later
    read inside the 50 ms window can return stored data as a success).
-6. End the group with a closing read of `in1_input`, which must begin
-   less than 40 ms after the opening read began. Publish the group's
-   values (the opening `in1` value and the step 5 values) only if the
-   closing read succeeds, passes the +12 V range and equals the opening
-   value. Otherwise every value of the group is Unavailable for this
-   sample, and so is every bulk-derived channel still unread. If the
-   group passed but channels remain unread because the 30 ms limit was
-   reached, run one more group (steps 4–6) for them. A sample has at
-   most two groups; channels still unread after the second are
-   Unavailable for this sample.
+6. End the group with a closing read of `in1_input`. The group's
+   deadline is 45 ms after the opening read started: every read of the
+   group, including the closing read, must complete before it. As soon
+   as any read of the group completes at or after the deadline, start
+   no further read of the group, including the closing read. Publish
+   the group's values (the opening `in1` value and the step 5 values)
+   only if the deadline was met, the closing read succeeded, and its
+   value passes the +12 V range and equals the opening value.
+   Otherwise every value of the group is Unavailable for this sample,
+   and so is every bulk-derived channel still unread. If the group
+   passed but channels remain unread because of the 30 ms limit, run
+   one more group (steps 4–6) for them. A sample has at most two
+   groups; channels still unread after the second are Unavailable for
+   this sample.
 
-   Why this ties every value to a checked reply. The driver starts a
-   new bulk query only for a read that begins at least 50 ms after the
-   previous query began, and every read inside that window returns the
-   stored reply (Quirks). With the application as the only reader, the
-   opening read starts a new query, because of the 60 ms spacing (the
-   extra 10 ms covers the delay between the start of a read and the
-   driver's timestamp), and every later read of the group begins inside its window, so all of
-   them come from the opening read's reply. If a delayed read still
-   starts a new query, every read after it, including the closing read,
-   begins less than 50 ms after that query began, so the closing read
-   checks that reply. At most one such new reply fits in one group.
-   With other readers of the endpoint, see Open question L2.
+   Why this ties every value to the opening read's reply. Two driver
+   facts are used. The driver takes its timestamp inside the read call,
+   so the timestamp lies between that read's start and its completion.
+   It starts a new bulk query for a read only when the time since the
+   recorded timestamp is at least 50 ms; otherwise the read returns the
+   stored reply (S5, Quirks). Take the application as the only reader.
+   The recorded timestamp when the opening read arrives is no later
+   than the completion of the previous bulk-derived read, so at least
+   50 ms have passed and the opening read starts a new query. Its own
+   timestamp is no earlier than its start, and the read returns only
+   after that reply arrives. Every later read of the group completes,
+   and so takes its timestamp, less than 45 ms after the opening read
+   started. That is less than 50 ms after the opening query's
+   timestamp, so it starts no query and returns that reply. Every
+   published value therefore comes from the opening reply, and the
+   opening read has checked that reply's +12 V value. No assumption is
+   made about how long the kernel takes to handle a read: the rule
+   uses only start and completion times. A read that completes after
+   the deadline may have started a new query, and the group is then
+   discarded. The closing read adds a check against other readers
+   (Open question L2).
 7. Read `in0_input`, unless a read of this sample has already failed
    with `ETIMEDOUT`. After an `ETIMEDOUT` in any step, mark every
    remaining channel of that PSU Unavailable and read nothing more from
@@ -288,10 +305,14 @@ Why the Candidate L read path would be safe:
 
 Cadence and cost. With the application as the only reader, a full
 sample normally causes 2 exchanges: one bulk query from the opening
-read and the AC input query. Application reads start bulk queries at
-least 50 ms apart, and all reads of a group begin within 40 ms, so a
-group causes at most 2 bulk queries. A sample therefore causes at most
-5 exchanges: two groups and one AC input query. Sample at
+read and the AC input query. Reads that complete before the 45 ms deadline
+start no query (step 6), and the first read that completes after it
+ends the group, so a group causes at most two bulk queries: one from
+its opening read and one from that late read. A sample therefore
+causes at most 5 exchanges: two groups and one AC input query. Other
+readers of the endpoint can raise the count, because the driver
+reads and updates its timestamp outside its lock (S6, Open question
+L2). Sample at
 most once per second per PSU, and only while PSU readings are requested
 (S13). Run the reads off any UI thread.
 
@@ -350,8 +371,8 @@ Recorded so that a revision resolving W1–W6 can adopt it.
   zero values as a success, and so can the next read after a fast
   failure (for example `EOPNOTSUPP`). The upstream review named the
   race (S6). Steps 4–6 of the Candidate L procedure tie every published
-  value to a reply whose +12 V value passed the opening or closing
-  check, stop reading after a failure, and reject all-zero data. With a
+  value to the opening read's reply, whose +12 V value that read
+  checked, stop reading after a failure, and reject all-zero data. With a
   concurrent reader, stale but non-zero values stay a residual (Open
   question L2). **lead-only (copyleft)** S5, S6.
 - Wrong layout reads as zeros. With an identity whose bulk reply is
@@ -410,7 +431,7 @@ S1 ratings. The 122 W, 42 °C and 0 RPM values follow the S10 sample.
 
 | Case | Expected result |
 | --- | --- |
-| L: qualified endpoint on `0003:0DB0:56D4.0004`, all labels, one group whose reads all begin within 30 ms, opening and closing `in1` `12080`, inputs `in2` `5030`, `in3` `3310`, `curr1` `9250`, `curr2` `2125`, `curr3` `1500`, `power1` `122000000`, `temp1` `42000`, `fan1` `0`, `in0` `230500` | +12 V 12.08 V / 9.25 A, +5 V 5.03 V / 2.125 A, +3.3 V 3.31 V / 1.5 A, total output 122.0 W, temperature 42.0 °C, fan 0 RPM Inactive, AC input 230.5 V, one PSU. Only labels and these inputs are read (`in1` twice); nothing is written. |
+| L: qualified endpoint on `0003:0DB0:56D4.0004`, all labels, one group whose channel reads all start within 30 ms and whose reads all complete within 45 ms of the opening read's start, opening and closing `in1` `12080`, inputs `in2` `5030`, `in3` `3310`, `curr1` `9250`, `curr2` `2125`, `curr3` `1500`, `power1` `122000000`, `temp1` `42000`, `fan1` `0`, `in0` `230500` | +12 V 12.08 V / 9.25 A, +5 V 5.03 V / 2.125 A, +3.3 V 3.31 V / 1.5 A, total output 122.0 W, temperature 42.0 °C, fan 0 RPM Inactive, AC input 230.5 V, one PSU. Only labels and these inputs are read (`in1` twice); nothing is written. |
 | L: `fan1_input` `1450` | Fan 1450 RPM Active. |
 | L: `in1_input` `0`, other inputs `0` | Every bulk-derived channel Unavailable; `in0` still read. |
 | L: `in1_input` fails with `EOPNOTSUPP` | Every bulk-derived channel Unavailable; no other bulk-derived input read; `in0` read. |
@@ -419,10 +440,13 @@ S1 ratings. The 122 W, 42 °C and 0 RPM values follow the S10 sample.
 | L: `in2_input` fails with `ETIMEDOUT` | Every channel of that PSU Unavailable, including the opening `in1` and `in0`; no closing read and no further reads of that PSU until the next sample. |
 | L: opening `in1` `12080`, closing `in1` `12010` | Every value of the group Unavailable (the closing read saw a different reply); no second group; `in0` read. |
 | L: opening `in1` `12080`, closing `in1` `0` (a later reply with zero data) | Every value of the group Unavailable; `in0` read. |
-| L: opening `in1` `12080`, a step 5 read takes 35 ms, so the closing read begins 41 ms after the opening read | Every value of the group Unavailable, even though both `in1` values pass; no second group. |
-| L: the 30 ms limit is reached after `curr1`; closing `in1` equals the opening value | `in1`–`in3` and `curr1` published. A second group starts at least 60 ms after the closing read began, with its own opening and closing `in1`, and reads `curr2`, `curr3`, `power1`, `temp1`, `fan1`; they are published only if that group passes. |
+| L: opening `in1` `12080`; a step 5 read completes 46 ms after the opening read started | Every value of the group Unavailable; no closing read and no further read of the group; no second group; `in0` read. |
+| L: the closing read starts 40 ms after the opening read started and completes at 47 ms with `12080` | Every value of the group Unavailable (deadline missed), even though both `in1` values pass. |
+| L (review counterexample, adjusted): the previous bulk-derived read starts at 0 ms, takes its driver timestamp at 65 ms and completes at 66 ms. In the original sequence the opening read starts at 110 ms and reuses that reply, a channel read at 116 ms starts a new reply with an invalid +12 V value, and the closing read starts at 120 ms but completes at 170 ms with a value matching the opening one. | The opening read may not start before 116 ms (50 ms after the previous read completed), so it starts its own query and cannot reuse the 65 ms reply. If it starts at 110 ms anyway (a rule violation), the group deadline is 155 ms and the closing read completes at 170 ms, so every value of the group is Unavailable. No channel value is published from the 116 ms reply. |
+| L: opening read starts at 116 ms and starts a query; channel reads complete by 125 ms; the closing read starts at 126 ms and completes at 176 ms | Group deadline 161 ms missed: every value of the group Unavailable. |
+| L: the 30 ms limit is reached after `curr1`; closing `in1` equals the opening value | `in1`–`in3` and `curr1` published. A second group starts at least 50 ms after the closing read completed, with its own opening and closing `in1`, and reads `curr2`, `curr3`, `power1`, `temp1`, `fan1`; they are published only if that group passes. |
 | L: second group also reaches the 30 ms limit before `fan1` | Channels the second group did not read Unavailable for this sample; no third group. |
-| L: opening `in1` begins 20 ms after the previous sample's last bulk-derived read began | Not allowed: the opening read is delayed until 60 ms have passed. |
+| L: an opening read is due 20 ms after the previous bulk-derived read of this PSU completed | Not allowed: the opening read waits until 50 ms have passed since that completion. |
 | L: `in0_input` `0` | `in0` omitted; siblings preserved. |
 | L: `power1_input` `3200000000` | `power1` omitted. |
 | L: `fan1_input` `65536` or malformed | Invalid Fan Reading. |
@@ -469,8 +493,10 @@ L1. Blocking for Candidate L: maintainer decision.
     many of them load the module.
 
 L2. Blocking for Candidate L: maintainer acceptance of a residual.
-    Steps 4–6 bind every value to a checked reply only while the
-    application is the only reader. Another reader of the same endpoint
+    Steps 4–6 bind every value to the opening reply whenever the
+    application is the only reader, with no assumption about read
+    latency (step 6). They do not when another process reads the same
+    endpoint. Another reader of the same endpoint
     (for example `sensors`) starts its own bulk queries. Its query can
     begin before an opening read and complete during the group, and a
     second query can follow within the group. A step 5 value can then
@@ -478,8 +504,10 @@ L2. Blocking for Candidate L: maintainer acceptance of a residual.
     also make the application read a stale reply, or partly updated
     values, as a success (Quirks, S6). The equality check of step 6
     discards most such groups, and the +12 V range catches all-zero
-    data, but neither catches every stale non-zero reply. The maintainer decides whether this residual is acceptable
-    for an Experimental scope.
+    data, but neither catches every stale non-zero reply. A late read can also only
+    discard a group, never publish an unchecked value. The maintainer
+    decides whether this residual is acceptable for an Experimental
+    scope.
 
 W1. Blocking for Candidate W.
     MSI Center coexistence. MSI Center reads the PSU continuously,
@@ -585,4 +613,4 @@ N7. Non-blocking for Candidate L: product policy.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial Draft. Records that no in-tree Linux driver exists for any MSI PSU. Records the USB identities and descriptors, the lead-only request and reply framing, the 40-byte bulk layout of `0DB0:56D4` and `0DB0:E749`, the out-of-tree `msi-psu` hwmon ABI and per-read requests, and its 50 ms reuse window. Defines two Disabled candidates. Candidate L, through the bound out-of-tree endpoint, is blocked by L1 (admitting an out-of-tree driver) and L2 (stale-value residual). Candidate W, a Windows HID exchange, is blocked by W1–W6: MSI Center coexistence, handle report delivery, the handshake, the application-originated request, the uncaptured report descriptor, and the Windows provider design. Gives every #2532 target a ranked disposition. Excludes S14 as a source. Review corrections before merge: Candidate L reads bulk-derived channels in groups bracketed by an opening and a closing `in1_input` read, so every published value comes from a reply that passed the +12 V check, with at most two groups and five exchanges per sample; AC input voltage is listed under Candidate L only. |
+| 1 | 2026-11-29 | Initial Draft. Records that no in-tree Linux driver exists for any MSI PSU. Records the USB identities and descriptors, the lead-only request and reply framing, the 40-byte bulk layout of `0DB0:56D4` and `0DB0:E749`, the out-of-tree `msi-psu` hwmon ABI and per-read requests, and its 50 ms reuse window. Defines two Disabled candidates. Candidate L, through the bound out-of-tree endpoint, is blocked by L1 (admitting an out-of-tree driver) and L2 (stale-value residual). Candidate W, a Windows HID exchange, is blocked by W1–W6: MSI Center coexistence, handle report delivery, the handshake, the application-originated request, the uncaptured report descriptor, and the Windows provider design. Gives every #2532 target a ranked disposition. Excludes S14 as a source. Review corrections before merge: Candidate L reads bulk-derived channels in groups bracketed by an opening and a closing `in1_input` read, so every published value comes from a reply that passed the +12 V check, with at most two groups and five exchanges per sample. The opening read is spaced 50 ms from the previous bulk-derived read's completion, and every read of a group must complete within 45 ms of the opening read's start, measured on `CLOCK_MONOTONIC` (S15), so no assumption about read latency is needed; AC input voltage is listed under Candidate L only. |
