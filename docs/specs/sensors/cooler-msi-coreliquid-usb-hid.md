@@ -4,7 +4,7 @@
 | --- | --- |
 | Revision | 1 |
 | Status | Draft — not implementation-ready |
-| Scope | Candidate Experimental read of radiator fan, water block or pump fan, and pump RPM from MSI CoreLiquid coolers that expose a USB HID control interface, through one host status request and its reply. The candidate is keyed by the USB identity that selects the channel-role map: `0x0DB0:0xB130` (MPG CORELIQUID, K360 evidence) and `0x0DB0:0x6A05` (MEG Core Liquid S360). It is Disabled, blocked by Open questions B1–B7. No in-tree or out-of-tree Linux hwmon driver exists for any CoreLiquid cooler, so no already-bound endpoint is available. Liquid temperature is Unsupported on every model. Fan, pump, lighting, LCD, firmware and configuration commands are out of scope. The Target inventory gives every [#2529](https://github.com/shm11C3/HardwareVisualizer/issues/2529) target a disposition. |
+| Scope | Candidate Experimental read of radiator fan, water block or pump fan, and pump RPM from MSI CoreLiquid coolers that expose a USB HID control interface, through one host status request and its reply. The candidate is keyed by the USB identity that selects the channel-role map: `0x0DB0:0xB130` (MPG CORELIQUID, K360 evidence) and `0x0DB0:0x6A05` (MEG Core Liquid S360). It is Disabled, blocked by Open questions B1–B7. The sources checked show no Linux hwmon driver for the CoreLiquid identities listed here: the kernel hwmon driver index, LKDDb for `0DB0:B130`, `0DB0:6A05` and `0DB0:6A04`, and the liquidtux out-of-tree project. No already-bound endpoint is therefore specified; other out-of-tree drivers are Open question 17. Liquid temperature is Unsupported on every model. Fan, pump, lighting, LCD, firmware and configuration commands are out of scope. The Target inventory gives every [#2529](https://github.com/shm11C3/HardwareVisualizer/issues/2529) target a disposition. |
 | Issue phase | [#2529](https://github.com/shm11C3/HardwareVisualizer/issues/2529) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 MSI publishes no protocol documentation for these coolers. Every
@@ -42,10 +42,10 @@ count found is the number of linux-hardware.org computers that report
 each USB identity (S3): `0DB0:6A05` (MEG Core Liquid S360) 15 rows,
 `0DB0:B130` (MPG CORELIQUID) 5, `0DB0:6A04` (MEG Core Liquid S280) 5,
 and no entry for `0DB0:6A10`, `6A11`, `6A15`, `6A16`, `CA00`, `CA02`
-or `1462:6A05`. This is a Linux-user sample, not sales data. MAG
-CoreLiquid models have no USB data interface (S1), so their likely
-larger volume does not change which USB identity comes first. The
-table is ordered by that count, then by evidence.
+or `1462:6A05`. This is a Linux-user sample, not sales data. No USB
+identity is known for any MAG CoreLiquid model, so MAG volume cannot
+be ranked against these identities. The table is ordered by that
+count, then by evidence.
 
 | Rank | Target | USB identity (vendor:product) | Evidence | Disposition in this revision |
 | --- | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ table is ordered by that count, then by evidence.
 | 7 | MEG CORELIQUID S360 under vendor `0x1462` | `1462:6A05` (S7 only) | No independent observation. | Deferred (Open question 11). |
 | 8 | Two identities liquidctl gates behind an opt-in flag | `0DB0:CA00`, `0DB0:CA02` (S5) | S5 names them only as suspected CoreLiquid devices. | Unsupported: no model, descriptor or role evidence. |
 | 9 | MPG CORELIQUID K360 V2, MPG CORELIQUID P13 360, MEG CORELIQUID E15 360 | Unknown | K360 V2 and P13 datasheets list no interface connector; P13 has a 2.1" panel; the E15 datasheet's table is empty and states a 6.67" AMOLED screen (S1). | Unsupported: no USB identity or protocol evidence. Follow-up after a user-submitted USB descriptor dump (#2500). |
-| 10 | MAG CORELIQUID A13 360, I360, E360, M360, 360R V2, C360, P360 | None | No USB interface connector listed. The pump connects to a 3-pin (A13, M360), 4-pin (E360) or PWM 4-pin (I360) header; 360R V2 lists a 4-pin PWM/DC connector (S1). | Nothing to read over USB. Pump and fan speed reach motherboard fan headers and are covered only where the board's motherboard fan path is supported, for example [`superio-nuvoton-nct6687-linux-hwmon.md`](superio-nuvoton-nct6687-linux-hwmon.md) or [`superio-nuvoton-nct67xx.md`](superio-nuvoton-nct67xx.md). |
+| 10 | MAG CORELIQUID A13 360, I360, E360, M360, 360R V2, C360, P360 | None known | No USB interface connector listed. The K360 datasheet does not list one either, although the K360 is observed over USB (S3), so the missing row does not establish that MAG models lack USB. The pump connects to a 3-pin (A13, M360), 4-pin (E360) or PWM 4-pin (I360) header; 360R V2 lists a 4-pin PWM/DC connector (S1). | Unsupported: USB capability unknown (Open question 18). Pump and fan speed that reach motherboard fan headers are covered only where the board's motherboard fan path is supported, for example [`superio-nuvoton-nct6687-linux-hwmon.md`](superio-nuvoton-nct6687-linux-hwmon.md) or [`superio-nuvoton-nct67xx.md`](superio-nuvoton-nct67xx.md). |
 | — | Liquid temperature on any model | — | No datasheet lists a temperature sensor (S1). S5 states the K360 has no internal temperature measurement and S6 observed constant values; S7 reads byte 14 as liquid temperature on its identities. | Unsupported (Open question 8). |
 | — | Fan and pump duty, configuration, firmware, serial number, LCD | — | Readable or writable through other commands (S5, S7). | Out of scope; never requested. |
 
@@ -72,7 +72,7 @@ table is ordered by that count, then by evidence.
 | `0DB0:6A05` strings | Manufacturer `MSI`, product `MEG Core Liquid S360` | S3 (probe `00ee6cd73f`) |
 | `0DB0:6A05` configuration | Two interfaces. Interface 0: class 255, subclass 255, no driver, bulk IN `0x83` and bulk OUT `0x04`, 64-byte packets. Interface 1: class 3 (HID), subclass 0, protocol 0, bound to `usbhid`; HID 1.10; report descriptor 154 bytes (not captured); interrupt IN `0x81`, interrupt OUT `0x02`, 64-byte packets, 5 ms interval. Device `bcdUSB` 2.00, `bcdDevice` 1.00, full speed (12 Mbit/s) | S3 |
 | Companion device | Every computer that reports `0DB0:6A05` also reports `0DB0:9BA6` (manufacturer `nuvoTon`, product `USB HID`, one HID interface, 36-byte report descriptor), and every computer that reports `0DB0:6A04` also reports `0DB0:75B6` (`USB HID`, Nuvoton). S7 records `0x9BA6` and `0x75B6` with these coolers but matches neither. | S3, S7 |
-| Linux binding | No hwmon or other cooler-specific kernel driver exists for these identities; the HID interface is bound only by the generic USB HID driver | S3, S4 |
+| Linux binding | In the two probes the HID interface is bound by the generic USB HID driver and by nothing cooler-specific. LKDDb lists no kernel driver for `0DB0:B130`, `0DB0:6A05` or `0DB0:6A04` up to Linux 7.1, the kernel hwmon driver index names no CoreLiquid driver, and liquidtux lists no MSI device | S3, S4 |
 | HID usages | The control interface enumerates as more than one top-level HID usage. liquidctl excludes handles with usage page `0x0001` and a usage other than `0x0000` and uses the rest | S5, S6 |
 
 ## Detection
@@ -102,7 +102,7 @@ B3).
 | HID status exchange on `0DB0:B130`: radiator fans 1–3, water block fan and pump RPM | **Candidate Experimental.** Lead-only S5: identity, framing, echo byte, slots, units, slot roles, the excluded HID usage; tested by liquidctl with the K360 (S5, S6). Lead-only S7: the same framing. Primary S1: K360 and K240 have a 60 mm water block fan. Independent S3: descriptors and 5 computers. No maintainer-accepted dump. | Disabled pending Open questions B1–B7. |
 | Other CoreLiquid identities in the Target inventory | Role map or identity evidence missing. | Disabled or Unsupported as stated in the Target inventory. |
 | Liquid temperature, any identity | Conflicting leads, no primary evidence (Open question 8). | Unsupported. Never published. |
-| Linux hwmon endpoint | None exists (S3, S4). | Not applicable. |
+| Linux hwmon endpoint | None found in the sources checked (S3, S4; Open question 17). | Not specified. |
 
 ## Status exchange (facts, lead-only)
 
@@ -151,10 +151,9 @@ Bytes 0, 13, 15, 20–21 and 32–63 are not described by any source.
   reply to `0x33` whose byte 1 is `0x32`. Firmware-version queries use
   a different first byte. A 185-byte feature report `0x52` holds
   lighting state. (S5, S7)
-- Writes: `0x40` (fan modes and duty points), `0x41` (fan temperature
-  points), a host CPU-status command that the device uses as the
-  temperature input for its fan curves, and lighting, LCD, clock and
-  image commands. (S5, S7)
+- The device also accepts configuration writes. No read transaction
+  needs them, so this specification does not describe them, and the
+  application never sends any of them (S5, S7).
 - The device has no internal temperature measurement for its fan
   curves; a host must keep sending the current CPU temperature.
   Configuration persists until the system loses standby power; the LCD
@@ -172,20 +171,33 @@ Not enabled. Recorded so that a revision resolving B1–B7 can adopt it.
    violation), the cooler is Unavailable for this sample. Never retry
    with different access, never change permissions and never detach a
    driver.
-3. Write the 64-byte status request. This write is required to obtain
-   any reading; it is the only write on the path.
+3. Discard every input report already queued for this handle, the
+   step S5 performs before each request. Then write the 64-byte status
+   request. This write is required to obtain any reading; it is the
+   only write on the path.
 4. Read input reports until one has byte 1 equal to `0x31`, or until
    the reply timeout expires. Discard every other report. The timeout
    value is product policy and is fixed by the revision that enables
    the scope.
 5. On timeout or a read error, every channel of that cooler is
-   Unavailable for the sample. Never substitute zero.
+   Unavailable for the sample. Never substitute zero. Close the handle;
+   the next sample opens a new one, so a reply that arrives after the
+   timeout is never read on a later sample's handle.
+
+Reply attribution. The reply carries no sequence field (S5, S7), so
+step 4 ties a reply to its request only by arrival order and the echo
+byte. Steps 3 and 5 exclude a queued or late reply to this handle's own
+earlier request. A reply to another program's status request that
+arrives after the drain still passes the check. Its values are a status
+of the same cooler, but its age is not bounded by this procedure
+(Open question 16).
 6. Decode only the slots that the identity's role map names. Each
    value is an unsigned 16-bit little-endian RPM: 0 is an Inactive Fan
    Reading, a positive value an Active Fan Reading. Unnamed slots,
    duties and the temperature-named bytes are not published.
-7. Close the handle, or keep it for the next sample, as fixed by the
-   enabling revision.
+7. After a successful exchange, close the handle or keep it for the
+   next sample, as fixed by the enabling revision. A kept handle still
+   gets step 3 before each request.
 
 Cadence: at most one exchange per cooler per second, only while the
 readings are requested (S10). Each exchange is one request and one
@@ -228,7 +240,8 @@ from the S5 status example.
 | `0DB0:6A05`, slot 5 `0` | Pump is an Inactive Fan Reading; siblings unchanged. |
 | Reply bytes 12–19 `30`, `0`, `31`, `0`, `125`, `0`, `125`, `0` | No temperature published. |
 | First input report has byte 1 `0x32`, second `0x31` | First discarded; second decoded. |
-| No report with byte 1 `0x31` before the timeout | All channels of that cooler Unavailable; no zero published. |
+| No report with byte 1 `0x31` before the timeout | All channels of that cooler Unavailable; no zero published; the handle is closed and the next sample opens a new one. |
+| Two queued reports with byte 1 `0x31` present before the write | Both discarded by the drain; only a report read after the write is decoded. |
 | Open fails with access denied or a sharing violation | Unavailable; no other access mode tried; nothing written. |
 | `0DB0:6A04`, `0DB0:CA00` or `1462:6A05` present | Not opened; no request sent. |
 | Collection with usage page `0x0001` and usage `0x0006` on a candidate identity | Not used. |
@@ -347,8 +360,32 @@ B7. Blocking for the HID candidate: product design.
     The USB serial number would give a stable identity but is not used
     (S10).
 
+16. Non-blocking for the Draft: the candidate stays Disabled; must
+    be resolved or accepted by the enabling revision together with B1
+    and B2.
+    Reply attribution residual. The reply has no sequence field
+    (S5, S7). The drain before each write and the new handle after a
+    timeout exclude stale replies to this handle's own requests. A
+    status reply to another program's `0xD0 0x31` request that arrives
+    after the drain is accepted as this sample's reply. Whether every
+    handle receives that reply (B2), and how old it can be, is unknown.
+
+17. Non-blocking for the Draft: no candidate depends on a hwmon
+    endpoint.
+    Only the kernel hwmon driver index, LKDDb for three identities and
+    liquidtux were checked. Another out-of-tree or distribution driver
+    for these coolers, and LKDDb entries for the other identities, were
+    not searched. A driver found later would need its own scope.
+
+18. Non-blocking for the RPM candidate: blocks only the MAG row.
+    Whether any MAG CoreLiquid model has a USB data interface is
+    unknown. Its datasheets list no interface connector (S1), but the
+    K360 datasheet does not either while the K360 is observed over USB
+    (S3). Needed: a USB descriptor dump or an MSI statement for a MAG
+    model.
+
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial Draft. Records that no Linux hwmon endpoint exists for any CoreLiquid cooler, the USB identities and descriptors, the lead-only status exchange and reply layout, and the channel-role maps for `0DB0:B130` and `0DB0:6A05`. Defines a Disabled Candidate Experimental HID row for those two identities, blocked by B1–B7 (MSI Center coexistence, handle report delivery, Linux requesters and permissions, the application-originated request, the uncaptured report descriptor, lead provenance and the Windows provider design). Keeps liquid temperature Unsupported and gives every #2529 target a ranked disposition. |
+| 1 | 2026-11-29 | Initial Draft. Records that the sources checked show no Linux hwmon endpoint for the listed CoreLiquid identities, the USB identities and descriptors, the lead-only status exchange and reply layout, and the channel-role maps for `0DB0:B130` and `0DB0:6A05`. Defines a Disabled Candidate Experimental HID row for those two identities, blocked by B1–B7 (MSI Center coexistence, handle report delivery, Linux requesters and permissions, the application-originated request, the uncaptured report descriptor, lead provenance and the Windows provider design). Keeps liquid temperature Unsupported and gives every #2529 target a ranked disposition. |
