@@ -24,7 +24,7 @@ fixtures below test the software contract only.
 
 | ID | Source | Notes |
 | --- | --- | --- |
-| S1 | Intel, Hewlett-Packard, NEC, Dell, [*Intelligent Platform Management Interface Specification, Second Generation, v2.0*, Document Revision 1.1, October 1, 2013, April 21, 2015 E7 Markup](https://www.intel.com/content/dam/www/public/us/en/documents/specification-updates/ipmi-intelligent-platform-mgt-interface-spec-2nd-gen-v2-0-spec-update.pdf), file SHA-256 `76771741c30d64b1ec27140116f0e1131409329fbdeccf404e831371007ac10b`. PDF page numbers equal printed page numbers. Pinned: §5.1 Table 5-1 (p. 67), §5.2 Table 5-2 and §5.3 (pp. 68–72), §5.4 Table 5-3 and §5.5 Table 5-4 (pp. 72–73), §6.11 (pp. 80–81), §6.12.1 (p. 81), §9 to §12 (pp. 104–149), §20.1 Table 20-2 (pp. 270–272), §22.6 (p. 299), §22.8 (p. 305), §27.5 (p. 410), §33.9 Table 33-3 (p. 468), §33.11 to §33.12 Table 33-6 (pp. 469–471), §33.14 (p. 472), §35.2 to §35.4 (pp. 481–483), §35.12 (p. 490), §35.14 Table 35-15 (pp. 496–497), §36.1 to §36.4 (pp. 512–513), §42.1 Table 42-1 (pp. 532–533), §42.2 Table 42-3 (p. 535), §43 introduction (p. 550), §43.1 Table 43-1 (pp. 551–557), §43.14 Table 43-13 (p. 580), §43.2 (p. 558), §43.15 (pp. 581–582), §43.17 Table 43-15 (p. 584), Appendix C3 (pp. 600–606), Appendix G Table G-1 (pp. 619–621) | Primary for every IPMI fact: network functions, command numbers, request and response layouts, completion codes, the SDR Repository and reservation rules, the Full Sensor Record layout, sensor type, event/reading type and unit codes, the conversion formula, the ACPI `IPI0001` device, and the session-less system interface. |
+| S1 | Intel, Hewlett-Packard, NEC, Dell, [*Intelligent Platform Management Interface Specification, Second Generation, v2.0*, Document Revision 1.1, October 1, 2013, April 21, 2015 E7 Markup](https://www.intel.com/content/dam/www/public/us/en/documents/specification-updates/ipmi-intelligent-platform-mgt-interface-spec-2nd-gen-v2-0-spec-update.pdf), file SHA-256 `76771741c30d64b1ec27140116f0e1131409329fbdeccf404e831371007ac10b`. PDF page numbers equal printed page numbers. Pinned: §5.1 Table 5-1 (p. 67), §5.2 Table 5-2 and §5.3 (pp. 68–72), §5.4 Table 5-3 and §5.5 Table 5-4 (pp. 72–73), §6.11 (pp. 80–81), §6.12.1 (p. 81), §9 to §12 (pp. 104–149), §20.1 Table 20-2 (pp. 270–272), §22.6 (p. 299), §22.8 (p. 305), §27.5 (p. 410), §33.9 Table 33-3 (p. 468), §33.11 to §33.12 Table 33-6 (pp. 469–471), §33.14 (p. 472), §35.2 to §35.4 (pp. 481–483), §35.12 (p. 490), §35.14 Table 35-15 (pp. 496–497), §36.1 to §36.4 (pp. 512–513), §37 (p. 518), §42.1 Table 42-1 (pp. 532–533), §42.2 Table 42-3 (p. 535), §43 introduction (p. 550), §43.1 Table 43-1 (pp. 551–557), §43.14 Table 43-13 (p. 580), §43.2 (p. 558), §43.15 (pp. 581–582), §43.17 Table 43-15 (p. 584), Appendix C3 (pp. 600–606), Appendix G Table G-1 (pp. 619–621) | Primary for every IPMI fact: network functions, command numbers, request and response layouts, completion codes, the SDR Repository and reservation rules, the Full Sensor Record layout, sensor type, event/reading type and unit codes, the conversion formula, the ACPI `IPI0001` device, and the session-less system interface. |
 | S2 | Microsoft Learn, [*Microsoft_IPMI class*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/microsoft-ipmi) and [*RequestResponse method of the Microsoft_IPMI class*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/microsoft-ipmi-requestresponse), archived pages, `ms.date` 2018-05-31, source commit `5a8ffea54220a2bd9f13c92c2a1df00b7f805a9e`; also [*RequestResponseEx*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/microsoft-ipmi-requestresponseex) and [*SMS_Attention*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/microsoft-ipmi-sms-attention) | Primary. Namespace `Root\wmi`, provider `WMIProv`, properties `BMCAddress` (uint8) and `InstanceName`, methods `RequestResponse`, `RequestResponseEx` and `SMS_Attention`, implemented by `IpmiDrv.sys`. `RequestResponse` parameters: in `Command`, `Lun`, `NetworkFunction`, `RequestData`, `RequestDataSize`, `ResponderAddress`; out `CompletionCode`, `ResponseData`, `ResponseDataSize`. The completion code is also the first byte of `ResponseData` and is counted in `ResponseDataSize`. Minimum client Windows Vista (method page) or Windows 8 (class page); minimum server Windows Server 2008. |
 | S3 | Microsoft Learn, [*IPMI Provider*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/ipmi-provider), archived page, `ms.date` 2018-05-31 | Primary. The IPMI driver is a WDM kernel-mode driver that communicates with the BMC using KCS and appears as "Microsoft SMBIOS Generic IPMI Compliant Device". The IPMI provider (`IPMIPrv`) is installed by default, obtains its data through the driver, and implements a subset of the IPMI CIM mapping. |
 | S4 | Microsoft Learn, [*NumericSensor class*](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ipmiprv/numericsensor), archived page | Primary. Namespace `Root\Hardware`, provider `IPMIPrv`. `CurrentReading` is `sint32` in units of `BaseUnits` × 10^`UnitModifier`. The class also carries methods `Reset`, `RestoreDefaultThresholds`, `RequestStateChange`, `EnableDevice`, `OnlineDevice` and `QuiesceDevice`. Used only for the Deferred disposition. |
@@ -32,7 +32,7 @@ fixtures below test the software contract only.
 | S6 | Microsoft Learn, [*Required Items in WMI Classes*](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/required-items-in-wmi-classes) | Primary. Every WDM WMI class instance carries `InstanceName` (key) and `Active` (read-only boolean), both supplied by WMI. |
 | S7 | Spec-author host observation, 2026-11-29: Windows 11 Pro 10.0.26300, files `C:\Windows\INF\ipmidrv.inf` (SHA-256 `b91caea0812b1cf828c46e90aeccb4102e41c9168d9d7fb16e510c2fbb3072c2`, `DriverVer` 06/21/2006, 10.0.26100.9818) and `C:\Windows\INF\acpipmi.inf` (SHA-256 `e02389ca1dc1621887959c6c98786bd1d74e6cdd473b522e3af39022f517dbe5`, 10.0.26100.1150) | Observation of in-box Microsoft INF files on a client edition without a BMC. `ipmidrv.inf` installs service `IPMIDRV` (kernel driver, demand start) for hardware ID `ACPI\IPI0001` only, device name "Microsoft Generic IPMI Compliant Device". `acpipmi.inf` binds the ACPI power meter `ACPI\ACPI000D`. No BMC was present, so the driver was not loaded and nothing was read. |
 | S8 | Linux kernel documentation [`Documentation/driver-api/ipmi.rst` at v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/driver-api/ipmi.rst), Git blob `062c38d93fbb5a258f40b7245652008f4578da39`, file SHA-256 `50316d499bb1ee64ecc56a869e7167057ce960b2c3855da6b5f8dcd5cb5acc3c`: Basic Design, Addressing, Messages, Messaging, The SI Driver | Primary for the public driver interface: `ipmi_devintf` gives userland an ioctl interface, and each open file is a separate IPMI user of the message handler. A request is sent with `IPMICTL_SEND_COMMAND`. Readiness is awaited with `poll()`/`select()`, and the response is taken with `IPMICTL_RECEIVE_MSG` or `IPMICTL_RECEIVE_MSG_TRUNC`, never `read()`. The caller supplies the data buffer and its length. A message that does not fit fails with `EMSGSIZE` and stays queued, unless the truncating ioctl is used. The system-interface address type, with channel equal to the BMC channel, talks directly to the BMC. The response's first data byte is the completion code. Commands on the IPMB time out after the IPMI-specified 5 seconds with a generated timeout response. The local BMC's default address is `0x20`. |
-| S9 | Linux UAPI headers [`include/uapi/linux/ipmi.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/ipmi.h) (Git blob `966c3070959b932572d863d5ede6d3433ea85928`, SHA-256 `6b2049e867f6dba455eb11b8b59a7dfefa0ff30a2adbee6f9cc54cbfefeabceb`) and [`include/uapi/linux/ipmi_msgdefs.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/ipmi_msgdefs.h) (Git blob `0934af3b8037a38fd2118a74bd3b98b31b588633`, SHA-256 `aa12b4d7c43241eff4d7eb62665dbdace8258ac00ce98a494e32ff2aaa28c7ae`), license `GPL-2.0+ WITH Linux-syscall-note` | **lead-only (copyleft)** for the numeric ABI restated in Linux transport: ioctl type `'i'` and numbers, structure field order and types, system-interface address type `0x0C`, BMC channel `0x0F`, response receive type `1`, maximum message length 272. Also for the header's statements that `read()` and `write()` do not work, that each caller receives only responses to its own commands, that asynchronous events can reach every open user, and the error values of the send and receive ioctls. |
+| S9 | Linux UAPI headers [`include/uapi/linux/ipmi.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/ipmi.h) (Git blob `966c3070959b932572d863d5ede6d3433ea85928`, SHA-256 `6b2049e867f6dba455eb11b8b59a7dfefa0ff30a2adbee6f9cc54cbfefeabceb`) and [`include/uapi/linux/ipmi_msgdefs.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/ipmi_msgdefs.h) (Git blob `0934af3b8037a38fd2118a74bd3b98b31b588633`, SHA-256 `aa12b4d7c43241eff4d7eb62665dbdace8258ac00ce98a494e32ff2aaa28c7ae`), license `GPL-2.0+ WITH Linux-syscall-note`; ioctl encoding from [`include/uapi/asm-generic/ioctl.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/uapi/asm-generic/ioctl.h) (Git blob `e3290a5824c901a43c0332e0d7e06dbda6428f9d`, used by x86-64 and aarch64, which carry no architecture ioctl header) and, for contrast, [`arch/powerpc/include/uapi/asm/ioctl.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/arch/powerpc/include/uapi/asm/ioctl.h) (Git blob `d623af4b9cd6dfcd6e88a8be6883f04f2eecf2ec`) | **lead-only (copyleft)** for the numeric ABI restated in Linux transport: ioctl type `'i'` and numbers, the generic encoding (2 direction bits with read = 2 and write = 1, 14 size bits, 8 type bits, 8 number bits) against PowerPC's (3 direction bits with read = 2 and write = 4, 13 size bits), structure field order and types, system-interface address type `0x0C`, BMC channel `0x0F`, response receive type `1`, maximum message length 272. Also for the header's statements that `read()` and `write()` do not work, that each caller receives only responses to its own commands, that asynchronous events can reach every open user, and the error values of the send and receive ioctls. |
 | S10 | Linux [`drivers/char/ipmi/ipmi_devintf.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/char/ipmi/ipmi_devintf.c), Git blob `38d0f1bc10b0e6d46aea3bec2445a7c13879dfe2`, SHA-256 `41729e531a56bd83a14240fc7d47cbb344972b3b0a62bacde27e665215394423` | **lead-only (copyleft)**: device class `ipmi`, one node `ipmi<N>` per registered interface number `N`, `poll` support, and no capability check in the driver itself, so the node's file mode alone governs access. |
 | S11 | Linux kernel documentation [`Documentation/hwmon/ibmaem.rst`](https://github.com/torvalds/linux/blob/v7.3/Documentation/hwmon/ibmaem.rst) (SHA-256 `6641e26df6029db5de74bc2b8df8c2a9b5781a30f71dcfe0adf456a2faa6c3a3`) and [`Documentation/hwmon/acpi_power_meter.rst`](https://github.com/torvalds/linux/blob/v7.3/Documentation/hwmon/acpi_power_meter.rst) (SHA-256 `24340eb4053739253d3c448bbe83acbcdabcab4f3991a285fd34174d8a0002e1`) at v7.3; [`drivers/hwmon/Kconfig` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/Kconfig) entries for IBM AEM and PowerExecutive (SHA-256 `266062eb50098cabef60cf7f2f3cb30d889724b975c799a580ea86d699d63b03`) | Documentation is primary for the public ABI; Kconfig help text is **lead-only (copyleft)**. Used only for dispositions: `ibmaem` reads energy and power meters (and temperatures on the v2 interface) on IBM System x servers through the BMC; `ibmpex` reads IBM PowerExecutive temperature and power sensors on listed IBM System x servers; `power_meter` reads ACPI 4.0 power meters and can expose a power cap. |
 | S12 | Hewlett Packard Enterprise, [*HPE iLO IPMI User Guide*](https://support.hpe.com/hpesc/public/api/document/c04530505), part number 30-585D730D-002, October 2021, Edition 1, SHA-256 `f6f8b67cc1ba42450fdd82d0ee737db0a1d57e03b28c136daaa118c1d98cae6a`: p. 8 Table 2, pp. 11–12 (Reading the SDR repository), pp. 13–14 (iLO security modes, interoperability modes) | Primary vendor BMC documentation. iLO temperature sensors are type `01h` with reading type `01h` (threshold). iLO fan sensors are type `04h` with a discrete reading type: `0Ah` (Availability) in Legacy mode and `07h` (Severity) in the default HPE Open mode. In High security, FIPS and CNSA modes, IPMI over the system interface is limited to user-level commands plus a few operator-level commands, and High security adds encryption and authentication on the host interface. Applications detect SDR changes from the Get SDR Repository Info addition timestamp. |
@@ -76,7 +76,7 @@ select a path.
 | Windows: the instance's `BMCAddress` equals `20h` | mechanism: the responder address must equal the owner address recorded in the SDRs read below | S1 §5.4, S2, S5 |
 | Windows: the caller runs in the LocalSystem sensor service (or another process with Administrators membership) | safety: avoids an access failure in the normal app and never triggers elevation | S5, S16 |
 | Linux: a character device `/dev/ipmi<N>` exists and the process can open it | mechanism: `ipmi_devintf` is bound to interface `N` | S8, S10 |
-| Linux: the process is a 64-bit (LP64) Linux process | mechanism: selects the structure layouts and ioctl codes in Linux transport | S9 |
+| Linux: the process runs on x86-64 or aarch64 (64-bit, LP64) | mechanism: selects the structure layouts and the ioctl request codes in Linux transport, which hold only for these architectures. Other architectures (for example PowerPC64, MIPS and SPARC, whose ioctl direction and size fields differ, and 32-bit targets) are Unsupported in this revision. | S9 |
 | Get Device ID completes with `00h` and its Additional Device Support byte has bit 1 (SDR Repository Device) and bit 0 (Sensor Device) set | mechanism: the BMC implements the SDR Repository and sensor commands used here | S1 Table 20-2 |
 | Get Device ID Firmware Revision 1 bit 7 = 0 | safety: bit 7 = 1 means a firmware update, an SDR Repository update or self-initialization is in progress | S1 Table 20-2 |
 | Get Device ID IPMI Version is `51h` (IPMI 1.5) or `02h` (IPMI 2.0) | mechanism: the command and record formats of S1 | S1 Table 20-2 |
@@ -92,7 +92,7 @@ details. They never gate a read.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Windows, `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service: temperature and fan RPM from selected Full Sensor Records | Transport primary (S2, S3, S5, S6); in-box INF observed on a client edition without a BMC (S7). Protocol, record layout and conversion primary (S1). Lead-only S14: `ResponseData` arrives as a byte array (the documented MOF shows a scalar; see Open question 3). No BMC observation and no maintainer-accepted hardware dump. Best-evidenced members: none observed. HPE iLO temperatures (S12) and Intel S1200SP threshold temperature sensors (S13) are documented to use this record and reading type. | Experimental |
-| Linux, `ipmi_devintf` from the application process: the same readings | Protocol primary (S1). Driver interface primary (S8). Lead-only S9: ioctl codes, structure layouts, address-type, channel and receive-type constants, maximum message length. Lead-only S10: node naming and the absence of a driver-side capability check. No BMC observation and no maintainer-accepted hardware dump. | Experimental. Unavailable when the node cannot be opened. |
+| Linux, `ipmi_devintf` from the application process: the same readings | Protocol primary (S1). Driver interface primary (S8). Lead-only S9: ioctl request codes and their x86-64 and aarch64 encoding, structure layouts, address-type, channel and receive-type constants, maximum message length, the send errors (`EFAULT`, `EINVAL`, `EMSGSIZE`, `ENOMEM`) and receive errors (`EAGAIN`, `EFAULT`, `EINVAL`), the per-user response delivery, asynchronous events reaching open users, and `read()`/`write()` not working. Lead-only S10: node naming, `poll` support and the absence of a driver-side capability check. x86-64 and aarch64 only. No BMC observation and no maintainer-accepted hardware dump. | Experimental. Unavailable when the node cannot be opened. |
 | Windows IPMI Provider CIM classes | See T3 | Deferred. Not used. |
 | Everything else in the Target inventory | See the inventory | Unsupported, Deferred or out of scope as listed |
 
@@ -242,8 +242,12 @@ Facts from the public documentation (S8):
   addresses the local BMC directly.
 - The first byte of a response's data is the completion code.
 
-ABI facts for 64-bit Linux, **lead-only (copyleft)** S9 (structure
-layouts restated as byte offsets; natural C alignment):
+ABI facts for 64-bit Linux on x86-64 and aarch64, **lead-only (copyleft)**
+S9 (structure layouts restated as byte offsets; natural C alignment).
+The request codes use the generic Linux ioctl encoding of these two
+architectures: bits 31:30 direction (`10b` read, `11b` read/write), bits
+29:16 argument size, bits 15:8 type, bits 7:0 number. Architectures with
+another encoding are Unsupported in this revision:
 
 | Item | Value |
 | --- | --- |
@@ -329,13 +333,16 @@ reading. They do not depend on any vendor, board or firmware identity
 2. Send Get Device ID. Require completion code `00h` and at least 12
    response bytes. Apply the Get Device ID gates. Bit 7 of Firmware
    Revision 1 set, a transport timeout or failure, or completion code
-   `C0h`, `D1h` or `D2h` ends discovery as *rediscovery eligible*. Any other failure of a gate ends
-   it as *Unsupported on this interface*.
+   `C0h` (node busy), `C3h` (timeout while processing), `D1h`, `D2h` or
+   `FFh` (unspecified error) ends discovery as *rediscovery eligible*.
+   Any other completion code, a short response, or a failed gate ends it
+   as *Unsupported on this interface*.
 3. Send Get SDR Repository Info. Require `00h`, at least 15 response
    bytes and SDR Version `51h`. Keep the record count and the two
-   timestamps. `D0h`, `C0h`, `D2h` or a transport timeout or failure ends discovery
-   as *rediscovery eligible*. Another failure ends it as *Unsupported on
-   this interface*.
+   timestamps. `C0h`, `C3h`, `D0h`, `D2h`, `FFh` or a transport timeout
+   or failure ends discovery as *rediscovery eligible*. Any other
+   completion code, a short response or another SDR Version ends it as
+   *Unsupported on this interface*.
 4. Enumerate. Start with Record ID `0000h`. For each record:
    1. Header read: Get SDR with Reservation ID `0000h`, the Record ID,
       offset `00h` and bytes to read 5. Require `00h` and exactly 8
@@ -350,10 +357,15 @@ reading. They do not depend on any vendor, board or firmware identity
       Length (a whole-record read from offset 0; at most 64 bytes).
       Require `00h`, exactly `3 + 5 + L` response bytes, a next Record ID
       equal to the header read's, and header bytes 1–5 identical to the
-      header read. Completion code `CAh`, `FFh`, `C7h`, `C8h` or `C9h`
+      header read. Completion code `CAh` (cannot return the requested
+      number of bytes), `C7h` (request data length invalid), `C8h` (request
+      data field length limit exceeded) or `C9h` (parameter out of range)
       means this interface cannot return the record whole. Skip the
       record with reason *needs incremental read*; this revision does
-      not reserve the repository (Open question 4).
+      not reserve the repository (Open question 4). S1 §33.12 also allows
+      `FFh` for that condition, but `FFh` is the generic unspecified error
+      (S1 Table 5-2). A body-read `FFh` is therefore treated as transient
+      and ends discovery as *rediscovery eligible* (step 4.6).
    4. Apply Record selection. Keep the selected records' decode fields,
       keyed by (owner ID, owner LUN byte, sensor number).
    5. Continue with the next Record ID. Stop at next Record ID `FFFFh`.
@@ -375,9 +387,9 @@ reading. They do not depend on any vendor, board or firmware identity
         *rediscovery eligible*. Nothing from the partial enumeration is
         cached or published.
       - Body read fails after a successful header read. The next Record
-        ID is already known. `CAh`, `FFh`, `C7h`, `C8h` or `C9h` skips
-        the record as in step 4.3, and enumeration continues with that
-        next Record ID. `CBh`, any other non-zero completion code, a
+        ID is already known. `CAh`, `C7h`, `C8h` or `C9h` skips the record
+        as in step 4.3, and enumeration continues with that next Record
+        ID. `FFh`, `CBh`, any other non-zero completion code, a
         transport timeout or failure, or a malformed body response ends
         discovery as *rediscovery eligible* without publishing anything.
 5. Send Get SDR Repository Info again. If the record count or either
@@ -386,8 +398,8 @@ reading. They do not depend on any vendor, board or firmware identity
    read; S1 §33.11.2, S12 p. 12).
 6. Two selected records with the same key: drop both and keep the
    reason (duplicate key).
-7. Cache the selected records and the repository's record count and
-   timestamps. An enumeration that selects nothing caches an empty set:
+7. Cache the selected records (their decode fields and a copy of each
+   whole record) and the repository's record count and timestamps. An enumeration that selects nothing caches an empty set:
    the interface has no supported readings, and no Get Sensor Reading
    is sent.
 
@@ -424,8 +436,40 @@ inside a sampling pass.
    `CBh` or `CDh`, send Get SDR Repository Info between passes. A change
    in record count or either timestamp drops the cache and starts
    discovery under the cadence above. A failed check leaves the cache in
-   place.
-6. A failed channel never shows zero and never reuses an earlier value.
+   place, subject to the age bound in step 8.
+6. Record revalidation (product policy). The repository timestamps have
+   one-second resolution (S1 §37), so a record deleted and replaced
+   within the same second as a cached read can leave the count and both
+   timestamps unchanged. After each pass, and never inside one, re-read
+   one cached record, taking the cached records in turn: a header read
+   and a body read at offset `00h` with its cached Record ID, exactly as
+   in discovery step 4. Compare the returned record bytes with the cached
+   copy of the whole record.
+   - The bytes match: the record is revalidated.
+   - The bytes differ (any field, including owner, sensor number, type,
+     units, linearization, M, B, exponents or ID string), the header read
+     returns `CBh`, or the body read returns `CAh`, `C7h`, `C8h`, `C9h` or
+     `CBh`: the cached decode fields no longer describe the repository.
+     Drop the whole cache, make every reading of that interface
+     Unavailable, and run discovery as *rediscovery eligible* under the
+     cadence above. Decode fields are never patched in place.
+   - A transport timeout or failure, `C0h`, `C3h`, `D0h`, `D2h`, `FFh` or a
+     malformed response: the revalidation failed and the cache stays,
+     subject to step 8.
+   With `N` cached records, every record is re-read within `N` passes, so
+   a same-second replacement is detected within `N` × 2 seconds of
+   sampling. A replacement whose bytes are identical decodes identically
+   and needs no detection.
+7. Revalidation and the staleness check share the 5-second request bound
+   and add at most three requests between passes.
+8. Cache age bound (product policy). The cache is valid for 180 seconds
+   after its last successful validation: the discovery that created it,
+   a Get SDR Repository Info check that found no change, or a record
+   revalidation whose bytes matched. When 180 seconds pass without one,
+   drop the cache, make every reading of that interface Unavailable, and
+   run discovery as *rediscovery eligible* under the cadence above.
+   Readings decoded from an expired cache are never published.
+9. A failed channel never shows zero and never reuses an earlier value.
 
 ### Decode
 
@@ -521,7 +565,8 @@ inside a sampling pass.
 - **Load.** Discovery sends 2 + 1 + up to two Get SDR per record + 1
   requests, once per successful discovery. A pass sends one request per
   cached channel, at most once every 2 seconds, and stops at the first
-  timeout.
+  timeout. Between passes, record revalidation adds two Get SDR requests
+  and the staleness check at most one Get SDR Repository Info.
 - No PawnIO module and no ISA or PCI mutex is involved. Do not touch
   KCS, BT, SMIC or SSIF registers directly on any platform.
 
@@ -552,6 +597,13 @@ the Full Sensor Record bytes 1 onward.
 | Get Sensor Reading completion `00h` with only the reading byte `2Dh` (2 response bytes in total) | Channel Unavailable. |
 | Transport timeout on the third of five channels | Channels 3–5 Unavailable; 1–2 preserved; pass ends; one 5-second wait only. |
 | Three consecutive passes end with a timeout | Cache dropped; discovery after `D(1)` = 2 s. |
+| Revalidation re-reads cached record `0007h` and its bytes match | Record revalidated; cache age reset; readings continue. |
+| Revalidation of `0007h` returns sensor number `31h` where `30h` was cached, with Repository Info count and timestamps unchanged (same-second replacement) | Cache dropped; every reading of the interface Unavailable; discovery runs as *rediscovery eligible*. |
+| Revalidation of `0007h` returns M = 2 where 1 was cached | Same as above; decode fields are never patched in place. |
+| Revalidation header read of `0007h` returns `CBh` | Same as above. |
+| Revalidation times out once | Cache kept; next pass samples normally. |
+| Repository Info checks and revalidations all fail for 180 s after the last success | Cache dropped; readings Unavailable; discovery under the cadence. |
+| Repository Info checks fail but revalidations keep matching | Cache kept; each match resets the 180-second age. |
 | Record type `02h` (Compact), `03h` (event-only) or `C0h` (OEM) | Header read only; no body read; not published. |
 | Linearization `07h` (1/x) or `70h` | Not published. |
 | Units 1 `C0h` (no analog reading), `08h` (rate per µs) or `01h` (percentage) | Not published. |
@@ -576,6 +628,8 @@ the Full Sensor Record bytes 1 onward.
 | First header read (Record ID `0000h`) returns `CBh` and the reported record count is 12 | Discovery ends *rediscovery eligible*. |
 | Header read succeeds with next Record ID `0013h`, body read returns `CAh` | Record skipped, *needs incremental read*; enumeration continues at `0013h`. |
 | Header read succeeds, body read returns `CBh` | Discovery ends *rediscovery eligible*; nothing published. |
+| Header read succeeds, body read returns `FFh` | Discovery ends *rediscovery eligible*; nothing cached or published; retried after `D(1)` = 2 s. |
+| Header read succeeds, body read returns `C7h`, `C8h` or `C9h` | Record skipped, *needs incremental read*; enumeration continues. |
 | Repository Info record count or timestamp differs after enumeration | Result discarded; *rediscovery eligible*. |
 | Two selected records with key (`20h`, `00h`, `30h`) | Both dropped. |
 | Get Device ID Additional Device Support `01h` (no SDR Repository) | *Unsupported on this interface*; no Get SDR sent. |
@@ -583,6 +637,8 @@ the Full Sensor Record bytes 1 onward.
 | Get Device ID IPMI Version `10h` | *Unsupported on this interface*. |
 | Repository Info SDR Version `01h` | *Unsupported on this interface*. |
 | Repository Info completion `D0h` | *rediscovery eligible*. |
+| Get Device ID or Repository Info completion `C3h` or `FFh` | *rediscovery eligible*; retried after `D(1)` = 2 s, not Unsupported. |
+| Get Device ID completion `C1h` | *Unsupported on this interface*. |
 | Enumeration selects no record | Empty cache; no Get Sensor Reading sent; no error. |
 | Windows: no `Microsoft_IPMI` instance, or only instances with `Active` FALSE | Unsupported on this machine; no method call. |
 | Windows: `BMCAddress` `22h` | Unsupported on this interface. |
@@ -625,7 +681,10 @@ the Full Sensor Record bytes 1 onward.
    Enabling them needs a decision on Reserve SDR Repository contention
    with other requesters (Safety notes), a chunk size and a retry bound.
    A BMC observation showing `CAh` on whole-record reads would show the
-   need.
+   need. A BMC that signals the size limit with `FFh`, which S1 §33.12
+   allows, is treated as a transient error and never completes
+   discovery, so it yields no readings until incremental reads are
+   specified.
 5. Non-blocking for #2525 Experimental scopes: presentation keeps BMC
    temperatures under the BMC's own label and out of every headline or
    CPU reading.
@@ -654,8 +713,9 @@ the Full Sensor Record bytes 1 onward.
 9. Non-blocking for #2525 Experimental scopes: cadence values are product
    policy and can change without a hardware fact.
    No source states how often a BMC refreshes its stored readings. The
-   2-second pass interval, the 5-second wait and the 60-second staleness
-   check are chosen, not documented.
+   2-second pass interval, the 5-second wait, the 60-second staleness
+   check, one record revalidation per pass and the 180-second cache age
+   bound are chosen, not documented.
 10. Non-blocking for #2525 Windows scope: the driver binds only through
     `ACPI\IPI0001` in the observed package, and a host without that
     device has no instance, which is handled as Unsupported.
@@ -668,4 +728,4 @@ the Full Sensor Record bytes 1 onward.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; the cache expires 180 seconds after its last successful validation; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact. |
