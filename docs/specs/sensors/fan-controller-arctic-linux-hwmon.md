@@ -31,7 +31,7 @@ reuses its resume rule.
 | S4 | Linux [`drivers/hwmon/arctic_fan_controller.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/arctic_fan_controller.c), Git blob `dbe84cd93c0837fc91c191f50b057f15d16f3335` (file SHA-256 `9082e01f02f7c3e8d348123124f7dec9ac956655b4b004407405f48809af167b`, the same blob at v7.2), GPL-2.0-or-later; compared with [v7.4-rc4](https://github.com/torvalds/linux/blob/v7.4-rc4/drivers/hwmon/arctic_fan_controller.c), blob `e2e0bb8f2a7fc1cc24aaf9bbc08ddd4b059018eb` (SHA-256 `dd3b39944995c57c7c43eb9661bf1f0dac9a81327fbdae9208585eb3ab38d723`), GPL-2.0-or-later OR BSD-2-Clause; and the `SENSORS_ARCTIC_FAN_CONTROLLER` entry of [`drivers/hwmon/Kconfig` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/Kconfig) | **lead-only (copyleft)** for the module name `arctic_fan_controller`, the dependency on USB HID, the HID match (USB transport only, `3904:F001`), the HID driver name `arctic_fan`, the hwmon name `arctic_fan`, the attribute set and modes, the absence of label attributes, the cached read without USB traffic, the zero initial RPM values, the accepted status report (report ID `0x01`, exactly 32 bytes) and the ignored reports, the absence of any output report outside a `pwmN` write, the `pwmN` write path and its one-second acknowledgement wait, the HID connection without a `hidraw` node, the resume handling that leaves the RPM values untouched, and the hwmon parent. v7.4-rc4 differs only in the initial `pwm` cache value, an allocation helper and the license; the fan read contract is identical. |
 | S5 | Linux commits [`e28d0c73d4d7`](https://github.com/torvalds/linux/commit/e28d0c73d4d7adc9cd3747d81fdc7338217f9a0c) (driver added, May 2026, first in v7.2), [`d17832c1c97b`](https://github.com/torvalds/linux/commit/d17832c1c97b0a7af780ac7d500b5412d9edabd1) (initial `pwm` cache set to the 40 % factory default) and [`a6a362213998`](https://github.com/torvalds/linux/commit/a6a3622139981f84d600d855d26a55794af29ee5) (dual license), commit messages | **lead-only (copyleft)**: the device never changes its duty on its own; the acknowledgement latency measured by the author was at most about 563 ms over 500 writes; the 40 % factory default applies after power-on and after a power-loss resume; ARCTIC is the sole author of the in-tree driver. |
 | S6 | Linux [`drivers/hid/hid-core.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hid/hid-core.c) (file SHA-256 `217a2ee1d59d93fd7c5772b9193d4d3c0e3b7d5d24c9bcd985cb59c172751577`) and [`include/linux/hid.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/linux/hid.h) (SHA-256 `6bd34b0fc374a7bf15ad66f5a579c9a576d811d2841f1b1d77a818161121214a`): device naming, `HID_ID` uevent, driver `new_id` attribute, connect options | **lead-only (copyleft)**: HID device sysfs name `<bus>:<vendor>:<product>.<seq>` with four uppercase hex digits each; `HID_ID` uevent `<bus>:<vendor>:<product>` with four, eight and eight hex digits; every HID driver accepts extra IDs through `new_id`; a `hidraw` node is created only when the binding driver requests it. |
-| S7 | Linux [`drivers/hwmon/hwmon.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c), file SHA-256 `c42d168282e8dbbacb52e3b78fd1fa6f7a43a35a4600b2f619f88a4dcfb31e49`, attribute show and store | **lead-only (copyleft)**: one per-device lock is held across every attribute read and every attribute write, so a read waits while another process's `pwmN` write is in progress. |
+| S7 | Linux [`drivers/hwmon/hwmon.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c), file SHA-256 `c42d168282e8dbbacb52e3b78fd1fa6f7a43a35a4600b2f619f88a4dcfb31e49`, attribute show and store | **lead-only (copyleft)**: one per-device lock is held across every attribute read and every attribute write, so a read waits while another process's `pwmN` write is in progress, and behind every queued write in turn. |
 | S8 | linux-hardware.org [device `usb:3904-f001`](https://linux-hardware.org/?id=usb:3904-f001) and [probe `041f2c7b2f`](https://linux-hardware.org/?probe=041f2c7b2f) with its [`sensors` log](https://linux-hardware.org/?log=sensors&probe=041f2c7b2f), retrieved 2026-11-29 (log HTML SHA-256 `2fea17430e4658c81890c78a2b5a834f0f7847df3b3e3a3a32a85c81985c9cc2`) | Independent observation, not maintainer-accepted. CachyOS, kernel `7.2.2-1-cachyos`, ASRock X870 Taichi Creator. USB `3904:f001` "ARCTIC (HK) ARCTIC Fan Controller", interface class `03-00-00` on `usbhid`. Chip `arctic_fan-hid-3-6` on a HID adapter with ten unlabelled fan channels: 823, 441, 1000, 1000, 1000, 0, 0, 0, 0, 0 RPM, and `pwm` entries. |
 | S9 | Michael Larabel, [*ARCTIC Fan Controller: The Best Fan Controller For Linux Desktops*](https://www.phoronix.com/review/arctic-fan-controller), Phoronix, August 17, 2026, pages 1 and 2 | Independent observation, not maintainer-accepted. The driver is upstream in Linux 7.2; on Ubuntu with a 7.2 kernel built with `CONFIG_SENSORS_ARCTIC_FAN_CONTROLLER`, all ten channels appear and work with hwmon consumers such as CoolerControl. Product announced at the end of July 2026, priced at 8.99 USD. |
 | S10 | LibreHardwareMonitor at commit [`2808d80564b6`](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/2808d80564b6761e1b01f42fabfd966ed695fcbc/LibreHardwareMonitorLib/Hardware/Controller), `Hardware/Controller`: `Arctic/README.MD` (SHA-256 `6f13fca3f715496e5a01a931d885ed39ff11f44621326394fb89357b154fd007`), `Arctic/ArcticFanController.cs` (`d199f416e5422ec9ebe72734c5d14edd9a66a2e374ebb2f34619acf28366eb4d`), `Razer/RazerFanController.cs` (`be4f58d20270690070a2e8b5ad420b1c216a1504ec883c5f429d06775501b8eb`), `Razer/RazerGroup.cs` (`afced588f062e45eb3de9183da4f540c1e0f9258b148ee0a321f0399ade03535`), `AeroCool/P7-H1.cs` (`5312c3b860c0d1a05a5bd80ad1500ea904825d546faa37dadf6321abd6e90271`), `AeroCool/AeroCoolGroup.cs` (`63e2fe0120ffeaa77ba9b603ae18bd7d322f118d045707607ff35075fde53c3e`), `Heatmaster/HeatmasterGroup.cs` (`43761a0a0fad37150f24a0697c89c4065b696bf5431c170ceae00fb8219851ee`), `TBalancer/TBalancer.cs` (`184f9f83d1d1ac8876399ebea1b103b6c181dba46c5940e4b785cd0769c0be44`), `TBalancer/TBalancerGroup.cs` (`cee338025f3df7713b085445ea9b9297193ba8d0482770f9c0ecd1cd9e93c815`); `Hardware/Mutexes.cs`, named mutexes | **lead-only (copyleft)**, used only for the Target inventory and the Windows notes: the ARCTIC status report also carries the current duty of each channel in bytes 1–10; LibreHardwareMonitor opens the ARCTIC device on Windows, writes duty values for every channel while it controls, and writes a fixed 30 % to every channel when it closes; the Razer, AeroCool, Heatmaster and T-Balancer identities, transports and request patterns in the Target inventory. |
@@ -54,7 +54,7 @@ are evidence.
 | --- | --- | --- | --- | --- |
 | 1 | Corsair Commander Pro, Obsidian 1000D controller (outside the LHM comparison inventory) | USB HID `1B1C:0C10`, `1B1C:1D00` (S13) | Linux in-tree `corsair-cpro` since v5.9, hwmon `corsaircpro`: four external temperature probes, six fans, three SATA voltages. Every input read is a device request; the `hidraw` node stays available and a concurrent `hidraw` user can swap replies. (S13) | Not specified here. Follow-up: a separate live-query specification in the pattern of the [Corsair PSU specification](psu-corsair-hxi-rmi-linux-hwmon.md). Highest installed-base candidate. |
 | 2 | Corsair Commander Core, Commander Core XT (outside the LHM comparison inventory) | USB, identity not recorded here | No in-tree Linux hwmon driver at v7.4-rc4 (S16). Windows access would share the device with Corsair iCUE, whose arbitration is unknown (see the Corsair PSU specification, Open question 1). | Unsupported. Follow-up. |
-| 3 | Razer PWM PC Fan Controller (RZ34-02140) | USB HID `1532:0F3C` (S10), eight PWM headers (S14) | No Linux driver (S16). On Windows every RPM reading is a host feature-report request followed by a feature-report read. LibreHardwareMonitor queries the firmware version when it opens the device, and serializes its requests with the named mutex `Global\RazerReadWriteGuardMutex`. Razer Synapse controls the device. (S10, S14) | Unsupported. Follow-up: needs evidence that the speed query changes no channel mode or duty, and Synapse arbitration evidence. |
+| 3 | Razer PWM PC Fan Controller (RZ34-02140) | USB HID `1532:0F3C` (S10), eight PWM headers (S14) | No Linux driver (S16). On Windows every RPM reading is a host feature-report request followed by a feature-report read. LibreHardwareMonitor queries the firmware version when it opens the device, and serializes its requests with a named global mutex. Razer Synapse controls the device. (S10, S14) | Unsupported. Follow-up: needs evidence that the speed query changes no channel mode or duty, and Synapse arbitration evidence. |
 | 4 | ARCTIC Fan Controller (ACFAN00351A) | USB HID `3904:F001` (S1, S2, S8) | Unsolicited status report about once per second. Linux in-tree `arctic_fan` since v7.2. (S1, S2, S4) | This specification. Linux bound hwmon: Experimental. Windows direct HID and Linux `hidraw`: Unsupported (see Detection). Windows follow-up shares the passive input-report mechanism with row 5 and the Kraken Windows blocker (S11). |
 | 5 | AeroCool P7-H1 hub | USB HID vendor `2E97`, products `0x1001`–`0x1008` (product minus `0x1000` is the hub number), interface 2 (S10); five fan connectors (S15) | No Linux driver (S16). Unsolicited 16-byte input reports with report ID 0 carry five RPM values; no host request. Monitoring only: the hub does not control fan speed (S15). (S10) | Unsupported. Follow-up: Windows passive HID read, together with the ARCTIC Windows follow-up. |
 | 6 | Heatmaster (legacy serial controller) | Silicon Labs CP210x USB-to-UART bridge `10C4:EA60`, a generic identity shared by unrelated devices (S10, S17) | Serial port at 38400 baud with text commands. Detection writes a probe byte and a text query to every port with that generic identity. After detection LibreHardwareMonitor also sends a write command that sets the device's update rate to 2 Hz. (S10) | Unsupported. Detection would write to devices that are not known to be a Heatmaster, and the evidenced read path changes device configuration. Follow-up only if a device-specific identity and a write-free read are evidenced. |
@@ -167,20 +167,37 @@ read.
 3. Read `fan1_input` through `fan10_input` in channel order, between
    the clock reads of the resume rule below. Read no other attribute in
    a sample.
-4. Time limit (product policy). Before each input read, if more than
+4. Stop rule (product policy). Before each input read, if more than
    1.5 s of `CLOCK_MONOTONIC` time has passed since the sample start
    of the resume rule, mark that channel and every later channel
    Unavailable for this sample and read nothing more from that
-   endpoint until the next sample. A read can wait behind another
-   process's `pwmN` write for up to about one second (S4, S7); the
-   limit bounds a sample to about one such wait after it is reached.
-5. A failed read makes only that channel Unavailable for the sample.
+   endpoint in this sample.
+5. Per-sample deadline (product policy). A sample of an endpoint that
+   has not finished 3 s of `CLOCK_MONOTONIC` time after it started is
+   discarded: every channel of that endpoint is Unavailable for it,
+   and values read earlier in it are not published, also if the sample
+   finishes later. A blocked sysfs read cannot be cancelled; its worker
+   waits for it to return, no new sample of that endpoint starts
+   meanwhile, and the endpoint stays Unavailable until a later sample
+   finishes within its deadline.
+
+   Blocking time. Without another writer a read does not wait: it
+   copies cached values and performs no USB transfer (S4). Every
+   `pwmN` write holds the per-device lock that reads also take, for
+   its output report and up to the one-second acknowledgement wait
+   (S4, S7). A read therefore waits behind each queued write in turn.
+   With one queued writer the wait is about one second, so the stop
+   rule ends the sample within about 2.5 s, inside the deadline. With
+   several queued writers, or a tool that writes continuously, the wait
+   has no bound; the stop rule and the deadline bound what the
+   application publishes, not how long its worker waits.
+6. A failed read makes only that channel Unavailable for the sample.
    Never substitute zero.
-6. Parse each input as an unsigned decimal integer from 0 through
+7. Parse each input as an unsigned decimal integer from 0 through
    65535. A value of 0 is an Inactive Fan Reading, a positive value an
    Active Fan Reading. Malformed text or a value outside that range is
    an Invalid Fan Reading.
-7. Resume and first-observation rule: apply the resume rule of S11
+8. Resume and first-observation rule: apply the resume rule of S11
    (NZXT Kraken X42–X72 specification revision 2, Quirks, steps 1–7)
    unchanged, with ten inputs in step 2 instead of three, the same
    50 ms, 100 ms and 3 s parameters, and a per-endpoint recorded clock
@@ -197,7 +214,7 @@ read.
    appears as a new HID device and receives the first-observation hold.
    The rule does not detect a device that stays bound but stops
    reporting; see Open question 3.
-8. Keep channels 1–10 as ten fan channels of one controller. A channel
+9. Keep channels 1–10 as ten fan channels of one controller. A channel
    reading 0 RPM is normal: nothing connected to the header, a fan
    without a tachometer signal, or a stopped fan all read 0, and the
    device reports no presence information (S1, S4, S8). Present it as
@@ -206,8 +223,15 @@ read.
 Cadence and cost. A read costs one sysfs file read and no USB traffic
 (S4). The values change at most about once per second (S1). Sample at
 most once per second per controller, and only while the readings are
-requested (visible, or an explicit background consumer). Run the reads
-off any UI thread, because of the wait in step 4.
+requested (visible, or an explicit background consumer).
+
+Sampling design (product policy). Read every endpoint, including its
+qualification reads, on a worker off any UI thread. Keep at most one
+outstanding sample per endpoint: a new sample starts only after the
+previous one has returned, and at most once per second. A result that
+returns after its deadline is discarded (step 5). One endpoint's
+blocked reads never delay another endpoint's sample or any other
+sensor collection.
 
 Attribution. Each qualified HID device is one controller. Readings from
 different controllers are never merged. The `hwmonN` number and the HID
@@ -221,7 +245,8 @@ found again and its first-observation hold ends.
 - Linux fan-control tools (CoolerControl, scripts writing `pwmN`) write
   through the same hwmon endpoint (S9). Their writes do not change any
   value this scope reads, but a read waits while a write awaits its
-  acknowledgement (S7); step 4 bounds that.
+  acknowledgement, behind each queued write in turn (S4, S7); steps 4
+  and 5 bound what is published.
 - While the driver is bound there is no `hidraw` node, so user-space
   tools that open `hidraw` cannot reach the device (S4, S6).
 - ARCTIC ships no Linux control software. On Windows, SignalRGB and
@@ -271,6 +296,7 @@ S8 observation.
 | `fan4_input` fails with `EIO` | Fan 4 Unavailable, not 0; other channels preserved. |
 | `fan7_input` malformed, negative or `65536` | Fan 7 Invalid Fan Reading; siblings preserved. |
 | The read of `fan3_input` returns after 1.6 s since the sample start | Fans 1–3 published if the resume rule allows; fans 4–10 Unavailable for this sample; no further reads of that endpoint until the next sample. |
+| Two other processes queue `pwmN` writes; the read of `fan2_input` is still blocked 3 s after the sample started and returns after 4.2 s | Every channel of that endpoint Unavailable from the deadline, including fan 1; the late result is discarded; no new sample of that endpoint starts until the blocked read returns; other endpoints keep sampling. |
 | `fan1_label` present | Endpoint Unavailable; no input reads. |
 | `fan10_input` absent, or `fan11_input` present | Endpoint Unavailable; no input reads. |
 | hwmon `name` `arctic_fan` whose HID parent is `0003:3904:F002.0004` | Not this scope; no input reads. |
@@ -352,4 +378,4 @@ S8 observation.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for the Experimental Linux `arctic_fan` hwmon scope on USB `3904:F001`: ten fan RPM channels, no labels, no host-to-device traffic, the reused Kraken resume and first-observation rule, a 1.5 s per-sample time limit for reads that wait behind another process's `pwmN` write, and the 0 RPM Inactive classification. Rank and disposition every #2530 target and the adjacent USB fan hubs. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for the Experimental Linux `arctic_fan` hwmon scope on USB `3904:F001`: ten fan RPM channels, no labels, no host-to-device traffic, the reused Kraken resume and first-observation rule, a 1.5 s stop rule and a 3 s per-sample deadline for reads that wait behind other processes' `pwmN` writes (unbounded with several queued writers), the off-UI sampling design with one outstanding sample per endpoint and discarded late results, and the 0 RPM Inactive classification. Rank and disposition every #2530 target and the adjacent USB fan hubs. |
