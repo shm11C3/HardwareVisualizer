@@ -523,7 +523,10 @@ inside a sampling pass.
    - It runs between passes and never inside one, with the same request
      bound and one-outstanding-request rule. Passes due while it runs are
      delayed, not failed. The existing cache stays in use and its
-     readings stay published throughout.
+     readings stay published, but the step 8 per-record bound still
+     applies: if any cached record reaches 300 s while the rediscovery
+     runs, the interface's readings become Unavailable at once, without
+     waiting for the rediscovery to finish.
    - When it completes, its result replaces the cache in one step. Every
      record in the new cache gets the completion time as its last
      validated time.
