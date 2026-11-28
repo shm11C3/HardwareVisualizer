@@ -146,11 +146,10 @@ Bytes 0, 13, 15, 20–21 and 32–63 are not described by any source.
 
 ### Other commands (never sent)
 
-- Queries with request bytes `0xD0 0x32` (fan configuration) and
-  `0xD0 0x33` (fan temperature configuration); both leads accept a
-  reply to `0x33` whose byte 1 is `0x32`. Firmware-version queries use
-  a different first byte. A 185-byte feature report `0x52` holds
-  lighting state. (S5, S7)
+- The device also answers fan-configuration, fan-temperature-configuration,
+  firmware-version and lighting-state queries. No candidate read needs
+  them, so this specification does not describe their request bytes,
+  and the application never sends any of them (S5, S7).
 - The device also accepts configuration writes. No read transaction
   needs them, so this specification does not describe them, and the
   application never sends any of them (S5, S7).
