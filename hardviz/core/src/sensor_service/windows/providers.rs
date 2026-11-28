@@ -254,7 +254,7 @@ mod tests {
   use super::*;
   use crate::infrastructure::providers::windows::pawn_io::cpu::ccd_temperature::{
     synthetic_dragon_range_target, synthetic_fire_range_target, synthetic_genoa_target,
-    synthetic_raphael_target, synthetic_target,
+    synthetic_raphael_target, synthetic_storm_peak_target, synthetic_target,
   };
 
   #[test]
@@ -321,6 +321,8 @@ mod tests {
       synthetic_dragon_range_target(),
       synthetic_fire_range_target(),
       synthetic_genoa_target(),
+      // Storm Peak rev 1, Synthetic fixture acceptance row 8 (module).
+      synthetic_storm_peak_target(),
     ] {
       let now = uptime_ms();
       let mut providers = Providers::new();
