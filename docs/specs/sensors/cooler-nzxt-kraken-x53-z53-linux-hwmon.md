@@ -34,7 +34,9 @@ request to the cooler.
 | S8 | Linux [`drivers/hwmon/nzxt-smart2.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/nzxt-smart2.c), Git blob `efc78a8f58c88c6e7aaa373be3451fe2a80a0146` (file SHA-256 `297a610a31d7f966658803a1fed636fb68511bc20bd0c4a95afc9b0a627d7d5f`), and the commits adding its USB IDs: [`53e68c20aeb1`](https://github.com/torvalds/linux/commit/53e68c20aeb1) (v5.17), [`887b22ec07e5`](https://github.com/torvalds/linux/commit/887b22ec07e5) (v6.1), [`e247510e1baa`](https://github.com/torvalds/linux/commit/e247510e1baa) (v6.3), [`4a148e9b1ee0`](https://github.com/torvalds/linux/commit/4a148e9b1ee0) (v6.4), [`246e6426a87e`](https://github.com/torvalds/linux/commit/246e6426a87e) (v6.11) | **lead-only (copyleft)**, used only for the Smart Device V2 row: identities, hwmon name, labels, the bind-time and reset-resume commands, and the read behavior recorded under that row's blockers. |
 | S9 | linux-hardware.org hardware probes, sensors logs and device lists retrieved 2026-11-29: [`9a96e1449e`](https://linux-hardware.org/?probe=9a96e1449e), [`a2f9603dff`](https://linux-hardware.org/?probe=a2f9603dff), [`fcb2f540af`](https://linux-hardware.org/?probe=fcb2f540af), [`89df77f290`](https://linux-hardware.org/?probe=89df77f290), [`dd80673855`](https://linux-hardware.org/?probe=dd80673855), [`61ee943f7d`](https://linux-hardware.org/?probe=61ee943f7d) | Independent observations, not maintainer-accepted. Details in Evidence. |
 | S10 | [NZXT Kraken X42–X72 specification](cooler-nzxt-kraken-x42-x72.md) revision 2 (commit `6cbd2952`): Sources S2, S4, S10, S11, S12, S14 and S15, sections Quirks (resume rule), Windows HID transport and Generation inventory | Repository specification. Reused for the generic hwmon ABI (primary there), the HID device name, `HID_ID` and `new_id` facts (lead-only there), NZXT's statement that CAM needs exclusive access (primary there), the Windows HID facts (primary there), the clock facts and the resume rule. |
-| S11 | [Corsair HXi/RMi specification](psu-corsair-hxi-rmi-linux-hwmon.md) revision 1 (commit `7769e99a`), Read procedure step 5 | Repository specification. The timeout limit below follows the same product policy. |
+| S11 | [Corsair HXi/RMi specification](psu-corsair-hxi-rmi-linux-hwmon.md) revision 1 (commit `7769e99a`), Read procedure step 5, Sources S5 and S6, and Per-read transactions | Repository specification. The stop rule below follows the same product policy. Reused for the lead-only fact that the hwmon core serializes attribute reads of one hwmon device from v6.19 (S5, S6 there). |
+| S12 | Linux [`drivers/hwmon/hwmon.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c), Git blob `10d2df3efdfaeedf269a9535d007a15324d3659a`, attribute and label show paths | **lead-only (copyleft)**: the hwmon core holds one per-device lock across every attribute read, including label reads, and waits for it without interruption. |
+| S13 | Linux [`drivers/hid/usbhid/hid-core.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hid/usbhid/hid-core.c) (blob `96b0181cf8194fd6a90a2af3edc434d92b7ca5ea`, output report path), [`drivers/usb/core/message.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/usb/core/message.c) (blob `0cd6dd2b6334bc6025d89f6ed199639393cf229c`, synchronous interrupt transfer) and [`include/linux/usb.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/linux/usb.h) (blob `49ab8dbb885f65d262259a1cae938b7ab20998a0`, control set timeout) | **lead-only (copyleft)**: a HID output report on a USB device with an interrupt OUT endpoint is sent as a synchronous interrupt transfer that waits up to 5000 ms for completion, without interruption; a device without an interrupt OUT endpoint fails the send at once. |
 
 ## Evidence
 
@@ -96,7 +98,7 @@ gates; Open question 7 records what that admits.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Linux, already bound `nzxt-kraken3` endpoint, stream group (`1E71:2007`, `1E71:2014`): `temp1`, `fan1` | Public ABI: S1, S10 (S2 there). Lead-only S2: USB match, driver name `nzxt_kraken3`, hwmon name `x53`, labels and visibility, status report decode, two-second staleness in jiffies and its errors, the first-report wait at bind, initialization commands sent by the kernel at bind and reset-resume, no command at read or unbind, `hidraw` retention. Lead-only S3: availability since v6.9 and an unchanged read path through v7.3. Lead-only S4: driver directory name, report delivery to the driver and `hidraw`. Lead-only S5: the interval byte encoding and the hwmon-first behavior of liquidctl. Lead-only S10 (S14 there): jiffies exclude suspended time, which the resume rule depends on. Independent observations S9 `9a96e1449e`, `a2f9603dff`, `fcb2f540af`, `89df77f290`, `dd80673855` (kernels 6.9.5 to 6.17.7, five boards) corroborate identity `1E71:2014`, the chip name, the HID adapter, both labels, the absent fan channel and plausible values; none is maintainer-accepted. No observation of `1E71:2007`. No maintainer-accepted hardware dump exists. | Experimental |
-| Linux, same driver, query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`): `temp1`, `fan1`, `fan2` | Everything in the row above that is not stream-group specific, with hwmon names `z53`, `kraken2023`, `kraken2023elite`, `kraken2024elite`. Lead-only S2: a read that finds the cached values older than two seconds makes the driver send one status request and wait up to two seconds for the status report; concurrent readers share one request; a fault report makes every later read send a request. Lead-only S5: that request is the cooler's "get cooling info" operation, the response is the status report, and liquidctl uses the same request for its own monitoring. Lead-only S3: availability v6.9 (`3008`), v6.10 (`300E`, `300C`), v7.3 (`3012`). Independent observation S9 `61ee943f7d` (kernel 6.14.2) corroborates identity `1E71:300C`, the chip name `kraken2023elite`, all three labels and plausible values; it is not maintainer-accepted. No observation of `3008`, `300E` or `3012`. See Open question 1 for the request's side effects. | Experimental |
+| Linux, same driver, query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`): `temp1`, `fan1`, `fan2` | Everything in the row above that is not stream-group specific, with hwmon names `z53`, `kraken2023`, `kraken2023elite`, `kraken2024elite`. Lead-only S2: a read that finds the cached values older than two seconds makes the driver send one status request, a synchronous USB transfer of up to 5 s, and then wait up to two seconds for the status report; readers queued behind a successful request share it, while a failed request leaves the cache old for the next reader; a fault report makes every later read send a request. Lead-only S12, S13 (and S11 for v6.19): the 5 s uninterruptible send and the hwmon core lock that serializes all reads of the endpoint. Lead-only S5: that request is the cooler's "get cooling info" operation, the response is the status report, and liquidctl uses the same request for its own monitoring. Lead-only S3: availability v6.9 (`3008`), v6.10 (`300E`, `300C`), v7.3 (`3012`). Independent observation S9 `61ee943f7d` (kernel 6.14.2) corroborates identity `1E71:300C`, the chip name `kraken2023elite`, all three labels and plausible values; it is not maintainer-accepted. No observation of `3008`, `300E` or `3012`. See Open question 1 for the request's side effects. | Experimental |
 | `pwm1`, `pwm2`, `pwmN_enable`, `tempN_auto_pointM_pwm`, debugfs | Writable control attributes and the firmware version (S1, S2). | Not read and never written. |
 | Linux `hidraw` access to these identities | The bound driver owns initialization and the status exchange; a second host shares the report stream (S4). | Unsupported |
 | Windows direct HID access to these identities | Stream group needs host initialization writes, query group needs a host status request for every reading (S2, S5), and CAM needs exclusive access (S10). | Unsupported |
@@ -172,7 +174,8 @@ the listed bytes followed by zeros.
   exist on both groups and `pwm2` and `pwm2_enable` on the query group,
   with mode `0644`; the curve attributes are write-only. (S1, S2)
 - Label and `name` reads always succeed and cause no device traffic.
-  (S2)
+  (S2) From v6.19 a label read still waits for the hwmon core lock
+  below, so it can block behind other readers' input reads. (S11, S12)
 - Every input of one endpoint is served from one cache with one
   timestamp, one fault state and one staleness window of two seconds
   measured in kernel jiffies. When the cache is younger than the window,
@@ -190,14 +193,38 @@ the listed bytes followed by zeros.
 
   The stream group never sends a command on a read. (S2)
 - Query group, cache older than the window: the read takes a per-device
-  lock, checks the cache again and, if it is still old, sends the
-  status request and waits up to 2 s for the next status report. No
+  request lock, checks the cache again and, if it is still old, sends
+  the status request and then waits up to 2 s for the next status
+  report. The request lock is held across the send and the wait. No
   report fails the read with `ETIMEDOUT`. A fault report fails it with
   `ENODATA` and does not refresh the cache, so every later read sends
   a request again. A reader that waited behind the lock for another
-  reader's request uses that result without a request of its own.
-  (S2)
-- The waits are interruptible; an interrupted read fails. (S2)
+  reader's successful request uses that result without a request of
+  its own; after a failed request the cache stays old, so the next
+  queued reader sends its own request. (S2)
+- Sending the status request is a separate, earlier step than the
+  2 s response wait. The driver sends it under a second driver lock
+  that it waits for without interruption, as a synchronous USB
+  interrupt transfer that itself waits up to 5000 ms without
+  interruption. A send that does not complete in that time fails the
+  read without the response wait. (S2, S13)
+- Time one query-group read can spend in its own work: up to 5 s for
+  the send plus up to 2 s for the response, 7 s in total. A
+  stream-group read spends up to 2 s, and only before the first report
+  since bind. (S2, S13)
+- Waiting behind other readers: from v6.19 the hwmon core serializes
+  every attribute read of the endpoint, labels included, with a lock
+  it waits for without interruption (S11, S12). Before v6.19 the
+  driver's request lock serializes query-group requests and its wait
+  is interruptible (S2). Each queued reader of a non-responding
+  query-group cooler can hold the endpoint for up to 7 s and leave the
+  cache old for the next one, so a read that queues behind N such
+  readers can wait about N × 7 s before its own work starts (from
+  v6.19, N × 2 s on a stream-group endpoint before its first
+  report). The number of other readers is outside the application's
+  control, so no fixed bound exists for one read. (S2, S12, S13)
+- The driver's 2 s waits and its request-lock wait are interruptible;
+  an interrupted read fails, also after the request was sent. (S2)
 - The driver keeps the HID device open so that input reports are
   received continuously, and keeps the `hidraw` node available to
   user-space tools. The hwmon device is registered with the HID device
@@ -217,28 +244,56 @@ the listed bytes followed by zeros.
    `new_id`.
 3. Read the inputs of the group one at a time in this order:
    `temp1_input`, `fan1_input`, then on the query group `fan2_input`.
-   Read them between the clock reads of the resume rule (step 7).
-4. A failed read makes that channel Unavailable for the sample. Never
-   substitute zero. If the failure is `ENODATA` or `ETIMEDOUT`, also
-   mark every remaining channel of that endpoint Unavailable for this
-   sample and read no further input of it until the next sample
-   (product policy, after S11). Both errors report the endpoint's one
-   shared cache state, so the remaining reads would fail the same way;
-   stopping bounds a sample to one status request and about one 2 s
-   wait per endpoint, plus any wait behind another reader's request.
-   Any other failure affects only its channel.
-5. Temperature: parse the text as a signed decimal integer and divide
+   Read them between the clock reads of the resume rule (step 8).
+4. Stop rules (product policy, after S11). Measure each input read
+   with `CLOCK_MONOTONIC` from just before it starts to just after it
+   returns.
+   - A failed read, with any error including `EINTR`, makes that
+     channel Unavailable and also every remaining channel of the
+     endpoint for this sample; read no further input of it until the
+     next sample. Never substitute zero. On the query group a failed
+     read can have sent a request and left the cache old, so a further
+     read in the same sample would send another one.
+   - A read that took more than 1 s keeps its value, if it succeeded,
+     but every remaining channel of the endpoint is Unavailable for
+     this sample and is not read.
+
+   Why this enforces the request limit: within one sample the
+   application reads one input of an endpoint at a time, and the query
+   group has three inputs. Take the first read of the sample that sends
+   a request. If it fails or takes more than 1 s, the sample stops.
+   Otherwise it returned just after its status report arrived, and the
+   cache stays fresh for the driver's two-second window from that
+   arrival (S2). The next read starts at once; it sends a request only
+   if the driver's check comes two seconds, less one jiffies tick,
+   after that arrival, so it has then taken well over 1 s and stops
+   the sample. A third request in one sample would need that read not
+   to stop it, so a sample causes at most two status requests. The
+   second needs a read to wait about two seconds before the driver's
+   check, which only another reader holding the endpoint causes;
+   without other readers a sample causes at most one.
+5. Per-sample deadline (product policy). A sample of an endpoint that
+   has not finished 10 s of `CLOCK_MONOTONIC` time after it started is
+   discarded: every channel of that endpoint is Unavailable for it, and
+   values read earlier in it are not published, also if the sample
+   finishes later. A blocked sysfs read cannot be cancelled; its worker
+   waits for it to return, and the endpoint stays Unavailable until a
+   later sample finishes within its deadline. Without other readers a
+   sample ends within the deadline: at most two reads under 1 s each,
+   then one read of at most 7 s (the stop rules end the sample after
+   it), plus clock reads.
+6. Temperature: parse the text as a signed decimal integer and divide
    by 1000 for degrees Celsius. Admit −55 through 125 °C inclusive,
    the existing motherboard plausibility range (product policy under
    ADR 0011); omit values outside it and malformed text. The decode
    cannot produce a negative value (S2); the bound keeps one policy
    across Linux temperature sources. A coolant reading at or above
    60 °C is a real value and is never filtered (S5).
-6. Pump and fan: parse the text as an unsigned decimal integer from 0
+7. Pump and fan: parse the text as an unsigned decimal integer from 0
    through 65535. A value of 0 is an Inactive Fan Reading, a positive
    value an Active Fan Reading. Malformed text or a value outside that
    range is an Invalid Fan Reading.
-7. Resume rule: apply the resume rule of S10 (section Quirks, steps 1
+8. Resume rule: apply the resume rule of S10 (section Quirks, steps 1
    to 7, with its 50 ms, 100 ms and 3 s values) unchanged, per
    endpoint, with "the three inputs" read as the inputs that step 3
    reads for this endpoint's group. The clock reads after the inputs
@@ -252,25 +307,37 @@ the listed bytes followed by zeros.
    hold start, as S10 argues. Every newly observed endpoint is held
    for 3 s, which also covers the stream group's first-report wait
    after bind.
-8. Keep the channel roles fixed per endpoint: `temp1` coolant,
+9. Keep the channel roles fixed per endpoint: `temp1` coolant,
    `fan1` pump, `fan2` fan.
 
 Cadence and cost:
 
-- Sample at most once per second per endpoint, and only while the
-  readings are requested (visible, or an explicit background consumer).
-  Run the reads off any UI thread; a read can block for up to 2 s, and
-  on the query group for up to about 4 s when it waits behind another
-  reader's request.
+- Sampling design (product policy). Read every endpoint, including its
+  qualification reads of labels and `name`, on a worker off any UI
+  thread. Keep at most one outstanding sample per endpoint: a new
+  sample starts only after the previous one has returned, and at most
+  once per second. One endpoint's blocked reads never delay another
+  endpoint's sample or any other sensor collection. Sample only while
+  the readings are requested (visible, or an explicit background
+  consumer).
+- Blocking time. One query-group read can spend up to 7 s in its own
+  work (5 s send, then 2 s response wait) and one stream-group read up
+  to 2 s, plus an unbounded wait behind other readers of the same
+  endpoint (Linux hwmon endpoint). The stop rules and the 10 s
+  deadline bound what the application publishes, not how long its
+  worker waits.
 - Stream group: a read causes no device traffic. The cached values
   change at most twice a second.
 - Query group: with the cooler answering normally, all hwmon readers
   together cause at most one status request per endpoint per two
   seconds of non-suspended time, because a refreshed cache serves every
-  read within the window. With a faulty cooler, step 4 limits the
-  application to one request per sample. The request is the same one
-  that `sensors`, CoolerControl or liquidctl in its default hwmon mode
-  cause through the same driver (S5).
+  read within the window. The application's own samples cause at most
+  two requests each, and at most one when no other reader holds the
+  endpoint (step 4). Because a sample starts only after the previous
+  one returned, the application never has more than one request in
+  flight per endpoint. The request is the same one that `sensors`,
+  CoolerControl or liquidctl in its default hwmon mode cause through
+  the same driver (S5).
 
 Attribution: each qualifying HID device is one cooler. Readings from
 different coolers are never merged. The `hwmonN` number and the HID
@@ -341,7 +408,10 @@ endpoint's first-observation hold of the resume rule has ended.
 | Stream-group endpoint with `fan1_input` `0` | Pump Inactive; coolant unchanged. |
 | `temp1_input` fails with `ENODATA` | Every channel of that endpoint Unavailable for this sample; `fan1_input` and `fan2_input` not read; the endpoint stays qualified. |
 | `temp1_input` succeeds, `fan1_input` fails with `ETIMEDOUT` | Coolant published; pump and fan Unavailable; `fan2_input` not read in this sample. |
-| `fan1_input` fails with `EINTR` | Pump Unavailable; coolant and fan preserved. |
+| Query group: `temp1_input` fails with `EINTR` after its request was sent | Every channel Unavailable for this sample; `fan1_input` and `fan2_input` not read, so no second request is sent. |
+| `temp1_input` succeeds in 20 ms, `fan1_input` succeeds after 2.5 s behind another reader | Coolant and pump published; fan Unavailable; `fan2_input` not read in this sample. |
+| Stream group, first read after bind waits 2 s and then succeeds | Coolant published; pump Unavailable for this sample; the first-observation hold withholds the sample anyway. |
+| Query-group sample still blocked 10 s after it started (other readers hold the endpoint) | Every channel of that endpoint Unavailable from the deadline; no new sample of it starts until the blocked one returns; when it returns after 14 s its values are discarded; other endpoints keep sampling. |
 | `fan2_input` malformed, negative or `65536` | Fan is an Invalid Fan Reading; siblings preserved. |
 | `temp1_input` `125000`, then `125100` | Admit 125.0 °C, then omit the coolant channel. |
 | `temp1_input` `61000` | Published as 61.0 °C. |
@@ -363,8 +433,8 @@ endpoint's first-observation hold of the resume rule has ended.
 1. Non-blocking for #2527 Linux hwmon scope: the query group is
    Experimental, the request is the one every hwmon reader of these
    coolers already causes through the in-tree driver since v6.9, and
-   the application adds no new kind of request and at most one per
-   sample.
+   the application adds no new kind of request, at most one per sample
+   without other readers and at most two with them.
    No primary source states that the status request leaves pump, fan,
    lighting and LCD state unchanged. The evidence is lead-only: the
    driver and liquidctl use it as a status query, and liquidctl's
@@ -462,4 +532,4 @@ endpoint's first-observation hold of the resume rule has ended.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental Linux `nzxt-kraken3` hwmon scopes: the stream group (`1E71:2007`, `1E71:2014`; coolant and pump, no device traffic on read) and the query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`; coolant, pump and fan, at most one driver status request per sample). Record the status report layout, the commands the kernel sends at bind, reset-resume and on query-group reads, kernel availability per identity, coexistence with liquidctl, CoolerControl and CAM, the shared-cache stop rule for `ENODATA` and `ETIMEDOUT`, and reuse of the Kraken X42–X72 rev 2 resume rule. Keep `nzxt-smart2` Unsupported with two blockers, and give the Kraken 2024 Plus and every other #2527 generation a disposition. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental Linux `nzxt-kraken3` hwmon scopes: the stream group (`1E71:2007`, `1E71:2014`; coolant and pump, no device traffic on read) and the query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`; coolant, pump and fan, at most one driver status request per sample without other readers and at most two with them). Record the status report layout, the commands the kernel sends at bind, reset-resume and on query-group reads, kernel availability per identity, coexistence with liquidctl, CoolerControl and CAM, the stop rules on any read error and on any read longer than 1 s, the 10 s per-sample deadline and the off-UI sampling design with one outstanding sample per endpoint, the separate 5 s USB send and 2 s response timeouts and the unbounded wait behind other readers, and reuse of the Kraken X42–X72 rev 2 resume rule. Keep `nzxt-smart2` Unsupported with two blockers, and give the Kraken 2024 Plus and every other #2527 generation a disposition. |
