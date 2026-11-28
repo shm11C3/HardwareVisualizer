@@ -171,11 +171,63 @@ pub struct MotherboardFanSpeed {
   pub source: String,
 }
 
+/// One motherboard voltage input, in raw millivolts at the measured chip pin.
+///
+/// `name` is the input's stable channel identity, bound to one register (for
+/// a Super I/O supply pin, the vendor pin mnemonic such as `3VSB`). It never
+/// names a motherboard rail, and no rail name may be derived from it. `source`
+/// names the chip. An input that is read but has no value in this sample keeps
+/// its slot, with `millivolts: None` and an `Unavailable` reason, so consumers
+/// that depend on list position keep the later inputs in place. Raw ADC codes
+/// are diagnostic only and are not part of the reading.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MotherboardVoltage {
+  pub name: String,
+  pub millivolts: Option<u32>,
+  pub availability: SensorAvailability,
+  pub source: String,
+}
+
+impl MotherboardVoltage {
+  /// A published reading.
+  pub fn measured(
+    name: impl Into<String>,
+    millivolts: u32,
+    source: impl Into<String>,
+  ) -> Self {
+    Self {
+      name: name.into(),
+      millivolts: Some(millivolts),
+      availability: SensorAvailability::Available,
+      source: source.into(),
+    }
+  }
+
+  /// An input without a value in this sample, with the reason.
+  pub fn unavailable(
+    name: impl Into<String>,
+    reason: impl Into<String>,
+    source: impl Into<String>,
+  ) -> Self {
+    Self {
+      name: name.into(),
+      millivolts: None,
+      availability: SensorAvailability::unavailable(reason),
+      source: source.into(),
+    }
+  }
+}
+
 /// One round of motherboard sensor readings.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MotherboardSensorSample {
   pub temperatures: Vec<MotherboardTemperature>,
   pub fan_speeds: Vec<MotherboardFanSpeed>,
+  /// Voltage inputs, a kind separate from temperatures and fans: they never
+  /// share labels or positions with them. Absent in replies from a sensor
+  /// service that predates the field.
+  #[serde(default)]
+  pub voltages: Vec<MotherboardVoltage>,
 }
 
 /// One round of CPU / sensor temperature readings, always in raw °C.

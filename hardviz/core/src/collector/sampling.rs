@@ -822,6 +822,7 @@ mod tests {
         status: crate::models::FanSpeedStatus::Inactive,
         source: "NCT6799D / Super I/O".into(),
       }],
+      voltages: Vec::new(),
     };
     let motherboard_collection = MotherboardSensorCollection {
       sample: motherboard_sample.clone(),
