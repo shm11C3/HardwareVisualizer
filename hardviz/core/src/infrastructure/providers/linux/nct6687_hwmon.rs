@@ -13,6 +13,9 @@ const CARBON_BOARD: &str = "MPG X870E CARBON WIFI (MS-7E49)";
 const TOMAHAWK_MAX_BOARD: &str = "MAG B850 TOMAHAWK MAX WIFI (MS-7E62)";
 const ASROCK_VENDOR: &str = "ASRock";
 const B650_STEEL_LEGEND_BOARD: &str = "B650 Steel Legend WiFi";
+/// The DMI baseboard product. The system manufacturer reads `Default string`
+/// and is not read; only the baseboard pair selects the profile.
+const BC_250_BOARD: &str = "AMD BC-250";
 
 /// The chip kind that the bound `nct6683` platform driver publishes as the
 /// hwmon `name` of its endpoint.
@@ -158,7 +161,38 @@ const B650_STEEL_LEGEND_LIMIT_GATE: [&str; 10] = [
   "fan6_min",
 ];
 
-static PROFILES: [BoardProfile; 5] = [
+/// The two thermistor sources that the AMD BC-250 firmware assigns after the
+/// AMD TSI source on `temp1`, which is outside the profile and never opened.
+const BC_250_TEMPERATURE_CHANNELS: [TemperatureChannel; 2] = [
+  TemperatureChannel {
+    channel: 2,
+    label: "Thermistor 14",
+    kind: "4",
+    name: "Thermistor 14",
+  },
+  TemperatureChannel {
+    channel: 3,
+    label: "Thermistor 15",
+    kind: "4",
+    name: "Thermistor 15",
+  },
+];
+/// The AMD BC-250 firmware enables five tachometer inputs on the same fixed
+/// suffixes as the first five B650 Steel Legend WiFi inputs.
+const BC_250_FAN_INPUTS: &[FanChannel] = FAN_INPUTS_1_THROUGH_6.split_at(5).0;
+const BC_250_LIMIT_GATE: [&str; 9] = [
+  "temp2_min",
+  "temp2_max_hyst",
+  "temp3_min",
+  "temp3_max_hyst",
+  "fan1_min",
+  "fan2_min",
+  "fan3_min",
+  "fan4_min",
+  "fan5_min",
+];
+
+static PROFILES: [BoardProfile; 6] = [
   BoardProfile {
     vendor: MSI_VENDOR,
     board: PRO_BOARD,
@@ -201,6 +235,14 @@ static PROFILES: [BoardProfile; 5] = [
     temperatures: &B650_STEEL_LEGEND_TEMPERATURE_CHANNELS,
     fans: &FAN_INPUTS_1_THROUGH_6,
     non_intel_limit_gate: Some(&B650_STEEL_LEGEND_LIMIT_GATE),
+  },
+  BoardProfile {
+    vendor: ASROCK_VENDOR,
+    board: BC_250_BOARD,
+    chip: &NCT6686D,
+    temperatures: &BC_250_TEMPERATURE_CHANNELS,
+    fans: BC_250_FAN_INPUTS,
+    non_intel_limit_gate: Some(&BC_250_LIMIT_GATE),
   },
 ];
 
@@ -1734,5 +1776,443 @@ mod tests {
       &endpoint,
       sample,
     ));
+  }
+
+  // AMD BC-250 cases of superio-nuvoton-nct6686-asrock-linux-hwmon.md rev 2,
+  // section "Synthetic fixture acceptance". Each test names its case.
+
+  /// The S11 observation's EC base `0x0A20` as the decimal instance suffix.
+  /// It is an evidence identity and does not gate a read.
+  const BC_250_OBSERVED_INSTANCE: &str = "nct6683.2592";
+  /// Every attribute the AMD BC-250 profile may open under the endpoint. The
+  /// AMD TSI source on `temp1`, limits, PWM and `fan6_*` are absent.
+  const BC_250_READ_SET: [&str; 12] = [
+    "name",
+    "temp2_input",
+    "temp2_label",
+    "temp2_type",
+    "temp3_input",
+    "temp3_label",
+    "temp3_type",
+    "fan1_input",
+    "fan2_input",
+    "fan3_input",
+    "fan4_input",
+    "fan5_input",
+  ];
+  /// The only DMI attributes that admission may open.
+  const DMI_READ_SET: [&str; 2] = ["board_vendor", "board_name"];
+  const S11_FAN_RPM: [u32; 5] = [0, 2941, 0, 0, 0];
+  const PWM_OUTPUTS: [&str; 5] = ["pwm1", "pwm2", "pwm3", "pwm4", "pwm5"];
+
+  /// Synthetic AMD BC-250 sysfs values derived from the specification's S11
+  /// observation: the AMD TSI source on `temp1` at 64.0 degrees Celsius,
+  /// `Thermistor 14` and `Thermistor 15` at 49.0 degrees Celsius, fan inputs
+  /// 1-5 at 0/2941/0/0/0 RPM, five PWM readback entries and the system
+  /// manufacturer `Default string`. Every limit attribute reads zero.
+  fn bc_250(bios: Option<&str>, instance: &str) -> Fixture {
+    let fixture = Fixture::with_binding(BC_250_BOARD, bios, instance);
+    fixture.write_dmi("sys_vendor", Some("Default string\n"));
+    fixture.write_dmi("product_name", Some("AMD BC-250\n"));
+    for (attribute, value) in [
+      ("temp1_label", "AMD TSI Addr 98h\n"),
+      ("temp1_type", "5\n"),
+      ("temp1_input", "64000\n"),
+      ("temp1_min", "0\n"),
+      ("temp1_max_hyst", "0\n"),
+      ("temp2_label", "Thermistor 14\n"),
+      ("temp2_type", "4\n"),
+      ("temp2_input", "49000\n"),
+      ("temp3_label", "Thermistor 15\n"),
+      ("temp3_type", "4\n"),
+      ("temp3_input", "49000\n"),
+    ] {
+      fixture.write(attribute, value);
+    }
+    fixture.write_fans(&S11_FAN_RPM);
+    for attribute in BC_250_LIMIT_GATE.into_iter().chain(PWM_OUTPUTS) {
+      fixture.write(attribute, "0\n");
+    }
+    fixture
+  }
+
+  impl Fixture {
+    fn write_dmi(&self, attribute: &str, value: Option<&str>) {
+      let path = self.sysfs.join("class/dmi/id").join(attribute);
+      match value {
+        Some(value) => fs::write(path, value).unwrap(),
+        None => fs::remove_file(path).unwrap(),
+      }
+    }
+
+    fn write_fans(&self, rpm: &[u32]) {
+      for (channel, rpm) in (1..).zip(rpm) {
+        self.write(&format!("fan{channel}_input"), &format!("{rpm}\n"));
+      }
+    }
+
+    fn write_bc_250_temperatures(&self, temp2: &str, temp3: &str) {
+      self.write("temp2_input", temp2);
+      self.write("temp3_input", temp3);
+    }
+  }
+
+  fn assert_bc_250_sample(
+    collection: &MotherboardSensorCollection,
+    temperatures: [f32; 2],
+    fan_2_rpm: u32,
+  ) {
+    assert_eq!(collection.availability, SensorAvailability::Available);
+    assert_eq!(collection.fan_support, SensorSupport::Supported);
+    assert_eq!(
+      collection.sample.temperatures,
+      [
+        thermistor("Thermistor 14", temperatures[0]),
+        thermistor("Thermistor 15", temperatures[1])
+      ]
+    );
+    assert_eq!(collection.sample.fan_speeds, fan_inputs(&[(2, fan_2_rpm)]));
+  }
+
+  fn assert_bc_250_s11_sample(collection: &MotherboardSensorCollection) {
+    assert_bc_250_sample(collection, [49.0, 49.0], 2941);
+  }
+
+  /// Case: DMI `ASRock` / `AMD BC-250` with system manufacturer `Default
+  /// string`, one qualifying endpoint on instance `2592` and the S11 values.
+  #[test]
+  fn bc_250_reports_two_thermistors_and_fan_input_2() {
+    let fixture = bc_250(Some("P3.00"), BC_250_OBSERVED_INSTANCE);
+    READS.take();
+    assert_bc_250_s11_sample(&fixture.sample());
+    let dmi = fixture.sysfs.join("class/dmi/id");
+    let reads = READS.take();
+    for path in &reads {
+      if let Ok(attribute) = path.strip_prefix(&fixture.node) {
+        let attribute = attribute.to_str().unwrap();
+        assert!(BC_250_READ_SET.contains(&attribute), "{attribute}");
+        assert!(!attribute.starts_with("temp1_"), "{attribute}");
+      } else {
+        let attribute = path.strip_prefix(&dmi).unwrap().to_str().unwrap();
+        assert!(DMI_READ_SET.contains(&attribute), "{attribute}");
+      }
+    }
+    for attribute in &BC_250_READ_SET[1..] {
+      assert!(
+        reads.contains(&fixture.node.join(attribute)),
+        "{attribute} was not read"
+      );
+    }
+  }
+
+  /// Case: same BC-250 endpoint with the S13 values, then the S12 values.
+  #[test]
+  fn bc_250_reports_the_s13_and_s12_readings() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    for (temp2, temp3, fan_2_rpm, expected) in [
+      ("45500\n", "45000\n", 2877, [45.5, 45.0]),
+      ("48500\n", "47000\n", 2962, [48.5, 47.0]),
+    ] {
+      fixture.write_bc_250_temperatures(temp2, temp3);
+      fixture.write_fans(&[0, fan_2_rpm, 0, 0, 0]);
+      assert_bc_250_sample(&fixture.sample(), expected, fan_2_rpm);
+    }
+  }
+
+  /// Case: BC-250 profile with `bios_version` `P2.00`, `P3.00`, `P5.00` or
+  /// missing, another system manufacturer string, another canonical instance,
+  /// or the `pwm1`-`pwm5` files present or absent.
+  #[test]
+  fn bc_250_admission_ignores_evidence_identities_and_pwm_files() {
+    for bios in [Some("P2.00"), Some("P3.00"), Some("P5.00"), None] {
+      assert_bc_250_s11_sample(&bc_250(bios, BC_250_OBSERVED_INSTANCE).sample());
+    }
+    for sys_vendor in [Some("ASRock\n"), Some("AMD\n"), None] {
+      let fixture = bc_250(Some("P3.00"), BC_250_OBSERVED_INSTANCE);
+      fixture.write_dmi("sys_vendor", sys_vendor);
+      assert_bc_250_s11_sample(&fixture.sample());
+    }
+    for instance in ["nct6683.2600", "nct6683.8", "nct6683.65528"] {
+      assert_bc_250_s11_sample(&bc_250(None, instance).sample());
+    }
+
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    fixture.node_reads();
+    assert_bc_250_s11_sample(&fixture.sample());
+    assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+    remove(&fixture, &PWM_OUTPUTS);
+    assert_bc_250_s11_sample(&fixture.sample());
+    assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+
+    fixture.write_dmi("board_vendor", Some("ASRock\r\n"));
+    fixture.write_dmi("board_name", Some("AMD BC-250\r\n"));
+    assert_bc_250_s11_sample(&fixture.sample());
+  }
+
+  /// Case: BC-250 profile with the B650 Steel Legend WiFi assignment, or the
+  /// AMD TSI source at `temp2` or `temp3`.
+  #[test]
+  fn bc_250_never_substitutes_a_mismatched_temperature_channel() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    for (attribute, value) in [
+      ("temp1_label", "Thermistor 14\n"),
+      ("temp1_type", "4\n"),
+      ("temp1_input", "40500\n"),
+      ("temp2_label", "Thermistor 15\n"),
+      ("temp3_label", "AMD TSI Addr 98h\n"),
+      ("temp3_type", "5\n"),
+    ] {
+      fixture.write(attribute, value);
+    }
+    fixture.node_reads();
+    let collection = fixture.sample();
+    assert_eq!(collection.availability, SensorAvailability::Available);
+    assert!(collection.sample.temperatures.is_empty());
+    assert_eq!(collection.sample.fan_speeds, fan_inputs(&[(2, 2941)]));
+    assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+
+    for (channel, kept) in [(2, ("Thermistor 15", 49.0)), (3, ("Thermistor 14", 49.0))] {
+      let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+      fixture.write(&format!("temp{channel}_label"), "AMD TSI Addr 98h\n");
+      fixture.write(&format!("temp{channel}_type"), "5\n");
+      fixture.node_reads();
+      let collection = fixture.sample();
+      assert_eq!(collection.availability, SensorAvailability::Available);
+      assert_eq!(
+        collection.sample.temperatures,
+        [thermistor(kept.0, kept.1)],
+        "AMD TSI at temp{channel}"
+      );
+      assert_eq!(collection.sample.fan_speeds, fan_inputs(&[(2, 2941)]));
+      assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+    }
+  }
+
+  /// Case: `board_vendor` `Default string`, `AMD` or missing with
+  /// `board_name` `AMD BC-250`, or `board_name` `BC-250`.
+  #[test]
+  fn bc_250_rejects_other_identities_without_reading_the_endpoint() {
+    let fixture = bc_250(Some("P3.00"), BC_250_OBSERVED_INSTANCE);
+    for (vendor, board) in [
+      ("Default string", BC_250_BOARD),
+      ("AMD", BC_250_BOARD),
+      (ASROCK_VENDOR, "BC-250"),
+      (ASROCK_VENDOR, "AMD BC-250 "),
+    ] {
+      fixture.write_dmi("board_vendor", Some(vendor));
+      fixture.write_dmi("board_name", Some(board));
+      fixture.node_reads();
+      let collection = fixture.sample();
+      assert!(
+        matches!(
+          collection.availability,
+          SensorAvailability::Unsupported { .. }
+        ),
+        "{vendor} / {board}"
+      );
+      assert_eq!(collection.sample, MotherboardSensorSample::default());
+      assert!(fixture.node_reads().is_empty());
+    }
+
+    for missing in ["board_vendor", "board_name"] {
+      fixture.write_dmi("board_vendor", Some(ASROCK_VENDOR));
+      fixture.write_dmi("board_name", Some(BC_250_BOARD));
+      fixture.write_dmi(missing, None);
+      fixture.node_reads();
+      assert_unavailable(&fixture.sample());
+      assert!(fixture.node_reads().is_empty(), "{missing}");
+    }
+  }
+
+  /// Case: BC-250 endpoint where none of `temp2_min`, `temp2_max_hyst`,
+  /// `temp3_min`, `temp3_max_hyst` or `fan1_min`-`fan5_min` is present.
+  #[test]
+  fn bc_250_requires_a_non_intel_limit_attribute_without_reading_it() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    remove(&fixture, &BC_250_LIMIT_GATE);
+    // `temp1_min`, `temp1_max_hyst` and `fan6_min` stay present: they are
+    // gate attributes of the B650 Steel Legend WiFi profile, not this one.
+    for attribute in ["fan6_min", "temp2_max", "temp3_crit"] {
+      fixture.write(attribute, "0\n");
+    }
+    fixture.node_reads();
+    assert_unavailable(&fixture.sample());
+    assert_reads_within(&fixture.node_reads(), &["name"]);
+
+    for gate in BC_250_LIMIT_GATE {
+      let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+      let others: Vec<_> = BC_250_LIMIT_GATE
+        .into_iter()
+        .filter(|attribute| *attribute != gate)
+        .collect();
+      remove(&fixture, &others);
+      fixture.node_reads();
+      assert_bc_250_s11_sample(&fixture.sample());
+      assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+    }
+  }
+
+  /// A missing attribute of an absent channel does not reject the endpoint
+  /// (section "Detection", safety gate).
+  #[test]
+  fn bc_250_accepts_an_endpoint_with_fan_inputs_only() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    remove(
+      &fixture,
+      &[
+        "temp2_label",
+        "temp2_type",
+        "temp2_input",
+        "temp2_min",
+        "temp2_max_hyst",
+        "temp3_label",
+        "temp3_type",
+        "temp3_input",
+        "temp3_min",
+        "temp3_max_hyst",
+      ],
+    );
+    fixture.node_reads();
+    let collection = fixture.sample();
+    assert_eq!(collection.availability, SensorAvailability::Available);
+    assert!(collection.sample.temperatures.is_empty());
+    assert_eq!(collection.sample.fan_speeds, fan_inputs(&[(2, 2941)]));
+    assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+  }
+
+  /// Case: BC-250 endpoint with `fan6_input` present at a positive value.
+  #[test]
+  fn bc_250_ignores_fan_input_6() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    fixture.write("fan6_input", "1500\n");
+    fixture.write("fan6_min", "0\n");
+    fixture.node_reads();
+    assert_bc_250_s11_sample(&fixture.sample());
+    assert_reads_within(&fixture.node_reads(), &BC_250_READ_SET);
+  }
+
+  /// Case: temperature -55000, 125000, -55001 and 125001; fan -1, 0, 1, 65534
+  /// and 65535; malformed or overflowing values, on the BC-250 profile.
+  #[test]
+  fn bc_250_checks_temperature_and_rpm_bounds() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    for (raw, expected) in [
+      ("-55000", Some(-55.0)),
+      ("125000", Some(125.0)),
+      ("-55001", None),
+      ("125001", None),
+      ("49000 mC", None),
+      ("49.0", None),
+      ("2147483648", None),
+      ("", None),
+    ] {
+      fixture.write("temp2_input", raw);
+      let collection = fixture.sample();
+      assert_eq!(collection.availability, SensorAvailability::Available);
+      assert_eq!(
+        collection
+          .sample
+          .temperatures
+          .iter()
+          .find(|reading| reading.name == "Thermistor 14")
+          .map(|reading| reading.temperature),
+        expected,
+        "{raw}"
+      );
+      assert_eq!(
+        collection.sample.temperatures.len(),
+        1 + expected.iter().len()
+      );
+    }
+    fixture.write("temp2_input", "49000");
+
+    for (raw, expected) in [
+      ("-1", None),
+      ("0", None),
+      ("1", Some(1)),
+      ("65534", Some(65_534)),
+      ("65535", None),
+      ("4294967296", None),
+      ("2941 RPM", None),
+    ] {
+      fixture.write("fan2_input", raw);
+      let fans = fixture.sample().sample.fan_speeds;
+      let expected_fans: Vec<_> = expected.map(|rpm| (2, rpm)).into_iter().collect();
+      assert_eq!(fans, fan_inputs(&expected_fans), "{raw}");
+    }
+  }
+
+  /// Case: some scoped fan inputs absent, on the BC-250 profile.
+  #[test]
+  fn bc_250_keeps_fixed_fan_suffixes_when_inputs_are_absent() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    fixture.write_fans(&[812, 2941, 704, 655, 590]);
+    remove(&fixture, &["fan1_input", "fan4_input"]);
+    fs::create_dir(fixture.node.join("fan4_input")).unwrap();
+    let collection = fixture.sample();
+    assert_eq!(collection.availability, SensorAvailability::Available);
+    assert_eq!(collection.sample.temperatures.len(), 2);
+    assert_eq!(
+      collection.sample.fan_speeds,
+      fan_inputs(&[(2, 2941), (3, 704), (5, 590)])
+    );
+  }
+
+  /// Case: wrong hwmon name, noncanonical instance suffix or duplicate
+  /// canonical children. The endpoint checks are shared with every profile.
+  #[test]
+  fn bc_250_rejects_unqualified_endpoints_before_reading_channels() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    for name in ["nct6683\n", "nct6687\n", "nct6686 \n"] {
+      fixture.write("name", name);
+      fixture.node_reads();
+      assert_unavailable(&fixture.sample());
+      assert_reads_within(&fixture.node_reads(), &["name"]);
+    }
+    fixture.write("name", "nct6686\n");
+    assert_bc_250_s11_sample(&fixture.sample());
+
+    fixture.add_binding("nct6683.2600", "hwmon6");
+    fixture.node_reads();
+    assert_unavailable(&fixture.sample());
+    assert_reads_within(&fixture.node_reads(), &["name"]);
+
+    for instance in NONCANONICAL_INSTANCES {
+      let fixture = bc_250(None, instance);
+      assert_unavailable(&fixture.sample());
+      assert_reads_within(&fixture.node_reads(), &["name"]);
+    }
+  }
+
+  /// Case: binding changes or the endpoint is replaced during collection.
+  #[test]
+  fn bc_250_discards_samples_when_the_binding_changes() {
+    let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
+    let endpoint = fixture.endpoint().unwrap();
+    let sample = fixture.sample().sample;
+
+    let driver = fixture.parent().join("driver");
+    let target = fs::read_link(&driver).unwrap();
+    fs::rename(&driver, fixture.parent().join("old-driver")).unwrap();
+    symlink(target, &driver).unwrap();
+    assert_unavailable(&finish_sample(
+      &fixture.sysfs,
+      fixture.profile,
+      &endpoint,
+      sample.clone(),
+    ));
+    assert_bc_250_s11_sample(&fixture.sample());
+
+    // The safety gate is rechecked with the binding.
+    let endpoint = fixture.endpoint().unwrap();
+    remove(&fixture, &BC_250_LIMIT_GATE);
+    assert_unavailable(&finish_sample(
+      &fixture.sysfs,
+      fixture.profile,
+      &endpoint,
+      sample,
+    ));
+    fixture.write("fan5_min", "0\n");
+    assert_bc_250_s11_sample(&fixture.sample());
   }
 }
