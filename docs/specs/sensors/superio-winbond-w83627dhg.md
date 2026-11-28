@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | S1 | Nuvoton, *W83627DHG-P / W83627DHG-PT Nuvoton LPC I/O* datasheet, Version 1.94, publication release date July 09, 2009. Text copy hosted by The Retro Web: `https://theretroweb.com/chip/documentation/w83627dhg-p-w83627dhg-pt-67c306df1a254061400772.pdf`, fetched 2026-11-29, SHA-256 `79db88090b858c9a3eeb15c00f2c1ec39a69802fc4ae94b6260e0c2faea33895`. The same version is published by Nuvoton as a scanned copy: `https://www.nuvoton.com/resource-files/DA00-WW83627DHG-P.pdf`, fetched 2026-11-29, SHA-256 `21bd78fd19d3f44cfc61dae668f870a982b4cec81c6e974fa3d0bb542917ea16`; its printed page numbers match the text copy. Pins (printed pages): HM pins (SYSTIN 104, CPUTIN 103, AUXTIN 102, AUXFANIN1 / SI 58) §5.7 p. 16, fan pins 111–113 and CPUFANIN1 / GP21 119 p. 17; configuration protocol §7.1.1–7.1.3 p. 29; HM LPC interface §8.2.1 p. 32; temperature format Table 8-1 and reading locations §8.3.3 p. 36; PECI and TBase pp. 40–41; fan count formula, divisor registers and Table 8-4 §8.6.1 p. 44; SMI# reset by reading the interrupt status registers §8.7.1 pp. 58–62; OVT# modes and Figure 8-23 §8.7.2 pp. 62–63; address and data port §9, §9.1–9.2 p. 66; OVT# configuration `0x18` §9.27 p. 77; value RAM §9.29 pp. 78–79; configuration `0x40` §9.30 p. 79; interrupt status `0x41`/`0x42` §9.31–9.32 p. 80; interrupt status 4 `0x45` §9.35 p. 82; fan divisor I `0x47` §9.37 p. 83; temperature source select `0x49` §9.39 pp. 84–85; fan divisor II `0x4B` §9.41 p. 86; SMI#/OVT# control `0x4C` §9.42 pp. 86–87; FAN IN/OUT control `0x4D` §9.43 pp. 87–88; bank select `0x4E` §9.44 p. 88; vendor ID `0x4F` §9.45 p. 89; HM chip ID `0x58` and fan divisor selection `0x59` §9.49–9.50 p. 92; `0x5D` §9.52 pp. 92–93; temperature selection `0x7C` and `0x7D` §9.83–9.84 p. 105; bank 1 `0x50`–`0x52` §9.85–9.87 pp. 106–107; bank 2 `0x50`–`0x52` §9.99–9.101 pp. 111–112; bank 4 interrupt status 3 `0x50` §9.106 p. 114; bank 4 offsets `0x54`–`0x56` §9.110–9.112 pp. 115–116; bank 5 value RAM 2 §9.118 p. 119; bank 6 speed registers §9.119–9.128 pp. 119–122; `CR20`–`CR23` p. 192; `CR24` p. 193; `CR26` p. 194; `CR29` p. 195; logical device B `CR30`, `CR60`/`CR61` §21.12 p. 227. | Primary (vendor datasheet; both copies pinned by hash). |
 | S2 | Winbond, *W83627DHG Winbond LPC I/O* datasheet, Version 1.4 ("for UBC, UBE and UBF version"; cover date April 10, 2007, footer publication release date Aug 22, 2007). Copy hosted by The Retro Web: `https://theretroweb.com/chip/documentation/w83627dhg-63f0d2c5e4232931525907.pdf`, fetched 2026-11-29, SHA-256 `e9dd1473e87fbaa908f6fd546cdbb4e82a82e0bed197a92eacb85da9b0a698ca`. Pins (printed pages): HM pins (AUXTIN 102, CPUTIN 103, SYSTIN 104, AUXFANIN1 58, fans 111–113, CPUFANIN1 119) pp. 15–16; configuration protocol pp. 25–26; HM LPC interface p. 29; temperature format §7.3.3 pp. 32–33; PECI source of CPUTIN and AUXTIN p. 37; fan count formula and divisor registers p. 39; SMI# reset §7.7.1 pp. 50–52; OVT# modes §7.7.2 p. 53; address and data port §8.1–8.2 p. 56; `0x18` §8.27 p. 71; value RAM §8.29 pp. 71–72; `0x40` §8.30 p. 73; `0x41` §8.31 p. 73; `0x42` §8.32 p. 74; `0x45` (reserved) §8.35 p. 75; `0x47` §8.37 p. 76; `0x49` §8.39 p. 77; `0x4B` §8.41 p. 79; `0x4C` §8.42 p. 79; `0x4D` §8.43 p. 80; `0x4E` §8.44 p. 81; `0x4F` §8.45 pp. 81–82; `0x58` §8.49 p. 84; `0x59` §8.50 pp. 84–85; `0x5D` §8.52 p. 85; bank 1 `0x50`–`0x52` §8.70–8.72 pp. 94–96; bank 2 `0x50`–`0x52` §8.77–8.79 pp. 98–99; bank 4 `0x50` §8.84 p. 101; bank 4 offsets §8.88–8.90 pp. 103–104; bank 5 value RAM 2 §8.96 p. 107; `CR20`–`CR23` p. 180; `CR24` p. 181; `CR26` p. 182; `CR29` p. 183; logical device B §20.12 p. 210. | Primary (vendor datasheet; third-party-hosted copy pinned by hash). |
-| S3 | Nuvoton, *W83527HG Nuvoton LPC I/O* datasheet, Version 1.5, December 25, 2009. Copy hosted by The Retro Web: `https://theretroweb.com/chip/documentation/da00-w83527hga1-644e98d187293470986888.pdf`, fetched 2026-11-29, SHA-256 `4ae4828f6d9145c4850f3666b9197720144df661564696094c4ed87080ff84f3`. Pins (printed pages): "Two thermal inputs" and "Three fan-speed monitoring inputs" p. 2; fan pins CPUFANIN0 44, SYSFANIN 45, CPUFANIN1 / GP21 1 p. 8; configuration protocol p. 18; HM LPC interface p. 21; temperature format pp. 23–24; fan count formula and divisor registers p. 27; SMI# reset §8.6.1 pp. 40–43; OVT# modes §8.6.2 p. 44; address and data port p. 46; `0x18` §9.20 p. 54; value RAM (with `0x2A` reserved) §9.22 pp. 54–55; `0x40` §9.23 p. 55; `0x41`/`0x42` pp. 56–57; `0x45` p. 58; `0x47` §9.30 p. 59; `0x49` §9.32 p. 60; `0x4C` §9.35 p. 62; `0x4D` §9.36 pp. 62–63; `0x4E` and `0x4F` §9.37–9.38 p. 63; `0x58`, `0x59`, `0x5D` §9.40–9.43 pp. 64–65; `0x7C` §9.71 p. 75; bank 1 `0x50`–`0x52` §9.73–9.75 pp. 76–77; bank 4 `0x50` §9.87 p. 81; bank 4 offsets §9.90–9.91 p. 82; `CR20`–`CR23` p. 108; `CR26` and `CR29` pp. 109–110; logical device B §16.6 p. 128. | Primary for the W83527HG, which reports the same raw chip ID as S1. |
+| S3 | Nuvoton, *W83527HG Nuvoton LPC I/O* datasheet, Version 1.5, December 25, 2009. Copy hosted by The Retro Web: `https://theretroweb.com/chip/documentation/da00-w83527hga1-644e98d187293470986888.pdf`, fetched 2026-11-29, SHA-256 `4ae4828f6d9145c4850f3666b9197720144df661564696094c4ed87080ff84f3`. Pins (printed pages): "Two thermal inputs" and "Three fan-speed monitoring inputs" p. 2; temperature pins CPUTIN 38 and SYSTIN 39, pin layout p. 5 and hardware monitor interface §5.3 p. 7; fan pins CPUFANIN0 44, SYSFANIN 45, CPUFANIN1 / GP21 1 p. 8; configuration protocol p. 18; HM LPC interface p. 21; temperature format pp. 23–24; fan count formula and divisor registers p. 27; SMI# reset §8.6.1 pp. 40–43; OVT# modes §8.6.2 p. 44; address and data port p. 46; `0x18` §9.20 p. 54; value RAM (with `0x2A` reserved) §9.22 pp. 54–55; `0x40` §9.23 p. 55; `0x41`/`0x42` pp. 56–57; `0x45` p. 58; `0x47` §9.30 p. 59; `0x49` §9.32 p. 60; `0x4C` §9.35 p. 62; `0x4D` §9.36 pp. 62–63; `0x4E` and `0x4F` §9.37–9.38 p. 63; `0x58`, `0x59`, `0x5D` §9.40–9.43 pp. 64–65; `0x7C` §9.71 p. 75; bank 1 `0x50`–`0x52` §9.73–9.75 pp. 76–77; bank 4 `0x50` §9.87 p. 81; bank 4 offsets §9.90–9.91 p. 82; `CR20`–`CR23` p. 108; `CR26` and `CR29` pp. 109–110; logical device B §16.6 p. 128. | Primary for the W83527HG, which reports the same raw chip ID as S1. |
 | S4 | Nuvoton, *W83667HG-A Nuvoton LPC I/O* datasheet, Revision 1.2, January 8, 2010. `https://15h.org/images/3/34/W83667hg-a-datasheet-v1-2-67dd6c3d7aef5611225428.pdf` (the same file name is hosted by The Retro Web), fetched 2026-11-29, SHA-256 `65223bdca3d37fc504f99f0354ab6808e3aa9a8c872091ca33972554170b7fc1`. Pins: "SYSFAN temperature source reading" at `0x27` with its low bit at `0x7C` p. 85; report select `0x7D` (read/write) and report data `0x7E` p. 106; `CR20` = `0xB3`, `CR21` = `5Xh` p. 205; revision history entry 8 sets the attribute of bank 0 `0x41`, `0x42`, `0x45` to "Read Clear" p. 306. | Primary for the W83667HG-A / W83667HG-B disposition only. |
 | S5 | Winbond, *W83627HF/F* data sheet, version 0.53 (07/26/1999). `https://theretroweb.com/chip/documentation/w83627hf-6b02f7396d4cf195112705.pdf`, fetched 2026-11-29, SHA-256 `5bf5c3c54d96c4f1656f6010e110701735247ac99d9a33de080a443d51bfd715`. `CR20` = `0x52`, `CR21` = `0x1y` ("y is version no") §13.1 p. 136; HM `0x58` returns `0x21` §11.7.23 p. 118. | Primary for the W83627HF disposition only. The Retro Web also lists a revision 2.27 (2007), not analysed. |
 | S6 | Winbond, *W83627THF / W83627THG Winbond LPC I/O* datasheet, Revision 1.22, September 26, 2006. `https://theretroweb.com/chip/documentation/w83627thf-ver-1-22-67e7ee3e71477420549573.pdf`, fetched 2026-11-29, SHA-256 `7245c301b8450a0f273a4a1b65b43eb1f3c817b1dce792144df60c268cac20fe`. `CR20` = `0x82`, `CR21` = `0x83` §7.1 p. 76; revision history: "Chip ID is changed from 0x8283h to 0x8285h"; HM `0x58` returns `0x90` §5.8.21 p. 46. | Primary for the W83627THF disposition only. |
@@ -232,10 +232,15 @@ This document also never reads bank 4 `0x59`–`0x5B` (real-time status),
    `CR61`; apply the base gate. (S1 p. 227; S2 p. 210; S3 p. 128)
 5. Call `ioctl_find_bars` on the slot being visited, after steps 2–4. No
    `ioctl_select_slot` follows it once the slot passes step 6. (S10, S11)
-6. Through base + 5 / + 6: read `0x4E` (value O). Write `0x4E` =
+6. Through base + 5 / + 6: read `0x4E` (value C) and derive O from C and
+   any owed bank-select restore (see
+   [Bank-select restore](#bank-select-restore)). Write `0x4E` =
    (O AND `0x78`) OR `0x80` and read `0x4F`; write `0x4E` = (O AND `0x78`)
-   and read `0x4F`; require `0x5C` then `0xA3`. Write `0x4E` = O. (S1
-   pp. 88–89; S2 pp. 81–82; S3 p. 63)
+   and read `0x4F`; require `0x5C` then `0xA3`. Once the first `0x4E`
+   write has been issued, write `0x4E` = O on every path before step 7,
+   including a failed `0x4F` read, a failed second `0x4E` write and a
+   vendor-byte mismatch; the vendor-ID verdict is decided only after that
+   restore. (S1 pp. 88–89; S2 pp. 81–82; S3 p. 63)
 7. Exit configuration mode (`0xAA`) on the visited slot on every path,
    including failures, except where step 2 withholds it on slot 1. If an
    entry-key or exit write fails, detection visits no further slot, caches
@@ -267,8 +272,8 @@ configuration-register read failures.
 | --- | --- | --- |
 | The `0x87`, `0x87` entry-key write or the `0xAA` exit write fails on a visited slot (steps 2, 7) | Eligible | The chip may still be in configuration mode; the owed cleanup reissues the exit (S8). |
 | An exit withheld on slot 1 under step 2 | Not a failure | S8 makes the withhold intentional. |
-| Step 6: an HM port write or read fails | Eligible | `ioctl_find_bars` success does not prove a usable window; a later attempt runs step 5 again (S8). |
-| Step 6: the vendor ID reads but is not `0x5C` / `0xA3` | Not eligible | A value read successfully. |
+| Step 6: an HM port write or read fails, including the restore of `0x4E` = O | Eligible | `ioctl_find_bars` success does not prove a usable window; a later attempt runs step 5 again (S8). A failed restore also leaves the restore owed. |
+| Step 6: the vendor ID reads but is not `0x5C` / `0xA3`, and the restore succeeded | Not eligible | A value read successfully. If the restore failed, the row above applies. |
 | `CR26` bit 5 set, `CR22` bit 6 clear, `CR23` bit 0 set, `CR30` bit 0 clear, or a refused base | Not eligible | A value read successfully. |
 | Absent responder or a chip ID outside the ID-matching table | Not eligible | The probe completed. |
 
@@ -277,7 +282,9 @@ configuration-register read failures.
 Each HM read is an index-port write followed by one data-port read. The only
 data-port writes are the `0x4E` writes stated below.
 
-1. Read `0x4E` (value O). If it fails, the whole sample is unavailable.
+1. Read `0x4E` (value C) and derive O from C and any owed restore (see
+   [Bank-select restore](#bank-select-restore)). If the read fails, the
+   whole sample is unavailable and any owed restore stays owed.
 2. Read `0x40`. If it fails, or bit 0 = 0, or bit 3 = 1, every input is
    unavailable for this sample; go to step 6.
 3. SYSTIN: read `0x18`; on B07 also read `0x7C`. Only if `0x18` bit 4 = 0
@@ -295,7 +302,8 @@ data-port writes are the `0x4E` writes stated below.
    selected. Then read the count of each routed fan input (`0x28`, `0x29`,
    `0x3F`; on DHG also `0x2A`, and bank 5 `0x53` after writing `0x4E` =
    (O AND `0xF8`) OR `0x05`). (S1 p. 88; S2 p. 81; S3 p. 63)
-6. If any `0x4E` write was issued, write `0x4E` = O. Release the mutex.
+6. If any `0x4E` write was issued in this transaction, or a restore was
+   owed at step 1, write `0x4E` = O. Release the mutex.
 
 Partial results: a failed read makes only the inputs that depend on it
 unavailable (`0x18` → SYSTIN; `0x7C` → SYSTIN and CPUTIN on B07;
@@ -305,10 +313,37 @@ input of that bank unavailable for the sample and no read of that bank is
 issued after it; a failed bank 0 write therefore makes every fan
 unavailable, because each fan's divisor needs `0x5D` or `0x59`. Every
 read of an index in `0x50`–`0x5F` follows a successful write of its own
-bank in the same transaction; no other index read here is banked. A failed restore write in step 6 does not invalidate
-values already read; it is recorded in the partial-sample diagnostic, and
-the next sample reads `0x4E` afresh. Bits 6:3 of `0x4E` are never changed
-by any write in this document.
+bank in the same transaction; no other index read here is banked. A failed
+restore write in step 6 does not invalidate values already read; it is
+recorded in the partial-sample diagnostic and leaves the restore owed, as
+below. Bits 6:3 of `0x4E` are never changed by any write in this document.
+
+### Bank-select restore
+
+`0x4E` bits 7 (HBACS) and 2:0 (bank) are the only bits this document
+changes. Every transaction that writes `0x4E` ends by restoring them to the
+values found before its first write. A failed restore must not let the
+next transaction adopt the value this document left behind as the
+original. (S1 p. 88; S2 p. 81; S3 p. 63)
+
+- **Owed restore.** When the final `0x4E` = O write of a detection step 6
+  or a sampling step 6 fails, record the owed bits O AND `0x87` together
+  with the slot and HM base. The record has the lifetime of S8 owed
+  cleanup: a session start, sampler recreation or a discarded path does not
+  clear it; only a successful restore does.
+- **Deriving O.** A transaction that reads `0x4E` = C on the same slot and
+  base while a restore is owed uses O = (C AND `0x78`) OR (owed AND
+  `0x87`). Bits 6:3 come from the current value, so a BEEP change made by
+  firmware since the failure is kept. With no restore owed, O = C.
+- **Clearing.** A successful final `0x4E` = O write clears the owed record.
+  Sampling step 6 issues that write even when nothing else in the
+  transaction wrote `0x4E`.
+- **Cadence.** A failed restore during sampling does not discard the
+  cached path and starts no detection (S8 rule R1). The next sample
+  repays it in its own step 6. A failed restore during detection is an
+  eligible detection failure (table above), and the next detection, no
+  earlier than S8 allows, repays it in its step 6. An owed record whose
+  slot and base a later detection does not reach on step 6 stays owed.
 
 ### Temperature decode
 
@@ -337,13 +372,26 @@ unavailable slot at its position. (S11)
 
 ### Input identity and ordering
 
-Labels are bound to physical inputs: `SYSTIN` (pin 104), `CPUTIN` (pin 103),
-`AUXTIN` (pin 102, DHG only); `Fan 1`–`Fan 5` = SYSFANIN, CPUFANIN0,
-AUXFANIN0, CPUFANIN1, AUXFANIN1 on DHG; on B07 the positions of Fan 3 and
-Fan 5 are reported as explicit unavailable slots, so Fan 4 keeps its label.
-Omitting an input never renumbers the others. The implementation PR
-verifies the new chip labels and channel identities against the existing
-identity contracts before use. (S1 pp. 16–17; S2 pp. 15–16; S3 p. 8; S11)
+Labels are bound to the chip inputs `SYSTIN`, `CPUTIN`, `AUXTIN` (DHG
+only) and `Fan 1`–`Fan 5` = SYSFANIN, CPUFANIN0, AUXFANIN0, CPUFANIN1,
+AUXFANIN1, not to pin numbers, because the packages differ:
+
+| Input | W83627DHG and W83627DHG-P / DHG-PT (128-pin) | W83527HG | Source |
+| --- | --- | --- | --- |
+| SYSTIN | pin 104 | pin 39 | S1 p. 16; S2 p. 16; S3 pp. 5, 7 |
+| CPUTIN | pin 103 | pin 38 | S1 p. 16; S2 p. 15; S3 pp. 5, 7 |
+| AUXTIN | pin 102 | none (two thermal inputs) | S1 p. 16; S2 p. 15; S3 p. 2 |
+| SYSFANIN | pin 113 | pin 45 | S1 p. 17; S2 p. 16; S3 p. 8 |
+| CPUFANIN0 | pin 112 | pin 44 | S1 p. 17; S2 p. 16; S3 p. 8 |
+| AUXFANIN0 | pin 111 | none | S1 p. 17; S2 p. 16; S3 p. 2 |
+| CPUFANIN1 | pin 119 (shared with GP21) | pin 1 (shared with GP21) | S1 p. 17; S2 p. 16; S3 p. 8 |
+| AUXFANIN1 | pin 58 (shared with SI) | none | S1 p. 16; S2 p. 15; S3 p. 2 |
+
+On B07 the positions of Fan 3 and Fan 5 are reported as explicit
+unavailable slots, so Fan 4 keeps its label. Omitting an input never
+renumbers the others. The implementation PR verifies the new chip labels
+and channel identities against the existing identity contracts before
+use. (S11)
 
 ### Synthetic cases for implementation review
 
@@ -364,6 +412,13 @@ All fixtures are synthetic.
 | B07 `0x7C` = `0x08`, then `0x10` | SYSTIN not read; then CPUTIN not read. |
 | `0x40` = `0x02`, `0x0B` or `0xFF` | Every input unavailable; no temperature or count read. |
 | `0x4E` read returns `0xB0` (HBACS and both BEEP enables set) | Bank writes are `0xB1`, `0xB2`, `0xB0`, `0xB5` as needed; detection vendor writes `0xB0` then `0x30`; the last `0x4E` write of every transaction is `0xB0`. |
+| Detection step 6 with `0x4E` = `0xB0`: the first `0x4F` read fails; separately, the vendor bytes read `0x5C`/`0x12` | Failed read: writes `0xB0`, then the restore `0xB0`, then `0xAA`; eligible. Mismatch: writes `0xB0`, `0x30`, then the restore `0xB0`, then `0xAA`; not eligible. No `0xAA` precedes the restore in either case. |
+| Same mismatch, but the restore write fails | `0xAA` still issued; eligible; restore owed with bits `0x80` for that slot and base. |
+| DHG sample 1: `0x4E` = `0xB0`; its last bank write is `0xB5`; the step 6 restore `0xB0` fails | Values already read are published; partial-sample diagnostic; owed bits `0x80`. The cached path is kept and no detection starts. |
+| Sample 2 after that reads `0x4E` = `0xB5` | O = `0xB0` (not `0xB5`); bank writes use `0xB1`, `0xB2`, `0xB0`, `0xB5`; step 6 writes `0xB0` and clears the debt. |
+| Sample 2 instead reads `0x4E` = `0x95` (firmware cleared BEEP bit 5 meanwhile) | O = `0x90`; step 6 writes `0x90`, keeping the firmware's bits 6:3 and restoring HBACS and bank 0. |
+| Sample 2 reads `0x40` = `0x02` (standby) while a restore is owed | Every input unavailable; step 6 still writes `0x4E` = O and clears the debt. |
+| Sample 2's `0x4E` read fails while a restore is owed | Whole sample unavailable; no `0x4E` write; the debt stays. |
 | `0x4D` bit 2 = 0; `CR29` = `0x02`; DHG `CR24` = `0x42` | Fan 2, Fan 4, Fan 5 respectively never read and reported as unavailable slots. |
 | Base `0x0295`, `0x0292`, `0x00F8`, `0x1000`, or `CR30=0x00`, `CR22` bit 6 = 0, `CR26` bit 5 = 1 | No `ioctl_find_bars` and no HM port access; `0xAA` exit; not eligible. |
 | Vendor bytes `0xFF`/`0xFF` | Path not cached; not eligible. A failed vendor-port read: path not cached; eligible. |
@@ -402,7 +457,8 @@ All fixtures are synthetic.
   (`0x87`, `0x87`) and exit (`0xAA`); register indexes to the configuration
   index port; `CR07` = `0x0B`; HM register indexes to base + 5; HM data
   writes to `0x4E` only, with the values stated in the procedure, which
-  preserve bits 6:3 and end each transaction by restoring the value read.
+  preserve bits 6:3 and end each transaction by restoring bits 7 and 2:0
+  as stated in [Bank-select restore](#bank-select-restore).
   The `ioctl_find_bars` call selects logical devices inside the module.
   (S1, S2, S3, S8, S9, S10)
 - Never write any other configuration register (in particular `CR02`
@@ -454,8 +510,9 @@ is enabled.
   and S4 reserves part of the range on a sibling. They are not read.
 - Non-blocking for #2523: the bank-select restore. Whether firmware that
   touches the hardware monitor without the ISA mutex assumes a particular
-  bank is unknown; restoring the value read at the start of each
-  transaction leaves the register as found.
+  bank is unknown; restoring the bank and HBACS bits found before the
+  first write, and repaying an owed restore on the next transaction,
+  leaves the register as found.
 - Non-blocking for #2523: W83627DHG IC versions. S2 covers the UBC, UBE and
   UBF versions and states `CR21` = `2Xh` without mapping X to them. The row
   accepts every X; the gates bound the effect, and a dump can record the
