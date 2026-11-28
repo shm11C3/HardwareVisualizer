@@ -131,10 +131,14 @@ attribute has mode `0444` (S3). Channels not listed are not read.
 - The driver exposes flow through a `fan` attribute. Its unit is
   deciliters per hour, not RPM (S1). Generic tools that assume RPM for
   every `fan` attribute print flow with an RPM suffix (S13).
-- On every scoped identity the software-sensor channels follow the
-  physical temperatures (`temp2`–`temp9` on D5 NEXT, `temp5`–`temp20`
-  on the others), with labels beginning `Virtual sensor`. They are not
-  read. (S1, S3)
+- Software-sensor channels follow the physical temperatures, with
+  labels beginning `Virtual sensor`: `temp2`–`temp9` on D5 NEXT and
+  `temp5`–`temp20` on QUADRO, OCTO and farbwerk 360. The high flow NEXT
+  endpoint has only its two physical temperature channels, `temp1` and
+  `temp2`, and no virtual channel, although the device itself lists
+  eight software sensors (S9 §8.8). Software-sensor channels are not
+  read, and any attribute outside the Channel map is not read either.
+  (S1, S3)
 
 ## Read path (lead-only, for the safety review)
 
@@ -239,10 +243,16 @@ Attribution and presentation:
   `CLOCK_BOOTTIME`, `CLOCK_MONOTONIC`, `CLOCK_BOOTTIME` reads after
   the input reads, the 50 ms trust bound, the 100 ms growth threshold,
   and the 3 s hold after first observation, re-qualification or a
-  detected suspend. The 3 s hold still bounds staleness here because it
-  exceeds the two-second window plus one tick; the one-second report
-  period only decides when fresh values reappear, and until then reads
-  fail with `ENODATA`. **lead-only (copyleft)** S3, S15.
+  detected suspend. After a detected suspend, the 3 s hold withholds
+  pre-suspend values here too, because it exceeds the two-second window
+  plus one tick; the one-second report period only decides when fresh
+  values reappear, and until then reads fail with `ENODATA`. The rule
+  does not withhold every pre-suspend value: a suspend that it does not
+  detect, such as one shorter than its 100 ms growth threshold after
+  the initial hold, leaves the cached pre-suspend report readable, and
+  the next sample publishes it. That value clears when a fresh report
+  arrives or the two-second window expires. See Open question 10.
+  **lead-only (copyleft)** S3, S15.
 - Short reports. Before commit `cf8f81babd2e` (on `master`, absent from
   v7.3), the driver decodes a status report at fixed offsets without
   checking its length, and a truncated report can update the cached
@@ -430,9 +440,22 @@ first-observation hold.
    needs a flow quantity in liters per hour, kept apart from rotational
    speed, a pump role, numbered fan roles, and coolant, external and
    numbered temperature-input roles, decided in that design review.
+10. Non-blocking for #2528 Linux hwmon scope: the exposure is bounded
+    as in S15 Open questions 10 and 11, and a published value is still
+    younger than the driver's two-second window plus the undetected
+    suspended time.
+    The reused resume rule does not detect every suspend. A suspend
+    below its 100 ms growth threshold (up to just under 150 ms,
+    depending on clock-read gaps), or one that starts after a sample's
+    last clock read, can leave a pre-suspend report in the driver's
+    cache, and the next sample publishes it. The value is replaced by
+    the next status report, which the device sends once a second, or
+    reads fail with `ENODATA` once the window expires. Whether these
+    devices keep sending reports across a suspend, or are reset and
+    re-enumerated by the USB core, is not recorded.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for one Experimental Linux `aquacomputer_d5next` hwmon scope keyed by mechanism: the pushed-status-report identities D5 NEXT, QUADRO, OCTO, high flow NEXT and farbwerk 360, read from the driver's cache without device traffic. Record the channel map with flow kept distinct from RPM, the excluded software sensors and device-querying attributes, the reuse of the Kraken resume rule, the short-report and per-version quirks, the Windows blockers, and a ranked disposition for every #2528 target and every other identity of the driver. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for one Experimental Linux `aquacomputer_d5next` hwmon scope keyed by mechanism: the pushed-status-report identities D5 NEXT, QUADRO, OCTO, high flow NEXT and farbwerk 360, read from the driver's cache without device traffic. Record the channel map with flow kept distinct from RPM, the excluded software sensors and device-querying attributes, the reuse of the Kraken resume rule, the short-report and per-version quirks, the Windows blockers, and a ranked disposition for every #2528 target and every other identity of the driver. Review corrections before merge: high flow NEXT has two physical and no virtual temperature channels; the resume rule withholds pre-suspend values only after a suspend it detects, and the undetected-suspend residual is Open question 10. |
