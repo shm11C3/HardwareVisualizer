@@ -511,7 +511,37 @@ inside a sampling pass.
    publishes unvalidated data. While no readings are requested, no
    revalidation runs, so a later request after a long idle period finds
    expired records and rediscovers.
-9. A failed channel never shows zero and never reuses an earlier value.
+9. Periodic full rediscovery (product policy). Revalidation covers only
+   cached records. A record skipped by the `FFh` retry limit (discovery
+   step 4.7), or an unselected record replaced within one timestamp
+   second by a record that would be selected, changes nothing that the
+   staleness check or revalidation can see. Therefore, while passes are
+   running, run a complete discovery (steps 2 to 7 of Discovery) every
+   600 seconds after the last successful discovery on that interface. It
+   re-enumerates every record, including skipped and unselected ones, and
+   gives each skipped record its one body read (step 4.7).
+   - It runs between passes and never inside one, with the same request
+     bound and one-outstanding-request rule. Passes due while it runs are
+     delayed, not failed. The existing cache stays in use and its
+     readings stay published throughout.
+   - When it completes, its result replaces the cache in one step. Every
+     record in the new cache gets the completion time as its last
+     validated time.
+   - When it ends *rediscovery eligible*, the existing cache is kept
+     unchanged. Each record's step 8 bound keeps running, and the next
+     periodic attempt follows the cadence `D(n)` instead of waiting
+     another 600 seconds.
+   - When it ends *Unsupported on this interface*, the cache is dropped
+     and the interface is Unsupported for the session, as after a first
+     discovery.
+   Residual bound: while sampling runs and periodic rediscoveries
+   succeed, a newly selectable sensor or a recovered skipped record is
+   published at most 600 seconds after the previous successful discovery,
+   plus the duration of the rediscovery itself. While rediscoveries keep
+   failing eligibly, new sensors are not found, and cached readings stay
+   bounded only by step 8. While no readings are requested, nothing runs.
+   The next request then finds expired records (step 8) and rediscovers.
+10. A failed channel never shows zero and never reuses an earlier value.
 
 ### Decode
 
@@ -609,6 +639,8 @@ inside a sampling pass.
   cached channel, at most once every 2 seconds, and stops at the first
   timeout. Between passes, record revalidation adds two to eight Get SDR
   requests and the staleness check at most one Get SDR Repository Info.
+  A periodic full rediscovery adds one discovery's requests at most every
+  600 seconds while sampling runs.
 - No PawnIO module and no ISA or PCI mutex is involved. Do not touch
   KCS, BT, SMIC or SSIF registers directly on any platform.
 
@@ -649,6 +681,11 @@ the Full Sensor Record bytes 1 onward.
 | Same, but a later revalidation of `0007h` matches at 120 s | `0007h` validated at 120 s; no expiry at 300 s; next bound for `0007h` is 420 s. |
 | Passes slowed to one every 60 s with 10 cached records | Up to 4 revalidations per gap; any record not revalidated within 300 s expires the cache and triggers rediscovery; no record older than 300 s is published. |
 | No readings requested for 10 minutes, then a request | Cached records are past 300 s; cache dropped; discovery runs before any reading is published. |
+| Record `0009h` skipped after three `FFh`; `0004h` keeps validating and the repository metadata never changes; sampling continues | At 600 s after the last successful discovery a periodic rediscovery gives `0009h` one body read. If it succeeds, the new cache with `0004h` and `0009h` replaces the old one and `0009h` publishes. If it returns `FFh`, `0009h` stays skipped and the new cache replaces the old one. |
+| Unselected compact record `0011h` replaced within one timestamp second by a selectable Full temperature record with the same Record ID; count and timestamps unchanged | Revalidation and staleness checks see nothing. The periodic rediscovery at 600 s selects the new record and publishes it. |
+| Periodic rediscovery ends *rediscovery eligible* (transport timeout) | Old cache kept and its readings stay published; next attempt after `D(1)` = 2 s; step 8 bounds still apply. |
+| Periodic rediscovery ends *Unsupported on this interface* (Get Device ID no longer reports an SDR Repository) | Cache dropped; interface Unsupported for the session. |
+| A pass falls due while a periodic rediscovery runs | The pass is delayed until the rediscovery ends; no channel is marked Unavailable for the delay. |
 | Repository Info checks keep failing while every record's revalidation matches | Cache kept; each record's own time keeps renewing. |
 | Record type `02h` (Compact), `03h` (event-only) or `C0h` (OEM) | Header read only; no body read; not published. |
 | Linearization `07h` (1/x) or `70h` | Not published. |
@@ -764,8 +801,9 @@ the Full Sensor Record bytes 1 onward.
    No source states how often a BMC refreshes its stored readings. The
    2-second pass interval, the 5-second wait, the 60-second staleness
    check, oldest-first revalidation of up to four records between passes
-   with the 150-second threshold, the 300-second per-record age bound and the three-attempt per-record `FFh` retry limit are chosen,
-   not documented.
+   with the 150-second threshold, the 300-second per-record age bound, the 600-second periodic full
+   rediscovery and the three-attempt per-record `FFh` retry limit are
+   chosen, not documented.
 10. Non-blocking for #2525 Windows scope: the driver binds only through
     `ACPI\IPI0001` in the observed package, and a host without that
     device has no instance, which is handled as Unsupported.
@@ -778,4 +816,4 @@ the Full Sensor Record bytes 1 onward.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; each cached record expires 300 seconds after its own last matching revalidation (no other check extends it), revalidation goes oldest-first with up to four records between passes, and the detection claim is restated as that per-record bound; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact; a per-record limit of three consecutive discovery attempts bounds the body-read `FFh` retries, after which that record is skipped and recorded in diagnostics so other records publish, and it is read again only after a repository change, a header change or a successful body read. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; each cached record expires 300 seconds after its own last matching revalidation (no other check extends it), revalidation goes oldest-first with up to four records between passes, and the detection claim is restated as that per-record bound; a periodic full rediscovery every 600 seconds while sampling runs re-enumerates skipped and unselected records in the background, swaps the cache only on completion and keeps the old cache on an eligible failure; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact; a per-record limit of three consecutive discovery attempts bounds the body-read `FFh` retries, after which that record is skipped and recorded in diagnostics so other records publish, and it is read again only after a repository change, a header change or a successful body read. |
