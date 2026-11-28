@@ -245,8 +245,11 @@ Attribution and presentation:
   and the 3 s hold after first observation, re-qualification or a
   detected suspend. After a detected suspend, the 3 s hold withholds
   pre-suspend values here too, because it exceeds the two-second window
-  plus one tick; the one-second report period only decides when fresh
-  values reappear, and until then reads fail with `ENODATA`. The rule
+  plus one tick. During the hold a read may still return the cached
+  pre-suspend report while it is inside the two-second window; reads
+  fail with `ENODATA` only after that window expires, unless a fresh
+  report arrives first. The one-second report period decides when fresh
+  values reappear. The rule
   does not withhold every pre-suspend value: a suspend that it does not
   detect, such as one shorter than its 100 ms growth threshold after
   the initial hold, leaves the cached pre-suspend report readable, and
