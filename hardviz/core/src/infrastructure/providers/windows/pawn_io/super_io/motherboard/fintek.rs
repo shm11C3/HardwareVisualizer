@@ -2,10 +2,13 @@
 //! monitors.
 //!
 //! Implemented from:
-//! - `docs/specs/sensors/superio-fintek-f71882-f71889.md` revision 1
+//! - `docs/specs/sensors/superio-fintek-f71882-f71889.md` revision 2
+//!   (revision 1 facts, plus "Rediscovery eligibility" and the R6 discard of
+//!   an invalidated path)
 //! - `docs/specs/sensors/superio-access.md` revision 4 (configuration keys,
 //!   slot mapping, chip-ID reads, absent-ID classification, the slot-1 exit
-//!   withhold IDs and the ISA mutex)
+//!   withhold IDs and the ISA mutex), and revision 5 for the sampling-path
+//!   rediscovery cadence
 //! - `docs/specs/sensors/pawnio-interface.md` revision 9 (`LpcIO` contract,
 //!   port authorization and mutex conventions)
 //! - `docs/specs/sensors/superio-nuvoton-nct67xx.md` revision 9 and
@@ -250,14 +253,17 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
     client: &C,
     slot: u8,
   ) -> Result<Option<DetectedFintekSlot>, MotherboardSensorError> {
-    Self::probe_slot(client, slot).result
+    Self::probe_slot(client, slot).into_result()
   }
 
   /// "Detection" for one slot. The caller holds the ISA mutex across every
   /// slot attempt and caches a returned path before releasing it. Once the
   /// slot is selected, configuration mode is exited with `0xAA` on every
   /// path, including a failed entry key write, except after a slot-1 chip ID
-  /// that `superio-access.md` withholds the exit for (step 2).
+  /// that `superio-access.md` withholds the exit for (step 2). A failed
+  /// entry-key or exit write leaves the exit unconfirmed, matched or not,
+  /// even when the best-effort exit after a failed entry succeeds
+  /// ("Rediscovery eligibility").
   pub(super) fn probe_slot(client: &C, slot: u8) -> SlotProbe<DetectedFintekSlot> {
     let Some((index_port, _data_port)) = slot_ports(slot) else {
       return SlotProbe::exited(Ok(None));
@@ -271,12 +277,12 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
     if let Err(entry_error) = enter_nuvoton(client, index_port) {
       // Best-effort exit; the entry failure stays the primary error.
       let error = MotherboardSensorError::from(entry_error);
-      return match exit_nuvoton(client, index_port) {
-        Ok(()) => SlotProbe::exited(Err(error)),
-        Err(exit_error) => SlotProbe::unconfirmed(Err(
-          error.with_exit_failure(format!("; exit failed: {exit_error}"), true),
-        )),
-      };
+      return SlotProbe::unconfirmed(match exit_nuvoton(client, index_port) {
+        Ok(()) => error,
+        Err(exit_error) => {
+          error.with_exit_failure(format!("; exit failed: {exit_error}"))
+        }
+      });
     }
 
     let id_bytes = client
@@ -287,7 +293,8 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
     {
       // Step 2 exception: no exit write of any kind on this slot. The chip is
       // left in configuration mode, so no later probe writes to this slot in
-      // this attempt. None of these IDs is in the Fintek table.
+      // this attempt. None of these IDs is in the Fintek table. The withhold
+      // is intentional, so it is neither a failure nor owed cleanup.
       log_debug!(
         "fintek_super_io_slot1_exit_withheld",
         "windows::super_io_motherboard::ActiveFintekSensors::probe_slot",
@@ -296,7 +303,7 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
            0x{id_high:02X}{id_low:02X}"
         ))
       );
-      return SlotProbe::unconfirmed(Ok(None));
+      return SlotProbe::ExitWithheld;
     }
     let result =
       id_bytes
@@ -305,11 +312,11 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
           discover_identified_chip(client, slot, id_high, id_low)
         });
     let exit_result = exit_nuvoton(client, index_port);
-    let configuration_exited = exit_result.is_ok();
 
-    let result = match (result, exit_result) {
-      (Ok(value), Ok(())) => Ok(value),
-      (Ok(Some(detected)), Err(exit_error)) => Err(
+    match (result, exit_result) {
+      (result, Ok(())) => SlotProbe::exited(result),
+      (Ok(Some(detected)), Err(exit_error)) => SlotProbe::unconfirmed(
+        // The raw ID is always recorded in diagnostics.
         ChipFailure::fintek(
           detected.profile,
           format!(
@@ -317,20 +324,14 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
             detected.raw_chip_id
           ),
         )
-        .requiring_rediscovery()
         .into(),
       ),
-      (Ok(None), Err(exit_error)) => {
-        Err(format!("{FINTEK_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error}").into())
-      }
-      (Err(reason), Ok(())) => Err(reason),
-      (Err(reason), Err(exit_error)) => {
-        Err(reason.with_exit_failure(format!("; exit failed: {exit_error}"), true))
-      }
-    };
-    SlotProbe {
-      result,
-      configuration_exited,
+      (Ok(None), Err(exit_error)) => SlotProbe::unconfirmed(
+        format!("{FINTEK_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error}").into(),
+      ),
+      (Err(reason), Err(exit_error)) => SlotProbe::unconfirmed(
+        reason.with_exit_failure(format!("; exit failed: {exit_error}")),
+      ),
     }
   }
 
@@ -594,12 +595,15 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
 #[cfg(test)]
 mod tests {
   use std::cell::{Cell, RefCell};
-  use std::collections::HashMap;
-  use std::time::Instant;
+  use std::collections::{HashMap, VecDeque};
+  use std::rc::Rc;
 
-  use super::super::super::super::client::{ACCESS_ISABUS_MUTEX, MutexError};
   use super::super::super::fintek::FINTEK_NEVER_READ_HM_REGISTERS;
-  use super::super::ActiveMotherboardSensors;
+  use super::super::rediscovery::test_support::{BusEvent, TestBackend};
+  use super::super::rediscovery::{
+    ConfigurationSequence, OwedCleanup, SharedRediscovery,
+  };
+  use super::super::{ActiveMotherboardSensors, MotherboardSamplerCore};
   use super::*;
 
   /// One observable `LpcIO` call, in order.
@@ -722,6 +726,8 @@ mod tests {
     failed_hm_read: Cell<Option<u8>>,
     fail_config_exit: Cell<bool>,
     fail_second_entry_key: Cell<bool>,
+    /// The `0xAA` exit fails on this slot only.
+    fail_exit_on_slot: Cell<Option<u8>>,
   }
 
   impl FakeBus {
@@ -736,6 +742,7 @@ mod tests {
         failed_hm_read: Cell::new(None),
         fail_config_exit: Cell::new(false),
         fail_second_entry_key: Cell::new(false),
+        fail_exit_on_slot: Cell::new(None),
       }
     }
 
@@ -878,7 +885,7 @@ mod tests {
           0x87 => chip.pending_entry_key.set(true),
           0xAA => {
             chip.pending_entry_key.set(false);
-            if self.fail_config_exit.get() {
+            if self.fail_config_exit.get() || self.fail_exit_on_slot.get() == Some(slot) {
               return Err("simulated config exit failure".to_string());
             }
             chip.in_configuration.set(false);
@@ -992,51 +999,73 @@ mod tests {
 
   /// Run the full motherboard discovery loop and require a Fintek path.
   fn discover_fintek(bus: &FakeBus) -> ActiveFintekSensors<&FakeBus> {
-    match ActiveMotherboardSensors::discover(bus) {
+    match ActiveMotherboardSensors::discover(bus, &mut OwedCleanup::default()) {
       Ok(ActiveMotherboardSensors::Fintek(active)) => active,
       Ok(_) => panic!("another vendor path was selected"),
       Err(failure) => panic!("discovery failed: {failure}"),
     }
   }
 
-  /// The ISA mutex side of [`SuperIoBackend`] for sampling. A Fintek sample
-  /// reuses the executor found by discovery, so it never opens one.
-  #[derive(Default)]
-  struct FakeBackend {
-    mutex_times_out: bool,
-    acquisitions: Cell<usize>,
-  }
+  /// Lets a fake backend hand out shared buses that a test inspects after
+  /// the sampler has used or dropped them.
+  impl LpcIoOps for Rc<FakeBus> {
+    fn select_lpc_slot(&self, slot: u64) -> Result<(), String> {
+      (**self).select_lpc_slot(slot)
+    }
 
-  impl FakeBackend {
-    fn mutex_timing_out() -> Self {
-      Self {
-        mutex_times_out: true,
-        ..Self::default()
-      }
+    fn find_lpc_bars(&self) -> Result<(), String> {
+      (**self).find_lpc_bars()
+    }
+
+    fn pio_inb(&self, port: u16) -> Result<u8, String> {
+      (**self).pio_inb(port)
+    }
+
+    fn pio_outb(&self, port: u16, value: u8) -> Result<(), String> {
+      (**self).pio_outb(port, value)
+    }
+
+    fn superio_inb(&self, register: u8) -> Result<u8, String> {
+      (**self).superio_inb(register)
+    }
+
+    fn superio_outb(&self, register: u8, value: u8) -> Result<(), String> {
+      (**self).superio_outb(register, value)
     }
   }
 
-  impl SuperIoBackend for FakeBackend {
-    type Client = FakeBus;
-    type IsaGuard = ();
+  type FintekBackend = TestBackend<Rc<FakeBus>>;
 
-    fn now(&self) -> Instant {
-      Instant::now()
-    }
+  /// A backend whose discovery attempts open the prepared buses in order.
+  fn fintek_backend(buses: Vec<FakeBus>) -> (FintekBackend, Vec<Rc<FakeBus>>) {
+    let buses: Vec<Rc<FakeBus>> = buses.into_iter().map(Rc::new).collect();
+    let queue = RefCell::new(buses.iter().map(Rc::clone).collect::<VecDeque<_>>());
+    let backend = TestBackend::new(Rc::new(RefCell::new(Vec::new())), move || {
+      queue
+        .borrow_mut()
+        .pop_front()
+        .expect("a prepared bus for every attempt")
+    });
+    (backend, buses)
+  }
 
-    fn open_lpc_io(&self) -> Result<FakeBus, MotherboardSensorError> {
-      unreachable!("a Fintek sample reuses the discovered executor")
-    }
+  /// A backend for sample transactions on an already detected path. A Fintek
+  /// sample reuses the executor found by discovery, so it never opens one.
+  fn sample_backend() -> FintekBackend {
+    fintek_backend(Vec::new()).0
+  }
 
-    fn acquire_isa_bus(&self) -> Result<(), MutexError> {
-      self.acquisitions.set(self.acquisitions.get() + 1);
-      if self.mutex_times_out {
-        return Err(MutexError::Timeout {
-          name: ACCESS_ISABUS_MUTEX,
-        });
-      }
-      Ok(())
-    }
+  fn fintek_sampler(backend: &FintekBackend) -> MotherboardSamplerCore<FintekBackend> {
+    MotherboardSamplerCore::new(backend.clone(), SharedRediscovery::new())
+  }
+
+  fn request(
+    backend: &FintekBackend,
+    sampler: &mut MotherboardSamplerCore<FintekBackend>,
+    ms: u64,
+  ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
+    backend.set_ms(ms);
+    sampler.sample()
   }
 
   fn temperatures(sample: &MotherboardSensorSample) -> Vec<(&str, f32)> {
@@ -1203,7 +1232,7 @@ mod tests {
       assert!(error.starts_with(HARDWARE_STATE_PREFIX), "{error}");
       assert!(error.ends_with("(raw chip ID 0x0541)"), "{error}");
       assert!(!failure.offers_pawnio_guidance());
-      assert!(!failure.is_retryable());
+      assert!(!failure.is_eligible_for_rediscovery());
       assert!(!bus.has_hm_access(), "{error}");
       assert_eq!(bus.count(Op::FindBars), 0, "{error}");
       assert_eq!(exits(&bus, 0x2E), 1, "{error}");
@@ -1256,8 +1285,8 @@ mod tests {
 
       let probe = probe(&bus, 0);
 
-      assert!(probe.configuration_exited);
-      assert!(probe.result.unwrap().is_none(), "0x{raw_id:04X}");
+      assert!(!probe.owes_cleanup());
+      assert!(probe.into_result().unwrap().is_none(), "0x{raw_id:04X}");
       assert_eq!(
         bus.ops(),
         [
@@ -1318,7 +1347,7 @@ mod tests {
          0xFFFF (HM 0x5D/0x5E) (raw chip ID 0x0723)"
       )
     );
-    assert!(!failure.is_retryable());
+    assert!(!failure.is_eligible_for_rediscovery());
     assert_eq!(bus.hm_reads(), [0x5D, 0x5E]);
     assert_eq!(exits(&bus, 0x2E), 1);
   }
@@ -1337,7 +1366,7 @@ mod tests {
       ),
       "{error}"
     );
-    assert!(failure.is_retryable());
+    assert!(failure.is_eligible_for_rediscovery());
     assert!(failure.offers_pawnio_guidance());
   }
 
@@ -1645,8 +1674,9 @@ mod tests {
 
       let probe = probe(&bus, 1);
 
-      assert!(!probe.configuration_exited, "0x{raw_id:04X}");
-      assert!(probe.result.unwrap().is_none(), "0x{raw_id:04X}");
+      assert!(matches!(probe, SlotProbe::ExitWithheld), "0x{raw_id:04X}");
+      assert!(!probe.owes_cleanup(), "0x{raw_id:04X}");
+      assert!(probe.into_result().unwrap().is_none(), "0x{raw_id:04X}");
       assert_eq!(
         bus.ops(),
         [
@@ -1667,7 +1697,8 @@ mod tests {
 
     let probe = probe(&bus, 0);
 
-    assert!(probe.configuration_exited);
+    assert!(!matches!(probe, SlotProbe::ExitWithheld));
+    assert!(!probe.owes_cleanup());
     assert_eq!(exits(&bus, 0x2E), 1);
   }
 
@@ -1675,10 +1706,11 @@ mod tests {
   fn slot1_withhold_ends_every_later_probe_on_that_slot() {
     let bus = FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733)));
 
-    let failure = match ActiveMotherboardSensors::discover(&bus) {
-      Ok(_) => panic!("no path is expected"),
-      Err(failure) => failure,
-    };
+    let failure =
+      match ActiveMotherboardSensors::discover(&bus, &mut OwedCleanup::default()) {
+        Ok(_) => panic!("no path is expected"),
+        Err(failure) => failure,
+      };
 
     assert!(failure.is_unsupported());
     // The ITE keys reach slot 0 only.
@@ -1717,7 +1749,7 @@ mod tests {
     assert!(!bus.ops().contains(&Op::SelectSlot(1)));
 
     bus.ops.borrow_mut().clear();
-    let sample = active.sample(&FakeBackend::default()).unwrap();
+    let sample = active.sample(&sample_backend()).unwrap();
     assert_eq!(sample.temperatures.len(), 3);
     assert!(
       bus
@@ -1768,10 +1800,10 @@ mod tests {
     active.client.select_lpc_slot(1).unwrap();
     active.client.ops.borrow_mut().clear();
 
-    let failure = active.sample(&FakeBackend::default()).unwrap_err();
+    let failure = active.sample(&sample_backend()).unwrap_err();
 
     assert!(failure.invalidates_cached_path());
-    assert!(failure.is_retryable());
+    assert!(failure.is_eligible_for_rediscovery());
     let error = failure.to_string();
     assert!(
       error.starts_with(&format!("{F71882_FAILURE_PREFIX}: HM 0x01 read failed")),
@@ -1785,7 +1817,7 @@ mod tests {
     let bus = active.client;
     let detected = detect(&bus, 0);
     let mut active = ActiveFintekSensors::new(bus, detected);
-    let sample = active.sample(&FakeBackend::default()).unwrap();
+    let sample = active.sample(&sample_backend()).unwrap();
     assert_eq!(sample.temperatures.len(), 3);
   }
 
@@ -1794,10 +1826,11 @@ mod tests {
     // "Synthetic cases": mutex timeout.
     let mut active = activate(FakeBus::on_slot(0, FakeChip::f71882()), 0);
 
-    let backend = FakeBackend::mutex_timing_out();
+    let backend = sample_backend();
+    backend.mutex_times_out.set(true);
     let failure = active.sample(&backend).unwrap_err();
 
-    assert_eq!(backend.acquisitions.get(), 1);
+    assert_eq!(*backend.events.borrow(), [BusEvent::AcquireTimedOut]);
     assert!(matches!(failure, MotherboardSensorError::Mutex(_)));
     assert!(!failure.invalidates_cached_path());
     assert!(active.client.ops().is_empty());
@@ -1812,8 +1845,8 @@ mod tests {
 
     let probe = probe(&bus, 0);
 
-    assert!(!probe.configuration_exited);
-    let failure = probe.result.unwrap_err();
+    assert!(probe.owes_cleanup());
+    let failure = probe.into_result().unwrap_err();
     assert_eq!(
       failure.to_string(),
       format!(
@@ -1821,9 +1854,11 @@ mod tests {
          config exit failure (raw chip ID 0x0541)"
       )
     );
-    assert!(failure.is_retryable());
+    assert!(failure.is_eligible_for_rediscovery());
   }
 
+  /// Rev 2 "Rediscovery eligibility": a failed entry-key write is eligible
+  /// and owes cleanup, even when the best-effort exit succeeds.
   #[test]
   fn a_failed_entry_key_still_attempts_the_exit() {
     let bus = FakeBus::on_slot(0, FakeChip::f71882());
@@ -1831,11 +1866,10 @@ mod tests {
 
     let probe = probe(&bus, 0);
 
-    assert!(probe.configuration_exited);
-    assert_eq!(
-      probe.result.unwrap_err().to_string(),
-      "simulated entry key failure"
-    );
+    assert!(probe.owes_cleanup());
+    let failure = probe.into_result().unwrap_err();
+    assert_eq!(failure.to_string(), "simulated entry key failure");
+    assert!(failure.is_eligible_for_rediscovery());
     assert_eq!(exits(&bus, 0x2E), 1);
     assert!(!bus.ops().contains(&Op::ConfigRead(0x20)));
   }
@@ -1886,11 +1920,272 @@ mod tests {
     chip.set_hm(0x6F, 0x04);
     let mut active = activate(FakeBus::on_slot(0, chip), 0);
 
-    active.sample(&FakeBackend::default()).unwrap();
+    active.sample(&sample_backend()).unwrap();
     assert!(active.partial_failure_logged);
 
     active.client.chip(0).set_hm(0x6F, 0x00);
-    active.sample(&FakeBackend::default()).unwrap();
+    active.sample(&sample_backend()).unwrap();
     assert!(!active.partial_failure_logged);
+  }
+
+  // --- Rev 2 "Rediscovery eligibility" and the S9 cadence ---
+
+  /// Rev 2 "Rediscovery eligibility": an unconfirmed exit, matched or not,
+  /// and an F71889 HM vendor-ID port failure are eligible. Value refusals,
+  /// absent responders and IDs outside the table are not, and none of them
+  /// leaves the exit unconfirmed. A slot-1 withhold is no failure at all.
+  #[test]
+  fn detection_eligibility_follows_the_rediscovery_table() {
+    let unconfirmed: [fn() -> FakeBus; 3] = [
+      || {
+        let bus = FakeBus::on_slot(0, FakeChip::f71882());
+        bus.fail_second_entry_key.set(true);
+        bus
+      },
+      || {
+        let bus = FakeBus::on_slot(0, FakeChip::f71882());
+        bus.fail_config_exit.set(true);
+        bus
+      },
+      || {
+        let bus = FakeBus::on_slot(0, FakeChip::with_chip_id(0x1234));
+        bus.fail_config_exit.set(true);
+        bus
+      },
+    ];
+    for make in unconfirmed {
+      let probe = probe(&make(), 0);
+      assert!(probe.owes_cleanup());
+      let failure = probe.into_result().unwrap_err();
+      assert!(failure.is_eligible_for_rediscovery(), "{failure}");
+    }
+
+    let completed: [(fn() -> FakeChip, bool); 7] = [
+      (
+        || {
+          let chip = FakeChip::f71889();
+          chip.set_hm(0x5D, 0xFF);
+          chip
+        },
+        false,
+      ),
+      (
+        || {
+          let chip = FakeChip::f71882();
+          chip.set_global(0x23, 0xFF);
+          chip
+        },
+        false,
+      ),
+      (
+        || {
+          let chip = FakeChip::f71882();
+          chip.set_global(0x25, 0x10);
+          chip
+        },
+        false,
+      ),
+      (
+        || {
+          let chip = FakeChip::f71882();
+          chip.ldn4.borrow_mut().insert(0x30, 0x00);
+          chip
+        },
+        false,
+      ),
+      (
+        || {
+          let chip = FakeChip::f71882();
+          chip.set_base(0x0293);
+          chip
+        },
+        false,
+      ),
+      // The F71889 vendor-ID port failure is set on the bus below.
+      (FakeChip::f71889, true),
+      (FakeChip::f71882, false),
+    ];
+    for (index, (make, eligible)) in completed.into_iter().enumerate() {
+      let bus = FakeBus::on_slot(0, make());
+      if eligible {
+        bus.failed_hm_read.set(Some(0x5D));
+      }
+      let probe = probe(&bus, 0);
+      assert!(!probe.owes_cleanup(), "case {index}");
+      match probe.into_result() {
+        Ok(found) => {
+          // The qualified control case.
+          assert!(found.is_some(), "case {index}");
+          assert!(!eligible, "case {index}");
+        }
+        Err(failure) => {
+          assert_eq!(failure.is_eligible_for_rediscovery(), eligible, "{failure}");
+        }
+      }
+    }
+
+    for raw_id in [0xFFFF, 0x0000, 0x1234] {
+      let probe = probe(&FakeBus::on_slot(0, FakeChip::with_chip_id(raw_id)), 0);
+      assert!(!probe.owes_cleanup());
+      assert!(probe.into_result().unwrap().is_none(), "0x{raw_id:04X}");
+    }
+
+    let probe = probe(&FakeBus::on_slot(1, FakeChip::with_chip_id(0x8733)), 1);
+    assert!(matches!(probe, SlotProbe::ExitWithheld));
+  }
+
+  /// "Synthetic cases": F71889 `0x5D` read denied on the first detection,
+  /// `0x19`/`0x34` on a later one.
+  #[test]
+  fn fixture_denied_vendor_id_read_is_retried_by_a_later_detection() {
+    let first = FakeBus::on_slot(0, FakeChip::f71889());
+    first.failed_hm_read.set(Some(0x5D));
+    let (backend, _buses) =
+      fintek_backend(vec![first, FakeBus::on_slot(0, FakeChip::f71889())]);
+    let mut sampler = fintek_sampler(&backend);
+
+    let failure = request(&backend, &mut sampler, 0).unwrap_err();
+    assert!(failure.is_eligible_for_rediscovery());
+    assert!(sampler.active.is_none());
+    assert_eq!(request(&backend, &mut sampler, 1_999).unwrap_err(), failure);
+    assert_eq!(backend.open_times_ms(), [0]);
+
+    let sample = request(&backend, &mut sampler, 2_000).unwrap();
+    assert_eq!(sample.temperatures.len(), 3);
+    assert_eq!(backend.open_times_ms(), [0, 2_000]);
+    // The later detection and its sample each hold their own acquisition.
+    assert_eq!(
+      backend.events_of_last_attempt(),
+      [
+        BusEvent::Open { at_ms: 2_000 },
+        BusEvent::Acquire,
+        BusEvent::Release,
+        BusEvent::Acquire,
+        BusEvent::Release,
+      ]
+    );
+  }
+
+  /// "Synthetic cases": any `ioctl_select_slot` on the shared handle after the
+  /// path is cached. The path is discarded, and the next detection starts no
+  /// earlier than S9 rule R6 allows.
+  #[test]
+  fn fixture_invalidated_path_is_discarded_under_r6() {
+    let (backend, buses) = fintek_backend(vec![
+      FakeBus::on_slot(0, FakeChip::f71882()),
+      FakeBus::on_slot(0, FakeChip::f71882()),
+    ]);
+    let mut sampler = fintek_sampler(&backend);
+
+    assert!(request(&backend, &mut sampler, 0).is_ok());
+    buses[0].select_lpc_slot(1).unwrap();
+    buses[0].ops.borrow_mut().clear();
+
+    let failure = request(&backend, &mut sampler, 1_000).unwrap_err();
+    assert!(failure.invalidates_cached_path());
+    assert!(sampler.active.is_none());
+    // No HM read happened, and none happens while the next detection is not
+    // due: `D(1)` = 2 s from the discard.
+    assert_eq!(request(&backend, &mut sampler, 2_999).unwrap_err(), failure);
+    assert!(!buses[0].has_hm_access());
+    assert_eq!(backend.open_times_ms(), [0]);
+
+    let sample = request(&backend, &mut sampler, 3_000).unwrap();
+    assert_eq!(sample.temperatures.len(), 3);
+    assert_eq!(backend.open_times_ms(), [0, 3_000]);
+  }
+
+  /// "Synthetic cases": detection 1 fails slot 0's base gate, then the `0xAA`
+  /// write on slot 1 fails; in detection 2 slot 0 passes. Detection 2 first
+  /// cleans up slot 1, and caches slot 0 only if that cleanup succeeds.
+  #[test]
+  fn fixture_owed_slot1_cleanup_runs_before_slot0_is_visited() {
+    for cleanup_fails in [false, true] {
+      let slot0 = FakeChip::f71882();
+      slot0.set_base(0x0293);
+      let first = FakeBus::new(Some(slot0), Some(FakeChip::with_chip_id(0x1234)));
+      first.fail_exit_on_slot.set(Some(1));
+      let second = FakeBus::new(
+        Some(FakeChip::f71882()),
+        Some(FakeChip::with_chip_id(0x1234)),
+      );
+      second.fail_exit_on_slot.set(cleanup_fails.then_some(1));
+      let (backend, buses) = fintek_backend(vec![first, second]);
+      let mut sampler = fintek_sampler(&backend);
+
+      let failure = request(&backend, &mut sampler, 0).unwrap_err();
+      assert!(failure.is_eligible_for_rediscovery());
+      assert_eq!(
+        sampler.rediscovery.lock().owed_cleanup().owed(1),
+        Some(ConfigurationSequence::NuvotonLineage)
+      );
+      assert_eq!(buses[0].count(Op::FindBars), 0);
+
+      let result = request(&backend, &mut sampler, 2_000);
+      assert_eq!(backend.open_times_ms(), [0, 2_000]);
+      let ops = buses[1].ops();
+      assert_eq!(
+        ops[..6],
+        [
+          Op::SelectSlot(1),
+          Op::ConfigKey(0x4E, 0x87),
+          Op::ConfigKey(0x4E, 0x87),
+          Op::ConfigRead(0x20),
+          Op::ConfigRead(0x21),
+          Op::ConfigKey(0x4E, 0xAA),
+        ]
+      );
+      if cleanup_fails {
+        assert!(result.unwrap_err().is_eligible_for_rediscovery());
+        assert_eq!(ops.len(), 6, "no slot 0 access after a failed cleanup");
+        assert!(sampler.active.is_none());
+      } else {
+        assert!(result.is_ok());
+        assert_eq!(ops[6], Op::SelectSlot(0));
+        assert_eq!(buses[1].count(Op::FindBars), 1);
+        assert!(sampler.rediscovery.lock().owed_cleanup().owed(1).is_none());
+      }
+    }
+  }
+
+  /// "Synthetic cases": slot 1 owes cleanup because an entry write failed
+  /// before the ID read; the cleanup reads `0x8733`. No exit write is issued,
+  /// the cleanup is complete, and detection continues with step 2.
+  #[test]
+  fn fixture_withheld_cleanup_exit_completes_the_cleanup() {
+    let first = FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733)));
+    first.fail_second_entry_key.set(true);
+    let (backend, buses) = fintek_backend(vec![
+      first,
+      FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733))),
+    ]);
+    let mut sampler = fintek_sampler(&backend);
+
+    let failure = request(&backend, &mut sampler, 0).unwrap_err();
+    assert!(failure.is_eligible_for_rediscovery());
+    assert_eq!(
+      sampler.rediscovery.lock().owed_cleanup().owed(1),
+      Some(ConfigurationSequence::NuvotonLineage)
+    );
+
+    // No path exists, so detection 2 ends not eligible after its scan.
+    assert!(
+      request(&backend, &mut sampler, 2_000)
+        .unwrap_err()
+        .is_unsupported()
+    );
+    let ops = buses[1].ops();
+    assert_eq!(
+      ops[..6],
+      [
+        Op::SelectSlot(1),
+        Op::ConfigKey(0x4E, 0x87),
+        Op::ConfigKey(0x4E, 0x87),
+        Op::ConfigRead(0x20),
+        Op::ConfigRead(0x21),
+        Op::SelectSlot(0),
+      ]
+    );
+    assert!(sampler.rediscovery.lock().owed_cleanup().owed(1).is_none());
   }
 }
