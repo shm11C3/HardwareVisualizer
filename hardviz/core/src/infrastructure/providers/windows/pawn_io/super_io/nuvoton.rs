@@ -142,6 +142,10 @@ pub struct NuvotonHmProfile {
   pub temperature_filter: NuvotonTemperatureFilter,
   /// Normal HM base validation applied after reading `CR60/61`.
   pub hm_base_check: NuvotonHmBaseCheck,
+  /// Whether the sample transaction continues with the internally divided
+  /// supply-pin voltages (`superio-nuvoton-nct6796d-supply-voltages.md`
+  /// revision 2). Only the exact `0xD421` row reads them.
+  pub supply_voltages: bool,
 }
 
 impl NuvotonHmProfile {
@@ -201,6 +205,7 @@ const fn verified_profile(
     experimental_temperature_registers: &[],
     temperature_filter: NuvotonTemperatureFilter::None,
     hm_base_check: NuvotonHmBaseCheck::Standard,
+    supply_voltages: false,
   }
 }
 
@@ -220,6 +225,7 @@ const fn experimental_profile(
     experimental_temperature_registers: &[],
     temperature_filter: NuvotonTemperatureFilter::None,
     hm_base_check: NuvotonHmBaseCheck::Standard,
+    supply_voltages: false,
   }
 }
 
@@ -268,8 +274,15 @@ const NUVOTON_HM_PROFILES: [NuvotonProfileEntry; 15] = [
       ..verified_profile("NCT6799D", "NCT6799D / Super I/O")
     },
   ),
-  // The `0xD421` lock gate rests on S1 p. 376 alone (revision 9).
-  exact_id(0xD421, experimental_profile("NCT6796D/NCT6796D-E", 7, true)),
+  // The `0xD421` lock gate rests on S1 p. 376 alone (revision 9). Its supply-pin
+  // voltages are the only voltages any row reads.
+  exact_id(
+    0xD421,
+    NuvotonHmProfile {
+      supply_voltages: true,
+      ..experimental_profile("NCT6796D/NCT6796D-E", 7, true)
+    },
+  ),
   NuvotonProfileEntry {
     first_id: 0xC560,
     last_id: 0xC567,
@@ -962,6 +975,19 @@ mod tests {
     assert!(!is_nct6701d_usable_hm_base(0x0294));
     assert!(!is_nct6701d_usable_hm_base(0x1290));
     assert!(!is_nct6701d_usable_hm_base(0xFFFF));
+  }
+
+  // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2, synthetic case
+  // "Other chip": only the exact `0xD421` row reads the supply-pin voltages.
+  #[test]
+  fn only_the_exact_d421_row_reads_supply_voltages() {
+    for raw_chip_id in 0x0000..=0xFFFF_u16 {
+      let reads_voltages =
+        nuvoton_hm_profile(raw_chip_id).is_some_and(|profile| profile.supply_voltages);
+      assert_eq!(reads_voltages, raw_chip_id == 0xD421, "0x{raw_chip_id:04X}");
+    }
+    assert!(nuvoton_hm_profile(0xD423).is_some());
+    assert!(nuvoton_hm_profile(0xD802).is_some());
   }
 
   #[test]
