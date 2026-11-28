@@ -4,7 +4,7 @@
 | --- | --- |
 | Revision | 1 |
 | Status | Draft — not implementation-ready |
-| Scope | Read-only PSU temperature, fan RPM, AC input voltage, total DC output power, and +12 V (combined), +5 V and +3.3 V voltage and current for MSI MEG Ai1300P PCIE5 and MEG Ai1000P PCIE5 (USB `0x0DB0:0x56D4`, `0x0DB0:0xE749`). There are two candidates, both Disabled. Candidate L reads an already bound out-of-tree Linux `msi-psu` hwmon endpoint and is blocked by L1 and L2. Candidate W is a Windows HID exchange that the application would originate, and is blocked by W1–W6. No in-tree Linux driver exists for any MSI PSU. Per-rail 12V1–12V5 values, PSU-reported efficiency, uptime counters and the serial number are Deferred. The MEG Ai1600T, the MPG Ai TS series and MSI PSUs without a USB data interface have their own dispositions in the Target inventory. Fan-mode, fan-duty, multi-rail, settings-save and all other write commands are out of scope. |
+| Scope | Read-only PSU temperature, fan RPM, AC input voltage, total DC output power, and +12 V (combined), +5 V and +3.3 V voltage and current for MSI MEG Ai1300P PCIE5 and MEG Ai1000P PCIE5 (USB `0x0DB0:0x56D4`, `0x0DB0:0xE749`). There are two candidates, both Disabled. Candidate L reads an already bound out-of-tree Linux `msi-psu` hwmon endpoint and is blocked by L1 and L2. Candidate W is a Windows HID exchange that the application would originate, and is blocked by W1–W6; it defers AC input voltage. No in-tree Linux driver exists for any MSI PSU. Per-rail 12V1–12V5 values, PSU-reported efficiency, uptime counters and the serial number are Deferred. The MEG Ai1600T, the MPG Ai TS series and MSI PSUs without a USB data interface have their own dispositions in the Target inventory. Fan-mode, fan-duty, multi-rail, settings-save and all other write commands are out of scope. |
 | Issue phase | [#2532](https://github.com/shm11C3/HardwareVisualizer/issues/2532) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 MSI publishes no protocol documentation for these PSUs. Every
@@ -86,7 +86,7 @@ Candidate L (Linux, out-of-tree `msi-psu` endpoint):
 | That HID device's `subsystem` link resolves to `/sys/bus/hid` and its `driver` link resolves to `/sys/bus/hid/drivers/msi-psu` | mechanism: the bound driver defines the ABI and the PSU requests behind each read. Which code that name stands for is Open question L1. | S5 |
 | Exactly one hwmon child `<hid device>/hwmon/hwmonN` exists, its `name` is `msipsu`, its `device` link resolves to the same HID device, and `/sys/class/hwmon/hwmonN` resolves to that child | mechanism: hwmon chip kind and ownership | S5, S12 |
 | Per channel, the label file exists and equals the label in Published attributes | mechanism: the channel metadata detects a changed assignment | S5 |
-| The +12 V voltage of the same sample is within its admitted range before any other bulk-derived value is published | safety: excludes the zero-initialized and failed-read data described in Quirks | S5, S6, S7 |
+| A bulk-derived value is published only from a read group whose opening and closing `in1_input` reads both pass the +12 V range and are equal (Read procedure steps 4–6) | safety: every reply a published value can come from has passed the +12 V check; excludes the zero-initialized, failed-read and wrong-layout data described in Quirks | S5, S6, S7 |
 | Per value, the value is within its admitted range in Read procedure | mechanism (plausibility) | S1, S12, [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 Candidate W (Windows, application-originated HID exchange):
@@ -221,21 +221,51 @@ Why the Candidate L read path would be safe:
    and do not write `new_id`.
 3. Read each channel's label once per qualification. A label that
    differs from Published attributes makes that channel Unavailable.
-4. Read `in1_input` first. If `in1` is not qualified in step 3, its
-   read fails, or its value is outside the +12 V range below, mark
-   every bulk-derived channel Unavailable for this sample. Then go to
-   step 6.
-5. Read the remaining bulk-derived inputs one at a time, without a
-   pause between them, in this order:
-   `in2`, `in3`, `curr1`, `curr2`, `curr3`, `power1`, `temp1`, `fan1`.
-   At the first failed read, mark that channel and every later
+4. Read bulk-derived channels in read groups. Times below are on the
+   application's monotonic clock. A group starts with an opening read
+   of `in1_input`, which begins at least 60 ms after the start of the
+   previous bulk-derived read of this PSU. If `in1` is not qualified in
+   step 3, the opening read fails, or its value is outside the +12 V
+   range below, mark every unread bulk-derived channel Unavailable for
+   this sample and go to step 7.
+5. Then read the other unread bulk-derived inputs of the sample one at
+   a time, in this order: `in2`, `in3`, `curr1`, `curr2`, `curr3`,
+   `power1`, `temp1`, `fan1`. Begin a channel read only while less than
+   30 ms have passed since the opening read began. Stop the channel
+   reads at the first failed read; mark that channel and every later
    bulk-derived channel Unavailable for this sample (Quirks: a later
    read inside the 50 ms window can return stored data as a success).
-6. Read `in0_input`, unless a read of this sample has already failed
-   with `ETIMEDOUT`. After an `ETIMEDOUT`, mark every remaining channel
-   of that PSU Unavailable and read nothing more from it until the next
-   sample (product policy, as in the Corsair specification).
-7. Parse each input as a decimal integer. Malformed text is Invalid for
+6. End the group with a closing read of `in1_input`, which must begin
+   less than 40 ms after the opening read began. Publish the group's
+   values (the opening `in1` value and the step 5 values) only if the
+   closing read succeeds, passes the +12 V range and equals the opening
+   value. Otherwise every value of the group is Unavailable for this
+   sample, and so is every bulk-derived channel still unread. If the
+   group passed but channels remain unread because the 30 ms limit was
+   reached, run one more group (steps 4–6) for them. A sample has at
+   most two groups; channels still unread after the second are
+   Unavailable for this sample.
+
+   Why this ties every value to a checked reply. The driver starts a
+   new bulk query only for a read that begins at least 50 ms after the
+   previous query began, and every read inside that window returns the
+   stored reply (Quirks). With the application as the only reader, the
+   opening read starts a new query, because of the 60 ms spacing (the
+   extra 10 ms covers the delay between the start of a read and the
+   driver's timestamp), and every later read of the group begins inside its window, so all of
+   them come from the opening read's reply. If a delayed read still
+   starts a new query, every read after it, including the closing read,
+   begins less than 50 ms after that query began, so the closing read
+   checks that reply. At most one such new reply fits in one group.
+   With other readers of the endpoint, see Open question L2.
+7. Read `in0_input`, unless a read of this sample has already failed
+   with `ETIMEDOUT`. After an `ETIMEDOUT` in any step, mark every
+   remaining channel of that PSU Unavailable and read nothing more from
+   it until the next sample (product policy, as in the Corsair
+   specification). An `ETIMEDOUT` on a step 5 read makes the values the
+   group already read Unavailable too, because no closing read
+   follows.
+8. Parse each input as a decimal integer. Malformed text is Invalid for
    the fan and Unavailable for any other channel. Convert and admit
    (product policy under ADR 0011; the bounds reject gross decode
    errors and misattributed replies, not real operating points):
@@ -249,14 +279,19 @@ Why the Candidate L read path would be safe:
    | `curr1` / `curr2` / `curr3` | ÷ 1000 → A | 0 to 200 A / 0 to 50 A / 0 to 50 A | Largest listed ratings 108.33 A (+12 V) and 25 A (+5 V, +3.3 V) (S1) |
    | `power1` | ÷ 1 000 000 → W | 0 to 3000 W | Largest listed model 1300 W with a 2600 W power excursion rating; OPP protection (S1) |
 
-   Omit a value outside its range for that sample.
-8. A fan reading of 0 RPM is normal: the fan stops in semi-passive
+   Omit a value outside its range for that sample. A malformed
+   opening or closing `in1_input` counts as a failed read in steps 4
+   and 6.
+9. A fan reading of 0 RPM is normal: the fan stops in semi-passive
    operation (S10, sample at 122 W). Present it as Inactive, never as a
    failure. A read failure is Unavailable, never 0.
 
-Cadence and cost. A full sample causes at least 2 exchanges (one bulk
-query and the AC input query) and at most 10 (nine bulk-derived reads
-whose 50 ms window has lapsed, plus one AC input query). Sample at
+Cadence and cost. With the application as the only reader, a full
+sample normally causes 2 exchanges: one bulk query from the opening
+read and the AC input query. Application reads start bulk queries at
+least 50 ms apart, and all reads of a group begin within 40 ms, so a
+group causes at most 2 bulk queries. A sample therefore causes at most
+5 exchanges: two groups and one AC input query. Sample at
 most once per second per PSU, and only while PSU readings are requested
 (S13). Run the reads off any UI thread.
 
@@ -314,10 +349,11 @@ Recorded so that a revision resolving W1–W6 can adopt it.
   concurrent reader can therefore receive stale, partly updated or
   zero values as a success, and so can the next read after a fast
   failure (for example `EOPNOTSUPP`). The upstream review named the
-  race (S6). Steps 4 and 5 of the Candidate L procedure prevent the
-  application's own reads from using data after a failure, and the
-  +12 V gate rejects all-zero data. A concurrent reader's stale but
-  non-zero values stay a residual. **lead-only (copyleft)** S5, S6.
+  race (S6). Steps 4–6 of the Candidate L procedure tie every published
+  value to a reply whose +12 V value passed the opening or closing
+  check, stop reading after a failure, and reject all-zero data. With a
+  concurrent reader, stale but non-zero values stay a residual (Open
+  question L2). **lead-only (copyleft)** S5, S6.
 - Wrong layout reads as zeros. With an identity whose bulk reply is
   shorter, for example `C9EB`, the `main` driver reports 0 for every
   bulk-derived input. The identity gate excludes it, and the +12 V
@@ -374,12 +410,19 @@ S1 ratings. The 122 W, 42 °C and 0 RPM values follow the S10 sample.
 
 | Case | Expected result |
 | --- | --- |
-| L: qualified endpoint on `0003:0DB0:56D4.0004`, all labels, inputs `in1` `12080`, `in2` `5030`, `in3` `3310`, `curr1` `9250`, `curr2` `2125`, `curr3` `1500`, `power1` `122000000`, `temp1` `42000`, `fan1` `0`, `in0` `230500` | +12 V 12.08 V / 9.25 A, +5 V 5.03 V / 2.125 A, +3.3 V 3.31 V / 1.5 A, total output 122.0 W, temperature 42.0 °C, fan 0 RPM Inactive, AC input 230.5 V, one PSU. Only labels and these inputs are read; nothing is written. |
+| L: qualified endpoint on `0003:0DB0:56D4.0004`, all labels, one group whose reads all begin within 30 ms, opening and closing `in1` `12080`, inputs `in2` `5030`, `in3` `3310`, `curr1` `9250`, `curr2` `2125`, `curr3` `1500`, `power1` `122000000`, `temp1` `42000`, `fan1` `0`, `in0` `230500` | +12 V 12.08 V / 9.25 A, +5 V 5.03 V / 2.125 A, +3.3 V 3.31 V / 1.5 A, total output 122.0 W, temperature 42.0 °C, fan 0 RPM Inactive, AC input 230.5 V, one PSU. Only labels and these inputs are read (`in1` twice); nothing is written. |
 | L: `fan1_input` `1450` | Fan 1450 RPM Active. |
 | L: `in1_input` `0`, other inputs `0` | Every bulk-derived channel Unavailable; `in0` still read. |
 | L: `in1_input` fails with `EOPNOTSUPP` | Every bulk-derived channel Unavailable; no other bulk-derived input read; `in0` read. |
-| L: `curr2_input` fails with `EIO` | `curr2` and every later bulk-derived channel (`curr3`, `power1`, `temp1`, `fan1`) Unavailable; earlier channels and `in0` preserved. |
-| L: `in2_input` fails with `ETIMEDOUT` | `in2` and every remaining channel, including `in0`, Unavailable; no further reads of that PSU until the next sample. |
+| L: `curr2_input` fails with `EIO`; closing `in1` equals the opening value | `curr2` and every later bulk-derived channel (`curr3`, `power1`, `temp1`, `fan1`) Unavailable; `in1`, `in2`, `in3`, `curr1` and `in0` published. |
+| L: `curr2_input` fails with `EIO`; closing `in1` fails | Every bulk-derived channel Unavailable; `in0` read. |
+| L: `in2_input` fails with `ETIMEDOUT` | Every channel of that PSU Unavailable, including the opening `in1` and `in0`; no closing read and no further reads of that PSU until the next sample. |
+| L: opening `in1` `12080`, closing `in1` `12010` | Every value of the group Unavailable (the closing read saw a different reply); no second group; `in0` read. |
+| L: opening `in1` `12080`, closing `in1` `0` (a later reply with zero data) | Every value of the group Unavailable; `in0` read. |
+| L: opening `in1` `12080`, a step 5 read takes 35 ms, so the closing read begins 41 ms after the opening read | Every value of the group Unavailable, even though both `in1` values pass; no second group. |
+| L: the 30 ms limit is reached after `curr1`; closing `in1` equals the opening value | `in1`–`in3` and `curr1` published. A second group starts at least 60 ms after the closing read began, with its own opening and closing `in1`, and reads `curr2`, `curr3`, `power1`, `temp1`, `fan1`; they are published only if that group passes. |
+| L: second group also reaches the 30 ms limit before `fan1` | Channels the second group did not read Unavailable for this sample; no third group. |
+| L: opening `in1` begins 20 ms after the previous sample's last bulk-derived read began | Not allowed: the opening read is delayed until 60 ms have passed. |
 | L: `in0_input` `0` | `in0` omitted; siblings preserved. |
 | L: `power1_input` `3200000000` | `power1` omitted. |
 | L: `fan1_input` `65536` or malformed | Invalid Fan Reading. |
@@ -426,11 +469,16 @@ L1. Blocking for Candidate L: maintainer decision.
     many of them load the module.
 
 L2. Blocking for Candidate L: maintainer acceptance of a residual.
-    Even with steps 4 and 5, a concurrent reader of the same endpoint
-    can make the application publish values from a reply up to one
-    bulk query old, or partly updated values, as a success (Quirks,
-    S6). The +12 V gate catches all-zero data but not a stale non-zero
-    reply. The maintainer decides whether this residual is acceptable
+    Steps 4–6 bind every value to a checked reply only while the
+    application is the only reader. Another reader of the same endpoint
+    (for example `sensors`) starts its own bulk queries. Its query can
+    begin before an opening read and complete during the group, and a
+    second query can follow within the group. A step 5 value can then
+    come from a reply that neither `in1` read saw. Another reader can
+    also make the application read a stale reply, or partly updated
+    values, as a success (Quirks, S6). The equality check of step 6
+    discards most such groups, and the +12 V range catches all-zero
+    data, but neither catches every stale non-zero reply. The maintainer decides whether this residual is acceptable
     for an Experimental scope.
 
 W1. Blocking for Candidate W.
@@ -537,4 +585,4 @@ N7. Non-blocking for Candidate L: product policy.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial Draft. Records that no in-tree Linux driver exists for any MSI PSU. Records the USB identities and descriptors, the lead-only request and reply framing, the 40-byte bulk layout of `0DB0:56D4` and `0DB0:E749`, the out-of-tree `msi-psu` hwmon ABI and per-read requests, and its 50 ms reuse window. Defines two Disabled candidates. Candidate L, through the bound out-of-tree endpoint, is blocked by L1 (admitting an out-of-tree driver) and L2 (stale-value residual). Candidate W, a Windows HID exchange, is blocked by W1–W6: MSI Center coexistence, handle report delivery, the handshake, the application-originated request, the uncaptured report descriptor, and the Windows provider design. Gives every #2532 target a ranked disposition. Excludes S14 as a source. |
+| 1 | 2026-11-29 | Initial Draft. Records that no in-tree Linux driver exists for any MSI PSU. Records the USB identities and descriptors, the lead-only request and reply framing, the 40-byte bulk layout of `0DB0:56D4` and `0DB0:E749`, the out-of-tree `msi-psu` hwmon ABI and per-read requests, and its 50 ms reuse window. Defines two Disabled candidates. Candidate L, through the bound out-of-tree endpoint, is blocked by L1 (admitting an out-of-tree driver) and L2 (stale-value residual). Candidate W, a Windows HID exchange, is blocked by W1–W6: MSI Center coexistence, handle report delivery, the handshake, the application-originated request, the uncaptured report descriptor, and the Windows provider design. Gives every #2532 target a ranked disposition. Excludes S14 as a source. Review corrections before merge: Candidate L reads bulk-derived channels in groups bracketed by an opening and a closing `in1_input` read, so every published value comes from a reply that passed the +12 V check, with at most two groups and five exchanges per sample; AC input voltage is listed under Candidate L only. |
