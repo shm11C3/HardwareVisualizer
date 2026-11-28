@@ -460,16 +460,22 @@ inside a sampling pass.
    `CBh` or `CDh`, send Get SDR Repository Info between passes. A change
    in record count or either timestamp drops the cache and starts
    discovery under the cadence above. A failed check leaves the cache in
-   place, subject to the age bound in step 8.
+   place; record ages are bounded by step 8.
 6. Record revalidation (product policy). The repository timestamps have
    one-second resolution (S1 §37), so a record deleted and replaced
    within the same second as a cached read can leave the count and both
-   timestamps unchanged. After each pass, and never inside one, re-read
-   one cached record, taking the cached records in turn: a header read
-   and a body read at offset `00h` with its cached Record ID, exactly as
-   in discovery step 4. Compare the returned record bytes with the cached
+   timestamps unchanged. A Get SDR Repository Info check therefore never
+   validates an individual record. Each cached record carries its own
+   *last validated* time: the discovery that cached it, or its most recent
+   revalidation whose bytes matched.
+   Between passes, and never inside one, revalidate the cached record
+   whose last validated time is oldest. Then also revalidate the next
+   oldest records while their age exceeds 150 seconds, up to 4 records
+   between two passes. A revalidation is a header read and a body read at
+   offset `00h` with the record's cached Record ID, exactly as in
+   discovery step 4. Compare the returned record bytes with the cached
    copy of the whole record.
-   - The bytes match: the record is revalidated.
+   - The bytes match: the record's last validated time becomes now.
    - The bytes differ (any field, including owner, sensor number, type,
      units, linearization, M, B, exponents or ID string), the header read
      returns `CBh`, or the body read returns `CAh`, `C7h`, `C8h`, `C9h` or
@@ -478,21 +484,31 @@ inside a sampling pass.
      Unavailable, and run discovery as *rediscovery eligible* under the
      cadence above. Decode fields are never patched in place.
    - A transport timeout or failure, `C0h`, `C3h`, `D0h`, `D2h`, `FFh` or a
-     malformed response: the revalidation failed and the cache stays,
-     subject to step 8.
-   With `N` cached records, every record is re-read within `N` passes, so
-   a same-second replacement is detected within `N` × 2 seconds of
-   sampling. A replacement whose bytes are identical decodes identically
-   and needs no detection.
+     malformed response: the revalidation failed. The record's last
+     validated time is unchanged, so it stays the oldest and is tried
+     again first after the next pass, subject to step 8.
+   A replacement whose bytes are identical decodes identically and needs
+   no detection.
 7. Revalidation and the staleness check share the 5-second request bound
-   and add at most three requests between passes.
-8. Cache age bound (product policy). The cache is valid for 180 seconds
-   after its last successful validation: the discovery that created it,
-   a Get SDR Repository Info check that found no change, or a record
-   revalidation whose bytes matched. When 180 seconds pass without one,
-   drop the cache, make every reading of that interface Unavailable, and
-   run discovery as *rediscovery eligible* under the cadence above.
-   Readings decoded from an expired cache are never published.
+   and add at most nine requests between passes (four revalidations of two
+   Get SDR each, and one Get SDR Repository Info).
+8. Per-record age bound (product policy). A cached record's decode fields
+   are used for at most 300 seconds after its own last validated time.
+   No other record's revalidation and no Get SDR Repository Info check
+   extends that time. When any cached record reaches 300 seconds, drop the
+   whole cache, make every reading of that interface Unavailable, and run
+   discovery as *rediscovery eligible* under the cadence above. Readings
+   decoded from an expired record are never published.
+   This is the detection guarantee: a record replaced without a change in
+   count or timestamps is used for at most 300 seconds after its last
+   matching read, whatever the pass timing, pass duration or number of
+   failed revalidations. Detection is earlier when a revalidation of that
+   record succeeds and finds different bytes. When passes are slow or the
+   cache is large, records can reach the bound before their turn. The
+   cache is then rebuilt by discovery, which costs requests but never
+   publishes unvalidated data. While no readings are requested, no
+   revalidation runs, so a later request after a long idle period finds
+   expired records and rediscovers.
 9. A failed channel never shows zero and never reuses an earlier value.
 
 ### Decode
@@ -589,8 +605,8 @@ inside a sampling pass.
 - **Load.** Discovery sends 2 + 1 + up to two Get SDR per record + 1
   requests, once per successful discovery. A pass sends one request per
   cached channel, at most once every 2 seconds, and stops at the first
-  timeout. Between passes, record revalidation adds two Get SDR requests
-  and the staleness check at most one Get SDR Repository Info.
+  timeout. Between passes, record revalidation adds two to eight Get SDR
+  requests and the staleness check at most one Get SDR Repository Info.
 - No PawnIO module and no ISA or PCI mutex is involved. Do not touch
   KCS, BT, SMIC or SSIF registers directly on any platform.
 
@@ -621,13 +637,17 @@ the Full Sensor Record bytes 1 onward.
 | Get Sensor Reading completion `00h` with only the reading byte `2Dh` (2 response bytes in total) | Channel Unavailable. |
 | Transport timeout on the third of five channels | Channels 3–5 Unavailable; 1–2 preserved; pass ends; one 5-second wait only. |
 | Three consecutive passes end with a timeout | Cache dropped; discovery after `D(1)` = 2 s. |
-| Revalidation re-reads cached record `0007h` and its bytes match | Record revalidated; cache age reset; readings continue. |
+| Revalidation re-reads cached record `0007h` and its bytes match | `0007h` last validated time becomes now; other records' times unchanged; readings continue. |
 | Revalidation of `0007h` returns sensor number `31h` where `30h` was cached, with Repository Info count and timestamps unchanged (same-second replacement) | Cache dropped; every reading of the interface Unavailable; discovery runs as *rediscovery eligible*. |
 | Revalidation of `0007h` returns M = 2 where 1 was cached | Same as above; decode fields are never patched in place. |
 | Revalidation header read of `0007h` returns `CBh` | Same as above. |
 | Revalidation times out once | Cache kept; next pass samples normally. |
-| Repository Info checks and revalidations all fail for 180 s after the last success | Cache dropped; readings Unavailable; discovery under the cadence. |
-| Repository Info checks fail but revalidations keep matching | Cache kept; each match resets the 180-second age. |
+| Records `0004h` and `0007h` cached at 0 s; every revalidation of `0007h` times out while revalidations of `0004h` match and every Repository Info check reports no change | `0007h` stays oldest and is retried first after each pass; neither the `0004h` matches nor the Repository Info checks extend `0007h`. At 300 s the cache is dropped, every reading is Unavailable and discovery runs as *rediscovery eligible*. |
+| Same, but revalidations of `0007h` return `FFh` | Same result at 300 s. |
+| Same, but a later revalidation of `0007h` matches at 120 s | `0007h` validated at 120 s; no expiry at 300 s; next bound for `0007h` is 420 s. |
+| Passes slowed to one every 60 s with 10 cached records | Up to 4 revalidations per gap; any record not revalidated within 300 s expires the cache and triggers rediscovery; no record older than 300 s is published. |
+| No readings requested for 10 minutes, then a request | Cached records are past 300 s; cache dropped; discovery runs before any reading is published. |
+| Repository Info checks keep failing while every record's revalidation matches | Cache kept; each record's own time keeps renewing. |
 | Record type `02h` (Compact), `03h` (event-only) or `C0h` (OEM) | Header read only; no body read; not published. |
 | Linearization `07h` (1/x) or `70h` | Not published. |
 | Units 1 `C0h` (no analog reading), `08h` (rate per µs) or `01h` (percentage) | Not published. |
@@ -741,8 +761,8 @@ the Full Sensor Record bytes 1 onward.
    policy and can change without a hardware fact.
    No source states how often a BMC refreshes its stored readings. The
    2-second pass interval, the 5-second wait, the 60-second staleness
-   check, one record revalidation per pass, the 180-second cache age
-   bound and the three-attempt per-record `FFh` retry limit are chosen,
+   check, oldest-first revalidation of up to four records between passes
+   with the 150-second threshold, the 300-second per-record age bound and the three-attempt per-record `FFh` retry limit are chosen,
    not documented.
 10. Non-blocking for #2525 Windows scope: the driver binds only through
     `ACPI\IPI0001` in the observed package, and a host without that
@@ -756,4 +776,4 @@ the Full Sensor Record bytes 1 onward.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; the cache expires 180 seconds after its last successful validation; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact; a per-record limit of three consecutive discovery attempts bounds the body-read `FFh` retries, after which that record is skipped and recorded in diagnostics so other records publish, and it is read again only after a repository change, a header change or a successful body read. |
+| 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental scopes: Windows `Microsoft_IPMI.RequestResponse` from the LocalSystem sensor service and Linux `ipmi_devintf`. Both read BMC temperatures and fan RPM from threshold-based, linear, BMC-owned Full Sensor Records, using only Get Device ID, Get SDR Repository Info, Get SDR at offset 0 without a reservation, and Get Sensor Reading. Record the command layouts, record fields, conversion, validity flags, timeouts, cadence, contention, privilege and never-sent commands, synthetic fixtures, and a disposition for every #2525 target. Review correction before merge: a failed header Get SDR leaves no next Record ID (the response may end at the completion code, S1 §5.3.1), so a header-level `CBh` ends discovery as rediscovery eligible, except on the first request of an empty repository; only a body-read failure after a successful header read can skip a record. Further review corrections: `C3h` and `FFh` are rediscovery eligible at Get Device ID and Get SDR Repository Info; a body-read `FFh` is rediscovery eligible instead of a skip, which stays limited to `CAh`, `C7h`, `C8h` and `C9h`; one cached record is re-read and compared after each pass, because the one-second repository timestamps can miss a same-second replacement, and any mismatch drops the cache; each cached record expires 300 seconds after its own last matching revalidation (no other check extends it), revalidation goes oldest-first with up to four records between passes, and the detection claim is restated as that per-record bound; the Linux ioctl codes and the scope are restricted to x86-64 and aarch64; the Linux Status cell names every lead-only fact; a per-record limit of three consecutive discovery attempts bounds the body-read `FFh` retries, after which that record is skipped and recorded in diagnostics so other records publish, and it is read again only after a repository change, a header change or a successful body read. |
