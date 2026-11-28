@@ -1387,6 +1387,13 @@ mod tests {
     }
   }
 
+  // B650 Steel Legend WiFi cases of
+  // superio-nuvoton-nct6686-asrock-linux-hwmon.md rev 2, section "Synthetic
+  // fixture acceptance". Each test names its case.
+
+  /// Case: DMI `ASRock` / `B650 Steel Legend WiFi`, one qualifying endpoint
+  /// on instance `2592` and the S7 values. Also case: `temp3_input` present
+  /// with `AMD TSI Addr 98h`/`5` is not read and not reported.
   #[test]
   fn b650_steel_legend_reports_two_thermistors_and_six_fan_inputs() {
     let fixture = b650_steel_legend(Some("3.20"), B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1399,6 +1406,8 @@ mod tests {
     }
   }
 
+  /// Case: same endpoint with `temp1` 33000, `temp2` 33500 and fans
+  /// 1581/0/537/0/0/443.
   #[test]
   fn b650_steel_legend_reports_zero_rpm_fan_inputs_as_unavailable() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1422,6 +1431,8 @@ mod tests {
     );
   }
 
+  /// Case: same profile with `bios_version` `3.16`, `4.41`, missing or any
+  /// other string, or another canonical instance such as `nct6683.2600`.
   #[test]
   fn b650_steel_legend_admission_ignores_the_bios_version_and_the_instance_number() {
     for bios in [Some("3.16"), Some("4.41"), None, Some("P9.99 custom")] {
@@ -1438,6 +1449,8 @@ mod tests {
     assert_b650_steel_legend_s7_sample(&fixture.sample());
   }
 
+  /// Case: `B650E Steel Legend WiFi`, another ASRock product, a different
+  /// vendor string, or missing DMI.
   #[test]
   fn b650_steel_legend_rejects_other_boards_without_reading_the_endpoint() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1481,6 +1494,9 @@ mod tests {
     assert_b650_steel_legend_s7_sample(&fixture.sample());
   }
 
+  /// Case: wrong hwmon name, wrong driver or subsystem, noncanonical or
+  /// impossible instance suffix, duplicate canonical children, or class or
+  /// `device` links resolving elsewhere.
   #[test]
   fn b650_steel_legend_rejects_unqualified_endpoints_before_reading_channels() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1536,6 +1552,8 @@ mod tests {
     }
   }
 
+  /// Case: none of `temp1_min`, `temp1_max_hyst`, `temp2_min`,
+  /// `temp2_max_hyst` or `fan1_min`-`fan6_min` present.
   #[test]
   fn b650_steel_legend_requires_a_non_intel_limit_attribute_without_reading_it() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1561,6 +1579,8 @@ mod tests {
     }
   }
 
+  /// Case: only `temp1` channel files and `fan1_input`-`fan6_input` with their
+  /// `fanN_min` present, `temp2` files all absent.
   #[test]
   fn b650_steel_legend_accepts_an_endpoint_without_temperature_2() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1585,6 +1605,8 @@ mod tests {
     assert_reads_within(&fixture.node_reads(), &B650_STEEL_LEGEND_READ_SET);
   }
 
+  /// Case: no `temp1` or `temp2` files, `fan1_input`-`fan6_input` and their
+  /// `fanN_min` present.
   #[test]
   fn b650_steel_legend_accepts_an_endpoint_with_fan_inputs_only() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1611,6 +1633,8 @@ mod tests {
     assert_reads_within(&fixture.node_reads(), &B650_STEEL_LEGEND_READ_SET);
   }
 
+  /// Case: `temp1` or `temp2` label or type different, missing or
+  /// unreadable, or the thermistor labels moved to `temp2`/`temp3`.
   #[test]
   fn b650_steel_legend_never_substitutes_a_mismatched_temperature_channel() {
     let only_thermistor_15 = [thermistor("Thermistor 15", 46.5)];
@@ -1663,6 +1687,8 @@ mod tests {
     assert_reads_within(&fixture.node_reads(), &B650_STEEL_LEGEND_READ_SET);
   }
 
+  /// Case: temperature -55000, 125000, -55001 and 125001; fan -1, 0, 1, 65534
+  /// and 65535; malformed or overflowing values, on the B650 profile.
   #[test]
   fn b650_steel_legend_checks_temperature_and_rpm_bounds() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1720,6 +1746,7 @@ mod tests {
     }
   }
 
+  /// Case: some scoped fan inputs absent, on the B650 profile.
   #[test]
   fn b650_steel_legend_keeps_fixed_fan_suffixes_when_inputs_are_absent() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
@@ -1734,6 +1761,7 @@ mod tests {
     );
   }
 
+  /// Case: binding changes or the endpoint is replaced during collection.
   #[test]
   fn b650_steel_legend_discards_samples_when_the_binding_changes() {
     let fixture = b650_steel_legend(None, B650_STEEL_LEGEND_OBSERVED_INSTANCE);
