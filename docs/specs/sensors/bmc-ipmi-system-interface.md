@@ -400,7 +400,9 @@ reading. They do not depend on any vendor, board or firmware identity
       identified by its Record ID together with its five header bytes.
       - On the 1st and 2nd such attempt, `FFh` ends discovery as
         *rediscovery eligible*, so the retries follow the discovery
-        cadence `D(n)`: 2 s, then 4 s.
+        cadence `D(n)`, where `n` is the interface's count of consecutive
+        eligible failures, not this record's count. The waits are 2 s and
+        then 4 s only when no other eligible failure precedes them.
       - On the 3rd consecutive attempt, `FFh` skips that record with
         reason *persistent unspecified error*, keeps it in the
         diagnostics with its Record ID and header bytes, and enumeration
@@ -673,7 +675,7 @@ the Full Sensor Record bytes 1 onward.
 | Header read succeeds with next Record ID `0013h`, body read returns `CAh` | Record skipped, *needs incremental read*; enumeration continues at `0013h`. |
 | Header read succeeds, body read returns `CBh` | Discovery ends *rediscovery eligible*; nothing published. |
 | Header read succeeds, body read returns `FFh` | Discovery ends *rediscovery eligible*; nothing cached or published; retried after `D(1)` = 2 s. |
-| Records `0004h` (readable temperature) and `0009h` (fan) in one repository; the body read of `0009h` returns `FFh` on every attempt, the repository is unchanged | Attempts at 0 s and 2 s end *rediscovery eligible* with nothing published. The attempt at 6 s skips `0009h` with reason *persistent unspecified error* (Record ID and header in diagnostics), completes, and publishes the `0004h` temperature. Later rediscoveries in the session skip `0009h` on its first `FFh`. |
+| Records `0004h` (readable temperature) and `0009h` (fan) in one repository; the body read of `0009h` returns `FFh` on every attempt, the repository is unchanged, and no other eligible failure precedes the first attempt | Attempts at 0 s and 2 s end *rediscovery eligible* with nothing published. The attempt at 6 s skips `0009h` with reason *persistent unspecified error* (Record ID and header in diagnostics), completes, and publishes the `0004h` temperature. Later rediscoveries in the session skip `0009h` on its first `FFh`. |
 | After that skip, a Repository Info check finds a changed addition timestamp | The count and skip for `0009h` are cleared; the next discovery reads `0009h` again from a fresh count. |
 | `0009h` body read returns `FFh` on the 1st attempt and succeeds on the 2nd | Count cleared; `0009h` is cached and published. |
 | Header read succeeds, body read returns `C7h`, `C8h` or `C9h` | Record skipped, *needs incremental read*; enumeration continues. |
