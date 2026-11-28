@@ -266,8 +266,9 @@ fallback and collection remain governed by S9 and S11.
 - Use only transport writes required for configuration entry, logical
   device selection, exit, and byte index selection. Read firmware
   activation and routing fields without modifying them. `CR27` is
-  writable only with LDN `0x07` selected. This scope never selects LDN
-  `0x07` and never writes `CR27` or `CR29`. The fan scope has no EC
+  writable only with LDN `0x07` selected. Outside the required
+  `ioctl_find_bars` scan, which selects every LDN from `0x00` to `0xFE`,
+  this scope never selects LDN `0x07`. It never writes `CR27` or `CR29`. The fan scope has no EC
   data writes or bank selection (S5 §§8.3.10, 8.3.12, S9–S10).
 - Do not read EC interrupt-status registers `0x01`–`0x03`. Those
   registers contain read-to-clear alarm status. The fan readout excludes
