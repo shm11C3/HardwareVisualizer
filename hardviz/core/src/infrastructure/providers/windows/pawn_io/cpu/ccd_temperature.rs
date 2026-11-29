@@ -77,6 +77,23 @@ enum PackageTopology {
   SinglePackageCoveringActiveGroups,
 }
 
+/// Validates the records of one OS topology snapshot.
+type TopologyValidator = fn(&[u8]) -> Option<()>;
+
+impl PackageTopology {
+  /// The OS relationship query and the validator that admit this topology.
+  fn gate(&self) -> (LOGICAL_PROCESSOR_RELATIONSHIP, TopologyValidator) {
+    match self {
+      Self::SinglePackage => (RelationProcessorPackage, validate_single_package_record),
+      // The fixed boot-package route is only authorized if that package
+      // covers every active processor group in the same OS snapshot.
+      Self::SinglePackageCoveringActiveGroups => {
+        (RelationAll, validate_active_single_package)
+      }
+    }
+  }
+}
+
 const VERMEER: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::FamilyModel(0x19, 0x21),
   package_field: Some(AM4_PACKAGE_FIELD),
@@ -207,16 +224,8 @@ pub(crate) struct AmdCcdTarget(&'static CcdRegisterMap);
 impl AmdCcdTarget {
   pub(crate) fn detect() -> Option<Self> {
     let map = processor_register_map()?;
-    authorize_target(Some(map), || {
-      match map.topology {
-        PackageTopology::SinglePackage => is_single_physical_package().then_some(()),
-        // The fixed boot-package route is only authorized if that package
-        // covers every active processor group in the same OS snapshot.
-        PackageTopology::SinglePackageCoveringActiveGroups => {
-          query_relationships(RelationAll, validate_active_single_package)
-        }
-      }
-    })
+    let (relationship, validate) = map.topology.gate();
+    authorize_target(Some(map), || query_relationships(relationship, validate))
   }
 
   pub(crate) fn read(&self, client: &PawnIoClient) -> Vec<CpuCcdTemperature> {
@@ -1387,10 +1396,19 @@ mod tests {
     }
   }
 
+  /// The validator the selected Storm Peak map applies to one OS snapshot of
+  /// every relationship, as `AmdCcdTarget::detect` queries it.
+  fn storm_peak_topology_gate(map: Option<&'static CcdRegisterMap>) -> TopologyValidator {
+    let (relationship, validate) = map.unwrap().topology.gate();
+    assert_eq!(relationship, RelationAll);
+    validate
+  }
+
   /// Authorizes Storm Peak through its topology gate with one package whose
   /// group masks equal the active groups.
   fn storm_peak_target_on(active_masks: &[usize]) -> AmdCcdTarget {
     let (map, _) = identify(&storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, None));
+    let validate = storm_peak_topology_gate(map);
     let package_masks: Vec<_> = active_masks
       .iter()
       .enumerate()
@@ -1401,7 +1419,7 @@ mod tests {
       active_group_record(active_masks),
     ]
     .concat();
-    authorize_target(map, || validate_active_single_package(&topology)).unwrap()
+    authorize_target(map, || validate(&topology)).unwrap()
   }
 
   /// `(package_index, ccd_slot, temperature_celsius)` for each position.
@@ -1534,10 +1552,9 @@ mod tests {
       (leaf != 0x8000_0001).then(|| identity.leaf(leaf)).flatten()
     });
     assert_eq!(map, Some(&STORM_PEAK));
+    let validate = storm_peak_topology_gate(map);
     let target = authorize_target(map, || {
-      validate_active_single_package(
-        &[package_record(&[(0, 0xff)]), active_group_record(&[0xff])].concat(),
-      )
+      validate(&[package_record(&[(0, 0xff)]), active_group_record(&[0xff])].concat())
     })
     .unwrap();
     assert_eq!(read_storm_peak(&target, |_| Some(0x0AC8)), baseline);
@@ -1586,6 +1603,7 @@ mod tests {
     }
 
     let (map, _) = identify(&storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, None));
+    let validate = storm_peak_topology_gate(map);
     let groups = active_group_record(&[usize::MAX, usize::MAX, usize::MAX]);
     let package = package_record(&[(0, usize::MAX), (1, usize::MAX), (2, usize::MAX)]);
     let second_package = package_record(&[(2, 1)]);
@@ -1599,9 +1617,7 @@ mod tests {
       [&groups[..], &package[..], &second_package[..]].concat(),
       [&groups[..], &package_record(&[])[..]].concat(),
     ] {
-      assert!(
-        authorize_target(map, || validate_active_single_package(&records)).is_none()
-      );
+      assert!(authorize_target(map, || validate(&records)).is_none());
     }
     assert!(authorize_target(map, || None).is_none());
   }
