@@ -1960,14 +1960,22 @@ mod tests {
       assert!(failure.is_eligible_for_rediscovery(), "{failure}");
     }
 
-    let completed: [(fn() -> FakeChip, bool); 7] = [
+    // The expected outcome of a completed probe, per the rev 2 table.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Expected {
+      Path,
+      EligibleError,
+      IneligibleError,
+    }
+
+    let completed: [(fn() -> FakeChip, Expected); 7] = [
       (
         || {
           let chip = FakeChip::f71889();
           chip.set_hm(0x5D, 0xFF);
           chip
         },
-        false,
+        Expected::IneligibleError,
       ),
       (
         || {
@@ -1975,7 +1983,7 @@ mod tests {
           chip.set_global(0x23, 0xFF);
           chip
         },
-        false,
+        Expected::IneligibleError,
       ),
       (
         || {
@@ -1983,7 +1991,7 @@ mod tests {
           chip.set_global(0x25, 0x10);
           chip
         },
-        false,
+        Expected::IneligibleError,
       ),
       (
         || {
@@ -1991,7 +1999,7 @@ mod tests {
           chip.ldn4.borrow_mut().insert(0x30, 0x00);
           chip
         },
-        false,
+        Expected::IneligibleError,
       ),
       (
         || {
@@ -1999,27 +2007,39 @@ mod tests {
           chip.set_base(0x0293);
           chip
         },
-        false,
+        Expected::IneligibleError,
       ),
       // The F71889 vendor-ID port failure is set on the bus below.
-      (FakeChip::f71889, true),
-      (FakeChip::f71882, false),
+      (FakeChip::f71889, Expected::EligibleError),
+      (FakeChip::f71882, Expected::Path),
     ];
-    for (index, (make, eligible)) in completed.into_iter().enumerate() {
+    for (index, (make, expected)) in completed.into_iter().enumerate() {
       let bus = FakeBus::on_slot(0, make());
-      if eligible {
+      if expected == Expected::EligibleError {
         bus.failed_hm_read.set(Some(0x5D));
       }
       let probe = probe(&bus, 0);
       assert!(!probe.owes_cleanup(), "case {index}");
-      match probe.into_result() {
-        Ok(found) => {
-          // The qualified control case.
-          assert!(found.is_some(), "case {index}");
-          assert!(!eligible, "case {index}");
+      match (probe.into_result(), expected) {
+        (Ok(found), Expected::Path) => assert!(found.is_some(), "case {index}"),
+        (Err(failure), Expected::EligibleError) => {
+          assert!(
+            failure.is_eligible_for_rediscovery(),
+            "case {index}: {failure}"
+          );
         }
-        Err(failure) => {
-          assert_eq!(failure.is_eligible_for_rediscovery(), eligible, "{failure}");
+        (Err(failure), Expected::IneligibleError) => {
+          assert!(
+            !failure.is_eligible_for_rediscovery(),
+            "case {index}: {failure}"
+          );
+        }
+        (Ok(found), _) => panic!(
+          "case {index}: expected {expected:?}, got Ok({:?})",
+          found.is_some()
+        ),
+        (Err(failure), _) => {
+          panic!("case {index}: expected {expected:?}, got Err({failure})")
         }
       }
     }
