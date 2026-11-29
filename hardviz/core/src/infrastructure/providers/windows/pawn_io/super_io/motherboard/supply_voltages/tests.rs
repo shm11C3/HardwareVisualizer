@@ -672,7 +672,19 @@ fn a_late_value_read_failure_keeps_earlier_values_and_both_runs() {
   assert_eq!(millivolts(&failed), [Some(3296), Some(3312), None, None]);
   assert!(experimental_failures(&reasons(&failed)[2..], "3VSB read"));
   assert!(!fixture.reads_in_bank(4).contains(&0x88));
-  assert_eq!(fixture.last_selected_bank(), Some(4));
+  // Failure rule: the step 6 bank 4 selection follows the failed read once.
+  // Step 5 already selected bank 4, so only the log tail shows the attempt.
+  let log = fixture.hm_log();
+  assert_eq!(
+    log[log.len() - 2..],
+    [
+      HmOp::Read {
+        bank: 4,
+        register: 0x87
+      },
+      HmOp::SelectBank(4),
+    ]
+  );
   assert_s2_values_unchanged(&failed);
 
   fixture.chip.fail_read.set(None);
