@@ -2,10 +2,10 @@
 # a neutral review-gate check that records which reviewers the policy would require. In
 # shadow mode nothing is gated. Policy: .review-policy.yaml (read from the base branch).
 #
-# pull_request_target runs with the base branch's workflow and secrets, so it also works
-# for pull requests from forks. That is safe only because nothing from the pull request is
-# checked out or executed: the action reads everything through the GitHub API. Do not add
-# a checkout of the pull request head to this workflow.
+# pull_request_target and issue_comment run with the base branch's workflow and a
+# write-capable token, so they also work for pull requests from forks. That is safe only
+# because nothing from the pull request is checked out or executed: the action reads
+# everything through the GitHub API. Do not add a checkout of the pull request head.
 name: Review Orchestrator
 
 on:
@@ -13,6 +13,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
     types: [submitted, dismissed]
+  # CodeRabbit reports a rate limit by posting or editing its own comment; re-check then.
+  issue_comment:
+    types: [created, edited]
   workflow_dispatch:
     inputs:
       pr-number:
@@ -25,20 +28,25 @@ permissions:
   checks: write
   issues: write
 
-concurrency:
-  # One run per pull request; a new push cancels the waiting run (this is also the debounce).
-  group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number }}
-  cancel-in-progress: true
-
 jobs:
   orchestrate:
+    # Review events on fork PRs get a read-only token and could not publish anything.
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.comment.user.login == 'coderabbitai[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      # One run per pull request. Only a new pull request event cancels a running one, so
+      # a review or comment run never cancels the run that handles a push.
+      group: review-orchestrator-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr-number }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     steps:
       - name: Route and gate the pull request
         uses: shm11C3/review-orchestrator@v0.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-        env:
-          WORKERS_AI_BASE_URL: ${{ vars.WORKERS_AI_BASE_URL }}
-          WORKERS_AI_API_TOKEN: ${{ secrets.WORKERS_AI_API_TOKEN }}

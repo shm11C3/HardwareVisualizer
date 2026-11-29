@@ -19,13 +19,14 @@ paths:
   lockfiles: ["Cargo.lock", "package-lock.json"]
 
 rules:
-  # Includes the clean-room sensor specs (docs/specs/sensors/**): they get no AI review,
-  # so no new model output reaches clean-room work. The spec-author checklist governs them.
+  # Includes the clean-room sensor specs (docs/specs/sensors/**): spec-only PRs need no
+  # CodeRabbit review. The spec-author checklist governs them.
   - name: docs
     paths: ["**/*.md", "docs/**"]
     level: L0
   - name: guidance-and-decisions
-    paths: ["docs/adr/**", "AGENTS.md", "**/AGENTS.md", "CLAUDE.md", ".agents/**"]
+    paths:
+      ["docs/adr/**", "AGENTS.md", "**/AGENTS.md", "CLAUDE.md", ".agents/**"]
     level: L1
   - name: frontend-ui
     paths:
@@ -38,18 +39,23 @@ rules:
     paths: ["hardviz/frontend/src/rspc/bindings.ts"]
     level: L1
   - name: dependencies
-    paths: ["**/package.json", "**/Cargo.toml", "package-lock.json", "**/Cargo.lock"]
+    paths:
+      ["**/package.json", "**/Cargo.toml", "package-lock.json", "**/Cargo.lock"]
     level: L2
   - name: core
     paths: ["hardviz/core/src/**", "hardviz/sensor-service/**"]
     level: L3
     floor: L2
   - name: persistence
-    paths: ["hardviz/core/src/persistence/**", "hardviz/core/src/infrastructure/database/**"]
+    paths:
+      [
+        "hardviz/core/src/persistence/**",
+        "hardviz/core/src/infrastructure/database/**",
+      ]
     level: L3
     floor: L3
   # Clean-room native sensor implementation: implementation reviewers need the clean-room
-  # attestation, so a maintainer must approve and no LLM fallback review is used (L4 has none).
+  # attestation, so a maintainer must approve.
   - name: clean-room-implementation
     paths: ["hardviz/core/src/infrastructure/providers/windows/pawn_io/**"]
     level: L4
@@ -79,22 +85,17 @@ rules:
     floor: L4
     require_human: true
 
+# No LLM reviewer or triage during the trial. review-orchestrator v0.1.0 sends every file of a
+# PR to the model, so a PR that mixes sensor specs or clean-room code with other files would
+# expose them. Add one once the action can exclude paths from model input.
 strategies:
   L0: { type: skip }
-  L1: { type: review, reviewers: [self], fallback: coderabbit }
-  L2: { type: cascade, reviewers: [self, coderabbit], escalate_on: { min_severity: high } }
-  L3: { type: review, reviewers: [coderabbit], fallback: self }
+  L1: { type: review, reviewers: [coderabbit] }
+  L2: { type: review, reviewers: [coderabbit] }
+  L3: { type: review, reviewers: [coderabbit] }
   L4: { type: review, reviewers: [coderabbit], require_human: true }
 
-# No triage during the trial: it would send every diff, including clean-room code, to an
-# LLM. Levels come from the rules above.
-
 reviewers:
-  self:
-    adapter: openai-compatible
-    base_url: ${WORKERS_AI_BASE_URL}
-    model: "@cf/openai/gpt-oss-120b"
-    api_key_secret: WORKERS_AI_API_TOKEN
   coderabbit:
     adapter: coderabbit
     trigger: comment
