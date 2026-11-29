@@ -214,10 +214,12 @@ Why the read path is read-only on an admitted kernel:
    `ETIMEDOUT`, mark every remaining channel of that device Unavailable
    for this sample and read nothing more from it until the next sample.
    This bounds the blocking a non-responding device causes to about one
-   300 ms timeout per sample. It also keeps the next request of this
-   application from taking a late reply to the request that timed out
-   (Per-read transactions), because the next sample starts at least one
-   sampling interval later.
+   300 ms timeout per sample. The next request of this application
+   starts at least one sampling interval later, but nothing bounds how
+   late a reply can arrive: a reply to the request that timed out can
+   still be taken as the reply to a later request (Per-read
+   transactions). That is the misattribution residual accepted under
+   Coexistence (Open question 2).
 7. Time limit (product policy). Before each input read, if more than
    1.5 s of `CLOCK_MONOTONIC` time has passed since the sample started,
    mark that channel and every later channel Unavailable for this
@@ -428,7 +430,9 @@ the S11 observation on computer `6cff732fead1`.
    requests with the controller through `hidraw`. Process file
    descriptor scans are incomplete without privileges. While OpenRGB or
    a liquidctl command runs, a published value can come from another
-   host's reply.
+   host's reply. After a read times out, a published value can also
+   come from the late reply to that read (Read procedure and decode,
+   step 6).
 3. Non-blocking for #2530 Linux hwmon scope: a lighting reply read as a
    temperature, fan or voltage is either omitted by the ranges or
    published as a misattributed value under question 2.
