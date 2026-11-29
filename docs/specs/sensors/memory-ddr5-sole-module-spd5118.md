@@ -30,7 +30,7 @@ identity confirmation described below. The multi-module join stays in the
 | S10 | dmidecode 3.5 [manual](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/man/dmidecode.8), OPTIONS and DMI TYPES, and the [ODROID-H4 rev 3 inventory completion contract](memory-ddr5-odroid-h4-spd5118.md#inventory-completion) with its dmidecode 3.5 sources | Public command interface. Decoder traversal, Type 127 rendering and diagnostic facts are **lead-only (copyleft)** as recorded in that contract. |
 | S11 | Hardkernel [ODROID-H4 hardware specification](https://www.hardkernel.com/blog-2/odroid-h4-series/), Dasharo [H4 hardware validation matrix](https://docs.dasharo.com/variants/hardkernel_odroid_h4/hardware-matrix/), and Dasharo coreboot `7d10ea62` [Type 17 serial output](https://github.com/Dasharo/coreboot/blob/7d10ea62/src/lib/smbios.c#L164-L174) | Primary for the single DDR5 SO-DIMM socket. The firmware source is **lead-only (copyleft)** for its eight-digit forward serial rendering. Evidence for the best-evidenced member only. |
 | S12 | AMD [*Ubuntu Tuning Guide for AMD EPYC 9005 Series Processors*](https://docs.amd.com/api/khub/documents/2tw6thFYsT7~8Hl2Cdo68g/content#page=30), document 58470 rev 1.0, §2.10.1, pp. 26–28 | First-hand Type 17 examples with eighteen hexadecimal serial digits. No paired EEPROM dump or producer rule. |
-| S13 | dmidecode 3.5, upstream `dmidecode-3-5` tag, [decoder token for an invalid string number](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L87), [string lookup and character filter](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L116-L158), [Type 17 length check and locator lines](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L4679-L4700) and [attribute line form](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L63-L73) | **lead-only (copyleft)**. How the decoder this route reads renders the Device Locator and Bank Locator strings, including string number 0 and a string number past the end of the string set. |
+| S13 | dmidecode 3.5, upstream `dmidecode-3-5` tag, [decoder token for an invalid string number](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L87), [string lookup and character filter](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L116-L158), [Type 17 length checks, locator lines and Part Number line](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L4679-L4719) and [attribute line form](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L63-L73) | **lead-only (copyleft)**. How the decoder this route reads renders the Device Locator, Bank Locator and Part Number strings, including string number 0 and a string number past the end of the string set. |
 
 ## Detection and scoped enablement
 
@@ -101,9 +101,12 @@ direct `eeprom` (S3, S5). A short or failed read fails the gate.
   `FF` bytes.
 - Treat a Type 17 part of `Not Specified`, `Unknown`, all spaces or empty as
   absent. Then the serial alone confirms. Do not case-fold, truncate or
-  prefix-match parts. A Type 17 part of `<BAD INDEX>` is the decoder's
-  invalid-string-number token (S13, lead-only), not an absent part. It is
-  compared like any other value and therefore fails the comparison.
+  prefix-match parts.
+- A Type 17 part of exactly `<BAD INDEX>` fails the confirmation, whatever
+  the SPD part bytes hold. The decoder prints that token for an invalid
+  string number (S13, lead-only), and a firmware string with the same text
+  cannot be told apart from it. So the part is neither absent nor compared,
+  and an SPD part that also reads `<BAD INDEX>` does not confirm it.
 - The base SPD CRC does not cover bytes 512–550 and cannot replace this
   comparison (S4).
 
@@ -161,6 +164,12 @@ lead-only), and no source defines them as placeholder values. A reported value i
 The locator only labels the reading. It never takes part in attribution,
 which rests on the single-candidate inventory and the SPD identity
 confirmation.
+
+These locator rules govern this route only. The
+[ODROID-H4](memory-ddr5-odroid-h4-spd5118.md) and
+[Protectli VP2430](memory-ddr5-protectli-vp2430-spd5118.md) routes keep
+the locator rules of their own specifications. A reading produced through
+one of those routes is not affected by this revision.
 
 ## Read procedure and decode
 
@@ -221,7 +230,7 @@ confirmation.
 | As the first row, Device Locator `␠DIMM 0␠` and Bank Locator `BANK 0␠`, where `␠` is one space byte | 40.25 °C labelled `DIMM 0 / BANK 0`. |
 | As the first row, Device Locator `Unknown`, Bank Locator `None` | 40.25 °C labelled `Unknown / None`. Neither is a decoder token. |
 | As the first row, Device Locator `<bad index>` | 40.25 °C labelled `<bad index>`. Tokens match with exact case. |
-| As the first row, Type 17 part `<BAD INDEX>` | Unavailable. The part is compared and differs. |
+| As the first row, Type 17 part `<BAD INDEX>` and an SPD part of any value, including bytes 521–550 reading `<BAD INDEX>` padded with ASCII spaces | Unavailable. The Type 17 part fails without comparison. |
 | SPD serial `0A 1B 2C 3D`, Type 17 serial `0a1b2c3d` or `0A1B2C3D`, otherwise as above | Confirmed. |
 | SPD bytes 512–520 `80 CE 01 23 45 01 23 45 67`, Type 17 serial `80CE01234501234567` | Confirmed. |
 | Type 17 serial `67452301` against SPD `01 23 45 67` | Unavailable. No reversed match. |
@@ -280,4 +289,4 @@ confirmation.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-28 | Proposed transition to Implementation-ready for the Experimental sole-module DDR5 route keyed by inventory cardinality and SPD identity confirmation (ADR 0031 re-scope of the ODROID-H4 gates). The ODROID-H4 rev 3 route stays separate, because its binary inventory alternative and its tolerance of extra unbound clients are not admitted here. The residual false match from a non-forward producer serial form is recorded as an open question. The ODROID-H4 coverage statement requires every gate of this document, and the attribution statement notes that forward rendering alone does not exclude a hidden module with an equal serial and part. Maintainer sign-off is pending in the proposing PR. |
-| 2 | 2026-11-29 | Defines which Device Locator and Bank Locator values are unreported, raised in review of the implementation PR #2842. Adds S13 (dmidecode 3.5 string rendering, lead-only) and cites SMBIOS §6.1.3, Table 4, Table 75 and Annex A §§4.8.2 and 4.8.9 in S1. New section "Locator values": after removing leading and trailing spaces, an empty value or an exact, case-sensitive `Not Specified` or `<BAD INDEX>` is unreported. An unreported Device Locator fails the detection gate. An unreported Bank Locator is omitted from the label. `Unknown`, `Not Provided`, `None` and `Bad Index` are reported values, because no source defines them as placeholders and the decoder never prints them for a locator. A Type 17 part of `<BAD INDEX>` is compared rather than treated as absent. The label form is Device Locator, ` / `, Bank Locator. Adds the matching fixture rows and a non-blocking open question on firmware placeholder words. Maintainer sign-off is pending in the proposing PR. |
+| 2 | 2026-11-29 | Defines which Device Locator and Bank Locator values are unreported, raised in review of the implementation PR #2842. Adds S13 (dmidecode 3.5 string rendering, lead-only) and cites SMBIOS §6.1.3, Table 4, Table 75 and Annex A §§4.8.2 and 4.8.9 in S1. New section "Locator values": after removing leading and trailing spaces, an empty value or an exact, case-sensitive `Not Specified` or `<BAD INDEX>` is unreported. An unreported Device Locator fails the detection gate. An unreported Bank Locator is omitted from the label. `Unknown`, `Not Provided`, `None` and `Bad Index` are reported values, because no source defines them as placeholders and the decoder never prints them for a locator. A Type 17 part of `<BAD INDEX>` fails the confirmation without comparison, even against an SPD part with the same text. The locator rules are scoped to this route; the ODROID-H4 and Protectli VP2430 routes keep their own. The label form is Device Locator, ` / `, Bank Locator. Adds the matching fixture rows and a non-blocking open question on firmware placeholder words. Maintainer sign-off is pending in the proposing PR. |
