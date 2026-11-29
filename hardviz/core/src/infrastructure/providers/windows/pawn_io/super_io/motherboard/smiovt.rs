@@ -451,6 +451,7 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
       MotherboardSensorSample {
         temperatures,
         fan_speeds,
+        voltages: Vec::new(),
       },
       partial_failures,
     ))

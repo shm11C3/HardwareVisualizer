@@ -230,6 +230,7 @@ mod tests {
           status: FanSpeedStatus::Invalid,
           source: "NCT6799D / Super I/O".into(),
         }],
+        voltages: Vec::new(),
       },
       availability: crate::models::SensorAvailability::Available,
       fan_support: SensorSupport::Supported,
@@ -261,5 +262,36 @@ mod tests {
     assert_eq!(decoded.motherboard.acquired_at_ms, 120);
     assert_eq!(decoded.motherboard.value, sample);
     assert_eq!(decoded.motherboard.value.sample.fan_speeds[0].rpm, None);
+  }
+
+  #[test]
+  fn motherboard_voltages_keep_unavailable_slots_and_their_reasons() {
+    use crate::models::{MotherboardSensorSample, MotherboardVoltage};
+
+    let sample = MotherboardSensorSample {
+      voltages: vec![
+        MotherboardVoltage::measured("AVSB", 3296, "Nuvoton / Super I/O"),
+        MotherboardVoltage::unavailable(
+          "VBAT",
+          "battery monitor disabled",
+          "Nuvoton / Super I/O",
+        ),
+      ],
+      ..MotherboardSensorSample::default()
+    };
+
+    let decoded: MotherboardSensorSample =
+      serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
+
+    assert_eq!(decoded, sample);
+    assert_eq!(decoded.voltages[1].millivolts, None);
+  }
+
+  #[test]
+  fn a_sample_from_a_service_without_voltages_decodes_with_none() {
+    let decoded: crate::models::MotherboardSensorSample =
+      serde_json::from_str(r#"{"temperatures":[],"fan_speeds":[]}"#).unwrap();
+
+    assert!(decoded.voltages.is_empty());
   }
 }

@@ -94,6 +94,7 @@ fn finish_sample(
     sample: MotherboardSensorSample {
       temperatures,
       fan_speeds: Vec::new(),
+      voltages: Vec::new(),
     },
     availability,
     fan_support: SensorSupport::Unsupported,
