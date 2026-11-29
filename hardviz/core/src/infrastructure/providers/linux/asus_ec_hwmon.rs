@@ -181,7 +181,7 @@ impl Sampler {
     spawn: impl FnOnce(Pass) -> std::io::Result<()>,
   ) -> MotherboardSensorCollection {
     if let Err(collection) = identify_profile(&sysfs.join("class/dmi/id")) {
-      return collection;
+      return *collection;
     }
     // The guard is released before spawning so the pass can take it.
     let due = self.lock().begin(Instant::now());
@@ -246,14 +246,16 @@ impl SamplerState {
 /// Admit a board from the DMI baseboard vendor and product only.
 fn identify_profile(
   dmi: &Path,
-) -> Result<&'static BoardProfile, MotherboardSensorCollection> {
+) -> Result<&'static BoardProfile, Box<MotherboardSensorCollection>> {
   let missing = || {
-    MotherboardSensorCollection::unavailable("Could not identify the Linux motherboard")
+    Box::new(MotherboardSensorCollection::unavailable(
+      "Could not identify the Linux motherboard",
+    ))
   };
   let unsupported = || {
-    MotherboardSensorCollection::unsupported(
+    Box::new(MotherboardSensorCollection::unsupported(
       "No supported ASUS EC sensor profile for this board",
-    )
+    ))
   };
   let vendor = read_attribute(dmi, "board_vendor").ok_or_else(missing)?;
   if !PROFILES.iter().any(|profile| profile.vendor == vendor) {
@@ -271,7 +273,7 @@ fn identify_profile(
 fn sample_at(sysfs: &Path) -> MotherboardSensorCollection {
   let profile = match identify_profile(&sysfs.join("class/dmi/id")) {
     Ok(profile) => profile,
-    Err(collection) => return collection,
+    Err(collection) => return *collection,
   };
   let Some(endpoint) = find_endpoint(sysfs) else {
     return MotherboardSensorCollection::unavailable(

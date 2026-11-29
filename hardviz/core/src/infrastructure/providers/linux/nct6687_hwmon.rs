@@ -211,14 +211,16 @@ pub(crate) fn sample() -> MotherboardSensorCollection {
 /// Admit a board from the DMI baseboard vendor and product only.
 fn identify_profile(
   dmi: &Path,
-) -> Result<&'static BoardProfile, MotherboardSensorCollection> {
+) -> Result<&'static BoardProfile, Box<MotherboardSensorCollection>> {
   let missing = || {
-    MotherboardSensorCollection::unavailable("Could not identify the Linux motherboard")
+    Box::new(MotherboardSensorCollection::unavailable(
+      "Could not identify the Linux motherboard",
+    ))
   };
   let unsupported = || {
-    MotherboardSensorCollection::unsupported(
+    Box::new(MotherboardSensorCollection::unsupported(
       "No supported Linux motherboard sensor profile for this board",
-    )
+    ))
   };
   let vendor = read_attribute(dmi, "board_vendor").ok_or_else(missing)?;
   if !PROFILES.iter().any(|profile| profile.vendor == vendor) {
@@ -234,7 +236,7 @@ fn identify_profile(
 fn sample_at(sysfs: &Path) -> MotherboardSensorCollection {
   let profile = match identify_profile(&sysfs.join("class/dmi/id")) {
     Ok(profile) => profile,
-    Err(collection) => return collection,
+    Err(collection) => return *collection,
   };
   let chip = profile.chip;
   let Some(endpoint) = find_endpoint(sysfs, profile) else {
