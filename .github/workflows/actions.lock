@@ -96,6 +96,8 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'swatinem/rust-cache@v2.9.3'
         - 'tauri-apps/tauri-action@v1.0.0'
+    '.github/workflows/review-orchestrator.yml':
+        - 'shm11c3/review-orchestrator@v0.1.0'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -232,6 +234,11 @@ dependencies:
         commit: 'sha1-3ffccacd46053766916f087ce41d627c0b8cf2d1'
         owner_id: 18365890
         repo_id: 197176365
+    'shm11c3/review-orchestrator@v0.1.0':
+        ref: 'v0.1.0'
+        commit: 'sha1-f46768394bc1bd79f91958fd82071043b00be376'
+        owner_id: 78523393
+        repo_id: 1476470124
     'shm11c3/tauri-check-release-version@v1.0.4':
         ref: 'v1.0.4'
         commit: 'sha1-356c695b2cddb9ec65f8a0534901eedeef862840'
