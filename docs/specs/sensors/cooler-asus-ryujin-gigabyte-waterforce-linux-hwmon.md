@@ -261,9 +261,11 @@ at most once per second, and only while its readings are requested
 (visible, or an explicit background consumer). Run the reads off any
 UI thread, and do not start a sample of an endpoint while its previous
 sample is still running. With the driver windows of 1.5 s and 2 s
-(S3, S5), sampling once per second causes at most one refresh every
-two samples: two queries on a RYUJIN III identity, four on
-`0B05:1988` and one on `1044:7A4D`. Reading faster returns repeated
+(S3, S5), sampling once per second normally causes one refresh about
+every two samples. This is not a limit: a sample that waits behind
+another reader can find the window expired and refresh again, so
+consecutive samples can both refresh. A refresh is two queries on a
+RYUJIN III identity, four on `0B05:1988` and one on `1044:7A4D`. Reading faster returns repeated
 values and adds no information. A sample normally completes in
 milliseconds; while the device does not answer, step 4 bounds it to
 one refresh attempt, which can take up to one 5000 ms send plus one
