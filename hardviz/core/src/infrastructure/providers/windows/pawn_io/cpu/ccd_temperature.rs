@@ -59,18 +59,36 @@ struct CcdRegisterMap {
   package_field: u32,
   /// Authorized SMN words in fixed slot order.
   slots: &'static [u64],
+  /// The physical package topology the specification requires.
+  topology: PackageTopology,
+  /// Whether the profile exposes no slots until the signed module loads.
+  requires_module: bool,
+}
+
+/// How the specification admits the Windows physical package topology.
+#[derive(Debug, PartialEq, Eq)]
+enum PackageTopology {
+  /// Exactly one physical package record.
+  SinglePackage,
+  /// Exactly one physical package record whose group masks cover every
+  /// active processor group, taken from the same OS snapshot.
+  SinglePackageCoveringActiveGroups,
 }
 
 const VERMEER: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::FamilyModel(0x19, 0x21),
   package_field: AM4_PACKAGE_FIELD,
   slots: &[0x0005_9954, 0x0005_9958],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const MATISSE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x0087_0F10),
   package_field: AM4_PACKAGE_FIELD,
   slots: &[0x0005_9954, 0x0005_9958],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const CASTLE_PEAK: CcdRegisterMap = CcdRegisterMap {
@@ -86,6 +104,8 @@ const CASTLE_PEAK: CcdRegisterMap = CcdRegisterMap {
     0x0005_996C,
     0x0005_9970,
   ],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 // Each specification independently pins these SMN words.
@@ -93,24 +113,32 @@ const RAPHAEL: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00A6_0F12),
   package_field: AM5_PACKAGE_FIELD,
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const DRAGON_RANGE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00A6_0F12),
   package_field: FL1_PACKAGE_FIELD,
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: true,
 };
 
 const GRANITE_RIDGE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00B4_0F40),
   package_field: AM5_PACKAGE_FIELD,
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const FIRE_RANGE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00B4_0F40),
   package_field: FL1_PACKAGE_FIELD,
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: true,
 };
 
 const GENOA_B1: CcdRegisterMap = CcdRegisterMap {
@@ -130,6 +158,8 @@ const GENOA_B1: CcdRegisterMap = CcdRegisterMap {
     0x0005_9B28,
     0x0005_9B2C,
   ],
+  topology: PackageTopology::SinglePackageCoveringActiveGroups,
+  requires_module: true,
 };
 
 const CCD_REGISTER_MAPS: [&CcdRegisterMap; 8] = [
@@ -152,12 +182,13 @@ impl AmdCcdTarget {
   pub(crate) fn detect() -> Option<Self> {
     let map = processor_register_map()?;
     authorize_target(Some(map), || {
-      if *map == GENOA_B1 {
+      match map.topology {
+        PackageTopology::SinglePackage => is_single_physical_package().then_some(()),
         // The fixed boot-package route is only authorized if that package
         // covers every active processor group in the same OS snapshot.
-        query_relationships(RelationAll, validate_active_single_package)
-      } else {
-        is_single_physical_package().then_some(())
+        PackageTopology::SinglePackageCoveringActiveGroups => {
+          query_relationships(RelationAll, validate_active_single_package)
+        }
       }
     })
   }
@@ -171,10 +202,7 @@ impl AmdCcdTarget {
   }
 
   pub(crate) fn readings_without_module(&self) -> Option<Vec<CpuCcdTemperature>> {
-    // Dragon Range, Fire Range and Genoa require a loaded module before
-    // exposing slots.
-    (![&DRAGON_RANGE, &FIRE_RANGE, &GENOA_B1].contains(&self.0))
-      .then(|| self.unavailable_readings())
+    (!self.0.requires_module).then(|| self.unavailable_readings())
   }
 
   /// Reads each authorized word once, in slot order, with no retries. A slot
