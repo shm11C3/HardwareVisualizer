@@ -133,15 +133,28 @@ impl GateRun {
     };
     self.started_at = Some(started_at);
     self.last_gate_read_at = Some(gate_read_at);
-    gate_read_at.saturating_duration_since(started_at)
-      >= SUPPLY_VOLTAGE_FRESHNESS_INTERVAL
+    self.is_fresh_at(gate_read_at)
+  }
+
+  /// Whether the open run started at least 704 ms before `gate_read_at`.
+  fn is_fresh_at(&self, gate_read_at: Instant) -> bool {
+    self.started_at.is_some_and(|started_at| {
+      gate_read_at.saturating_duration_since(started_at)
+        >= SUPPLY_VOLTAGE_FRESHNESS_INTERVAL
+    })
   }
 
   /// Whether a satisfied gate read at `gate_read_at` would extend the open
   /// run rather than start a new one.
   fn continues_at(&self, gate_read_at: Instant) -> bool {
+    self.last_gate_read_at.is_some() && !self.gap_exceeded_at(gate_read_at)
+  }
+
+  /// Whether the open run's latest gate read is more than 5 s before
+  /// `gate_read_at`. A closed run has no gap.
+  fn gap_exceeded_at(&self, gate_read_at: Instant) -> bool {
     self.last_gate_read_at.is_some_and(|last| {
-      gate_read_at.saturating_duration_since(last) <= SUPPLY_VOLTAGE_MAX_SAMPLE_GAP
+      gate_read_at.saturating_duration_since(last) > SUPPLY_VOLTAGE_MAX_SAMPLE_GAP
     })
   }
 
@@ -154,6 +167,15 @@ impl GateRun {
   pub(super) const fn is_open(&self) -> bool {
     self.started_at.is_some()
   }
+}
+
+/// Whether one sample's bytes may be decoded, per gate run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SupplyVoltageFreshness {
+  /// `AVSB`, `3VCC` and `3VSB`: the monitor run has lasted 704 ms.
+  pub(super) monitor: bool,
+  /// `VBAT`: the battery run has lasted 704 ms.
+  pub(super) battery: bool,
 }
 
 /// The monitor run and the battery run of one cached path.
@@ -173,6 +195,35 @@ impl SupplyVoltageRuns {
       self.battery.end();
     }
     self.monitor.extend(monitor_read_at)
+  }
+
+  /// Apply this sample's successful `0x5D` read at `battery_read_at`, after
+  /// its satisfied `0x40` read at `monitor_read_at` extended the monitor run.
+  /// When the read is more than 5 s after the open battery run's previous
+  /// gate read, both runs end, and the monitor run restarts at this sample's
+  /// `0x40` read, so `AVSB`, `3VCC` and `3VSB` wait for a new monitor run as
+  /// `VBAT` does. A clear `EN_VBAT_MNT` ends only the battery run. Returns
+  /// whether each run has lasted at least 704 ms at this sample's gate read.
+  pub(super) fn extend_battery(
+    &mut self,
+    monitor_read_at: Instant,
+    battery_read_at: Instant,
+    battery_enabled: bool,
+  ) -> SupplyVoltageFreshness {
+    if self.battery.gap_exceeded_at(battery_read_at) {
+      self.end_both();
+      self.monitor.extend(monitor_read_at);
+    }
+    let battery = if battery_enabled {
+      self.battery.extend(battery_read_at)
+    } else {
+      self.battery.end();
+      false
+    };
+    SupplyVoltageFreshness {
+      monitor: self.monitor.is_fresh_at(monitor_read_at),
+      battery,
+    }
   }
 
   pub(super) fn end_both(&mut self) {
@@ -296,6 +347,85 @@ mod tests {
     assert!(!runs.battery.extend(at(origin, 5_705)));
     assert!(runs.extend_monitor(at(origin, 5_706)));
     assert!(runs.battery.extend(at(origin, 5_706)));
+  }
+
+  fn freshness(monitor: bool, battery: bool) -> SupplyVoltageFreshness {
+    SupplyVoltageFreshness { monitor, battery }
+  }
+
+  // Freshness rule, "Other run ends": a gap above 5 s between battery gate
+  // reads ends both runs, even when the monitor gate reads of the same
+  // samples are exactly 5 s apart.
+  #[test]
+  fn a_battery_run_restart_also_ends_the_monitor_run() {
+    let origin = Instant::now();
+    let mut runs = SupplyVoltageRuns::default();
+    runs.extend_monitor(at(origin, 1));
+    runs.extend_battery(at(origin, 1), at(origin, 2), true);
+
+    assert!(
+      runs.extend_monitor(at(origin, 5_001)),
+      "a 5000 ms monitor gap keeps the monitor run"
+    );
+    assert_eq!(
+      runs.extend_battery(at(origin, 5_001), at(origin, 5_003), true),
+      freshness(false, false),
+      "a 5001 ms battery gap withholds AVSB, 3VCC, 3VSB and VBAT"
+    );
+
+    // The restarted monitor run starts at the 0x40 read of 5001 ms and the
+    // restarted battery run at the 0x5D read of 5003 ms.
+    runs.extend_monitor(at(origin, 5_704));
+    assert_eq!(
+      runs.extend_battery(at(origin, 5_704), at(origin, 5_706), true),
+      freshness(false, false),
+      "703 ms into the restarted runs"
+    );
+    runs.extend_monitor(at(origin, 5_705));
+    assert_eq!(
+      runs.extend_battery(at(origin, 5_705), at(origin, 5_706), true),
+      freshness(true, false)
+    );
+    runs.extend_monitor(at(origin, 5_707));
+    assert_eq!(
+      runs.extend_battery(at(origin, 5_707), at(origin, 5_707), true),
+      freshness(true, true)
+    );
+  }
+
+  // Freshness rule, "Other run ends": the gap must exceed 5 s at either gate.
+  #[test]
+  fn gate_gaps_of_exactly_five_seconds_keep_publishing() {
+    let origin = Instant::now();
+    let mut runs = SupplyVoltageRuns::default();
+    runs.extend_monitor(at(origin, 1));
+    runs.extend_battery(at(origin, 1), at(origin, 2), true);
+    runs.extend_monitor(at(origin, 1_601));
+    assert_eq!(
+      runs.extend_battery(at(origin, 1_601), at(origin, 1_602), true),
+      freshness(true, true)
+    );
+
+    assert!(runs.extend_monitor(at(origin, 6_601)));
+    assert_eq!(
+      runs.extend_battery(at(origin, 6_601), at(origin, 6_602), true),
+      freshness(true, true)
+    );
+  }
+
+  // A battery gate read after a disabled one has no battery gap to measure,
+  // so it ends no monitor run.
+  #[test]
+  fn a_battery_run_ended_by_a_clear_bit_does_not_restart_the_monitor_run() {
+    let origin = Instant::now();
+    let mut runs = SupplyVoltageRuns::default();
+    runs.extend_monitor(at(origin, 0));
+    runs.extend_battery(at(origin, 0), at(origin, 0), false);
+    runs.extend_monitor(at(origin, 1_600));
+    assert_eq!(
+      runs.extend_battery(at(origin, 1_600), at(origin, 1_600), true),
+      freshness(true, false)
+    );
   }
 
   #[test]

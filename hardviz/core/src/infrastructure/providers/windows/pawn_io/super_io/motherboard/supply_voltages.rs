@@ -114,10 +114,11 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       // Step 6: end in the bank state of the S2 sample.
       return self.select_bank_4_after_voltages();
     }
-    let monitor_fresh = self.supply_voltage_runs.extend_monitor(monitor_read_at);
+    self.supply_voltage_runs.extend_monitor(monitor_read_at);
 
     // Step 4: the battery gate. A failed read ends only the battery run: the
-    // monitor gate of this sample was observed.
+    // monitor gate of this sample was observed. A gap above 5 s since the
+    // previous battery gate read ends both runs.
     let control = match self.read_hm_byte(NUVOTON_VBAT_MONITOR_CONTROL_REGISTER) {
       Ok(control) => control,
       Err(reason) => {
@@ -127,12 +128,11 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
     };
     let battery_read_at = now();
     let battery_enabled = is_battery_monitor_enabled(control);
-    let battery_fresh = if battery_enabled {
-      self.supply_voltage_runs.battery.extend(battery_read_at)
-    } else {
-      self.supply_voltage_runs.battery.end();
-      false
-    };
+    let freshness = self.supply_voltage_runs.extend_battery(
+      monitor_read_at,
+      battery_read_at,
+      battery_enabled,
+    );
 
     // Step 5: the value reads. A failed value read ends no run.
     self
@@ -140,8 +140,8 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       .map_err(|reason| VoltageStepFailure::of("bank 4 selection", reason))?;
     for input in &NCT6796D_SUPPLY_VOLTAGE_INPUTS {
       let fresh = match input.gate {
-        SupplyVoltageGate::Monitor => monitor_fresh,
-        SupplyVoltageGate::Battery if battery_enabled => battery_fresh,
+        SupplyVoltageGate::Monitor => freshness.monitor,
+        SupplyVoltageGate::Battery if battery_enabled => freshness.battery,
         SupplyVoltageGate::Battery => {
           voltages.push(self.unavailable_voltage(input, BATTERY_MONITOR_DISABLED_REASON));
           continue;
