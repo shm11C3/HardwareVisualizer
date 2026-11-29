@@ -14,6 +14,7 @@ use super::nuvoton::{
   decode_nuvoton_direct_rpm, fan_speed_status_from_rpm, is_nct6701d_usable_hm_base,
   is_nuvoton_hm_io_space_locked, nuvoton_hm_profile,
 };
+use super::nuvoton_supply_voltage::SupplyVoltageRuns;
 use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
   SensorSupport,
@@ -23,6 +24,7 @@ use crate::{log_debug, log_warn};
 mod fintek;
 mod rediscovery;
 mod smiovt;
+mod supply_voltages;
 
 use fintek::ActiveFintekSensors;
 pub(crate) use rediscovery::end_motherboard_monitoring_session;
@@ -379,15 +381,17 @@ pub(crate) struct MotherboardSensorReadout {
   pub(crate) fan_support: SensorSupport,
 }
 
-/// Read live motherboard temperature and fan RPM values through the scoped
-/// Nuvoton normal-HM, Fintek hardware-monitor or ITE Environment Controller
-/// path.
+/// Read live motherboard temperature and fan RPM values, and the `0xD421`
+/// supply-pin voltages, through the scoped Nuvoton normal-HM, Fintek
+/// hardware-monitor or ITE Environment Controller path.
 ///
 /// Implemented from:
 /// - docs/specs/sensors/pawnio-interface.md revision 7
 /// - docs/specs/sensors/superio-access.md revision 5 (revision 4 facts, plus
 ///   the sampling-path rediscovery cadence)
 /// - docs/specs/sensors/superio-nuvoton-nct67xx.md revision 10
+/// - docs/specs/sensors/superio-nuvoton-nct6796d-supply-voltages.md revision 2
+///   (the `0xD421` supply-pin voltages)
 /// - docs/specs/sensors/superio-nuvoton-nct6775-nct6776-nct610x.md revision 2
 /// - docs/specs/sensors/superio-ite-it86xx-it87xx.md revision 3
 /// - docs/specs/sensors/superio-ite-primary-lpc-expansion.md revision 7 for
@@ -659,6 +663,9 @@ struct ActiveNuvotonMotherboardSensors<C: LpcIoOps> {
   /// Whether the current run of partial-sample diagnostics (an Experimental
   /// sub-scope read failure or a plausibility rejection) was already logged.
   partial_failure_logged: bool,
+  /// The supply-voltage freshness runs of this cached path. Dropping the path
+  /// ends them.
+  supply_voltage_runs: SupplyVoltageRuns,
 }
 
 impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
@@ -669,6 +676,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       hm_base: detected.hm_base,
       profile: detected.profile,
       partial_failure_logged: false,
+      supply_voltage_runs: SupplyVoltageRuns::default(),
     }
   }
 }
@@ -975,16 +983,40 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
     &mut self,
     backend: &impl SuperIoBackend,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
-    let _mutex = backend.acquire_isa_bus()?;
-    self.sample_unlocked_logged()
+    let _mutex = match backend.acquire_isa_bus() {
+      Ok(mutex) => mutex,
+      Err(error) => {
+        // A sample that reads no gate extends no supply-voltage run.
+        self.supply_voltage_runs.end_both();
+        return Err(error.into());
+      }
+    };
+    self.sample_unlocked_logged(&|| backend.now())
   }
 
   /// Collect one sample and log its partial-sample diagnostics once per run
-  /// of consecutive partial samples.
+  /// of consecutive partial samples. `now` is the monotonic clock that the
+  /// supply-voltage gate reads are timed on.
   fn sample_unlocked_logged(
     &mut self,
+    now: &dyn Fn() -> Instant,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
-    let (sample, partial_failures) = self.collect_sample_unlocked()?;
+    let (mut sample, mut partial_failures) = match self.collect_sample_unlocked() {
+      Ok(collected) => collected,
+      Err(error) => {
+        // An S2 abort reads no voltage and ends both runs.
+        self.supply_voltage_runs.end_both();
+        return Err(error);
+      }
+    };
+
+    // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2: the voltage steps
+    // continue the same sample transaction after the S2 reads.
+    if self.profile.supply_voltages {
+      let (voltages, voltage_diagnostics) = self.sample_supply_voltages(now);
+      sample.voltages = voltages;
+      partial_failures.extend(voltage_diagnostics);
+    }
 
     if partial_failures.is_empty() {
       self.partial_failure_logged = false;
@@ -2867,13 +2899,13 @@ mod tests {
     let mut active = authorized_active(d802_profile());
     active.client.failed_hm_register.set(Some(0xCE));
 
-    let sample = active.sample_unlocked_logged().unwrap();
+    let sample = active.sample_unlocked_logged(&Instant::now).unwrap();
     assert_eq!(sample.fan_speeds.len(), 6);
     assert!(active.partial_failure_logged);
 
     // A later clean sample resets the once-per-run logging state.
     active.client.failed_hm_register.set(None);
-    let sample = active.sample_unlocked_logged().unwrap();
+    let sample = active.sample_unlocked_logged(&Instant::now).unwrap();
     assert_eq!(sample.fan_speeds.len(), 7);
     assert!(!active.partial_failure_logged);
   }

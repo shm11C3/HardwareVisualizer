@@ -12,6 +12,8 @@
 //!   slot-1 ITE exit withhold, revision 5 for the sampling-path rediscovery
 //!   cadence)
 //! - `docs/specs/sensors/superio-nuvoton-nct67xx.md` revision 10
+//! - `docs/specs/sensors/superio-nuvoton-nct6796d-supply-voltages.md`
+//!   revision 2
 //! - `docs/specs/sensors/superio-nuvoton-nct6775-nct6776-nct610x.md`
 //!   revision 2
 //! - `docs/specs/sensors/superio-ite-it86xx-it87xx.md` revision 3
@@ -31,6 +33,7 @@ pub(super) mod ite;
 pub mod motherboard;
 pub(super) mod nuvoton;
 pub(super) mod nuvoton_smiovt;
+pub(super) mod nuvoton_supply_voltage;
 
 /// Inclusive plausibility bounds shared by every Super I/O byte temperature:
 /// the ITE revision 2 policy and the Nuvoton revision 9 filter (S1 Table 8-1,
