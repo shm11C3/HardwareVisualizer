@@ -2042,20 +2042,40 @@ mod tests {
   /// `temp3_min`, `temp3_max_hyst` or `fan1_min`-`fan5_min` is present.
   #[test]
   fn bc_250_requires_a_non_intel_limit_attribute_without_reading_it() {
+    // The gate list from the specification's board-profile table, kept
+    // separate from `BC_250_LIMIT_GATE` so that a wrong entry in the profile
+    // fails this test.
+    const SPEC_GATE: [&str; 9] = [
+      "temp2_min",
+      "temp2_max_hyst",
+      "temp3_min",
+      "temp3_max_hyst",
+      "fan1_min",
+      "fan2_min",
+      "fan3_min",
+      "fan4_min",
+      "fan5_min",
+    ];
     let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
-    remove(&fixture, &BC_250_LIMIT_GATE);
-    // `temp1_min`, `temp1_max_hyst` and `fan6_min` stay present: they are
-    // gate attributes of the B650 Steel Legend WiFi profile, not this one.
-    for attribute in ["fan6_min", "temp2_max", "temp3_crit"] {
+    remove(&fixture, &SPEC_GATE);
+    // `temp1_min`, `temp1_max_hyst` and `fan6_min` are gate attributes of
+    // the B650 Steel Legend WiFi profile, not this one.
+    for attribute in [
+      "temp1_min",
+      "temp1_max_hyst",
+      "fan6_min",
+      "temp2_max",
+      "temp3_crit",
+    ] {
       fixture.write(attribute, "0\n");
     }
     fixture.node_reads();
     assert_unavailable(&fixture.sample());
     assert_reads_within(&fixture.node_reads(), &["name"]);
 
-    for gate in BC_250_LIMIT_GATE {
+    for gate in SPEC_GATE {
       let fixture = bc_250(None, BC_250_OBSERVED_INSTANCE);
-      let others: Vec<_> = BC_250_LIMIT_GATE
+      let others: Vec<_> = SPEC_GATE
         .into_iter()
         .filter(|attribute| *attribute != gate)
         .collect();
