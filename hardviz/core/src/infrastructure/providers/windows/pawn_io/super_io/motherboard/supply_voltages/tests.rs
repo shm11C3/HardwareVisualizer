@@ -605,6 +605,17 @@ fn a_disabled_battery_monitor_skips_0x88_and_keeps_the_other_three() {
     Some(BATTERY_MONITOR_DISABLED_REASON)
   );
   assert!(!fixture.reads_in_bank(4).contains(&0x88));
+
+  // Freshness rule, "Runs": the unsatisfied battery gate ended the battery
+  // run, so a re-enable within 5 s starts a new one and `VBAT` waits for it.
+  fixture.set_bank0(0x5D, 0x05);
+  let reenabled = fixture.request(&mut sampler, 4_800);
+  assert_eq!(millivolts(&reenabled), WITHOUT_VBAT);
+  assert_eq!(
+    reasons(&reenabled)[3].as_deref(),
+    Some(UPDATE_PENDING_REASON)
+  );
+  assert_eq!(millivolts(&fixture.request(&mut sampler, 6_400)), NOMINAL);
 }
 
 // Synthetic case "Monitor stopped".
