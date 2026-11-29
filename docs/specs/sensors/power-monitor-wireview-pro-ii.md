@@ -33,7 +33,7 @@ therefore has the application itself write query bytes to the device.
 | P7 | Thermal Grizzly, [*WireView GPU* data sheet](https://www.thermal-grizzly.com/media/75/91/9c/1708697851/TG_Datasheet_WV_EN_TGU20240223.pdf) (SHA-256 `c872af939ab4bb4530d95749cf973aef52591cd0a40a3f04bbce05f5b7f1a6bc`) and [*WireView Pro GPU* data sheet](https://thermal-grizzly.com/media/6b/8d/d9/1727442249/TG_Datasheet_WVPro_EN_TGU20240927.pdf) (TGU20240927, SHA-256 `2aeb87d9f7b7d1321b131bae907676049495ab16c6459645ae86bf42feaf4fe9`), technical data tables | Primary. Both earlier generations list an OLED display and a "Data connector: 4-pin header", and no USB connector. Item numbers TG-WV-P18N/R, P28N/R, P38N/R, H1N/R, P38H1N/R (WireView GPU) and TG-WV-P-H1N/R (WireView Pro GPU). |
 | M1 | Microsoft, [CreateFileW function](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew), section "Communications Resources" (page dated 2022-08-16) | Primary. A communications resource such as a COM port must be opened with share mode zero (exclusive access). |
 | M2 | Microsoft, [USB Serial Driver (Usbser.sys)](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids) (page dated 2025-06-11) | Primary. Windows loads the in-box `Usbser.sys` for devices with compatible ID `USB\Class_02&SubClass_02`. |
-| M3 | Linux man-pages 6.19, [`TIOCEXCL(2const)`](https://man7.org/linux/man-pages/man2/TIOCEXCL.2const.html), 2026-02-08 | Primary. In exclusive mode further opens of a terminal fail with `EBUSY`, except for a process with `CAP_SYS_ADMIN`. |
+| M3 | Linux man-pages 6.19, [`TIOCEXCL(2const)`](https://man7.org/linux/man-pages/man2/TIOCEXCL.2const.html), 2026-02-08 | Primary. In exclusive mode further opens of a terminal fail with `EBUSY`, except for a process with `CAP_SYS_ADMIN`. The page states no effect on descriptors that are already open. |
 | M4 | ModemManager, [*Port and device detection*](https://modemmanager.org/docs/modemmanager/port-and-device-detection/) | Primary for ModemManager. It probes candidate TTY control ports with AT commands (and other protocols). From 1.14.0 the default strict filter limits probing to ports it considers likely modems, including checks on `cdc-acm` interfaces. Devices and ports can be excluded with udev tags. |
 | M5 | USB Implementers Forum, *Universal Serial Bus Communications Class Subclass Specification for PSTN Devices*, revision 1.2, §6.3.10 SetLineCoding and §6.3.12 SetControlLineState | Primary. Opening and configuring a CDC ACM port sends class requests. SetControlLineState carries DTR (bit D0) and carrier control (bit D1, corresponding to RS-232 RTS). |
 | U1 | Linux Hardware Database, [USB `0483:5740`](https://linux-hardware.org/?id=usb:0483-5740), retrieved 2026-11-29 | Independent observation. The ID is listed as STMicroelectronics "STM32 Virtual ComPort", class `02-02-01`. The listed name is "Betaflight - AXISFLYINGF745AIO", a flight controller, not a WireView. |
@@ -51,7 +51,8 @@ Product names and item numbers are evidence. They never select a path.
 
 | Target | Identity | Host interface | Disposition in this revision |
 | --- | --- | --- | --- |
-| WireView Pro II Normal and Reverse (TG-WV-P2-H19N, -H19R), white (-H19N-W, -H19R-W) | USB `0483:5740` CDC ACM. Identity reply bytes 0–1 `EF 05` (L1, L2, V1, V2). | USB-C (P1, P2) | Candidate scopes W1 and L3. Unsupported until B1 and B2 are resolved. |
+| WireView Pro II Normal and Reverse (TG-WV-P2-H19N, -H19R) | USB `0483:5740` CDC ACM. Identity reply bytes 0–1 `EF 05` (L1, L2, V1, V2). | USB-C (P1, P2) | Candidate scopes W1 and L3. Unsupported until B1 and B2 are resolved. |
+| WireView Pro II white (TG-WV-P2-H19N-W, -H19R-W) | USB-C present (P2). Identity reply not observed. | USB-C | Covered by the W1 and L3 rows if it answers `EF 05`; the name is evidence only. Not observed (Open question 7). |
 | WireView Pro II Wired (TG-WV-P2-H19W) | USB-C present (P2, P3). Identity reply not observed. | USB-C | Covered by the W1 and L3 rows if it answers `EF 05`; the name is evidence only. Not observed (Open question 7). |
 | WireView Pro II Noctua Edition | Identity reply `EF 06`. Same greeting, frame and configuration as `EF 05` (L2, V1). | USB-C | Covered by the W1 and L3 rows. Evidence for the shared frame is lead-only (L2) and non-copyleft (V1). |
 | WireView II and WireView II Phanteks Edition | Identity reply `EF 07` and `EF 08` (L2, V1). Their sensor frame differs (104 bytes, L2) and is not stated here. | USB (L2, V1) | Unsupported. Follow-up: state the frame layout in a later revision. The identity reply is read, but no sensor query is sent to these devices. |
@@ -230,9 +231,15 @@ authorized for implementation in this revision.
 Same as W1, with these differences. A `ttyACM` device is selected
 when its USB parent reports `idVendor` `0483` and `idProduct` `5740`.
 Opening the tty makes the device send its
-greeting (L2), so step 2.4 reads the bytes that arrive after open
-instead of toggling RTS. No named mutex exists. Set exclusive mode
+greeting (L2), so RTS is not toggled. On every open, including the
+per-sample open of step 3, first collect at most 64 bytes until 100 ms
+pass without a byte, and only then purge input. In step 2 these bytes
+are the greeting checked in step 2.5, and step 2.3 does not purge before
+they are collected. In step 3 they are discarded before `0x04` is
+written. No named mutex exists. Set exclusive mode
 only for the duration of one transaction and clear it before closing.
+Exclusive mode refuses only later opens (M3). It does not show that no
+other process already has the tty open (B4).
 An open that fails with `EBUSY` or `EACCES` is Unavailable.
 
 ## Linux out-of-tree hwmon endpoint (facts, scope L1)
@@ -256,6 +263,9 @@ and writes each frame to the module through `/dev/wireview-hwmon`.
 | `energy1_input` | `Total` | Daemon-integrated energy since the daemon started | µJ |
 | `serial`, `uid`, `label` | — | Identity set by the daemon; `ENODATA` until set | text |
 
+- The `power` and `energy` attributes are computed by the daemon, not
+  taken from the frame. Under Attribution and presentation L1 does not
+  read them.
 - Every attribute is mode `0444`. Reading causes no device traffic; the
   module serves the last frame the daemon wrote.
 - Every input read returns `ENODATA` before the first frame and when the
@@ -279,8 +289,11 @@ and writes each frame to the module through `/dev/wireview-hwmon`.
   1. A descriptor capture from a real WireView Pro II (`lsusb -v`, or
      the Windows "Bus reported device description" and manufacturer
      properties) shows a distinctive product or manufacturer string.
-     That string becomes a non-invasive mechanism gate before any port
-     is opened. Requested through the compatibility report (#2500).
+     That string would be a safety gate under ADR 0031, not a mechanism
+     gate: it avoids the hazard above, changing the line state of
+     unrelated STM32 virtual COM ports, by being checked before any port
+     is opened. The greeting and identity checks still prove the
+     protocol. Requested through the compatibility report (#2500).
   2. The maintainer accepts the RTS greeting probe, limited to once per
      device arrival, as the identity gate.
 - **B2. Lead weight of the direct protocol (W1, L3).** Every direct read
@@ -300,8 +313,10 @@ and writes each frame to the module through `/dev/wireview-hwmon`.
   installed it owns the tty in exclusive mode, so L3 can only report
   Unavailable. Without it, a desktop user usually lacks access to the
   tty node (distribution serial group), and ModemManager may probe the
-  port. L3 adds nothing on systems that already have L1. Deferred
-  behind W1 and B3.
+  port. Setting exclusive mode refuses only later opens (M3), so it does
+  not establish that L3 is the tty's sole user; no source in this
+  document gives a way to establish that. L3 adds nothing on systems
+  that already have L1. Deferred behind W1 and B3.
 
 ## Coexistence
 
@@ -346,7 +361,9 @@ and writes each frame to the module through `/dev/wireview-hwmon`.
   plans a separate power-monitor kind for it and keeps it out of
   `PowerDraw`.
 - No value is derived for publication: no per-pin power, no rail sum, no
-  energy, no estimated fan speed.
+  energy, no estimated fan speed. This includes values derived by the L2
+  daemon: L1 does not read `power1_input`–`power7_input` or
+  `energy1_input`, so L1 publishes no power reading.
 
 ## Synthetic fixture acceptance
 
@@ -369,7 +386,7 @@ after transport. No real device capture exists.
 | Two failed samples in a row, then the port vanishes and returns | Proof forgotten; greeting check repeated after re-arrival. |
 | Two proven ports | Two independent devices. |
 | L1: hwmon `wireview` present, every input `ENODATA` | Unavailable; no error. |
-| L1: hwmon `wireview1` with `power1_label` `Total` and `power1_input` `389360000` | 389.36 W (only if B3 is resolved). |
+| L1: hwmon `wireview1` with `power1_label` `Total` and `power1_input` `389360000` | `power1_input` not read; no power reading published (Attribution and presentation). |
 
 ## Open questions
 
@@ -392,7 +409,9 @@ after transport. No real device capture exists.
 5. How HWiNFO, HWMonitor and AIDA64 open the port (per transaction or
    held), and whether they use `Global\Access_USB_Sensors`.
 6. Which control line triggers the greeting. L1 and V1 assert RTS; V2
-   asserts DTR; L2 relies on the lines raised at open.
+   asserts DTR; L2 relies on the lines raised at open. On Linux, how
+   long after open the greeting starts is not stated by any source; the
+   100 ms quiet window in L3 is taken from V1's RTS check.
 7. The identity reply of the Wired and white variants.
 8. Whether the device reports a USB serial number and distinctive USB
    product and manufacturer strings (B1, option 1). L2 shows a USB
@@ -410,4 +429,4 @@ after transport. No real device capture exists.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-11-29 | Initial Draft. Records the WireView Pro II USB identity, CDC ACM transport, exclusive access on Windows and Linux, command byte values, the 100-byte sensor frame and what is measured. Defines candidate scopes W1 (Windows direct serial), L3 (Linux direct serial) and L1 (Linux out-of-tree hwmon), each Unsupported behind blockers B1–B4, and gives every #2533 target a disposition. |
+| 1 | 2026-11-29 | Initial Draft. Records the WireView Pro II USB identity, CDC ACM transport, exclusive access on Windows and Linux, command byte values, the 100-byte sensor frame and what is measured. Defines candidate scopes W1 (Windows direct serial), L3 (Linux direct serial) and L1 (Linux out-of-tree hwmon), each Unsupported behind blockers B1–B4, and gives every #2533 target a disposition. Review amendments before merge (#2855): list the white variants separately with their identity reply not observed; in L3, collect the greeting on every open before purging input, and state that exclusive mode refuses only later opens (B4); tag the B1 descriptor string as a safety gate, not a mechanism gate; exclude the L2 daemon's computed power and energy attributes from L1. |
