@@ -818,17 +818,35 @@ mod tests {
   // Spec "Safety notes": requalify a recreated or renumbered node.
   #[test]
   fn a_recreated_hwmon_node_requires_a_fresh_qualification() {
-    let (fixture, client) = sole_client();
-    let first = find_endpoint(&fixture.sys).unwrap();
-    fs::rename(&first.hwmon, fixture.sys.join("detached-hwmon")).unwrap();
-    fs::remove_file(fixture.sys.join("class/hwmon/hwmon3")).unwrap();
-    let replacement = fixture.add_hwmon(&client, 5);
-    write_attr(&replacement, "temp1_input", "41000");
-
     let expected = ExpectedIdentity {
       serial: Serial::Short(SERIAL),
       part: None,
     };
+    let replaced = |index: u32| {
+      let (fixture, client) = sole_client();
+      let first = find_endpoint(&fixture.sys).unwrap();
+      fs::rename(&first.hwmon, fixture.sys.join("detached-hwmon")).unwrap();
+      fs::remove_file(fixture.sys.join("class/hwmon/hwmon3")).unwrap();
+      let replacement = fixture.add_hwmon(&client, index);
+      write_attr(&replacement, "temp1_input", "41000");
+      (fixture, first, replacement)
+    };
+
+    // Recreated under the same path: only the node identity tells it apart,
+    // so a stale endpoint would otherwise read the replacement's value.
+    let (fixture, first, replacement) = replaced(3);
+    assert_eq!(replacement, first.hwmon);
+    assert_eq!(read_temperature(&fixture.sys, &first, &expected), None);
+    assert_eq!(
+      fixture.collect_sole(INVENTORY),
+      DimmTemperature::Available {
+        locator: "DIMM 0".into(),
+        temperature_celsius: 41.0,
+      }
+    );
+
+    // Renumbered.
+    let (fixture, first, _) = replaced(5);
     assert_eq!(read_temperature(&fixture.sys, &first, &expected), None);
     assert_eq!(
       fixture.collect_sole(INVENTORY),
