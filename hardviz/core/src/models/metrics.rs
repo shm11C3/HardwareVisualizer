@@ -471,6 +471,7 @@ mod tests {
           status: FanSpeedStatus::Active,
           source: source.to_owned(),
         }],
+        voltages: Vec::new(),
       },
       availability: SensorAvailability::Available,
       fan_support: SensorSupport::Supported,

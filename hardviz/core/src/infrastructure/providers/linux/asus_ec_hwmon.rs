@@ -305,6 +305,7 @@ fn sample_at(sysfs: &Path) -> MotherboardSensorCollection {
     MotherboardSensorSample {
       temperatures,
       fan_speeds,
+      voltages: Vec::new(),
     },
   )
 }
@@ -722,6 +723,7 @@ mod tests {
     MotherboardSensorSample {
       temperatures: vec![temperature("Chipset", 58.0), temperature("VRM", 28.0)],
       fan_speeds: vec![fan("PCH_FAN", 1829)],
+      voltages: Vec::new(),
     }
   }
 
@@ -735,6 +737,7 @@ mod tests {
         temperature("W_OUT", 29.0),
       ],
       fan_speeds: vec![fan("CPU_OPT", 1200), fan("PCH_FAN", 1829)],
+      voltages: Vec::new(),
     }
   }
 
