@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental read-only temperature for a Linux system whose complete SMBIOS inventory reports exactly one populated DDR5 memory device and whose kernel exposes exactly one SPD5118 I²C client. The bound hub's SPD identity must confirm the populated Type 17 record. Systems with two or more modules or two or more SPD5118 clients, LPDDR5, DDR4, Windows and raw bus routes are excluded. |
 | Issue phase | [#2701](https://github.com/shm11C3/HardwareVisualizer/issues/2701) |
 
@@ -18,7 +18,7 @@ identity confirmation described below. The multi-module join stays in the
 
 | ID | Source | Notes |
 | --- | --- | --- |
-| S1 | DMTF [SMBIOS DSP0134 3.9.0](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.9.0.pdf), §7.17 Table 71 (pp. 97–98), §7.18 note and Table 75 (pp. 99–100), Table 77 (p. 104), §7.49 Table 141 (p. 152), Annex A §§4.7.7 and 4.8.1 (p. 155) | Primary. Type 16 device count as slots or sockets, one Type 17 per socket whether populated or not, Size 0 for no installed device and `FFFFh` for unknown size, Memory Type `22h` DDR5 and `23h` LPDDR5, Serial Number and Part Number strings, End-of-Table record. |
+| S1 | DMTF [SMBIOS DSP0134 3.9.0](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.9.0.pdf), §6.1.3 (p. 27), Table 4 (pp. 28–29), §7.17 Table 71 (pp. 97–98), §7.18 note and Table 75 (pp. 99–101), Table 77 (p. 104), §7.49 Table 141 (p. 152), Annex A §§4.7.7 and 4.8.1–4.8.9 (p. 155) | Primary. String numbers and string sets, Type 16 device count as slots or sockets, one Type 17 per socket whether populated or not, Size 0 for no installed device and `FFFFh` for unknown size, Device Locator and Bank Locator strings, Memory Type `22h` DDR5 and `23h` LPDDR5, Serial Number and Part Number strings, End-of-Table record. |
 | S2 | ABLIC [S-34HTS08AB datasheet, Rev.1.1_00](https://www.ablic.com/en/doc/datasheet/dimm_serial_eeprom_spd/S34HTS08AB_E.pdf), Table 4 (p. 5), Table 7 (p. 10), §4.5.1 and Table 8 (p. 11), §4.6 (p. 13), Table 75 MR0/MR1 (p. 51), Table 80 MR5 (p. 53), Table 82 MR11 (p. 54), MR26 (p. 59), temperature format (p. 63), MR49/MR50 (p. 66) | Primary. Public datasheet of a part that states JEDEC SPD5118 compliance. Hub address composition, host-side address strap, paging, device type, capability, sensor disable and temperature format. |
 | S3 | JEDEC *DDR5 DIMM Label*, JESD401-5D, [public-use document mirror](https://studylib.net/doc/28582427/jesd401-5d), §§2.3–2.5, pp. 11–12 | Primary for SPD manufacturing identity offsets and byte order: manufacturer ID 512–513, location 514, date 515–516, serial 517–520, module part 521–550, all zero-based. |
 | S4 | Micron [*DDR5 SDRAM RDIMM Core*](https://www.mouser.com/datasheet/2/671/ddr5_rdimm_core-3310292.pdf), Serial Presence Detect section, SPD EEPROM block map | Primary. The base SPD CRC covers bytes 0–509. Manufacturing data starts at byte 512 and is not covered by that CRC. |
@@ -30,13 +30,14 @@ identity confirmation described below. The multi-module join stays in the
 | S10 | dmidecode 3.5 [manual](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/man/dmidecode.8), OPTIONS and DMI TYPES, and the [ODROID-H4 rev 3 inventory completion contract](memory-ddr5-odroid-h4-spd5118.md#inventory-completion) with its dmidecode 3.5 sources | Public command interface. Decoder traversal, Type 127 rendering and diagnostic facts are **lead-only (copyleft)** as recorded in that contract. |
 | S11 | Hardkernel [ODROID-H4 hardware specification](https://www.hardkernel.com/blog-2/odroid-h4-series/), Dasharo [H4 hardware validation matrix](https://docs.dasharo.com/variants/hardkernel_odroid_h4/hardware-matrix/), and Dasharo coreboot `7d10ea62` [Type 17 serial output](https://github.com/Dasharo/coreboot/blob/7d10ea62/src/lib/smbios.c#L164-L174) | Primary for the single DDR5 SO-DIMM socket. The firmware source is **lead-only (copyleft)** for its eight-digit forward serial rendering. Evidence for the best-evidenced member only. |
 | S12 | AMD [*Ubuntu Tuning Guide for AMD EPYC 9005 Series Processors*](https://docs.amd.com/api/khub/documents/2tw6thFYsT7~8Hl2Cdo68g/content#page=30), document 58470 rev 1.0, §2.10.1, pp. 26–28 | First-hand Type 17 examples with eighteen hexadecimal serial digits. No paired EEPROM dump or producer rule. |
+| S13 | dmidecode 3.5, upstream `dmidecode-3-5` tag, [decoder token for an invalid string number](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L87), [string lookup and character filter](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L116-L158), [Type 17 length check and locator lines](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L4679-L4700) and [attribute line form](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L63-L73) | **lead-only (copyleft)**. How the decoder this route reads renders the Device Locator and Bank Locator strings, including string number 0 and a string number past the end of the string set. |
 
 ## Detection and scoped enablement
 
 | Condition | Gate kind | Source |
 | --- | --- | --- |
 | The existing inventory completion contract passes: fixed `pkexec dmidecode --type memory --type 127`, successful exit, empty stderr, no decoder diagnostics and exactly one terminal decoded Type 127 record. | safety | S1, S10 (lead-only decoder facts) |
-| Type 16 and Type 17 handles are unique. Every Type 17 array handle resolves to a reported Type 16. Each array's declared device count equals its associated Type 17 records. Across all arrays exactly one Type 17 is populated and every other Type 17 has Size 0. The populated record has Memory Type `22h`, a known nonzero size and a usable Device Locator. | mechanism | S1 |
+| Type 16 and Type 17 handles are unique. Every Type 17 array handle resolves to a reported Type 16. Each array's declared device count equals its associated Type 17 records. Across all arrays exactly one Type 17 is populated and every other Type 17 has Size 0. The populated record has Memory Type `22h`, a known nonzero size and a reported Device Locator as defined in [Locator values](#locator-values). | mechanism | S1, S13 (lead-only decoder rendering) |
 | Exactly one canonical I²C client in the system has the name `spd5118` or a `driver` link to `/sys/bus/i2c/drivers/spd5118`. Bound and unbound clients both count. | mechanism | S5, S7/S9 (lead-only) |
 | The client address has bits 6:3 equal to `1010b` (`0x50`–`0x57`). The HID bits 2:0 are never interpreted as a slot. | safety | S2 Table 7 |
 | Kernel ownership: the client's `driver` link resolves to `/sys/bus/i2c/drivers/spd5118`. The client and its immediate adapter have `subsystem` links resolving to `/sys/bus/i2c`. The canonical parent of the direct `eeprom` file is the client. Exactly one hwmon child named `spd5118` lies under the client's `hwmon` directory, and its `device` link resolves to the same client. Class targets such as `/sys/class/i2c-adapter` and `/sys/class/i2c-dev` are rejected. | safety | S5, S9 (lead-only) |
@@ -45,7 +46,7 @@ identity confirmation described below. The multi-module join stays in the
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| Sole populated DDR5 module, sole `spd5118` client and confirmed SPD identity | S1 defines the inventory cardinality and DDR5 type. S2 defines the hub address structure and temperature format. S3/S4 define the identity bytes and show they are outside the base CRC. S5 is the public ABI. Depends on lead-only S6 (kernel Type 17 driven instantiation), S7 (driver checks, quantization, NVMEM), S8 (paging and locking), S9 (ownership links) and the S10 decoder facts. Best-evidenced member: HARDKERNEL ODROID-H4, Dasharo (coreboot+UEFI) v0.9.1, Samsung `M425R1GB4BB0-CWMOD`, client `0x52` under Intel I801 `8086:54A3` (S11). No live capture of a non-ODROID member exists. | Experimental. |
+| Sole populated DDR5 module, sole `spd5118` client and confirmed SPD identity | S1 defines the inventory cardinality and DDR5 type. S2 defines the hub address structure and temperature format. S3/S4 define the identity bytes and show they are outside the base CRC. S5 is the public ABI. Depends on lead-only S6 (kernel Type 17 driven instantiation), S7 (driver checks, quantization, NVMEM), S8 (paging and locking), S9 (ownership links), the S10 decoder facts and the S13 locator rendering. Best-evidenced member: HARDKERNEL ODROID-H4, Dasharo (coreboot+UEFI) v0.9.1, Samsung `M425R1GB4BB0-CWMOD`, client `0x52` under Intel I801 `8086:54A3` (S11). No live capture of a non-ODROID member exists. | Experimental. |
 | Sole populated DDR5 module whose Type 17 serial uses a syntax other than the two forms below | No confirmation rule. | Unsupported. |
 | Two or more populated DDR5 modules, or two or more `spd5118` clients | Producer mapping unresolved; see the [general DDR5 draft](memory-ddr5-spd5118-type17.md). | Unsupported by this document. |
 | LPDDR5 (`23h`), DDR4, unbound hubs, Windows and raw bus routes | Not specified here. | Unsupported. |
@@ -100,7 +101,9 @@ direct `eeprom` (S3, S5). A short or failed read fails the gate.
   `FF` bytes.
 - Treat a Type 17 part of `Not Specified`, `Unknown`, all spaces or empty as
   absent. Then the serial alone confirms. Do not case-fold, truncate or
-  prefix-match parts.
+  prefix-match parts. A Type 17 part of `<BAD INDEX>` is the decoder's
+  invalid-string-number token (S13, lead-only), not an absent part. It is
+  compared like any other value and therefore fails the comparison.
 - The base SPD CRC does not cover bytes 512–550 and cannot replace this
   comparison (S4).
 
@@ -120,6 +123,45 @@ non-forward form, and two serials related by that rendering. It also needs
 equal parts when the Type 17 part is usable. Any other producer form yields
 no match and leaves the temperature unavailable.
 
+## Locator values
+
+| Item | Fact | Source |
+| --- | --- | --- |
+| String numbers | A Type 17 string field holds a nonzero string number that names the nth string after the formatted area. A field that references no string holds 0. Each string ends with a null byte and the set ends with an additional null byte, so a referenced string is never empty. | S1 §6.1.3 p. 27 |
+| Device Locator | Offset `10h`, string. It identifies the physically labelled socket or board position of the device, for example `SIMM 3`. A conforming implementation sets it to a non-null value. | S1 Table 75 p. 101, Table 4 p. 29, Annex A §4.8.9 p. 155 |
+| Bank Locator | Offset `11h`, string. It identifies the physically labelled bank of the device, for example `Bank 0` or `A`. No conformance clause requires it to be non-null. | S1 Table 75 p. 101, Annex A §4.8 p. 155 |
+| Record length | Each Type 17 is at least `15h` bytes long, so both locator fields are present in a conforming record. | S1 Annex A §4.8.2 p. 155 |
+| Decoder lines | For a Type 17 of at least `15h` bytes the decoder prints one `Locator` line and one `Bank Locator` line. Each line is a tab, the field name, a colon, one space, the value and a newline. For a shorter record it prints neither line. | S13 (lead-only) |
+| Decoder values | For each locator line the decoder prints exactly one of three values: `Not Specified` when the string number is 0, `<BAD INDEX>` when the string number is larger than the number of strings in the set, or otherwise the referenced string. It prints no other word, such as `Unknown` or `None`, for these two fields. | S13 (lead-only) |
+| Character filter | In a printed firmware string the decoder replaces every byte below `20h` or at or above `7Fh` with `.`. The space byte `20h` is kept, so a firmware string's leading and trailing spaces reach the output. | S13 (lead-only) |
+| Ambiguity | A firmware string whose text is `Not Specified` or `<BAD INDEX>` prints the same line as the decoder's token. The text output cannot tell them apart. | S13 (lead-only) |
+
+Normalization and comparison. Take the value as the text after the line's
+first colon and its one following space, up to the end of the line. Remove
+leading and trailing space bytes (`20h`). The value is **unreported** when
+the result is empty or when it is byte-for-byte equal, with exact case, to
+one of these tokens:
+
+| Token | Meaning | Source |
+| --- | --- | --- |
+| `Not Specified` | String number 0, or a firmware string with that text | S1 §6.1.3 p. 27; S13 (lead-only) for the rendering |
+| `<BAD INDEX>` | String number past the end of the string set, or a firmware string with that text | S1 §6.1.3 p. 27; S13 (lead-only) for the rendering |
+| empty after removing spaces | Firmware string made only of spaces | S13 (lead-only) for space retention |
+
+Every other value is reported, including `not specified`, `<bad index>`,
+`Bad Index`, `Unknown`, `Not Provided` and `None`. They reach the output
+only as firmware text, never as a decoder token for a locator (S13,
+lead-only), and no source defines them as placeholder values. A reported value is used as its normalized text.
+
+| Locator | Unreported or missing line | Reported |
+| --- | --- | --- |
+| Device Locator | The detection gate fails. No reading is published, and the ordinary inventory is kept. | Used as the label. |
+| Bank Locator | Omitted from the label. The reading is still published with the Device Locator alone. | Appended to the label as Device Locator, ` / `, Bank Locator. |
+
+The locator only labels the reading. It never takes part in attribution,
+which rests on the single-candidate inventory and the SPD identity
+confirmation.
+
 ## Read procedure and decode
 
 1. Run only within the existing explicit Linux detailed inventory request.
@@ -134,7 +176,9 @@ no match and leaves the temperature unavailable.
    plausibility gates. The 250 m°C step is the driver's quantization (S7,
    lead-only), consistent with the hub's 0.25 °C format (S2 p. 63).
 6. Divide by 1000 to get °C. Attach it to the sole populated Type 17 record
-   and label it with its Device Locator, adding Bank Locator when present.
+   and label it as defined in [Locator values](#locator-values): the
+   normalized Device Locator, followed by ` / ` and the normalized Bank
+   Locator only when the Bank Locator is reported.
 7. Any failed gate leaves the temperature unavailable and keeps the ordinary
    inventory and utilization.
 
@@ -168,7 +212,16 @@ no match and leaves the temperature unavailable.
 
 | Case | Required result |
 | --- | --- |
-| Complete inventory, one array with one populated DDR5 Type 17, sole `spd5118` client at `0x52`, SPD serial `01 23 45 67`, Type 17 serial `01234567`, equal part, enable `1`, input `40250` | 40.25 °C on the sole Type 17 record. |
+| Complete inventory, one array with one populated DDR5 Type 17 with Device Locator `DIMM 0` and Bank Locator `Not Specified`, sole `spd5118` client at `0x52`, SPD serial `01 23 45 67`, Type 17 serial `01234567`, equal part, enable `1`, input `40250` | 40.25 °C on the sole Type 17 record, labelled `DIMM 0`. |
+| As the first row, Device Locator `DIMM 0`, Bank Locator `BANK 0` | 40.25 °C labelled `DIMM 0 / BANK 0`. |
+| As the first row, Device Locator `<BAD INDEX>` | Unavailable. Ordinary inventory preserved. |
+| As the first row, Device Locator `Not Specified`, empty or only spaces | Unavailable. Ordinary inventory preserved. |
+| As the first row, Device Locator `DIMM 0`, Bank Locator `<BAD INDEX>` | 40.25 °C labelled `DIMM 0`. |
+| As the first row, Device Locator `DIMM 0`, Bank Locator `Not Specified` or only spaces | 40.25 °C labelled `DIMM 0`. |
+| As the first row, Device Locator `␠DIMM 0␠` and Bank Locator `BANK 0␠`, where `␠` is one space byte | 40.25 °C labelled `DIMM 0 / BANK 0`. |
+| As the first row, Device Locator `Unknown`, Bank Locator `None` | 40.25 °C labelled `Unknown / None`. Neither is a decoder token. |
+| As the first row, Device Locator `<bad index>` | 40.25 °C labelled `<bad index>`. Tokens match with exact case. |
+| As the first row, Type 17 part `<BAD INDEX>` | Unavailable. The part is compared and differs. |
 | SPD serial `0A 1B 2C 3D`, Type 17 serial `0a1b2c3d` or `0A1B2C3D`, otherwise as above | Confirmed. |
 | SPD bytes 512–520 `80 CE 01 23 45 01 23 45 67`, Type 17 serial `80CE01234501234567` | Confirmed. |
 | Type 17 serial `67452301` against SPD `01 23 45 67` | Unavailable. No reversed match. |
@@ -212,9 +265,19 @@ no match and leaves the temperature unavailable.
   The kernel instantiation behavior is pinned to Linux v6.18 (S6, S7).
   Other kernel versions may instantiate more or fewer clients. Any client
   still has to pass every gate here.
+- Non-blocking for #2701 Experimental: the locator only labels the reading and never takes part in attribution.
+  Firmware may store a word such as `Unknown`, `None` or `Not Provided` as
+  a locator string to mean "not known". No primary source or capture found
+  for this revision shows such a value on a DDR5 Type 17, so these words
+  are reported values and appear in the label verbatim. A capture showing
+  one of them would justify adding it to the token table in a later
+  revision. The unreported tokens are pinned to the dmidecode 3.5
+  rendering (S13). Another decoder version may render string number 0 or
+  an invalid string number differently.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-28 | Proposed transition to Implementation-ready for the Experimental sole-module DDR5 route keyed by inventory cardinality and SPD identity confirmation (ADR 0031 re-scope of the ODROID-H4 gates). The ODROID-H4 rev 3 route stays separate, because its binary inventory alternative and its tolerance of extra unbound clients are not admitted here. The residual false match from a non-forward producer serial form is recorded as an open question. The ODROID-H4 coverage statement requires every gate of this document, and the attribution statement notes that forward rendering alone does not exclude a hidden module with an equal serial and part. Maintainer sign-off is pending in the proposing PR. |
+| 2 | 2026-11-29 | Defines which Device Locator and Bank Locator values are unreported, raised in review of the implementation PR #2842. Adds S13 (dmidecode 3.5 string rendering, lead-only) and cites SMBIOS §6.1.3, Table 4, Table 75 and Annex A §§4.8.2 and 4.8.9 in S1. New section "Locator values": after removing leading and trailing spaces, an empty value or an exact, case-sensitive `Not Specified` or `<BAD INDEX>` is unreported. An unreported Device Locator fails the detection gate. An unreported Bank Locator is omitted from the label. `Unknown`, `Not Provided`, `None` and `Bad Index` are reported values, because no source defines them as placeholders and the decoder never prints them for a locator. A Type 17 part of `<BAD INDEX>` is compared rather than treated as absent. The label form is Device Locator, ` / `, Bank Locator. Adds the matching fixture rows and a non-blocking open question on firmware placeholder words. Maintainer sign-off is pending in the proposing PR. |
