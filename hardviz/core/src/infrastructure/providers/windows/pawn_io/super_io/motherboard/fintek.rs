@@ -728,6 +728,11 @@ mod tests {
     fail_second_entry_key: Cell<bool>,
     /// The `0xAA` exit fails on this slot only.
     fail_exit_on_slot: Cell<Option<u8>>,
+    /// `(slot, n)`: the second entry key of the `n`-th (1-based) entry
+    /// sequence on that slot fails, so earlier probes there complete.
+    fail_nth_entry_on_slot: Cell<Option<(u8, usize)>>,
+    /// Entry sequences started per slot.
+    entries_on_slot: RefCell<[usize; 2]>,
   }
 
   impl FakeBus {
@@ -743,6 +748,8 @@ mod tests {
         fail_config_exit: Cell::new(false),
         fail_second_entry_key: Cell::new(false),
         fail_exit_on_slot: Cell::new(None),
+        fail_nth_entry_on_slot: Cell::new(None),
+        entries_on_slot: RefCell::new([0; 2]),
       }
     }
 
@@ -876,7 +883,14 @@ mod tests {
         };
         match value {
           0x87 if chip.pending_entry_key.get() => {
-            if self.fail_second_entry_key.get() {
+            let entries = {
+              let mut entries = self.entries_on_slot.borrow_mut();
+              entries[usize::from(slot)] += 1;
+              entries[usize::from(slot)]
+            };
+            if self.fail_second_entry_key.get()
+              || self.fail_nth_entry_on_slot.get() == Some((slot, entries))
+            {
               return Err("simulated entry key failure".to_string());
             }
             chip.pending_entry_key.set(false);
@@ -2168,13 +2182,15 @@ mod tests {
     }
   }
 
-  /// "Synthetic cases": slot 1 owes cleanup because an entry write failed
-  /// before the ID read; the cleanup reads `0x8733`. No exit write is issued,
-  /// the cleanup is complete, and detection continues with step 2.
+  /// "Synthetic cases": slot 1 owes cleanup because a Fintek entry write
+  /// failed before the ID read; the cleanup reads `0x8733`. No exit write is
+  /// issued, the cleanup is complete, and detection continues with step 2.
   #[test]
   fn fixture_withheld_cleanup_exit_completes_the_cleanup() {
     let first = FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733)));
-    first.fail_second_entry_key.set(true);
+    // The bank 4 and source-selected Nuvoton probes enter slot 1 first; the
+    // third entry on that slot is the Fintek probe's.
+    first.fail_nth_entry_on_slot.set(Some((1, 3)));
     let (backend, buses) = fintek_backend(vec![
       first,
       FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733))),
@@ -2183,6 +2199,32 @@ mod tests {
 
     let failure = request(&backend, &mut sampler, 0).unwrap_err();
     assert!(failure.is_eligible_for_rediscovery());
+    assert_eq!(failure.to_string(), "simulated entry key failure");
+    // Detection 1: both Nuvoton probes complete on slot 1 (ID read, then
+    // exit). The Fintek probe's second entry key fails before any ID read;
+    // its best-effort exit follows, and no ITE probe runs.
+    let ops = buses[0].ops();
+    let slot1_visits: Vec<usize> = ops
+      .iter()
+      .enumerate()
+      .filter_map(|(index, op)| (*op == Op::SelectSlot(1)).then_some(index))
+      .collect();
+    assert_eq!(slot1_visits.len(), 3, "{ops:?}");
+    for window in slot1_visits.windows(2) {
+      let visit = &ops[window[0]..window[1]];
+      assert!(visit.contains(&Op::ConfigRead(0x20)), "{visit:?}");
+      assert_eq!(visit.last(), Some(&Op::ConfigKey(0x4E, 0xAA)), "{visit:?}");
+    }
+    assert_eq!(
+      ops[slot1_visits[2]..],
+      [
+        Op::SelectSlot(1),
+        Op::ConfigKey(0x4E, 0x87),
+        Op::ConfigKey(0x4E, 0x87),
+        Op::ConfigKey(0x4E, 0xAA),
+      ]
+    );
+    assert_eq!(buses[0].count(Op::ConfigKey(0x4E, 0x01)), 0);
     assert_eq!(
       sampler.rediscovery.lock().owed_cleanup().owed(1),
       Some(ConfigurationSequence::NuvotonLineage)
