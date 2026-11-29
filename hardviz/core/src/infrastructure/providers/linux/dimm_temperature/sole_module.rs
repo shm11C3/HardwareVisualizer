@@ -1,5 +1,8 @@
 //! Sole populated DDR5 module through the sole `spd5118` I²C client, attributed
-//! by SPD identity confirmation (`memory-ddr5-sole-module-spd5118.md` rev 1).
+//! by SPD identity confirmation.
+//!
+//! Implemented from docs/specs/sensors/memory-ddr5-sole-module-spd5118.md
+//! revision 2 (commit 6de8014f086381d6f1aabef0621be5780ede67a3).
 //!
 //! The route never opens a bus device, scans, binds, selects a page or reads
 //! alarm attributes. It reads the client's own read-only `eeprom` slice and the
@@ -15,7 +18,7 @@ use std::path::{Path, PathBuf};
 use super::super::sysfs::file_identity;
 use super::decode_temperature;
 use super::endpoint_attributes::{attribute, links_to, read_hwmon_attribute};
-use super::inventory::{self, Dimm, Inventory, is_label_text, is_reported};
+use super::inventory::{self, Dimm, Inventory, is_reported};
 use crate::models::hardware::DimmTemperature;
 
 const DRIVER: &str = "spd5118";
@@ -113,16 +116,29 @@ fn sole_ddr5_module<'i, 'a>(
   }
 }
 
-/// The Device Locator, followed by the Bank Locator when it is present.
+/// The reported Device Locator, followed by ` / ` and the Bank Locator when
+/// the Bank Locator is reported. `None` when the Device Locator is unreported
+/// or its line is missing, which fails the detection gate.
 fn label(dimm: &Dimm<'_>) -> Option<String> {
-  let locator = dimm.locator().filter(|locator| is_reported(locator))?;
-  match dimm
-    .bank_locator
-    .filter(|bank| is_reported(bank) && is_label_text(bank))
-  {
-    Some(bank) => Some(format!("{locator} / {bank}")),
-    None => Some(locator.to_owned()),
-  }
+  let device = reported_locator(dimm.locator?)?;
+  Some(match dimm.bank_locator.and_then(reported_locator) {
+    Some(bank) => format!("{device} / {bank}"),
+    None => device.to_owned(),
+  })
+}
+
+/// The decoder's token for a string number past the end of the string set.
+const BAD_INDEX: &str = "<BAD INDEX>";
+
+/// Decoder tokens that leave a locator unreported, matched with exact case.
+/// No other word is a placeholder for this route's locators.
+const UNREPORTED_LOCATORS: [&str; 2] = ["Not Specified", BAD_INDEX];
+
+/// A locator value with its leading and trailing `20h` spaces removed, unless
+/// it is then empty or an unreported token.
+fn reported_locator(value: &str) -> Option<&str> {
+  let value = value.trim_matches(' ');
+  (!value.is_empty() && !UNREPORTED_LOCATORS.contains(&value)).then_some(value)
 }
 
 /// The Type 17 serial and part to confirm against the hub's SPD bytes. Kept
@@ -194,11 +210,16 @@ fn decode_serial(value: &str) -> Option<Serial> {
 }
 
 /// `Some(None)` when the Type 17 part is absent, so the serial alone confirms.
-/// `None` when a reported part is not printable ASCII and cannot be compared.
+/// `None` when the part is exactly the decoder's invalid string number token,
+/// which is neither absent nor compared, or when a reported part is not
+/// printable ASCII and cannot be compared.
 fn usable_part(part: Option<&str>) -> Option<Option<&str>> {
   let Some(part) = part else {
     return Some(None);
   };
+  if part == BAD_INDEX {
+    return None;
+  }
   if part.bytes().all(|byte| byte == b' ') || matches!(part, "Not Specified" | "Unknown")
   {
     return Some(None);
@@ -403,31 +424,200 @@ mod tests {
     assert_eq!(fixture.collect_sole(INVENTORY), available(40.25));
   }
 
-  // Spec "Read procedure and decode" step 6: Device Locator, adding Bank
-  // Locator when present.
-  #[test]
-  fn labels_the_reading_with_the_device_and_present_bank_locators() {
-    let (fixture, _) = sole_client();
-    let with_bank = |bank: &str| {
-      INVENTORY.replace(
-        "\tType: DDR5\n",
-        &format!("\tBank Locator: {bank}\n\tType: DDR5\n"),
-      )
-    };
+  /// The first fixture row's records with the given decoder `Locator` and
+  /// `Bank Locator` values. `None` omits the line.
+  fn with_locators(device: Option<&str>, bank: Option<&str>) -> String {
+    let device = device.map_or_else(String::new, |value| format!("\tLocator: {value}\n"));
+    let bank =
+      bank.map_or_else(String::new, |value| format!("\tBank Locator: {value}\n"));
+    INVENTORY.replace("\tLocator: DIMM 0\n", &format!("{device}{bank}"))
+  }
+
+  fn labelled(locator: &str) -> DimmTemperature {
+    DimmTemperature::Available {
+      locator: locator.into(),
+      temperature_celsius: 40.25,
+    }
+  }
+
+  /// A failed Device Locator gate leaves the temperature unavailable and the
+  /// ordinary inventory intact.
+  fn assert_unavailable_with_inventory(fixture: &Fixture, records: &str) {
     assert_eq!(
-      fixture.collect_sole(&with_bank("BANK 0")),
-      DimmTemperature::Available {
-        locator: "DIMM 0 / BANK 0".into(),
-        temperature_celsius: 40.25,
-      }
+      fixture.collect_sole(records),
+      DimmTemperature::Unavailable,
+      "{records:?}"
     );
-    for absent in ["Not Specified", "Unknown", " BANK 0"] {
-      assert_eq!(fixture.collect_sole(&with_bank(absent)), available(40.25));
+    assert_eq!(parse_dmidecode_memory_info(records).memory_count, 1);
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 1: Device Locator
+  // `DIMM 0` and Bank Locator `Not Specified`, labelled `DIMM 0`.
+  #[test]
+  fn row_1_labels_the_reading_with_the_device_locator_alone() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some("DIMM 0"), Some("Not Specified"))),
+      labelled("DIMM 0")
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 2: Device Locator
+  // `DIMM 0`, Bank Locator `BANK 0`, labelled `DIMM 0 / BANK 0`.
+  #[test]
+  fn row_2_appends_a_reported_bank_locator() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some("DIMM 0"), Some("BANK 0"))),
+      labelled("DIMM 0 / BANK 0")
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 3: Device Locator
+  // `<BAD INDEX>`. Unavailable, ordinary inventory preserved.
+  #[test]
+  fn row_3_a_bad_index_device_locator_fails_the_gate() {
+    let (fixture, _) = sole_client();
+    assert_unavailable_with_inventory(
+      &fixture,
+      &with_locators(Some("<BAD INDEX>"), Some("Not Specified")),
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 4: Device Locator
+  // `Not Specified`, empty or only spaces. Unavailable, ordinary inventory
+  // preserved. Spec rev 2 "Locator values": a missing line fails the same way.
+  #[test]
+  fn row_4_an_unreported_or_missing_device_locator_fails_the_gate() {
+    let (fixture, _) = sole_client();
+    for device in [
+      Some("Not Specified"),
+      Some(""),
+      Some(" "),
+      Some("   "),
+      None,
+    ] {
+      assert_unavailable_with_inventory(
+        &fixture,
+        &with_locators(device, Some("Not Specified")),
+      );
+      assert_unavailable_with_inventory(&fixture, &with_locators(device, Some("BANK 0")));
     }
-    for unusable in ["Locator: Not Specified", "Locator: ", "Locator:  DIMM 0"] {
-      let records = INVENTORY.replace("Locator: DIMM 0", unusable);
-      assert_eq!(fixture.collect_sole(&records), DimmTemperature::Unavailable);
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 5: Device Locator
+  // `DIMM 0`, Bank Locator `<BAD INDEX>`, labelled `DIMM 0`.
+  #[test]
+  fn row_5_omits_a_bad_index_bank_locator() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some("DIMM 0"), Some("<BAD INDEX>"))),
+      labelled("DIMM 0")
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 6: Device Locator
+  // `DIMM 0`, Bank Locator `Not Specified` or only spaces, labelled `DIMM 0`.
+  // Spec rev 2 "Locator values": a missing Bank Locator line is omitted too.
+  #[test]
+  fn row_6_omits_an_unreported_or_missing_bank_locator() {
+    let (fixture, _) = sole_client();
+    for bank in [
+      Some("Not Specified"),
+      Some(" "),
+      Some("   "),
+      Some(""),
+      None,
+    ] {
+      assert_eq!(
+        fixture.collect_sole(&with_locators(Some("DIMM 0"), bank)),
+        labelled("DIMM 0"),
+        "{bank:?}"
+      );
     }
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 7: Device Locator
+  // `␠DIMM 0␠` and Bank Locator `BANK 0␠`, labelled `DIMM 0 / BANK 0`.
+  #[test]
+  fn row_7_trims_surrounding_spaces_from_both_locators() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some(" DIMM 0 "), Some("BANK 0 "))),
+      labelled("DIMM 0 / BANK 0")
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 8: Device Locator
+  // `Unknown`, Bank Locator `None`, labelled `Unknown / None`.
+  #[test]
+  fn row_8_firmware_placeholder_words_are_reported_locators() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some("Unknown"), Some("None"))),
+      labelled("Unknown / None")
+    );
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 9: Device Locator
+  // `<bad index>`, labelled `<bad index>`. Tokens match with exact case.
+  #[test]
+  fn row_9_locator_tokens_match_with_exact_case() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_locators(Some("<bad index>"), Some("Not Specified"))),
+      labelled("<bad index>")
+    );
+  }
+
+  // Spec rev 2 "Locator values": every value other than the two exact
+  // tokens and an empty one is reported, including `not specified`,
+  // `<bad index>`, `Bad Index`, `Unknown`, `Not Provided` and `None`.
+  #[test]
+  fn only_the_exact_decoder_tokens_and_empty_values_are_unreported() {
+    for value in [
+      "not specified",
+      "<bad index>",
+      "Bad Index",
+      "Unknown",
+      "Not Provided",
+      "None",
+      "NOT SPECIFIED",
+    ] {
+      assert_eq!(reported_locator(value), Some(value), "{value:?}");
+    }
+    assert_eq!(reported_locator("  P0 CHANNEL A "), Some("P0 CHANNEL A"));
+    for value in [
+      "Not Specified",
+      "<BAD INDEX>",
+      " Not Specified ",
+      " <BAD INDEX>",
+      "",
+      "    ",
+    ] {
+      assert_eq!(reported_locator(value), None, "{value:?}");
+    }
+  }
+
+  // Spec rev 2 "Synthetic fixture acceptance", row 10: Type 17 part
+  // `<BAD INDEX>` and an SPD part of any value, including bytes 521–550
+  // reading `<BAD INDEX>` padded with ASCII spaces. Unavailable.
+  #[test]
+  fn row_10_a_bad_index_type17_part_fails_without_comparison() {
+    let (fixture, client) = sole_client();
+    let records = with_part("<BAD INDEX>");
+    assert_eq!(fixture.collect_sole(&records), DimmTemperature::Unavailable);
+
+    let mut part = [b' '; 30];
+    part[..BAD_INDEX.len()].copy_from_slice(BAD_INDEX.as_bytes());
+    write_spd(&client, SPD_PART, &part);
+    assert_eq!(fixture.collect_sole(&records), DimmTemperature::Unavailable);
+    // The serial alone would confirm this identity if the part were absent.
+    assert_eq!(
+      fixture.collect_sole(&with_part("Not Specified")),
+      available(40.25)
+    );
+    assert_eq!(usable_part(Some(BAD_INDEX)), None);
   }
 
   // Spec "Synthetic fixture acceptance": SPD serial 0A 1B 2C 3D with Type 17
