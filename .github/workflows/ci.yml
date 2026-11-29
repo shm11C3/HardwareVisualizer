@@ -52,7 +52,10 @@ jobs:
       - name: Check changed files
         uses: dorny/paths-filter@v4.0.3
         id: changes
-        background: true
+        # Runs in the foreground: when the push base is outside the depth-2
+        # checkout, both filters fetch it, and two concurrent shallow fetches
+        # race on .git/shallow.lock. This step fetches the base first, so the
+        # background `unclassified` filter finds it locally.
         with:
           # Markdown in the code trees (README.md, AGENTS.md, script READMEs)
           # is not a build input, so the code filters negate it. A negated
