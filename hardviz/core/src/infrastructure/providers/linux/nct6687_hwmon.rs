@@ -2244,9 +2244,22 @@ mod tests {
       &fixture.sysfs,
       fixture.profile,
       &endpoint,
-      sample,
+      sample.clone(),
     ));
     fixture.write("fan5_min", "0\n");
     assert_bc_250_s11_sample(&fixture.sample());
+
+    // A replacement node at the same path is a different endpoint.
+    fs::rename(&fixture.node, fixture.node.with_file_name("old")).unwrap();
+    fs::create_dir(&fixture.node).unwrap();
+    symlink(fixture.parent(), fixture.node.join("device")).unwrap();
+    fixture.write("name", "nct6686\n");
+    fixture.write("fan5_min", "0\n");
+    assert_unavailable(&finish_sample(
+      &fixture.sysfs,
+      fixture.profile,
+      &endpoint,
+      sample,
+    ));
   }
 }
