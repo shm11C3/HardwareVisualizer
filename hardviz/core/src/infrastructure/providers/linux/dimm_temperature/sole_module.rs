@@ -454,7 +454,8 @@ mod tests {
     for serial in ["80CE01234501234567", "80ce01234501234567"] {
       assert_eq!(fixture.collect_sole(&with_serial(serial)), available(40.25));
     }
-    // Each of the nine bytes takes part in the comparison.
+    // A changed manufacturer or date byte, or a missing byte pair, fails.
+    // The pure confirmation test covers every byte.
     for serial in [
       "81CE01234501234567",
       "80CE01234401234567",
@@ -874,6 +875,21 @@ mod tests {
     assert!(!expect("67452301", None).confirms(&identity));
     assert!(!expect("01234567", Some("PART-")).confirms(&identity));
     assert!(!expect("01234567", Some("PART-1 ")).confirms(&identity));
+
+    // Every byte of either serial form takes part in the comparison.
+    for (serial, bytes) in [
+      ("01234567", SERIAL_BYTES),
+      ("80ce01234501234567", LONG_SERIAL_BYTES),
+    ] {
+      for index in bytes {
+        let mut changed = identity;
+        changed[index] ^= 0x01;
+        assert!(
+          !expect(serial, Some("PART-1")).confirms(&changed),
+          "{serial} byte {index}"
+        );
+      }
+    }
 
     assert_eq!(usable_part(Some("PART\u{7f}")), None);
     assert_eq!(usable_part(Some("Ünknown")), None);
