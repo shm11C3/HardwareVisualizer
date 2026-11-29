@@ -216,8 +216,8 @@ Steps of one sample transaction:
 Failure rule (as in S5). If any index write, bank-select data write
 (`0x00` in step 2, `0x04` in steps 4 and 5) or data read in steps
 2–5 fails, stop the voltage steps, so no byte is read from a bank whose
-selection failed. Every byte already read successfully in that sample still goes through the publication rule and the decode
-rules. Mark every voltage whose byte was not read successfully as
+selection failed. Every byte already read successfully in that sample
+still goes through the publication rule and the decode rules. Mark every voltage whose byte was not read successfully as
 unavailable and identify the failed operation as experimental in the
 diagnostic detail (S4). Attempt the step 5 bank 4 selection once, unless
 the failed operation was that selection, and then continue with step 6.
