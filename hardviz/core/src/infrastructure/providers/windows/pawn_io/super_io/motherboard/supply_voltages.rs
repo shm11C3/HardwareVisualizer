@@ -114,7 +114,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       // Step 6: end in the bank state of the S2 sample.
       return self.select_bank_4_after_voltages();
     }
-    let monitor_fresh = self.supply_voltage_runs.monitor.extend(monitor_read_at);
+    let monitor_fresh = self.supply_voltage_runs.extend_monitor(monitor_read_at);
 
     // Step 4: the battery gate. A failed read ends only the battery run: the
     // monitor gate of this sample was observed.
