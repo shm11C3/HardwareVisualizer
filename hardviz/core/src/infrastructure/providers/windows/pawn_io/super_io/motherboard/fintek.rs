@@ -15,7 +15,6 @@
 //!
 //! No other external sensor source was used.
 
-use super::super::super::client::{ACCESS_ISABUS_MUTEX, MutexError, NamedMutex};
 use super::super::access::{chip_id, is_absent_id, should_withhold_ite_exit, slot_ports};
 use super::super::fintek::{
   F71889_HM_T1_SOURCE_SELECT_REGISTER, F71889_HM_VENDOR_ID_HIGH_REGISTER,
@@ -33,9 +32,9 @@ use super::super::fintek::{
 use super::super::nuvoton::fan_speed_status_from_rpm;
 use super::{
   CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, ChipFailure, HM_BASE_HIGH_REGISTER,
-  HM_BASE_LOW_REGISTER, ISABUS_MUTEX_TIMEOUT, LDN_ACTIVATION_REGISTER,
-  LOGICAL_DEVICE_SELECT_REGISTER, LpcIoOps, MotherboardSensorError, SlotProbe,
-  SuperIoVendor, enter_nuvoton, exit_nuvoton,
+  HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER, LOGICAL_DEVICE_SELECT_REGISTER,
+  LpcIoOps, MotherboardSensorError, SlotProbe, SuperIoBackend, SuperIoVendor,
+  enter_nuvoton, exit_nuvoton,
 };
 use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
@@ -366,20 +365,13 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
     )
   }
 
+  /// One sample under the ISA mutex. A failed acquisition skips the sample
+  /// before any port I/O.
   pub(super) fn sample(
     &mut self,
+    backend: &impl SuperIoBackend,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
-    self
-      .sample_with_lock(|| NamedMutex::acquire(ACCESS_ISABUS_MUTEX, ISABUS_MUTEX_TIMEOUT))
-  }
-
-  /// One sample under the ISA mutex taken by `acquire`. A failed acquisition
-  /// skips the sample before any port I/O.
-  fn sample_with_lock<G>(
-    &mut self,
-    acquire: impl FnOnce() -> Result<G, MutexError>,
-  ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
-    let _mutex = acquire()?;
+    let _mutex = backend.acquire_isa_bus()?;
     let (sample, partial_failures) = self.collect_sample_unlocked()?;
     if partial_failures.is_empty() {
       self.partial_failure_logged = false;
@@ -603,7 +595,9 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
 mod tests {
   use std::cell::{Cell, RefCell};
   use std::collections::HashMap;
+  use std::time::Instant;
 
+  use super::super::super::super::client::{ACCESS_ISABUS_MUTEX, MutexError};
   use super::super::super::fintek::FINTEK_NEVER_READ_HM_REGISTERS;
   use super::super::ActiveMotherboardSensors;
   use super::*;
@@ -1002,6 +996,46 @@ mod tests {
       Ok(ActiveMotherboardSensors::Fintek(active)) => active,
       Ok(_) => panic!("another vendor path was selected"),
       Err(failure) => panic!("discovery failed: {failure}"),
+    }
+  }
+
+  /// The ISA mutex side of [`SuperIoBackend`] for sampling. A Fintek sample
+  /// reuses the executor found by discovery, so it never opens one.
+  #[derive(Default)]
+  struct FakeBackend {
+    mutex_times_out: bool,
+    acquisitions: Cell<usize>,
+  }
+
+  impl FakeBackend {
+    fn mutex_timing_out() -> Self {
+      Self {
+        mutex_times_out: true,
+        ..Self::default()
+      }
+    }
+  }
+
+  impl SuperIoBackend for FakeBackend {
+    type Client = FakeBus;
+    type IsaGuard = ();
+
+    fn now(&self) -> Instant {
+      Instant::now()
+    }
+
+    fn open_lpc_io(&self) -> Result<FakeBus, MotherboardSensorError> {
+      unreachable!("a Fintek sample reuses the discovered executor")
+    }
+
+    fn acquire_isa_bus(&self) -> Result<(), MutexError> {
+      self.acquisitions.set(self.acquisitions.get() + 1);
+      if self.mutex_times_out {
+        return Err(MutexError::Timeout {
+          name: ACCESS_ISABUS_MUTEX,
+        });
+      }
+      Ok(())
     }
   }
 
@@ -1683,7 +1717,7 @@ mod tests {
     assert!(!bus.ops().contains(&Op::SelectSlot(1)));
 
     bus.ops.borrow_mut().clear();
-    let sample = active.sample_with_lock(|| Ok(())).unwrap();
+    let sample = active.sample(&FakeBackend::default()).unwrap();
     assert_eq!(sample.temperatures.len(), 3);
     assert!(
       bus
@@ -1734,7 +1768,7 @@ mod tests {
     active.client.select_lpc_slot(1).unwrap();
     active.client.ops.borrow_mut().clear();
 
-    let failure = active.sample_with_lock(|| Ok(())).unwrap_err();
+    let failure = active.sample(&FakeBackend::default()).unwrap_err();
 
     assert!(failure.invalidates_cached_path());
     assert!(failure.is_retryable());
@@ -1751,7 +1785,7 @@ mod tests {
     let bus = active.client;
     let detected = detect(&bus, 0);
     let mut active = ActiveFintekSensors::new(bus, detected);
-    let sample = active.sample_with_lock(|| Ok(())).unwrap();
+    let sample = active.sample(&FakeBackend::default()).unwrap();
     assert_eq!(sample.temperatures.len(), 3);
   }
 
@@ -1760,14 +1794,10 @@ mod tests {
     // "Synthetic cases": mutex timeout.
     let mut active = activate(FakeBus::on_slot(0, FakeChip::f71882()), 0);
 
-    let failure = active
-      .sample_with_lock(|| -> Result<(), MutexError> {
-        Err(MutexError::Timeout {
-          name: ACCESS_ISABUS_MUTEX,
-        })
-      })
-      .unwrap_err();
+    let backend = FakeBackend::mutex_timing_out();
+    let failure = active.sample(&backend).unwrap_err();
 
+    assert_eq!(backend.acquisitions.get(), 1);
     assert!(matches!(failure, MotherboardSensorError::Mutex(_)));
     assert!(!failure.invalidates_cached_path());
     assert!(active.client.ops().is_empty());
@@ -1856,11 +1886,11 @@ mod tests {
     chip.set_hm(0x6F, 0x04);
     let mut active = activate(FakeBus::on_slot(0, chip), 0);
 
-    active.sample_with_lock(|| Ok(())).unwrap();
+    active.sample(&FakeBackend::default()).unwrap();
     assert!(active.partial_failure_logged);
 
     active.client.chip(0).set_hm(0x6F, 0x00);
-    active.sample_with_lock(|| Ok(())).unwrap();
+    active.sample(&FakeBackend::default()).unwrap();
     assert!(!active.partial_failure_logged);
   }
 }
