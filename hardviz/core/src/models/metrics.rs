@@ -301,6 +301,7 @@ impl MotherboardSensorCollection {
         .sample
         .fan_speeds
         .extend(collection.sample.fan_speeds);
+      combined.sample.voltages.extend(collection.sample.voltages);
       combined
         .guidance_candidates
         .extend(collection.guidance_candidates);
@@ -471,7 +472,11 @@ mod tests {
           status: FanSpeedStatus::Active,
           source: source.to_owned(),
         }],
-        voltages: Vec::new(),
+        voltages: vec![MotherboardVoltage::measured(
+          format!("{temperature} voltage"),
+          3296,
+          source,
+        )],
       },
       availability: SensorAvailability::Available,
       fan_support: SensorSupport::Supported,
@@ -515,6 +520,13 @@ mod tests {
       [
         first.sample.fan_speeds[0].clone(),
         second.sample.fan_speeds[0].clone()
+      ]
+    );
+    assert_eq!(
+      combined.sample.voltages,
+      [
+        first.sample.voltages[0].clone(),
+        second.sample.voltages[0].clone()
       ]
     );
   }
