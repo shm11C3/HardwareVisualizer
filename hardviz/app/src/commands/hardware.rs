@@ -341,6 +341,32 @@ pub async fn get_live_storage_health(
     .map(|signals| signals.into_iter().map(Into::into).collect())
 }
 
+/// Live External Sensor Device readings with temperatures in the user's unit. Calls within one second of the previous read return that read, and nothing is persisted.
+#[command]
+#[specta::specta]
+pub async fn get_external_sensor_devices(
+  state: tauri::State<'_, settings::AppState>,
+  workers: tauri::State<'_, crate::workers::WorkersState>,
+  report_evidence: tauri::State<'_, ReportEvidenceCache>,
+) -> Result<models::external_sensor_device::ExternalSensorDeviceCollection, String> {
+  use crate::services::external_sensor_device_service;
+
+  let temperature_unit = state
+    .settings
+    .lock()
+    .map_err(|_| "settings lock was poisoned".to_string())?
+    .temperature_unit
+    .clone();
+  let collector = workers.external_sensor_devices.lock().unwrap().clone();
+
+  external_sensor_device_service::get_external_sensor_devices(
+    collector,
+    temperature_unit,
+    &report_evidence,
+  )
+  .await
+}
+
 ///
 /// ## Re-detect Storage Devices
 ///

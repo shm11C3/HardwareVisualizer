@@ -6,6 +6,7 @@ pub mod elevation;
 pub mod environmental_sensors;
 pub mod external_component_guidance;
 pub mod external_component_setup;
+pub mod external_sensor_device;
 pub mod hardware;
 pub mod hardware_archive;
 pub mod settings;
