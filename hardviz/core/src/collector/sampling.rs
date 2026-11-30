@@ -252,8 +252,8 @@ mod tests {
   use crate::models::{
     ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
     ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
-    ExternalSensorQuantity, ExternalSensorValue, MotherboardSensorSample,
-    SensorAvailability,
+    ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
+    MotherboardSensorSample, SensorAvailability,
   };
   use crate::platform::traits::{
     ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform,
@@ -383,6 +383,7 @@ mod tests {
     fn sample(&mut self) -> Result<Vec<ExternalSensorDevice>, String> {
       let device = ExternalSensorDevice::new(
         ExternalSensorDeviceKey::new("linux-hid:0003:1B1C:1C05.0007"),
+        ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
         ExternalSensorDeviceKind::PowerSupply,
         "Corsair HX750i",
         FAKE_EXTERNAL_SOURCE,
