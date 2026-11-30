@@ -186,6 +186,12 @@ _Avoid_: Healthy fan, connected fan
 A fan-speed reading that cannot be trusted for display because the reported value is outside the accepted reading shape.
 _Avoid_: Failed fan, broken fan
 
+### External Sensor Devices
+
+**External Sensor Device**:
+A USB-attached cooling or power device, such as an all-in-one cooler, a PSU, a fan controller or a power monitor, whose live readings belong to that device and not to the motherboard.
+_Avoid_: motherboard sensor, peripheral, accessory, cooling dashboard
+
 ### Environmental Sensors
 
 **Ambient Temperature Reading**:

@@ -242,12 +242,19 @@ pub fn build_metrics_snapshot(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::collector::ExternalSensorDeviceCollector;
   use crate::enums::error::PlatformError;
+  use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use crate::models::hardware::{
     GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NameValue, NetworkInfo,
     SuperIoChipIdDiagnostics,
   };
-  use crate::models::{MotherboardSensorSample, SensorAvailability};
+  use crate::models::{
+    ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
+    ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
+    ExternalSensorQuantity, ExternalSensorValue, MotherboardSensorSample,
+    SensorAvailability,
+  };
   use crate::platform::traits::{
     ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform,
     GpuPlatform, GpuUsageRaw, MemoryPlatform, MotherboardPlatform, NetworkPlatform,
@@ -358,6 +365,44 @@ mod tests {
     fn sample_motherboard_sensors(&self) -> MotherboardSensorCollection {
       MotherboardSensorCollection::unsupported("fake fan path")
     }
+
+    fn external_sensor_device_providers(
+      &self,
+    ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
+      vec![Box::new(FakeExternalProvider)]
+    }
+  }
+
+  const FAKE_EXTERNAL_SOURCE: &str = "fake external / Linux hwmon";
+
+  /// One PSU with a fan and a total-output power channel, the readings that
+  /// must never reach the motherboard lists, Power Draw or the archive.
+  struct FakeExternalProvider;
+
+  impl ExternalSensorDeviceProvider for FakeExternalProvider {
+    fn sample(&mut self) -> Result<Vec<ExternalSensorDevice>, String> {
+      let device = ExternalSensorDevice::new(
+        ExternalSensorDeviceKey::new("linux-hid:0003:1B1C:1C05.0007"),
+        ExternalSensorDeviceKind::PowerSupply,
+        "Corsair HX750i",
+        FAKE_EXTERNAL_SOURCE,
+        ExternalSensorDeviceAvailability::Available,
+        [
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::Fan,
+            quantity: ExternalSensorQuantity::RotationalSpeed(
+              ExternalSensorValue::Reading(640),
+            ),
+          },
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::TotalOutput,
+            quantity: ExternalSensorQuantity::Power(ExternalSensorValue::Reading(310.0)),
+          },
+        ],
+      )
+      .unwrap();
+      Ok(vec![device])
+    }
   }
 
   impl ProcessElevationPlatform for FakePlatform {
@@ -458,6 +503,45 @@ mod tests {
     );
     // The fake GPU sample also landed in the history rings.
     assert_eq!(store.gpu_history("fake:0", 60).len(), 1);
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn external_device_readings_never_reach_the_snapshot() {
+    let fake = FakePlatform;
+    let external =
+      ExternalSensorDeviceCollector::new(fake.external_sensor_device_providers()).read();
+    assert_eq!(
+      external.devices.len(),
+      1,
+      "the platform has external readings"
+    );
+
+    let store = HistoryStore::new();
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
+      .await
+      .expect("system sample must be available in tests");
+
+    // The motherboard lists and Power Draw are exactly the platform's own.
+    // Archive fan history reads only `motherboard_fan_speeds` and archived
+    // power reads only `power_draw`, so no external reading reaches either.
+    let motherboard = fake.sample_motherboard_sensors();
+    assert_eq!(
+      snapshot.motherboard_temperatures,
+      motherboard.sample.temperatures
+    );
+    assert_eq!(
+      snapshot.motherboard_fan_speeds,
+      motherboard.sample.fan_speeds
+    );
+    assert_eq!(snapshot.motherboard_fan_support, motherboard.fan_support);
+    assert_eq!(snapshot.power_draw, fake.sample_power_draw());
+    assert!(
+      snapshot
+        .motherboard_fan_speeds
+        .iter()
+        .all(|fan| fan.source != FAKE_EXTERNAL_SOURCE)
+    );
   }
 
   #[tokio::test(flavor = "current_thread")]
