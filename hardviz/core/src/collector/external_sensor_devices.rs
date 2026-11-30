@@ -126,7 +126,7 @@ mod tests {
   use crate::models::{
     ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
     ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
-    ExternalSensorQuantity, ExternalSensorValue,
+    ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
   };
   use std::collections::VecDeque;
   use std::sync::Arc;
@@ -164,12 +164,14 @@ mod tests {
 
   fn device(
     key: &str,
+    provider: ExternalSensorDeviceProviderKind,
     kind: ExternalSensorDeviceKind,
     display_name: &str,
     channels: Vec<ExternalSensorChannel>,
   ) -> ExternalSensorDevice {
     ExternalSensorDevice::new(
       ExternalSensorDeviceKey::new(key),
+      provider,
       kind,
       display_name,
       "fake / Linux hwmon",
@@ -198,6 +200,7 @@ mod tests {
   fn psu(suffix: &str, fan_rpm: u32, watts: f32) -> ExternalSensorDevice {
     device(
       &format!("linux-hid:0003:1B1C:1C05.{suffix}"),
+      ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
       ExternalSensorDeviceKind::PowerSupply,
       "Corsair HX750i",
       vec![fan(fan_rpm), total_output(watts)],
@@ -207,6 +210,7 @@ mod tests {
   fn kraken(suffix: &str) -> ExternalSensorDevice {
     device(
       &format!("linux-hid:0003:1E71:170E.{suffix}"),
+      ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon,
       ExternalSensorDeviceKind::Cooler,
       "NZXT Kraken X42–X72",
       vec![fan(1200)],
