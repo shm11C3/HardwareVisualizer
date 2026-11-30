@@ -262,15 +262,14 @@ pub fn get_gpu_usage_history(
 ///
 /// ## Get network information
 ///
-/// Network enumeration blocks on OS APIs (WMI + `GetIfTable2` on Windows,
-/// interface/route queries on Linux and macOS), so it runs on Tokio's blocking
-/// pool rather than the main UI thread.
-///
 #[command]
 #[specta::specta]
 pub async fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
   use crate::services::network_service;
 
+  // Network enumeration blocks on OS APIs (WMI + `GetIfTable2` on Windows,
+  // interface/route queries on Linux and macOS), so it runs on Tokio's
+  // blocking pool rather than the main UI thread.
   run_network_info_blocking(network_service::fetch_network_info).await
 }
 
