@@ -55,6 +55,12 @@ pub struct WorkersState {
   /// invalid; the command then returns an empty result.
   pub live_storage_health:
     Mutex<Option<std::sync::Arc<hardviz_core::collector::LiveStorageHealthCollector>>>,
+  /// The process's one on-demand External Sensor Device collector, which
+  /// owns the platform's providers. Not a worker — no background task, so
+  /// `terminate_all` leaves it alone. `None` only when the platform could
+  /// not be resolved at startup; the command then reports a failed read.
+  pub external_sensor_devices:
+    Mutex<Option<std::sync::Arc<hardviz_core::collector::ExternalSensorDeviceCollector>>>,
 
   /// Holds the tray icon for as long as the process should display it.
   /// Dropping this releases the OS handle and removes the icon, so it
@@ -103,6 +109,7 @@ impl Default for WorkersState {
       #[cfg(target_os = "windows")]
       switchbot_provider: Mutex::new(None),
       live_storage_health: Mutex::new(None),
+      external_sensor_devices: Mutex::new(None),
       tray: Mutex::new(None),
       shutting_down: AtomicBool::new(false),
       shutdown_result,

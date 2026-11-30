@@ -27,6 +27,18 @@ impl ExternalSensorDeviceKey {
   }
 }
 
+/// Which provider listed an External Sensor Device, one variant per pinned
+/// sensor spec. Consumers that report on a provider, such as the Hardware
+/// Compatibility Report, match on this instead of on the Sensor Source
+/// Label, which is display text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExternalSensorDeviceProviderKind {
+  /// NZXT Kraken X42–X72 through the Linux `nzxt-kraken2` hwmon driver.
+  LinuxNzxtKraken2Hwmon,
+  /// Corsair HXi/RMi PSUs through the Linux `corsair-psu` hwmon driver.
+  LinuxCorsairPsuHwmon,
+}
+
 /// What an External Sensor Device is. Variant order is the listing order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExternalSensorDeviceKind {
@@ -129,9 +141,10 @@ impl ExternalSensorQuantity {
     }
   }
 
-  /// The Fan Speed Reading class of a speed channel: 0 RPM is Inactive, a
-  /// positive value is Active, and a speed the provider could not admit is
-  /// Invalid. `None` for every other quantity.
+  /// The Fan Speed Reading class of a speed reading: 0 RPM is Inactive and a
+  /// positive value is Active. `None` when the speed is Unavailable, because
+  /// a read failure or timeout is not an Invalid reading, and for every other
+  /// quantity.
   pub fn fan_speed_status(&self) -> Option<FanSpeedStatus> {
     match self {
       Self::RotationalSpeed(ExternalSensorValue::Reading(0)) => {
@@ -140,9 +153,7 @@ impl ExternalSensorQuantity {
       Self::RotationalSpeed(ExternalSensorValue::Reading(_)) => {
         Some(FanSpeedStatus::Active)
       }
-      Self::RotationalSpeed(ExternalSensorValue::Unavailable) => {
-        Some(FanSpeedStatus::Invalid)
-      }
+      Self::RotationalSpeed(ExternalSensorValue::Unavailable) => None,
       _ => None,
     }
   }
@@ -168,6 +179,7 @@ pub struct DuplicateExternalSensorChannel {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExternalSensorDevice {
   pub key: ExternalSensorDeviceKey,
+  pub provider: ExternalSensorDeviceProviderKind,
   pub kind: ExternalSensorDeviceKind,
   /// Model or family name. Presentation only; never gates a read.
   pub display_name: String,
@@ -183,6 +195,7 @@ impl ExternalSensorDevice {
   /// quantity so a rail keeps exactly one voltage, current and power channel.
   pub fn new(
     key: ExternalSensorDeviceKey,
+    provider: ExternalSensorDeviceProviderKind,
     kind: ExternalSensorDeviceKind,
     display_name: impl Into<String>,
     source: impl Into<String>,
@@ -204,6 +217,7 @@ impl ExternalSensorDevice {
     }
     Ok(Self {
       key,
+      provider,
       kind,
       display_name: display_name.into(),
       source: source.into(),
@@ -265,6 +279,7 @@ mod tests {
   ) -> Result<ExternalSensorDevice, DuplicateExternalSensorChannel> {
     ExternalSensorDevice::new(
       ExternalSensorDeviceKey::new("linux-hid:0003:1B1C:1C05.0007"),
+      ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
       ExternalSensorDeviceKind::PowerSupply,
       "Corsair HX750i",
       "corsairpsu / Linux hwmon",
@@ -334,11 +349,16 @@ mod tests {
       Some(FanSpeedStatus::Active)
     );
     assert_eq!(
-      speed(ExternalSensorValue::Unavailable).fan_speed_status(),
-      Some(FanSpeedStatus::Invalid)
-    );
-    assert_eq!(
       ExternalSensorQuantity::Temperature(ExternalSensorValue::Reading(31.5))
+        .fan_speed_status(),
+      None
+    );
+  }
+
+  #[test]
+  fn an_unavailable_speed_has_no_fan_speed_status() {
+    assert_eq!(
+      ExternalSensorQuantity::RotationalSpeed(ExternalSensorValue::Unavailable)
         .fan_speed_status(),
       None
     );
