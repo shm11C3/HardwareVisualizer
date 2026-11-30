@@ -387,11 +387,32 @@ impl SampleReadings {
   }
 }
 
+/// What step 6 of a sample transaction did with `0x4E`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RestoreOutcome {
+  /// Nothing wrote `0x4E` and no restore was owed, so no write was issued.
+  NotNeeded,
+  Restored,
+  /// The restore failed and is owed; the text names the failure.
+  Failed(String),
+}
+
+/// One sample transaction: its result and its bank-select restore outcome,
+/// which the caller reports on both the success and the failure path.
+struct SampleTransaction {
+  result: Result<(MotherboardSensorSample, Vec<String>), MotherboardSensorError>,
+  restore: RestoreOutcome,
+}
+
 pub(super) struct ActiveWinbondSensors<C: LpcIoOps> {
   client: C,
   detected: DetectedWinbondSlot,
   /// Whether the current run of partial samples was already logged.
   partial_failure_logged: bool,
+  /// Whether the current run of failed bank-select restores was already
+  /// logged. Tracked apart from the partial-sample run, so a restore that
+  /// starts failing while an input is already missing is still reported.
+  restore_failure_logged: bool,
 }
 
 impl<C: LpcIoOps> ActiveWinbondSensors<C> {
@@ -400,6 +421,7 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
       client,
       detected,
       partial_failure_logged: false,
+      restore_failure_logged: false,
     }
   }
 
@@ -537,8 +559,9 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
     owed: &mut OwedCleanup,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
     let _mutex = backend.acquire_isa_bus()?;
-    let (sample, partial_failures) =
-      self.collect_sample_unlocked(owed.winbond_bank_restore_mut())?;
+    let transaction = self.collect_sample_unlocked(owed.winbond_bank_restore_mut());
+    self.report_restore(&transaction.restore);
+    let (sample, partial_failures) = transaction.result?;
     if partial_failures.is_empty() {
       self.partial_failure_logged = false;
     } else if !self.partial_failure_logged {
@@ -556,6 +579,25 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
     Ok(sample)
   }
 
+  /// Log the first failed restore of a run; a successful restore ends the
+  /// run. A sample that needed no restore leaves the run unchanged.
+  fn report_restore(&mut self, restore: &RestoreOutcome) {
+    match restore {
+      RestoreOutcome::NotNeeded => {}
+      RestoreOutcome::Restored => self.restore_failure_logged = false,
+      RestoreOutcome::Failed(reason) => {
+        if !self.restore_failure_logged {
+          self.restore_failure_logged = true;
+          log_warn!(
+            "winbond_motherboard_sensor_bank_select_restore_failed",
+            "windows::super_io_motherboard::ActiveWinbondSensors::sample",
+            Some(format!("{}: {reason}", self.detected.profile.chip_label))
+          );
+        }
+      }
+    }
+  }
+
   /// "Sampling" through the HM ports only: no configuration entry and no
   /// slot selection. A failed sample keeps the cached path and starts no
   /// detection. The `Vec<String>` carries inputs that are unavailable
@@ -563,15 +605,24 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
   fn collect_sample_unlocked(
     &self,
     owed: &mut Option<WinbondOwedBankRestore>,
-  ) -> Result<(MotherboardSensorSample, Vec<String>), MotherboardSensorError> {
+  ) -> SampleTransaction {
     let detected = &self.detected;
     let profile = detected.profile;
 
     // Step 1. A failure leaves any owed restore owed.
-    let current = read_hm_index(&self.client, detected.ports, HM_BANK_SELECT_REGISTER)
-      .map_err(|reason| {
-        ChipFailure::winbond(profile, format!("HM 0x4E read failed: {reason}"))
-      })?;
+    let current =
+      match read_hm_index(&self.client, detected.ports, HM_BANK_SELECT_REGISTER) {
+        Ok(current) => current,
+        Err(reason) => {
+          return SampleTransaction {
+            result: Err(
+              ChipFailure::winbond(profile, format!("HM 0x4E read failed: {reason}"))
+                .into(),
+            ),
+            restore: RestoreOutcome::NotNeeded,
+          };
+        }
+      };
     let owed_bits = owed_bits(*owed, detected.slot, detected.hm_base);
     let mut transaction = HmTransaction {
       client: &self.client,
@@ -586,21 +637,27 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
 
     // Step 6: restore O when this transaction wrote 0x4E or a restore was
     // owed. A failed restore keeps the values already read.
-    let restore_failure = if transaction.wrote_bank_select || owed_bits.is_some() {
-      restore_bank_select(
+    let restore = if transaction.wrote_bank_select || owed_bits.is_some() {
+      match restore_bank_select(
         &self.client,
         detected.ports,
         detected.slot,
         detected.hm_base,
         transaction.original,
         owed,
-      )
-      .err()
+      ) {
+        Ok(()) => RestoreOutcome::Restored,
+        Err(reason) => RestoreOutcome::Failed(reason),
+      }
     } else {
-      None
+      RestoreOutcome::NotNeeded
+    };
+    let restore_failure = match &restore {
+      RestoreOutcome::Failed(reason) => Some(reason.clone()),
+      RestoreOutcome::NotNeeded | RestoreOutcome::Restored => None,
     };
 
-    match result {
+    let result = match result {
       Ok(mut readings) => {
         if let Some(reason) = restore_failure {
           readings.io_failure(reason);
@@ -615,16 +672,17 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
             profile,
             format!("no usable sensor readings: {}", partial_failures.join("; ")),
           );
-          return Err(
+          Err(
             if had_io_failure {
               failure
             } else {
               failure.hardware_state()
             }
             .into(),
-          );
+          )
+        } else {
+          Ok((sample, partial_failures))
         }
-        Ok((sample, partial_failures))
       }
       Err(mut failure) => {
         if let Some(reason) = restore_failure {
@@ -632,7 +690,8 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
         }
         Err(failure.into())
       }
-    }
+    };
+    SampleTransaction { result, restore }
   }
 
   /// Sampling steps 2-5.

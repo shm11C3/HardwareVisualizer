@@ -889,14 +889,18 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
         return Ok(Self::Fintek(ActiveFintekSensors::new(client, discovered)));
       }
 
-      if let Some(discovered) = ActiveWinbondSensors::probe_slot(&client, slot, owed)
-        .settle(
-          slot,
-          ConfigurationSequence::NuvotonLineage,
-          owed,
-          &mut last_error,
-        )?
-      {
+      let winbond = ActiveWinbondSensors::probe_slot(&client, slot, owed);
+      if winbond.withheld_exit() {
+        // As for Fintek: the chip was left in configuration mode on purpose,
+        // so no later probe writes to this slot in this attempt.
+        continue;
+      }
+      if let Some(discovered) = winbond.settle(
+        slot,
+        ConfigurationSequence::NuvotonLineage,
+        owed,
+        &mut last_error,
+      )? {
         return Ok(Self::Winbond(ActiveWinbondSensors::new(client, discovered)));
       }
 

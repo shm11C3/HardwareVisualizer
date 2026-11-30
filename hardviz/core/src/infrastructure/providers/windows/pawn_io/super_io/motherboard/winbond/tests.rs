@@ -43,6 +43,10 @@ const fn b(bank: u8, index: u8) -> WinbondHmRegister {
 /// and `0xAA` leaves it.
 struct FakeChip {
   chip_id: u16,
+  /// Chip IDs reported after each successive configuration entry, in order;
+  /// once exhausted, the last one stays. Empty means `chip_id` throughout.
+  entry_ids: RefCell<VecDeque<u16>>,
+  current_id: Cell<Option<u16>>,
   global: RefCell<HashMap<u8, u8>>,
   ldn_b: RefCell<HashMap<u8, u8>>,
   unbanked: RefCell<HashMap<u8, u8>>,
@@ -61,6 +65,8 @@ impl FakeChip {
   fn dhg() -> Self {
     Self {
       chip_id: 0xA023,
+      entry_ids: RefCell::new(VecDeque::new()),
+      current_id: Cell::new(None),
       global: RefCell::new(HashMap::from([
         (0x22, 0xFF),
         (0x23, 0x00),
@@ -128,6 +134,10 @@ impl FakeChip {
     }
   }
 
+  fn reported_id(&self) -> u16 {
+    self.current_id.get().unwrap_or(self.chip_id)
+  }
+
   fn set_global(&self, register: u8, value: u8) {
     self.global.borrow_mut().insert(register, value);
   }
@@ -162,6 +172,9 @@ struct FakeBus {
   bars: RefCell<Vec<u16>>,
   bars_slot: Cell<Option<u8>>,
   hm_index: Cell<Option<u8>>,
+  /// Every HM index-port write, in order. Kept apart from `ops`, which folds
+  /// an index write into the read or write it addresses.
+  hm_index_writes: RefCell<Vec<u8>>,
   ops: RefCell<Vec<Op>>,
   hm_ports: RefCell<BTreeSet<u16>>,
   failed_config_reads: RefCell<Vec<u8>>,
@@ -181,6 +194,7 @@ impl FakeBus {
       bars: RefCell::new(Vec::new()),
       bars_slot: Cell::new(None),
       hm_index: Cell::new(None),
+      hm_index_writes: RefCell::new(Vec::new()),
       ops: RefCell::new(Vec::new()),
       hm_ports: RefCell::new(BTreeSet::new()),
       failed_config_reads: RefCell::new(Vec::new()),
@@ -223,6 +237,7 @@ impl FakeBus {
 
   fn clear_ops(&self) {
     self.ops.borrow_mut().clear();
+    self.hm_index_writes.borrow_mut().clear();
   }
 
   fn fail_read(&self, register: WinbondHmRegister) {
@@ -414,6 +429,9 @@ impl LpcIoOps for FakeBus {
           }
           chip.pending_entry_key.set(false);
           chip.in_configuration.set(true);
+          if let Some(id) = chip.entry_ids.borrow_mut().pop_front() {
+            chip.current_id.set(Some(id));
+          }
         }
         0x87 => chip.pending_entry_key.set(true),
         0xAA => {
@@ -434,6 +452,7 @@ impl LpcIoOps for FakeBus {
     let chip = self.hm_chip();
     self.hm_ports.borrow_mut().insert(port);
     if port == chip.base() + 5 {
+      self.hm_index_writes.borrow_mut().push(value);
       self.hm_index.set(Some(value));
       return Ok(());
     }
@@ -477,8 +496,8 @@ impl LpcIoOps for FakeBus {
       return Err(format!("simulated CR{register:02X} failure"));
     }
     Ok(match register {
-      0x20 => (chip.chip_id >> 8) as u8,
-      0x21 => chip.chip_id as u8,
+      0x20 => (chip.reported_id() >> 8) as u8,
+      0x21 => chip.reported_id() as u8,
       0x30 | 0x60 | 0x61 => {
         assert_eq!(
           chip.selected_ldn.get(),
@@ -776,7 +795,7 @@ fn fixture_one_w83627dhg_on_slot_zero() {
 fn fixture_one_partial_diagnostic_and_summary() {
   let active = activate(FakeBus::on_slot(0, FakeChip::dhg()), 0);
 
-  let (_, partial_failures) = active.collect_sample_unlocked(&mut None).unwrap();
+  let (_, partial_failures) = active.collect_sample_unlocked(&mut None).result.unwrap();
 
   assert_eq!(
     partial_failures,
@@ -1339,7 +1358,8 @@ fn fixture_failed_sample_restore_keeps_values_and_the_path() {
   let active = activate(FakeBus::on_slot(0, chip), 0);
   active.client.fail_bank_write(0xB0, 2);
   let mut owed = None;
-  let (sample, partial_failures) = active.collect_sample_unlocked(&mut owed).unwrap();
+  let (sample, partial_failures) =
+    active.collect_sample_unlocked(&mut owed).result.unwrap();
   assert_eq!(sample.temperatures.len(), 3);
   assert_eq!(
     partial_failures.last().unwrap(),
@@ -1670,5 +1690,128 @@ fn refused_reads_issue_no_port_io() {
     ..transaction
   };
   assert!(transaction.read(b(0, 0x5D)).is_err());
+  // No index-port write and no data-port access reached the bus.
+  assert!(active.client.hm_index_writes.borrow().is_empty());
   assert!(active.client.ops().is_empty());
+
+  // The trace does record an allowed read's index write.
+  transaction.read(u(0x40)).unwrap();
+  assert_eq!(*active.client.hm_index_writes.borrow(), [0x40]);
+}
+
+// --- Review follow-ups ---
+
+/// The operations of the last visit to `slot` in one discovery attempt.
+fn last_visit(ops: &[Op], slot: u8) -> Vec<Op> {
+  let start = ops
+    .iter()
+    .rposition(|op| *op == Op::SelectSlot(slot))
+    .expect("the slot was visited");
+  let end = ops[start + 1..]
+    .iter()
+    .position(|op| matches!(op, Op::SelectSlot(_)))
+    .map_or(ops.len(), |offset| start + 1 + offset);
+  ops[start..end].to_vec()
+}
+
+fn discover_unsupported(bus: &Rc<FakeBus>) {
+  match ActiveMotherboardSensors::discover(Rc::clone(bus), &mut OwedCleanup::default()) {
+    Ok(_) => panic!("no path is expected"),
+    Err(failure) => assert!(failure.is_unsupported(), "{failure}"),
+  }
+}
+
+#[test]
+fn winbond_slot1_withhold_ends_every_later_probe_on_that_slot() {
+  // The slot-1 chip reports an ID outside every table to the Nuvoton and
+  // Fintek probes and a withhold-set ID to the Winbond probe, as a chip
+  // whose ID depends on its configuration state can (`superio-access.md`
+  // F8), so only the Winbond probe withholds the exit.
+  let chip = FakeChip::with_chip_id(0x1234);
+  chip
+    .entry_ids
+    .borrow_mut()
+    .extend([0x1234, 0x1234, 0x1234, 0x8733]);
+  let bus = Rc::new(FakeBus::new(None, Some(chip)));
+
+  discover_unsupported(&bus);
+
+  let ops = bus.ops();
+  // Bank 4, source-selected, Fintek and Winbond probes; no ITE visit.
+  assert_eq!(bus.count(Op::SelectSlot(1)), 4);
+  assert_eq!(
+    last_visit(&ops, 1),
+    [
+      Op::SelectSlot(1),
+      Op::ConfigKey(0x4E, 0x87),
+      Op::ConfigKey(0x4E, 0x87),
+      Op::ConfigRead(0x20),
+      Op::ConfigRead(0x21),
+    ]
+  );
+  // No ITE entry key and no ITE exit reach slot 1.
+  assert_eq!(bus.count(Op::ConfigKey(0x4E, 0x01)), 0);
+  assert_eq!(bus.count(Op::ConfigKey(0x4E, 0x55)), 0);
+  assert!(bus.chip(1).in_configuration.get());
+}
+
+#[test]
+fn an_ordinary_winbond_miss_still_reaches_the_ite_probe() {
+  let bus = Rc::new(FakeBus::on_slot(1, FakeChip::with_chip_id(0x1234)));
+
+  discover_unsupported(&bus);
+
+  let ops = bus.ops();
+  assert_eq!(bus.count(Op::SelectSlot(1)), 5);
+  assert_eq!(
+    last_visit(&ops, 1),
+    [
+      Op::SelectSlot(1),
+      Op::ConfigKey(0x4E, 0x87),
+      Op::ConfigKey(0x4E, 0x01),
+      Op::ConfigKey(0x4E, 0x55),
+      Op::ConfigKey(0x4E, 0xAA),
+      Op::ConfigRead(0x20),
+      Op::ConfigRead(0x21),
+      Op::ConfigWrite(0x02, 0x02),
+    ]
+  );
+}
+
+impl Harness {
+  fn winbond(&self) -> &ActiveWinbondSensors<Rc<FakeBus>> {
+    match &self.sampler.active {
+      Some(ActiveMotherboardSensors::Winbond(active)) => active,
+      _ => panic!("a Winbond path is cached"),
+    }
+  }
+}
+
+#[test]
+fn a_failed_restore_is_logged_even_while_an_input_is_missing() {
+  // Fixture 1's saturated Fan 2 starts a run of partial samples.
+  let mut harness = Harness::on_slot0(FakeChip::dhg());
+  harness.request(0).unwrap();
+  assert!(harness.winbond().partial_failure_logged);
+  assert!(!harness.winbond().restore_failure_logged);
+
+  // Sample 2: 0x81, 0x82, 0x80, 0x85, then the restore, the second 0x80,
+  // fails. The readings are still returned, and the restore failure starts
+  // its own run although the partial-sample run was already logged.
+  harness.bus().clear_ops();
+  harness.bus().fail_bank_write(0x80, 2);
+  let sample = harness.request(1_600).unwrap();
+  assert_eq!(harness.bus().bank_writes(), [0x81, 0x82, 0x80, 0x85, 0x80]);
+  assert_eq!(sample.temperatures.len(), 3);
+  assert_eq!(sample.fan_speeds.len(), 4);
+  assert!(harness.winbond().partial_failure_logged);
+  assert!(harness.winbond().restore_failure_logged);
+
+  // Sample 3 repays the restore, which ends the run.
+  harness.bus().failed_bank_writes.borrow_mut().clear();
+  harness.bus().clear_ops();
+  harness.request(3_200).unwrap();
+  assert_eq!(harness.bus().bank_writes().last(), Some(&0x80));
+  assert!(harness.owed_restore().is_none());
+  assert!(!harness.winbond().restore_failure_logged);
 }
