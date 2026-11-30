@@ -1,5 +1,9 @@
 pub mod environmental;
 pub mod external_sensor_device;
+// Platform-neutral rules of the Linux NZXT Kraken X42–X72 provider, compiled
+// in every test build so they are checked on each host.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod nzxt_kraken2;
 pub mod smartctl;
 pub mod switchbot_meter;
 pub mod sysinfo_provider;

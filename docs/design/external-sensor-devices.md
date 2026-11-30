@@ -1,7 +1,7 @@
 # External Sensor Devices Design
 
-Status: proposed; waiting for maintainer design review. Not implemented.
-Records the device model that the maintainer decision of 2026-11-28 on
+Status: approved by the maintainer on 2026-12-01, with the answers recorded
+in [Review Decisions](#review-decisions). Not implemented. Records the device model that the maintainer decision of 2026-11-28 on
 [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) and
 [#2531](https://github.com/shm11C3/HardwareVisualizer/issues/2531) calls for
 (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)).
@@ -93,7 +93,7 @@ HID identity but fails a later gate is still listed with
 | --- | --- |
 | `key` | Session-local device key (see below). Opaque to every consumer. |
 | `kind` | `Cooler` or `PowerSupply`. Later slices add `FanController` and `PowerMonitor` when a consumer needs them. |
-| `display_name` | Family name from the spec's identity row, for example `NZXT Kraken X42–X72` or `Corsair HXi/RMi`. Presentation only; a product name never gates a read (ADR 0031). |
+| `display_name` | The model name when the spec's identity inventory maps the product id to exactly one model, for example `Corsair HX750i` for `1C05`. Otherwise the family name from the spec's identity row, for example `NZXT Kraken X42–X72`, or `Corsair HXi/RMi` for a shared id such as `1C1F`. Presentation only; a product name never gates a read (ADR 0031). |
 | `source` | Sensor Source Label, for example `kraken2 / Linux hwmon` or `corsairpsu / Linux hwmon`. |
 | `availability` | `Available`, or `Unavailable` with a typed reason (below). |
 | `channels` | Role-tagged channels (next section). |
@@ -278,14 +278,16 @@ Frontend:
   enough, in case a future layout keeps hidden panels mounted), and exposes `hasError` and `retry`.
   The panel is the only consumer, so the state stays in the hook. A second
   consumer would turn it into a shared-read atom (frontend `AGENTS.md`).
-- The poll interval is 2 seconds, above the 1 second floor. The value is
-  open for review.
+- The poll interval is a fixed 2 seconds, above the 1 second floor. It does
+  not follow the user's monitor interval.
 
 ### Where the readings appear
 
 One new Performance panel, `externalSensorDevices`, titled "Cooling and power
-devices". The layout normalizer adds it hidden on existing installs and
-visible on fresh layouts, as it does for any new panel.
+devices". The layout normalizer adds it hidden on existing installs, as it
+does for any new panel. On fresh layouts it is visible only on Linux, the one
+platform whose collection can be `Supported`; on Windows and macOS fresh
+layouts leave it out, and a user can still add it.
 
 - One group per device: display name, Source Label, and a device-level
   unavailable line when the device is unavailable.
@@ -383,18 +385,18 @@ Stacked PRs, one per layer, then one per provider:
 
 Slices 4 and 5 are independent of each other once slice 1 lands.
 
-## Open Questions
+## Review Decisions
 
-1. Display name: the family name (`Corsair HXi/RMi`) or a per-identity model
-   name where the Corsair Model inventory maps one product id to one model
-   (`HX750i` for `1C05`). Some ids are shared (`1C1F`), and the Kraken
-   identity always covers four models.
-2. Default visibility on fresh layouts where `platform_support` is
-   `Unsupported` (Windows and macOS today): keep the panel visible with its
-   unsupported state, as with the other panels, or leave it out of fresh
-   layouts on those platforms.
-3. Panel title and placement: a separate "Cooling and power devices" panel,
-   or one panel per kind.
-4. Poll interval: 2 seconds as proposed, or the user's monitor interval.
-5. Whether the Hardware Dashboard should show external devices in a later
-   slice. This design adds none.
+Maintainer decisions of 2026-12-01 on the open questions of the proposal:
+
+1. Display name: the model name where the spec's identity inventory maps one
+   product id to exactly one model (`HX750i` for `1C05`), the family name
+   otherwise (shared ids such as `1C1F`, and the Kraken identity, which always
+   covers four models).
+2. Fresh layouts on Windows and macOS, where `platform_support` is
+   `Unsupported`, leave the panel out. Linux fresh layouts show it.
+3. One "Cooling and power devices" panel for every kind, not one panel per
+   kind.
+4. Poll interval: a fixed 2 seconds, not the user's monitor interval.
+5. The Hardware Dashboard shows no external devices in these slices. Adding
+   them needs its own decision.
