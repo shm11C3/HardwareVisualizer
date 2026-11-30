@@ -12,8 +12,8 @@ use std::time::Duration;
 use crate::models::{
   DuplicateExternalSensorChannel, ExternalSensorChannel, ExternalSensorChannelRole,
   ExternalSensorDevice, ExternalSensorDeviceAvailability, ExternalSensorDeviceKey,
-  ExternalSensorDeviceKind, ExternalSensorDeviceUnavailableReason,
-  ExternalSensorQuantity, ExternalSensorValue,
+  ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
+  ExternalSensorDeviceUnavailableReason, ExternalSensorQuantity, ExternalSensorValue,
 };
 
 /// The four models share one USB identity and cannot be told apart, so the
@@ -224,6 +224,7 @@ pub(crate) fn device(
   };
   ExternalSensorDevice::new(
     ExternalSensorDeviceKey::new(format!("{KEY_PREFIX}{hid_name}")),
+    ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon,
     ExternalSensorDeviceKind::Cooler,
     DISPLAY_NAME,
     SOURCE,
@@ -269,8 +270,7 @@ fn decode_coolant(raw: Option<&str>) -> ExternalSensorValue<f32> {
 
 /// `fan1_input` and `fan2_input`: an unsigned decimal RPM value from 0
 /// through 65535. 0 stays a reading (an Inactive Fan Reading); a failed
-/// read, malformed text or a larger value is unavailable (an Invalid Fan
-/// Reading).
+/// read, malformed text or a larger value is unavailable, never zero.
 fn decode_speed(raw: Option<&str>) -> ExternalSensorValue<u32> {
   match raw
     .filter(|raw| is_decimal(raw))
@@ -380,6 +380,10 @@ mod tests {
 
     assert_eq!(device.key.as_str(), "linux-hid:0003:1E71:170E.000B");
     assert_eq!(device.kind, ExternalSensorDeviceKind::Cooler);
+    assert_eq!(
+      device.provider,
+      ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon
+    );
     assert_eq!(device.display_name, "NZXT Kraken X42–X72");
     assert_eq!(device.source, "kraken2 / Linux hwmon");
     assert_eq!(
@@ -455,7 +459,7 @@ mod tests {
   }
 
   #[test]
-  fn a_malformed_negative_or_too_large_pump_is_an_invalid_reading() {
+  fn a_malformed_negative_or_too_large_pump_is_unavailable_beside_its_siblings() {
     for pump in ["abc", "-1", "65536", "", "2196.0", "+2196", " 2196"] {
       let device = published(inputs("32300", "1473", pump));
 
@@ -464,10 +468,7 @@ mod tests {
         values(Value(32.3), Value(1473), Unavailable),
         "{pump:?}"
       );
-      assert_eq!(
-        device.channels()[2].quantity.fan_speed_status(),
-        Some(FanSpeedStatus::Invalid)
-      );
+      assert_eq!(device.channels()[2].quantity.fan_speed_status(), None);
     }
     assert_eq!(
       quantities(&published(inputs("32300", "1473", "65535"))),
