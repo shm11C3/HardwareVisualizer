@@ -12,9 +12,9 @@ pub use external_component_guidance::{
 pub use external_sensor_device::{
   DuplicateExternalSensorChannel, ExternalSensorChannel, ExternalSensorChannelRole,
   ExternalSensorDevice, ExternalSensorDeviceAvailability, ExternalSensorDeviceCollection,
-  ExternalSensorDeviceKey, ExternalSensorDeviceKind,
-  ExternalSensorDeviceUnavailableReason, ExternalSensorQuantity,
-  ExternalSensorQuantityKind, ExternalSensorValue, Rail,
+  ExternalSensorDeviceEnumeration, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
+  ExternalSensorDeviceProviderKind, ExternalSensorDeviceUnavailableReason,
+  ExternalSensorQuantity, ExternalSensorQuantityKind, ExternalSensorValue, Rail,
 };
 pub use metrics::{
   CpuCcdTemperature, CpuCoreTemperature, CpuPackageThermalStatus, FanSpeedStatus,

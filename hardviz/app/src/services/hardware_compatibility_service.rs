@@ -2,8 +2,10 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use hardviz_core::models::{
-  ExternalComponentReasonKind, ExternalComponentUsage, FanSpeedStatus, MetricsSnapshot,
-  ProviderAttemptOutcome,
+  ExternalComponentReasonKind, ExternalComponentUsage, ExternalSensorDeviceCollection,
+  ExternalSensorDeviceEnumeration, ExternalSensorDeviceKind,
+  ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
+  FanSpeedStatus, MetricsSnapshot, ProviderAttemptOutcome,
 };
 use tauri_plugin_dialog::DialogExt as _;
 
@@ -38,8 +40,74 @@ impl From<&SysInfo> for ReportInventory {
   }
 }
 
-/// Populated by the existing inventory and Storage Health reads. Opening a
-/// compatibility report never initiates either read or a sensor probe.
+/// Presence evidence from the External Sensor Device reads so far (see
+/// [`ReportEvidenceCache::record_external_sensor_devices`]): which providers
+/// listed a device, and whether a device class had at least
+/// one channel value. It holds no key, value or device count.
+#[derive(Clone, Copy, Default)]
+struct ExternalSensorDeviceEvidence {
+  nzxt_kraken2_listed: bool,
+  corsair_psu_listed: bool,
+  cooling_readings: bool,
+  power_readings: bool,
+}
+
+impl From<&ExternalSensorDeviceCollection> for ExternalSensorDeviceEvidence {
+  fn from(collection: &ExternalSensorDeviceCollection) -> Self {
+    let mut evidence = Self::default();
+    for device in &collection.devices {
+      match device.provider {
+        ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon => {
+          evidence.nzxt_kraken2_listed = true;
+        }
+        ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon => {
+          evidence.corsair_psu_listed = true;
+        }
+      }
+      if device
+        .channels()
+        .iter()
+        .any(|channel| has_value(channel.quantity))
+      {
+        match device.kind {
+          ExternalSensorDeviceKind::Cooler => evidence.cooling_readings = true,
+          ExternalSensorDeviceKind::PowerSupply => evidence.power_readings = true,
+        }
+      }
+    }
+    evidence
+  }
+}
+
+impl ExternalSensorDeviceEvidence {
+  /// Keeps what either pass saw, so a provider that failed in this pass does
+  /// not erase what it listed before.
+  fn union(self, other: Self) -> Self {
+    Self {
+      nzxt_kraken2_listed: self.nzxt_kraken2_listed || other.nzxt_kraken2_listed,
+      corsair_psu_listed: self.corsair_psu_listed || other.corsair_psu_listed,
+      cooling_readings: self.cooling_readings || other.cooling_readings,
+      power_readings: self.power_readings || other.power_readings,
+    }
+  }
+}
+
+fn has_value(quantity: ExternalSensorQuantity) -> bool {
+  use ExternalSensorValue::Reading;
+
+  matches!(
+    quantity,
+    ExternalSensorQuantity::Temperature(Reading(_))
+      | ExternalSensorQuantity::RotationalSpeed(Reading(_))
+      | ExternalSensorQuantity::Voltage(Reading(_))
+      | ExternalSensorQuantity::Current(Reading(_))
+      | ExternalSensorQuantity::Power(Reading(_))
+  )
+}
+
+/// Populated by the existing inventory, Storage Health and External Sensor
+/// Device reads. Opening a compatibility report never initiates any of
+/// those reads or a sensor probe.
 #[derive(Default)]
 pub struct ReportEvidenceCache(Mutex<ReportEvidence>);
 
@@ -47,9 +115,29 @@ pub struct ReportEvidenceCache(Mutex<ReportEvidence>);
 struct ReportEvidence {
   inventory: ReportInventory,
   storage_records: Option<bool>,
+  external_sensor_devices: ExternalSensorDeviceEvidence,
 }
 
 impl ReportEvidenceCache {
+  /// A complete pass replaces the evidence. A partial pass only adds to it,
+  /// and a failed pass leaves it as it was, because a provider that did not
+  /// answer says nothing about its devices.
+  pub(crate) fn record_external_sensor_devices(
+    &self,
+    collection: &ExternalSensorDeviceCollection,
+  ) {
+    if let Ok(mut cached) = self.0.lock() {
+      let seen = ExternalSensorDeviceEvidence::from(collection);
+      cached.external_sensor_devices = match collection.enumeration {
+        ExternalSensorDeviceEnumeration::Complete => seen,
+        ExternalSensorDeviceEnumeration::Partial => {
+          cached.external_sensor_devices.union(seen)
+        }
+        ExternalSensorDeviceEnumeration::Failed => cached.external_sensor_devices,
+      };
+    }
+  }
+
   pub(crate) fn record_inventory(&self, inventory: &SysInfo) {
     if let Ok(mut cached) = self.0.lock() {
       cached.inventory = inventory.into();
@@ -217,6 +305,13 @@ fn render(
     "SwitchBot Meter",
     providers.switchbot.then_some("Available"),
   );
+  let external = evidence.external_sensor_devices;
+  for (label, listed) in [
+    ("Linux nzxt-kraken2 hwmon", external.nzxt_kraken2_listed),
+    ("Linux corsair-psu hwmon", external.corsair_psu_listed),
+  ] {
+    field(&mut report, label, listed.then_some("Available"));
+  }
 
   report.push_str("\n## Readings available to the app\n\n");
   let readings = [
@@ -247,6 +342,11 @@ fn render(
           .any(|fan| fan.status != FanSpeedStatus::Invalid && fan.rpm.is_some())
       }),
     ),
+    (
+      "External cooling device readings",
+      external.cooling_readings,
+    ),
+    ("External power device readings", external.power_readings),
   ];
   for (label, visible) in readings {
     field(&mut report, label, visible.then_some("Yes"));
@@ -417,6 +517,7 @@ mod tests {
       &ReportEvidence {
         inventory: (&inventory).into(),
         storage_records: Some(false),
+        ..Default::default()
       },
       Some(&snapshot),
       ProviderEvidence {
@@ -477,6 +578,7 @@ mod tests {
         ..Default::default()
       },
       storage_records: Some(true),
+      ..Default::default()
     }));
     let report = build(
       "1.2.3",
@@ -490,5 +592,398 @@ mod tests {
     assert!(report.contains("Storage Health records: Yes"));
     assert!(report.contains("PawnIO CPU package temperature: Not recorded"));
     assert!(report.contains("CPU temperature: Not recorded"));
+  }
+
+  mod external_sensor_devices {
+    use super::*;
+    use crate::enums::settings::TemperatureUnit;
+    use crate::services::external_sensor_device_service;
+    use hardviz_core::collector::ExternalSensorDeviceCollector;
+    use hardviz_core::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
+    use hardviz_core::models::{
+      ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
+      ExternalSensorDeviceAvailability, ExternalSensorDeviceKey,
+      ExternalSensorDeviceUnavailableReason, MotherboardFanSpeed, SensorSupport,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const EXTERNAL_LINES: [&str; 4] = [
+      "Linux nzxt-kraken2 hwmon",
+      "Linux corsair-psu hwmon",
+      "External cooling device readings",
+      "External power device readings",
+    ];
+
+    fn kraken() -> ExternalSensorDevice {
+      ExternalSensorDevice::new(
+        ExternalSensorDeviceKey::new("linux-hid:0003:1E71:170E.0003"),
+        ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon,
+        ExternalSensorDeviceKind::Cooler,
+        "NZXT Kraken X42–X72",
+        "kraken2 / Linux hwmon",
+        ExternalSensorDeviceAvailability::Available,
+        [
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::Coolant,
+            quantity: ExternalSensorQuantity::Temperature(ExternalSensorValue::Reading(
+              31.7,
+            )),
+          },
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::Pump,
+            quantity: ExternalSensorQuantity::RotationalSpeed(
+              ExternalSensorValue::Reading(2817),
+            ),
+          },
+        ],
+      )
+      .unwrap()
+    }
+
+    fn psu(
+      suffix: &str,
+      availability: ExternalSensorDeviceAvailability,
+      watts: ExternalSensorValue<f32>,
+    ) -> ExternalSensorDevice {
+      ExternalSensorDevice::new(
+        ExternalSensorDeviceKey::new(format!("linux-hid:0003:1B1C:1C05.{suffix}")),
+        ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
+        ExternalSensorDeviceKind::PowerSupply,
+        "Corsair HX750i",
+        "corsairpsu / Linux hwmon",
+        availability,
+        [ExternalSensorChannel {
+          role: ExternalSensorChannelRole::TotalOutput,
+          quantity: ExternalSensorQuantity::Power(watts),
+        }],
+      )
+      .unwrap()
+    }
+
+    fn collection(devices: Vec<ExternalSensorDevice>) -> ExternalSensorDeviceCollection {
+      ExternalSensorDeviceCollection {
+        platform_support: SensorSupport::Supported,
+        enumeration: ExternalSensorDeviceEnumeration::Complete,
+        devices,
+      }
+    }
+
+    fn pass(
+      enumeration: ExternalSensorDeviceEnumeration,
+      devices: Vec<ExternalSensorDevice>,
+    ) -> ExternalSensorDeviceCollection {
+      ExternalSensorDeviceCollection {
+        enumeration,
+        ..collection(devices)
+      }
+    }
+
+    /// The report after recording `passes` in order.
+    fn report_after(passes: &[ExternalSensorDeviceCollection]) -> String {
+      let evidence = ReportEvidenceCache::default();
+      for collection in passes {
+        evidence.record_external_sensor_devices(collection);
+      }
+      build(
+        "1.2.3",
+        &evidence,
+        &WorkersState::default(),
+        &ExternalComponentGuidanceState::default(),
+      )
+      .unwrap()
+    }
+
+    fn psu_reading() -> ExternalSensorDevice {
+      psu(
+        "0007",
+        ExternalSensorDeviceAvailability::Available,
+        ExternalSensorValue::Reading(312.5),
+      )
+    }
+
+    fn motherboard_snapshot() -> MetricsSnapshot {
+      MetricsSnapshot {
+        cpu_usage: 0.0,
+        memory_usage: 0.0,
+        processors_usage: vec![],
+        gpus: vec![],
+        power_draw: PowerDraw::default(),
+        cpu_power_support: Default::default(),
+        processes: vec![],
+        cpu_temperature: None,
+        cpu_package_thermal_status: None,
+        sensor_temperatures: vec![],
+        motherboard_temperatures: vec![MotherboardTemperature {
+          name: "SYSTIN".into(),
+          temperature: 36.0,
+          source: "NCT6799D / Super I/O".into(),
+        }],
+        motherboard_fan_speeds: vec![MotherboardFanSpeed {
+          name: "CPU fan".into(),
+          rpm: Some(980),
+          status: FanSpeedStatus::Active,
+          source: "NCT6799D / Super I/O".into(),
+        }],
+        motherboard_fan_support: SensorSupport::Supported,
+        external_component_guidance_candidates: vec![],
+        optional_sensor_providers: OptionalSensorProviderOutcomes {
+          cpu_package_temperature: None,
+          motherboard_sensors: Some(ProviderAttemptOutcome::Answered),
+        },
+      }
+    }
+
+    fn render_with(
+      snapshot: Option<&MetricsSnapshot>,
+      external: Option<&ExternalSensorDeviceCollection>,
+    ) -> String {
+      let evidence = ReportEvidence {
+        external_sensor_devices: external.map(Into::into).unwrap_or_default(),
+        ..Default::default()
+      };
+      render("1.2.3", &evidence, snapshot, ProviderEvidence::default())
+    }
+
+    fn line<'a>(report: &'a str, label: &str) -> &'a str {
+      let prefix = format!("- {label}: ");
+      report
+        .lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("{label} missing\n{report}"))
+    }
+
+    /// Counts provider samples, to prove opening the report reads nothing.
+    struct CountingProvider(Arc<AtomicUsize>);
+
+    impl ExternalSensorDeviceProvider for CountingProvider {
+      fn sample(&mut self) -> Result<Vec<ExternalSensorDevice>, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![kraken()])
+      }
+    }
+
+    #[test]
+    fn an_external_device_leaves_the_motherboard_and_super_io_lines_and_adds_only_presence_lines()
+     {
+      let snapshot = motherboard_snapshot();
+      let external = collection(vec![
+        kraken(),
+        psu(
+          "0007",
+          ExternalSensorDeviceAvailability::Available,
+          ExternalSensorValue::Reading(312.5),
+        ),
+        psu(
+          "0008",
+          ExternalSensorDeviceAvailability::Available,
+          ExternalSensorValue::Reading(287.25),
+        ),
+      ]);
+
+      let without = render_with(Some(&snapshot), None);
+      let with = render_with(Some(&snapshot), Some(&external));
+
+      for label in [
+        "Super I/O identification",
+        "Super I/O",
+        "Motherboard temperatures",
+        "Motherboard fans",
+        "CPU power",
+      ] {
+        assert_eq!(line(&without, label), line(&with, label), "{label}");
+      }
+      assert_eq!(
+        line(&with, "Super I/O identification"),
+        "- Super I/O identification: NCT6799D"
+      );
+
+      let changed: Vec<_> = without
+        .lines()
+        .zip(with.lines())
+        .filter(|(before, after)| before != after)
+        .map(|(_, after)| after)
+        .collect();
+      assert_eq!(without.lines().count(), with.lines().count());
+      assert_eq!(
+        changed,
+        [
+          "- Linux nzxt-kraken2 hwmon: Available",
+          "- Linux corsair-psu hwmon: Available",
+          "- External cooling device readings: Yes",
+          "- External power device readings: Yes",
+        ]
+      );
+
+      // Presence only: no key, reading value or device count.
+      for excluded in [
+        "linux-hid",
+        "1C05",
+        "170E",
+        "31.7",
+        "2817",
+        "312.5",
+        "287.25",
+      ] {
+        assert!(!with.contains(excluded), "{excluded}\n{with}");
+      }
+    }
+
+    #[test]
+    fn an_external_device_never_turns_motherboard_readings_on() {
+      let external = collection(vec![kraken()]);
+
+      let report = render_with(None, Some(&external));
+
+      assert_eq!(
+        line(&report, "Super I/O identification"),
+        "- Super I/O identification: Not recorded"
+      );
+      assert_eq!(
+        line(&report, "Motherboard fans"),
+        "- Motherboard fans: Not recorded"
+      );
+      assert_eq!(
+        line(&report, "Motherboard temperatures"),
+        "- Motherboard temperatures: Not recorded"
+      );
+      assert_eq!(
+        line(&report, "External cooling device readings"),
+        "- External cooling device readings: Yes"
+      );
+    }
+
+    #[test]
+    fn a_listed_device_without_values_is_available_without_readings() {
+      let external = collection(vec![psu(
+        "0007",
+        ExternalSensorDeviceAvailability::Unavailable {
+          reason: ExternalSensorDeviceUnavailableReason::NotResponding,
+        },
+        ExternalSensorValue::Unavailable,
+      )]);
+
+      let report = render_with(None, Some(&external));
+
+      assert_eq!(
+        line(&report, "Linux corsair-psu hwmon"),
+        "- Linux corsair-psu hwmon: Available"
+      );
+      assert_eq!(
+        line(&report, "External power device readings"),
+        "- External power device readings: Not recorded"
+      );
+      assert_eq!(
+        line(&report, "Linux nzxt-kraken2 hwmon"),
+        "- Linux nzxt-kraken2 hwmon: Not recorded"
+      );
+    }
+
+    #[test]
+    fn nothing_is_recorded_before_a_read_and_opening_the_report_reads_nothing() {
+      let reads = Arc::new(AtomicUsize::new(0));
+      let workers = WorkersState::default();
+      workers
+        .external_sensor_devices
+        .lock()
+        .unwrap()
+        .replace(Arc::new(ExternalSensorDeviceCollector::new(vec![
+          Box::new(CountingProvider(Arc::clone(&reads))),
+        ])));
+
+      let report = build(
+        "1.2.3",
+        &ReportEvidenceCache::default(),
+        &workers,
+        &ExternalComponentGuidanceState::default(),
+      )
+      .unwrap();
+
+      assert_eq!(reads.load(Ordering::SeqCst), 0);
+      for label in EXTERNAL_LINES {
+        assert_eq!(line(&report, label), format!("- {label}: Not recorded"));
+      }
+    }
+
+    #[tokio::test]
+    async fn a_successful_panel_read_records_presence_for_the_report() {
+      let reads = Arc::new(AtomicUsize::new(0));
+      let collector = Arc::new(ExternalSensorDeviceCollector::new(vec![Box::new(
+        CountingProvider(Arc::clone(&reads)),
+      )]));
+      let evidence = ReportEvidenceCache::default();
+
+      external_sensor_device_service::get_external_sensor_devices(
+        Some(collector),
+        TemperatureUnit::Celsius,
+        &evidence,
+      )
+      .await
+      .unwrap();
+      let report = build(
+        "1.2.3",
+        &evidence,
+        &WorkersState::default(),
+        &ExternalComponentGuidanceState::default(),
+      )
+      .unwrap();
+
+      assert_eq!(reads.load(Ordering::SeqCst), 1);
+      assert!(report.contains("- Linux nzxt-kraken2 hwmon: Available"));
+      assert!(report.contains("- External cooling device readings: Yes"));
+      assert!(report.contains("- Linux corsair-psu hwmon: Not recorded"));
+      assert!(report.contains("- External power device readings: Not recorded"));
+    }
+
+    #[test]
+    fn a_failed_pass_keeps_the_evidence_of_the_last_pass() {
+      use ExternalSensorDeviceEnumeration::{Complete, Failed};
+
+      let report = report_after(&[
+        pass(Complete, vec![kraken(), psu_reading()]),
+        pass(Failed, vec![]),
+      ]);
+
+      for label in EXTERNAL_LINES {
+        assert!(!line(&report, label).ends_with("Not recorded"), "{label}");
+      }
+    }
+
+    #[test]
+    fn a_partial_pass_adds_to_the_evidence_without_erasing_it() {
+      use ExternalSensorDeviceEnumeration::{Complete, Partial};
+
+      let report = report_after(&[
+        pass(Complete, vec![psu_reading()]),
+        pass(Partial, vec![kraken()]),
+      ]);
+
+      for label in EXTERNAL_LINES {
+        assert!(!line(&report, label).ends_with("Not recorded"), "{label}");
+      }
+    }
+
+    #[test]
+    fn a_complete_pass_replaces_the_evidence() {
+      use ExternalSensorDeviceEnumeration::Complete;
+
+      let report = report_after(&[
+        pass(Complete, vec![kraken(), psu_reading()]),
+        pass(Complete, vec![kraken()]),
+      ]);
+
+      assert_eq!(
+        line(&report, "Linux nzxt-kraken2 hwmon"),
+        "- Linux nzxt-kraken2 hwmon: Available"
+      );
+      assert_eq!(
+        line(&report, "Linux corsair-psu hwmon"),
+        "- Linux corsair-psu hwmon: Not recorded"
+      );
+      assert_eq!(
+        line(&report, "External power device readings"),
+        "- External power device readings: Not recorded"
+      );
+    }
   }
 }

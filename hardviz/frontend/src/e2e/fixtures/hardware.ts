@@ -1,4 +1,7 @@
 import type {
+  ExternalSensorChannel,
+  ExternalSensorDevice,
+  ExternalSensorDeviceCollection,
   HardwareMonitorUpdate,
   ProcessInfo_Serialize,
   StorageHealthRecord,
@@ -315,3 +318,106 @@ export const buildHardwareUpdateSeries = (
   }));
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
+
+const corsairPsuChannels = (
+  values: Readonly<{ fanRpm: number; plus3V3Watts: number | null }>,
+): ExternalSensorChannel[] => [
+  {
+    role: { kind: "psuVrm" },
+    reading: { quantity: "temperature", value: 45.25 },
+  },
+  {
+    role: { kind: "psuCase" },
+    reading: { quantity: "temperature", value: 38.5 },
+  },
+  {
+    role: { kind: "fan" },
+    reading: {
+      quantity: "rotationalSpeed",
+      value: values.fanRpm,
+      status: values.fanRpm === 0 ? "inactive" : "active",
+    },
+  },
+  { role: { kind: "acInput" }, reading: { quantity: "voltage", value: 230 } },
+  {
+    role: { kind: "totalOutput" },
+    reading: { quantity: "power", value: 312.5 },
+  },
+  ...(
+    [
+      ["plus12V", 12.06, 24.5, 295.5],
+      ["plus5V", 5.02, 2.5, 12.5],
+      ["plus3V3", 3.31, 1.25, values.plus3V3Watts],
+    ] as const
+  ).flatMap(([rail, volts, amperes, watts]): ExternalSensorChannel[] => [
+    {
+      role: { kind: "railOutput", rail },
+      reading: { quantity: "voltage", value: volts },
+    },
+    {
+      role: { kind: "railOutput", rail },
+      reading: { quantity: "current", value: amperes },
+    },
+    {
+      role: { kind: "railOutput", rail },
+      reading: { quantity: "power", value: watts },
+    },
+  ]),
+];
+
+const corsairPsu = (
+  hidSuffix: string,
+  values: Parameters<typeof corsairPsuChannels>[0],
+): ExternalSensorDevice => ({
+  key: `linux-hid:0003:1B1C:1C05.${hidSuffix}`,
+  kind: "powerSupply",
+  displayName: "Corsair HX750i",
+  source: "corsairpsu / Linux hwmon",
+  availability: { status: "available" },
+  channels: corsairPsuChannels(values),
+});
+
+/**
+ * One Kraken and two identical Corsair PSUs, ordered by kind then key as the
+ * backend lists them. The PSUs share their identity and display name and
+ * differ only in the HID sequence suffix of their session-local keys, as two
+ * identical PSUs do on real hardware.
+ */
+export const externalSensorDevicesFixture: ExternalSensorDeviceCollection = {
+  platformSupport: "supported",
+  enumeration: "complete",
+  temperatureUnit: "C",
+  devices: [
+    {
+      key: "linux-hid:0003:1E71:170E.0003",
+      kind: "cooler",
+      displayName: "NZXT Kraken X42–X72",
+      source: "kraken2 / Linux hwmon",
+      availability: { status: "available" },
+      channels: [
+        {
+          role: { kind: "coolant" },
+          reading: { quantity: "temperature", value: 31.5 },
+        },
+        {
+          role: { kind: "fan" },
+          reading: {
+            quantity: "rotationalSpeed",
+            value: 1180,
+            status: "active",
+          },
+        },
+        {
+          role: { kind: "pump" },
+          reading: {
+            quantity: "rotationalSpeed",
+            value: 2817,
+            status: "active",
+          },
+        },
+      ],
+    },
+    corsairPsu("0007", { fanRpm: 0, plus3V3Watts: 4.25 }),
+    corsairPsu("0008", { fanRpm: 640, plus3V3Watts: null }),
+  ],
+};

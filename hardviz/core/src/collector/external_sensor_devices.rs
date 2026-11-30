@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::log_warn;
-use crate::models::{ExternalSensorDeviceCollection, SensorSupport};
+use crate::models::{
+  ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration, SensorSupport,
+};
 
 /// Minimum interval between collection passes. Calls inside the window
 /// return the cached collection instead of sampling the providers.
@@ -53,10 +55,17 @@ impl ExternalSensorDeviceCollector {
   /// again within [`LIVE_READ_MIN_INTERVAL`]. Blocking: callers on an async
   /// runtime should use `spawn_blocking`.
   pub fn read(&self) -> ExternalSensorDeviceCollection {
-    self.read_at(Instant::now())
+    self.read_with_clock(Instant::now)
   }
 
-  fn read_at(&self, now: Instant) -> ExternalSensorDeviceCollection {
+  /// The clock is read only while the lock is held: once for the interval
+  /// guard and once when the pass completes, so a caller that waited for the
+  /// lock is checked against the end of the previous pass, not against when
+  /// it arrived.
+  fn read_with_clock(
+    &self,
+    clock: impl Fn() -> Instant,
+  ) -> ExternalSensorDeviceCollection {
     // The lock is held across the provider reads on purpose: concurrent
     // callers serialize here, and whoever loses the race finds a fresh
     // collection inside the interval guard instead of re-sampling.
@@ -67,16 +76,18 @@ impl ExternalSensorDeviceCollector {
     }
 
     if let Some((collected_at, reading)) = &state.last_reading
-      && now.duration_since(*collected_at) < LIVE_READ_MIN_INTERVAL
+      && clock().saturating_duration_since(*collected_at) < LIVE_READ_MIN_INTERVAL
     {
       return reading.clone();
     }
 
     let mut devices = Vec::new();
+    let mut failed_providers = 0;
     for provider in &mut state.providers {
       match provider.sample() {
         Ok(provider_devices) => devices.extend(provider_devices),
         Err(e) => {
+          failed_providers += 1;
           log_warn!(
             "External sensor device provider failed; keeping the other providers' devices",
             "collector::external_sensor_devices::read",
@@ -87,12 +98,25 @@ impl ExternalSensorDeviceCollector {
     }
     devices.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.key.cmp(&b.key)));
 
+    let enumeration = if failed_providers == 0 {
+      ExternalSensorDeviceEnumeration::Complete
+    } else if failed_providers == state.providers.len() {
+      ExternalSensorDeviceEnumeration::Failed
+    } else {
+      ExternalSensorDeviceEnumeration::Partial
+    };
     let collection = ExternalSensorDeviceCollection {
       platform_support: SensorSupport::Supported,
+      enumeration,
       devices,
     };
-    state.last_reading = Some((now, collection.clone()));
+    state.last_reading = Some((clock(), collection.clone()));
     collection
+  }
+
+  #[cfg(test)]
+  fn read_at(&self, now: Instant) -> ExternalSensorDeviceCollection {
+    self.read_with_clock(|| now)
   }
 }
 
@@ -102,7 +126,7 @@ mod tests {
   use crate::models::{
     ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
     ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
-    ExternalSensorQuantity, ExternalSensorValue,
+    ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
   };
   use std::collections::VecDeque;
   use std::sync::Arc;
@@ -140,12 +164,14 @@ mod tests {
 
   fn device(
     key: &str,
+    provider: ExternalSensorDeviceProviderKind,
     kind: ExternalSensorDeviceKind,
     display_name: &str,
     channels: Vec<ExternalSensorChannel>,
   ) -> ExternalSensorDevice {
     ExternalSensorDevice::new(
       ExternalSensorDeviceKey::new(key),
+      provider,
       kind,
       display_name,
       "fake / Linux hwmon",
@@ -174,6 +200,7 @@ mod tests {
   fn psu(suffix: &str, fan_rpm: u32, watts: f32) -> ExternalSensorDevice {
     device(
       &format!("linux-hid:0003:1B1C:1C05.{suffix}"),
+      ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
       ExternalSensorDeviceKind::PowerSupply,
       "Corsair HX750i",
       vec![fan(fan_rpm), total_output(watts)],
@@ -183,6 +210,7 @@ mod tests {
   fn kraken(suffix: &str) -> ExternalSensorDevice {
     device(
       &format!("linux-hid:0003:1E71:170E.{suffix}"),
+      ExternalSensorDeviceProviderKind::LinuxNzxtKraken2Hwmon,
       ExternalSensorDeviceKind::Cooler,
       "NZXT Kraken X42–X72",
       vec![fan(1200)],
@@ -215,6 +243,10 @@ mod tests {
     let collection = collector.read_at(Instant::now());
 
     assert_eq!(collection.platform_support, SensorSupport::Supported);
+    assert_eq!(
+      collection.enumeration,
+      ExternalSensorDeviceEnumeration::Complete
+    );
     assert!(collection.devices.is_empty());
   }
 
@@ -259,7 +291,41 @@ mod tests {
 
     assert_eq!(failing_reads.load(Ordering::SeqCst), 1);
     assert_eq!(collection.platform_support, SensorSupport::Supported);
+    assert_eq!(
+      collection.enumeration,
+      ExternalSensorDeviceEnumeration::Partial
+    );
     assert_eq!(collection.devices, vec![psu("0007", 0, 120.0)]);
+  }
+
+  #[test]
+  fn every_provider_failing_is_a_failed_enumeration_not_an_empty_one() {
+    let (failing, _) = provider(vec![Err("hidraw enumeration failed".into())]);
+    let collector = ExternalSensorDeviceCollector::new(vec![failing]);
+
+    let collection = collector.read_at(Instant::now());
+
+    assert_eq!(collection.platform_support, SensorSupport::Supported);
+    assert_eq!(
+      collection.enumeration,
+      ExternalSensorDeviceEnumeration::Failed
+    );
+    assert!(collection.devices.is_empty());
+  }
+
+  #[test]
+  fn the_floor_counts_from_the_end_of_the_previous_pass() {
+    let (only, reads) = provider(vec![Ok(vec![psu("0007", 0, 120.0)])]);
+    let collector = ExternalSensorDeviceCollector::new(vec![only]);
+    let t0 = Instant::now();
+    // The first pass, called at t0, has no cached reading to check, so the
+    // only clock read is at completion, 900 ms later.
+    collector.read_with_clock(|| t0 + Duration::from_millis(900));
+
+    // 1500 ms after the first pass started, but only 600 ms after it ended.
+    collector.read_at(t0 + Duration::from_millis(1500));
+
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
   }
 
   #[test]
