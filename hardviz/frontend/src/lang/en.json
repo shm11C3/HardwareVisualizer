@@ -415,7 +415,34 @@
         "perCore": "Per-core usage",
         "motherboardSensors": "Motherboard sensors",
         "power": "Power draw",
-        "network": "Network"
+        "network": "Network",
+        "externalSensorDevices": "Cooling and power devices"
+      },
+      "externalSensorDevices": {
+        "unsupported": "Not supported on this platform.",
+        "noDevices": "No supported cooling or power device found.",
+        "partial": "Some devices could not be checked, so this list may be incomplete.",
+        "unavailable": {
+          "endpointNotQualified": "Detected, but its driver does not provide the expected readings.",
+          "awaitingFreshReadings": "Waiting for fresh readings from the device.",
+          "notResponding": "The device is not responding.",
+          "noUsableReadings": "The device reported no usable readings."
+        },
+        "channels": {
+          "coolant": "Coolant temperature",
+          "psuVrm": "VRM temperature",
+          "psuCase": "Case temperature",
+          "fan": "Fan",
+          "pump": "Pump",
+          "acInput": "AC input voltage",
+          "totalOutput": "Total output, PSU-reported"
+        },
+        "rails": {
+          "rail": "Rail",
+          "voltage": "Voltage",
+          "current": "Current",
+          "power": "Power"
+        }
       },
       "network": {
         "linkSpeed": "Link speed",

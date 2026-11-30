@@ -1,3 +1,4 @@
+import type { Platform } from "@tauri-apps/plugin-os";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
@@ -28,6 +29,7 @@ let customLayout: PerformanceCustomLayout = {
     "motherboardSensors",
     "power",
     "network",
+    "externalSensorDevices",
   ],
   visible: ["usageGraphs", "processTable", "power"],
 };
@@ -36,9 +38,14 @@ vi.mock("@/hooks/tauri/useTauriStore", () => ({
   useTauriStore: vi.fn(),
 }));
 
+const os = vi.hoisted(() => ({ current: "windows" as Platform }));
+
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => os.current }));
+
 describe("usePerformanceLayout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    os.current = "windows";
     view = "panels";
     customLayout = {
       order: [
@@ -48,6 +55,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["usageGraphs", "processTable", "power"],
     };
@@ -232,6 +240,116 @@ describe("usePerformanceLayout", () => {
     expect(result.current.isPending).toBe(true);
   });
 
+  it.each([
+    ["linux", true],
+    ["windows", false],
+    ["macos", false],
+  ] as const)(
+    "seeds a fresh %s layout with the cooling and power devices panel visible: %s",
+    (platform, shown) => {
+      os.current = platform;
+      const { result } = renderHook(() => usePerformanceLayout());
+
+      const freshLayout = vi
+        .mocked(useTauriStore)
+        .mock.calls.find(([key]) => key === "performanceCustomLayout")?.[1] as
+        | PerformanceCustomLayout
+        | undefined;
+      expect(freshLayout?.order).toContain("externalSensorDevices");
+      expect(freshLayout?.visible.includes("externalSensorDevices")).toBe(
+        shown,
+      );
+      expect(
+        result.current.freshVisiblePanels.includes("externalSensorDevices"),
+      ).toBe(shown);
+    },
+  );
+
+  it("adds the cooling and power devices panel hidden to a stored layout on Linux", async () => {
+    os.current = "linux";
+    customLayout = {
+      order: [
+        "usageGraphs",
+        "processTable",
+        "perCore",
+        "motherboardSensors",
+        "power",
+        "network",
+      ],
+      visible: ["usageGraphs", "processTable", "power"],
+    };
+    const { result } = renderHook(() => usePerformanceLayout());
+
+    expect(result.current.customLayout.visible).toEqual([
+      "usageGraphs",
+      "processTable",
+      "power",
+    ]);
+    await waitFor(() =>
+      expect(setCustomLayout).toHaveBeenCalledWith({
+        order: [...customLayout.order, "externalSensorDevices"],
+        visible: ["usageGraphs", "processTable", "power"],
+      }),
+    );
+  });
+
+  it("keeps a panel toggled while the upgrade repair is still being written", async () => {
+    const storedOrder = [
+      "usageGraphs",
+      "processTable",
+      "perCore",
+      "motherboardSensors",
+      "power",
+      "network",
+    ] as PerformanceCustomLayout["order"];
+    customLayout = {
+      order: storedOrder,
+      visible: ["usageGraphs", "processTable", "power"],
+    };
+    let resolveRepairWrite: (() => void) | undefined;
+    setCustomLayout
+      .mockImplementationOnce(
+        (next: PerformanceCustomLayout) =>
+          new Promise<void>((resolve) => {
+            resolveRepairWrite = () => {
+              customLayout = next;
+              resolve();
+            };
+          }),
+      )
+      .mockImplementation(async (next: PerformanceCustomLayout) => {
+        customLayout = next;
+      });
+    const { result, rerender } = renderHook(() => usePerformanceLayout());
+    await waitFor(() => expect(setCustomLayout).toHaveBeenCalledOnce());
+
+    // The user shows Per-core usage while the repair write is pending, and an
+    // unrelated rerender queues the repair again behind the toggle.
+    let toggle: Promise<boolean> | undefined;
+    act(() => {
+      toggle = result.current.togglePanel("perCore");
+    });
+    rerender();
+
+    await act(async () => {
+      resolveRepairWrite?.();
+      await toggle;
+    });
+    rerender();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(setCustomLayout).toHaveBeenLastCalledWith({
+      order: [...storedOrder, "externalSensorDevices"],
+      visible: ["usageGraphs", "processTable", "power", "perCore"],
+    });
+    expect(customLayout).toEqual({
+      order: [...storedOrder, "externalSensorDevices"],
+      visible: ["usageGraphs", "processTable", "power", "perCore"],
+    });
+  });
+
   it("normalizes a stored legacy preset onto a view", () => {
     view = "detailed" as PerformanceView;
     const { result } = renderHook(() => usePerformanceLayout());
@@ -258,6 +376,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["usageGraphs", "processTable", "power"],
     });
@@ -272,6 +391,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["usageGraphs"],
     };
@@ -291,6 +411,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: [],
     });
@@ -324,6 +445,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["processTable", "power"],
     });
@@ -344,6 +466,7 @@ describe("usePerformanceLayout", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["power"],
     });

@@ -415,7 +415,34 @@
         "perCore": "コア別使用率",
         "motherboardSensors": "マザーボードセンサー",
         "power": "消費電力",
-        "network": "ネットワーク"
+        "network": "ネットワーク",
+        "externalSensorDevices": "冷却・電源デバイス"
+      },
+      "externalSensorDevices": {
+        "unsupported": "このプラットフォームには対応していません。",
+        "noDevices": "対応する冷却・電源デバイスが見つかりません。",
+        "partial": "確認できなかったデバイスがあるため、この一覧は不完全な可能性があります。",
+        "unavailable": {
+          "endpointNotQualified": "検出しましたが、ドライバーから想定どおりの読み取り値を取得できません。",
+          "awaitingFreshReadings": "デバイスの新しい読み取り値を待っています。",
+          "notResponding": "デバイスが応答していません。",
+          "noUsableReadings": "デバイスから有効な読み取り値を取得できませんでした。"
+        },
+        "channels": {
+          "coolant": "冷却液温度",
+          "psuVrm": "VRM 温度",
+          "psuCase": "ケース温度",
+          "fan": "ファン",
+          "pump": "ポンプ",
+          "acInput": "AC 入力電圧",
+          "totalOutput": "総出力 (PSU 報告値)"
+        },
+        "rails": {
+          "rail": "レール",
+          "voltage": "電圧",
+          "current": "電流",
+          "power": "電力"
+        }
       },
       "network": {
         "linkSpeed": "リンク速度",

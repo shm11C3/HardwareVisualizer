@@ -43,6 +43,7 @@ export const Performance = ({
     compactExpanded,
     setCompactExpanded,
     customLayout,
+    freshVisiblePanels,
     discoveredPanels,
     markPanelsDiscovered,
     togglePanel,
@@ -51,8 +52,11 @@ export const Performance = ({
   } = usePerformanceLayout();
   const [editing, setEditing] = useState(false);
   const { hiddenPanels } = useAvailablePerformancePanels(customLayout);
+  // A panel this platform's fresh layout leaves out (External Sensor Devices
+  // outside Linux) stays in the hidden strip but is not advertised by a badge.
   const undiscoveredCount = hiddenPanels.filter(
-    (panel) => !discoveredPanels.includes(panel),
+    (panel) =>
+      freshVisiblePanels.includes(panel) && !discoveredPanels.includes(panel),
   ).length;
   const showsHiddenStrip =
     view === "panels" && editing && hiddenPanels.length > 0;
