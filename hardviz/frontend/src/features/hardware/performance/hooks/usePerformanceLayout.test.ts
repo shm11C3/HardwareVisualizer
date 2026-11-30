@@ -293,6 +293,63 @@ describe("usePerformanceLayout", () => {
     );
   });
 
+  it("keeps a panel toggled while the upgrade repair is still being written", async () => {
+    const storedOrder = [
+      "usageGraphs",
+      "processTable",
+      "perCore",
+      "motherboardSensors",
+      "power",
+      "network",
+    ] as PerformanceCustomLayout["order"];
+    customLayout = {
+      order: storedOrder,
+      visible: ["usageGraphs", "processTable", "power"],
+    };
+    let resolveRepairWrite: (() => void) | undefined;
+    setCustomLayout
+      .mockImplementationOnce(
+        (next: PerformanceCustomLayout) =>
+          new Promise<void>((resolve) => {
+            resolveRepairWrite = () => {
+              customLayout = next;
+              resolve();
+            };
+          }),
+      )
+      .mockImplementation(async (next: PerformanceCustomLayout) => {
+        customLayout = next;
+      });
+    const { result, rerender } = renderHook(() => usePerformanceLayout());
+    await waitFor(() => expect(setCustomLayout).toHaveBeenCalledOnce());
+
+    // The user shows Per-core usage while the repair write is pending, and an
+    // unrelated rerender queues the repair again behind the toggle.
+    let toggle: Promise<boolean> | undefined;
+    act(() => {
+      toggle = result.current.togglePanel("perCore");
+    });
+    rerender();
+
+    await act(async () => {
+      resolveRepairWrite?.();
+      await toggle;
+    });
+    rerender();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(setCustomLayout).toHaveBeenLastCalledWith({
+      order: [...storedOrder, "externalSensorDevices"],
+      visible: ["usageGraphs", "processTable", "power", "perCore"],
+    });
+    expect(customLayout).toEqual({
+      order: [...storedOrder, "externalSensorDevices"],
+      visible: ["usageGraphs", "processTable", "power", "perCore"],
+    });
+  });
+
   it("normalizes a stored legacy preset onto a view", () => {
     view = "detailed" as PerformanceView;
     const { result } = renderHook(() => usePerformanceLayout());

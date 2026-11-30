@@ -209,13 +209,16 @@ export const usePerformanceLayout = () => {
     ) {
       return;
     }
-    void enqueueCustomLayoutMutation(() => customLayout).catch(
-      reportCustomLayoutPersistenceError,
-    );
+    // Normalize the layout as queued, not this render's snapshot: a repair
+    // still waiting behind a user edit must not write the pre-edit layout back.
+    void enqueueCustomLayoutMutation((currentLayout) =>
+      normalizePerformanceCustomLayout(currentLayout, os),
+    ).catch(reportCustomLayoutPersistenceError);
   }, [
     customLayout,
     enqueueCustomLayoutMutation,
     isCustomLayoutPending,
+    os,
     storedCustomLayout,
   ]);
 
