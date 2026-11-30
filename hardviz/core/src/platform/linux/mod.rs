@@ -1,4 +1,5 @@
 use crate::enums::error::PlatformError;
+use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::models::hardware::{
   GpuMemoryUsage, GraphicInfo, MemoryDetails, MemoryInfo, NetworkInfo,
   SuperIoChipIdDiagnostics,
@@ -105,6 +106,13 @@ impl SensorPlatform for LinuxPlatform {
       nct6687_hwmon::sample,
       asus_ec_hwmon::sample,
     ])
+  }
+
+  fn external_sensor_device_providers(
+    &self,
+  ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
+    use crate::infrastructure::providers::corsair_psu_hwmon::CorsairPsuHwmon;
+    vec![Box::new(CorsairPsuHwmon::new())]
   }
 }
 
