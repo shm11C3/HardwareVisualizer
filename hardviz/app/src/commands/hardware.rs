@@ -264,10 +264,27 @@ pub fn get_gpu_usage_history(
 ///
 #[command]
 #[specta::specta]
-pub fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
+pub async fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
   use crate::services::network_service;
 
-  network_service::fetch_network_info()
+  // Network enumeration blocks on OS APIs (WMI + `GetIfTable2` on Windows,
+  // interface/route queries on Linux and macOS), so it runs on Tokio's
+  // blocking pool rather than the main UI thread.
+  run_network_info_blocking(network_service::fetch_network_info).await
+}
+
+async fn run_network_info_blocking<F>(fetch: F) -> Result<Vec<NetworkInfo>, BackendError>
+where
+  F: FnOnce() -> Result<Vec<NetworkInfo>, BackendError> + Send + 'static,
+{
+  tokio::task::spawn_blocking(fetch).await.map_err(|e| {
+    crate::log_error!(
+      "Network info worker failed",
+      "commands::hardware::get_network_info",
+      Some(e.to_string())
+    );
+    BackendError::UnexpectedError
+  })?
 }
 
 ///
@@ -710,5 +727,31 @@ mod tests {
       "bucket_width_ms must be positive"
     );
     assert!(validate_bucket_width_ms(1).is_ok());
+  }
+
+  #[tokio::test]
+  async fn network_info_runs_on_blocking_worker_thread() {
+    let caller_thread = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    let result = run_network_info_blocking(move || {
+      tx.send(std::thread::current().id()).unwrap();
+      Ok(Vec::new())
+    })
+    .await;
+
+    assert_eq!(result, Ok(Vec::new()));
+    assert_ne!(rx.recv().unwrap(), caller_thread);
+  }
+
+  #[tokio::test]
+  async fn network_info_maps_worker_panic_to_unexpected_error() {
+    let result =
+      run_network_info_blocking(|| -> Result<Vec<NetworkInfo>, BackendError> {
+        panic!("simulated worker failure");
+      })
+      .await;
+
+    assert_eq!(result, Err(BackendError::UnexpectedError));
   }
 }
