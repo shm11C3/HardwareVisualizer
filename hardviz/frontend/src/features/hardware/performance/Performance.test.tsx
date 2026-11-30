@@ -55,6 +55,7 @@ const state = vi.hoisted(() => ({
     visible: ["usageGraphs", "processTable", "power"],
   } as PerformanceCustomLayout,
   discoveredPanels: [] as PerformancePanelId[],
+  freshVisiblePanels: [] as PerformancePanelId[],
   markPanelsDiscovered: vi.fn(),
   chartRenders: { cpu: 0, memory: 0, gpu: 0 },
   processRenders: 0,
@@ -184,6 +185,7 @@ vi.mock("./hooks/usePerformanceLayout", () => ({
     compactExpanded: state.compactExpanded,
     setCompactExpanded: vi.fn(),
     customLayout: state.customLayout,
+    freshVisiblePanels: state.freshVisiblePanels,
     discoveredPanels: state.discoveredPanels,
     markPanelsDiscovered: state.markPanelsDiscovered,
     togglePanel: vi.fn(),
@@ -215,6 +217,15 @@ describe("Performance", () => {
       visible: ["usageGraphs", "processTable", "power"],
     };
     state.discoveredPanels = [];
+    // A Windows fresh layout: every panel but the cooling and power devices.
+    state.freshVisiblePanels = [
+      "usageGraphs",
+      "processTable",
+      "perCore",
+      "motherboardSensors",
+      "power",
+      "network",
+    ];
     state.markPanelsDiscovered.mockClear();
     state.chartRenders = { cpu: 0, memory: 0, gpu: 0 };
     state.processRenders = 0;
@@ -952,6 +963,45 @@ describe("Performance", () => {
 
     it("badges only a newly hidden panel when the others were already discovered", () => {
       state.discoveredPanels = ["perCore"];
+      render(<Performance />);
+
+      expect(screen.getByTestId("performance-edit-badge")).toHaveTextContent(
+        "1",
+      );
+    });
+
+    it("offers a panel this platform's fresh layout leaves out without badging it", () => {
+      state.customLayout = {
+        order: [...state.customLayout.order, "externalSensorDevices"],
+        visible: state.customLayout.visible,
+      };
+      state.discoveredPanels = ["perCore", "motherboardSensors"];
+      render(<Performance />);
+
+      expect(screen.queryByTestId("performance-edit-badge")).toBeNull();
+      act(() => {
+        editToggle().click();
+      });
+      expect(
+        within(screen.getByTestId("performance-hidden-panels")).getByRole(
+          "button",
+          {
+            name: "pages.performance.showPanel pages.performance.panels.externalSensorDevices",
+          },
+        ),
+      ).toBeVisible();
+    });
+
+    it("badges the cooling and power devices panel where a fresh layout shows it", () => {
+      state.freshVisiblePanels = [
+        ...state.freshVisiblePanels,
+        "externalSensorDevices",
+      ];
+      state.customLayout = {
+        order: [...state.customLayout.order, "externalSensorDevices"],
+        visible: state.customLayout.visible,
+      };
+      state.discoveredPanels = ["perCore", "motherboardSensors"];
       render(<Performance />);
 
       expect(screen.getByTestId("performance-edit-badge")).toHaveTextContent(

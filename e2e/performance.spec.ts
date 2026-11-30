@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  capturePath,
   gotoApp,
   navigateTo,
   saveCapture,
@@ -312,11 +313,17 @@ test.describe("Grouped navigation destinations", () => {
     await seedHardwareHistory(page);
 
     await page.getByTestId("performance-edit-toggle").click();
-    // Every panel is visible by default, so the strip has nothing to list yet.
-    await expect(page.getByTestId("performance-hidden-panels")).toHaveCount(0);
+    // A fresh Windows layout shows every panel but the cooling and power
+    // devices, so the strip lists only that one yet.
+    const hiddenStrip = page.getByTestId("performance-hidden-panels");
+    await expect(hiddenStrip.getByRole("button")).toHaveText([
+      "Cooling and power devices",
+    ]);
 
     await page.getByRole("button", { name: "Hide Usage graphs" }).click();
-    await expect(page.getByTestId("performance-hidden-panels")).toBeVisible();
+    await expect(
+      hiddenStrip.getByRole("button", { name: "Show Usage graphs" }),
+    ).toBeVisible();
     await expect(page.getByTestId("performance-usage-graphs")).toHaveCount(0);
 
     await saveCapture(page, "performance-panels-editing-desktop");
@@ -392,6 +399,73 @@ test.describe("Grouped navigation destinations", () => {
     await navigateTo(page, "settings");
     await navigateTo(page, "performance");
     await expect(page.getByTestId("performance-edit-badge")).toHaveCount(0);
+  });
+
+  test("shows cooling and power devices in a fresh Linux layout", async ({
+    page,
+  }) => {
+    await gotoApp(page, { path: "/?platform=linux" });
+    await seedHardwareHistory(page);
+
+    const panel = page.getByTestId("performance-panel-externalSensorDevices");
+    await expect(
+      panel.getByRole("heading", { name: "Cooling and power devices" }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("region", { name: "NZXT Kraken X42–X72" }),
+    ).toContainText("1180 RPM (Active)");
+    // Two identical PSUs are told apart by an ordinal in key order.
+    await expect(
+      panel.getByRole("region", { name: "Corsair HX750i #1" }),
+    ).toContainText("0 RPM (Inactive)");
+    await expect(
+      panel.getByRole("region", { name: "Corsair HX750i #2" }),
+    ).toContainText("N/A");
+    await expect(page.getByTestId("performance-edit-badge")).toHaveCount(0);
+
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: capturePath("performance-external-sensor-devices-desktop-dark"),
+    });
+
+    await page.setViewportSize({ width: 520, height: 800 });
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: capturePath("performance-external-sensor-devices-compact-dark"),
+    });
+
+    // The light palette, applied the way the theme hook does.
+    await page.evaluate(() => {
+      document.documentElement.classList.remove("dark");
+      document.documentElement.classList.add("light");
+    });
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: capturePath("performance-external-sensor-devices-compact-light"),
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: capturePath("performance-external-sensor-devices-desktop-light"),
+    });
+  });
+
+  test("leaves cooling and power devices out of a fresh Windows layout but offers them", async ({
+    page,
+  }) => {
+    await gotoApp(page);
+    await seedHardwareHistory(page);
+
+    const panel = page.getByTestId("performance-panel-externalSensorDevices");
+    await expect(panel).toHaveCount(0);
+    // Not advertised by the discovery badge on a platform without support.
+    await expect(page.getByTestId("performance-edit-badge")).toHaveCount(0);
+
+    await page.getByTestId("performance-edit-toggle").click();
+    await page
+      .getByRole("button", { name: "Show Cooling and power devices" })
+      .click();
+    await expect(panel).toBeVisible();
   });
 
   test("does not badge a panel the user hid on purpose", async ({ page }) => {

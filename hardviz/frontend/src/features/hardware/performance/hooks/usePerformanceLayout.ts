@@ -1,11 +1,12 @@
 import type { DragEndEvent } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
+import { platform } from "@tauri-apps/plugin-os";
 import { useCallback, useEffect, useRef } from "react";
 import {
-  DEFAULT_PERFORMANCE_CUSTOM_LAYOUT,
   DEFAULT_PERFORMANCE_PANEL_COLUMNS,
   DEFAULT_PERFORMANCE_POWER_MODE,
   DEFAULT_PERFORMANCE_VIEW,
+  defaultPerformanceCustomLayout,
   normalizePerformanceCustomLayout,
   normalizePerformanceDiscoveredPanels,
   normalizePerformancePanelColumns,
@@ -35,6 +36,8 @@ const reportDiscoveredPanelsPersistenceError = (error: unknown) => {
 const NO_DISCOVERED_PANELS: PerformancePanelId[] = [];
 
 export const usePerformanceLayout = () => {
+  const os = platform();
+  const freshLayout = defaultPerformanceCustomLayout(os);
   // The store key predates the preset-to-view consolidation; legacy preset
   // values keep resolving through normalizePerformanceView.
   const [storedView, setStoredView, isViewPending] = useTauriStore<unknown>(
@@ -42,10 +45,7 @@ export const usePerformanceLayout = () => {
     DEFAULT_PERFORMANCE_VIEW,
   );
   const [storedCustomLayout, setStoredCustomLayout, isCustomLayoutPending] =
-    useTauriStore<unknown>(
-      "performanceCustomLayout",
-      DEFAULT_PERFORMANCE_CUSTOM_LAYOUT,
-    );
+    useTauriStore<unknown>("performanceCustomLayout", freshLayout);
   const [storedColumns, setStoredColumns, isColumnsPending] =
     useTauriStore<unknown>(
       "performancePanelColumns",
@@ -80,7 +80,7 @@ export const usePerformanceLayout = () => {
     storedDiscoveredPanels,
   );
   const columns = normalizePerformancePanelColumns(storedColumns);
-  const customLayout = normalizePerformanceCustomLayout(storedCustomLayout);
+  const customLayout = normalizePerformanceCustomLayout(storedCustomLayout, os);
   const powerMode = normalizePerformancePowerMode(storedPowerMode);
   const latestCustomLayoutRef = useRef(customLayout);
   const customLayoutMutationQueueRef = useRef(Promise.resolve());
@@ -283,6 +283,9 @@ export const usePerformanceLayout = () => {
     // off it without resubscribing every render.
     setCompactExpanded: setStoredCompactExpanded,
     customLayout,
+    // What a fresh layout on this platform shows. A hidden panel outside it
+    // is still offered, but not badged as undiscovered.
+    freshVisiblePanels: freshLayout.visible,
     discoveredPanels,
     markPanelsDiscovered,
     togglePanel,

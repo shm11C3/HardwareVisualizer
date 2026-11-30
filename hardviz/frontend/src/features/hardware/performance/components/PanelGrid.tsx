@@ -20,6 +20,7 @@ import {
   CpuIcon,
   DesktopIcon,
   EyeSlashIcon,
+  FanIcon,
   LightningIcon,
   PlusIcon,
 } from "@phosphor-icons/react";
@@ -37,6 +38,7 @@ import type {
 import { UsageGraphPanel } from "@/features/hardware/usage/Usage";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { cn } from "@/lib/utils";
+import { ExternalSensorDevicesPanel } from "./ExternalSensorDevicesPanel";
 import { MotherboardSensorsPanel } from "./MotherboardSensorsPanel";
 import { NetworkPanel } from "./NetworkPanel";
 import { PerCorePanel } from "./PerCorePanel";
@@ -46,9 +48,11 @@ import { PowerPanel } from "./PowerPanel";
 
 const PanelBody = ({
   panel,
+  visible,
   powerMode,
 }: {
   panel: PerformancePanelId;
+  visible: boolean;
   powerMode: PerformancePowerMode;
 }) => {
   if (panel === "usageGraphs") {
@@ -86,17 +90,25 @@ const PanelBody = ({
     );
   }
 
+  if (panel === "externalSensorDevices") {
+    // Its reads cost USB traffic, so they follow layout visibility itself
+    // rather than relying on hidden panels staying unmounted.
+    return <ExternalSensorDevicesPanel visible={visible} />;
+  }
+
   return <MotherboardSensorsPanel />;
 };
 
 const SortablePanel = ({
   panel,
+  visible,
   editing,
   onHide,
   powerMode,
   onPowerModeChange,
 }: {
   panel: PerformancePanelId;
+  visible: boolean;
   editing: boolean;
   onHide: (panel: PerformancePanelId) => void;
   powerMode: PerformancePowerMode;
@@ -119,6 +131,7 @@ const SortablePanel = ({
     motherboardSensors: <DesktopIcon size={18} color="oklch(70% 0.14 150)" />,
     power: <LightningIcon size={18} color="oklch(78% 0.15 85)" />,
     network: <NetworkIcon size={18} color="oklch(72% 0.13 230)" />,
+    externalSensorDevices: <FanIcon size={18} color="oklch(74% 0.12 190)" />,
   };
   // The Live Process Table already renders as its own card, so it gets no
   // outer panel chrome; its edit controls appear as a slim row above it.
@@ -186,7 +199,7 @@ const SortablePanel = ({
           </>
         )}
       </div>
-      <PanelBody panel={panel} powerMode={powerMode} />
+      <PanelBody panel={panel} visible={visible} powerMode={powerMode} />
     </section>
   );
 };
@@ -280,6 +293,7 @@ export const PanelGrid = ({
                 <SortablePanel
                   key={panel}
                   panel={panel}
+                  visible
                   editing={editing}
                   powerMode={powerMode}
                   onPowerModeChange={onPowerModeChange}

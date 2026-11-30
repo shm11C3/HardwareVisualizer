@@ -1,14 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_PERFORMANCE_CUSTOM_LAYOUT,
   DEFAULT_PERFORMANCE_POWER_MODE,
   DEFAULT_PERFORMANCE_VIEW,
+  defaultPerformanceCustomLayout,
   normalizePerformanceCustomLayout,
   normalizePerformanceDiscoveredPanels,
   normalizePerformancePowerMode,
   normalizePerformanceView,
   performanceCustomLayoutsEqual,
 } from "./performanceLayout";
+
+const ALL_PANELS = [
+  "usageGraphs",
+  "processTable",
+  "perCore",
+  "motherboardSensors",
+  "power",
+  "network",
+  "externalSensorDevices",
+];
 
 describe("performance view normalization", () => {
   it("falls back to Panels for an unknown view", () => {
@@ -42,10 +52,13 @@ describe("Performance Power Draw mode normalization", () => {
 describe("performance layout normalization", () => {
   it("keeps known order and visibility while dropping unknown panels", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["processTable", "futurePanel", "usageGraphs"],
-        visible: ["processTable", "futurePanel"],
-      }),
+      normalizePerformanceCustomLayout(
+        {
+          order: ["processTable", "futurePanel", "usageGraphs"],
+          visible: ["processTable", "futurePanel"],
+        },
+        "windows",
+      ),
     ).toEqual({
       order: [
         "processTable",
@@ -54,6 +67,7 @@ describe("performance layout normalization", () => {
         "motherboardSensors",
         "power",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["processTable"],
     });
@@ -61,112 +75,112 @@ describe("performance layout normalization", () => {
 
   it("appends new panels without overriding stored visibility", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["usageGraphs", "processTable"],
-        visible: ["usageGraphs", "processTable"],
-      }),
+      normalizePerformanceCustomLayout(
+        {
+          order: ["usageGraphs", "processTable"],
+          visible: ["usageGraphs", "processTable"],
+        },
+        "windows",
+      ),
     ).toEqual({
-      order: [
-        "usageGraphs",
-        "processTable",
-        "perCore",
-        "motherboardSensors",
-        "power",
-        "network",
-      ],
+      order: ALL_PANELS,
       visible: ["usageGraphs", "processTable"],
     });
   });
 
   it("preserves a limited stored visibility selection", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["usageGraphs"],
-        visible: ["usageGraphs"],
-      }),
+      normalizePerformanceCustomLayout(
+        { order: ["usageGraphs"], visible: ["usageGraphs"] },
+        "windows",
+      ),
     ).toEqual({
-      order: [
-        "usageGraphs",
-        "processTable",
-        "perCore",
-        "motherboardSensors",
-        "power",
-        "network",
-      ],
+      order: ALL_PANELS,
       visible: ["usageGraphs"],
     });
   });
 
   it("preserves an explicit empty stored visibility selection", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["usageGraphs", "processTable", "perCore", "motherboardSensors"],
-        visible: [],
-      }).visible,
+      normalizePerformanceCustomLayout(
+        {
+          order: [
+            "usageGraphs",
+            "processTable",
+            "perCore",
+            "motherboardSensors",
+          ],
+          visible: [],
+        },
+        "windows",
+      ).visible,
     ).toEqual([]);
   });
 
   it("drops the retired currentValues panel from legacy layouts", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["currentValues", "usageGraphs", "processTable"],
-        visible: ["currentValues", "usageGraphs"],
-      }),
+      normalizePerformanceCustomLayout(
+        {
+          order: ["currentValues", "usageGraphs", "processTable"],
+          visible: ["currentValues", "usageGraphs"],
+        },
+        "windows",
+      ),
     ).toEqual({
-      order: [
-        "usageGraphs",
-        "processTable",
-        "perCore",
-        "motherboardSensors",
-        "power",
-        "network",
-      ],
+      order: ALL_PANELS,
       visible: ["usageGraphs"],
     });
   });
 
-  it("uses default visibility when the stored field is malformed", () => {
-    expect(
-      normalizePerformanceCustomLayout({
-        order: ["usageGraphs"],
-        visible: "usageGraphs",
-      }).visible,
-    ).toEqual(DEFAULT_PERFORMANCE_CUSTOM_LAYOUT.visible);
+  it("uses the platform's fresh visibility when the stored field is malformed", () => {
+    for (const os of ["linux", "windows"] as const) {
+      expect(
+        normalizePerformanceCustomLayout(
+          { order: ["usageGraphs"], visible: "usageGraphs" },
+          os,
+        ).visible,
+      ).toEqual(defaultPerformanceCustomLayout(os).visible);
+    }
   });
 
-  it("shows every panel in a fresh layout so none goes unnoticed (#2293)", () => {
-    expect(DEFAULT_PERFORMANCE_CUSTOM_LAYOUT.visible).toEqual([
-      "usageGraphs",
-      "processTable",
-      "perCore",
-      "motherboardSensors",
-      "power",
-      "network",
-    ]);
+  it("shows every panel in a fresh Linux layout so none goes unnoticed (#2293)", () => {
+    expect(defaultPerformanceCustomLayout("linux")).toEqual({
+      order: ALL_PANELS,
+      visible: ALL_PANELS,
+    });
   });
+
+  it.each(["windows", "macos"] as const)(
+    "leaves the cooling and power devices panel out of a fresh %s layout but keeps it addable",
+    (os) => {
+      const layout = defaultPerformanceCustomLayout(os);
+
+      expect(layout.visible).toEqual(
+        ALL_PANELS.filter((panel) => panel !== "externalSensorDevices"),
+      );
+      // Still in the order, so the hidden-panel strip can offer it.
+      expect(layout.order).toEqual(ALL_PANELS);
+    },
+  );
 
   it("keeps a stored pre-#2293 layout's visibility and order exactly", () => {
     const stored = {
-      order: [
-        "usageGraphs",
-        "processTable",
-        "perCore",
-        "motherboardSensors",
-        "power",
-        "network",
-      ],
+      order: ALL_PANELS,
       visible: ["usageGraphs", "processTable", "power"],
     };
 
-    expect(normalizePerformanceCustomLayout(stored)).toEqual(stored);
+    expect(normalizePerformanceCustomLayout(stored, "windows")).toEqual(stored);
   });
 
   it("appends a panel missing from a stored order but leaves it hidden", () => {
     expect(
-      normalizePerformanceCustomLayout({
-        order: ["power", "usageGraphs", "processTable", "perCore"],
-        visible: ["power", "usageGraphs"],
-      }),
+      normalizePerformanceCustomLayout(
+        {
+          order: ["power", "usageGraphs", "processTable", "perCore"],
+          visible: ["power", "usageGraphs"],
+        },
+        "windows",
+      ),
     ).toEqual({
       order: [
         "power",
@@ -175,20 +189,46 @@ describe("performance layout normalization", () => {
         "perCore",
         "motherboardSensors",
         "network",
+        "externalSensorDevices",
       ],
       visible: ["power", "usageGraphs"],
     });
   });
 
-  it("falls back to the default layout for malformed values", () => {
-    expect(normalizePerformanceCustomLayout(null)).toEqual(
-      DEFAULT_PERFORMANCE_CUSTOM_LAYOUT,
+  it("adds the cooling and power devices panel hidden to an existing layout, even on Linux", () => {
+    const existing = {
+      order: [
+        "usageGraphs",
+        "processTable",
+        "perCore",
+        "motherboardSensors",
+        "power",
+        "network",
+      ],
+      visible: ["usageGraphs", "processTable", "network"],
+    };
+
+    expect(normalizePerformanceCustomLayout(existing, "linux")).toEqual({
+      order: ALL_PANELS,
+      visible: ["usageGraphs", "processTable", "network"],
+    });
+  });
+
+  it("falls back to the platform's fresh layout for malformed values", () => {
+    expect(normalizePerformanceCustomLayout(null, "linux")).toEqual(
+      defaultPerformanceCustomLayout("linux"),
+    );
+    expect(normalizePerformanceCustomLayout(null, "windows")).toEqual(
+      defaultPerformanceCustomLayout("windows"),
     );
   });
 
   it("treats malformed persisted objects as unequal so they are rewritten", () => {
     expect(
-      performanceCustomLayoutsEqual({}, normalizePerformanceCustomLayout({})),
+      performanceCustomLayoutsEqual(
+        {},
+        normalizePerformanceCustomLayout({}, "windows"),
+      ),
     ).toBe(false);
   });
 });

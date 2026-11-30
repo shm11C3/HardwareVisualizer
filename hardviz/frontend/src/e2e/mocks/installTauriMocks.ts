@@ -123,6 +123,9 @@ type FixtureOverrides = {
   cpuCoreTemperatures: string | null;
   cpuCcdTemperatures: boolean;
   dimmTemperature: string | null;
+  /** `?platform=linux` reports Linux from `platform()`, so a fresh layout
+   * follows the Linux defaults (the cooling and power devices panel shows). */
+  linuxPlatform: boolean;
   /** Seeds `store.json`'s `display` so upgrade paths can be exercised. */
   storedDisplayTarget: string | null;
   /** `?legacyPerformanceLayout=1` seeds the pre-#2293 default Performance
@@ -327,6 +330,8 @@ const readFixtureOverrides = (): FixtureOverrides => {
     dimmTemperature: new URLSearchParams(window.location.search).get(
       "dimmTemperature",
     ),
+    linuxPlatform:
+      new URLSearchParams(window.location.search).get("platform") === "linux",
     storedDisplayTarget: new URLSearchParams(window.location.search).get(
       "storedDisplay",
     ),
@@ -1038,15 +1043,17 @@ const dispatchTauriEvent = (
 export const installTauriMocks = () => {
   mockWindows("main");
   const fixtureOverrides = readFixtureOverrides();
-  const isLinuxMemoryFixture = fixtureOverrides.dimmTemperature !== null;
+  // The DIMM temperature fixtures model a Linux host.
+  const isLinuxFixture =
+    fixtureOverrides.dimmTemperature !== null || fixtureOverrides.linuxPlatform;
 
   (
     window as Window & { __TAURI_OS_PLUGIN_INTERNALS__?: unknown }
   ).__TAURI_OS_PLUGIN_INTERNALS__ = {
-    platform: isLinuxMemoryFixture ? "linux" : "windows",
+    platform: isLinuxFixture ? "linux" : "windows",
     version: "10.0.26100",
-    family: isLinuxMemoryFixture ? "unix" : "windows",
-    os_type: isLinuxMemoryFixture ? "linux" : "windows",
+    family: isLinuxFixture ? "unix" : "windows",
+    os_type: isLinuxFixture ? "linux" : "windows",
     arch: "x86_64",
     exe_extension: "exe",
     eol: "\r\n",
