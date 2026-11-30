@@ -235,6 +235,7 @@ fn psu(
 ) -> ExternalSensorDevice {
   ExternalSensorDevice::new(
     ExternalSensorDeviceKey::new(format!("linux-hid:{name}")),
+    ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
     ExternalSensorDeviceKind::PowerSupply,
     display_name,
     "corsairpsu / Linux hwmon",
@@ -328,7 +329,10 @@ fn a_failed_fan_read_is_unavailable_not_zero() {
   let node = fixture.add_psu(S9_NAME, "hwmon3");
   fail(node.join("fan1_input"), EIO);
 
-  assert_eq!(fixture.sample(), vec![s9_device(s9_unavailable(&["fan1"]))]);
+  let devices = fixture.sample();
+
+  assert_eq!(devices, vec![s9_device(s9_unavailable(&["fan1"]))]);
+  assert_eq!(fan_status(&devices[0]), None);
 }
 
 #[test]
@@ -459,7 +463,7 @@ fn a_plausible_misdecoded_temperature_is_published() {
 }
 
 #[test]
-fn an_out_of_range_or_malformed_fan_is_an_invalid_fan_reading() {
+fn an_out_of_range_or_malformed_fan_is_unavailable_without_a_fan_status() {
   for input in ["65536", "-1", "12x", ""] {
     let mut fixture = Fixture::new();
     let node = fixture.add_psu(S9_NAME, "hwmon3");
@@ -472,7 +476,7 @@ fn an_out_of_range_or_malformed_fan_is_an_invalid_fan_reading() {
       vec![s9_device(s9_unavailable(&["fan1"]))],
       "{input:?}"
     );
-    assert_eq!(fan_status(&devices[0]), Some(FanSpeedStatus::Invalid));
+    assert_eq!(fan_status(&devices[0]), None);
   }
 }
 

@@ -12,8 +12,8 @@ use crate::infrastructure::providers::external_sensor_device::ExternalSensorDevi
 use crate::models::{
   ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
   ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
-  ExternalSensorDeviceUnavailableReason, ExternalSensorQuantity, ExternalSensorValue,
-  Rail,
+  ExternalSensorDeviceProviderKind, ExternalSensorDeviceUnavailableReason,
+  ExternalSensorQuantity, ExternalSensorValue, Rail,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -144,8 +144,9 @@ enum Conversion {
 
 impl Conversion {
   /// Decode a decimal integer, admitting only the channel's inclusive range.
-  /// Malformed or out-of-range text is unavailable for this sample, which a
-  /// speed channel presents as an Invalid Fan Reading.
+  /// Malformed or out-of-range text is unavailable for this sample. The Core
+  /// model has no Invalid value, so such a speed carries no Fan Speed Reading
+  /// class.
   fn decode(self, text: &str) -> ExternalSensorQuantity {
     let raw = text.parse::<i64>().ok();
     let admitted = |min: i64, max: i64| raw.filter(|value| (min..=max).contains(value));
@@ -385,6 +386,7 @@ impl ExternalSensorDeviceProvider for CorsairPsuHwmon {
       };
       let device = ExternalSensorDevice::new(
         ExternalSensorDeviceKey::new(format!("{KEY_PREFIX}{name}")),
+        ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
         ExternalSensorDeviceKind::PowerSupply,
         product.display_name(),
         SOURCE,
