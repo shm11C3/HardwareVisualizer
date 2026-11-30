@@ -314,6 +314,7 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_storage_health_latest_records,
       hardware::get_live_storage_health,
       hardware::refresh_storage_devices,
+      hardware::get_external_sensor_devices,
       external_component_guidance::get_external_component_guidance_candidates,
       external_component_guidance::defer_external_component_guidance_for_session,
       external_component_setup::get_external_component_setup_components,
@@ -830,6 +831,30 @@ pub fn run() {
         let ws = app.state::<workers::WorkersState>();
         ws.monitor.lock().unwrap().replace(monitor);
         ws.window_adapter.lock().unwrap().replace(window_adapter);
+      }
+
+      // External Sensor Devices: one on-demand collector per process owns
+      // the platform's providers and their endpoint state. Nothing samples
+      // it until the Performance panel asks, and creating it touches no
+      // device, so it is built here rather than on a blocking worker.
+      match hardviz_core::platform::factory::PlatformFactory::shared() {
+        Ok(platform) => {
+          let collector = hardviz_core::collector::ExternalSensorDeviceCollector::new(
+            platform.external_sensor_device_providers(),
+          );
+          let ws = app.state::<workers::WorkersState>();
+          ws.external_sensor_devices
+            .lock()
+            .unwrap()
+            .replace(Arc::new(collector));
+        }
+        Err(e) => {
+          log_error!(
+            "External sensor device collector was not created because the platform is unavailable",
+            "lib::setup",
+            Some(e.to_string())
+          );
+        }
       }
 
       // #1422: register the tray unconditionally. The visibility
