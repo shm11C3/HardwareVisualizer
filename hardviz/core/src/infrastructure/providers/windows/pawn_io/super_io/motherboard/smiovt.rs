@@ -1179,8 +1179,8 @@ mod tests {
       Err(failure) => failure,
     };
 
-    // Bank 4, source-selected and Fintek probes each exit with 0xAA.
-    assert_eq!(chip.exit_calls.get(), 3);
+    // Bank 4, source-selected, Fintek and Winbond probes each exit with 0xAA.
+    assert_eq!(chip.exit_calls.get(), 4);
     assert_eq!(
       chip.ite_probe_writes.borrow().as_slice(),
       &[(0x00, 0x01), (0x00, 0x55), (0x00, 0x55), (0x02, 0x02)]
@@ -1191,11 +1191,13 @@ mod tests {
 
   #[test]
   fn unconfirmed_exit_without_a_profile_match_stays_retryable() {
-    // Exits 1 and 2 are the Nuvoton probes, exit 3 the Fintek probe.
+    // Exits 1 and 2 are the Nuvoton probes, exit 3 the Fintek probe, exit 4
+    // the Winbond probe.
     for (failing_exit, context) in [
       (1, NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT),
       (2, NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT),
       (3, "Fintek config exit failed"),
+      (4, "Winbond config exit failed"),
     ] {
       let chip = unmatched_chip_with_recorded_ite_probe();
       chip.fail_exit_call.set(Some(failing_exit));

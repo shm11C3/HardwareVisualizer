@@ -25,6 +25,7 @@ mod fintek;
 mod rediscovery;
 mod smiovt;
 mod supply_voltages;
+mod winbond;
 
 use fintek::ActiveFintekSensors;
 pub(crate) use rediscovery::end_motherboard_monitoring_session;
@@ -33,6 +34,7 @@ use rediscovery::{
   run_owed_cleanup,
 };
 use smiovt::ActiveNuvotonSmiovtSensors;
+use winbond::ActiveWinbondSensors;
 
 const ISABUS_MUTEX_TIMEOUT: Duration = Duration::from_millis(50);
 const ITE_EXPERIMENTAL_FAILURE_PREFIX: &str =
@@ -55,6 +57,11 @@ const NUVOTON_EXPERIMENTAL_NON_COMPONENT_FAILURE_PREFIX: &str =
 /// Experimental Fintek failures read like the Nuvoton ones.
 const FINTEK_EXPERIMENTAL_NON_COMPONENT_FAILURE_PREFIX: &str =
   "Experimental Fintek motherboard sensor path failed: hardware state";
+/// Experimental Winbond failures caused by hardware state that PawnIO already
+/// read successfully. These read `<prefix> (<chip label>): <reason>`; other
+/// Experimental Winbond failures read like the Nuvoton ones.
+const WINBOND_EXPERIMENTAL_NON_COMPONENT_FAILURE_PREFIX: &str =
+  "Experimental Winbond motherboard sensor path failed: hardware state";
 const NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT: &str = "Nuvoton config exit failed";
 /// A failed Experimental sub-scope read on an otherwise successful sample.
 const NUVOTON_EXPERIMENTAL_SUB_SCOPE_FAILURE_CONTEXT: &str =
@@ -107,8 +114,8 @@ const ITE_FAN_ROUTE_REGISTERS: [(u8, u8); 2] = [
 /// text is the surfaced reason and stays stable for logs and guidance.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum MotherboardSensorError {
-  /// No scoped Nuvoton normal-HM, Fintek or ITE Environment Controller path
-  /// exists.
+  /// No scoped Nuvoton normal-HM, Fintek, Winbond or ITE Environment
+  /// Controller path exists.
   #[error("No supported Super I/O hardware-monitor path found")]
   Unsupported,
   #[error(transparent)]
@@ -225,6 +232,7 @@ enum SuperIoVendor {
   Nuvoton,
   Ite,
   Fintek,
+  Winbond,
 }
 
 /// A failure on a selected chip profile.
@@ -247,7 +255,11 @@ impl std::fmt::Display for ChipFailure {
     } = self;
     match (self.experimental, self.vendor, self.hardware_state) {
       (false, ..) => f.write_str(detail),
-      (true, SuperIoVendor::Nuvoton | SuperIoVendor::Fintek, false) => write!(
+      (
+        true,
+        SuperIoVendor::Nuvoton | SuperIoVendor::Fintek | SuperIoVendor::Winbond,
+        false,
+      ) => write!(
         f,
         "{NUVOTON_EXPERIMENTAL_FAILURE_LEAD} {chip_label} {NUVOTON_EXPERIMENTAL_FAILURE_TAIL}: {detail}"
       ),
@@ -268,6 +280,10 @@ impl std::fmt::Display for ChipFailure {
       (true, SuperIoVendor::Fintek, true) => write!(
         f,
         "{FINTEK_EXPERIMENTAL_NON_COMPONENT_FAILURE_PREFIX} ({chip_label}): {detail}"
+      ),
+      (true, SuperIoVendor::Winbond, true) => write!(
+        f,
+        "{WINBOND_EXPERIMENTAL_NON_COMPONENT_FAILURE_PREFIX} ({chip_label}): {detail}"
       ),
     }
   }
@@ -383,7 +399,7 @@ pub(crate) struct MotherboardSensorReadout {
 
 /// Read live motherboard temperature and fan RPM values, and the `0xD421` and
 /// `0xD121` supply-pin voltages, through the scoped Nuvoton normal-HM, Fintek
-/// hardware-monitor or ITE Environment Controller path.
+/// or Winbond hardware-monitor, or ITE Environment Controller path.
 ///
 /// Implemented from:
 /// - docs/specs/sensors/pawnio-interface.md revision 7
@@ -402,6 +418,7 @@ pub(crate) struct MotherboardSensorReadout {
 /// - docs/specs/sensors/superio-ite-it8728f-ex-ga-b75m-d3h-fans.md revision 3
 /// - docs/specs/sensors/superio-fintek-f71882-f71889.md revision 2 (revision 1
 ///   facts, plus "Rediscovery eligibility")
+/// - docs/specs/sensors/superio-winbond-w83627dhg.md revision 1
 ///
 /// No other external sensor implementation source was used.
 pub(crate) struct MotherboardSensorSampler {
@@ -532,10 +549,12 @@ impl<B: SuperIoBackend> MotherboardSamplerCore<B> {
     let Some(active) = self.active.as_mut() else {
       return Err(self.rediscovery.lock().current_failure());
     };
-    let result = active.sample(&self.backend);
+    // The cadence state is locked before the sample acquires the ISA mutex,
+    // the same order a discovery attempt uses.
+    let mut state = self.rediscovery.lock();
+    let result = active.sample(&self.backend, state.owed_cleanup_mut());
     // R5: a successful sample resets the backoff. A failed sample on a cached
     // path is not a discovery failure and starts no attempt (R1).
-    let mut state = self.rediscovery.lock();
     state.record_sample(&result);
     if let Err(reason) = &result
       && reason.invalidates_cached_path()
@@ -704,6 +723,8 @@ enum ActiveMotherboardSensors<C: LpcIoOps> {
   NuvotonSmiovt(ActiveNuvotonSmiovtSensors<C>),
   /// Fintek F71882 and F71889.
   Fintek(ActiveFintekSensors<C>),
+  /// Winbond W83627DHG and W83627DHG-P / W83527HG.
+  Winbond(ActiveWinbondSensors<C>),
   Ite(ActiveIteMotherboardSensors<C>),
 }
 
@@ -812,8 +833,8 @@ fn record_probe_failure(
 impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
   /// The discovery transaction under the caller's ISA mutex: first the owed
   /// cleanup of each slot, then both slots in order with the Nuvoton bank 4,
-  /// Nuvoton source-selected, Fintek (the same configuration keys) and ITE
-  /// probes.
+  /// Nuvoton source-selected, Fintek and Winbond (the same configuration
+  /// keys) and ITE probes.
   ///
   /// No path is cached while a cleanup is owed. An entry-key or exit write
   /// that fails on any probe ends the attempt at once with that eligible
@@ -868,6 +889,21 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
         return Ok(Self::Fintek(ActiveFintekSensors::new(client, discovered)));
       }
 
+      let winbond = ActiveWinbondSensors::probe_slot(&client, slot, owed);
+      if winbond.withheld_exit() {
+        // As for Fintek: the chip was left in configuration mode on purpose,
+        // so no later probe writes to this slot in this attempt.
+        continue;
+      }
+      if let Some(discovered) = winbond.settle(
+        slot,
+        ConfigurationSequence::NuvotonLineage,
+        owed,
+        &mut last_error,
+      )? {
+        return Ok(Self::Winbond(ActiveWinbondSensors::new(client, discovered)));
+      }
+
       if let Some(discovered) = ActiveIteMotherboardSensors::probe_slot(&client, slot)
         .settle(slot, ConfigurationSequence::Ite, owed, &mut last_error)?
       {
@@ -888,6 +924,7 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
       Self::Nuvoton(_) => SensorSupport::Supported,
       Self::NuvotonSmiovt(active) => active.fan_support(),
       Self::Fintek(active) => active.fan_support(),
+      Self::Winbond(active) => active.fan_support(),
       Self::Ite(active) if !active.profile.fan_registers.is_empty() => {
         SensorSupport::Supported
       }
@@ -895,14 +932,19 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
     }
   }
 
+  /// One sample transaction on the cached path. `owed` is the owed state
+  /// that outlives every path; only the Winbond path uses it, for its owed
+  /// bank-select restore.
   fn sample(
     &mut self,
     backend: &impl SuperIoBackend,
+    owed: &mut OwedCleanup,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
     match self {
       Self::Nuvoton(active) => active.sample(backend),
       Self::NuvotonSmiovt(active) => active.sample(backend),
       Self::Fintek(active) => active.sample(backend),
+      Self::Winbond(active) => active.sample(backend, owed),
       Self::Ite(active) => active.sample(backend),
     }
   }
@@ -915,6 +957,7 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
       ),
       Self::NuvotonSmiovt(active) => active.diagnostic_summary(),
       Self::Fintek(active) => active.diagnostic_summary(),
+      Self::Winbond(active) => active.diagnostic_summary(),
       Self::Ite(active) => {
         let mut summary = format!(
           "active chip={} slot={} ec_base=0x{:04X}",
