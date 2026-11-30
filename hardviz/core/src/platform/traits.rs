@@ -1,4 +1,5 @@
 use crate::enums::error::PlatformError;
+use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::models;
 use async_trait::async_trait;
 
@@ -130,6 +131,16 @@ pub trait SensorPlatform: Send + Sync {
 
   /// Sample live motherboard temperature and fan readings.
   fn sample_motherboard_sensors(&self) -> models::MotherboardSensorCollection;
+
+  /// This platform's External Sensor Device providers, handed once to the
+  /// on-demand [`crate::collector::ExternalSensorDeviceCollector`] that owns
+  /// them. Platforms without one return none, which the collector reports
+  /// as Unsupported.
+  fn external_sensor_device_providers(
+    &self,
+  ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
+    Vec::new()
+  }
 }
 
 /// Trait that defines process elevation operations.

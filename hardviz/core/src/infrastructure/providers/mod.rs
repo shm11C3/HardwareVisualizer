@@ -1,4 +1,5 @@
 pub mod environmental;
+pub mod external_sensor_device;
 pub mod smartctl;
 pub mod switchbot_meter;
 pub mod sysinfo_provider;

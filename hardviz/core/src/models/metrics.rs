@@ -154,7 +154,7 @@ pub struct MotherboardTemperature {
   pub source: String,
 }
 
-/// Display classification for one motherboard fan-speed reading.
+/// Display classification for one fan-speed reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FanSpeedStatus {
   Active,
