@@ -381,8 +381,8 @@ pub(crate) struct MotherboardSensorReadout {
   pub(crate) fan_support: SensorSupport,
 }
 
-/// Read live motherboard temperature and fan RPM values, and the `0xD421`
-/// supply-pin voltages, through the scoped Nuvoton normal-HM, Fintek
+/// Read live motherboard temperature and fan RPM values, and the `0xD421` and
+/// `0xD121` supply-pin voltages, through the scoped Nuvoton normal-HM, Fintek
 /// hardware-monitor or ITE Environment Controller path.
 ///
 /// Implemented from:
@@ -392,6 +392,8 @@ pub(crate) struct MotherboardSensorReadout {
 /// - docs/specs/sensors/superio-nuvoton-nct67xx.md revision 10
 /// - docs/specs/sensors/superio-nuvoton-nct6796d-supply-voltages.md revision 2
 ///   (the `0xD421` supply-pin voltages)
+/// - docs/specs/sensors/superio-nuvoton-nct6793d-supply-voltages.md revision 1
+///   (the `0xD121` supply-pin voltages)
 /// - docs/specs/sensors/superio-nuvoton-nct6775-nct6776-nct610x.md revision 2
 /// - docs/specs/sensors/superio-ite-it86xx-it87xx.md revision 3
 /// - docs/specs/sensors/superio-ite-primary-lpc-expansion.md revision 7 for
@@ -1010,10 +1012,11 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       }
     };
 
-    // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2: the voltage steps
+    // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2 and
+    // `superio-nuvoton-nct6793d-supply-voltages.md` rev 1: the voltage steps
     // continue the same sample transaction after the S2 reads.
-    if self.profile.supply_voltages {
-      let (voltages, voltage_diagnostics) = self.sample_supply_voltages(now);
+    if let Some(supply) = self.profile.supply_voltages {
+      let (voltages, voltage_diagnostics) = self.sample_supply_voltages(supply, now);
       sample.voltages = voltages;
       partial_failures.extend(voltage_diagnostics);
     }
