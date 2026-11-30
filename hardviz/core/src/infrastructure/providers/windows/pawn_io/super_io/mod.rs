@@ -14,6 +14,8 @@
 //! - `docs/specs/sensors/superio-nuvoton-nct67xx.md` revision 10
 //! - `docs/specs/sensors/superio-nuvoton-nct6796d-supply-voltages.md`
 //!   revision 2
+//! - `docs/specs/sensors/superio-nuvoton-nct6793d-supply-voltages.md`
+//!   revision 1
 //! - `docs/specs/sensors/superio-nuvoton-nct6775-nct6776-nct610x.md`
 //!   revision 2
 //! - `docs/specs/sensors/superio-ite-it86xx-it87xx.md` revision 3

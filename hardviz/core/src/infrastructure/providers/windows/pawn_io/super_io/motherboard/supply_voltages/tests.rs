@@ -3,6 +3,7 @@
 //! the sampler with a controllable monotonic clock: a discovery attempt caches
 //! the `0xD421` path at 0 ms and every later request is a sample transaction
 //! on that path. All register values are synthetic, not hardware observations.
+//! The [`nct6793d`] module runs the `0xD121` cases on the same fake bus.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -13,6 +14,8 @@ use super::super::rediscovery::test_support::{BusEvent, TestBackend};
 use super::super::{LpcIoOps, MotherboardSamplerCore};
 use super::*;
 use crate::models::{MotherboardSensorSample, SensorAvailability};
+
+mod nct6793d;
 
 const D421: u16 = 0xD421;
 const CHIP_LABEL: &str = "NCT6796D/NCT6796D-E";
@@ -322,16 +325,26 @@ fn all_have_reason(sample: &MotherboardSensorSample, expected: &str) -> bool {
     .all(|reason| reason.as_deref() == Some(expected))
 }
 
-/// Whether every listed slot is unavailable with an experimental failure that
-/// names `operation`.
+/// Whether every listed slot is unavailable with an experimental `0xD421`
+/// failure that names `operation`.
 fn experimental_failures(reasons: &[Option<String>], operation: &str) -> bool {
+  experimental_failures_of(CHIP_LABEL, reasons, operation)
+}
+
+/// Whether every listed slot is unavailable with an experimental failure of
+/// the `chip_label` path that names `operation`.
+fn experimental_failures_of(
+  chip_label: &str,
+  reasons: &[Option<String>],
+  operation: &str,
+) -> bool {
   reasons.iter().all(|reason| {
     reason.as_deref().is_some_and(|reason| {
-      reason
-        .starts_with("Experimental NCT6796D/NCT6796D-E motherboard sensor path failed")
-        && reason.contains(&format!(
-          "experimental supply-voltage read failed: {operation} failed"
-        ))
+      reason.starts_with(&format!(
+        "Experimental {chip_label} motherboard sensor path failed"
+      )) && reason.contains(&format!(
+        "experimental supply-voltage read failed: {operation} failed"
+      ))
     })
   })
 }

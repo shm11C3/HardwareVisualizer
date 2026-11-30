@@ -1,11 +1,14 @@
-//! Pure facts, decode and freshness rule for the internally divided supply-pin
-//! voltages of the Nuvoton NCT6796D / NCT6796D-E (exact raw chip ID `0xD421`).
+//! Pure facts, decode and publication rules for the internally divided
+//! supply-pin voltages of the Nuvoton NCT6796D / NCT6796D-E (exact raw chip ID
+//! `0xD421`) and NCT6793D (exact raw chip ID `0xD121`).
 //!
 //! Implemented from:
 //! - `docs/specs/sensors/superio-nuvoton-nct6796d-supply-voltages.md`
-//!   revision 2
+//!   revision 2 (`0xD421`)
+//! - `docs/specs/sensors/superio-nuvoton-nct6793d-supply-voltages.md`
+//!   revision 1 (`0xD121`)
 //! - `docs/specs/sensors/superio-access.md` revision 5, for the sampler
-//!   lifetime terms of the freshness rule
+//!   lifetime terms of the freshness and publication rules
 //!
 //! No other external sensor source was used.
 
@@ -34,6 +37,7 @@ const SUPPLY_PIN_MILLIVOLTS_PER_CODE: u32 = 16;
 /// fact.
 pub(super) const SUPPLY_VOLTAGE_FRESHNESS_INTERVAL: Duration = Duration::from_millis(704);
 /// Gate reads of two consecutive samples further apart than this end the run.
+/// The NCT6796D policy value, adopted by the NCT6793D publication rule.
 pub(super) const SUPPLY_VOLTAGE_MAX_SAMPLE_GAP: Duration = Duration::from_secs(5);
 
 /// Which gate run decides whether an input's byte is fresh.
@@ -56,11 +60,29 @@ pub(super) struct SupplyVoltageInput {
   pub(super) gate: SupplyVoltageGate,
 }
 
+/// How a chip's scope decides that a byte read under a satisfied monitor gate
+/// may be decoded. Each variant is the rule of one specification; neither is a
+/// chip fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SupplyVoltagePublication {
+  /// `superio-nuvoton-nct6796d-supply-voltages.md` revision 2: the sample
+  /// also reads bank 0 `0x5D`, keeps a monitor run and a battery run, and
+  /// publishes an input once its run has lasted 704 ms, twice the stated
+  /// monitor cycle.
+  MonitorAndBatteryFreshness,
+  /// `superio-nuvoton-nct6793d-supply-voltages.md` revision 1: the datasheet
+  /// states no monitor cycle time, so the sample reads no battery gate, keeps
+  /// one monitor run, and publishes in every sample that extends a run an
+  /// earlier sample started. The rule counts samples and has no time bound.
+  MonitorRunAfterItsFirstSample,
+}
+
 /// The supply-pin voltage scope of one chip profile: the inputs its sample
-/// transaction reads, in output order.
+/// transaction reads, in output order, and the rule that publishes them.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NuvotonSupplyVoltageProfile {
   pub(super) inputs: &'static [SupplyVoltageInput],
+  pub(super) publication: SupplyVoltagePublication,
 }
 
 /// The `0xD421` scope of `superio-nuvoton-nct6796d-supply-voltages.md`
@@ -68,6 +90,16 @@ pub(crate) struct NuvotonSupplyVoltageProfile {
 pub(super) const NCT6796D_SUPPLY_VOLTAGES: NuvotonSupplyVoltageProfile =
   NuvotonSupplyVoltageProfile {
     inputs: &NCT6796D_SUPPLY_VOLTAGE_INPUTS,
+    publication: SupplyVoltagePublication::MonitorAndBatteryFreshness,
+  };
+
+/// The `0xD121` scope of `superio-nuvoton-nct6793d-supply-voltages.md`
+/// revision 1. `VBAT` stays disabled on this chip, so its gate and value
+/// registers are never read.
+pub(super) const NCT6793D_SUPPLY_VOLTAGES: NuvotonSupplyVoltageProfile =
+  NuvotonSupplyVoltageProfile {
+    inputs: &NCT6793D_SUPPLY_VOLTAGE_INPUTS,
+    publication: SupplyVoltagePublication::MonitorRunAfterItsFirstSample,
   };
 
 /// The four supply pins in register order, which is also the output order.
@@ -94,6 +126,28 @@ const NCT6796D_SUPPLY_VOLTAGE_INPUTS: [SupplyVoltageInput; 4] = [
     label: "VBAT",
     register: 0x88,
     gate: SupplyVoltageGate::Battery,
+  },
+];
+
+/// The three NCT6793D supply pins in register order, which is also the output
+/// order. The labels are the same pin mnemonics as on the NCT6796D, so each
+/// pin has one identity across both chips. A later `VBAT` would be appended
+/// after `3VSB`.
+const NCT6793D_SUPPLY_VOLTAGE_INPUTS: [SupplyVoltageInput; 3] = [
+  SupplyVoltageInput {
+    label: "AVSB",
+    register: 0x82,
+    gate: SupplyVoltageGate::Monitor,
+  },
+  SupplyVoltageInput {
+    label: "3VCC",
+    register: 0x83,
+    gate: SupplyVoltageGate::Monitor,
+  },
+  SupplyVoltageInput {
+    label: "3VSB",
+    register: 0x87,
+    gate: SupplyVoltageGate::Monitor,
   },
 ];
 
@@ -140,6 +194,21 @@ impl GateRun {
   /// 5 s earlier. Returns whether the run has lasted at least 704 ms, so that
   /// this sample's bytes may be decoded.
   pub(super) fn extend(&mut self, gate_read_at: Instant) -> bool {
+    self.record(gate_read_at);
+    self.is_fresh_at(gate_read_at)
+  }
+
+  /// Extend the run with a satisfied gate read at `gate_read_at`, starting a
+  /// new run when none is open or when the previous gate read is more than
+  /// 5 s earlier. Returns whether an earlier sample started the run, so that
+  /// this sample's bytes may be decoded under the NCT6793D publication rule.
+  pub(super) fn extend_after_its_first_sample(&mut self, gate_read_at: Instant) -> bool {
+    self.record(gate_read_at)
+  }
+
+  /// Record a satisfied gate read and return whether it continued the open
+  /// run rather than starting a new one.
+  fn record(&mut self, gate_read_at: Instant) -> bool {
     let continues = self.continues_at(gate_read_at);
     let started_at = match self.started_at {
       Some(started_at) if continues => started_at,
@@ -147,7 +216,7 @@ impl GateRun {
     };
     self.started_at = Some(started_at);
     self.last_gate_read_at = Some(gate_read_at);
-    self.is_fresh_at(gate_read_at)
+    continues
   }
 
   /// Whether the open run started at least 704 ms before `gate_read_at`.
@@ -455,5 +524,75 @@ mod tests {
     assert!(!runs.monitor.is_open() && !runs.battery.is_open());
     assert!(!runs.monitor.extend(at(origin, 3_200)));
     assert!(runs.monitor.extend(at(origin, 4_800)));
+  }
+
+  // NCT6793D "Input identity and ordering" and synthetic case "VBAT".
+  #[test]
+  fn nct6793d_inputs_are_three_monitor_gated_pins_in_register_order() {
+    let inputs: Vec<_> = NCT6793D_SUPPLY_VOLTAGES
+      .inputs
+      .iter()
+      .map(|input| (input.label, input.register, input.gate))
+      .collect();
+    assert_eq!(
+      inputs,
+      [
+        ("AVSB", 0x82, SupplyVoltageGate::Monitor),
+        ("3VCC", 0x83, SupplyVoltageGate::Monitor),
+        ("3VSB", 0x87, SupplyVoltageGate::Monitor),
+      ]
+    );
+    assert_eq!(
+      NCT6793D_SUPPLY_VOLTAGES.publication,
+      SupplyVoltagePublication::MonitorRunAfterItsFirstSample
+    );
+    assert_eq!(
+      NCT6796D_SUPPLY_VOLTAGES.publication,
+      SupplyVoltagePublication::MonitorAndBatteryFreshness
+    );
+  }
+
+  // NCT6793D publication rule, synthetic cases "First sample" and "Close
+  // samples": the rule counts samples and has no time bound.
+  #[test]
+  fn a_run_publishes_from_its_second_sample_without_a_time_bound() {
+    let origin = Instant::now();
+    let mut run = GateRun::default();
+    assert!(!run.extend_after_its_first_sample(at(origin, 0)));
+    assert!(run.extend_after_its_first_sample(at(origin, 1)));
+    assert!(run.extend_after_its_first_sample(at(origin, 300)));
+  }
+
+  // NCT6793D publication rule, "Other run ends": the gap must exceed 5 s.
+  #[test]
+  fn a_second_sample_more_than_five_seconds_later_starts_a_new_run() {
+    let origin = Instant::now();
+    let mut run = GateRun::default();
+    run.extend_after_its_first_sample(at(origin, 0));
+    assert!(
+      run.extend_after_its_first_sample(at(origin, 5_000)),
+      "exactly 5 s keeps the run"
+    );
+    assert!(
+      !run.extend_after_its_first_sample(at(origin, 10_001)),
+      "above 5 s starts a new run"
+    );
+    assert!(run.extend_after_its_first_sample(at(origin, 10_002)));
+  }
+
+  // NCT6793D publication rule, "Run start": an ended run restarts at the next
+  // satisfied gate read, which does not publish.
+  #[test]
+  fn an_ended_run_withholds_its_next_first_sample() {
+    let origin = Instant::now();
+    let mut run = GateRun::default();
+    run.extend_after_its_first_sample(at(origin, 0));
+    assert!(run.extend_after_its_first_sample(at(origin, 1_600)));
+
+    run.end();
+
+    assert!(!run.is_open());
+    assert!(!run.extend_after_its_first_sample(at(origin, 3_200)));
+    assert!(run.extend_after_its_first_sample(at(origin, 4_800)));
   }
 }

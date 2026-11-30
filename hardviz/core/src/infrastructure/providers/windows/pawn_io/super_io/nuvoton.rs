@@ -8,7 +8,7 @@
 
 use super::is_plausible_super_io_temperature;
 use super::nuvoton_supply_voltage::{
-  NCT6796D_SUPPLY_VOLTAGES, NuvotonSupplyVoltageProfile,
+  NCT6793D_SUPPLY_VOLTAGES, NCT6796D_SUPPLY_VOLTAGES, NuvotonSupplyVoltageProfile,
 };
 use crate::models::{FanSpeedStatus, SensorEnablement};
 
@@ -146,8 +146,10 @@ pub struct NuvotonHmProfile {
   /// Normal HM base validation applied after reading `CR60/61`.
   pub hm_base_check: NuvotonHmBaseCheck,
   /// The internally divided supply-pin voltages the sample transaction
-  /// continues with (`superio-nuvoton-nct6796d-supply-voltages.md`
-  /// revision 2), or `None`. Only the exact `0xD421` row reads them.
+  /// continues with, or `None`. Only the exact `0xD421` row
+  /// (`superio-nuvoton-nct6796d-supply-voltages.md` revision 2) and the exact
+  /// `0xD121` row (`superio-nuvoton-nct6793d-supply-voltages.md` revision 1)
+  /// read them.
   pub supply_voltages: Option<&'static NuvotonSupplyVoltageProfile>,
 }
 
@@ -278,7 +280,8 @@ const NUVOTON_HM_PROFILES: [NuvotonProfileEntry; 15] = [
     },
   ),
   // The `0xD421` lock gate rests on S1 p. 376 alone (revision 9). Its supply-pin
-  // voltages are the only voltages any row reads.
+  // voltages and those of the exact `0xD121` row are the only voltages any row
+  // reads.
   exact_id(
     0xD421,
     NuvotonHmProfile {
@@ -294,7 +297,13 @@ const NUVOTON_HM_PROFILES: [NuvotonProfileEntry; 15] = [
   exact_id(0xC803, experimental_profile("NCT6791D", 6, true)),
   exact_id(0xC911, experimental_profile("NCT6792D", 6, true)),
   exact_id(0xC913, experimental_profile("NCT6792D", 6, true)),
-  exact_id(0xD121, experimental_profile("NCT6793D", 6, true)),
+  exact_id(
+    0xD121,
+    NuvotonHmProfile {
+      supply_voltages: Some(&NCT6793D_SUPPLY_VOLTAGES),
+      ..experimental_profile("NCT6793D", 6, true)
+    },
+  ),
   exact_id(0xD352, experimental_profile("NCT6795D", 6, true)),
   exact_id(0xD423, experimental_profile("NCT6796D", 7, true)),
   exact_id(
@@ -980,17 +989,29 @@ mod tests {
     assert!(!is_nct6701d_usable_hm_base(0xFFFF));
   }
 
-  // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2, synthetic case
-  // "Other chip": only the exact `0xD421` row reads the supply-pin voltages.
+  // Synthetic case "Other chip" of `superio-nuvoton-nct6796d-supply-voltages.md`
+  // rev 2 and `superio-nuvoton-nct6793d-supply-voltages.md` rev 1: only the
+  // exact `0xD421` and `0xD121` rows read the supply-pin voltages, each with
+  // its own scope.
   #[test]
-  fn only_the_exact_d421_row_reads_supply_voltages() {
+  fn only_the_exact_d421_and_d121_rows_read_supply_voltages() {
     for raw_chip_id in 0x0000..=0xFFFF_u16 {
-      let reads_voltages = nuvoton_hm_profile(raw_chip_id)
-        .is_some_and(|profile| profile.supply_voltages.is_some());
-      assert_eq!(reads_voltages, raw_chip_id == 0xD421, "0x{raw_chip_id:04X}");
+      let expected = match raw_chip_id {
+        0xD421 => Some(&NCT6796D_SUPPLY_VOLTAGES),
+        0xD121 => Some(&NCT6793D_SUPPLY_VOLTAGES),
+        _ => None,
+      };
+      let supply_voltages =
+        nuvoton_hm_profile(raw_chip_id).and_then(|profile| profile.supply_voltages);
+      assert_eq!(supply_voltages, expected, "0x{raw_chip_id:04X}");
     }
-    assert!(nuvoton_hm_profile(0xD423).is_some());
-    assert!(nuvoton_hm_profile(0xD802).is_some());
+    // The other chips keep their temperature and fan profiles.
+    for raw_chip_id in [0xD120, 0xD122, 0xD352, 0xD423, 0xD802] {
+      assert!(
+        nuvoton_hm_profile(raw_chip_id).is_some(),
+        "0x{raw_chip_id:04X}"
+      );
+    }
   }
 
   #[test]
