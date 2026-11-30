@@ -87,9 +87,12 @@ impl<C: Clock> NzxtKraken2HwmonProvider<C> {
   }
 
   fn sample_devices(&mut self) -> Result<Vec<(String, Reading)>, String> {
+    // Enumerate before taking the tracked endpoints: a failed listing does not
+    // show that the coolers went away, so their resume rules are kept.
+    let devices = matching_hid_devices(&self.sysfs)?;
     let mut previous = std::mem::take(&mut self.endpoints);
     let mut readings = Vec::new();
-    for (name, device) in matching_hid_devices(&self.sysfs)? {
+    for (name, device) in devices {
       let Some(endpoint) = qualify(&self.sysfs, &device) else {
         readings.push((name, Reading::NotQualified));
         continue;
@@ -793,6 +796,40 @@ mod tests {
       &driver_link,
     )
     .unwrap();
+    provider.advance(1);
+    assert_eq!(
+      only(&provider.sample().unwrap()).availability,
+      unavailable(ExternalSensorDeviceUnavailableReason::AwaitingFreshReadings)
+    );
+  }
+
+  #[test]
+  fn a_failed_listing_keeps_the_resume_rule_and_an_empty_listing_clears_it() {
+    let fixture = Fixture::kraken();
+    let mut provider = fixture.provider();
+    assert_eq!(values(only(&provider.sample_past_hold())), s13_values());
+    let listing = fixture.sysfs.join("bus/hid/devices");
+    let aside = fixture.sysfs.join("bus/hid/devices-aside");
+
+    // A file where the HID device listing belongs fails to open.
+    fs::rename(&listing, &aside).unwrap();
+    fs::write(&listing, "").unwrap();
+    provider.advance(1);
+    assert!(provider.sample().is_err());
+
+    // The cooler is still tracked, so it publishes without a new hold.
+    fs::remove_file(&listing).unwrap();
+    fs::rename(&aside, &listing).unwrap();
+    provider.advance(1);
+    assert_eq!(values(only(&provider.sample().unwrap())), s13_values());
+
+    // A listing that opens without the cooler forgets it.
+    fs::rename(&listing, &aside).unwrap();
+    fs::create_dir(&listing).unwrap();
+    provider.advance(1);
+    assert_eq!(provider.sample(), Ok(Vec::new()));
+    fs::remove_dir(&listing).unwrap();
+    fs::rename(&aside, &listing).unwrap();
     provider.advance(1);
     assert_eq!(
       only(&provider.sample().unwrap()).availability,
