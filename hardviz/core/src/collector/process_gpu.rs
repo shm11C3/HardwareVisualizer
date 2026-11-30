@@ -45,8 +45,12 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+  mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -101,6 +105,10 @@ struct BackgroundAccumulator {
   /// When the demand started. An interval that began earlier is not counted:
   /// part of it passed while nobody demanded usage.
   since: Instant,
+  /// Earliest instant at which the next background refresh is due. Updated
+  /// whenever any refresh completes (or checks `last_refresh`) so the 1 Hz
+  /// collector loop skips `spawn_blocking` until the interval elapses.
+  next_refresh_due: Option<Instant>,
   usage: ProcessGpuUsage,
 }
 
@@ -172,11 +180,12 @@ impl ProcessGpuCollector {
   }
 
   fn set_background_demand_at(&self, demanded: bool, now: Instant) {
-    let mut background = self.background.lock().unwrap();
+    let mut background = lock_unpoisoned(&self.background);
     match (demanded, background.is_some()) {
       (true, false) => {
         *background = Some(BackgroundAccumulator {
           since: now,
+          next_refresh_due: None,
           usage: ProcessGpuUsage::new(),
         });
       }
@@ -185,13 +194,25 @@ impl ProcessGpuCollector {
     }
   }
 
-  /// Queues a background refresh while background demand is on and none is
-  /// already queued. Never waits for a refresh in progress, so the collector
-  /// loop can call it on its async worker.
+  /// Queues a background refresh while background demand is on, the cadence
+  /// window has elapsed, and none is already queued. Never waits for a refresh
+  /// in progress, so the collector loop can call it on its async worker.
   pub fn begin_background_refresh(self: &Arc<Self>) -> Option<BackgroundRefresh> {
-    if self.background.lock().unwrap().is_none()
-      || self.background_refresh_pending.swap(true, Ordering::AcqRel)
+    self.begin_background_refresh_at(Instant::now())
+  }
+
+  fn begin_background_refresh_at(
+    self: &Arc<Self>,
+    now: Instant,
+  ) -> Option<BackgroundRefresh> {
     {
+      let background = lock_unpoisoned(&self.background);
+      let accumulator = background.as_ref()?;
+      if accumulator.next_refresh_due.is_some_and(|due| now < due) {
+        return None;
+      }
+    }
+    if self.background_refresh_pending.swap(true, Ordering::AcqRel) {
       return None;
     }
     Some(BackgroundRefresh {
@@ -204,14 +225,23 @@ impl ProcessGpuCollector {
     clock: impl Fn() -> Instant,
     collect: impl FnOnce(&mut System, &mut ProcessGpuReadings) -> ProcessGpuReadings,
   ) {
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     let requested_at = clock();
     // Checked under the lock: a live read may have refreshed meanwhile.
     let due = state
       .last_refresh
       .is_none_or(|at| requested_at.duration_since(at) >= BACKGROUND_REFRESH_INTERVAL);
-    if !due || self.background.lock().unwrap().is_none() {
-      return;
+    {
+      let mut background = lock_unpoisoned(&self.background);
+      let Some(accumulator) = background.as_mut() else {
+        return;
+      };
+      if !due {
+        accumulator.next_refresh_due = state
+          .last_refresh
+          .map(|at| at + BACKGROUND_REFRESH_INTERVAL);
+        return;
+      }
     }
     let (completed_at, readings) =
       state.refresh(requested_at, clock, collect, &self.background);
@@ -222,10 +252,7 @@ impl ProcessGpuCollector {
   /// Takes the usage accumulated since the previous call. Empty while no
   /// background consumer demands it. Never waits for a refresh in progress.
   pub fn take_background_usage(&self) -> ProcessGpuUsage {
-    self
-      .background
-      .lock()
-      .unwrap()
+    lock_unpoisoned(&self.background)
       .as_mut()
       .map(|background| std::mem::take(&mut background.usage))
       .unwrap_or_default()
@@ -246,7 +273,7 @@ impl ProcessGpuCollector {
     // The lock is held across the refresh on purpose: concurrent callers
     // serialize here, and whoever loses the race finds a fresh reading
     // inside the interval guard instead of refreshing again.
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     let requested_at = clock();
 
     if let Some((collected_at, reading)) = &state.last_reading
@@ -293,17 +320,19 @@ impl CollectorState {
     } else {
       collected
     };
-    if let Some(start) = interval_start
-      && let Some(background) = background.lock().unwrap().as_mut()
-      && start >= background.since
-    {
-      let seconds = completed_at.duration_since(start).as_secs_f64();
-      for (key, usage) in &readings {
-        background
-          .usage
-          .entry(*key)
-          .or_default()
-          .add(*usage, seconds);
+    if let Some(background) = lock_unpoisoned(background).as_mut() {
+      background.next_refresh_due = Some(completed_at + BACKGROUND_REFRESH_INTERVAL);
+      if let Some(start) = interval_start
+        && start >= background.since
+      {
+        let seconds = completed_at.duration_since(start).as_secs_f64();
+        for (key, usage) in &readings {
+          background
+            .usage
+            .entry(*key)
+            .or_default()
+            .add(*usage, seconds);
+        }
       }
     }
     (completed_at, readings)
@@ -330,8 +359,8 @@ fn refresh_gpu_usage(
         .map(|usage| ((pid.as_u32(), process.start_time()), usage))
     })
     .collect();
-  let previous = std::mem::replace(previous_raw, raw.clone());
   if cfg!(target_os = "macos") {
+    let previous = std::mem::replace(previous_raw, raw.clone());
     drop_retained_readings(raw, &previous)
   } else {
     raw
@@ -746,5 +775,65 @@ mod tests {
 
     release_tx.send(()).unwrap();
     reader.join().unwrap();
+  }
+
+  #[test]
+  fn begin_background_refresh_skips_dispatch_until_cadence_elapses() {
+    let collector = Arc::new(demanded_collector());
+    let t0 = Instant::now();
+
+    assert!(collector.begin_background_refresh_at(t0).is_some());
+    collector.refresh_background_with(|| t0, |_, _| HashMap::new());
+
+    assert!(
+      collector
+        .begin_background_refresh_at(t0 + BACKGROUND_REFRESH_INTERVAL / 2)
+        .is_none(),
+      "inside the 10 s cadence window, no blocking task should be queued"
+    );
+    assert!(
+      collector
+        .begin_background_refresh_at(t0 + BACKGROUND_REFRESH_INTERVAL)
+        .is_some(),
+      "once the cadence elapses, queuing resumes"
+    );
+  }
+
+  #[test]
+  fn live_refresh_advances_background_dispatch_cadence() {
+    let collector = Arc::new(demanded_collector());
+    let t0 = Instant::now();
+
+    collector.read_with(|| t0, |_, _| HashMap::new());
+
+    assert!(
+      collector
+        .begin_background_refresh_at(
+          t0 + BACKGROUND_REFRESH_INTERVAL - Duration::from_secs(1)
+        )
+        .is_none(),
+      "a live refresh satisfies the background cadence too"
+    );
+    assert!(
+      collector
+        .begin_background_refresh_at(t0 + BACKGROUND_REFRESH_INTERVAL)
+        .is_some()
+    );
+  }
+
+  #[test]
+  fn poisoned_state_lock_recovers_without_panicking() {
+    let collector = Arc::new(demanded_collector());
+    let poisoned = Arc::clone(&collector);
+    let _ = std::thread::spawn(move || {
+      let _guard = poisoned.state.lock().unwrap();
+      panic!("simulated collector panic");
+    })
+    .join();
+
+    assert!(collector.state.is_poisoned());
+    let t0 = Instant::now();
+    let reading = collector.read_with(|| t0, |_, _| HashMap::from([((1, 1), 12.0)]));
+    assert_eq!(reading.get(&(1, 1)), Some(&12.0));
   }
 }
