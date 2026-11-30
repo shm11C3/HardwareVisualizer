@@ -56,11 +56,25 @@ pub(super) struct SupplyVoltageInput {
   pub(super) gate: SupplyVoltageGate,
 }
 
+/// The supply-pin voltage scope of one chip profile: the inputs its sample
+/// transaction reads, in output order.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct NuvotonSupplyVoltageProfile {
+  pub(super) inputs: &'static [SupplyVoltageInput],
+}
+
+/// The `0xD421` scope of `superio-nuvoton-nct6796d-supply-voltages.md`
+/// revision 2.
+pub(super) const NCT6796D_SUPPLY_VOLTAGES: NuvotonSupplyVoltageProfile =
+  NuvotonSupplyVoltageProfile {
+    inputs: &NCT6796D_SUPPLY_VOLTAGE_INPUTS,
+  };
+
 /// The four supply pins in register order, which is also the output order.
 /// `AVSB` is the analog +3.3 V supply pin, `3VCC` the +3.3 V host-interface
 /// supply pin, `3VSB` the +3.3 V standby supply pin and `VBAT` the battery
 /// supply pin of the chip.
-pub(super) const NCT6796D_SUPPLY_VOLTAGE_INPUTS: [SupplyVoltageInput; 4] = [
+const NCT6796D_SUPPLY_VOLTAGE_INPUTS: [SupplyVoltageInput; 4] = [
   SupplyVoltageInput {
     label: "AVSB",
     register: 0x82,
@@ -89,7 +103,7 @@ pub(super) const NCT6796D_SUPPLY_VOLTAGE_INPUTS: [SupplyVoltageInput; 4] = [
 /// pin may be at or above full scale, and the bottom code is not published as
 /// a measurement. Every other code is an exact `raw × 16` mV, from 16 mV to
 /// 4064 mV, with no further scaling, nominal comparison or tolerance check.
-pub(super) const fn decode_nct6796d_supply_pin_millivolts(raw: u8) -> Option<u32> {
+pub(super) const fn decode_nuvoton_supply_pin_millivolts(raw: u8) -> Option<u32> {
   match raw {
     0x00 | 0xFF => None,
     code => Some(code as u32 * SUPPLY_PIN_MILLIVOLTS_PER_CODE),
@@ -243,24 +257,24 @@ mod tests {
   // Synthetic cases for implementation review, "Nominal".
   #[test]
   fn nominal_bytes_decode_to_the_pin_voltage() {
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xCE), Some(3296));
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xCF), Some(3312));
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xD0), Some(3328));
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xBC), Some(3008));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xCE), Some(3296));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xCF), Some(3312));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xD0), Some(3328));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xBC), Some(3008));
   }
 
   // Synthetic cases, "Range ends".
   #[test]
   fn range_ends_decode_to_16_and_4064_millivolts() {
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0x01), Some(16));
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xFE), Some(4064));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0x01), Some(16));
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xFE), Some(4064));
   }
 
   // Synthetic cases, "Invalid codes".
   #[test]
   fn bottom_and_top_codes_are_unavailable() {
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0x00), None);
-    assert_eq!(decode_nct6796d_supply_pin_millivolts(0xFF), None);
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0x00), None);
+    assert_eq!(decode_nuvoton_supply_pin_millivolts(0xFF), None);
   }
 
   #[test]

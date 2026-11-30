@@ -1012,8 +1012,8 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
 
     // `superio-nuvoton-nct6796d-supply-voltages.md` rev 2: the voltage steps
     // continue the same sample transaction after the S2 reads.
-    if self.profile.supply_voltages {
-      let (voltages, voltage_diagnostics) = self.sample_supply_voltages(now);
+    if let Some(supply) = self.profile.supply_voltages {
+      let (voltages, voltage_diagnostics) = self.sample_supply_voltages(supply, now);
       sample.voltages = voltages;
       partial_failures.extend(voltage_diagnostics);
     }

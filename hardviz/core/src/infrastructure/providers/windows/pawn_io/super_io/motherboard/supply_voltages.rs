@@ -14,9 +14,9 @@
 use std::time::Instant;
 
 use super::super::nuvoton_supply_voltage::{
-  NCT6796D_SUPPLY_VOLTAGE_INPUTS, NUVOTON_BANK_0, NUVOTON_CONFIGURATION_REGISTER,
-  NUVOTON_VBAT_MONITOR_CONTROL_REGISTER, SupplyVoltageGate, SupplyVoltageInput,
-  decode_nct6796d_supply_pin_millivolts, is_battery_monitor_enabled,
+  NUVOTON_BANK_0, NUVOTON_CONFIGURATION_REGISTER, NUVOTON_VBAT_MONITOR_CONTROL_REGISTER,
+  NuvotonSupplyVoltageProfile, SupplyVoltageGate, SupplyVoltageInput,
+  decode_nuvoton_supply_pin_millivolts, is_battery_monitor_enabled,
   is_hardware_monitor_running,
 };
 use super::{
@@ -59,18 +59,19 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
   /// never fails the sample, the device or the other inputs.
   pub(super) fn sample_supply_voltages(
     &mut self,
+    supply: &NuvotonSupplyVoltageProfile,
     now: &dyn Fn() -> Instant,
   ) -> (Vec<MotherboardVoltage>, Vec<String>) {
-    let mut voltages = Vec::with_capacity(NCT6796D_SUPPLY_VOLTAGE_INPUTS.len());
+    let mut voltages = Vec::with_capacity(supply.inputs.len());
     let mut diagnostics = Vec::new();
 
     if let Err(failure) =
-      self.run_supply_voltage_steps(now, &mut voltages, &mut diagnostics)
+      self.run_supply_voltage_steps(supply, now, &mut voltages, &mut diagnostics)
     {
       // Failure rule: bytes already read keep their decode; every input whose
       // byte was not read is unavailable, identified as experimental.
       let reason = self.experimental_failure(&failure.detail);
-      for input in &NCT6796D_SUPPLY_VOLTAGE_INPUTS[voltages.len()..] {
+      for input in &supply.inputs[voltages.len()..] {
         voltages.push(self.unavailable_voltage(input, &reason));
       }
       diagnostics.push(reason);
@@ -87,6 +88,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
 
   fn run_supply_voltage_steps(
     &mut self,
+    supply: &NuvotonSupplyVoltageProfile,
     now: &dyn Fn() -> Instant,
     voltages: &mut Vec<MotherboardVoltage>,
     diagnostics: &mut Vec<String>,
@@ -108,7 +110,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
     let monitor_read_at = now();
     if !is_hardware_monitor_running(configuration) {
       self.supply_voltage_runs.end_both();
-      for input in &NCT6796D_SUPPLY_VOLTAGE_INPUTS {
+      for input in supply.inputs {
         voltages.push(self.unavailable_voltage(input, MONITOR_STOPPED_REASON));
       }
       // Step 6: end in the bank state of the S2 sample.
@@ -138,7 +140,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
     self
       .write_hm_byte(HM_BANK_SELECT_REGISTER, NUVOTON_BANK_4)
       .map_err(|reason| VoltageStepFailure::of("bank 4 selection", reason))?;
-    for input in &NCT6796D_SUPPLY_VOLTAGE_INPUTS {
+    for input in supply.inputs {
       let fresh = match input.gate {
         SupplyVoltageGate::Monitor => freshness.monitor,
         SupplyVoltageGate::Battery if battery_enabled => freshness.battery,
@@ -167,7 +169,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
     if !fresh {
       return self.unavailable_voltage(input, UPDATE_PENDING_REASON);
     }
-    match decode_nct6796d_supply_pin_millivolts(raw) {
+    match decode_nuvoton_supply_pin_millivolts(raw) {
       Some(millivolts) => {
         MotherboardVoltage::measured(input.label, millivolts, self.profile.chip_label)
       }
