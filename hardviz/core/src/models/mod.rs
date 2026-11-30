@@ -12,7 +12,7 @@ pub use external_component_guidance::{
 pub use external_sensor_device::{
   DuplicateExternalSensorChannel, ExternalSensorChannel, ExternalSensorChannelRole,
   ExternalSensorDevice, ExternalSensorDeviceAvailability, ExternalSensorDeviceCollection,
-  ExternalSensorDeviceKey, ExternalSensorDeviceKind,
+  ExternalSensorDeviceEnumeration, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
   ExternalSensorDeviceUnavailableReason, ExternalSensorQuantity,
   ExternalSensorQuantityKind, ExternalSensorValue, Rail,
 };

@@ -217,12 +217,25 @@ impl ExternalSensorDevice {
   }
 }
 
+/// Whether every provider answered the collection pass. `Partial` keeps the
+/// devices of the providers that answered. `Failed` means no provider
+/// answered, so an empty device list does not mean that no device is present.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExternalSensorDeviceEnumeration {
+  #[default]
+  Complete,
+  Partial,
+  Failed,
+}
+
 /// This platform's External Sensor Devices. `Unsupported` when the platform
-/// has no External Sensor Device provider; when `Supported`, an empty device
-/// list means no matching device was found.
+/// has no External Sensor Device provider. When `Supported` and the
+/// enumeration is `Complete`, an empty device list means no matching device
+/// was found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExternalSensorDeviceCollection {
   pub platform_support: SensorSupport,
+  pub enumeration: ExternalSensorDeviceEnumeration,
   pub devices: Vec<ExternalSensorDevice>,
 }
 
@@ -230,6 +243,7 @@ impl ExternalSensorDeviceCollection {
   pub fn unsupported() -> Self {
     Self {
       platform_support: SensorSupport::Unsupported,
+      enumeration: ExternalSensorDeviceEnumeration::Complete,
       devices: Vec::new(),
     }
   }
