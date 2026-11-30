@@ -17,6 +17,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::super::access::{chip_id, should_withhold_ite_exit, slot_ports};
+use super::super::winbond::WinbondOwedBankRestore;
 use super::{
   CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, LpcIoOps, MotherboardSensorError,
   MotherboardSensorSample, enter_ite, enter_nuvoton, exit_ite, exit_nuvoton,
@@ -68,9 +69,16 @@ impl ConfigurationSequence {
 
 /// Slots whose entry-key or exit write failed, with the sequence to clean up
 /// with. Only a completed cleanup clears a slot.
+///
+/// It also carries the Winbond bank-select restore that a failed final
+/// `0x4E` write left owed (`superio-winbond-w83627dhg.md` rev 1
+/// "Bank-select restore"), which has the same lifetime: a session start,
+/// sampler recreation or a discarded path does not clear it; only a
+/// successful restore does. It never blocks caching a path.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct OwedCleanup {
   slots: [Option<ConfigurationSequence>; 2],
+  winbond_bank_restore: Option<WinbondOwedBankRestore>,
 }
 
 impl OwedCleanup {
@@ -88,6 +96,17 @@ impl OwedCleanup {
     if let Some(owed) = self.slots.get_mut(usize::from(slot)) {
       *owed = None;
     }
+  }
+
+  pub(super) fn winbond_bank_restore_mut(
+    &mut self,
+  ) -> &mut Option<WinbondOwedBankRestore> {
+    &mut self.winbond_bank_restore
+  }
+
+  #[cfg(test)]
+  pub(super) const fn winbond_bank_restore(&self) -> Option<WinbondOwedBankRestore> {
+    self.winbond_bank_restore
   }
 }
 
@@ -195,6 +214,7 @@ impl RediscoveryState {
       last_failure: None,
       owed_cleanup: OwedCleanup {
         slots: [None, None],
+        winbond_bank_restore: None,
       },
     }
   }
