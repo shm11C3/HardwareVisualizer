@@ -7,17 +7,27 @@ Copyright (c) 2024 vladkens
 Licensed under the MIT License. See THIRD_PARTY_NOTICES.md for the full text.
 */
 
-use std::{mem::MaybeUninit, ptr::null, time::Instant};
+use std::{
+  ptr::{null, null_mut},
+  time::Instant,
+};
 
 use core_foundation::{
   array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef},
-  base::{CFRelease, CFTypeRef, TCFType},
+  base::{CFRelease, CFTypeID, CFTypeRef, TCFType},
   dictionary::{
     CFDictionaryCreateMutableCopy, CFDictionaryGetCount, CFDictionaryGetValue,
     CFDictionaryRef, CFMutableDictionaryRef,
   },
   string::CFString,
 };
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+  fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+  fn CFArrayGetTypeID() -> CFTypeID;
+  fn CFDictionaryGetTypeID() -> CFTypeID;
+}
 
 use crate::models::PowerDraw;
 
@@ -90,6 +100,24 @@ fn dict_get(dict: CFDictionaryRef, key: &str) -> Option<CFTypeRef> {
   unsafe {
     let v = CFDictionaryGetValue(dict, k.as_concrete_TypeRef() as _);
     if v.is_null() { None } else { Some(v) }
+  }
+}
+
+fn dict_get_array(dict: CFDictionaryRef, key: &str) -> Option<CFArrayRef> {
+  let v = dict_get(dict, key)?;
+  if unsafe { CFGetTypeID(v) == CFArrayGetTypeID() } {
+    Some(v as CFArrayRef)
+  } else {
+    None
+  }
+}
+
+fn array_get_dict(arr: CFArrayRef, index: isize) -> Option<CFDictionaryRef> {
+  let item = unsafe { CFArrayGetValueAtIndex(arr, index) } as CFTypeRef;
+  if !item.is_null() && unsafe { CFGetTypeID(item) == CFDictionaryGetTypeID() } {
+    Some(item as CFDictionaryRef)
+  } else {
+    None
   }
 }
 
@@ -181,13 +209,17 @@ fn create_subscription(
   chan: CFMutableDictionaryRef,
 ) -> WithError<IOReportSubscriptionRef> {
   unsafe {
-    let mut out: MaybeUninit<CFMutableDictionaryRef> = MaybeUninit::uninit();
-    let subs = IOReportCreateSubscription(null(), chan, out.as_mut_ptr(), 0, null());
+    let mut out: CFMutableDictionaryRef = null_mut();
+    let subs = IOReportCreateSubscription(null(), chan, &mut out, 0, null());
+    // `IOReportCreateSubscription` retains any subscribed-channels dictionary
+    // written to `out`. Release it so it does not leak.
+    if !out.is_null() {
+      CFRelease(out as _);
+    }
     if subs.is_null() {
       return Err("IOReportCreateSubscription failed".into());
     }
 
-    let _ = out.assume_init();
     Ok(subs)
   }
 }
@@ -210,7 +242,13 @@ pub struct IOReportSample {
 impl GpuUsageIOReport {
   pub fn new() -> WithError<Self> {
     let chan = build_channels()?;
-    let subs = create_subscription(chan)?;
+    let subs = match create_subscription(chan) {
+      Ok(subs) => subs,
+      Err(err) => {
+        unsafe { CFRelease(chan as _) };
+        return Err(err);
+      }
+    };
 
     // Read the GPU frequency table from the PMGR IOKit node.
     // The first entry (index 0) is the OFF/idle state — skip it so that
@@ -324,16 +362,17 @@ fn derive_package_power(
 }
 
 fn compute_power_from_delta(delta: CFDictionaryRef, elapsed_seconds: f64) -> PowerDraw {
-  let Some(arr) = dict_get(delta, "IOReportChannels") else {
+  let Some(arr) = dict_get_array(delta, "IOReportChannels") else {
     return PowerDraw::default();
   };
-  let arr = arr as CFArrayRef;
   let mut power = PowerDraw::default();
   let mut gpu_energy = None;
   let mut gpu_fallback = None;
   let mut ane_total = None;
   for i in 0..unsafe { CFArrayGetCount(arr) } {
-    let item = unsafe { CFArrayGetValueAtIndex(arr, i) } as CFDictionaryRef;
+    let Some(item) = array_get_dict(arr, i) else {
+      continue;
+    };
     if get_group(item) != "Energy Model" {
       continue;
     }
@@ -377,12 +416,14 @@ fn compute_gpu_usage_from_delta(
   delta: CFDictionaryRef,
   gpu_freqs: &[u32],
 ) -> WithError<f32> {
-  let arr = dict_get(delta, "IOReportChannels").ok_or("delta has no IOReportChannels")?
-    as CFArrayRef;
+  let arr = dict_get_array(delta, "IOReportChannels")
+    .ok_or("delta has no IOReportChannels array")?;
 
   let n = unsafe { CFArrayGetCount(arr) };
   for i in 0..n {
-    let item = unsafe { CFArrayGetValueAtIndex(arr, i) } as CFDictionaryRef;
+    let Some(item) = array_get_dict(arr, i) else {
+      continue;
+    };
 
     if get_group(item) != "GPU Stats" {
       continue;

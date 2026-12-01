@@ -191,10 +191,17 @@ fn parse_af_link(sdl_ptr: *const libc::sockaddr_dl) -> Option<(String, u32)> {
       return None;
     }
     let sdl = &*sdl_ptr;
+    let sdl_len = sdl.sdl_len as usize;
     let if_index = sdl.sdl_index as u32;
     let alen = sdl.sdl_alen as usize;
     let nlen = sdl.sdl_nlen as usize;
     if alen == 0 {
+      return None;
+    }
+
+    let data_offset = std::mem::offset_of!(libc::sockaddr_dl, sdl_data);
+    let end = data_offset.checked_add(nlen)?.checked_add(alen)?;
+    if end > sdl_len {
       return None;
     }
 
@@ -320,22 +327,54 @@ fn sysctl_route_dump(af: i32) -> Result<Vec<u8>, String> {
   }
 }
 
+fn read_unaligned_rt_msghdr(buf: &[u8], offset: usize) -> Option<libc::rt_msghdr> {
+  let end = offset.checked_add(std::mem::size_of::<libc::rt_msghdr>())?;
+  if end > buf.len() {
+    return None;
+  }
+  Some(unsafe {
+    std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::rt_msghdr>())
+  })
+}
+
+fn decode_sockaddr_in(slice: &[u8]) -> Ipv4Addr {
+  let mut raw = [0u8; std::mem::size_of::<libc::sockaddr_in>()];
+  let copy_len = slice.len().min(raw.len());
+  raw[..copy_len].copy_from_slice(&slice[..copy_len]);
+  let sin = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<libc::sockaddr_in>()) };
+  Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))
+}
+
+fn decode_sockaddr_in6(slice: &[u8]) -> Ipv6Addr {
+  let mut raw = [0u8; std::mem::size_of::<libc::sockaddr_in6>()];
+  let copy_len = slice.len().min(raw.len());
+  raw[..copy_len].copy_from_slice(&slice[..copy_len]);
+  let sin6 =
+    unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<libc::sockaddr_in6>()) };
+  Ipv6Addr::from(sin6.sin6_addr.s6_addr)
+}
+
 ///
 /// Parses default IPv4 gateways from a `PF_ROUTE` dump.
 ///
 /// The result is keyed by `rtm_index` (interface index).
 ///
 fn parse_default_gateways_from_route_dump_v4(buf: &[u8], out: &mut GatewayV4ByIfIndex) {
+  let hdr_len = std::mem::size_of::<libc::rt_msghdr>();
+  let sin_len = std::mem::size_of::<libc::sockaddr_in>();
   let mut offset = 0usize;
-  while offset + std::mem::size_of::<libc::rt_msghdr>() <= buf.len() {
-    let hdr = unsafe { &*(buf.as_ptr().add(offset) as *const libc::rt_msghdr) };
+
+  while let Some(hdr) = read_unaligned_rt_msghdr(buf, offset) {
     let msg_len = hdr.rtm_msglen as usize;
-    if msg_len == 0 || offset + msg_len > buf.len() {
+    let Some(msg_end) = offset.checked_add(msg_len) else {
+      break;
+    };
+    if msg_len < hdr_len || msg_end > buf.len() {
       break;
     }
 
     if hdr.rtm_version as i32 != libc::RTM_VERSION {
-      offset += msg_len;
+      offset = msg_end;
       continue;
     }
 
@@ -344,7 +383,7 @@ fn parse_default_gateways_from_route_dump_v4(buf: &[u8], out: &mut GatewayV4ByIf
     let mut gw: Option<Ipv4Addr> = None;
 
     let addrs = hdr.rtm_addrs;
-    let mut p = offset + std::mem::size_of::<libc::rt_msghdr>();
+    let mut p = offset + hdr_len;
 
     for bit in [
       libc::RTA_DST,
@@ -358,25 +397,38 @@ fn parse_default_gateways_from_route_dump_v4(buf: &[u8], out: &mut GatewayV4ByIf
       if (addrs & bit) == 0 {
         continue;
       }
-      if p + std::mem::size_of::<libc::sockaddr>() > offset + msg_len {
+      if p + 2 > msg_end {
         break;
       }
-      let sa = unsafe { &*(buf.as_ptr().add(p) as *const libc::sockaddr) };
-      let sa_len = sockaddr_len(sa);
+      let raw_sa_len = buf[p] as usize;
+      let sa_family = buf[p + 1] as i32;
+      let Some(sa_end) = p.checked_add(raw_sa_len) else {
+        break;
+      };
+      if sa_end > msg_end {
+        break;
+      }
+      let sa_slice = &buf[p..sa_end];
 
-      if sa.sa_family as i32 == libc::AF_INET {
-        let sin = unsafe { &*(buf.as_ptr().add(p) as *const libc::sockaddr_in) };
-        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+      if bit == libc::RTA_NETMASK {
+        if raw_sa_len == 0 {
+          mask = Some(Ipv4Addr::UNSPECIFIED);
+        } else if sa_family == libc::AF_INET || sa_family == 0 {
+          mask = Some(decode_sockaddr_in(sa_slice));
+        }
+      } else if sa_family == libc::AF_INET && raw_sa_len >= sin_len {
+        let ip = decode_sockaddr_in(sa_slice);
         if bit == libc::RTA_DST {
           dst = Some(ip);
         } else if bit == libc::RTA_GATEWAY {
           gw = Some(ip);
-        } else if bit == libc::RTA_NETMASK {
-          mask = Some(ip);
         }
       }
 
-      p += roundup(sa_len);
+      let Some(next_p) = p.checked_add(roundup(raw_sa_len)) else {
+        break;
+      };
+      p = next_p;
     }
 
     let is_default = dst == Some(Ipv4Addr::UNSPECIFIED)
@@ -387,7 +439,7 @@ fn parse_default_gateways_from_route_dump_v4(buf: &[u8], out: &mut GatewayV4ByIf
       out.entry(hdr.rtm_index as u32).or_default().push(gw);
     }
 
-    offset += msg_len;
+    offset = msg_end;
   }
 }
 
@@ -397,16 +449,21 @@ fn parse_default_gateways_from_route_dump_v4(buf: &[u8], out: &mut GatewayV4ByIf
 /// The result is keyed by `rtm_index` (interface index).
 ///
 fn parse_default_gateways_from_route_dump_v6(buf: &[u8], out: &mut GatewayV6ByIfIndex) {
+  let hdr_len = std::mem::size_of::<libc::rt_msghdr>();
+  let sin6_len = std::mem::size_of::<libc::sockaddr_in6>();
   let mut offset = 0usize;
-  while offset + std::mem::size_of::<libc::rt_msghdr>() <= buf.len() {
-    let hdr = unsafe { &*(buf.as_ptr().add(offset) as *const libc::rt_msghdr) };
+
+  while let Some(hdr) = read_unaligned_rt_msghdr(buf, offset) {
     let msg_len = hdr.rtm_msglen as usize;
-    if msg_len == 0 || offset + msg_len > buf.len() {
+    let Some(msg_end) = offset.checked_add(msg_len) else {
+      break;
+    };
+    if msg_len < hdr_len || msg_end > buf.len() {
       break;
     }
 
     if hdr.rtm_version as i32 != libc::RTM_VERSION {
-      offset += msg_len;
+      offset = msg_end;
       continue;
     }
 
@@ -415,7 +472,7 @@ fn parse_default_gateways_from_route_dump_v6(buf: &[u8], out: &mut GatewayV6ByIf
     let mut gw: Option<Ipv6Addr> = None;
 
     let addrs = hdr.rtm_addrs;
-    let mut p = offset + std::mem::size_of::<libc::rt_msghdr>();
+    let mut p = offset + hdr_len;
 
     for bit in [
       libc::RTA_DST,
@@ -429,26 +486,38 @@ fn parse_default_gateways_from_route_dump_v6(buf: &[u8], out: &mut GatewayV6ByIf
       if (addrs & bit) == 0 {
         continue;
       }
-      if p + std::mem::size_of::<libc::sockaddr>() > offset + msg_len {
+      if p + 2 > msg_end {
         break;
       }
-      let sa = unsafe { &*(buf.as_ptr().add(p) as *const libc::sockaddr) };
-      let sa_len = sockaddr_len(sa);
+      let raw_sa_len = buf[p] as usize;
+      let sa_family = buf[p + 1] as i32;
+      let Some(sa_end) = p.checked_add(raw_sa_len) else {
+        break;
+      };
+      if sa_end > msg_end {
+        break;
+      }
+      let sa_slice = &buf[p..sa_end];
 
-      if sa.sa_family as i32 == libc::AF_INET6 {
-        let sin6 = unsafe { &*(buf.as_ptr().add(p) as *const libc::sockaddr_in6) };
-        let ip = Ipv6Addr::from(sin6.sin6_addr.s6_addr);
-
+      if bit == libc::RTA_NETMASK {
+        if raw_sa_len == 0 {
+          mask = Some(Ipv6Addr::UNSPECIFIED);
+        } else if sa_family == libc::AF_INET6 || sa_family == 0 {
+          mask = Some(decode_sockaddr_in6(sa_slice));
+        }
+      } else if sa_family == libc::AF_INET6 && raw_sa_len >= sin6_len {
+        let ip = decode_sockaddr_in6(sa_slice);
         if bit == libc::RTA_DST {
           dst = Some(ip);
         } else if bit == libc::RTA_GATEWAY {
           gw = Some(ip);
-        } else if bit == libc::RTA_NETMASK {
-          mask = Some(ip);
         }
       }
 
-      p += roundup(sa_len);
+      let Some(next_p) = p.checked_add(roundup(raw_sa_len)) else {
+        break;
+      };
+      p = next_p;
     }
 
     let is_default = dst == Some(Ipv6Addr::UNSPECIFIED)
@@ -459,30 +528,16 @@ fn parse_default_gateways_from_route_dump_v6(buf: &[u8], out: &mut GatewayV6ByIf
       out.entry(hdr.rtm_index as u32).or_default().push(gw);
     }
 
-    offset += msg_len;
+    offset = msg_end;
   }
 }
 
+/// Rounds a length up to Darwin's `PF_ROUTE` sockaddr alignment (`sizeof(uint32_t)`).
 ///
-/// Returns the sockaddr length used in routing messages.
-///
-/// On macOS, `sa_len` is present and determines the size of each sockaddr entry.
-///
-fn sockaddr_len(sa: &libc::sockaddr) -> usize {
-  // On macOS, sa_len is available and used for routing messages.
-  let len = sa.sa_len as usize;
-  if len == 0 {
-    std::mem::size_of::<usize>()
-  } else {
-    len
-  }
-}
-
-/// Rounds a length up to the native word size alignment.
-///
-/// PF_ROUTE messages align embedded sockaddrs to `sizeof(uintptr_t)`.
+/// Matches `ROUNDUP(a)` in `<net/route.h>` on macOS: zero-length entries
+/// advance by 4 bytes, and non-zero lengths round up to a 4-byte multiple.
 fn roundup(len: usize) -> usize {
-  let align = std::mem::size_of::<usize>();
+  let align = std::mem::size_of::<u32>();
   if len == 0 {
     align
   } else {
@@ -495,12 +550,15 @@ mod tests {
   use super::*;
 
   #[test]
-  /// Ensures PF_ROUTE sockaddr alignment helper rounds up to word size.
-  fn roundup_aligns_to_word() {
-    let a = std::mem::size_of::<usize>();
+  /// Ensures PF_ROUTE sockaddr alignment helper rounds up to 4-byte (`u32`) boundaries.
+  fn roundup_aligns_to_u32() {
+    let a = std::mem::size_of::<u32>();
+    assert_eq!(roundup(0), a);
     assert_eq!(roundup(1), a);
     assert_eq!(roundup(a), a);
     assert_eq!(roundup(a + 1), a * 2);
+    // `sizeof(sockaddr_in6)` is 28 bytes (already 4-byte aligned on Darwin).
+    assert_eq!(roundup(std::mem::size_of::<libc::sockaddr_in6>()), 28);
   }
 
   #[test]
@@ -839,6 +897,124 @@ mod tests {
       parse_default_gateways_from_route_dump_v6(&bytes, &mut out);
 
       assert!(out.is_empty());
+    }
+  }
+
+  #[test]
+  /// Handles unaligned message slices and Darwin's truncated 4-byte RTA_NETMASK without over-reading.
+  fn parse_default_gateway_v6_handles_unaligned_and_truncated_netmask() {
+    unsafe {
+      let mut hdr: libc::rt_msghdr = std::mem::zeroed();
+      hdr.rtm_version = libc::RTM_VERSION as u8;
+      hdr.rtm_type = libc::RTM_GET as u8;
+      hdr.rtm_flags = libc::RTF_GATEWAY;
+      hdr.rtm_addrs = libc::RTA_DST | libc::RTA_GATEWAY | libc::RTA_NETMASK;
+      hdr.rtm_index = 15;
+
+      let mut dst: libc::sockaddr_in6 = std::mem::zeroed();
+      dst.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+      dst.sin6_family = libc::AF_INET6 as u8;
+      dst.sin6_addr.s6_addr = Ipv6Addr::UNSPECIFIED.octets();
+
+      let gw_ip = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 2);
+      let mut gw: libc::sockaddr_in6 = std::mem::zeroed();
+      gw.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+      gw.sin6_family = libc::AF_INET6 as u8;
+      gw.sin6_addr.s6_addr = gw_ip.octets();
+
+      // Darwin emits zero-length / 4-byte truncated RTA_NETMASK for `::/0`.
+      let truncated_mask = [0u8; 4];
+
+      // Prepend 1 dummy byte so the slice starts at an odd (unaligned) address.
+      let mut padded = vec![0xAAu8];
+      padded.extend_from_slice(std::slice::from_raw_parts(
+        &hdr as *const _ as *const u8,
+        std::mem::size_of::<libc::rt_msghdr>(),
+      ));
+      padded.extend_from_slice(std::slice::from_raw_parts(
+        &dst as *const _ as *const u8,
+        std::mem::size_of::<libc::sockaddr_in6>(),
+      ));
+      padded.extend_from_slice(std::slice::from_raw_parts(
+        &gw as *const _ as *const u8,
+        std::mem::size_of::<libc::sockaddr_in6>(),
+      ));
+      padded.extend_from_slice(&truncated_mask);
+
+      let msglen = (padded.len() - 1) as u16;
+      let msglen_bytes = msglen.to_ne_bytes();
+      padded[1] = msglen_bytes[0];
+      padded[2] = msglen_bytes[1];
+
+      let mut out = HashMap::<u32, Vec<Ipv6Addr>>::new();
+      parse_default_gateways_from_route_dump_v6(&padded[1..], &mut out);
+
+      assert_eq!(out.get(&15), Some(&vec![gw_ip]));
+    }
+  }
+
+  #[test]
+  /// A truncated non-zero IPv6 netmask (e.g. /32) must zero-extend and reject as non-default.
+  fn parse_default_gateway_v6_rejects_truncated_nonzero_netmask() {
+    unsafe {
+      let mut hdr: libc::rt_msghdr = std::mem::zeroed();
+      hdr.rtm_version = libc::RTM_VERSION as u8;
+      hdr.rtm_type = libc::RTM_GET as u8;
+      hdr.rtm_flags = libc::RTF_GATEWAY;
+      hdr.rtm_addrs = libc::RTA_DST | libc::RTA_GATEWAY | libc::RTA_NETMASK;
+      hdr.rtm_index = 17;
+
+      let mut dst: libc::sockaddr_in6 = std::mem::zeroed();
+      dst.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+      dst.sin6_family = libc::AF_INET6 as u8;
+
+      let mut gw: libc::sockaddr_in6 = std::mem::zeroed();
+      gw.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+      gw.sin6_family = libc::AF_INET6 as u8;
+      gw.sin6_addr.s6_addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 3).octets();
+
+      // Truncated 12-byte sockaddr_in6 netmask covering first 32 bits (`ffff:ffff::`).
+      let mut truncated_mask = [0u8; 12];
+      truncated_mask[0] = 12;
+      truncated_mask[1] = libc::AF_INET6 as u8;
+      truncated_mask[8..12].fill(0xff);
+
+      let mut bytes = Vec::new();
+      bytes.extend_from_slice(std::slice::from_raw_parts(
+        &hdr as *const _ as *const u8,
+        std::mem::size_of::<libc::rt_msghdr>(),
+      ));
+      bytes.extend_from_slice(std::slice::from_raw_parts(
+        &dst as *const _ as *const u8,
+        std::mem::size_of::<libc::sockaddr_in6>(),
+      ));
+      bytes.extend_from_slice(std::slice::from_raw_parts(
+        &gw as *const _ as *const u8,
+        std::mem::size_of::<libc::sockaddr_in6>(),
+      ));
+      bytes.extend_from_slice(&truncated_mask);
+
+      let msglen = bytes.len() as u16;
+      let msglen_bytes = msglen.to_ne_bytes();
+      bytes[0] = msglen_bytes[0];
+      bytes[1] = msglen_bytes[1];
+
+      let mut out = HashMap::<u32, Vec<Ipv6Addr>>::new();
+      parse_default_gateways_from_route_dump_v6(&bytes, &mut out);
+
+      assert!(out.is_empty());
+    }
+  }
+
+  #[test]
+  /// Rejects a `sockaddr_dl` whose `sdl_nlen + sdl_alen` exceeds `sdl_len`.
+  fn parse_af_link_rejects_out_of_bounds_sdl_len() {
+    unsafe {
+      let mut sdl: libc::sockaddr_dl = std::mem::zeroed();
+      sdl.sdl_len = std::mem::offset_of!(libc::sockaddr_dl, sdl_data) as u8 + 4;
+      sdl.sdl_nlen = 3;
+      sdl.sdl_alen = 6;
+      assert_eq!(parse_af_link(&sdl), None);
     }
   }
 }
