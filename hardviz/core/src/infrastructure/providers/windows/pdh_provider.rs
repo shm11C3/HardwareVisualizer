@@ -377,21 +377,25 @@ fn fetch_counter_array_with_retry<F>(
 where
   F: FnMut(&mut u32, &mut u32, Option<*mut PDH_FMT_COUNTERVALUE_ITEM_W>) -> u32,
 {
-  let mut buf_size: u32 = 0;
-  let mut item_count: u32 = 0;
-
-  let status = query_array(&mut buf_size, &mut item_count, None);
-  if status == 0 && item_count == 0 {
-    return Ok(0);
-  }
-  if status != PDH_MORE_DATA {
-    return Err(pdh_err(format!(
-      "PdhGetFormattedCounterArrayW (sizing) failed: 0x{status:08X}"
-    )));
-  }
-
   let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+
   for _ in 0..MAX_MORE_DATA_ATTEMPTS {
+    // Always re-query required size with `buf_size = 0` and a null buffer:
+    // Windows PDH docs explicitly warn not to rely on the returned size when
+    // an insufficient non-zero buffer was passed.
+    let mut buf_size: u32 = 0;
+    let mut item_count: u32 = 0;
+
+    let status = query_array(&mut buf_size, &mut item_count, None);
+    if status == 0 && item_count == 0 {
+      return Ok(0);
+    }
+    if status != PDH_MORE_DATA {
+      return Err(pdh_err(format!(
+        "PdhGetFormattedCounterArrayW (sizing) failed: 0x{status:08X}"
+      )));
+    }
+
     let needed = (buf_size as usize).div_ceil(item_size);
     if needed > buf.len() {
       buf.resize_with(needed, MaybeUninit::uninit);
@@ -419,7 +423,6 @@ where
         "PdhGetFormattedCounterArrayW (data) failed: 0x{status:08X}"
       )));
     }
-    buf_size = call_buf_size;
   }
 
   Err(pdh_err(format!(
@@ -1029,7 +1032,7 @@ mod tests {
   }
 
   #[test]
-  fn fetch_counter_array_retries_on_pdh_more_data_and_grows_buffer() {
+  fn fetch_counter_array_requeries_size_when_data_call_leaves_size_unchanged() {
     let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
     let mut buf = Vec::new();
     let mut call = 0;
@@ -1039,16 +1042,23 @@ mod tests {
       match call {
         1 => {
           assert!(ptr.is_none());
+          assert_eq!(*buf_size, 0);
           *buf_size = item_size * 2;
           PDH_MORE_DATA
         }
         2 => {
           assert!(ptr.is_some());
-          // Simulate GPU instances growing between sizing and data call.
-          *buf_size = item_size * 5;
+          // Simulate PDH returning PDH_MORE_DATA without updating `buf_size`
+          // (explicitly permitted by the Win32 PDH API contract).
           PDH_MORE_DATA
         }
         3 => {
+          assert!(ptr.is_none());
+          assert_eq!(*buf_size, 0);
+          *buf_size = item_size * 5;
+          PDH_MORE_DATA
+        }
+        4 => {
           assert!(ptr.is_some());
           assert!(*buf_size >= item_size * 5);
           *item_count = 4;
@@ -1057,28 +1067,31 @@ mod tests {
         _ => unreachable!(),
       }
     })
-    .expect("should succeed after retrying PDH_MORE_DATA");
+    .expect("should succeed after re-querying size and retrying PDH_MORE_DATA");
 
     assert_eq!(count, 4);
     assert!(buf.len() >= 5);
-    assert_eq!(call, 3);
+    assert_eq!(call, 4);
   }
 
   #[test]
   fn fetch_counter_array_fails_when_more_data_exhausts_retries() {
     let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
     let mut buf = Vec::new();
-    let mut calls = 0;
+    let mut data_calls = 0;
 
-    let err = fetch_counter_array_with_retry(&mut buf, |buf_size, _item_count, _ptr| {
-      calls += 1;
-      *buf_size = item_size * (calls as u32 + 1);
+    let err = fetch_counter_array_with_retry(&mut buf, |buf_size, _item_count, ptr| {
+      if ptr.is_none() {
+        *buf_size = item_size * (data_calls as u32 + 2);
+      } else {
+        data_calls += 1;
+      }
       PDH_MORE_DATA
     })
     .expect_err("exhausted retries must fail");
 
     assert!(err.to_string().contains("PDH_MORE_DATA"));
-    assert_eq!(calls, 1 + MAX_MORE_DATA_ATTEMPTS);
+    assert_eq!(data_calls, MAX_MORE_DATA_ATTEMPTS);
   }
 
   #[test]
