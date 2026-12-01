@@ -12,8 +12,8 @@ use crate::{log_debug, log_error};
 use std::collections::HashMap;
 use std::error::Error;
 use std::mem::{self, MaybeUninit};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tokio::task::spawn_blocking;
 use windows::Win32::System::Performance::{
   PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W,
@@ -29,7 +29,14 @@ const PDH_MORE_DATA: u32 = 0x800007D2;
 /// How long cached results remain valid.  When multiple engine types are
 /// queried within the same monitoring tick, only the first call triggers an
 /// actual PDH collect; the rest are served from cache.
-const CACHE_TTL: std::time::Duration = std::time::Duration::from_millis(100);
+const CACHE_TTL: Duration = Duration::from_millis(100);
+
+/// Backoff before retrying PDH initialisation after a transient failure.
+const INIT_RETRY_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Maximum number of data-fetch retries when `PdhGetFormattedCounterArrayW`
+/// returns `PDH_MORE_DATA` because GPU engine instances grew between calls.
+const MAX_MORE_DATA_ATTEMPTS: usize = 3;
 
 // ---------------------------------------------------------------------------
 // GPU engine type
@@ -92,8 +99,8 @@ struct PdhState {
   /// collect.  Keyed by `(luid_high, luid_low, engine_type)` so that
   /// callers can query a specific GPU device (e.g. Intel iGPU).
   luid_cache: HashMap<(i32, u32, GpuEngineType), f32>,
-  /// When `cache` was last populated.
-  cache_time: Instant,
+  /// When `cache` was last populated, or `None` before the first collect.
+  cache_time: Option<Instant>,
 }
 
 // SAFETY: PDH handles are *not* thread-safe, but we guarantee exclusive
@@ -108,10 +115,59 @@ impl Drop for PdhState {
   }
 }
 
-/// Lazy-initialised global state.  Stores `Err(message)` if PDH
-/// initialisation failed so subsequent calls return the error instead of
-/// panicking.
-static PDH_STATE: OnceLock<Result<Mutex<PdhState>, String>> = OnceLock::new();
+/// Lifecycle state for the persistent PDH query. Unlike `OnceLock<Result<...>>`,
+/// a transient startup failure can be retried after [`INIT_RETRY_BACKOFF`].
+enum PdhSlot<T = PdhState> {
+  Uninitialized,
+  Failed {
+    last_attempt: Instant,
+    message: String,
+  },
+  Ready(T),
+}
+
+impl<T> PdhSlot<T> {
+  fn ensure_ready_with(
+    &mut self,
+    now: Instant,
+    init: impl FnOnce() -> Result<T, Box<dyn Error + Send>>,
+  ) -> Result<&mut T, Box<dyn Error + Send>> {
+    match self {
+      Self::Ready(_) => {}
+      Self::Failed {
+        last_attempt,
+        message,
+      } if now.saturating_duration_since(*last_attempt) < INIT_RETRY_BACKOFF => {
+        return Err(pdh_err(format!("PDH init failed: {message}")));
+      }
+      Self::Uninitialized | Self::Failed { .. } => match init() {
+        Ok(state) => *self = Self::Ready(state),
+        Err(e) => {
+          let message = e.to_string();
+          log_error!(
+            "init_error",
+            "pdh_provider::acquire_pdh_state",
+            Some(message.clone())
+          );
+          *self = Self::Failed {
+            last_attempt: now,
+            message: message.clone(),
+          };
+          return Err(pdh_err(format!("PDH init failed: {message}")));
+        }
+      },
+    }
+
+    match self {
+      Self::Ready(state) => Ok(state),
+      _ => unreachable!("PdhSlot was just transitioned to Ready"),
+    }
+  }
+}
+
+/// Lazy-initialised global state guarded by a mutex so transient init failures
+/// can recover on a later retry after [`INIT_RETRY_BACKOFF`].
+static PDH_STATE: Mutex<PdhSlot> = Mutex::new(PdhSlot::Uninitialized);
 
 /// Initialise the persistent query (called once under the lock).
 fn init_pdh_state() -> Result<PdhState, Box<dyn Error + Send>> {
@@ -163,7 +219,7 @@ fn init_pdh_state() -> Result<PdhState, Box<dyn Error + Send>> {
       buf: Vec::new(),
       cache: HashMap::new(),
       luid_cache: HashMap::new(),
-      cache_time: Instant::now() - CACHE_TTL,
+      cache_time: None,
     })
   }
 }
@@ -303,28 +359,72 @@ fn aggregate_engine_usage_per_luid(
 // Core collection logic (runs inside `spawn_blocking`)
 // ---------------------------------------------------------------------------
 
-/// Acquire the global PDH state, returning a locked guard.
-fn acquire_pdh_state()
--> Result<std::sync::MutexGuard<'static, PdhState>, Box<dyn Error + Send>> {
-  let init_result = PDH_STATE.get_or_init(|| match init_pdh_state() {
-    Ok(state) => Ok(Mutex::new(state)),
-    Err(e) => {
-      log_error!(
-        "init_error",
-        "pdh_provider::acquire_pdh_state",
-        Some(e.to_string())
-      );
-      Err(e.to_string())
-    }
-  });
-
-  let mtx = init_result
-    .as_ref()
-    .map_err(|e| pdh_err(format!("PDH init failed: {e}")))?;
-
-  mtx
+/// Acquire the global PDH slot mutex.
+fn lock_pdh_slot()
+-> Result<std::sync::MutexGuard<'static, PdhSlot>, Box<dyn Error + Send>> {
+  PDH_STATE
     .lock()
     .map_err(|e| pdh_err(format!("PDH_STATE lock poisoned: {e}")))
+}
+
+/// Size and populate `buf` via `PdhGetFormattedCounterArrayW`, retrying up to
+/// [`MAX_MORE_DATA_ATTEMPTS`] times when the active GPU instance set grows
+/// between the sizing call and the data read.
+fn fetch_counter_array_with_retry<F>(
+  buf: &mut Vec<MaybeUninit<PDH_FMT_COUNTERVALUE_ITEM_W>>,
+  mut query_array: F,
+) -> Result<usize, Box<dyn Error + Send>>
+where
+  F: FnMut(&mut u32, &mut u32, Option<*mut PDH_FMT_COUNTERVALUE_ITEM_W>) -> u32,
+{
+  let mut buf_size: u32 = 0;
+  let mut item_count: u32 = 0;
+
+  let status = query_array(&mut buf_size, &mut item_count, None);
+  if status == 0 && item_count == 0 {
+    return Ok(0);
+  }
+  if status != PDH_MORE_DATA {
+    return Err(pdh_err(format!(
+      "PdhGetFormattedCounterArrayW (sizing) failed: 0x{status:08X}"
+    )));
+  }
+
+  let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+  for _ in 0..MAX_MORE_DATA_ATTEMPTS {
+    let needed = (buf_size as usize).div_ceil(item_size);
+    if needed > buf.len() {
+      buf.resize_with(needed, MaybeUninit::uninit);
+    }
+
+    let mut call_buf_size = buf_size;
+    item_count = 0;
+    let status = query_array(
+      &mut call_buf_size,
+      &mut item_count,
+      Some(buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>()),
+    );
+    if status == 0 {
+      let count = item_count as usize;
+      if count > buf.len() {
+        return Err(pdh_err(format!(
+          "PdhGetFormattedCounterArrayW returned item_count {count} exceeding buffer capacity {}",
+          buf.len()
+        )));
+      }
+      return Ok(count);
+    }
+    if status != PDH_MORE_DATA {
+      return Err(pdh_err(format!(
+        "PdhGetFormattedCounterArrayW (data) failed: 0x{status:08X}"
+      )));
+    }
+    buf_size = call_buf_size;
+  }
+
+  Err(pdh_err(format!(
+    "PdhGetFormattedCounterArrayW (data) still returned PDH_MORE_DATA (0x{PDH_MORE_DATA:08X}) after {MAX_MORE_DATA_ATTEMPTS} attempts"
+  )))
 }
 
 /// Collect fresh PDH data if the cache has expired, populating both the
@@ -335,7 +435,10 @@ fn acquire_pdh_state()
 /// collects *all* GPU engine counters in a single call, so re-collecting
 /// within the TTL window would produce the same result set.
 fn ensure_fresh_data(state: &mut PdhState) -> Result<(), Box<dyn Error + Send>> {
-  if state.cache_time.elapsed() < CACHE_TTL {
+  if state
+    .cache_time
+    .is_some_and(|cache_time| cache_time.elapsed() < CACHE_TTL)
+  {
     return Ok(());
   }
 
@@ -348,48 +451,24 @@ fn ensure_fresh_data(state: &mut PdhState) -> Result<(), Box<dyn Error + Send>> 
       )));
     }
 
-    // --- size the buffer ---
-    let mut buf_size: u32 = 0;
-    let mut item_count: u32 = 0;
-
-    let status = PdhGetFormattedCounterArrayW(
-      state.counter,
-      PDH_FMT_DOUBLE,
-      &mut buf_size,
-      &mut item_count,
-      None,
-    );
-    if status != PDH_MORE_DATA {
-      return Err(pdh_err(format!(
-        "PdhGetFormattedCounterArrayW (sizing) failed: 0x{status:08X}"
-      )));
-    }
-
-    // Grow reusable buffer if necessary (convert byte count → item count, round up)
-    let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-    let needed = (buf_size as usize).div_ceil(item_size);
-    if needed > state.buf.len() {
-      state.buf.resize_with(needed, MaybeUninit::uninit);
-    }
-
-    // --- fetch data into aligned buffer ---
-    let status = PdhGetFormattedCounterArrayW(
-      state.counter,
-      PDH_FMT_DOUBLE,
-      &mut buf_size,
-      &mut item_count,
-      Some(state.buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>()),
-    );
-    if status != 0 {
-      return Err(pdh_err(format!(
-        "PdhGetFormattedCounterArrayW (data) failed: 0x{status:08X}"
-      )));
-    }
+    let counter = state.counter;
+    let item_count = fetch_counter_array_with_retry(
+      &mut state.buf,
+      |buf_size, item_count, item_buffer| {
+        PdhGetFormattedCounterArrayW(
+          counter,
+          PDH_FMT_DOUBLE,
+          buf_size,
+          item_count,
+          item_buffer,
+        )
+      },
+    )?;
 
     // --- walk all instances, build caches ---
     let items = std::slice::from_raw_parts(
       state.buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-      item_count as usize,
+      item_count,
     );
 
     let mut global_entries: Vec<(GpuEngineType, f64)> = Vec::new();
@@ -414,15 +493,15 @@ fn ensure_fresh_data(state: &mut PdhState) -> Result<(), Box<dyn Error + Send>> 
     aggregate_engine_usage(&mut state.cache, &global_entries);
     aggregate_engine_usage_per_luid(&mut state.luid_cache, &luid_entries);
 
-    state.cache_time = Instant::now();
+    state.cache_time = Some(Instant::now());
   }
 
   Ok(())
 }
 
 fn collect_and_read(engine_type: GpuEngineType) -> Result<f32, Box<dyn Error + Send>> {
-  let mut guard = acquire_pdh_state()?;
-  let state = &mut *guard;
+  let mut guard = lock_pdh_slot()?;
+  let state = guard.ensure_ready_with(Instant::now(), init_pdh_state)?;
 
   ensure_fresh_data(state)?;
 
@@ -447,8 +526,8 @@ fn collect_and_read_by_luid(
   luid_low: u32,
   engine_type: GpuEngineType,
 ) -> Result<f32, Box<dyn Error + Send>> {
-  let mut guard = acquire_pdh_state()?;
-  let state = &mut *guard;
+  let mut guard = lock_pdh_slot()?;
+  let state = guard.ensure_ready_with(Instant::now(), init_pdh_state)?;
 
   ensure_fresh_data(state)?;
 
@@ -913,5 +992,113 @@ mod tests {
       cache.get(&(0, 0xAAAA, GpuEngineType::Graphics3D)),
       Some(&0.8)
     );
+  }
+
+  // -----------------------------------------------------------------------
+  // PdhSlot retry & fetch_counter_array_with_retry
+  // -----------------------------------------------------------------------
+
+  #[test]
+  fn pdh_slot_retries_after_backoff_and_recovers() {
+    let mut slot: PdhSlot<u32> = PdhSlot::Uninitialized;
+    let t0 = Instant::now();
+    let mut calls = 0;
+
+    let first = slot.ensure_ready_with(t0, || {
+      calls += 1;
+      Err(pdh_err("transient failure".to_string()))
+    });
+    assert!(first.is_err());
+    assert_eq!(calls, 1);
+
+    // Inside backoff window: cached error returned without invoking init.
+    let during_backoff = slot.ensure_ready_with(t0 + Duration::from_secs(5), || {
+      calls += 1;
+      Ok(42)
+    });
+    assert!(during_backoff.is_err());
+    assert_eq!(calls, 1);
+
+    // After backoff elapses: retries and transitions to Ready.
+    let recovered = slot.ensure_ready_with(t0 + INIT_RETRY_BACKOFF, || {
+      calls += 1;
+      Ok(42)
+    });
+    assert_eq!(*recovered.unwrap(), 42);
+    assert_eq!(calls, 2);
+  }
+
+  #[test]
+  fn fetch_counter_array_retries_on_pdh_more_data_and_grows_buffer() {
+    let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
+    let mut buf = Vec::new();
+    let mut call = 0;
+
+    let count = fetch_counter_array_with_retry(&mut buf, |buf_size, item_count, ptr| {
+      call += 1;
+      match call {
+        1 => {
+          assert!(ptr.is_none());
+          *buf_size = item_size * 2;
+          PDH_MORE_DATA
+        }
+        2 => {
+          assert!(ptr.is_some());
+          // Simulate GPU instances growing between sizing and data call.
+          *buf_size = item_size * 5;
+          PDH_MORE_DATA
+        }
+        3 => {
+          assert!(ptr.is_some());
+          assert!(*buf_size >= item_size * 5);
+          *item_count = 4;
+          0
+        }
+        _ => unreachable!(),
+      }
+    })
+    .expect("should succeed after retrying PDH_MORE_DATA");
+
+    assert_eq!(count, 4);
+    assert!(buf.len() >= 5);
+    assert_eq!(call, 3);
+  }
+
+  #[test]
+  fn fetch_counter_array_fails_when_more_data_exhausts_retries() {
+    let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
+    let mut buf = Vec::new();
+    let mut calls = 0;
+
+    let err = fetch_counter_array_with_retry(&mut buf, |buf_size, _item_count, _ptr| {
+      calls += 1;
+      *buf_size = item_size * (calls as u32 + 1);
+      PDH_MORE_DATA
+    })
+    .expect_err("exhausted retries must fail");
+
+    assert!(err.to_string().contains("PDH_MORE_DATA"));
+    assert_eq!(calls, 1 + MAX_MORE_DATA_ATTEMPTS);
+  }
+
+  #[test]
+  fn fetch_counter_array_rejects_item_count_exceeding_buffer_capacity() {
+    let item_size = mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
+    let mut buf = Vec::new();
+    let mut call = 0;
+
+    let err = fetch_counter_array_with_retry(&mut buf, |buf_size, item_count, _ptr| {
+      call += 1;
+      if call == 1 {
+        *buf_size = item_size * 2;
+        PDH_MORE_DATA
+      } else {
+        *item_count = 99;
+        0
+      }
+    })
+    .expect_err("item_count exceeding buffer capacity must be rejected");
+
+    assert!(err.to_string().contains("exceeding buffer capacity"));
   }
 }
