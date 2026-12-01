@@ -142,7 +142,7 @@ static SAMPLER: Sampler = Sampler::new();
 
 pub(crate) fn sample() -> MotherboardSensorCollection {
   if let Err(collection) =
-    identify_profile_from_dmi(super::sysfs::system_dmi_board_identity())
+    identify_profile_from_dmi(&super::sysfs::system_dmi_board_identity())
   {
     return *collection;
   }
