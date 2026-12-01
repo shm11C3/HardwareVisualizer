@@ -1,5 +1,10 @@
 use std::fs;
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+const INTEL_GPU_TOP_TIMEOUT: Duration = Duration::from_millis(2500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuVendor {
@@ -52,7 +57,8 @@ pub async fn get_card_ids() -> Result<Vec<CardInfo>, String> {
 
 pub async fn get_amd_gpu_usage(card_id: u32) -> Result<f64, String> {
   let path = format!("/sys/class/drm/card{card_id}/device/gpu_busy_percent");
-  let content = fs::read_to_string(&path)
+  let content = tokio::fs::read_to_string(&path)
+    .await
     .map_err(|e| format!("Failed to read AMD gpu_busy_percent: {e}"))?;
 
   let percent = content
@@ -63,45 +69,89 @@ pub async fn get_amd_gpu_usage(card_id: u32) -> Result<f64, String> {
   Ok((percent / 100.0).into())
 }
 
+fn parse_intel_gpu_top_render_busy(line: &str) -> Option<f64> {
+  if !line.contains("\"render busy\"") {
+    return None;
+  }
+  let value_str = line.split(':').nth(1)?;
+  let value = value_str.trim().trim_end_matches(',').parse::<f32>().ok()?;
+  value.is_finite().then_some((value / 100.0).into())
+}
+
 pub async fn get_intel_gpu_usage() -> Result<f64, String> {
-  let output = Command::new("intel_gpu_top")
-    .args(["-J", "-s", "1000"]) // JSON output, get only 1 second
-    .output()
+  tokio::task::spawn_blocking(read_intel_gpu_top_once)
+    .await
+    .map_err(|e| format!("intel_gpu_top worker failed: {e}"))?
+}
+
+/// Runs `intel_gpu_top -J -s 1000` with a piped stdout, reads until the first
+/// `"render busy"` sample arrives or [`INTEL_GPU_TOP_TIMEOUT`] elapses, and
+/// always terminates and reaps the child process. (`-s` sets the sampling
+/// interval in ms; `intel_gpu_top` otherwise streams indefinitely.)
+fn read_intel_gpu_top_once() -> Result<f64, String> {
+  let mut child = Command::new("intel_gpu_top")
+    .args(["-J", "-s", "1000"])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
     .map_err(|e| format!("Failed to run intel_gpu_top: {e}"))?;
 
-  if !output.status.success() {
-    return Err("intel_gpu_top failed".to_string());
-  }
-
-  let stdout = String::from_utf8_lossy(&output.stdout);
-  for line in stdout.lines() {
-    if line.contains("\"render busy\"")
-      && let Some(value_str) = line.split(':').nth(1)
-      && let Ok(value) = value_str.trim().trim_end_matches(',').parse::<f32>()
-    {
-      return Ok((value / 100.0).into());
+  let stdout = match child.stdout.take() {
+    Some(stdout) => stdout,
+    None => {
+      let _ = child.kill();
+      let _ = child.wait();
+      return Err("intel_gpu_top stdout was not piped".to_string());
     }
-  }
+  };
 
-  Err("Could not parse intel_gpu_top output".to_string())
+  let (tx, rx) = mpsc::channel();
+  let reader = std::thread::spawn(move || {
+    let mut lines = BufReader::new(stdout).lines();
+    while let Some(Ok(line)) = lines.next() {
+      if let Some(usage) = parse_intel_gpu_top_render_busy(&line) {
+        let _ = tx.send(usage);
+        break;
+      }
+    }
+  });
+
+  let result = match rx.recv_timeout(INTEL_GPU_TOP_TIMEOUT) {
+    Ok(usage) => Ok(usage),
+    Err(mpsc::RecvTimeoutError::Timeout) => {
+      Err("Timed out waiting for intel_gpu_top output".to_string())
+    }
+    Err(mpsc::RecvTimeoutError::Disconnected) => {
+      Err("Could not parse intel_gpu_top output".to_string())
+    }
+  };
+
+  let _ = child.kill();
+  let _ = child.wait();
+  let _ = reader.join();
+  result
+}
+
+fn parse_drm_card_id(name: &str) -> Option<u8> {
+  let suffix = name.strip_prefix("card")?;
+  if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+    return None;
+  }
+  suffix.parse::<u8>().ok()
 }
 
 /// Enumerate all `card*` in `/sys/class/drm/` and return card IDs
 pub fn get_all_card_ids() -> Vec<u8> {
-  use regex::Regex;
   use std::path::Path;
 
   let path = Path::new("/sys/class/drm");
-
-  let re = Regex::new(r"^card(\d+)$").unwrap();
-
   let mut ids = vec![];
 
   if let Ok(entries) = fs::read_dir(path) {
     for entry in entries.flatten() {
       if let Some(name) = entry.file_name().to_str()
-        && let Some(cap) = re.captures(name)
-        && let Ok(id) = cap[1].parse::<u8>()
+        && let Some(id) = parse_drm_card_id(name)
       {
         ids.push(id);
       }
@@ -250,5 +300,26 @@ mod tests {
     ] {
       assert_eq!(parse_pci_address_from_device_link(link), None, "{link}");
     }
+  }
+
+  #[test]
+  fn parse_intel_gpu_top_extracts_render_busy_ratio() {
+    assert_eq!(
+      parse_intel_gpu_top_render_busy(r#"  "render busy": 42.5,"#),
+      Some(0.425)
+    );
+    assert_eq!(
+      parse_intel_gpu_top_render_busy(r#"  "blitter busy": 10.0,"#),
+      None
+    );
+  }
+
+  #[test]
+  fn parse_drm_card_id_matches_only_numeric_card_names() {
+    assert_eq!(parse_drm_card_id("card0"), Some(0));
+    assert_eq!(parse_drm_card_id("card12"), Some(12));
+    assert_eq!(parse_drm_card_id("card0-DP-1"), None);
+    assert_eq!(parse_drm_card_id("card"), None);
+    assert_eq!(parse_drm_card_id("renderD128"), None);
   }
 }
