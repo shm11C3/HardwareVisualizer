@@ -25,15 +25,19 @@ an hour to two hours.
 
 ## Run Locally
 
-Install once:
+Install once. The configuration runs tests through
+[cargo-nextest](https://nexte.st), which the [contributing guide](../../CONTRIBUTING.md#setup)
+also requires:
 
 ```bash
-cargo install --locked cargo-mutants
+cargo install --locked cargo-nextest cargo-mutants
 ```
 
-From a clean checkout of the branch, on Windows:
+From a clean checkout of the branch, on Windows. Replace `develop` with the
+pull request's base branch when it is a stacked branch:
 
 ```bash
+mkdir -p target
 git diff origin/develop...HEAD > target/mutants.diff
 cargo mutants -p hardviz-core --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
 ```
@@ -44,7 +48,9 @@ diff, replace `--in-diff ...` with `--file <glob>`; add `--list` to see the
 mutants without running them.
 
 `--in-place` mutates the checkout itself and restores each file afterwards.
-Do not edit the checkout while it runs. Without it, cargo-mutants copies the
+Do not edit the checkout while it runs. If the run is killed, the last mutant
+can stay in the source: check `git status` and restore the file with
+`git restore <path>` before committing. Without `--in-place`, cargo-mutants copies the
 tree to a temporary directory; `.cargo/config.toml` keys the Cargo build
 directory by workspace path, so the copy starts with an empty build directory
 and rebuilds every dependency, the bundled DuckDB library included.
