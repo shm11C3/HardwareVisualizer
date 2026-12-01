@@ -35,4 +35,6 @@ test-results
 
 # Rust files
 target
+# cargo-mutants output (docs/development/mutation-testing.md)
+mutants.out*
 hardviz/app/windows/wix/generated/

@@ -135,6 +135,14 @@ Keep GitHub standard helper labels such as `good first issue`, `help wanted`,
 `duplicate`, `invalid`, `question`, and `wontfix` when they describe workflow
 state better than project-specific labels.
 
+### Opt-In Workflow
+
+Use `run:` labels on pull requests to start a workflow that does not run by
+default. Adding the label starts one run; remove and add it again to rerun.
+
+- `run:mutants` - mutation testing of the changed Core lines; see
+  [Mutation testing](mutation-testing.md).
+
 ## Migration Notes
 
 The following legacy labels were removed from GitHub after the replacement
