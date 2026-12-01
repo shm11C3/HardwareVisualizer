@@ -141,6 +141,11 @@ static PROFILES: [BoardProfile; 3] = [
 static SAMPLER: Sampler = Sampler::new();
 
 pub(crate) fn sample() -> MotherboardSensorCollection {
+  if let Err(collection) =
+    identify_profile_from_dmi(super::sysfs::system_dmi_board_identity())
+  {
+    return *collection;
+  }
   SAMPLER.sample(PathBuf::from("/sys"), |pass| {
     std::thread::Builder::new()
       .name("asus-ec-hwmon".to_owned())
@@ -150,6 +155,22 @@ pub(crate) fn sample() -> MotherboardSensorCollection {
 }
 
 type Pass = Box<dyn FnOnce() + Send>;
+
+/// Clears `in_flight` automatically if the pass panics or fails to spawn.
+struct InFlightGuard(&'static Sampler);
+
+impl InFlightGuard {
+  fn finish(self, now: Instant, collection: MotherboardSensorCollection) {
+    self.0.lock().finish(now, collection);
+    std::mem::forget(self);
+  }
+}
+
+impl Drop for InFlightGuard {
+  fn drop(&mut self) {
+    self.0.lock().abandon();
+  }
+}
 
 /// Schedules sampling passes off the caller's thread and keeps the latest
 /// completed one.
@@ -186,13 +207,12 @@ impl Sampler {
     // The guard is released before spawning so the pass can take it.
     let due = self.lock().begin(Instant::now());
     if due {
+      let guard = InFlightGuard(self);
       let pass: Pass = Box::new(move || {
         let collection = sample_at(&sysfs);
-        self.lock().finish(Instant::now(), collection);
+        guard.finish(Instant::now(), collection);
       });
-      if spawn(pass).is_err() {
-        self.lock().abandon();
-      }
+      let _ = spawn(pass);
     }
     self.lock().current(Instant::now()).unwrap_or_else(|| {
       MotherboardSensorCollection::unavailable(
@@ -262,6 +282,30 @@ fn identify_profile(
     return Err(unsupported());
   }
   let board = read_attribute(dmi, "board_name").ok_or_else(missing)?;
+  PROFILES
+    .iter()
+    .find(|profile| profile.vendor == vendor && profile.board == board)
+    .ok_or_else(unsupported)
+}
+
+fn identify_profile_from_dmi(
+  dmi: &super::sysfs::LinuxDmiBoardIdentity,
+) -> Result<&'static BoardProfile, Box<MotherboardSensorCollection>> {
+  let missing = || {
+    Box::new(MotherboardSensorCollection::unavailable(
+      "Could not identify the Linux motherboard",
+    ))
+  };
+  let unsupported = || {
+    Box::new(MotherboardSensorCollection::unsupported(
+      "No supported ASUS EC sensor profile for this board",
+    ))
+  };
+  let vendor = dmi.board_vendor.as_deref().ok_or_else(missing)?;
+  if !PROFILES.iter().any(|profile| profile.vendor == vendor) {
+    return Err(unsupported());
+  }
+  let board = dmi.board_name.as_deref().ok_or_else(missing)?;
   PROFILES
     .iter()
     .find(|profile| profile.vendor == vendor && profile.board == board)
@@ -1454,6 +1498,31 @@ mod tests {
       Ok(())
     });
     assert_eq!(collection, s3_collection());
+  }
+
+  #[test]
+  fn sampler_clears_in_flight_when_pass_panics() {
+    let sampler: &'static Sampler = Box::leak(Box::new(Sampler::new()));
+    let fixture = Fixture::hero();
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      let _ = sampler.sample(fixture.sysfs.clone(), |pass| {
+        drop(pass);
+        panic!("simulated worker panic");
+      });
+    }));
+    assert!(panicked.is_err());
+    assert!(
+      !sampler.lock().in_flight,
+      "in_flight must be cleared by Drop guard when pass panics"
+    );
+
+    // Direct Drop of InFlightGuard also clears in_flight.
+    sampler.lock().last_start = None;
+    assert!(sampler.lock().begin(Instant::now()));
+    assert!(sampler.lock().in_flight);
+    drop(InFlightGuard(sampler));
+    assert!(!sampler.lock().in_flight);
   }
 
   fn s3_collection() -> MotherboardSensorCollection {
