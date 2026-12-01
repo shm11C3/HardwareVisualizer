@@ -69,13 +69,56 @@ pub async fn get_amd_gpu_usage(card_id: u32) -> Result<f64, String> {
   Ok((percent / 100.0).into())
 }
 
-fn parse_intel_gpu_top_render_busy(line: &str) -> Option<f64> {
-  if !line.contains("\"render busy\"") {
-    return None;
+fn parse_percent_field(line: &str, key: &str) -> Option<f64> {
+  let rest = line.split_once(key)?.1;
+  let value_str = rest.split_once(':')?.1;
+  let value = value_str
+    .trim()
+    .trim_end_matches([',', '}'])
+    .trim()
+    .parse::<f64>()
+    .ok()?;
+  value.is_finite().then_some(value / 100.0)
+}
+
+/// Incremental line parser for `intel_gpu_top -J` stdout.
+///
+/// Accepts both nested engine objects emitted by current `igt-gpu-tools`
+/// (`"Render/3D/0": { "busy": 12.5, ... }`, ignoring non-render engines such as
+/// `Blitter` or `Video`) and legacy flat `"render busy": 42.5,` lines.
+#[derive(Default)]
+struct IntelGpuTopParser {
+  render_engine_brace_depth: usize,
+}
+
+impl IntelGpuTopParser {
+  fn feed_line(&mut self, line: &str) -> Option<f64> {
+    let trimmed = line.trim();
+    if let Some(usage) = parse_percent_field(trimmed, "\"render busy\"") {
+      return Some(usage);
+    }
+
+    if self.render_engine_brace_depth == 0 {
+      if trimmed.starts_with("\"Render/3D") && trimmed.contains('{') {
+        let opens = trimmed.bytes().filter(|&b| b == b'{').count();
+        let closes = trimmed.bytes().filter(|&b| b == b'}').count();
+        self.render_engine_brace_depth = opens.saturating_sub(closes);
+        if let Some(usage) = parse_percent_field(trimmed, "\"busy\"") {
+          return Some(usage);
+        }
+      }
+      return None;
+    }
+
+    let usage = parse_percent_field(trimmed, "\"busy\"");
+    let opens = trimmed.bytes().filter(|&b| b == b'{').count();
+    let closes = trimmed.bytes().filter(|&b| b == b'}').count();
+    self.render_engine_brace_depth = self
+      .render_engine_brace_depth
+      .saturating_add(opens)
+      .saturating_sub(closes);
+    usage
   }
-  let value_str = line.split(':').nth(1)?;
-  let value = value_str.trim().trim_end_matches(',').parse::<f32>().ok()?;
-  value.is_finite().then_some((value / 100.0).into())
 }
 
 pub async fn get_intel_gpu_usage() -> Result<f64, String> {
@@ -85,7 +128,7 @@ pub async fn get_intel_gpu_usage() -> Result<f64, String> {
 }
 
 /// Runs `intel_gpu_top -J -s 1000` with a piped stdout, reads until the first
-/// `"render busy"` sample arrives or [`INTEL_GPU_TOP_TIMEOUT`] elapses, and
+/// render-engine busy sample arrives or [`INTEL_GPU_TOP_TIMEOUT`] elapses, and
 /// always terminates and reaps the child process. (`-s` sets the sampling
 /// interval in ms; `intel_gpu_top` otherwise streams indefinitely.)
 fn read_intel_gpu_top_once() -> Result<f64, String> {
@@ -108,9 +151,10 @@ fn read_intel_gpu_top_once() -> Result<f64, String> {
 
   let (tx, rx) = mpsc::channel();
   let reader = std::thread::spawn(move || {
+    let mut parser = IntelGpuTopParser::default();
     let mut lines = BufReader::new(stdout).lines();
     while let Some(Ok(line)) = lines.next() {
-      if let Some(usage) = parse_intel_gpu_top_render_busy(&line) {
+      if let Some(usage) = parser.feed_line(&line) {
         let _ = tx.send(usage);
         break;
       }
@@ -304,14 +348,37 @@ mod tests {
 
   #[test]
   fn parse_intel_gpu_top_extracts_render_busy_ratio() {
-    assert_eq!(
-      parse_intel_gpu_top_render_busy(r#"  "render busy": 42.5,"#),
-      Some(0.425)
-    );
-    assert_eq!(
-      parse_intel_gpu_top_render_busy(r#"  "blitter busy": 10.0,"#),
-      None
-    );
+    let mut flat = IntelGpuTopParser::default();
+    assert_eq!(flat.feed_line(r#"  "blitter busy": 10.0,"#), None);
+    let ratio = flat
+      .feed_line(r#"  "render busy": 42.5,"#)
+      .expect("flat render busy line should parse");
+    assert!((ratio - 0.425).abs() < 1e-9);
+
+    let nested_json = r#"{
+  "engines": {
+    "Blitter/0": {
+      "busy": 88.0,
+      "sema": 0.0,
+      "wait": 0.0,
+      "unit": "%"
+    },
+    "Video/0": {
+      "busy": 55.0,
+      "unit": "%"
+    },
+    "Render/3D/0": {
+      "busy": 12.5,
+      "sema": 0.0,
+      "wait": 0.0,
+      "unit": "%"
+    }
+  }
+}"#;
+    let mut nested = IntelGpuTopParser::default();
+    let parsed = nested_json.lines().find_map(|line| nested.feed_line(line));
+    let nested_ratio = parsed.expect("nested Render/3D busy should parse");
+    assert!((nested_ratio - 0.125).abs() < 1e-9);
   }
 
   #[test]
