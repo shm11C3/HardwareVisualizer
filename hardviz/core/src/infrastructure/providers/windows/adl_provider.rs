@@ -10,7 +10,7 @@
 use crate::models::hardware::NameValue;
 use crate::{log_debug, log_error};
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::task::spawn_blocking;
 
 // ---------------------------------------------------------------------------
@@ -202,25 +202,24 @@ impl Default for AdlPmLogDataOutput2 {
 // ---------------------------------------------------------------------------
 type AdlMainMallocCallback = unsafe extern "C" fn(i32) -> *mut c_void;
 
-/// ADL requires a malloc callback; we use Rust's global allocator.
+unsafe extern "C" {
+  fn malloc(size: usize) -> *mut c_void;
+  #[cfg(test)]
+  fn free(ptr: *mut c_void);
+}
+
+/// ADL requires a `malloc`-compatible callback (`ADL_MAIN_MALLOC_CALLBACK`).
+/// Using CRT `malloc` guarantees Win64 16-byte alignment and ABI compatibility
+/// if the driver or caller frees allocated buffers with `free`.
 ///
 /// This function must not panic or unwind across the `extern "C"` boundary.
-/// It returns a null pointer for invalid or zero sizes, or if a valid
-/// allocation layout cannot be constructed.
+/// It returns a null pointer for non-positive sizes or on OOM.
 unsafe extern "C" fn adl_malloc(size: i32) -> *mut c_void {
-  // Reject non-positive sizes to avoid absurd allocations and zero-sized layouts.
   if size <= 0 {
     return std::ptr::null_mut();
   }
 
-  // Construct a layout; return null if the layout is invalid instead of panicking.
-  let layout = match std::alloc::Layout::from_size_align(size as usize, 8) {
-    Ok(layout) => layout,
-    Err(_) => return std::ptr::null_mut(),
-  };
-
-  // `alloc` may return null on OOM; propagate that as-is.
-  unsafe { std::alloc::alloc(layout) as *mut c_void }
+  unsafe { malloc(size as usize) }
 }
 
 // ---------------------------------------------------------------------------
@@ -267,9 +266,10 @@ struct AdlLibrary {
   adl2_new_query_pm_log_data_get: Option<FnAdl2NewQueryPmLogDataGet>,
 }
 
-// Pointers inside AdlLibrary are only used from spawn_blocking (same thread).
+// SAFETY: `AdlLibrary` is wrapped in a `Mutex`, so every FFI call on `context`
+// is strictly serialized even across `spawn_blocking` worker threads.
+// Do NOT implement `Sync`: `context: *mut c_void` is not thread-safe.
 unsafe impl Send for AdlLibrary {}
-unsafe impl Sync for AdlLibrary {}
 
 impl Drop for AdlLibrary {
   fn drop(&mut self) {
@@ -279,7 +279,7 @@ impl Drop for AdlLibrary {
   }
 }
 
-static ADL_INSTANCE: OnceLock<Option<AdlLibrary>> = OnceLock::new();
+static ADL_INSTANCE: OnceLock<Option<Mutex<AdlLibrary>>> = OnceLock::new();
 
 /// Try to load the ADL library and initialise the context.
 /// Returns `None` when the DLL is absent (no AMD driver installed).
@@ -368,8 +368,17 @@ fn try_load_adl() -> Option<AdlLibrary> {
   }
 }
 
-fn get_adl() -> Option<&'static AdlLibrary> {
-  ADL_INSTANCE.get_or_init(try_load_adl).as_ref()
+fn lock_adl() -> Option<MutexGuard<'static, AdlLibrary>> {
+  ADL_INSTANCE
+    .get_or_init(|| try_load_adl().map(Mutex::new))
+    .as_ref()
+    .map(|mtx| mtx.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn adapter_info_buffer_size(count: usize) -> Option<i32> {
+  count
+    .checked_mul(std::mem::size_of::<AdlAdapterInfo>())
+    .and_then(|bytes| i32::try_from(bytes).ok())
 }
 
 // ---------------------------------------------------------------------------
@@ -397,8 +406,10 @@ fn enumerate_adapters(adl: &AdlLibrary) -> Vec<AdapterState> {
     }
 
     let count = num_adapters as usize;
+    let Some(buf_size) = adapter_info_buffer_size(count) else {
+      return Vec::new();
+    };
     let mut infos = vec![AdlAdapterInfo::default(); count];
-    let buf_size = (count * std::mem::size_of::<AdlAdapterInfo>()) as i32;
 
     if (adl.adl2_adapter_adapter_info_get)(adl.context, infos.as_mut_ptr(), buf_size)
       != ADL_OK
@@ -542,33 +553,40 @@ fn read_odn_temperature(
   Some((temp_raw as f32 * scale) as i32)
 }
 
-/// Read a temperature sensor from OD8 polling API.
-fn read_od8_sensor_value(
-  adl: &AdlLibrary,
-  adapter_index: i32,
-  sensor_id: u32,
-) -> Option<i32> {
+/// Query the full OD8 PMLog sensor snapshot once for an adapter.
+fn query_pmlog_data(adl: &AdlLibrary, adapter_index: i32) -> Option<AdlPmLogDataOutput2> {
   let func = adl.adl2_new_query_pm_log_data_get?;
   let mut output = AdlPmLogDataOutput2 {
     size: std::mem::size_of::<AdlPmLogDataOutput2>() as i32,
     ..Default::default()
   };
   let rc = unsafe { func(adl.context, adapter_index, &mut output) };
-  if rc != ADL_OK {
-    return None;
-  }
+  (rc == ADL_OK).then_some(output)
+}
 
-  let idx = sensor_id as usize;
-  if idx < output.sensors.len() && output.sensors[idx].supported != 0 {
-    Some(output.sensors[idx].value)
-  } else {
-    None
-  }
+/// Extract a single supported sensor value from an already-fetched PMLog snapshot.
+fn extract_pmlog_sensor(output: &AdlPmLogDataOutput2, sensor_id: u32) -> Option<i32> {
+  let sensor = output.sensors.get(sensor_id as usize)?;
+  (sensor.supported != 0).then_some(sensor.value)
+}
+
+/// Read a single sensor from the OD8 polling API.
+fn read_od8_sensor_value(
+  adl: &AdlLibrary,
+  adapter_index: i32,
+  sensor_id: u32,
+) -> Option<i32> {
+  let output = query_pmlog_data(adl, adapter_index)?;
+  extract_pmlog_sensor(&output, sensor_id)
 }
 
 // ---------------------------------------------------------------------------
 // Usage reading helpers
 // ---------------------------------------------------------------------------
+
+fn clamp_usage_percent(raw: i32) -> f32 {
+  (raw as f32).clamp(0.0, 100.0)
+}
 
 /// OD5 GPU core usage (%).
 fn read_od5_activity(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
@@ -579,8 +597,7 @@ fn read_od5_activity(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
   };
   let rc = unsafe { func(adl.context, adapter_index, &mut activity) };
   if rc == ADL_OK {
-    let usage = activity.activity_percent.min(100); // clamp to 100
-    Some(usage as f32)
+    Some(clamp_usage_percent(activity.activity_percent))
   } else {
     None
   }
@@ -589,7 +606,7 @@ fn read_od5_activity(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
 /// Read GPU core usage from OD8 polling API.
 fn read_od8_usage(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
   read_od8_sensor_value(adl, adapter_index, PMLOG_INFO_ACTIVITY_GFX)
-    .map(|v| (v as f32).min(100.0))
+    .map(clamp_usage_percent)
 }
 
 // ---------------------------------------------------------------------------
@@ -602,7 +619,8 @@ fn read_od8_usage(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
 /// `"<AdapterName> <SensorLabel>"` and `value` is in °C.
 pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
   spawn_blocking(|| {
-    let adl = get_adl().ok_or("AMD ADL library not available")?;
+    let adl_guard = lock_adl().ok_or("AMD ADL library not available")?;
+    let adl = &*adl_guard;
     let adapters = enumerate_adapters(adl);
 
     if adapters.is_empty() {
@@ -747,8 +765,11 @@ pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
       // left gaps (e.g. APU where OD5 temp returns rc=-100).
       let has_temp_gaps = temp_values.iter().all(|v| v.is_none());
       if adapter.overdrive_level >= 8 || !adapter.overdrive_supported || has_temp_gaps {
+        let pmlog = query_pmlog_data(adl, idx);
         for spec in &pmlog_sensors {
-          let value = read_od8_sensor_value(adl, idx, spec.pmlog_id);
+          let value = pmlog
+            .as_ref()
+            .and_then(|output| extract_pmlog_sensor(output, spec.pmlog_id));
           match spec.odn_index {
             Some(odn_i) => {
               if let Some(v) = value {
@@ -807,7 +828,8 @@ pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
 /// Fallback chain: OD5 Activity → OD8 PMLog usage → error.
 pub async fn get_amd_gpu_usage() -> Result<f32, String> {
   spawn_blocking(|| {
-    let adl = get_adl().ok_or("AMD ADL library not available")?;
+    let adl_guard = lock_adl().ok_or("AMD ADL library not available")?;
+    let adl = &*adl_guard;
     let adapters = enumerate_adapters(adl);
 
     if adapters.is_empty() {
@@ -861,7 +883,9 @@ pub async fn get_amd_gpu_usage() -> Result<f32, String> {
 
 /// Check whether the ADL library is available (AMD driver installed).
 pub fn is_available() -> bool {
-  get_adl().is_some()
+  ADL_INSTANCE
+    .get_or_init(|| try_load_adl().map(Mutex::new))
+    .is_some()
 }
 
 /// Per-adapter metric with PCI BDF for cross-API GPU identification.
@@ -878,7 +902,8 @@ pub struct AdlAdapterMetric {
 /// Returns [`AdlAdapterMetric`] (name + BDF + usage%) for each active AMD adapter.
 pub async fn get_amd_gpu_usage_per_adapter() -> Result<Vec<AdlAdapterMetric>, String> {
   spawn_blocking(|| {
-    let adl = get_adl().ok_or("AMD ADL library not available")?;
+    let adl_guard = lock_adl().ok_or("AMD ADL library not available")?;
+    let adl = &*adl_guard;
     let adapters = enumerate_adapters(adl);
 
     if adapters.is_empty() {
@@ -936,7 +961,8 @@ pub async fn get_amd_gpu_usage_per_adapter() -> Result<Vec<AdlAdapterMetric>, St
 pub async fn get_amd_gpu_temperatures_per_adapter()
 -> Result<Vec<AdlAdapterMetric>, String> {
   spawn_blocking(|| {
-    let adl = get_adl().ok_or("AMD ADL library not available")?;
+    let adl_guard = lock_adl().ok_or("AMD ADL library not available")?;
+    let adl = &*adl_guard;
     let adapters = enumerate_adapters(adl);
 
     if adapters.is_empty() {
@@ -996,4 +1022,71 @@ pub async fn get_amd_gpu_temperatures_per_adapter()
     );
     "AMD GPU per-adapter temperature retrieval failed".to_string()
   })?
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn adl_malloc_rejects_non_positive_and_returns_aligned_pointer() {
+    unsafe {
+      assert!(adl_malloc(0).is_null());
+      assert!(adl_malloc(-16).is_null());
+
+      let ptr = adl_malloc(64);
+      assert!(!ptr.is_null());
+      #[cfg(target_pointer_width = "64")]
+      assert_eq!(
+        (ptr as usize) % 16,
+        0,
+        "Win64 CRT malloc must be 16-byte aligned"
+      );
+      free(ptr);
+    }
+  }
+
+  #[test]
+  fn adapter_info_buffer_size_rejects_overflow() {
+    assert_eq!(
+      adapter_info_buffer_size(2),
+      Some((2 * std::mem::size_of::<AdlAdapterInfo>()) as i32)
+    );
+    assert_eq!(adapter_info_buffer_size(usize::MAX), None);
+    assert_eq!(adapter_info_buffer_size(i32::MAX as usize), None);
+  }
+
+  #[test]
+  fn extract_pmlog_sensor_respects_supported_flag_and_bounds() {
+    let mut output = AdlPmLogDataOutput2::default();
+    output.sensors[PMLOG_TEMPERATURE_EDGE as usize] = AdlSingleSensorData {
+      supported: 1,
+      value: 67,
+    };
+    output.sensors[PMLOG_TEMPERATURE_HOTSPOT as usize] = AdlSingleSensorData {
+      supported: 0,
+      value: 99,
+    };
+
+    assert_eq!(
+      extract_pmlog_sensor(&output, PMLOG_TEMPERATURE_EDGE),
+      Some(67)
+    );
+    assert_eq!(
+      extract_pmlog_sensor(&output, PMLOG_TEMPERATURE_HOTSPOT),
+      None
+    );
+    assert_eq!(
+      extract_pmlog_sensor(&output, ADL_PMLOG_MAX_SENSORS as u32),
+      None
+    );
+  }
+
+  #[test]
+  fn clamp_usage_percent_bounds_both_ends() {
+    assert_eq!(clamp_usage_percent(-15), 0.0);
+    assert_eq!(clamp_usage_percent(0), 0.0);
+    assert_eq!(clamp_usage_percent(42), 42.0);
+    assert_eq!(clamp_usage_percent(135), 100.0);
+  }
 }
