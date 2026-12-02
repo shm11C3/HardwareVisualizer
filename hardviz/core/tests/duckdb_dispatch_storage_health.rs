@@ -24,8 +24,8 @@ use hardviz_core::models::hardware::{
   SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthRecordDraft,
   StorageHealthStatus, StorageWarningLevel,
 };
-use hardviz_core::persistence::storage_health::storage_device_id;
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
+use hardviz_core::storage_health::storage_device_id;
 use native_support::{NativeFixture, app_native_schema};
 
 const IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x11; 32];
