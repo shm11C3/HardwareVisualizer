@@ -111,8 +111,12 @@ impl SensorPlatform for LinuxPlatform {
   fn external_sensor_device_providers(
     &self,
   ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
+    use crate::infrastructure::providers::corsair_psu_hwmon::CorsairPsuHwmon;
     use crate::infrastructure::providers::nzxt_kraken2_hwmon;
-    vec![Box::new(nzxt_kraken2_hwmon::NzxtKraken2HwmonProvider::new())]
+    vec![
+      Box::new(nzxt_kraken2_hwmon::NzxtKraken2HwmonProvider::new()),
+      Box::new(CorsairPsuHwmon::new()),
+    ]
   }
 }
 
