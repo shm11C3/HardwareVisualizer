@@ -69,7 +69,7 @@ yet its binary contains that code.
    | Part | Moves to | Why it is separate |
    | --- | --- | --- |
    | Persistence: SQLite and DuckDB engines, dispatch boundary, migration execution, Hardware Archive, Storage Health Record and cooling rollup workers and queries, `duckdb-archive` feature | `hardviz-persistence` | `sqlx` and DuckDB; ADR 0025 later removes SQLite from this crate alone |
-   | External Component Setup status, download, extraction, installation and refresh | `hardviz-component-setup` | `reqwest`, `rustls` and `zip`; runs only on an explicit App request and never in the service |
+   | External Component Setup status, download, extraction, installation and refresh | `hardviz-component-setup` | `reqwest`, `rustls` and `zip`; runs only in the App binary (the Settings action, and the installer setup and upgrade refresh of ADRs 0024 and 0026), never in the service |
    | Sensor-service host and server | the `hardviz-sensor-service` binary | the only process that runs it |
 
    The crate that persists Storage Health Records is not named `archive`:
@@ -135,10 +135,12 @@ flowchart LR
    SMART attribute helpers that Live Storage Health uses, moves into the base
    crate first.
 2. **Component setup.** Status, run and refresh leave the platform traits, and
-   the App calls the new crate directly; as platform methods they would keep
-   the download stack in every binary that uses the platform. The setup plan,
-   result types and module-file checks that the PawnIO provider uses stay in
-   the base crate.
+   the App calls the new crate directly from both entry points it has today:
+   the Settings action and the command-line mode the installer runs for setup
+   and for the automatic refresh on MSI upgrades (ADR 0026). As platform
+   methods they would keep the download stack in every binary that uses the
+   platform. The setup plan, result types and module-file checks that the
+   PawnIO provider uses stay in the base crate.
 3. **Service host.** The client, its security checks and the protocol stay in
    the base crate. The frame reader and writer, which the client also uses,
    move out of the server module to stay with them.
@@ -150,7 +152,7 @@ Not planned, each with the condition that would reopen it:
 
 | Part | Why it stays in `hardviz-core` | Reopen when |
 | --- | --- | --- |
-| Collector and monitoring state | No dependency of its own, and the App always runs it. Moving it would be mechanical: no other Core module imports `collector`. | A binary needs Core without the collector and the collector costs something there |
+| Collector and monitoring state | No dependency of its own, and the App always runs it. Inside the base crate nothing imports `collector`, so moving it would be mechanical, but `hardviz-persistence` would then depend on its new crate for `ProcessGpuCollector`. | A binary needs Core without the collector and the collector costs something there |
 | Platform implementations and providers | The service runs them, so a separate crate removes nothing from it | A binary needs the platform traits without the implementations |
 | Sensor-service protocol and framing | They need only `serde` and models | A consumer outside Core needs them |
 | SwitchBot BLE provider | `btleplug` is 11 of 157 packages after slice 1 and, by the same pruning, 13 of 90 after slice 2 | The service tree measured after slice 2 shows that share matters |
