@@ -24,9 +24,10 @@ checks, and the code already crosses it in both directions:
 
 - `collector::live_storage_health` imports `persistence::storage_health`, and
   `persistence::archive` imports `collector::ProcessGpuCollector`.
-- `platform` calls the sensor-service client in `sensor_service::windows`, and
-  the service host in the same module calls back into `platform` and
-  `infrastructure::providers`.
+- `platform` and the PawnIO provider call the sensor-service client and its
+  pipe and file security checks in `sensor_service::windows`. That client, the
+  security checks and the service host in the same module call back into
+  `infrastructure::providers` and `platform::windows::process_elevation`.
 - `persistence::storage_health` calls the OS providers to collect SMART data.
 - `platform` and `collector` use the `external_component_setup` types, and the
   Windows platform runs External Component Setup itself.
@@ -51,8 +52,8 @@ including `sqlx` with the bundled SQLite C library, `reqwest`, `zip` and
    | --- | --- |
    | `hardviz-persistence` | SQLite and DuckDB engines, the dispatch boundary, migration execution, Hardware Archive, Storage Health Record and cooling rollup workers and queries, and the `duckdb-archive` feature |
    | `hardviz-monitoring` | collector, realtime history, sampling and monitoring state |
-   | `hardviz-sensors` | platform implementations, `PlatformFactory` and OS/vendor providers |
-   | `hardviz-sensor-ipc` | sensor-service protocol, framing and client |
+   | `hardviz-sensors` | platform implementations, `PlatformFactory`, OS/vendor providers, and the sensor-service client with its pipe and file security checks |
+   | `hardviz-sensor-ipc` | sensor-service wire protocol and framing, shared by the client and the service host |
    | `hardviz-component-setup` | External Component Setup catalog, download and verification |
 
    The crate that persists Storage Health Records is not named `archive`:
@@ -62,9 +63,10 @@ including `sqlx` with the bundled SQLite C library, `reqwest`, `zip` and
    `hardviz-core` and only on the feature crates its ownership needs, without
    cycles; its README names those dependencies. The App is the composition
    root and wires the crates together. `hardviz-sensor-service` depends only
-   on the crates it runs, and the service host that reads hardware moves into
-   that binary so `hardviz-sensors` and `hardviz-sensor-ipc` do not depend on
-   each other in both directions.
+   on the crates it runs. The service host that reads hardware moves into that
+   binary and the client stays with the platform code that calls it, so only
+   the wire format sits between them and `hardviz-sensors` and
+   `hardviz-sensor-ipc` do not depend on each other in both directions.
 4. **"Core" still names the Tauri-independent layer.** It now consists of
    `hardviz-core` and the crates under `hardviz/crates/`. The
    [ADR 0002](0002-core-app-split.md) rules apply to every one of them: no
@@ -85,11 +87,17 @@ the new crate path; `hardviz-core` does not re-export moved modules.
 2. `hardviz-monitoring`: `collector/` and `monitoring/`. No other Core module
    imports `collector`; `hardviz-persistence` will depend on this crate for
    `ProcessGpuCollector`.
-3. `hardviz-sensors`: platform implementations, `PlatformFactory` and
-   `infrastructure/providers/`. The service host moves into
-   `hardviz-sensor-service` in the same slice: after slice 2 it is the only
-   Core code outside them that imports them.
-4. `hardviz-sensor-ipc`: protocol, framing and client. After slice 3 its
+3. `hardviz-sensors`: platform implementations, `PlatformFactory`,
+   `infrastructure/providers/`, and the sensor-service client with its pipe
+   and file security checks. The service host moves into
+   `hardviz-sensor-service` in the same slice. After slice 2,
+   `sensor_service::windows` is the only other Core code that imports
+   platform or providers, and its client and security checks are called only
+   from them and from the host. The client and the host share the protocol and the frame reader
+   and writer, none of which imports platform or providers: the protocol stays
+   in the base crate, and the frame reader and writer move next to it from the
+   host's server module.
+4. `hardviz-sensor-ipc`: the wire protocol and framing. After slice 3 its
    importers are `hardviz-sensors` and the service binary.
 5. `hardviz-component-setup`: External Component Setup. After slices 2 and 3
    its importers are the platform implementations and the collector; the plan
