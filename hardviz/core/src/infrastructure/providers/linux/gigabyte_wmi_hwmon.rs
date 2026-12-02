@@ -50,6 +50,12 @@ const NO_USABLE_READINGS: &str =
   "The gigabyte-wmi hwmon endpoint returned no usable temperatures";
 
 pub(crate) fn sample() -> MotherboardSensorCollection {
+  let dmi = super::sysfs::system_dmi_board_identity();
+  if dmi.sys_vendor.as_deref() != Some(SYS_VENDOR)
+    || dmi.board_name.as_deref() != Some(BOARD_NAME)
+  {
+    return MotherboardSensorCollection::unsupported(UNSUPPORTED_BOARD);
+  }
   sample_at(Path::new("/sys"))
 }
 

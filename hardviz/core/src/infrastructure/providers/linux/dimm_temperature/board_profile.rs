@@ -276,7 +276,9 @@ fn read_temperature(
     let mut identity = [0; 34];
     if file_identity(&eeprom.metadata().ok()?) != *expected_identity
       || find_endpoint(sys, profile).as_ref() != Some(endpoint)
-      || eeprom.read_at(&mut identity, SPD_SERIAL_OFFSET).ok()? != identity.len()
+      || eeprom
+        .read_exact_at(&mut identity, SPD_SERIAL_OFFSET)
+        .is_err()
       || !matches_spd_identity(&identity, serial)
     {
       return None;

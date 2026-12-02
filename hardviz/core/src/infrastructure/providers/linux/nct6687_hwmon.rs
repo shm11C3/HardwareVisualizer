@@ -247,7 +247,36 @@ static PROFILES: [BoardProfile; 6] = [
 ];
 
 pub(crate) fn sample() -> MotherboardSensorCollection {
+  if let Err(collection) =
+    identify_profile_from_dmi(&super::sysfs::system_dmi_board_identity())
+  {
+    return *collection;
+  }
   sample_at(Path::new("/sys"))
+}
+
+fn identify_profile_from_dmi(
+  dmi: &super::sysfs::LinuxDmiBoardIdentity,
+) -> Result<&'static BoardProfile, Box<MotherboardSensorCollection>> {
+  let missing = || {
+    Box::new(MotherboardSensorCollection::unavailable(
+      "Could not identify the Linux motherboard",
+    ))
+  };
+  let unsupported = || {
+    Box::new(MotherboardSensorCollection::unsupported(
+      "No supported Linux motherboard sensor profile for this board",
+    ))
+  };
+  let vendor = dmi.board_vendor.as_deref().ok_or_else(missing)?;
+  if !PROFILES.iter().any(|profile| profile.vendor == vendor) {
+    return Err(unsupported());
+  }
+  let board = dmi.board_name.as_deref().ok_or_else(missing)?;
+  PROFILES
+    .iter()
+    .find(|profile| profile.vendor == vendor && profile.board == board)
+    .ok_or_else(unsupported)
 }
 
 /// Admit a board from the DMI baseboard vendor and product only.

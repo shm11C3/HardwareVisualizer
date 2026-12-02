@@ -135,10 +135,14 @@ const BAD_INDEX: &str = "<BAD INDEX>";
 const UNREPORTED_LOCATORS: [&str; 2] = ["Not Specified", BAD_INDEX];
 
 /// A locator value with its leading and trailing `20h` spaces removed, unless
-/// it is then empty or an unreported token.
+/// it is then empty, an unreported token, or contains control/replacement
+/// characters.
 fn reported_locator(value: &str) -> Option<&str> {
   let value = value.trim_matches(' ');
-  (!value.is_empty() && !UNREPORTED_LOCATORS.contains(&value)).then_some(value)
+  (!value.is_empty()
+    && !UNREPORTED_LOCATORS.contains(&value)
+    && super::inventory::is_label_text(value))
+  .then_some(value)
 }
 
 /// The Type 17 serial and part to confirm against the hub's SPD bytes. Kept
@@ -275,12 +279,28 @@ fn spd5118_clients(sys: &Path) -> Option<Vec<PathBuf>> {
   };
   let mut devices = BTreeSet::new();
   for entry in entries {
-    devices.insert(fs::canonicalize(entry.ok()?.path()).ok()?);
+    let path = entry.ok()?.path();
+    match fs::canonicalize(&path) {
+      Ok(canonical) => {
+        devices.insert(canonical);
+      }
+      Err(error) if error.kind() == ErrorKind::NotFound => continue,
+      Err(_) => return None,
+    }
   }
   let mut clients = Vec::new();
   for device in devices {
-    if attribute(&device, "name")? == DRIVER || links_to(&device.join("driver"), &driver)
-    {
+    let is_named_spd5118 = match fs::read_to_string(device.join("name")) {
+      Ok(mut value) => {
+        if value.ends_with('\n') {
+          value.pop();
+        }
+        value == DRIVER
+      }
+      Err(error) if error.kind() == ErrorKind::NotFound => false,
+      Err(_) => return None,
+    };
+    if is_named_spd5118 || links_to(&device.join("driver"), &driver) {
       clients.push(device);
     }
   }
@@ -363,7 +383,9 @@ fn read_temperature(
   let mut identity = [0; IDENTITY_LEN];
   if file_identity(&eeprom.metadata().ok()?) != endpoint.identity[3]
     || !unchanged()
-    || eeprom.read_at(&mut identity, IDENTITY_OFFSET).ok()? != IDENTITY_LEN
+    || eeprom
+      .read_exact_at(&mut identity, IDENTITY_OFFSET)
+      .is_err()
     || !expected.confirms(&identity)
     || !unchanged()
   {
@@ -1090,5 +1112,22 @@ mod tests {
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01
       ]))
     );
+  }
+
+  #[test]
+  fn unrelated_i2c_device_without_name_attribute_does_not_abort_scan() {
+    let (fixture, _) = sole_client();
+    let other_device = fixture.sys.join("devices/other-i2c-node");
+    fs::create_dir_all(&other_device).unwrap();
+    symlink(&other_device, fixture.sys.join("bus/i2c/devices/i2c-99")).unwrap();
+
+    assert_eq!(fixture.collect_sole(INVENTORY), available(40.25));
+  }
+
+  #[test]
+  fn reported_locator_rejects_control_and_replacement_characters() {
+    assert_eq!(reported_locator("DIMM\u{0000}0"), None);
+    assert_eq!(reported_locator("DIMM\u{fffd}0"), None);
+    assert_eq!(reported_locator("\tDIMM 0"), None);
   }
 }
