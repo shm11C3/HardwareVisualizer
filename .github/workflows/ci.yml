@@ -121,6 +121,7 @@ jobs:
             backend-deps:
               - 'hardviz/sensor-service/Cargo.toml'
               - 'hardviz/core/Cargo.toml'
+              - 'hardviz/core/*/Cargo.toml'
               - 'hardviz/app/Cargo.toml'
               - 'Cargo.*'
               - '.cargo/**'
@@ -130,12 +131,13 @@ jobs:
               - '!**/*.md'
             cargo-license-config:
               - 'hardviz/app/deny.toml'
-              # Inputs to the DuckDB bundled-library notice check. hardviz/core/ and
-              # hardviz/app/Cargo.toml also reach this job through backend-deps;
-              # they are named here too because the duckdb dependency's
-              # features decide which vendored C/C++ libraries the notice must
-              # cover, not just which crates are built.
-              - 'hardviz/core/Cargo.toml'
+              # Inputs to the DuckDB bundled-library notice check. The
+              # hardviz/core/persistence/ and hardviz/app/ manifests also
+              # reach this job through backend-deps; they are named here too
+              # because the duckdb dependency's features decide which vendored
+              # C/C++ libraries the notice must cover, not just which crates
+              # are built.
+              - 'hardviz/core/persistence/Cargo.toml'
               - 'hardviz/app/Cargo.toml'
               - 'docs/licenses/manual/**'
               - 'scripts/licenses/check-duckdb-license-version.ts'
@@ -354,13 +356,13 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence --all-targets -- -D warnings
 
       # duckdb-archive is a default feature, so this is the only place that
       # still exercises the SQLite-only fallback kept until ADR 0025 removes
       # it in v2.0.0.
       - name: Check Core clippy (feature-off, SQLite-only fallback)
-        run: cargo clippy -p hardviz-core --no-default-features --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-persistence --no-default-features --all-targets -- -D warnings
 
   #
   # Core tests
@@ -406,12 +408,12 @@ jobs:
           tool: cargo-nextest
 
       # nextest runs each test in its own process, so the DuckDB integration
-      # binaries under hardviz/core/tests/ run in parallel without sharing the
+      # binaries under hardviz/core/persistence/tests/ run in parallel without sharing the
       # process-wide database path. Scheduling rules live in .config/nextest.toml.
       # duckdb-archive is a default feature, so this already builds and runs
       # the DuckDB integration tests without an explicit flag.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-persistence --profile ci
 
   #
   # Tauri lint and clippy

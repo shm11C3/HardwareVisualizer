@@ -1,9 +1,9 @@
 use chrono::{DateTime, Utc};
-use hardviz_core::infrastructure::database::archive_queries::{
+use hardviz_persistence::database::archive_queries::{
   AmbientArchiveSeries, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
   FanArchiveSeries, GpuArchiveColumn, ProcessGpuStats, ProcessStatRecord,
 };
-use hardviz_core::infrastructure::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::database::dispatch::{self, NativeOnly};
 
 use crate::log_warn;
 

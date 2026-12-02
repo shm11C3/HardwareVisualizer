@@ -2,7 +2,7 @@
 //!
 //! Current storage device health signals collected for immediate display
 //! and never persisted, distinct from the daily Storage Health Record
-//! worker in `crate::persistence::storage_health`.
+//! worker in `hardviz_persistence::storage_health`.
 //!
 //! - Device enumeration (WMI) runs at startup via
 //!   [`LiveStorageHealthCollector::enumerate_devices`] and caches the
@@ -21,10 +21,8 @@ use std::time::{Duration, Instant};
 
 use crate::log_warn;
 use crate::models::hardware::{LiveStorageHealth, SmartDiskInfo};
-use crate::persistence::storage_health::{
-  attr_value_f32, attr_value_u64, storage_device_id,
-};
 use crate::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
+use crate::storage_health::{attr_value_f32, attr_value_u64, storage_device_id};
 
 #[cfg(target_os = "windows")]
 use crate::infrastructure::providers::windows::device_io::{self, NvmeHealthLogReader};

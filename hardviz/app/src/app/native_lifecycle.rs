@@ -4,7 +4,7 @@
 //!
 //! Core owns the *facts* a conversion produces (`observe_authority`) and the
 //! *decision* they imply (`inspect_authority`), kept deliberately small - see
-//! [`hardviz_core::infrastructure::database::native_database::AuthorityState`].
+//! [`hardviz_persistence::database::native_database::AuthorityState`].
 //! This module is the App's single reader of that decision: every other
 //! subsystem, including the conversion driver added alongside it, goes
 //! through [`inspect_startup_authority`] or [`NativeLifecycleOwner`] rather
@@ -24,7 +24,7 @@
 
 use std::sync::Mutex;
 
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::database::native_database::{
   AuthorityFacts, AuthorityInconsistency, AuthorityPaths, AuthorityRecovery,
   AuthorityState, MarkerFacts, NativeDatabase, NativeMetadataFacts,
   NativeSchemaDefinition, NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome,
@@ -496,7 +496,7 @@ impl NativeLifecycleOwner {
   pub async fn set_state(&self, state: DatabaseLifecycleState) {
     let writable = database_writable(&state);
     *self.state.lock().unwrap() = state;
-    hardviz_core::infrastructure::database::dispatch::set_writable(writable).await;
+    hardviz_persistence::database::dispatch::set_writable(writable).await;
   }
 
   /// Check `predicate` against the current state and, only if it holds,
@@ -543,7 +543,7 @@ impl NativeLifecycleOwner {
       }
     };
     if applied {
-      hardviz_core::infrastructure::database::dispatch::set_writable(writable).await;
+      hardviz_persistence::database::dispatch::set_writable(writable).await;
     }
     applied
   }
@@ -576,7 +576,7 @@ impl NativeLifecycleOwner {
 
 #[cfg(test)]
 mod tests {
-  use hardviz_core::infrastructure::database::native_database::AUTHORITY_MARKER_FILE_NAME;
+  use hardviz_persistence::database::native_database::AUTHORITY_MARKER_FILE_NAME;
 
   use super::*;
 
@@ -637,7 +637,7 @@ mod tests {
   /// native default through `inspect_startup_authority` itself.
   #[tokio::test]
   async fn a_selected_native_profile_is_not_fresh_and_still_uses_the_native_default() {
-    use hardviz_core::infrastructure::database::native_database::create_empty_native_database;
+    use hardviz_persistence::database::native_database::create_empty_native_database;
 
     let directory = tempfile::tempdir().unwrap();
     let paths = paths(directory.path());
@@ -659,11 +659,11 @@ mod tests {
   }
 
   mod schema_upgrade {
-    use hardviz_core::infrastructure::database::native_database::{
+    use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings};
+    use hardviz_persistence::database::native_database::{
       NativeIdentity, NativeIdentityMode, NativeSchemaUpgrade,
       create_empty_native_database,
     };
-    use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings};
 
     use super::*;
     use crate::models::hardware_archive::HardwareArchiveSettings as WireSettings;
@@ -1041,9 +1041,9 @@ mod tests {
   async fn selected_database_with_marker_removed(
     directory: &std::path::Path,
   ) -> AuthorityPaths {
-    use hardviz_core::infrastructure::database::candidate_database::build_candidate_database;
-    use hardviz_core::infrastructure::database::migrate;
-    use hardviz_core::infrastructure::database::native_database::{
+    use hardviz_persistence::database::candidate_database::build_candidate_database;
+    use hardviz_persistence::database::migrate;
+    use hardviz_persistence::database::native_database::{
       finalize_candidate_database, reconcile_native_database, select_native_database,
     };
     use sqlx::ConnectOptions;

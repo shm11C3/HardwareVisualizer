@@ -46,13 +46,13 @@
 
 use std::path::{Path, PathBuf};
 
-use hardviz_core::infrastructure::database::candidate_database::build_candidate_database;
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::database::candidate_database::build_candidate_database;
+use hardviz_persistence::database::native_database::{
   LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX, NativeDatabaseError,
   finalize_candidate_database, plan_conversion_space, reconcile_native_database,
   select_native_database,
 };
-use hardviz_core::persistence::{
+use hardviz_persistence::{
   ArchiveController, CoolingRollupController, StorageHealthController,
 };
 
@@ -134,7 +134,7 @@ fn discard_stale_conversion_work(workspace: &Path) {
 /// flag never reaches into a Core call at all; see the module documentation
 /// for why.
 ///
-/// [nd]: hardviz_core::infrastructure::database::native_database::NativeDatabase
+/// [nd]: hardviz_persistence::database::native_database::NativeDatabase
 #[derive(Clone, Default)]
 pub struct ConversionCancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
@@ -243,7 +243,7 @@ pub fn resume_producers(workers: &WorkersState, resumers: ProducerResumers) {
 /// fresh-profile failure, or a state with its own recovery command that a
 /// plain restart of this same flow cannot resolve.
 fn is_startable_state(state: &DatabaseLifecycleState) -> bool {
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   matches!(
     state,
@@ -542,7 +542,7 @@ pub fn build_producer_resumers(
           );
           let runtime = runtime.clone();
           Some(Box::new(move || {
-            let sink: hardviz_core::persistence::ExternalComponentGuidanceSink =
+            let sink: hardviz_persistence::ExternalComponentGuidanceSink =
               std::sync::Arc::new(move |candidates| {
                 guidance_state.record_candidates(candidates);
               });
@@ -580,7 +580,7 @@ pub fn build_producer_resumers(
 /// [`native_schema::NATIVE_SCHEMA_VERSION`]); they travel together so a test
 /// can point the whole driver at a temporary directory.
 pub struct ConversionTarget {
-  pub paths: hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  pub paths: hardviz_persistence::database::native_database::AuthorityPaths,
   /// Where conversion work directories are created and the space preflight
   /// measures; the directory that holds both databases.
   pub workspace: PathBuf,
@@ -629,7 +629,7 @@ pub enum ConversionOutcome {
 #[derive(Debug)]
 pub enum ConversionError {
   Preflight(NativeDatabaseError),
-  Candidate(hardviz_core::infrastructure::database::candidate_database::CandidateError),
+  Candidate(hardviz_persistence::database::candidate_database::CandidateError),
   Finalize(NativeDatabaseError),
   Reconcile(NativeDatabaseError),
   Select(NativeDatabaseError),
@@ -847,7 +847,7 @@ pub async fn run_conversion(
       Ok(work) => work,
       Err(io_error) => {
         let error =
-          hardviz_core::infrastructure::database::candidate_database::CandidateError::Worker {
+          hardviz_persistence::database::candidate_database::CandidateError::Worker {
             message: format!("failed to reserve a conversion work directory: {io_error}"),
           };
         fail(owner, ConversionProgress::BuildingCandidate, &error).await;
@@ -998,7 +998,7 @@ pub async fn await_conversion_task(
   task: tokio::task::JoinHandle<Result<ConversionOutcome, ConversionError>>,
   owner: &NativeLifecycleOwner,
   workers: &WorkersState,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   handoff: SelectionHandoff,
   make_resumers: impl FnOnce() -> ProducerResumers,
@@ -1067,7 +1067,7 @@ pub async fn await_conversion_task(
 /// whether the producers may run.
 async fn settle_panicked_step(
   owner: &NativeLifecycleOwner,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   handoff: SelectionHandoff,
   step: ConversionProgress,
@@ -1147,7 +1147,7 @@ fn start_missing_producers(workers: &WorkersState, resumers: ProducerResumers) {
 
 async fn reconcile_and_select(
   owner: &NativeLifecycleOwner,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   cancellation: &ConversionCancellation,
   handoff: SelectionHandoff,
@@ -1248,7 +1248,7 @@ async fn reconcile_and_select(
 /// they wrote in between (#2238).
 async fn settle_failed_selection(
   owner: &NativeLifecycleOwner,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   handoff: SelectionHandoff,
   error: NativeDatabaseError,
@@ -1288,13 +1288,13 @@ enum SettledSelection {
 /// (see [`await_conversion_task`]).
 async fn settle_uncertain_selection(
   owner: &NativeLifecycleOwner,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   handoff: SelectionHandoff,
   step: ConversionProgress,
   error: &impl std::fmt::Display,
 ) -> SettledSelection {
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   let on_disk = inspect_startup_authority(paths, expected_schema_version);
   let native_file = std::fs::symlink_metadata(&paths.native_database);
@@ -1318,11 +1318,10 @@ async fn settle_uncertain_selection(
     // `refuse_consumers` leaves the boundary unavailable on every path.
     // `reobserve_authority` would decide again from whatever the files show
     // now, and a fresh read is not proof that the selection did not commit.
-    if let Err(close_error) =
-      hardviz_core::infrastructure::database::dispatch::refuse_consumers(format!(
-        "the native selection could not be completed: {error}"
-      ))
-      .await
+    if let Err(close_error) = hardviz_persistence::database::dispatch::refuse_consumers(
+      format!("the native selection could not be completed: {error}"),
+    )
+    .await
     {
       log_error!(
         "closing the dispatch boundary's native owner failed while refusing consumers",
@@ -1380,11 +1379,11 @@ fn failed_before_commit(
 /// the database.
 async fn open_selected_database(
   owner: &NativeLifecycleOwner,
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   handoff: SelectionHandoff,
 ) -> Result<(), NativeDatabaseError> {
-  use hardviz_core::infrastructure::database::native_database::{
+  use hardviz_persistence::database::native_database::{
     NativeDatabase, NativeDatabaseOptions,
   };
   let database = NativeDatabase::open(
@@ -1403,7 +1402,7 @@ async fn open_selected_database(
 
 /// `// #2134 seam:` hand `owner`'s selected database over to Core's dispatch
 /// boundary, so every consumer routed through
-/// [`hardviz_core::infrastructure::database::dispatch`] answers from it -
+/// [`hardviz_persistence::database::dispatch`] answers from it -
 /// not from the copy [`open_selected_database`] opened above for `owner`'s
 /// own bookkeeping.
 ///
@@ -1428,7 +1427,7 @@ async fn open_selected_database(
 /// recorded as `NativeOpenFailed`.
 ///
 /// Respects the single-owner rule
-/// [`hardviz_core::infrastructure::database::dispatch::reobserve_authority`]'s
+/// [`hardviz_persistence::database::dispatch::reobserve_authority`]'s
 /// own documentation requires: DuckDB refuses a second instance on a file
 /// another one already holds, and `reobserve_authority` is the only thing
 /// that ever opens dispatch's own instance - so `owner`'s copy is closed
@@ -1436,8 +1435,8 @@ async fn open_selected_database(
 pub async fn adopt_selected_database_via_dispatch(
   owner: &NativeLifecycleOwner,
 ) -> Result<(), NativeDatabaseError> {
-  use hardviz_core::infrastructure::database::dispatch;
-  use hardviz_core::infrastructure::database::native_database::AuthorityState;
+  use hardviz_persistence::database::dispatch;
+  use hardviz_persistence::database::native_database::AuthorityState;
 
   if let Some(database) = owner.take_selected_database()
     && let Err(error) = database.close().await
@@ -1537,7 +1536,7 @@ async fn fail_missing_source(
   owner: &NativeLifecycleOwner,
   error: &impl std::fmt::Display,
 ) {
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   log_error!(
     "native database conversion preflight found the SQLite source database missing",
@@ -1595,7 +1594,7 @@ async fn fail_open_and_refuse_dispatch(
 ) {
   fail_open(owner, error).await;
   if let Err(refusal_error) =
-    hardviz_core::infrastructure::database::dispatch::refuse_consumers(format!(
+    hardviz_persistence::database::dispatch::refuse_consumers(format!(
       "the selected native database could not be opened or handed to dispatch: {error}"
     ))
     .await
@@ -1635,7 +1634,7 @@ mod conversion_runtime_tests {
   use crate::app::native_lifecycle::{
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   };
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   #[test]
   fn a_second_attempt_is_refused_while_one_is_in_progress() {
@@ -1930,7 +1929,7 @@ mod conversion_runtime_tests {
     runtime.set_bus(hardviz_core::event_bus::EventBus::new());
     let owner = NativeLifecycleOwner::new();
     let issue = LifecycleIssue::Authority(
-      hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::MarkerUnreadable,
+      hardviz_persistence::database::native_database::AuthorityInconsistency::MarkerUnreadable,
     );
     owner
       .set_state(DatabaseLifecycleState::ActionRequired(issue.clone()))
@@ -2142,8 +2141,8 @@ mod conversion_runtime_tests {
 #[cfg(test)]
 mod tests {
   use hardviz_core::event_bus::EventBus;
-  use hardviz_core::infrastructure::database::migrate;
-  use hardviz_core::infrastructure::database::native_database::{
+  use hardviz_persistence::database::migrate;
+  use hardviz_persistence::database::native_database::{
     AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, archive_unselected_native_for_rebuild,
   };
   use sqlx::ConnectOptions;
@@ -2340,7 +2339,7 @@ mod tests {
       owner.state(),
       DatabaseLifecycleState::ActionRequired(
         LifecycleIssue::NativeRebuildInspectionRequired {
-          reason: hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
+          reason: hardviz_persistence::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
         }
       )
     );
@@ -2374,7 +2373,7 @@ mod tests {
         .copied()
         .filter(|identity| {
           identity.mode
-            != hardviz_core::infrastructure::database::native_database::NativeIdentityMode::NativeOnly
+            != hardviz_persistence::database::native_database::NativeIdentityMode::NativeOnly
         })
         .collect::<Vec<_>>()
         .into_boxed_slice(),
@@ -2395,12 +2394,12 @@ mod tests {
       inspect_startup_authority(&paths, native_schema::NATIVE_SCHEMA_VERSION),
       DatabaseLifecycleState::ActionRequired(
         LifecycleIssue::NativeRebuildInspectionRequired {
-          reason: hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::SchemaVersionMismatch,
+          reason: hardviz_persistence::database::native_database::AuthorityInconsistency::SchemaVersionMismatch,
         }
       )
     ));
 
-    hardviz_core::infrastructure::database::candidate_database::verify_source_schema(
+    hardviz_persistence::database::candidate_database::verify_source_schema(
       &paths.source_database,
       migration::get_migrations(),
     )
@@ -2645,7 +2644,7 @@ mod tests {
     // empty `hv-database.db` in the missing source's place. A preflight
     // failure for lack of disk space, with the source present, must still be
     // `ConversionFailed` and stay retryable - see the sibling test below.
-    use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+    use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
     let fixture = Fixture::new().await;
     std::fs::remove_file(fixture.paths().source_database).unwrap();
@@ -2801,7 +2800,7 @@ mod tests {
   /// proof `select_native_database` takes.
   async fn reconciled(
     fixture: &Fixture,
-  ) -> hardviz_core::infrastructure::database::native_database::VerifiedNativeDatabase {
+  ) -> hardviz_persistence::database::native_database::VerifiedNativeDatabase {
     let paths = fixture.paths();
     let candidate = fixture.directory.path().join("candidate.duckdb");
     build_candidate_database(
@@ -2875,7 +2874,7 @@ mod tests {
     // with SQLite authoritative; it may only offer the guarded recovery
     // check, which refuses unless it proves the file is unselected.
     // Unreadable bytes stand in for "cannot be read right now".
-    use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+    use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
     let fixture = Fixture::new().await;
     let verified = reconciled(&fixture).await;
@@ -2940,7 +2939,7 @@ mod tests {
     for state in [
       DatabaseLifecycleState::NativeAuthoritative,
       DatabaseLifecycleState::ActionRequired(LifecycleIssue::Authority(
-        hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::SelectedWithoutMarker,
+        hardviz_persistence::database::native_database::AuthorityInconsistency::SelectedWithoutMarker,
       )),
     ] {
       assert!(!failed_before_commit(&state, &missing()), "{state:?}");
@@ -3190,7 +3189,7 @@ mod tests {
   #[tokio::test]
   async fn a_retry_while_native_metadata_is_unreadable_moves_nothing_and_recovers_once_readable()
    {
-    use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+    use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
     let fixture = Fixture::new().await;
     let paths = fixture.paths();

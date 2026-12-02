@@ -11,7 +11,7 @@ use crate::services::external_component_guidance_service::ExternalComponentGuida
 use crate::services::hardware_compatibility_service::{self, ReportEvidenceCache};
 use chrono::{DateTime, SecondsFormat, Utc};
 use hardviz_core::collector::{HistoryStore, ProcessGpuCollector, live_process_list};
-use hardviz_core::persistence::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
+use hardviz_persistence::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use std::sync::Arc;
 use tauri::{Manager, command};
 
@@ -430,7 +430,7 @@ pub async fn refresh_storage_devices(
 
   let collector = workers.live_storage_health.lock().unwrap().clone();
   let guidance_state = Arc::clone(guidance_state.inner());
-  let guidance_sink: hardviz_core::persistence::ExternalComponentGuidanceSink =
+  let guidance_sink: hardviz_persistence::ExternalComponentGuidanceSink =
     Arc::new(move |candidates| {
       guidance_state.record_candidates(candidates);
     });

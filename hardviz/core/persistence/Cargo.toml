@@ -1,0 +1,53 @@
+[package]
+name = "hardviz-persistence"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "SQLite and DuckDB persistence for HardwareVisualizer (Hardware Archive, Storage Health Record, cooling rollups)"
+authors = ["@shm11C3"]
+
+# Tauri-independent like hardviz-core (ADR 0033): no `tauri`, `specta` or
+# `tauri-specta` dependency.
+
+[lints]
+workspace = true
+
+[lib]
+name = "hardviz_persistence"
+path = "src/lib.rs"
+
+[features]
+default = ["duckdb-archive"]
+duckdb-archive = ["dep:duckdb"]
+
+[dependencies]
+hardviz-core = { path = ".." }
+tokio = { version = "1.52.3", features = [
+    "rt",
+    "rt-multi-thread",
+    "macros",
+    "sync",
+    "time",
+    "fs",
+] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+thiserror = "2.0.18"
+tracing = "0.1.44"
+chrono = "0.4.44"
+sysinfo = "0.40.1"
+tempfile = "3.27.0"
+sha2 = "0.11.1"
+sqlx = { version = "0.8.6", features = [
+    "sqlite",
+    "runtime-tokio-rustls",
+    "macros",
+    "chrono",
+    "migrate",
+] }
+duckdb = { version = "=1.20000.1", default-features = false, features = [
+    "bundled",
+], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.52.3", features = ["macros", "rt"] }

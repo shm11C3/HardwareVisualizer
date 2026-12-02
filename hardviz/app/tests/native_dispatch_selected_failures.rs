@@ -6,17 +6,17 @@
 //! and active backend are process-wide `OnceLock`s.
 
 use chrono::{DateTime, Utc};
-use hardviz_core::infrastructure::database::candidate_database::build_candidate_database;
-use hardviz_core::infrastructure::database::db;
-use hardviz_core::infrastructure::database::dispatch;
-use hardviz_core::infrastructure::database::migrate;
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::CoolingRollupController;
+use hardviz_persistence::archive_data::ProcessStatData;
+use hardviz_persistence::database::candidate_database::build_candidate_database;
+use hardviz_persistence::database::db;
+use hardviz_persistence::database::dispatch;
+use hardviz_persistence::database::migrate;
+use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, NativeCancellation, NativeDatabase,
   NativeDatabaseError, NativeDatabaseOptions, finalize_candidate_database,
   reconcile_native_database, select_native_database,
 };
-use hardviz_core::persistence::CoolingRollupController;
-use hardviz_core::persistence::archive_data::ProcessStatData;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,
@@ -187,7 +187,7 @@ async fn selected_open_and_dispatch_handoff_failures_refuse_sqlite_consumers() {
   // hand-off-failure scenario below.
   assert_eq!(
     dispatch::reobserve_authority().await.unwrap(),
-    hardviz_core::infrastructure::database::native_database::AuthorityState::NativeSelected
+    hardviz_persistence::database::native_database::AuthorityState::NativeSelected
   );
   dispatch::refuse_consumers("prepare the hand-off failure test".to_owned())
     .await

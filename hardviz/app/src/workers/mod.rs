@@ -15,10 +15,10 @@ use crate::adapters::window::WindowAdapter;
 pub struct WorkersState {
   pub monitor: Mutex<Option<hardviz_core::collector::SystemMonitorController>>,
   pub window_adapter: Mutex<Option<WindowAdapter>>,
-  pub hw_archive: Mutex<Option<hardviz_core::persistence::ArchiveController>>,
-  pub cooling_rollup: Mutex<Option<hardviz_core::persistence::CoolingRollupController>>,
-  pub storage_health: Mutex<Option<hardviz_core::persistence::StorageHealthController>>,
-  /// The one-shot startup retention cleanup (`hardviz_core::persistence::cleanup_old_data`),
+  pub hw_archive: Mutex<Option<hardviz_persistence::ArchiveController>>,
+  pub cooling_rollup: Mutex<Option<hardviz_persistence::CoolingRollupController>>,
+  pub storage_health: Mutex<Option<hardviz_persistence::StorageHealthController>>,
+  /// The one-shot startup retention cleanup (`hardviz_persistence::cleanup_old_data`),
   /// if this boot scheduled one. It is a single pass, not a recurring worker,
   /// but it is still a database producer while it runs: `terminate_all` and
   /// the #2135 conversion driver's pause/drain both need to wait for it
@@ -81,9 +81,9 @@ pub struct WorkersState {
 struct ShutdownWorkers {
   monitor: Option<hardviz_core::collector::SystemMonitorController>,
   window_adapter: Option<WindowAdapter>,
-  hw_archive: Option<hardviz_core::persistence::ArchiveController>,
-  cooling_rollup: Option<hardviz_core::persistence::CoolingRollupController>,
-  storage_health: Option<hardviz_core::persistence::StorageHealthController>,
+  hw_archive: Option<hardviz_persistence::ArchiveController>,
+  cooling_rollup: Option<hardviz_persistence::CoolingRollupController>,
+  storage_health: Option<hardviz_persistence::StorageHealthController>,
   scheduled_cleanup: Option<tokio::task::JoinHandle<()>>,
   analytics_flush: Option<tokio::task::JoinHandle<()>>,
   #[cfg(target_os = "windows")]
@@ -247,7 +247,7 @@ where
 
 async fn close_native_database_owner() -> Result<(), String> {
   #[cfg(feature = "duckdb-archive")]
-  if let Err(error) = hardviz_core::infrastructure::database::dispatch::shutdown().await {
+  if let Err(error) = hardviz_persistence::database::dispatch::shutdown().await {
     hardviz_core::log_error!(
       "Failed to close the native database owner during shutdown",
       "workers::WorkersState::terminate_all",

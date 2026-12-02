@@ -6,13 +6,15 @@
 
 pub mod collector;
 
-pub mod persistence;
-
 pub mod monitoring;
 
 pub mod event_bus;
 
 pub mod settings;
+
+/// Storage Health device identity and SMART attribute values shared by Live
+/// Storage Health and the Storage Health Record.
+pub mod storage_health;
 
 pub mod platform;
 

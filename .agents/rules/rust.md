@@ -1,19 +1,23 @@
 ---
-scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/app/Cargo.toml"
+scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml"
 ---
 
 # Rust coding instructions (HardwareVisualizer)
 
-These instructions apply to Rust code in both crates of the workspace:
-the Tauri-aware `hardviz/app/` and the Tauri-independent `hardviz-core` at
-`hardviz/core/`.
+These instructions apply to Rust code in the App and Core crates of the
+workspace: the Tauri-aware `hardviz/app/`, the Tauri-independent base crate
+`hardviz-core` at `hardviz/core/`, and the Tauri-independent feature crates
+in its subdirectories (`hardviz/core/<name>/`).
 
 ## Logging macros
 
 The logging macros (`log_debug!`, `log_info!`, `log_warn!`, `log_error!`,
 `log_internal!`) live in `hardviz/core/src/utils/logger.rs` and are re-exported
 from `hardviz/app/src/lib.rs` so existing `use crate::{log_warn, ...};`
-sites in `hardviz/app` keep working unchanged.
+sites in `hardviz/app` keep working unchanged. A feature crate imports them
+from `hardviz_core` (`use hardviz_core::{log_info, log_warn};`). The macros
+expand to `tracing::` paths, so the calling crate also needs a `tracing`
+dependency.
 
 The convenience macros expand to `$crate::log_internal!(...)`, so callers
 that only use `log_debug!` / `log_info!` / `log_warn!` / `log_error!` no
@@ -31,7 +35,8 @@ macros), import it alongside.
 
 ## Backend architecture (workspace split)
 
-The backend is split across two crates:
+The backend is split into the App crate and the Core crates
+([ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md)):
 
 - **`hardviz-core`** at `hardviz/core/` — Tauri-independent. No `tauri` dep is
   allowed (enforced at compile time by the Cargo dependency graph). Owns:
@@ -40,15 +45,18 @@ The backend is split across two crates:
   (`core::event_bus`), the platform abstraction (`core::platform`),
   OS-specific providers (`core::infrastructure::providers`), and POJO
   data types (`core::models`, `core::enums`).
+  It depends on no other workspace crate.
+- **Feature crates** at `hardviz/core/<name>/` — Tauri-independent like
+  `hardviz-core`, which they depend on. `hardviz-persistence` owns the pool,
+  migration execution, Tauri-independent persistence workers, and database
+  operations.
 - **`hardware_visualizer`** at `hardviz/app/` — Tauri-aware. Depends on
   `hardviz-core` via path. Owns: Tauri command handlers
   (`hardviz/app/src/commands/`), thin services (`hardviz/app/src/services/`)
   that call into Core, adapters that translate Core events into Tauri
   events (`hardviz/app/src/adapters/`), wire-format models with
   `specta::Type` derives (`hardviz/app/src/models/`), database-path resolution,
-  startup compatibility wiring, and ordered SQL migration definitions. Core
-  owns the pool, migration execution, Tauri-independent persistence workers,
-  and database operations.
+  startup compatibility wiring, and ordered SQL migration definitions.
 
 For hardware access, dependency direction is **Commands → Services →
 `hardviz_core::platform` → `hardviz_core::infrastructure` / OS APIs**, with the
@@ -56,9 +64,9 @@ EventBus carrying real-time snapshots from Core to App-side adapters. App-owned
 settings, lifecycle, and plugin services do not need to pass through the Core
 platform abstraction.
 
-Do not add a `tauri` dependency to `hardviz/core/Cargo.toml`, and do not write
-`use tauri::*;` under `hardviz/core/src/`. `specta` and `tauri_specta` derives
-stay in the `hardviz/app` crate. Core owns the platform-facing plain models; App
+Do not add a `tauri` dependency to any manifest under `hardviz/core/`, and do not
+write `use tauri::*;` in its sources. `specta` and `tauri_specta` derives stay
+in the `hardviz/app` crate. Core owns the platform-facing plain models; App
 wire DTOs and their `From<core::...>` conversions are generated from the
 allowlist or implemented at the boundary. Follow ADR 0009.
 
@@ -75,6 +83,7 @@ decision lens.
 
 - Run Rust tests with cargo-nextest, as CI does: `cargo tauri-test` for the
   workspace, or `cargo nextest run -p hardviz-core` /
+  `cargo nextest run -p hardviz-persistence` /
   `cargo nextest run -p hardware_visualizer` for one crate. Install it once with
   `cargo install cargo-nextest --locked`. Plain `cargo test` runs the tests of
   each binary inside one shared process, so it does not give the per-test
