@@ -176,7 +176,7 @@ Still open, and not claimed here:
 Reproduce with:
 
 ```bash
-HV_PROBE_CHECKPOINT=1 HV_DUCKDB_RETENTION_PROBE_OUT=/tmp/retention.json cargo test -p hardviz-core --features duckdb-archive --release --test duckdb_retention_probe -- --ignored --nocapture
+HV_PROBE_CHECKPOINT=1 HV_DUCKDB_RETENTION_PROBE_OUT=/tmp/retention.json cargo test -p hardviz-persistence --features duckdb-archive --release --test duckdb_retention_probe -- --ignored --nocapture
 ```
 
 `HV_PROBE_SEED_DAYS`, `HV_PROBE_NATIVE_DAYS`, `HV_PROBE_RETENTION_DAYS`,
