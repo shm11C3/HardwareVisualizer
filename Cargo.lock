@@ -2163,7 +2163,6 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "dirs 7.0.0",
- "duckdb",
  "futures",
  "getrandom 0.4.3",
  "hmac 0.13.0",
@@ -2178,7 +2177,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "sqlx",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
@@ -2188,6 +2186,24 @@ dependencies = [
  "windows",
  "wmi",
  "zip",
+]
+
+[[package]]
+name = "hardviz-persistence"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "duckdb",
+ "hardviz-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2209,6 +2225,7 @@ dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.3",
  "hardviz-core",
+ "hardviz-persistence",
  "hmac 0.13.0",
  "image",
  "ipnet",

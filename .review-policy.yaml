@@ -43,15 +43,12 @@ rules:
       ["**/package.json", "**/Cargo.toml", "package-lock.json", "**/Cargo.lock"]
     level: L2
   - name: core
-    paths: ["hardviz/core/src/**", "hardviz/sensor-service/**"]
+    paths:
+      ["hardviz/core/src/**", "hardviz/core/*/src/**", "hardviz/sensor-service/**"]
     level: L3
     floor: L2
   - name: persistence
-    paths:
-      [
-        "hardviz/core/src/persistence/**",
-        "hardviz/core/src/infrastructure/database/**",
-      ]
+    paths: ["hardviz/core/persistence/src/**"]
     level: L3
     floor: L3
   # Clean-room native sensor implementation: implementation reviewers need the clean-room

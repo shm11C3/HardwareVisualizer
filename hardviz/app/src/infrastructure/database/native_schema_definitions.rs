@@ -2,7 +2,7 @@
 //!
 //! This is the authoritative runtime shape, not a translation of SQLite
 //! syntax. Candidate finalization
-//! ([`hardviz_core::infrastructure::database::native_database::finalize_candidate_database`])
+//! ([`hardviz_persistence::database::native_database::finalize_candidate_database`])
 //! copies the validated snapshot into these constrained tables before the
 //! result can be exercised as a native backend. App owns the ordered schema
 //! definition for the same reason it owns the SQLite migration set; Core owns
@@ -19,7 +19,7 @@
 // the ordered SQLite migration set here, so the lint is suppressed instead.
 #![allow(dead_code)]
 
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::database::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
   NativeTimestampColumn,
 };

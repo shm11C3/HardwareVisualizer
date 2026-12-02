@@ -675,7 +675,7 @@ export type CoolingBaselineDelta = {
 
 /**
  *  Lifecycle of the idle cooling baseline (see
- *  `hardviz_core::persistence::cooling_baseline::BaselineState`).
+ *  `hardviz_persistence::cooling_baseline::BaselineState`).
  */
 export type CoolingBaselineState = { status: "establishing"; qualifyingDays: number; requiredDays: number } | { status: "established"; idleTemperatureAvg: number; windowStartDate: string; windowEndDate: string; sampleMinutes: number };
 

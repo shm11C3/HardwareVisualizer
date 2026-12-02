@@ -1,4 +1,4 @@
-use hardviz_core::infrastructure::database::archive_queries::{
+use hardviz_persistence::database::archive_queries::{
   AmbientArchiveBucket as CoreAmbientArchiveBucket,
   AmbientArchiveSeries as CoreAmbientArchiveSeries,
   ArchiveBucketTimestamp as CoreArchiveBucketTimestamp,
@@ -7,7 +7,7 @@ use hardviz_core::infrastructure::database::archive_queries::{
   ProcessGpuStatRecord as CoreProcessGpuStatRecord,
   ProcessGpuStats as CoreProcessGpuStats, ProcessStatRecord as CoreProcessStatRecord,
 };
-use hardviz_core::infrastructure::database::dispatch::NativeOnly;
+use hardviz_persistence::database::dispatch::NativeOnly;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 

@@ -20,14 +20,14 @@
 //! [`app::native_conversion::adopt_selected_database_via_dispatch`]: hardware_monitor_lib::app::native_conversion::adopt_selected_database_via_dispatch
 
 use chrono::{DateTime, Utc};
-use hardviz_core::infrastructure::database::db;
-use hardviz_core::infrastructure::database::dispatch;
-use hardviz_core::infrastructure::database::migrate;
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::CoolingRollupController;
+use hardviz_persistence::archive_data::ProcessStatData;
+use hardviz_persistence::database::db;
+use hardviz_persistence::database::dispatch;
+use hardviz_persistence::database::migrate;
+use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths,
 };
-use hardviz_core::persistence::CoolingRollupController;
-use hardviz_core::persistence::archive_data::ProcessStatData;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,

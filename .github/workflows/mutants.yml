@@ -76,7 +76,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: >-
-          cargo mutants -p hardviz-core --in-diff git.diff --in-place
+          cargo mutants -p hardviz-core -p hardviz-persistence --in-diff git.diff --in-place
           --no-shuffle -vV --exclude linux --exclude macos
           --shard "${SHARD}/8"
         shell: bash

@@ -1,13 +1,23 @@
 # Core Instructions
 
 These instructions add to the repository root `AGENTS.md` for work under
-`hardviz/core/`.
+`hardviz/core/`, including the feature crates in its subdirectories.
 
 ## Ownership
 
 - `hardviz-core` owns Tauri-independent collection, realtime history, the
-  EventBus, platform traits and factory, OS/vendor providers, Core persistence,
-  raw models, and Core-consumed settings.
+  EventBus, platform traits and factory, OS/vendor providers, raw models, and
+  Core-consumed settings. Core persistence lives in the
+  [`hardviz-persistence`](persistence/README.md) feature crate.
+- `hardviz-core` is the base crate of
+  [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md):
+  never add a dependency on a feature crate. When a feature crate and Core
+  both need a type or function, it belongs here.
+- A feature crate depends on `hardviz-core` and only on the feature crates its
+  README lists. A new crate, or a new edge between crates, needs the ADR 0033
+  criterion (different dependencies, privilege or process) and an update to
+  the README. The App imports each crate directly; do not re-export one crate
+  through another.
 - Do not add a `tauri`, `specta`, or `tauri-specta` dependency to Core. Do not
   emit Tauri window events from Core.
 - Core publishes raw facts; `hardviz/app` adapters own presentation conversion and
@@ -49,6 +59,11 @@ cargo fmt --all -- --check
 cargo clippy -p hardviz-core --all-targets -- -D warnings
 cargo nextest run -p hardviz-core
 ```
+
+For a feature crate, use its package name, for example
+`cargo nextest run -p hardviz-persistence`. A change to a type or function a
+feature crate uses needs that crate's checks too. A new crate needs its package
+in the CI clippy, nextest and cargo-mutants lists and an owner README.
 
 Keep pure/helper tests close to the Core module. Add integration tests when the
 claim crosses collector, EventBus, persistence, or provider boundaries.

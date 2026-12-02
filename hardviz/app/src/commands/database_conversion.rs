@@ -72,8 +72,8 @@ mod imp {
   use crate::models::database_conversion::DatabaseConversionState;
   use crate::workers::WorkersState;
   use crate::{log_error, log_info};
-  use hardviz_core::infrastructure::database::candidate_database::verify_source_schema;
-  use hardviz_core::infrastructure::database::native_database::{
+  use hardviz_persistence::database::candidate_database::verify_source_schema;
+  use hardviz_persistence::database::native_database::{
     NativeDatabaseError, archive_unselected_native_for_rebuild, plan_conversion_space,
   };
 
@@ -409,7 +409,7 @@ mod imp {
     outcome: Option<&ConversionOutcome>,
     current_state: &DatabaseLifecycleState,
   ) -> bool {
-    use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+    use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
     matches!(
       previous_state,
@@ -441,7 +441,7 @@ mod imp {
 
     #[test]
     fn restart_after_retry_only_when_a_startup_blocking_issue_recovers() {
-      use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+      use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
       let native_open_failed =
         DatabaseLifecycleState::ActionRequired(LifecycleIssue::NativeOpenFailed {

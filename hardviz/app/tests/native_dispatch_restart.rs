@@ -20,14 +20,14 @@
 //! module doc for why dispatch's process-wide `OnceLock`s require this.
 
 use chrono::{DateTime, Utc};
-use hardviz_core::infrastructure::database::candidate_database::build_candidate_database;
-use hardviz_core::infrastructure::database::dispatch;
-use hardviz_core::infrastructure::database::migrate;
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::archive_data::ProcessStatData;
+use hardviz_persistence::database::candidate_database::build_candidate_database;
+use hardviz_persistence::database::dispatch;
+use hardviz_persistence::database::migrate;
+use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, finalize_candidate_database,
   select_native_database,
 };
-use hardviz_core::persistence::archive_data::ProcessStatData;
 use hardware_monitor_lib::app::native_lifecycle::DatabaseLifecycleState;
 use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
 use hardware_monitor_lib::resolve_native_authority;
@@ -107,7 +107,7 @@ fn a_native_selected_boot_adopts_it_and_producers_answer_through_dispatch() {
     .await
     .unwrap();
     let verified =
-      hardviz_core::infrastructure::database::native_database::reconcile_native_database(
+      hardviz_persistence::database::native_database::reconcile_native_database(
         &paths.source_database,
         &paths.native_database,
         migration::get_migrations(),

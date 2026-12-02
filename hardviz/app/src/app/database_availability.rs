@@ -124,7 +124,7 @@ pub fn ensure_database_writable(_app: &tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(all(test, feature = "duckdb-archive"))]
 mod tests {
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   use super::*;
   use crate::app::native_lifecycle::{

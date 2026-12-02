@@ -13,7 +13,7 @@ name = "hardware-visualizer-sensors"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-hardviz-core = { path = "../core", default-features = false }
+hardviz-core = { path = "../core" }
 
 [build-dependencies]
 tauri-winres = "0.3.6"

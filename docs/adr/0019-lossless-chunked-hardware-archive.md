@@ -87,9 +87,9 @@ inventing history:
 | Fan | `source` copied from the live fan's `name` | Keep the archived label and real 0 RPM; do not substitute the live provider `source`. |
 | Ambient | Environmental Sensor Source Label in `source` | Keep source, temperature, optional humidity, and absent intervals. |
 
-These contracts come from the [archive producer](../../hardviz/core/src/persistence/archive.rs),
-[stored record types](../../hardviz/core/src/persistence/archive_data.rs), and
-[query owner](../../hardviz/core/src/infrastructure/database/archive_queries.rs).
+These contracts come from the [archive producer](../../hardviz/core/persistence/src/archive.rs),
+[stored record types](../../hardviz/core/persistence/src/archive_data.rs), and
+[query owner](../../hardviz/core/persistence/src/database/archive_queries.rs).
 Process queries currently average CPU/memory and take the maximum execution
 seconds and latest timestamp within the range; a name dictionary cannot turn
 those observations into an execution log.
@@ -118,7 +118,7 @@ counting is acceptable. An interrupted finalization may revert to its active
 rows; it must not lose the older samples they represent. Migration must not
 turn a small recent loss window into loss of an existing archive.
 
-The [current pool policy](../../hardviz/core/src/infrastructure/database/db.rs) uses
+The [current pool policy](../../hardviz/core/persistence/src/database/db.rs) uses
 WAL with `synchronous=NORMAL`. That setting alone does not establish a hard
 one-minute bound for OS crashes or power loss; verify the write/checkpoint
 strategy against the agreed target rather than asserting a guarantee from

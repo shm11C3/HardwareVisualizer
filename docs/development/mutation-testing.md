@@ -7,13 +7,15 @@ untested Core logic in the lines a change touches, not as a coverage score.
 
 ## Scope
 
-- Crate: `hardviz-core` only. The App crate adds the Tauri build to every
-  mutant.
+- Crates: `hardviz-core` and `hardviz-persistence`, the Core crates of
+  [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md). The App
+  crate adds the Tauri build to every mutant.
 - Lines: the diff of a branch (`--in-diff`). On 2026-12-01 the whole Core
   crate had 8,610 mutants, App 1,834, so a full run is not practical.
 - Tests: library unit tests through nextest, set in
   [`.cargo/mutants.toml`](../../.cargo/mutants.toml). The DuckDB integration
-  binaries under `hardviz/core/tests/` do not run for each mutant.
+  binaries under `hardviz/core/persistence/tests/` do not run for each
+  mutant.
 - Host: cargo-mutants does not evaluate `cfg`. A mutant in code the host does
   not compile builds and passes, so it is reported as missed. Exclude the
   other platforms' `linux`, `macos`, or `windows` directories, as below.
@@ -39,7 +41,7 @@ pull request's base branch when it is a stacked branch:
 ```bash
 mkdir -p target
 git diff origin/develop...HEAD > target/mutants.diff
-cargo mutants -p hardviz-core --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
+cargo mutants -p hardviz-core -p hardviz-persistence --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
 ```
 
 On Linux use `--exclude windows --exclude macos`; on macOS use
@@ -78,9 +80,10 @@ A missed mutant is a lead, not a failure. Before adding a test, rule out:
 
 - **Equivalent mutants.** The change does not alter behavior, for example
   `1 << 0` replaced by `1 >> 0`.
-- **Integration-only coverage.** Only a binary under `hardviz/core/tests/`
-  checks the behavior. Apply the mutant's patch from `mutants.out/diff/` with
-  `git apply`, run `cargo nextest run -p hardviz-core`, and revert it with
+- **Integration-only coverage.** Only a binary under
+  `hardviz/core/persistence/tests/` checks the behavior. Apply the mutant's
+  patch from `mutants.out/diff/` with `git apply`, run
+  `cargo nextest run -p hardviz-persistence`, and revert it with
   `git apply -R`.
 - **Code the host does not compile.** A `#[cfg(target_os = ...)]` item outside
   the platform directories.

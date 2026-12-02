@@ -1,7 +1,7 @@
 //! Cooling Insight query commands (#2017): long-range trend, load-band
 //! comparison, and baseline delta. Every judgment - qualifying windows,
 //! comparability thresholds, and the delta observation classification -
-//! is decided in `hardviz_core::persistence`; these commands only fetch
+//! is decided in `hardviz_persistence`; these commands only fetch
 //! and convert to the wire DTOs in `crate::models::cooling_insight`.
 //!
 //! Periods of 30 days and below keep using `get_data_archive_series`
