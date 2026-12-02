@@ -29,8 +29,11 @@ checks, and the code already crosses it in both directions:
   security checks and the service host in the same module call back into
   `infrastructure::providers` and `platform::windows::process_elevation`.
 - `persistence::storage_health` calls the OS providers to collect SMART data.
-- `platform` and `collector` use the `external_component_setup` types, and the
-  Windows platform runs External Component Setup itself.
+- `platform::traits` imports the `ExternalSensorDeviceProvider` trait from
+  `infrastructure::providers`.
+- External Component Setup status, run and refresh are platform trait
+  methods: the App calls them through `PlatformFactory`, and the Windows
+  platform runs the download and extraction code itself.
 
 The privileged Windows sensor service uses only
 `hardviz_core::sensor_service::windows`, yet compiles all of Core. For
@@ -54,7 +57,7 @@ including `sqlx` with the bundled SQLite C library, `reqwest`, `zip` and
    | `hardviz-monitoring` | collector, realtime history, sampling and monitoring state |
    | `hardviz-sensors` | platform implementations, `PlatformFactory`, OS/vendor providers, and the sensor-service client with its pipe and file security checks |
    | `hardviz-sensor-ipc` | sensor-service wire protocol and framing, shared by the client and the service host |
-   | `hardviz-component-setup` | External Component Setup catalog, download and verification |
+   | `hardviz-component-setup` | External Component Setup status, download, extraction, installation and refresh |
 
    The crate that persists Storage Health Records is not named `archive`:
    [CONTEXT.md](../../CONTEXT.md) keeps the Storage Health Record distinct from
@@ -90,18 +93,23 @@ the new crate path; `hardviz-core` does not re-export moved modules.
 3. `hardviz-sensors`: platform implementations, `PlatformFactory`,
    `infrastructure/providers/`, and the sensor-service client with its pipe
    and file security checks. The service host moves into
-   `hardviz-sensor-service` in the same slice. After slice 2,
-   `sensor_service::windows` is the only other Core code that imports
-   platform or providers, and its client and security checks are called only
-   from them and from the host. The client and the host share the protocol and the frame reader
-   and writer, none of which imports platform or providers: the protocol stays
-   in the base crate, and the frame reader and writer move next to it from the
-   host's server module.
+   `hardviz-sensor-service` in the same slice. Prerequisite: the
+   `ExternalSensorDeviceProvider` trait, which imports only models, moves into
+   the base crate, because the platform traits that stay there return it.
+   After that and slice 2, `sensor_service::windows` is the only other Core
+   code that imports platform or providers, and its client and security
+   checks are called only from them and from the host. The client and the
+   host share the protocol and the frame reader and writer, none of which
+   imports platform or providers: the protocol stays in the base crate, and
+   the frame reader and writer move next to it from the host's server module.
 4. `hardviz-sensor-ipc`: the wire protocol and framing. After slice 3 its
    importers are `hardviz-sensors` and the service binary.
-5. `hardviz-component-setup`: External Component Setup. After slices 2 and 3
-   its importers are the platform implementations and the collector; the plan
-   and result types the platform traits use stay in the base crate.
+5. `hardviz-component-setup`: External Component Setup status and execution.
+   Status, run and refresh leave the platform traits and the App calls this
+   crate directly. If they stayed platform methods, `hardviz-sensors` would
+   depend on this crate and the service binary would still compile `reqwest`
+   and `zip` through it. The setup plan, result types and module-file checks
+   that the PawnIO provider uses stay in the base crate.
 
 Each slice re-checks its inbound edges and re-measures its claim before it
 starts. If a measurement changes what a later slice is for, revise this
