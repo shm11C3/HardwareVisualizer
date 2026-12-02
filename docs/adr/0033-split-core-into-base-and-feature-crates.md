@@ -75,8 +75,10 @@ yet its binary contains that code.
    The crate that persists Storage Health Records is not named `archive`:
    [CONTEXT.md](../../CONTEXT.md) keeps the Storage Health Record distinct from
    the Hardware Archive.
-2. **`hardviz-core` stays the base crate.** It keeps everything else and
-   depends on no other workspace crate. The App is the composition root and
+2. **`hardviz-core` stays the base crate.** It keeps everything else (models,
+   the EventBus, settings, the Platform Layer and providers, the collector, the
+   sensor-service client and protocol, and shared domain functions such as the
+   Storage Health device identity) and depends on no other workspace crate. The App is the composition root and
    imports each crate directly; `hardviz-core` does not re-export them. A
    feature crate depends on `hardviz-core` and only on the feature crates its
    README lists, without cycles.
@@ -86,7 +88,7 @@ yet its binary contains that code.
      app["hardware_visualizer<br/>App, composition root"] --> persistence["hardviz-persistence<br/>sqlx, DuckDB"]
      app --> setup["hardviz-component-setup<br/>reqwest, rustls, zip"]
      app --> core
-     persistence --> core["hardviz-core<br/>models, EventBus, settings, platform,<br/>providers, collector, sensor-service client<br/>and protocol, shared domain functions"]
+     persistence --> core["hardviz-core<br/>base crate, no workspace dependencies"]
      setup --> core
      service["hardviz-sensor-service<br/>binary and service host"] --> core
    ```
