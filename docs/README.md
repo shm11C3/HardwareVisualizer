@@ -10,6 +10,7 @@ documentation.
 
 - [Product and design principles](design-principles.md)
 - [Backend architecture](architecture/backend.md)
+- [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
 - [External components](user/external-components.md) /
   [Japanese](user/external-components.ja.md)
 - [Hardware Compatibility Reports](user/hardware-compatibility.md)
