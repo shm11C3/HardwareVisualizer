@@ -44,7 +44,11 @@ rules:
     level: L2
   - name: core
     paths:
-      ["hardviz/core/src/**", "hardviz/core/*/src/**", "hardviz/sensor-service/**"]
+      [
+        "hardviz/core/src/**",
+        "hardviz/core/*/src/**",
+        "hardviz/sensor-service/**",
+      ]
     level: L3
     floor: L2
   - name: persistence
