@@ -31,6 +31,7 @@ jobs:
       bindings-changed: ${{ steps.changes.outputs.bindings }}
       backend-changed: ${{ steps.changes.outputs.backend }}
       core-changed: ${{ steps.changes.outputs.core }}
+      persistence-changed: ${{ steps.changes.outputs.persistence }}
       tauri-changed: ${{ steps.changes.outputs.tauri }}
       frontend-deps-changed: ${{ steps.changes.outputs.frontend-deps }}
       backend-deps-changed: ${{ steps.changes.outputs.backend-deps }}
@@ -87,9 +88,22 @@ jobs:
               - '.github/actions/**'
               - '.github/scripts/**'
               - '!**/*.md'
+            # The base crate. hardviz-persistence depends on it, not the other
+            # way round, so a change only under hardviz/core/persistence/ is
+            # left to the persistence filter.
             core:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'Cargo.*'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '!hardviz/core/persistence/**'
+              - '!**/*.md'
+            # hardviz-persistence and everything it depends on in Core.
+            persistence:
+              - 'hardviz/core/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -319,8 +333,11 @@ jobs:
         run: cargo fmt --all -- --check
 
   #
-  # Core lint and clippy
+  # Core lint and clippy (base crate)
   #
+  # hardviz-core has no SQLite or DuckDB dependency (ADR 0033), so these jobs
+  # build no C++ and run without the persistence crate. A change only under
+  # hardviz/core/persistence/ skips them.
   lint-core:
     needs: change-detection
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.core-changed == 'true'
@@ -345,27 +362,20 @@ jobs:
         with:
           cache-key: core-lint
 
-      - name: Cache DuckDB build
+      - name: Cache Rust build
         if: env.R2_CACHE_ALLOWED == 'true'
         uses: $/.github/actions/cache-sccache
         with:
-          expect-cpp: "true"
           bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
           endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence --all-targets -- -D warnings
-
-      # duckdb-archive is a default feature, so this is the only place that
-      # still exercises the SQLite-only fallback kept until ADR 0025 removes
-      # it in v2.0.0.
-      - name: Check Core clippy (feature-off, SQLite-only fallback)
-        run: cargo clippy -p hardviz-persistence --no-default-features --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core --all-targets -- -D warnings
 
   #
-  # Core tests
+  # Core tests (base crate)
   #
   test-core:
     needs: change-detection
@@ -392,6 +402,100 @@ jobs:
           components: ""
           cache-key: core-test
 
+      - name: Cache Rust build
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2.90.8
+        with:
+          tool: cargo-nextest
+
+      # Scheduling rules live in .config/nextest.toml.
+      - name: Run Core tests
+        run: cargo nextest run -p hardviz-core --profile ci
+
+  #
+  # Persistence lint and clippy
+  #
+  # hardviz-persistence depends on hardviz-core, so any change under
+  # hardviz/core/ runs these jobs.
+  lint-persistence:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: $/.github/actions/setup-linux-deps
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-key: persistence-lint
+
+      - name: Cache DuckDB build
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Check persistence clippy
+        run: cargo clippy -p hardviz-persistence --all-targets -- -D warnings
+
+      # duckdb-archive is a default feature, so this is the only place that
+      # still exercises the SQLite-only fallback kept until ADR 0025 removes
+      # it in v2.0.0.
+      - name: Check persistence clippy (feature-off, SQLite-only fallback)
+        run: cargo clippy -p hardviz-persistence --no-default-features --all-targets -- -D warnings
+
+  #
+  # Persistence tests
+  #
+  test-persistence:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: $/.github/actions/setup-linux-deps
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: persistence-test
+
       - name: Cache DuckDB build
         if: env.R2_CACHE_ALLOWED == 'true'
         uses: $/.github/actions/cache-sccache
@@ -408,12 +512,13 @@ jobs:
           tool: cargo-nextest
 
       # nextest runs each test in its own process, so the DuckDB integration
-      # binaries under hardviz/core/persistence/tests/ run in parallel without sharing the
-      # process-wide database path. Scheduling rules live in .config/nextest.toml.
-      # duckdb-archive is a default feature, so this already builds and runs
-      # the DuckDB integration tests without an explicit flag.
-      - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-persistence --profile ci
+      # binaries under hardviz/core/persistence/tests/ run in parallel without
+      # sharing the process-wide database path. Scheduling rules live in
+      # .config/nextest.toml. duckdb-archive is a default feature, so this
+      # already builds and runs the DuckDB integration tests without an
+      # explicit flag.
+      - name: Run persistence tests
+        run: cargo nextest run -p hardviz-persistence --profile ci
 
   #
   # Tauri lint and clippy
@@ -564,7 +669,7 @@ jobs:
   #
   check-core-tauri-integration:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push != 'true' && needs.change-detection.outputs.core-changed == 'true' && needs.change-detection.outputs.tauri-changed != 'true' && needs.change-detection.outputs.backend-deps-changed != 'true'
+    if: needs.change-detection.outputs.is-push != 'true' && (needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true') && needs.change-detection.outputs.tauri-changed != 'true' && needs.change-detection.outputs.backend-deps-changed != 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -611,7 +716,7 @@ jobs:
     needs: change-detection
     # Frontend consumers do not change exported Rust types. Check both the
     # generated file and its producers, including attempts to hand-edit it.
-    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.bindings-changed == 'true' || needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true' || needs.change-detection.outputs.actions-changed == 'true'
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.bindings-changed == 'true' || needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true' || needs.change-detection.outputs.actions-changed == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -1193,6 +1298,8 @@ jobs:
       - rust-format
       - lint-core
       - test-core
+      - lint-persistence
+      - test-persistence
       - lint-tauri
       - test-tauri
       - check-core-tauri-integration

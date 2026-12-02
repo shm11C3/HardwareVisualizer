@@ -194,9 +194,11 @@ Not planned, each with the condition that would reopen it:
   dependency cost, such as the collector, and the BLE provider.
 - Items used across crates become `pub`, so `pub(crate)` no longer hides them
   from other Core crates.
-- A new crate needs its package in the CI clippy, nextest and cargo-mutants
-  lists and an owner README; path filters and scoped guidance under
-  `hardviz/core/` already cover it.
+- CI follows the crates: each Core crate has its own lint and test jobs and
+  change filter, so a change runs the jobs of its crate and of the crates
+  that depend on it. A new crate needs those jobs, a Merge Gate entry, its
+  package in the cargo-mutants list and an owner README; scoped guidance
+  under `hardviz/core/` already covers it.
 - Import paths in the App change with each slice.
 - Build time and binary size are not claimed to improve. Measure with
   `cargo build --timings` before stating either.

@@ -232,10 +232,11 @@ auto-discovered MSVC tool before consulting the generic `RUSTC_WRAPPER`
 fallback, so the explicit wrapper is required for DuckDB's C++ translation
 units there. Every
 `ci.yml` job that compiles a meaningful amount of Rust runs it right after
-`setup-rust`: `lint-core`, `test-core`, and `lint-tauri` (the three that
-build with `--features duckdb-archive`, the original motivating case), plus
-`test-tauri`, `check-core-tauri-integration`, `check-tauri-bindings`, and
-`test-build`. It is deliberately not wired into `rust-format` (`cargo fmt`
+`setup-rust`: `lint-persistence`, `test-persistence`, and `lint-tauri` (the
+three that build with `--features duckdb-archive`, the original motivating
+case), plus `lint-core` and `test-core` (rustc only: since ADR 0033 the base
+crate builds no C++), `test-tauri`, `check-core-tauri-integration`,
+`check-tauri-bindings`, and `test-build`. It is deliberately not wired into `rust-format` (`cargo fmt`
 does not invoke rustc), `license-check-cargo` (`cargo deny check` parses
 `Cargo.lock`, it does not compile the workspace), or
 `test-render-memory-perf` (its only cargo step is `cargo install

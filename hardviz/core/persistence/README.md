@@ -77,8 +77,10 @@ build and run the DuckDB integration tests; pass `--no-default-features` to
 build the SQLite-only fallback kept until ADR 0025 removes it in v2.0.0. The
 App forwards its own `duckdb-archive` feature to this crate.
 
-CI runs these tests through [cargo-nextest](https://nexte.st) with the `ci`
-profile from `.config/nextest.toml`. nextest runs every test in its own
+CI runs these tests in the `test-persistence` job, and clippy in both feature
+modes in `lint-persistence`, through [cargo-nextest](https://nexte.st) with the
+`ci` profile from `.config/nextest.toml`. Any change under `hardviz/core/` runs
+them, because this crate depends on the base crate. nextest runs every test in its own
 process, so the DuckDB integration binaries under `tests/` execute in parallel
 while the process-wide database path each of them initializes stays private to
 the test. Plain `cargo test -p hardviz-persistence` still works, but it shares

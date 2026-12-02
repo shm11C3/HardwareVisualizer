@@ -972,7 +972,8 @@ cargo nextest run -p hardviz-core -p hardviz-persistence
 `--features` flag is needed; pass `--no-default-features` to build the
 SQLite-only fallback kept until ADR 0025 removes it in v2.0.0.
 
-`test-core` and `test-tauri` in CI use cargo-nextest with the `ci` profile from
+`test-core`, `test-persistence` and `test-tauri` in CI use cargo-nextest with
+the `ci` profile from
 `.config/nextest.toml`, which runs every test in its own process so the DuckDB
 integration binaries run in parallel. The `cargo tauri-test` alias uses nextest
 too. Plain `cargo test -p <crate>` runs the tests of each binary inside one

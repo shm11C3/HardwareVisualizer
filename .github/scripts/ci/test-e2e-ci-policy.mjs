@@ -78,3 +78,33 @@ test("native acceleration keeps the existing driver cache and credential trust g
     /R2_CACHE_ALLOWED:.*dependabot\[bot\].*head\.repo\.full_name == github\.repository/,
   );
 });
+
+test("Core jobs follow the crate split: persistence-only changes skip the base crate", () => {
+  const filter = (name) => {
+    const items = workflow.match(
+      new RegExp(`^ {12}${name}:\n((?: {14}- '[^']+'\n)+)`, "m"),
+    )?.[1];
+    assert.ok(items, `Missing filter: ${name}`);
+    return [...items.matchAll(/- '([^']+)'/g)].map((m) => m[1]);
+  };
+
+  // hardviz-persistence depends on hardviz-core, never the reverse.
+  assert.ok(filter("core").includes("!hardviz/core/persistence/**"));
+  assert.ok(filter("persistence").includes("hardviz/core/**"));
+  assert.ok(!filter("persistence").includes("!hardviz/core/persistence/**"));
+  assert.match(
+    workflow,
+    /persistence-changed: \$\{\{ steps\.changes\.outputs\.persistence \}\}/,
+  );
+
+  for (const name of ["lint-core", "test-core"]) {
+    assert.equal(runs(name, ["persistence-changed"]), false, name);
+    assert.equal(runs(name, ["core-changed"]), true, name);
+  }
+  for (const name of ["lint-persistence", "test-persistence"]) {
+    assert.equal(runs(name, ["persistence-changed"]), true, name);
+    assert.match(block("merge-gate"), new RegExp(`^ {6}- ${name}$`, "m"));
+  }
+  // The App depends on hardviz-persistence, so its bindings are regenerated.
+  assert.equal(runs("check-tauri-bindings", ["persistence-changed"]), true);
+});
