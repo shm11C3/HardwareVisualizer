@@ -159,9 +159,9 @@ fn format_cpu_detail_temperatures(
 
 pub async fn get_storage_health_latest_records() -> Result<
   Vec<hardviz_core::models::hardware::StorageHealthRecord>,
-  hardviz_core::infrastructure::database::dispatch::DispatchError,
+  hardviz_persistence::database::dispatch::DispatchError,
 > {
-  hardviz_core::infrastructure::database::dispatch::storage_health::latest_records().await
+  hardviz_persistence::database::dispatch::storage_health::latest_records().await
 }
 
 pub async fn get_super_io_chip_id_diagnostics()
@@ -212,7 +212,7 @@ pub async fn refresh_storage_devices(
   retention_days: u32,
   identity_hash_key: [u8; hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   collector: Option<std::sync::Arc<hardviz_core::collector::LiveStorageHealthCollector>>,
-  guidance_sink: Option<hardviz_core::persistence::ExternalComponentGuidanceSink>,
+  guidance_sink: Option<hardviz_persistence::ExternalComponentGuidanceSink>,
 ) -> Result<Vec<hardviz_core::models::hardware::StorageHealthRecord>, String> {
   let Some(collector) = collector else {
     return Err("Storage device re-detection is unavailable".to_string());
@@ -242,16 +242,16 @@ pub async fn refresh_storage_devices(
     }
   };
 
-  hardviz_core::persistence::refresh_storage_health_for_date(
+  hardviz_persistence::refresh_storage_health_for_date(
     retention_days,
-    &hardviz_core::persistence::local_storage_health_date_string(),
+    &hardviz_persistence::local_storage_health_date_string(),
     &identity_hash_key,
     active_device_ids,
     guidance_sink.as_ref(),
   )
   .await?;
 
-  hardviz_core::infrastructure::database::dispatch::storage_health::latest_records()
+  hardviz_persistence::database::dispatch::storage_health::latest_records()
     .await
     .map_err(|e| format!("Failed to fetch refreshed storage health records: {e}"))
 }

@@ -14,11 +14,11 @@
 //! [`crate::app::native_conversion::adopt_selected_database_via_dispatch`]),
 //! so the call lives beside the expiry pass itself, in Core's
 //! `persistence::archive::cleanup_old_data`, through
-//! `hardviz_core::infrastructure::database::dispatch::checkpoint`.
+//! `hardviz_persistence::database::dispatch::checkpoint`.
 
 use std::path::Path;
 
-use hardviz_core::infrastructure::database::native_database::AuthorityPaths;
+use hardviz_persistence::database::native_database::AuthorityPaths;
 
 use crate::{log_error, log_info};
 
@@ -80,14 +80,14 @@ impl std::error::Error for DiscardArtifactError {
 /// # Ordering: native database before marker, and stop at the first failure
 ///
 /// The native database is removed **before** the marker, mirroring
-/// [`hardviz_core::infrastructure::database::native_database::select_native_database`]'s
+/// [`hardviz_persistence::database::native_database::select_native_database`]'s
 /// own write order (native metadata first, marker second) in reverse. If the
 /// process dies (or a step fails) between the two removals here, the only
 /// state it can leave is "the marker still names a native database that is
 /// already gone" - which `inspect_authority` reports as
-/// [`hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::MarkerWithoutNativeDatabase`]
+/// [`hardviz_persistence::database::native_database::AuthorityInconsistency::MarkerWithoutNativeDatabase`]
 /// and refuses to guess at
-/// ([`hardviz_core::infrastructure::database::native_database::AuthorityRecovery::StopAndReport`]).
+/// ([`hardviz_persistence::database::native_database::AuthorityRecovery::StopAndReport`]).
 /// The reverse order would be unsafe: removing the marker first while the
 /// native database still says `state = 'selected'` recreates exactly the one
 /// state `inspect_startup_authority` auto-repairs
@@ -184,7 +184,7 @@ fn discard_conversion_work_directories(
     let file_name = file_name.to_string_lossy();
     if !file_name.starts_with(crate::app::native_conversion::WORK_DEBRIS_PREFIX)
       || file_name.starts_with(
-        hardviz_core::infrastructure::database::native_database::LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX,
+        hardviz_persistence::database::native_database::LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX,
       )
       || !entry.file_type().is_ok_and(|kind| kind.is_dir())
     {
@@ -493,9 +493,9 @@ mod tests {
   }
 
   mod reset {
-    use hardviz_core::infrastructure::database::candidate_database::build_candidate_database;
-    use hardviz_core::infrastructure::database::migrate;
-    use hardviz_core::infrastructure::database::native_database::{
+    use hardviz_persistence::database::candidate_database::build_candidate_database;
+    use hardviz_persistence::database::migrate;
+    use hardviz_persistence::database::native_database::{
       AUTHORITY_MARKER_FILE_NAME, AuthorityInconsistency, AuthorityRecovery,
       AuthorityState, finalize_candidate_database, inspect_authority, observe_authority,
       reconcile_native_database, select_native_database,
@@ -698,7 +698,7 @@ mod tests {
       std::fs::write(&paths.source_database, b"sqlite source").unwrap();
       let legacy_spill = directory.path().join(format!(
         "{}crashed",
-        hardviz_core::infrastructure::database::native_database::LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX
+        hardviz_persistence::database::native_database::LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX
       ));
       std::fs::create_dir(&legacy_spill).unwrap();
       let spill_artifact = legacy_spill.join("spill-file");

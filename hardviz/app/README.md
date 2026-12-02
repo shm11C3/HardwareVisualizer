@@ -129,9 +129,9 @@ The `platform/` and `infrastructure/providers/` directories that the
 architecture document references now live in [`hardviz/core/src/`](../core); the
 App crate retains only the App-specific `infrastructure/database/`
 (the ordered schema migration definitions, executed at startup by Core's
-migrator in `hardviz_core::infrastructure::database::migrate`). The native
+migrator in `hardviz_persistence::database::migrate`). The native
 database's own dispatch boundary, schema, and single-owner runtime live in
-Core (`hardviz_core::infrastructure::database::{dispatch, native_database}`);
+Core (`hardviz_persistence::database::{dispatch, native_database}`);
 `app/native_lifecycle.rs`, `native_conversion.rs`, and `native_maintenance.rs`
 own only the App-side decision of which engine is authoritative and the
 explicit, user-triggered conversion between them.

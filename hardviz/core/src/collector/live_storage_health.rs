@@ -2,7 +2,7 @@
 //!
 //! Current storage device health signals collected for immediate display
 //! and never persisted, distinct from the daily Storage Health Record
-//! worker in `crate::persistence::storage_health`.
+//! worker in `hardviz_persistence::storage_health`.
 //!
 //! - Device enumeration (WMI) runs at startup via
 //!   [`LiveStorageHealthCollector::enumerate_devices`] and caches the

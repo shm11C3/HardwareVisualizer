@@ -127,7 +127,7 @@ fn describe_issue(
   issue: &crate::app::native_lifecycle::LifecycleIssue,
 ) -> (String, String) {
   use crate::app::native_lifecycle::LifecycleIssue as I;
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
   let reason = match issue {
     I::Authority(AuthorityInconsistency::NativeMetadataUnreadable) => {
       "nativeMetadataUnreadable"
@@ -154,7 +154,7 @@ mod tests {
   use crate::app::native_lifecycle::{
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue,
   };
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   #[test]
   fn sqlite_authoritative_maps_directly() {

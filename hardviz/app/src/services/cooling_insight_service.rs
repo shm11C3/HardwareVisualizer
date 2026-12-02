@@ -1,19 +1,19 @@
 //! Thin service wrapping Cooling Insight's Core-owned query functions
 //! (#2017). Mirrors `archive_history_service`: each function just calls
-//! into `hardviz_core::persistence` and maps a `sqlx::Error` into the
+//! into `hardviz_persistence` and maps a `sqlx::Error` into the
 //! `String` shape the command layer's `Result<T, String>` uses.
 
-use hardviz_core::persistence::cooling_band_comparison::{self, CoolingBandComparison};
-use hardviz_core::persistence::cooling_baseline_delta::{self, CoolingBaselineDelta};
-use hardviz_core::persistence::cooling_covariate_comparison::{
+use hardviz_persistence::cooling_band_comparison::{self, CoolingBandComparison};
+use hardviz_persistence::cooling_baseline_delta::{self, CoolingBaselineDelta};
+use hardviz_persistence::cooling_covariate_comparison::{
   self, CoolingCovariateComparison,
 };
-use hardviz_core::persistence::cooling_fan_trend::{self, CoolingFanTrend};
-use hardviz_core::persistence::cooling_load_temperature_explorer::{
+use hardviz_persistence::cooling_fan_trend::{self, CoolingFanTrend};
+use hardviz_persistence::cooling_load_temperature_explorer::{
   self, CoolingLoadTemperatureExplorer,
 };
-use hardviz_core::persistence::cooling_rollup::{CpuLoadBand, DailyCoolingSummary};
-use hardviz_core::persistence::cooling_trend;
+use hardviz_persistence::cooling_rollup::{CpuLoadBand, DailyCoolingSummary};
+use hardviz_persistence::cooling_trend;
 
 use crate::log_warn;
 
