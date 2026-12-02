@@ -24,9 +24,12 @@ checks, and the code already crosses it in both directions:
 
 - `collector::live_storage_health` imports `persistence::storage_health`, and
   `persistence::archive` imports `collector::ProcessGpuCollector`.
-- `platform::traits` imports `collector`, and `models::hardware` imports
-  `platform`.
+- `platform` calls the sensor-service client in `sensor_service::windows`, and
+  the service host in the same module calls back into `platform` and
+  `infrastructure::providers`.
 - `persistence::storage_health` calls the OS providers to collect SMART data.
+- `platform` and `collector` use the `external_component_setup` types, and the
+  Windows platform runs External Component Setup itself.
 
 The privileged Windows sensor service uses only
 `hardviz_core::sensor_service::windows`, yet compiles all of Core. For
@@ -79,15 +82,18 @@ the new crate path; `hardviz-core` does not re-export moved modules.
    integration tests and the `duckdb-archive` feature. The only inbound edge,
    the Storage Health device identity and SMART attribute helpers that Live
    Storage Health uses, moves into the base crate.
-2. `hardviz-monitoring`: `collector/` and `monitoring/`, after
-   `platform::traits` and `infrastructure::providers::external_sensor_device`
-   stop importing `collector`.
+2. `hardviz-monitoring`: `collector/` and `monitoring/`. No other Core module
+   imports `collector`; `hardviz-persistence` will depend on this crate for
+   `ProcessGpuCollector`.
 3. `hardviz-sensors`: platform implementations, `PlatformFactory` and
-   `infrastructure/providers/`, after `models` and `enums::error` stop
-   importing `platform`.
-4. `hardviz-sensor-ipc`: protocol, framing and client; the service host moves
-   into `hardviz-sensor-service`.
-5. `hardviz-component-setup`: External Component Setup.
+   `infrastructure/providers/`. The service host moves into
+   `hardviz-sensor-service` in the same slice: after slice 2 it is the only
+   Core code outside them that imports them.
+4. `hardviz-sensor-ipc`: protocol, framing and client. After slice 3 its
+   importers are `hardviz-sensors` and the service binary.
+5. `hardviz-component-setup`: External Component Setup. After slices 2 and 3
+   its importers are the platform implementations and the collector; the plan
+   and result types the platform traits use stay in the base crate.
 
 Each slice re-checks its inbound edges and re-measures its claim before it
 starts. If a measurement changes what a later slice is for, revise this
