@@ -83,3 +83,5 @@ decision lens.
   Shared App test setup may remain under `hardviz/app/src/_tests/`; integration
   tests should cover cross-module contracts rather than duplicating unit tests.
 - Prefer testing pure functions. Extract platform-dependent logic into pure helpers where practical.
+- To find Core logic a change leaves untested, run cargo-mutants on the diff as
+  described in `docs/development/mutation-testing.md`.
