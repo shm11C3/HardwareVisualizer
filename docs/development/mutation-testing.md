@@ -18,7 +18,8 @@ untested Core logic in the lines a change touches, not as a coverage score.
   mutant.
 - Host: cargo-mutants does not evaluate `cfg`. A mutant in code the host does
   not compile builds and passes, so it is reported as missed. Exclude the
-  other platforms' `linux`, `macos`, or `windows` directories, as below.
+  other platforms' `linux`, `macos`, or `windows` directories, and on Linux
+  and macOS also the Windows-only `windows.rs` files, as below.
 
 Cost measured on 2026-12-01 on Windows with 16 cores: about 15 s of rebuild
 and 10 s of tests per mutant, after a baseline build of the whole crate.
@@ -44,10 +45,12 @@ git diff origin/develop...HEAD > target/mutants.diff
 cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
 ```
 
-On Linux use `--exclude windows --exclude macos`; on macOS use
-`--exclude windows --exclude linux`. To check particular files instead of a
-diff, replace `--in-diff ...` with `--file <glob>`; add `--list` to see the
-mutants without running them.
+On Linux use `--exclude windows --exclude windows.rs --exclude macos`; on
+macOS use `--exclude windows --exclude windows.rs --exclude linux`. A bare glob
+matches a whole file or directory name, so `windows` does not match
+`hardviz/core/component-setup/src/windows.rs`. To check particular files
+instead of a diff, replace `--in-diff ...` with `--file <glob>`; add `--list`
+to see the mutants without running them.
 
 `--in-place` mutates the checkout itself and restores each file afterwards.
 Do not edit the checkout while it runs. If the run is killed, the last mutant
