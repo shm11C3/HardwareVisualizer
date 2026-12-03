@@ -207,7 +207,8 @@ Not planned, each with the condition that would reopen it:
   stack, so the binary no longer contains the download code ADR 0029 forbids
   it to run. It still compiles parts it does not run that have no separate
   dependency cost, such as the collector, and the BLE provider. The App
-  binary likewise still contains the service host and server.
+  likewise still compiles the service host and server, though it never calls
+  them.
 - Items used across crates become `pub`, so `pub(crate)` no longer hides them
   from other Core crates.
 - A new crate needs its package in the CI clippy, nextest and cargo-mutants
