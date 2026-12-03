@@ -120,10 +120,17 @@ choosing one sample for it.
   (decisions 4 and 6). The health section still works there, so the tab
   degrades to its existing part rather than becoming unavailable as a whole.
 
-**Identity.** Volume identity and naming are open (Q2). The proposal
+**Identity.** Volume identity and naming are open (Q2, Q11). The proposal
 is a keyed id derived with the existing Storage Health identity key from the
-mount point and filesystem, plus the mount point stored as the display name,
-because the view has to show which volume a line is and the data stays local.
+mount point, filesystem and total bytes, plus the mount point stored as the
+display name, because the view has to show which volume a line is and the
+data stays local. Mount point and filesystem alone would merge two volumes
+mounted at the same path one after the other, such as two USB drives at the
+same drive letter, and the chart would read the swap as growth or shrinkage.
+Total bytes separates volumes of different sizes; a resized volume therefore
+starts a new history instead of joining the old one. Two same-sized volumes
+with the same filesystem at the same path still share one key, and only a
+platform volume id would separate them (Q11).
 
 ### Projected line
 
@@ -131,8 +138,9 @@ The capacity chart extends the used-space line past today as a dashed
 projected line, in the same chart and visibly distinct from recorded data.
 
 - It is fitted to daily records only, so one busy day of samples does not
-  outweigh a month of ordinary days. The fit window is the last 30 recorded
-  days by default (Q8).
+  outweigh a month of ordinary days. The fit window is the 30 calendar days
+  ending today by default (Q8), so a volume whose newest records are old
+  draws no line instead of extending a past trend from today.
 - It is drawn only when there are at least 14 daily records in that window
   and used space grew over it. A flat or shrinking trend draws no line rather
   than a line that never ends (DP-02).
@@ -211,7 +219,8 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 | One volume read per sampling interval and per refresh | Worker test with a fake disk source and a paused clock. |
 | A day's record is written before its samples are deleted | Persistence test that runs cleanup on samples older than 30 days whose day has no record yet, and finds the record afterwards. |
 | Daily start, end, minimum and maximum come from that day's samples | Rollup test with samples across a local midnight. |
-| Projection rules | Unit tests: fewer than 14 days draws nothing, a shrinking trend draws nothing, the line stops at total size. |
+| Projection rules | Unit tests: fewer than 14 days in the window draws nothing, records older than the window draw nothing, a shrinking trend draws nothing, the line stops at total size. |
+| Swapped volumes stay apart | Identity test: the same mount point and filesystem with a different total size give different ids. |
 | Subject fallback keeps the explicit choice | Hook test: a stored Selected Storage Device that is inactive still selects its history; an unknown id falls back to the Focus Storage Device. |
 | Rendered result | E2E mock captures of the Storage tab at desktop and compact widths, light and dark, including an NVMe device, an ATA device, a volume with a projected line and a SQLite install. |
 
@@ -256,8 +265,12 @@ Maintainer answers of 2026-12-04 (JST):
   stop capacity history, which runs on the same worker, or does capacity get
   its own switch?
 - **Q7. Sampling interval.** 10 minutes, or another interval?
-- **Q8. Projection fit window.** The last 30 recorded days, or the period on
-  screen?
+- **Q8. Projection fit window.** The 30 calendar days ending today, or the
+  period on screen?
 - **Q9. Wear projection.** Should Storage Wear get a projected line too?
 - **Q10. Short periods for health.** On 24 hours and 7 days, show the latest
   health records or hide the health section?
+- **Q11. Platform volume id.** Read a platform volume id (the Windows volume
+  GUID, the filesystem UUID on Linux, the volume UUID on macOS) so that
+  same-sized volumes swapped at one mount point stay apart, or accept the
+  limit described under Identity?
