@@ -92,6 +92,7 @@ pub(super) async fn serve(stop: &'static AtomicBool) -> Result<(), String> {
 
       _ = housekeeping.tick() => {
         if let Ok(mut state) = providers.try_lock() { state.expire_idle(); }
+        core_temperatures.reap_stale_worker();
       }
     }
   }

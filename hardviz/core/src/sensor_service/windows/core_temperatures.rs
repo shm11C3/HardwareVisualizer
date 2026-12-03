@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant as ThreadDeadline};
@@ -10,7 +10,8 @@ use tokio::time::{Instant, timeout_at};
 use super::{providers::CPU_INTERVAL_MS, uptime_ms};
 use crate::infrastructure::providers::windows::{
   pawn_io::cpu::core_temperature::{
-    CoreDtsBoard, CoreDtsProfile, CoreTopology, acquire, read_topology, supported_profile,
+    CoreDtsBoard, CoreDtsProfile, CoreTemperatureClient, CoreTopology, read_topology,
+    supported_profile,
   },
   wmi_provider::{
     Win32BaseBoard, query_windows_11_client, start_baseboard_identity_query,
@@ -21,10 +22,62 @@ use crate::sensor_service::protocol::Reading;
 
 // Keep the core request within the existing two-second pipe exchange.
 const CORE_WAIT_BUDGET: Duration = Duration::from_millis(750);
+// Release the reusable worker thread and its IntelMSR PawnIO handle when no
+// client polls core temperatures for 30 seconds.
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 static INVALIDATION_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 type CoreReading = Reading<Vec<CpuCoreTemperature>>;
 type BaseboardQuery = Receiver<Result<Vec<Win32BaseBoard>, String>>;
+type AcquireFn = Box<
+  dyn FnOnce(
+      &mut CoreTemperatureClient,
+      CoreDtsProfile,
+      &CoreTopology,
+      ThreadDeadline,
+    ) -> Option<Vec<CpuCoreTemperature>>
+    + Send,
+>;
+type QueryOsFn = Box<dyn FnOnce() -> Result<bool, String> + Send>;
+
+struct WorkerJob {
+  profile: CoreDtsProfile,
+  topology: CoreTopology,
+  epoch: u64,
+  deadline: ThreadDeadline,
+  windows_11_client: Arc<OnceLock<bool>>,
+  query_os: QueryOsFn,
+  acquire: AcquireFn,
+  reply: oneshot::Sender<Option<CoreReading>>,
+}
+
+enum WorkerSlot {
+  /// Reusable worker thread waiting for requests while holding an open
+  /// `CoreTemperatureClient`.
+  Ready {
+    jobs: SyncSender<WorkerJob>,
+    handle: JoinHandle<()>,
+    epoch: u64,
+  },
+  /// Previous worker timed out, was cancelled, invalidated, or returned no
+  /// reading. Its job sender has been dropped so it will exit once any
+  /// in-flight call finishes; no new affinity-changing pass may start until
+  /// `handle.is_finished()`.
+  Draining(JoinHandle<()>),
+}
+
+impl WorkerSlot {
+  #[cfg(test)]
+  fn join(self) -> thread::Result<()> {
+    match self {
+      Self::Ready { jobs, handle, .. } => {
+        drop(jobs);
+        handle.join()
+      }
+      Self::Draining(handle) => handle.join(),
+    }
+  }
+}
 
 #[derive(Default)]
 enum BoardLookup {
@@ -107,7 +160,7 @@ pub(super) struct CoreTemperatures {
 #[derive(Default)]
 struct State {
   cache: Option<(Context, CoreReading)>,
-  worker: Option<JoinHandle<()>>,
+  worker: Option<WorkerSlot>,
   last_attempt_ms: Option<u64>,
 }
 
@@ -118,26 +171,134 @@ struct Context {
   epoch: u64,
 }
 
+fn spawn_worker(
+  idle_timeout: Duration,
+) -> Option<(SyncSender<WorkerJob>, JoinHandle<()>)> {
+  let (jobs_tx, jobs_rx) = mpsc::sync_channel::<WorkerJob>(1);
+  let handle = thread::Builder::new()
+    .name("intel-core-dts".into())
+    .spawn(move || {
+      let mut client = CoreTemperatureClient::default();
+      let mut client_epoch: Option<u64> = None;
+
+      while let Ok(job) = jobs_rx.recv_timeout(idle_timeout) {
+        if client_epoch != Some(job.epoch) {
+          client.clear();
+          client_epoch = Some(job.epoch);
+        }
+
+        let result = (|| {
+          if job.topology.is_two_group() {
+            let allowed = if let Some(&cached) = job.windows_11_client.get() {
+              cached
+            } else {
+              let result = (job.query_os)().ok()?;
+              // Successful WMI results describe this boot. A failed query may
+              // be retried at the existing acquisition cadence.
+              let _ = job.windows_11_client.set(result);
+              result
+            };
+            if !allowed || ThreadDeadline::now() >= job.deadline {
+              return None;
+            }
+          }
+          let value =
+            (job.acquire)(&mut client, job.profile, &job.topology, job.deadline)?;
+          Some(Reading {
+            acquired_at_ms: uptime_ms(),
+            value,
+          })
+        })();
+        let _ = job.reply.send(result);
+      }
+    })
+    .ok()?;
+  Some((jobs_tx, handle))
+}
+
 impl CoreTemperatures {
   pub(super) async fn request(&self) -> Option<CoreReading> {
     self
-      .sample(
+      .sample_with_client(
         supported_profile()?,
         start_baseboard_identity_query,
         read_topology,
-        acquire,
+        |client, profile, topology, deadline| client.acquire(profile, topology, deadline),
         query_windows_11_client,
         CORE_WAIT_BUDGET,
       )
       .await
   }
 
+  /// Drops an idle worker immediately after an invalidation epoch bump so a
+  /// stale PawnIO handle does not linger until `WORKER_IDLE_TIMEOUT`.
+  pub(super) fn reap_stale_worker(&self) {
+    let Ok(mut state) = self.state.try_lock() else {
+      return;
+    };
+    let current_epoch = INVALIDATION_EPOCH.load(Ordering::Acquire);
+    match state.worker.take() {
+      Some(WorkerSlot::Ready {
+        jobs,
+        handle,
+        epoch,
+      }) => {
+        if handle.is_finished() {
+          drop(jobs);
+        } else if epoch != current_epoch {
+          drop(jobs);
+          state.cache = None;
+          state.worker = Some(WorkerSlot::Draining(handle));
+        } else {
+          state.worker = Some(WorkerSlot::Ready {
+            jobs,
+            handle,
+            epoch,
+          });
+        }
+      }
+      Some(WorkerSlot::Draining(handle)) if !handle.is_finished() => {
+        state.worker = Some(WorkerSlot::Draining(handle));
+      }
+      Some(WorkerSlot::Draining(_)) | None => {}
+    }
+  }
+
+  #[cfg(test)]
   async fn sample(
     &self,
     profile: CoreDtsProfile,
     start_board_query: impl FnOnce() -> BaseboardQuery,
     read_topology: impl Fn() -> Option<CoreTopology>,
     acquire: impl FnOnce(
+      CoreDtsProfile,
+      &CoreTopology,
+      ThreadDeadline,
+    ) -> Option<Vec<CpuCoreTemperature>>
+    + Send
+    + 'static,
+    query_os: impl FnOnce() -> Result<bool, String> + Send + 'static,
+    budget: Duration,
+  ) -> Option<CoreReading> {
+    self
+      .sample_with_client(
+        profile,
+        start_board_query,
+        read_topology,
+        move |_, profile, topology, deadline| acquire(profile, topology, deadline),
+        query_os,
+        budget,
+      )
+      .await
+  }
+
+  async fn sample_with_client(
+    &self,
+    profile: CoreDtsProfile,
+    start_board_query: impl FnOnce() -> BaseboardQuery,
+    read_topology: impl Fn() -> Option<CoreTopology>,
+    acquire: impl FnOnce(
+      &mut CoreTemperatureClient,
       CoreDtsProfile,
       &CoreTopology,
       ThreadDeadline,
@@ -192,55 +353,93 @@ impl CoreTemperatures {
     state.cache = None;
 
     if state
-      .worker
-      .as_ref()
-      .is_some_and(|worker| !worker.is_finished())
-      || state
-        .last_attempt_ms
-        .is_some_and(|last| now.saturating_sub(last) < CPU_INTERVAL_MS)
+      .last_attempt_ms
+      .is_some_and(|last| now.saturating_sub(last) < CPU_INTERVAL_MS)
       || Instant::now() >= deadline
     {
       return None;
     }
 
+    let (jobs, handle) = match state.worker.take() {
+      Some(WorkerSlot::Draining(handle)) => {
+        if !handle.is_finished() {
+          state.worker = Some(WorkerSlot::Draining(handle));
+          return None;
+        }
+        spawn_worker(WORKER_IDLE_TIMEOUT)?
+      }
+      Some(WorkerSlot::Ready { jobs, handle, .. }) => {
+        if handle.is_finished() {
+          drop(jobs);
+          spawn_worker(WORKER_IDLE_TIMEOUT)?
+        } else {
+          (jobs, handle)
+        }
+      }
+      None => spawn_worker(WORKER_IDLE_TIMEOUT)?,
+    };
+
     let (sender, receiver) = oneshot::channel();
-    let target_topology = context.topology.clone();
-    let windows_11_client = self.windows_11_client.clone();
-    let worker = thread::Builder::new()
-      .name("intel-core-dts".into())
-      .spawn(move || {
-        let result = (|| {
-          if target_topology.is_two_group() {
-            let allowed = if let Some(&cached) = windows_11_client.get() {
-              cached
-            } else {
-              let result = query_os().ok()?;
-              // Successful WMI results describe this boot. A failed query may
-              // be retried at the existing acquisition cadence.
-              let _ = windows_11_client.set(result);
-              result
-            };
-            if !allowed || ThreadDeadline::now() >= deadline.into_std() {
-              return None;
-            }
-          }
-          let value = acquire(profile, &target_topology, deadline.into_std())?;
-          Some(Reading {
-            acquired_at_ms: uptime_ms(),
-            value,
-          })
-        })();
-        let _ = sender.send(result);
-      })
-      .ok()?;
-    // Retain the handle on timeout or cancellation. The next request must
-    // observe thread exit before scheduling another affinity-changing pass.
-    state.worker = Some(worker);
+    let job = WorkerJob {
+      profile,
+      topology: context.topology.clone(),
+      epoch,
+      deadline: deadline.into_std(),
+      windows_11_client: self.windows_11_client.clone(),
+      query_os: Box::new(query_os),
+      acquire: Box::new(acquire),
+      reply: sender,
+    };
+
+    let (jobs, handle) = match jobs.try_send(job) {
+      Ok(()) => (jobs, handle),
+      Err(TrySendError::Disconnected(job)) => {
+        // The idle worker exited right before we dispatched; wait for it to
+        // finish before starting another pass if it is still unwinding.
+        if !handle.is_finished() {
+          state.worker = Some(WorkerSlot::Draining(handle));
+          return None;
+        }
+        let (fresh_jobs, fresh_handle) = spawn_worker(WORKER_IDLE_TIMEOUT)?;
+        if fresh_jobs.try_send(job).is_err() {
+          state.worker = Some(WorkerSlot::Draining(fresh_handle));
+          return None;
+        }
+        (fresh_jobs, fresh_handle)
+      }
+      Err(TrySendError::Full(_)) => {
+        state.worker = Some(WorkerSlot::Draining(handle));
+        return None;
+      }
+    };
+
+    // Place the handle in `Draining` before awaiting so any timeout or caller
+    // cancellation automatically drops `jobs` (telling the worker to exit) and
+    // prevents a second affinity-changing pass until this thread terminates.
+    state.worker = Some(WorkerSlot::Draining(handle));
     state.last_attempt_ms = Some(now);
 
-    let reading = timeout_at(deadline, receiver).await.ok()?.ok()??;
+    let outcome = timeout_at(deadline, receiver).await.ok()?.ok()?;
+
+    let invalidated = INVALIDATION_EPOCH.load(Ordering::Acquire) != epoch;
+    if outcome.is_some() && !invalidated {
+      // The worker finished the job and returned to idle; restore it for reuse.
+      if let Some(WorkerSlot::Draining(handle)) = state.worker.take() {
+        state.worker = Some(WorkerSlot::Ready {
+          jobs,
+          handle,
+          epoch,
+        });
+      }
+    } else {
+      // Drop `jobs` so a failed or invalidated worker closes its PawnIO client
+      // and exits immediately instead of lingering with stale state.
+      drop(jobs);
+    }
+
+    let reading = outcome?;
     if read_topology().as_ref() != Some(&context.topology)
-      || INVALIDATION_EPOCH.load(Ordering::Acquire) != epoch
+      || invalidated
       || Instant::now() >= deadline
     {
       return None;
@@ -831,5 +1030,66 @@ mod tests {
       )
       .await;
     assert_eq!(fresh.unwrap().value, readings());
+  }
+
+  #[tokio::test]
+  async fn steady_state_requests_reuse_worker_thread_and_reap_on_invalidation() {
+    let sampler = CoreTemperatures::default();
+    let first_thread = Arc::new(std::sync::Mutex::new(None));
+    let second_thread = Arc::new(std::sync::Mutex::new(None));
+
+    let id1 = first_thread.clone();
+    assert!(
+      sampler
+        .sample(
+          FIXTURE_PROFILE,
+          unexpected_board_query,
+          fixture_topology,
+          move |_, _, _| {
+            *id1.lock().unwrap() = Some(thread::current().id());
+            Some(readings())
+          },
+          unexpected_os_query,
+          CORE_WAIT_BUDGET,
+        )
+        .await
+        .is_some()
+    );
+
+    // Simulate the next 1 Hz interval so a fresh sample is acquired on the same worker.
+    {
+      let mut state = sampler.state.lock().await;
+      state.cache = None;
+      state.last_attempt_ms = None;
+    }
+
+    let id2 = second_thread.clone();
+    assert!(
+      sampler
+        .sample(
+          FIXTURE_PROFILE,
+          unexpected_board_query,
+          fixture_topology,
+          move |_, _, _| {
+            *id2.lock().unwrap() = Some(thread::current().id());
+            Some(readings())
+          },
+          unexpected_os_query,
+          CORE_WAIT_BUDGET,
+        )
+        .await
+        .is_some()
+    );
+    assert_eq!(
+      *first_thread.lock().unwrap(),
+      *second_thread.lock().unwrap(),
+      "steady-state polls must reuse the dedicated core-temperature worker thread"
+    );
+
+    // Invalidation followed by housekeeping reaps the idle worker cleanly.
+    invalidate();
+    sampler.reap_stale_worker();
+    let worker = sampler.state.lock().await.worker.take().unwrap();
+    worker.join().unwrap();
   }
 }

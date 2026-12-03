@@ -1,17 +1,21 @@
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, c_char};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use libloading::Library;
 use windows::Win32::Foundation::{
-  CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+  CloseHandle, ERROR_SUCCESS, HANDLE, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0,
+  WAIT_TIMEOUT,
 };
 use windows::Win32::System::LibraryLoader::{
   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+use windows::Win32::System::Registry::{
+  HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_SZ, REG_VALUE_TYPE,
+  RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
 use windows::Win32::System::Threading::{
   CreateMutexW, MUTEX_MODIFY_STATE, OpenMutexW, ReleaseMutex,
@@ -39,8 +43,6 @@ pub(crate) const ACCESS_ISABUS_MUTEX: &str = "Global\\Access_ISABUS.HTP.Method";
 /// the service log read it, so keep it stable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum PawnIoError {
-  #[error("invalid PawnIO function name: {0}")]
-  InvalidFunctionName(#[from] std::ffi::NulError),
   #[error("pawnio_execute {function} failed: {}", format_hresult(*.hresult))]
   Execute {
     function: &'static str,
@@ -129,6 +131,10 @@ impl PawnIoDiscovery {
 
   pub(crate) fn probe_install() -> Self {
     let candidates = pawnio_install_candidates();
+    Self::probe_install_with_candidates(&candidates)
+  }
+
+  fn probe_install_with_candidates(candidates: &[PathBuf]) -> Self {
     let install_location = candidates.iter().find(|path| path.exists()).cloned();
     let dll_path = candidates
       .iter()
@@ -253,15 +259,13 @@ impl PawnIoClient {
   }
 
   pub(crate) fn read_msr(&self, msr: u64) -> Result<u64, PawnIoError> {
-    self.execute("ioctl_read_msr", &[msr]).map(|out| out[0])
+    self.execute_one(c"ioctl_read_msr", &[msr])
   }
 
   pub(crate) fn read_smu_register(&self, address: u64) -> Result<u64, PawnIoError> {
     // RyzenSMU does not serialize the host bridge index/data pair for callers.
     let _mutex = NamedMutex::acquire(ACCESS_PCI_MUTEX, Duration::from_millis(50))?;
-    self
-      .execute("ioctl_read_smu_register", &[address])
-      .map(|out| out[0])
+    self.execute_one(c"ioctl_read_smu_register", &[address])
   }
 
   /// `AMDFamily10` `ioctl_read_miscctl`: PCI bus 0, device `0x18 + node`,
@@ -271,89 +275,91 @@ impl PawnIoClient {
     node: u64,
     offset: u64,
   ) -> Result<u64, PawnIoError> {
-    self
-      .execute("ioctl_read_miscctl", &[node, offset])
-      .map(|out| out[0])
+    self.execute_one(c"ioctl_read_miscctl", &[node, offset])
   }
 
   /// `AMDFamily10` `ioctl_read_smu`. The module writes the host bridge index
   /// without restoring it, so the caller must hold `Global\Access_PCI`.
   pub(crate) fn read_amd_family10_smu(&self, address: u64) -> Result<u64, PawnIoError> {
-    self.execute("ioctl_read_smu", &[address]).map(|out| out[0])
+    self.execute_one(c"ioctl_read_smu", &[address])
   }
 
   pub(crate) fn select_lpc_slot(&self, slot: u64) -> Result<(), PawnIoError> {
-    self.execute_no_output("ioctl_select_slot", &[slot])
+    self.execute_no_output(c"ioctl_select_slot", &[slot])
   }
 
   pub(crate) fn find_lpc_bars(&self) -> Result<(), PawnIoError> {
-    self.execute_no_output("ioctl_find_bars", &[])
+    self.execute_no_output(c"ioctl_find_bars", &[])
   }
 
   pub(crate) fn pio_inb(&self, port: u16) -> Result<u8, PawnIoError> {
     self
-      .execute("ioctl_pio_inb", &[port as u64])
-      .map(|out| out[0] as u8)
+      .execute_one(c"ioctl_pio_inb", &[port as u64])
+      .map(|out| out as u8)
   }
 
   pub(crate) fn pio_outb(&self, port: u16, value: u8) -> Result<(), PawnIoError> {
-    self.execute_no_output("ioctl_pio_outb", &[port as u64, value as u64])
+    self.execute_no_output(c"ioctl_pio_outb", &[port as u64, value as u64])
   }
 
   pub(crate) fn superio_inb(&self, register: u8) -> Result<u8, PawnIoError> {
     self
-      .execute("ioctl_superio_inb", &[register as u64])
-      .map(|out| out[0] as u8)
+      .execute_one(c"ioctl_superio_inb", &[register as u64])
+      .map(|out| out as u8)
   }
 
   pub(crate) fn superio_outb(&self, register: u8, value: u8) -> Result<(), PawnIoError> {
-    self.execute_no_output("ioctl_superio_outb", &[register as u64, value as u64])
+    self.execute_no_output(c"ioctl_superio_outb", &[register as u64, value as u64])
   }
 
-  fn execute(
+  fn execute_one(
     &self,
-    function: &'static str,
+    function: &'static CStr,
     input: &[u64],
-  ) -> Result<Vec<u64>, PawnIoError> {
-    let output = self.execute_raw(function, input, 1)?;
-    if output.is_empty() {
-      return Err(PawnIoError::NoOutput { function });
+  ) -> Result<u64, PawnIoError> {
+    let mut output = [0_u64; 1];
+    let returned = self.execute_into(function, input, &mut output, 1)?;
+    if returned == 0 {
+      return Err(PawnIoError::NoOutput {
+        function: function.to_str().unwrap_or(""),
+      });
     }
 
-    Ok(output)
+    Ok(output[0])
   }
 
   fn execute_no_output(
     &self,
-    function: &'static str,
+    function: &'static CStr,
     input: &[u64],
   ) -> Result<(), PawnIoError> {
-    self.execute_raw(function, input, 0).map(|_| ())
+    // Always back the output pointer with one stack cell so PawnIOLib
+    // receives a valid, aligned, non-null pointer even for no-output IOCTLs,
+    // while passing an output count of 0 so it never writes to the buffer.
+    let mut output = [0_u64; 1];
+    self.execute_into(function, input, &mut output, 0)?;
+    Ok(())
   }
 
-  fn execute_raw(
+  fn execute_into(
     &self,
-    function: &'static str,
+    function: &'static CStr,
     input: &[u64],
+    output: &mut [u64],
     output_cells: usize,
-  ) -> Result<Vec<u64>, PawnIoError> {
-    let name = CString::new(function)?;
-    // Always back the output pointer with at least one cell so PawnIOLib
-    // receives a valid, aligned, non-null pointer even for no-output IOCTLs,
-    // but tell it the true cell count (`output_cells`) so a 0-output IOCTL is
-    // never told it has space to write.
-    let mut output = vec![0_u64; output_cells.max(1)];
+  ) -> Result<usize, PawnIoError> {
+    debug_assert!(output_cells <= output.len());
     let mut return_size = 0_usize;
     // SAFETY: `self.handle` is returned by `pawnio_open` and kept alive by
-    // `PawnIoClient`; `name` is a NUL-terminated `CString` that outlives the
-    // call; `input` and `output` pointers reference valid contiguous `u64`
-    // buffers for the exact element counts passed to PawnIOLib. For no-output
-    // IOCTLs, `output_cells` is 0 but the backing vector still provides a
-    // non-null pointer and PawnIOLib receives an output count of 0.
+    // `PawnIoClient`; `function` is a static NUL-terminated `CStr`; `input`
+    // and `output` pointers reference valid contiguous `u64` buffers for the
+    // exact element counts passed to PawnIOLib (`output_cells <= output.len()`).
+    // For no-output IOCTLs, `output_cells` is 0 while `output` still provides a
+    // valid aligned non-null stack pointer.
     let hr = unsafe {
       (self.library.execute)(
         self.handle,
-        name.as_ptr(),
+        function.as_ptr(),
         input.as_ptr(),
         input.len(),
         output.as_mut_ptr(),
@@ -363,12 +369,12 @@ impl PawnIoClient {
     };
     if hresult_failed(hr) {
       return Err(PawnIoError::Execute {
-        function,
+        function: function.to_str().unwrap_or(""),
         hresult: hr,
       });
     }
 
-    Ok(output[..return_size.min(output_cells)].to_vec())
+    Ok(return_size.min(output_cells))
   }
 }
 
@@ -590,8 +596,8 @@ fn open_or_create_mutex(
 }
 
 fn discover_pawnio_files(module: &PawnIoModule) -> PawnIoDiscovery {
-  let mut discovery = PawnIoDiscovery::probe_install();
   let candidates = pawnio_install_candidates();
+  let mut discovery = PawnIoDiscovery::probe_install_with_candidates(&candidates);
   let module_path = find_first_module_file(&candidates, module.file_names(), 4);
 
   discovery.module_path = module_path;
@@ -617,27 +623,84 @@ fn pawnio_install_candidates() -> Vec<PathBuf> {
   candidates
 }
 
+const PAWNIO_UNINSTALL_SUBKEY: &str =
+  r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
+const MAX_REGISTRY_PATH_BYTES: u32 = 64 * 1024;
+
+struct RegKeyGuard(HKEY);
+
+impl Drop for RegKeyGuard {
+  fn drop(&mut self) {
+    let _ = unsafe { RegCloseKey(self.0) };
+  }
+}
+
 fn pawnio_install_location_from_registry() -> Option<PathBuf> {
-  let output = Command::new("reg.exe")
-    .args([
-      "query",
-      r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO",
-      "/v",
-      "InstallLocation",
-    ])
-    .output()
-    .ok()?;
-  if !output.status.success() {
+  let subkey_w = wide_null(PAWNIO_UNINSTALL_SUBKEY);
+  let mut key = HKEY::default();
+  let opened = unsafe {
+    RegOpenKeyExW(
+      HKEY_LOCAL_MACHINE,
+      PCWSTR(subkey_w.as_ptr()),
+      Some(0),
+      KEY_READ | KEY_WOW64_64KEY,
+      &mut key,
+    )
+  };
+  if opened != ERROR_SUCCESS {
+    return None;
+  }
+  let _guard = RegKeyGuard(key);
+
+  let value_w = wide_null("InstallLocation");
+  let mut kind = REG_VALUE_TYPE::default();
+  let mut size: u32 = 0;
+  let probed = unsafe {
+    RegQueryValueExW(
+      key,
+      PCWSTR(value_w.as_ptr()),
+      None,
+      Some(&mut kind),
+      None,
+      Some(&mut size),
+    )
+  };
+  if probed != ERROR_SUCCESS
+    || kind != REG_SZ
+    || size == 0
+    || size > MAX_REGISTRY_PATH_BYTES
+  {
     return None;
   }
 
-  String::from_utf8_lossy(&output.stdout)
-    .lines()
-    .find_map(|line| {
-      let index = line.find("REG_SZ")?;
-      let value = line[index + "REG_SZ".len()..].trim();
-      (!value.is_empty()).then(|| PathBuf::from(value))
-    })
+  let mut buffer = vec![0_u8; size as usize];
+  let read = unsafe {
+    RegQueryValueExW(
+      key,
+      PCWSTR(value_w.as_ptr()),
+      None,
+      Some(&mut kind),
+      Some(buffer.as_mut_ptr()),
+      Some(&mut size),
+    )
+  };
+  if read != ERROR_SUCCESS || kind != REG_SZ {
+    return None;
+  }
+
+  decode_registry_utf16_path(&buffer[..buffer.len().min(size as usize)])
+}
+
+fn decode_registry_utf16_path(bytes: &[u8]) -> Option<PathBuf> {
+  let (pairs, _) = bytes.as_chunks::<2>();
+  let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+  let end = units
+    .iter()
+    .position(|&unit| unit == 0)
+    .unwrap_or(units.len());
+  let value = String::from_utf16_lossy(&units[..end]);
+  let trimmed = value.trim();
+  (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
 
 fn find_first_module_file(
@@ -791,5 +854,20 @@ mod tests {
       wait.to_string(),
       "failed waiting for mutex Global\\Access_PCI: WAIT_EVENT(4294967295)"
     );
+  }
+
+  #[test]
+  fn registry_utf16_path_stops_at_first_nul_and_trims() {
+    let wide: Vec<u16> = "  C:\\Program Files\\PawnIO \0ignored\0"
+      .encode_utf16()
+      .collect();
+    let bytes: Vec<u8> = wide.into_iter().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(
+      decode_registry_utf16_path(&bytes),
+      Some(PathBuf::from(r"C:\Program Files\PawnIO"))
+    );
+
+    let blank: Vec<u8> = "   \0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(decode_registry_utf16_path(&blank), None);
   }
 }
