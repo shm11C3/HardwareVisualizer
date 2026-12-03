@@ -26,7 +26,7 @@ use std::path::Path;
 
 /// Publish `source` (a finished, already-synced file) at `destination`,
 /// refusing to replace anything already there.
-pub(super) fn publish_without_replacing(
+pub(crate) fn publish_without_replacing(
   source: &Path,
   destination: &Path,
 ) -> io::Result<()> {

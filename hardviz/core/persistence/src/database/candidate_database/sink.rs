@@ -17,7 +17,7 @@ use super::source::{SourceSchema, TableSchema};
 const METADATA_TABLE: &str = "__hv_snapshot_metadata";
 const SOURCE_ORDINAL_COLUMN: &str = "__hv_source_ordinal";
 const VERIFY_ROWS: u64 = 512;
-const EXPECTED_DUCKDB_VERSION: &str = "2.0.0";
+const EXPECTED_DUCKDB_MAJOR_MINOR: (u64, u64) = (2, 0);
 
 pub(super) struct CandidateSink {
   destination: PathBuf,
@@ -88,10 +88,13 @@ impl CandidateSink {
     let version: String = connection
       .query_row("SELECT version()", [], |row| row.get(0))
       .map_err(|error| candidate_error("read DuckDB candidate version", error))?;
-    if version.trim_start_matches('v') != EXPECTED_DUCKDB_VERSION {
+    if !is_compatible_duckdb_version(&version) {
       return Err(candidate_error(
         "verify DuckDB candidate version",
-        format!("expected {EXPECTED_DUCKDB_VERSION}, got {version}"),
+        format!(
+          "expected {}.x, got {version}",
+          format_major_minor(EXPECTED_DUCKDB_MAJOR_MINOR)
+        ),
       ));
     }
 
@@ -325,7 +328,11 @@ impl CandidateSink {
       .map_err(|error| candidate_error("measure validated candidate", error))?
       .len();
     drop(candidate_file);
-    fs::hard_link(&self.database_path, &self.destination).map_err(|error| {
+    crate::database::native_database::publish::publish_without_replacing(
+      &self.database_path,
+      &self.destination,
+    )
+    .map_err(|error| {
       candidate_error(
         "publish validated candidate without replacement",
         format!("{}: {error}", self.destination.display()),
@@ -986,6 +993,29 @@ fn require_no_wal(database: &Path) -> Result<(), CandidateError> {
   Ok(())
 }
 
+fn is_compatible_duckdb_version(version: &str) -> bool {
+  let trimmed = version.trim().trim_start_matches('v');
+  let mut parts = trimmed.split('.');
+  let Some(major) = parts.next().and_then(|part| part.parse::<u64>().ok()) else {
+    return false;
+  };
+  let Some(minor) = parts.next().and_then(|part| part.parse::<u64>().ok()) else {
+    return false;
+  };
+  let Some(patch) = parts.next() else {
+    return false;
+  };
+  let patch_digits = patch.split(['-', '+']).next().unwrap_or("");
+  if patch_digits.is_empty() || !patch_digits.bytes().all(|b| b.is_ascii_digit()) {
+    return false;
+  }
+  (major, minor) == EXPECTED_DUCKDB_MAJOR_MINOR
+}
+
+fn format_major_minor((major, minor): (u64, u64)) -> String {
+  format!("{major}.{minor}")
+}
+
 fn candidate_error(
   context: impl Into<String>,
   error: impl std::fmt::Display,
@@ -997,6 +1027,21 @@ fn candidate_error(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn duckdb_version_check_accepts_same_major_minor_patches_only() {
+    assert!(is_compatible_duckdb_version("v2.0.0"));
+    assert!(is_compatible_duckdb_version("2.0.0"));
+    assert!(is_compatible_duckdb_version("v2.0.1"));
+    assert!(is_compatible_duckdb_version("v2.0.12-dev"));
+
+    assert!(!is_compatible_duckdb_version("v1.5.0"));
+    assert!(!is_compatible_duckdb_version("v2.1.0"));
+    assert!(!is_compatible_duckdb_version("v3.0.0"));
+    assert!(!is_compatible_duckdb_version("v2.0"));
+    assert!(!is_compatible_duckdb_version("v2.0.abc"));
+    assert!(!is_compatible_duckdb_version(""));
+  }
 
   /// A DuckDB upgrade or a refactor must not silently bring back the default
   /// asynchronous I/O thread pool.
