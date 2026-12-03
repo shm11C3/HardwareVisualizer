@@ -49,7 +49,8 @@ The backend is split into the App crate and the Core crates
 - **Feature crates** at `hardviz/core/<name>/` — Tauri-independent like
   `hardviz-core`, which they depend on. `hardviz-persistence` owns the pool,
   migration execution, Tauri-independent persistence workers, and database
-  operations.
+  operations. `hardviz-component-setup` reads the installed state of an
+  External Component and runs its setup (download, installation, refresh).
 - **`hardware_visualizer`** at `hardviz/app/` — Tauri-aware. Depends on
   `hardviz-core` via path. Owns: Tauri command handlers
   (`hardviz/app/src/commands/`), thin services (`hardviz/app/src/services/`)
@@ -84,6 +85,7 @@ decision lens.
 - Run Rust tests with cargo-nextest, as CI does: `cargo tauri-test` for the
   workspace, or `cargo nextest run -p hardviz-core` /
   `cargo nextest run -p hardviz-persistence` /
+  `cargo nextest run -p hardviz-component-setup` /
   `cargo nextest run -p hardware_visualizer` for one crate. Install it once with
   `cargo install cargo-nextest --locked`. Plain `cargo test` runs the tests of
   each binary inside one shared process, so it does not give the per-test

@@ -10,6 +10,9 @@ crates:
 - `hardviz/core/persistence/` (`hardviz-persistence`): SQLite and native
   DuckDB persistence, the database dispatch boundary, and the persistence
   workers. It depends on `hardviz-core`.
+- `hardviz/core/component-setup/` (`hardviz-component-setup`): External
+  Component Setup status, download, installation and refresh. It depends on
+  `hardviz-core`, and only the App depends on it.
 - `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
   services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
   runtime wiring.
@@ -23,6 +26,7 @@ Use this document together with:
 
 - [`hardviz/core/README.md`](../../hardviz/core/README.md)
 - [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
+- [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
 
 ## High-Level Flow
@@ -109,6 +113,16 @@ context: the SQLite pool and migration execution, the native DuckDB runtime,
 the dispatch boundary, and the Hardware Archive, Storage Health Record and
 cooling rollup workers and queries. The same no-Tauri rule applies to its
 manifest.
+
+### `hardviz-component-setup` (`hardviz/core/component-setup/`)
+
+External Component Setup ([ADR 0024](../adr/0024-external-component-setup.md))
+reads the installed state of a component and, in an elevated process, downloads
+the pinned release, runs the installer and places or refreshes module files.
+The plan, the status and result types and the module-file classification stay
+in `hardviz-core`, because the PawnIO provider checks module files against the
+same catalog. Only the App depends on this crate, so the download stack
+(`reqwest`, `rustls`, `zip`) stays out of the sensor service.
 
 ### `hardware_visualizer` (`hardviz/app/`)
 

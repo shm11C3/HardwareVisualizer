@@ -7,8 +7,8 @@ untested Core logic in the lines a change touches, not as a coverage score.
 
 ## Scope
 
-- Crates: `hardviz-core` and `hardviz-persistence`, the Core crates of
-  [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md). The App
+- Crates: `hardviz-core`, `hardviz-persistence` and `hardviz-component-setup`,
+  the Core crates of [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md). The App
   crate adds the Tauri build to every mutant.
 - Lines: the diff of a branch (`--in-diff`). On 2026-12-01 the whole Core
   crate had 8,610 mutants, App 1,834, so a full run is not practical.
@@ -41,7 +41,7 @@ pull request's base branch when it is a stacked branch:
 ```bash
 mkdir -p target
 git diff origin/develop...HEAD > target/mutants.diff
-cargo mutants -p hardviz-core -p hardviz-persistence --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
+cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
 ```
 
 On Linux use `--exclude windows --exclude macos`; on macOS use

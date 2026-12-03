@@ -8,7 +8,9 @@ These instructions add to the repository root `AGENTS.md` for work under
 - `hardviz-core` owns Tauri-independent collection, realtime history, the
   EventBus, platform traits and factory, OS/vendor providers, raw models, and
   Core-consumed settings. Core persistence lives in the
-  [`hardviz-persistence`](persistence/README.md) feature crate.
+  [`hardviz-persistence`](persistence/README.md) feature crate, and External
+  Component Setup execution in
+  [`hardviz-component-setup`](component-setup/README.md).
 - `hardviz-core` is the base crate of
   [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md):
   never add a dependency on a feature crate. When a feature crate and Core
