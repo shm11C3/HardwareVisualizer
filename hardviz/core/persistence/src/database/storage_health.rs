@@ -1,7 +1,8 @@
 use super::db;
+use chrono::NaiveDate;
 use hardviz_core::models::hardware::{
-  StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
-  StorageHealthStatus, StorageWarningLevel,
+  StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
+  StorageHealthRecordDraft, StorageHealthStatus, StorageWarningLevel,
 };
 use sqlx::Row;
 
@@ -123,6 +124,85 @@ async fn latest_records_from_pool(
   };
 
   rows.iter().map(record_from_row).collect()
+}
+
+pub async fn records_since(
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, sqlx::Error> {
+  let pool = db::get_pool().await?;
+  records_since_from_pool(&pool, since).await
+}
+
+/// Every device's daily records dated `since` or later, active or not, for
+/// Storage Insight. A missing table is an empty history, for the reason
+/// [`latest_records_from_pool`] gives.
+async fn records_since_from_pool(
+  pool: &sqlx::SqlitePool,
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, sqlx::Error> {
+  let sql = format!("SELECT {RECORD_COLUMNS}, {HISTORY_DEVICE_COLUMNS} {HISTORY_FROM}");
+  let rows = match sqlx::query(&sql)
+    .bind(date_key(since))
+    .fetch_all(pool)
+    .await
+  {
+    Ok(rows) => rows,
+    Err(error) if is_missing_table_error(&error) => return Ok(Vec::new()),
+    Err(error) => return Err(error),
+  };
+
+  let rows = rows
+    .iter()
+    .map(|row| {
+      Ok((
+        record_from_row(row)?,
+        row.try_get::<i64, _>("is_active")? != 0,
+        row.try_get::<Option<String>, _>("last_seen_at")?,
+      ))
+    })
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
+  Ok(group_by_device(rows))
+}
+
+/// The device columns a history read adds after [`RECORD_COLUMNS`]. A record
+/// whose device row was never written counts as active, as in
+/// [`latest_records_from_pool`].
+pub(crate) const HISTORY_DEVICE_COLUMNS: &str =
+  "COALESCE(d.is_active, 1) AS is_active, d.last_seen_at";
+
+/// The rest of a history read, after its columns: every record dated on or
+/// after the one bound date, grouped by device and oldest first, which is the
+/// order [`group_by_device`] expects. `device_id` is ASCII, so both engines
+/// order it the same way.
+pub(crate) const HISTORY_FROM: &str = "FROM storage_health_daily_records s
+  LEFT JOIN storage_devices d ON d.id = s.device_id
+  WHERE s.date >= ?
+  ORDER BY s.device_id, s.date";
+
+/// The stored spelling of a local date.
+fn date_key(date: NaiveDate) -> String {
+  date.format("%Y-%m-%d").to_string()
+}
+
+/// Folds rows ordered by device and date into one history per device.
+pub(crate) fn group_by_device(
+  rows: impl IntoIterator<Item = (StorageHealthRecord, bool, Option<String>)>,
+) -> Vec<StorageHealthDeviceHistory> {
+  let mut histories: Vec<StorageHealthDeviceHistory> = Vec::new();
+  for (record, is_active, last_seen_at) in rows {
+    match histories.last_mut() {
+      Some(history) if history.device_id == record.device_id => {
+        history.records.push(record);
+      }
+      _ => histories.push(StorageHealthDeviceHistory {
+        device_id: record.device_id.clone(),
+        is_active,
+        last_seen_at,
+        records: vec![record],
+      }),
+    }
+  }
+  histories
 }
 
 /// One `storage_health_daily_records` row joined with its device labels, as
@@ -677,5 +757,69 @@ mod tests {
         .iter()
         .any(|record| record.device_id == "disk-b" && record.date == "2026-05-13")
     );
+  }
+
+  #[tokio::test]
+  async fn records_since_returns_each_devices_days_with_gaps_and_inactive_devices() {
+    let _dir = setup_test_db().await;
+    let pool = db::get_pool().await.unwrap();
+
+    insert_daily_records(
+      vec![device_record("disk-a")],
+      vec![
+        record("disk-a", "2026-05-08"),
+        record("disk-a", "2026-05-10"),
+        // 2026-05-11 is missing: the app did not run that day.
+        record("disk-a", "2026-05-12"),
+      ],
+    )
+    .await
+    .unwrap();
+    insert_daily_records(
+      vec![device_record("disk-b")],
+      vec![record("disk-b", "2026-05-10")],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE storage_devices SET is_active = 0 WHERE id = 'disk-b'")
+      .execute(&pool)
+      .await
+      .unwrap();
+
+    let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+    let histories = records_since(since).await.unwrap();
+
+    let ids: Vec<&str> = histories.iter().map(|h| h.device_id.as_str()).collect();
+    assert_eq!(ids, vec!["disk-a", "disk-b"]);
+
+    let disk_a = &histories[0];
+    assert!(disk_a.is_active);
+    assert_eq!(disk_a.last_seen_at.as_deref(), Some("2026-05-10T00:00:00Z"));
+    let dates: Vec<&str> = disk_a.records.iter().map(|r| r.date.as_str()).collect();
+    assert_eq!(
+      dates,
+      vec!["2026-05-10", "2026-05-12"],
+      "days before `since` are left out and a missing day stays missing"
+    );
+    assert_eq!(disk_a.records[0].display_name, "Device disk-a");
+    assert_eq!(disk_a.records[0].percentage_used, None);
+
+    let disk_b = &histories[1];
+    assert!(!disk_b.is_active, "an inactive device keeps its history");
+    assert_eq!(disk_b.records.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn records_since_returns_empty_when_table_missing() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+      .await
+      .expect("in-memory sqlite pool");
+
+    let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+    let histories = records_since_from_pool(&pool, since)
+      .await
+      .expect("missing table must not be an error");
+
+    assert!(histories.is_empty());
   }
 }

@@ -15,6 +15,7 @@ const GENERATED_HARDWARE_MODELS: &[&str] = &[
   "StorageHealthStatus",
   "StorageWarningLevel",
   "StorageHealthRecord",
+  "StorageHealthDeviceHistory",
   "LiveStorageHealth",
   "NetworkInfo",
   "ProcessInfo",

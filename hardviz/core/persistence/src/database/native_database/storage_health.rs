@@ -49,14 +49,18 @@
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::local_retention_cutoff;
+use chrono::NaiveDate;
+
+use super::archive_sql::{date_key, local_retention_cutoff};
 use super::binding::sqlite_real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use crate::database::storage_health::{
-  RECORD_COLUMNS, from_i64, parse_health_status, parse_warning_level, to_i64,
+  HISTORY_DEVICE_COLUMNS, HISTORY_FROM, RECORD_COLUMNS, from_i64, group_by_device,
+  parse_health_status, parse_warning_level, to_i64,
 };
 use hardviz_core::models::hardware::{
-  StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
+  StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
+  StorageHealthRecordDraft,
 };
 
 const RECORDS_TABLE: &str = "storage_health_daily_records";
@@ -210,6 +214,46 @@ pub async fn latest_records(
           NativeDatabaseError::duckdb("decode a storage health row", error)
         })?;
       Ok(rows.into_iter().map(StoredRow::into_record).collect())
+    })
+    .await
+}
+
+/// Every device's daily records dated `since` or later, active or not.
+///
+/// The SQLite read with the same column list, filter and order, folded by the
+/// same [`group_by_device`]. `HISTORY_FROM` orders by the ASCII `device_id`,
+/// so the `NOCASE` difference in the module header does not reach it.
+pub async fn records_since(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, NativeDatabaseError> {
+  let sql = format!("SELECT {RECORD_COLUMNS}, {HISTORY_DEVICE_COLUMNS} {HISTORY_FROM}");
+  let since = date_key(since);
+  database
+    .request_read(cancellation, move |context| {
+      context.check_cancelled()?;
+      let mut statement = context.connection().prepare(&sql).map_err(|error| {
+        NativeDatabaseError::duckdb("prepare the storage health history query", error)
+      })?;
+      let rows = statement
+        .query_map(params![since.as_str()], |row| {
+          Ok((
+            StoredRow::decode(row)?,
+            row.get::<_, i64>(20)? != 0,
+            row.get::<_, Option<String>>(21)?,
+          ))
+        })
+        .map_err(|error| {
+          NativeDatabaseError::duckdb("run the storage health history query", error)
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+          NativeDatabaseError::duckdb("decode a storage health history row", error)
+        })?;
+      Ok(group_by_device(rows.into_iter().map(
+        |(row, is_active, last_seen_at)| (row.into_record(), is_active, last_seen_at),
+      )))
     })
     .await
 }

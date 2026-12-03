@@ -100,6 +100,11 @@ export const commands = {
 	// ## Get latest Storage Health records for the dashboard
 	getStorageHealthLatestRecords: () => typedError<StorageHealthRecord[], string>(__TAURI_INVOKE("get_storage_health_latest_records")),
 	/**
+	 *  Storage Insight's daily Storage Health Records for the last `period_days`
+	 *  local dates including today, one history per device, inactive devices included.
+	 */
+	getStorageHealthHistory: (periodDays: number) => typedError<StorageHealthDeviceHistory[], string>(__TAURI_INVOKE("get_storage_health_history", { periodDays })),
+	/**
 	 *  ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 	 * 
 	 *  Reads the startup-cached device list with one `DeviceIoControl` query
@@ -1379,6 +1384,13 @@ export type Screen = "dashboard" | "performance" | "systemSpecifications" | "usa
 export type SensorSupport = "unknown" | "supported" | "unsupported";
 
 export type SizeUnit = "B" | "KB" | "MB" | "GB";
+
+export type StorageHealthDeviceHistory = {
+	deviceId: string,
+	isActive: boolean,
+	lastSeenAt: string | null,
+	records: StorageHealthRecord[],
+};
 
 export type StorageHealthRecord = {
 	deviceId: string,
