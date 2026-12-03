@@ -52,6 +52,30 @@ pub async fn delete_old_data(retention_days: u32) -> Result<(), sqlx::Error> {
   Ok(())
 }
 
+/// The columns every storage health read selects, in the order
+/// [`record_from_row`] and the native `StoredRow::decode` read them. `s` is
+/// `storage_health_daily_records` and `d` the left-joined `storage_devices`.
+pub(crate) const RECORD_COLUMNS: &str = "s.device_id,
+  COALESCE(d.display_name, s.device_id) AS display_name,
+  d.model,
+  d.protocol,
+  d.capacity_bytes,
+  s.date,
+  s.health_status,
+  s.warning_level,
+  s.warning_reasons,
+  s.temperature_celsius,
+  s.power_on_hours,
+  s.percentage_used,
+  s.available_spare_percent,
+  s.reallocated_sector_count,
+  s.current_pending_sector_count,
+  s.offline_uncorrectable_count,
+  s.media_errors,
+  s.error_log_entries,
+  s.unsafe_shutdown_count,
+  s.collected_at";
+
 pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
   let pool = db::get_pool().await?;
   latest_records_from_pool(&pool).await
@@ -69,29 +93,9 @@ pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
 async fn latest_records_from_pool(
   pool: &sqlx::SqlitePool,
 ) -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
-  let rows = match sqlx::query(
+  let sql = format!(
     r#"
-    SELECT
-      s.device_id,
-      COALESCE(d.display_name, s.device_id) AS display_name,
-      d.model,
-      d.protocol,
-      d.capacity_bytes,
-      s.date,
-      s.health_status,
-      s.warning_level,
-      s.warning_reasons,
-      s.temperature_celsius,
-      s.power_on_hours,
-      s.percentage_used,
-      s.available_spare_percent,
-      s.reallocated_sector_count,
-      s.current_pending_sector_count,
-      s.offline_uncorrectable_count,
-      s.media_errors,
-      s.error_log_entries,
-      s.unsafe_shutdown_count,
-      s.collected_at
+    SELECT {RECORD_COLUMNS}
     FROM storage_health_daily_records s
     INNER JOIN (
       SELECT device_id, MAX(date) AS date
@@ -110,58 +114,55 @@ async fn latest_records_from_pool(
         ELSE 3
       END,
       display_name COLLATE NOCASE
-    "#,
-  )
-  .fetch_all(pool)
-  .await
-  {
+    "#
+  );
+  let rows = match sqlx::query(&sql).fetch_all(pool).await {
     Ok(rows) => rows,
     Err(error) if is_missing_table_error(&error) => return Ok(Vec::new()),
     Err(error) => return Err(error),
   };
 
-  rows
-    .into_iter()
-    .map(|row| {
-      let warning_reasons = row
-        .try_get::<Option<String>, _>("warning_reasons")?
-        .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
-        .unwrap_or_default();
+  rows.iter().map(record_from_row).collect()
+}
 
-      Ok(StorageHealthRecord {
-        device_id: row.try_get("device_id")?,
-        display_name: row.try_get("display_name")?,
-        model: row.try_get("model")?,
-        protocol: row.try_get("protocol")?,
-        capacity_bytes: from_i64(row.try_get("capacity_bytes")?),
-        date: row.try_get("date")?,
-        health_status: parse_health_status(&row.try_get::<String, _>("health_status")?),
-        warning_level: parse_warning_level(&row.try_get::<String, _>("warning_level")?),
-        temperature_celsius: row
-          .try_get::<Option<f64>, _>("temperature_celsius")?
-          .map(|value| value as f32),
-        power_on_hours: from_i64(row.try_get("power_on_hours")?),
-        percentage_used: row
-          .try_get::<Option<f64>, _>("percentage_used")?
-          .map(|value| value as f32),
-        available_spare_percent: row
-          .try_get::<Option<f64>, _>("available_spare_percent")?
-          .map(|value| value as f32),
-        reallocated_sector_count: from_i64(row.try_get("reallocated_sector_count")?),
-        current_pending_sector_count: from_i64(
-          row.try_get("current_pending_sector_count")?,
-        ),
-        offline_uncorrectable_count: from_i64(
-          row.try_get("offline_uncorrectable_count")?,
-        ),
-        media_errors: from_i64(row.try_get("media_errors")?),
-        error_log_entries: from_i64(row.try_get("error_log_entries")?),
-        unsafe_shutdown_count: from_i64(row.try_get("unsafe_shutdown_count")?),
-        warning_reasons,
-        collected_at: row.try_get("collected_at")?,
-      })
-    })
-    .collect()
+/// One `storage_health_daily_records` row joined with its device labels, as
+/// both readers select it.
+fn record_from_row(
+  row: &sqlx::sqlite::SqliteRow,
+) -> Result<StorageHealthRecord, sqlx::Error> {
+  let warning_reasons = row
+    .try_get::<Option<String>, _>("warning_reasons")?
+    .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+    .unwrap_or_default();
+
+  Ok(StorageHealthRecord {
+    device_id: row.try_get("device_id")?,
+    display_name: row.try_get("display_name")?,
+    model: row.try_get("model")?,
+    protocol: row.try_get("protocol")?,
+    capacity_bytes: from_i64(row.try_get("capacity_bytes")?),
+    date: row.try_get("date")?,
+    health_status: parse_health_status(&row.try_get::<String, _>("health_status")?),
+    warning_level: parse_warning_level(&row.try_get::<String, _>("warning_level")?),
+    temperature_celsius: row
+      .try_get::<Option<f64>, _>("temperature_celsius")?
+      .map(|value| value as f32),
+    power_on_hours: from_i64(row.try_get("power_on_hours")?),
+    percentage_used: row
+      .try_get::<Option<f64>, _>("percentage_used")?
+      .map(|value| value as f32),
+    available_spare_percent: row
+      .try_get::<Option<f64>, _>("available_spare_percent")?
+      .map(|value| value as f32),
+    reallocated_sector_count: from_i64(row.try_get("reallocated_sector_count")?),
+    current_pending_sector_count: from_i64(row.try_get("current_pending_sector_count")?),
+    offline_uncorrectable_count: from_i64(row.try_get("offline_uncorrectable_count")?),
+    media_errors: from_i64(row.try_get("media_errors")?),
+    error_log_entries: from_i64(row.try_get("error_log_entries")?),
+    unsafe_shutdown_count: from_i64(row.try_get("unsafe_shutdown_count")?),
+    warning_reasons,
+    collected_at: row.try_get("collected_at")?,
+  })
 }
 
 async fn insert_daily_records_in_transaction(

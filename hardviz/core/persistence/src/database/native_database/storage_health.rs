@@ -53,7 +53,7 @@ use super::archive_sql::local_retention_cutoff;
 use super::binding::sqlite_real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use crate::database::storage_health::{
-  from_i64, parse_health_status, parse_warning_level, to_i64,
+  RECORD_COLUMNS, from_i64, parse_health_status, parse_warning_level, to_i64,
 };
 use hardviz_core::models::hardware::{
   StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
@@ -173,27 +173,7 @@ pub async fn latest_records(
 ) -> Result<Vec<StorageHealthRecord>, NativeDatabaseError> {
   let display_name = "COALESCE(d.display_name, s.device_id)";
   let sql = format!(
-    "SELECT
-       s.device_id,
-       {display_name} AS display_name,
-       d.model,
-       d.protocol,
-       d.capacity_bytes,
-       s.date,
-       s.health_status,
-       s.warning_level,
-       s.warning_reasons,
-       s.temperature_celsius,
-       s.power_on_hours,
-       s.percentage_used,
-       s.available_spare_percent,
-       s.reallocated_sector_count,
-       s.current_pending_sector_count,
-       s.offline_uncorrectable_count,
-       s.media_errors,
-       s.error_log_entries,
-       s.unsafe_shutdown_count,
-       s.collected_at
+    "SELECT {RECORD_COLUMNS}
      FROM storage_health_daily_records s
      INNER JOIN (
        SELECT device_id, MAX(date) AS date
@@ -221,30 +201,7 @@ pub async fn latest_records(
         NativeDatabaseError::duckdb("prepare the storage health query", error)
       })?;
       let rows = statement
-        .query_map([], |row| {
-          Ok(StoredRow {
-            device_id: row.get(0)?,
-            display_name: row.get(1)?,
-            model: row.get(2)?,
-            protocol: row.get(3)?,
-            capacity_bytes: row.get(4)?,
-            date: row.get(5)?,
-            health_status: row.get(6)?,
-            warning_level: row.get(7)?,
-            warning_reasons: row.get(8)?,
-            temperature_celsius: row.get(9)?,
-            power_on_hours: row.get(10)?,
-            percentage_used: row.get(11)?,
-            available_spare_percent: row.get(12)?,
-            reallocated_sector_count: row.get(13)?,
-            current_pending_sector_count: row.get(14)?,
-            offline_uncorrectable_count: row.get(15)?,
-            media_errors: row.get(16)?,
-            error_log_entries: row.get(17)?,
-            unsafe_shutdown_count: row.get(18)?,
-            collected_at: row.get(19)?,
-          })
-        })
+        .query_map([], StoredRow::decode)
         .map_err(|error| {
           NativeDatabaseError::duckdb("run the storage health query", error)
         })?
@@ -283,6 +240,33 @@ struct StoredRow {
 }
 
 impl StoredRow {
+  /// The first twenty columns of a storage health read, in the order both
+  /// readers select them.
+  fn decode(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
+    Ok(Self {
+      device_id: row.get(0)?,
+      display_name: row.get(1)?,
+      model: row.get(2)?,
+      protocol: row.get(3)?,
+      capacity_bytes: row.get(4)?,
+      date: row.get(5)?,
+      health_status: row.get(6)?,
+      warning_level: row.get(7)?,
+      warning_reasons: row.get(8)?,
+      temperature_celsius: row.get(9)?,
+      power_on_hours: row.get(10)?,
+      percentage_used: row.get(11)?,
+      available_spare_percent: row.get(12)?,
+      reallocated_sector_count: row.get(13)?,
+      current_pending_sector_count: row.get(14)?,
+      offline_uncorrectable_count: row.get(15)?,
+      media_errors: row.get(16)?,
+      error_log_entries: row.get(17)?,
+      unsafe_shutdown_count: row.get(18)?,
+      collected_at: row.get(19)?,
+    })
+  }
+
   /// The narrowing the sqlx reader performs, restated over the same values:
   /// a negative or oversized count becomes `None` rather than a wrapped
   /// number, a REAL is narrowed back to the `f32` the collector produced, and
