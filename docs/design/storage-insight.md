@@ -163,16 +163,19 @@ Whether Storage Wear gets the same projected line is Q9.
 | Commands, DTOs, the native-only unavailable state | App |
 | Storage tab, period selection, subject choice, projected line | Frontend |
 
-The projection is presentation over records the frontend already receives,
-so it stays in the frontend unless a second consumer appears.
+The projection is presentation over daily records the capacity query returns
+(see Period and retention), so it stays in the frontend unless a second
+consumer appears.
 
 ### Period and retention
 
 Periods are 24 hours, 7 days, 30 days, 90 days, 1 year and the whole retained
 range. For capacity, periods up to 30 days read samples and longer ones read
 daily records, the same split Cooling Insight makes between archive rows and
-its daily rollup. Device health has only daily records, so on 24 hours and
-7 days the health section shows the latest records only or hides those two
+its daily rollup. On the sample periods the capacity query also returns the
+daily records of the projection's fit window, so the 24-hour, 7-day and 30-day
+views can draw the projection without fitting it to samples. Device health
+has only daily records, so on 24 hours and 7 days the health section shows the latest records only or hides those two
 periods (Q10).
 
 Samples are kept for a fixed 30 days, a Core constant. Daily records use the
@@ -219,7 +222,7 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 | One volume read per sampling interval and per refresh | Worker test with a fake disk source and a paused clock. |
 | A day's record is written before its samples are deleted | Persistence test that runs cleanup on samples older than 30 days whose day has no record yet, and finds the record afterwards. |
 | Daily start, end, minimum and maximum come from that day's samples | Rollup test with samples across a local midnight. |
-| Projection rules | Unit tests: fewer than 14 days in the window draws nothing, records older than the window draw nothing, a shrinking trend draws nothing, the line stops at total size. |
+| Projection rules | Unit tests: fewer than 14 days in the window draws nothing, records older than the window draw nothing, a shrinking trend draws nothing, the line stops at total size. Persistence test: a 24-hour capacity read also returns the fit window's daily records. |
 | Swapped volumes stay apart | Identity test: the same mount point and filesystem with a different total size give different ids. |
 | Subject fallback keeps the explicit choice | Hook test: a stored Selected Storage Device that is inactive still selects its history; an unknown id falls back to the Focus Storage Device. |
 | Rendered result | E2E mock captures of the Storage tab at desktop and compact widths, light and dark, including an NVMe device, an ATA device, a volume with a projected line and a SQLite install. |
