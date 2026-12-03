@@ -6,8 +6,7 @@
 //! - the shared `sysinfo::System` instance refreshed each tick,
 //! - 60-second CPU / memory ring buffers,
 //! - per-process CPU and memory history maps,
-//! - per-GPU usage / temperature / dedicated-memory ring buffers,
-//! - a `gpu_id → gpu_name` map populated during sampling.
+//! - per-GPU usage ring buffers.
 //!
 //! Each field is kept behind `Arc<Mutex<...>>` so the collector loop and
 //! the on-demand history readers (`commands::hardware::*`) can interleave
@@ -15,7 +14,7 @@
 //! not share this store — the archive worker subscribes to the EventBus.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use sysinfo::System;
 
@@ -25,6 +24,10 @@ use crate::utils::rounding;
 pub const HARDWARE_HISTORY_BUFFER_SIZE: usize = 60;
 pub const MAX_HISTORY_QUERY_DURATION_SECONDS: u32 = 3600;
 const PROCESS_AVG_WINDOW: usize = 5;
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+  mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Backing storage for [`HistoryStore`]. Each ring is wrapped in
 /// `Arc<Mutex<...>>` so the collector loop and history readers can
@@ -36,9 +39,6 @@ struct HistoryStoreInner {
   process_cpu_histories: Arc<Mutex<HashMap<sysinfo::Pid, VecDeque<f32>>>>,
   process_memory_histories: Arc<Mutex<HashMap<sysinfo::Pid, VecDeque<f32>>>>,
   gpu_usage_histories: Arc<Mutex<HashMap<String, VecDeque<f32>>>>,
-  gpu_temperature_histories: Arc<Mutex<HashMap<String, VecDeque<i32>>>>,
-  gpu_dedicated_memory_histories: Arc<Mutex<HashMap<String, VecDeque<i32>>>>,
-  gpu_name_map: Arc<Mutex<HashMap<String, String>>>,
 }
 
 /// In-process owner of every sensor history series.
@@ -76,9 +76,6 @@ impl HistoryStore {
         process_cpu_histories: Arc::new(Mutex::new(HashMap::new())),
         process_memory_histories: Arc::new(Mutex::new(HashMap::new())),
         gpu_usage_histories: Arc::new(Mutex::new(HashMap::new())),
-        gpu_temperature_histories: Arc::new(Mutex::new(HashMap::new())),
-        gpu_dedicated_memory_histories: Arc::new(Mutex::new(HashMap::new())),
-        gpu_name_map: Arc::new(Mutex::new(HashMap::new())),
       }),
     }
   }
@@ -110,8 +107,8 @@ impl HistoryStore {
     let active_pids: std::collections::HashSet<sysinfo::Pid> =
       process_metrics.iter().map(|(pid, _, _)| *pid).collect();
 
-    let mut cpu_histories = self.inner.process_cpu_histories.lock().unwrap();
-    let mut mem_histories = self.inner.process_memory_histories.lock().unwrap();
+    let mut cpu_histories = lock_unpoisoned(&self.inner.process_cpu_histories);
+    let mut mem_histories = lock_unpoisoned(&self.inner.process_memory_histories);
 
     cpu_histories.retain(|pid, _| active_pids.contains(pid));
     mem_histories.retain(|pid, _| active_pids.contains(pid));
@@ -132,34 +129,15 @@ impl HistoryStore {
   }
 
   pub(crate) fn update_gpu_histories(&self, samples: &[crate::models::GpuSample]) {
-    let mut usage_histories = self.inner.gpu_usage_histories.lock().unwrap();
-    let mut temp_histories = self.inner.gpu_temperature_histories.lock().unwrap();
-    let mut mem_histories = self.inner.gpu_dedicated_memory_histories.lock().unwrap();
-    let mut name_map = self.inner.gpu_name_map.lock().unwrap();
+    let mut usage_histories = lock_unpoisoned(&self.inner.gpu_usage_histories);
 
     for sample in samples {
-      name_map.insert(sample.gpu_id.clone(), sample.name.clone());
-
       if let Some(usage) = sample.usage {
         let h = usage_histories.entry(sample.gpu_id.clone()).or_default();
         if h.len() >= HARDWARE_HISTORY_BUFFER_SIZE {
           h.pop_front();
         }
         h.push_back(usage);
-      }
-      if let Some(temperature) = sample.temperature {
-        let h = temp_histories.entry(sample.gpu_id.clone()).or_default();
-        if h.len() >= HARDWARE_HISTORY_BUFFER_SIZE {
-          h.pop_front();
-        }
-        h.push_back(temperature as i32);
-      }
-      if let Some(memory_usage) = sample.dedicated_memory_kb {
-        let h = mem_histories.entry(sample.gpu_id.clone()).or_default();
-        if h.len() >= HARDWARE_HISTORY_BUFFER_SIZE {
-          h.pop_front();
-        }
-        h.push_back(memory_usage as i32);
       }
     }
   }
@@ -169,14 +147,14 @@ impl HistoryStore {
   /// Last `seconds` of CPU usage (newest first; clamped to
   /// [`MAX_HISTORY_QUERY_DURATION_SECONDS`]).
   pub fn cpu_history(&self, seconds: u32) -> Vec<f32> {
-    let history = self.inner.cpu_history.lock().unwrap();
+    let history = lock_unpoisoned(&self.inner.cpu_history);
     let take_n = seconds.min(MAX_HISTORY_QUERY_DURATION_SECONDS) as usize;
     history.iter().rev().take(take_n).cloned().collect()
   }
 
   /// Last `seconds` of memory usage (newest first).
   pub fn memory_history(&self, seconds: u32) -> Vec<f32> {
-    let history = self.inner.memory_history.lock().unwrap();
+    let history = lock_unpoisoned(&self.inner.memory_history);
     let take_n = seconds.min(MAX_HISTORY_QUERY_DURATION_SECONDS) as usize;
     history.iter().rev().take(take_n).cloned().collect()
   }
@@ -184,7 +162,7 @@ impl HistoryStore {
   /// Last `seconds` of GPU usage for the GPU identified by `gpu_id`
   /// (newest first). Returns an empty vector if the GPU is unknown.
   pub fn gpu_history(&self, gpu_id: &str, seconds: u32) -> Vec<f32> {
-    let histories = self.inner.gpu_usage_histories.lock().unwrap();
+    let histories = lock_unpoisoned(&self.inner.gpu_usage_histories);
     let take_n = seconds.min(MAX_HISTORY_QUERY_DURATION_SECONDS) as usize;
     histories
       .get(gpu_id)
@@ -209,11 +187,11 @@ impl HistoryStore {
     let Ok(system) = self.system() else {
       return Vec::new();
     };
-    let system = system.lock().unwrap();
-    let process_cpu_histories = self.inner.process_cpu_histories.lock().unwrap();
-    let process_memory_histories = self.inner.process_memory_histories.lock().unwrap();
+    let system = lock_unpoisoned(system);
+    let process_cpu_histories = lock_unpoisoned(&self.inner.process_cpu_histories);
+    let process_memory_histories = lock_unpoisoned(&self.inner.process_memory_histories);
 
-    let num_cores = system.cpus().len() as f32;
+    let cpu_count = system.cpus().len();
 
     system
       .processes()
@@ -224,21 +202,11 @@ impl HistoryStore {
         // For freshly started processes (no history yet), fall through to the
         // latest sysinfo sample instead of pretending the CPU usage is 0.0.
         // Mirrors the memory branch below.
-        let core_divisor = num_cores.max(1.0);
-        let fresh_cpu = || rounding::round1(process.cpu_usage() / core_divisor);
-        let cpu_usage = process_cpu_histories
-          .get(&pid)
-          .map(|hist| {
-            let len = hist.len().min(PROCESS_AVG_WINDOW);
-            if len == 0 {
-              return fresh_cpu();
-            }
-            let sum: f32 = hist.iter().rev().take(len).sum();
-            let avg = sum / len as f32;
-            let normalized = avg / num_cores;
-            rounding::round1(normalized)
-          })
-          .unwrap_or_else(fresh_cpu);
+        let cpu_usage = normalize_process_cpu(
+          process_cpu_histories.get(&pid),
+          process.cpu_usage(),
+          cpu_count,
+        );
 
         // The frontend's `ProcessTable` displays this value as MB.
         // Stored samples are KB (`process.memory()` is bytes; `sample_system`
@@ -279,7 +247,7 @@ impl HistoryStore {
     let Ok(system) = self.system() else {
       return 0;
     };
-    let system = system.lock().unwrap();
+    let system = lock_unpoisoned(system);
     let cpus = system.cpus();
     if cpus.is_empty() {
       return 0;
@@ -294,7 +262,7 @@ impl HistoryStore {
     let Ok(system) = self.system() else {
       return Vec::new();
     };
-    let system = system.lock().unwrap();
+    let system = lock_unpoisoned(system);
     system.cpus().iter().map(sysinfo::Cpu::usage).collect()
   }
 
@@ -303,7 +271,7 @@ impl HistoryStore {
     let Ok(system) = self.system() else {
       return 0;
     };
-    let system = system.lock().unwrap();
+    let system = lock_unpoisoned(system);
     let used = system.used_memory() as f64;
     let total = system.total_memory() as f64;
     if total == 0.0 {
@@ -320,8 +288,28 @@ impl Default for HistoryStore {
   }
 }
 
+fn normalize_process_cpu(
+  history: Option<&VecDeque<f32>>,
+  fallback_cpu_usage: f32,
+  cpu_count: usize,
+) -> f32 {
+  let core_divisor = (cpu_count as f32).max(1.0);
+  let fresh_cpu = || rounding::round1(fallback_cpu_usage / core_divisor);
+  history
+    .map(|hist| {
+      let len = hist.len().min(PROCESS_AVG_WINDOW);
+      if len == 0 {
+        return fresh_cpu();
+      }
+      let sum: f32 = hist.iter().rev().take(len).sum();
+      let avg = sum / len as f32;
+      rounding::round1(avg / core_divisor)
+    })
+    .unwrap_or_else(fresh_cpu)
+}
+
 fn push_history(history: &Arc<Mutex<VecDeque<f32>>>, value: f32) {
-  let mut h = history.lock().unwrap();
+  let mut h = lock_unpoisoned(history);
   if h.len() >= HARDWARE_HISTORY_BUFFER_SIZE {
     h.pop_front();
   }
@@ -490,10 +478,6 @@ mod tests {
 
     let usage = s.inner.gpu_usage_histories.lock().unwrap();
     assert_eq!(*usage.get("gpu:0").unwrap().back().unwrap(), 50.0);
-    let temp = s.inner.gpu_temperature_histories.lock().unwrap();
-    assert_eq!(*temp.get("gpu:0").unwrap().back().unwrap(), 70);
-    let mem = s.inner.gpu_dedicated_memory_histories.lock().unwrap();
-    assert_eq!(*mem.get("gpu:0").unwrap().back().unwrap(), 1024);
   }
 
   #[test]
@@ -501,27 +485,6 @@ mod tests {
     let s = HistoryStore::new();
     s.update_gpu_histories(&[make_gpu_sample("gpu:0", "X", None, None, None)]);
     assert!(s.inner.gpu_usage_histories.lock().unwrap().is_empty());
-    assert!(s.inner.gpu_temperature_histories.lock().unwrap().is_empty());
-    assert!(
-      s.inner
-        .gpu_dedicated_memory_histories
-        .lock()
-        .unwrap()
-        .is_empty()
-    );
-  }
-
-  #[test]
-  fn update_gpu_histories_populates_name_map() {
-    let s = HistoryStore::new();
-    s.update_gpu_histories(&[
-      make_gpu_sample("pci:0:2.0", "RTX 4090", Some(50.0), None, None),
-      make_gpu_sample("pci:0:3.0", "RX 7900 XTX", Some(80.0), None, None),
-    ]);
-
-    let name_map = s.inner.gpu_name_map.lock().unwrap();
-    assert_eq!(name_map.get("pci:0:2.0").unwrap(), "RTX 4090");
-    assert_eq!(name_map.get("pci:0:3.0").unwrap(), "RX 7900 XTX");
   }
 
   #[test]
@@ -568,5 +531,31 @@ mod tests {
     }
     let cpu = s.inner.process_cpu_histories.lock().unwrap();
     assert_eq!(cpu.get(&pid).unwrap().len(), HARDWARE_HISTORY_BUFFER_SIZE);
+  }
+
+  #[test]
+  fn process_cpu_normalization_guards_against_zero_cpus() {
+    let history = VecDeque::from([40.0, 44.0]);
+    let normalized = normalize_process_cpu(Some(&history), 10.0, 0);
+    assert!(normalized.is_finite());
+    assert_eq!(normalized, 42.0);
+    assert_eq!(normalize_process_cpu(Some(&history), 10.0, 4), 10.5);
+    assert_eq!(normalize_process_cpu(None, 12.0, 0), 12.0);
+  }
+
+  #[test]
+  fn history_store_recovers_from_poisoned_mutex() {
+    let s = HistoryStore::new();
+    s.push_cpu_history(25.0);
+
+    let cpu_mutex = Arc::clone(&s.inner.cpu_history);
+    let _ = std::thread::spawn(move || {
+      let _guard = cpu_mutex.lock().unwrap();
+      panic!("intentional poison");
+    })
+    .join();
+
+    s.push_cpu_history(50.0);
+    assert_eq!(s.cpu_history(2), vec![50.0, 25.0]);
   }
 }

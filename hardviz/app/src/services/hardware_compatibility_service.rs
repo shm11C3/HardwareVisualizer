@@ -199,7 +199,7 @@ pub(crate) fn build(
     .lock()
     .map(|cached| cached.clone())
     .unwrap_or_default();
-  Ok(render(version, &cached, snapshot.as_ref(), providers))
+  Ok(render(version, &cached, snapshot.as_deref(), providers))
 }
 
 /// Save the reviewed text to the destination chosen in the native dialog.

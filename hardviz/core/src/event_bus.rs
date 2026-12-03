@@ -5,6 +5,8 @@
 //! future tray/overlay/alert consumers) without any of them depending on
 //! Tauri or on each other.
 
+use std::sync::Arc;
+
 use tokio::sync::broadcast;
 
 use crate::models::MetricsSnapshot;
@@ -16,7 +18,7 @@ pub const DEFAULT_CAPACITY: usize = 16;
 
 #[derive(Clone)]
 pub struct EventBus {
-  tx: broadcast::Sender<MetricsSnapshot>,
+  tx: broadcast::Sender<Arc<MetricsSnapshot>>,
 }
 
 impl EventBus {
@@ -40,15 +42,17 @@ impl EventBus {
     Self { tx }
   }
 
-  /// Publish a snapshot to all current subscribers. With no subscribers
-  /// the snapshot is silently dropped.
+  /// Publish a snapshot to all current subscribers. The snapshot is wrapped
+  /// in an [`Arc`] once so fan-out across subscribers shares a single
+  /// allocation instead of deep-cloning the full payload per receiver.
+  /// With no subscribers the snapshot is silently dropped.
   pub fn publish(&self, snapshot: MetricsSnapshot) {
-    let _ = self.tx.send(snapshot);
+    let _ = self.tx.send(Arc::new(snapshot));
   }
 
   /// Create a new subscriber. Subscribers only see snapshots published
   /// after this call returns.
-  pub fn subscribe(&self) -> broadcast::Receiver<MetricsSnapshot> {
+  pub fn subscribe(&self) -> broadcast::Receiver<Arc<MetricsSnapshot>> {
     self.tx.subscribe()
   }
 
@@ -110,10 +114,12 @@ mod tests {
 
     bus.publish(snapshot(75.0));
 
-    for rx in [&mut a, &mut b, &mut c] {
-      let received = rx.recv().await.expect("receive snapshot");
-      assert_eq!(received.cpu_usage, 75.0);
-    }
+    let received_a = a.recv().await.expect("receive snapshot");
+    let received_b = b.recv().await.expect("receive snapshot");
+    let received_c = c.recv().await.expect("receive snapshot");
+    assert_eq!(received_a.cpu_usage, 75.0);
+    assert!(Arc::ptr_eq(&received_a, &received_b));
+    assert!(Arc::ptr_eq(&received_b, &received_c));
   }
 
   #[tokio::test(flavor = "current_thread")]

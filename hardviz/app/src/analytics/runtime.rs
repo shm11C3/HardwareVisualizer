@@ -139,7 +139,7 @@ impl FlagSourceReader for AppFlagSources {
 pub(crate) fn spawn_flush_loop(
   runtime: &tokio::runtime::Handle,
   service: Arc<AnalyticsService>,
-  snapshots: Option<broadcast::Receiver<MetricsSnapshot>>,
+  snapshots: Option<broadcast::Receiver<Arc<MetricsSnapshot>>>,
   latest_providers: Arc<Mutex<Option<OptionalSensorProviderOutcomes>>>,
 ) -> tokio::task::JoinHandle<()> {
   runtime.spawn(flush_loop(
@@ -153,7 +153,7 @@ pub(crate) fn spawn_flush_loop(
 
 async fn flush_loop(
   service: Arc<AnalyticsService>,
-  mut snapshots: Option<broadcast::Receiver<MetricsSnapshot>>,
+  mut snapshots: Option<broadcast::Receiver<Arc<MetricsSnapshot>>>,
   latest_providers: Arc<Mutex<Option<OptionalSensorProviderOutcomes>>>,
   first_delay: Duration,
   interval: Duration,
@@ -181,8 +181,8 @@ async fn flush_loop(
 }
 
 async fn next_snapshot(
-  snapshots: &mut Option<broadcast::Receiver<MetricsSnapshot>>,
-) -> Result<MetricsSnapshot, broadcast::error::RecvError> {
+  snapshots: &mut Option<broadcast::Receiver<Arc<MetricsSnapshot>>>,
+) -> Result<Arc<MetricsSnapshot>, broadcast::error::RecvError> {
   match snapshots {
     Some(receiver) => receiver.recv().await,
     None => std::future::pending().await,
@@ -283,10 +283,10 @@ mod tests {
       motherboard_sensors: Some(hardviz_core::models::ProviderAttemptOutcome::Pending),
     };
     sender
-      .send(MetricsSnapshot {
+      .send(Arc::new(MetricsSnapshot {
         optional_sensor_providers: outcomes,
         ..snapshot()
-      })
+      }))
       .unwrap();
     tokio::time::sleep(Duration::from_millis(1)).await;
     assert_eq!(*latest.lock().unwrap(), Some(outcomes));
