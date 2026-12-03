@@ -65,7 +65,10 @@ cargo nextest run -p hardviz-core
 For a feature crate, use its package name, for example
 `cargo nextest run -p hardviz-persistence`. A change to a type or function a
 feature crate uses needs that crate's checks too. A new crate needs its package
-in the CI clippy, nextest and cargo-mutants lists and an owner README.
+in the CI clippy, nextest and cargo-mutants lists and an owner README. A new
+`hardviz_core::` module imported by `hardviz-persistence` also goes into the
+`persistence` filter in `.github/workflows/ci.yml`; the CI policy test fails
+until it does.
 
 Keep pure/helper tests close to the Core module. Add integration tests when the
 claim crosses collector, EventBus, persistence, or provider boundaries.

@@ -162,8 +162,10 @@ cargo nextest run -p hardviz-core
 ```
 
 CI runs the Core tests through [cargo-nextest](https://nexte.st) with the
-`ci` profile from `.config/nextest.toml`, in the same job as the
-[`hardviz-persistence`](persistence/README.md) tests. Install it once
+`ci` profile from `.config/nextest.toml`, in the `test-core` job together with
+the [`hardviz-component-setup`](component-setup/README.md) tests. The
+[`hardviz-persistence`](persistence/README.md) tests run in their own job,
+`test-persistence`. Install it once
 with `cargo install cargo-nextest --locked`. Plain `cargo test -p hardviz-core`
 still works as a fallback.
 
