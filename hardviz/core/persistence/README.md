@@ -84,3 +84,13 @@ while the process-wide database path each of them initializes stays private to
 the test. Plain `cargo test -p hardviz-persistence` still works, but it shares
 one process per test binary, so it runs the integration tests serially and
 takes several minutes longer.
+
+These tests take most of the Core test time, so they run in their own CI job,
+`test-persistence`. A pull request runs it only when this crate, a
+`hardviz-core` module it imports, or a shared Rust input such as `Cargo.lock`
+changes; the `persistence` filter in `.github/workflows/ci.yml` lists them.
+Modules those imports use in turn are not listed, so a change there is tested
+only on the push to `develop`. When this crate starts importing another
+`hardviz-core` module, add it to the filter:
+`.github/scripts/ci/test-e2e-ci-policy.mjs` fails until it is listed.
+`lint-core` still compiles this crate on every Core change.

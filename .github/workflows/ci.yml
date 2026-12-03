@@ -31,6 +31,7 @@ jobs:
       bindings-changed: ${{ steps.changes.outputs.bindings }}
       backend-changed: ${{ steps.changes.outputs.backend }}
       core-changed: ${{ steps.changes.outputs.core }}
+      persistence-changed: ${{ steps.changes.outputs.persistence }}
       tauri-changed: ${{ steps.changes.outputs.tauri }}
       frontend-deps-changed: ${{ steps.changes.outputs.frontend-deps }}
       backend-deps-changed: ${{ steps.changes.outputs.backend-deps }}
@@ -90,6 +91,30 @@ jobs:
             core:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'Cargo.*'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '!**/*.md'
+            # The hardviz-persistence DuckDB tests take most of the Core test
+            # time, so test-persistence runs on a pull request only when the
+            # crate, a base-crate module it imports, or a shared Rust input
+            # changes. test-e2e-ci-policy.mjs fails when the crate imports a
+            # module this list misses. Modules those imports use in turn are
+            # left out; pushes to develop still run every test.
+            persistence:
+              - 'hardviz/core/persistence/**'
+              - 'hardviz/core/Cargo.toml'
+              - 'hardviz/core/src/lib.rs'
+              - 'hardviz/core/src/collector/**'
+              - 'hardviz/core/src/event_bus.rs'
+              - 'hardviz/core/src/infrastructure/providers/environmental.rs'
+              - 'hardviz/core/src/infrastructure/providers/*/smart.rs'
+              - 'hardviz/core/src/models/**'
+              - 'hardviz/core/src/settings/**'
+              - 'hardviz/core/src/storage_health.rs'
+              - 'hardviz/core/src/utils/logger.rs'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -365,7 +390,7 @@ jobs:
         run: cargo clippy -p hardviz-persistence --no-default-features --all-targets -- -D warnings
 
   #
-  # Core tests
+  # Core tests, except hardviz-persistence (test-persistence)
   #
   test-core:
     needs: change-detection
@@ -392,6 +417,53 @@ jobs:
           components: ""
           cache-key: core-test
 
+      # Neither crate depends on DuckDB, so there is no C++ build to expect.
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2.90.8
+        with:
+          tool: cargo-nextest
+
+      # Scheduling rules live in .config/nextest.toml.
+      - name: Run Core tests
+        run: cargo nextest run -p hardviz-core -p hardviz-component-setup --profile ci
+
+  #
+  # hardviz-persistence tests (SQLite and DuckDB)
+  #
+  test-persistence:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: $/.github/actions/setup-linux-deps
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: persistence-test
+
       - name: Cache DuckDB build
         if: env.R2_CACHE_ALLOWED == 'true'
         uses: $/.github/actions/cache-sccache
@@ -412,8 +484,8 @@ jobs:
       # process-wide database path. Scheduling rules live in .config/nextest.toml.
       # duckdb-archive is a default feature, so this already builds and runs
       # the DuckDB integration tests without an explicit flag.
-      - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --profile ci
+      - name: Run persistence tests
+        run: cargo nextest run -p hardviz-persistence --profile ci
 
   #
   # Tauri lint and clippy
@@ -1193,6 +1265,7 @@ jobs:
       - rust-format
       - lint-core
       - test-core
+      - test-persistence
       - lint-tauri
       - test-tauri
       - check-core-tauri-integration

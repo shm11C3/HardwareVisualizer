@@ -51,8 +51,9 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          # Never saves (not a default-branch job); reuses the Core test build.
-          cache-key: core-test
+          # Never saves (not a default-branch job). Reuses the persistence test
+          # build, which holds DuckDB and the hardviz-core dependencies.
+          cache-key: persistence-test
 
       - name: Cache DuckDB build
         if: env.R2_CACHE_ALLOWED == 'true'
