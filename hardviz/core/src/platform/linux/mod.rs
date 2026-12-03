@@ -5,10 +5,9 @@ use crate::models::hardware::{
   SuperIoChipIdDiagnostics,
 };
 use crate::platform::traits::{
-  ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform, GpuPlatform,
-  GpuUsageRaw, MemoryPlatform, MotherboardPlatform, NetworkPlatform, Platform,
-  ProcessElevationPlatform, ProcessExitWait, ProcessIdentity, SensorPlatform,
-  SuperIoPlatform,
+  ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
+  MotherboardPlatform, NetworkPlatform, Platform, ProcessElevationPlatform,
+  ProcessExitWait, ProcessIdentity, SensorPlatform, SuperIoPlatform,
 };
 use async_trait::async_trait;
 
@@ -165,35 +164,6 @@ impl ProcessElevationPlatform for LinuxPlatform {
     Err(PlatformError::unsupported(
       "Waiting for another process is only supported on Windows.",
     ))
-  }
-}
-
-impl ExternalComponentSetupPlatform for LinuxPlatform {
-  fn external_component_setup_status(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupStatus {
-    crate::external_component_setup::ExternalComponentSetupStatus::unsupported_platform(
-      plan,
-    )
-  }
-
-  fn run_external_component_setup(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupResult {
-    crate::external_component_setup::ExternalComponentSetupResult::failed(
-      plan.component,
-      crate::external_component_setup::SetupFailureStage::UnsupportedPlatform,
-      "External Component Setup is available on Windows only.",
-    )
-  }
-
-  fn refresh_external_component_files(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupResult {
-    self.run_external_component_setup(plan)
   }
 
   fn run_current_executable_elevated(

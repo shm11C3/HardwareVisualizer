@@ -256,10 +256,9 @@ mod tests {
     MotherboardSensorSample, SensorAvailability,
   };
   use crate::platform::traits::{
-    ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform,
-    GpuPlatform, GpuUsageRaw, MemoryPlatform, MotherboardPlatform, NetworkPlatform,
-    ProcessElevationPlatform, ProcessExitWait, ProcessIdentity, SensorPlatform,
-    SuperIoPlatform,
+    ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
+    MotherboardPlatform, NetworkPlatform, ProcessElevationPlatform, ProcessExitWait,
+    ProcessIdentity, SensorPlatform, SuperIoPlatform,
   };
   use async_trait::async_trait;
   use std::sync::Arc;
@@ -431,35 +430,6 @@ mod tests {
       _identity: &ProcessIdentity,
     ) -> Result<ProcessExitWait, PlatformError> {
       Err(PlatformError::unsupported("fake"))
-    }
-  }
-
-  impl ExternalComponentSetupPlatform for FakePlatform {
-    fn external_component_setup_status(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupStatus {
-      crate::external_component_setup::ExternalComponentSetupStatus::unsupported_platform(
-        plan,
-      )
-    }
-
-    fn run_external_component_setup(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupResult {
-      crate::external_component_setup::ExternalComponentSetupResult::failed(
-        plan.component,
-        crate::external_component_setup::SetupFailureStage::Other,
-        "fake",
-      )
-    }
-
-    fn refresh_external_component_files(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupResult {
-      self.run_external_component_setup(plan)
     }
 
     fn run_current_executable_elevated(

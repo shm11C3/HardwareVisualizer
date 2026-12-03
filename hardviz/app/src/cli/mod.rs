@@ -307,18 +307,15 @@ fn component_display_name(component: ExternalComponent) -> &'static str {
   }
 }
 
-/// Components with a setup plan whose runtime Core reports as installed.
+/// Components with a setup plan whose runtime is reported as installed.
 /// Unknown state is not reported as installed.
 fn installed_setup_components() -> Vec<ExternalComponent> {
-  let Ok(platform) = PlatformFactory::shared() else {
-    return Vec::new();
-  };
   SETUP_COMPONENTS
     .into_iter()
     .filter(|component| {
       setup_plan(*component).is_some_and(|plan| {
         matches!(
-          platform.external_component_setup_status(plan).runtime,
+          hardviz_component_setup::status(plan).runtime,
           RuntimeInstallState::Installed { .. }
         )
       })
@@ -387,19 +384,10 @@ fn run_external_component_setup(
       "this component has no External Component Setup plan",
     );
   };
-  match PlatformFactory::shared() {
-    Ok(platform) => {
-      if refresh_only {
-        platform.refresh_external_component_files(plan)
-      } else {
-        platform.run_external_component_setup(plan)
-      }
-    }
-    Err(e) => ExternalComponentSetupResult::failed(
-      component,
-      SetupFailureStage::Other,
-      e.to_string(),
-    ),
+  if refresh_only {
+    hardviz_component_setup::refresh(plan)
+  } else {
+    hardviz_component_setup::run(plan)
   }
 }
 

@@ -99,7 +99,9 @@ pub fn elevation_availability() -> ElevationAvailability {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::platform::traits::{ProcessExitWait, ProcessIdentity};
+  use hardviz_core::platform::traits::{
+    ElevatedProcessRun, ProcessExitWait, ProcessIdentity,
+  };
   use std::sync::Mutex;
   use std::sync::atomic::Ordering;
 
@@ -150,6 +152,13 @@ mod tests {
       _identity: &ProcessIdentity,
     ) -> Result<ProcessExitWait, PlatformError> {
       Ok(ProcessExitWait::Exited)
+    }
+
+    fn run_current_executable_elevated(
+      &self,
+      _args: &[String],
+    ) -> Result<ElevatedProcessRun, PlatformError> {
+      unreachable!("the elevated startup handoff never waits for its child")
     }
   }
 

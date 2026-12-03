@@ -124,7 +124,8 @@ Frontend (`hardviz/frontend/src/`)
 Tauri App (`hardviz/app/`)
   -> commands, App services, adapters, lifecycle, wire DTOs
 Core (`hardviz/core/`, base crate and feature crates)
-  -> collector, EventBus, platform traits/factory, providers, persistence
+  -> collector, EventBus, platform traits/factory, providers, persistence,
+     External Component Setup
 OS APIs / vendor APIs / SQLite or a native DuckDB database (one authoritative engine)
 ```
 

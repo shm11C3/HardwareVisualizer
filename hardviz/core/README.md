@@ -12,8 +12,9 @@ on them via path dependencies.
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md)
 makes this crate the base that the feature crates depend on. It must not
 depend on any of them. A part moves out only when its dependencies, privilege
-or process differ from the rest of Core; SQLite and DuckDB persistence already
-lives in [`hardviz-persistence`](persistence/README.md).
+or process differ from the rest of Core: SQLite and DuckDB persistence lives in
+[`hardviz-persistence`](persistence/README.md), and External Component Setup
+execution in [`hardviz-component-setup`](component-setup/README.md).
 
 [issue-1402]: https://github.com/shm11C3/HardwareVisualizer/issues/1402
 
@@ -59,6 +60,7 @@ hardviz/core/src/
 ├── lib.rs
 ├── event_bus.rs           ← tokio broadcast<MetricsSnapshot> fan-out
 ├── storage_health.rs      ← Storage Health device identity and SMART values
+├── external_component_setup/ ← setup plan, catalog, status and result types
 ├── collector/             ← sampling loop + history ring buffers
 │   ├── history.rs           HistoryStore (Arc<Mutex<...>> behind a read API)
 │   ├── sampling.rs          sample_system / sample_gpu cycle
@@ -82,6 +84,9 @@ hardviz/core/src/
 Feature crates sit beside `src/` in this directory. Persistence workers, the
 `dispatch` boundary and the native database runtime live in
 [`hardviz-persistence`](persistence/README.md) at `hardviz/core/persistence/`.
+The setup download, installation and refresh live in
+[`hardviz-component-setup`](component-setup/README.md) at
+`hardviz/core/component-setup/`.
 
 ## Windows Sensor Service
 

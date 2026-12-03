@@ -57,16 +57,19 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use super::{
+use hardviz_core::external_component_setup::{
   ExternalComponentSetupOutcome, ExternalComponentSetupPlan,
   ExternalComponentSetupResult, ExternalComponentSetupStatus,
-  ExternalComponentSetupSupport, FileBundleStep, InstallerExitOutcome, ModuleFile,
-  ModuleFileCondition, ModuleFileState, PinnedArtifact, RuntimeInstallState,
-  SetupFailureStage, interpret_installer_exit_code, select_bundle_entries,
+  ExternalComponentSetupSupport, FileBundleStep, ModuleFile, ModuleFileCondition,
+  ModuleFileState, PinnedArtifact, RuntimeInstallState, SetupFailureStage,
+};
+use hardviz_core::models::ExternalComponent;
+use hardviz_core::{log_info, log_warn};
+
+use crate::steps::{
+  InstallerExitOutcome, interpret_installer_exit_code, select_bundle_entries,
   verify_artifact,
 };
-use crate::models::ExternalComponent;
-use crate::{log_info, log_warn};
 
 /// Uninstall registry key the PawnIO installer registers; `InstallLocation`
 /// is the documented discovery path (`docs/specs/sensors/pawnio-interface.md`).

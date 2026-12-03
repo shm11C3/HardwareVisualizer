@@ -520,9 +520,10 @@ Worker validates every one against the same enums and rejects unknown keys.
   changes it in a release build.
 - `reqwest` async client with a 10 second total timeout, the existing
   `HardwareVisualizer/<version>` user agent, and the `ring` provider installed
-  the way `external_component_setup::download_client` does it (reqwest is
-  compiled with `rustls-no-provider`; the updater installs its own provider
-  only when used, so this boundary installs one too).
+  the way the External Component Setup download client in
+  `hardviz-component-setup` does it (reqwest is compiled with
+  `rustls-no-provider`; the updater installs its own provider only when
+  used, so this boundary installs one too).
 - No retry inside a flush. A network error, timeout, `429`, or `5xx` is
   logged at debug level without the payload, and the sealed batch waits for
   the next flush point. Any other `4xx` is terminal: the Worker rejected the
