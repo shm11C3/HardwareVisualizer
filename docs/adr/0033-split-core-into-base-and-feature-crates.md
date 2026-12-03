@@ -4,7 +4,11 @@ Status: accepted
 
 Tracking issue: [#2924](https://github.com/shm11C3/HardwareVisualizer/issues/2924).
 
-Implementation status: no slice has landed yet. This record refines the
+Implementation status: complete. Slice 1 landed in
+[#2926](https://github.com/shm11C3/HardwareVisualizer/pull/2926) and slice 2
+in [#2930](https://github.com/shm11C3/HardwareVisualizer/pull/2930). The
+planned third slice, the sensor-service host, was measured before it started
+and dropped (see [Migration](#migration)). This record refines the
 crate layout of [ADR 0002](0002-core-app-split.md) and amends rule 3 of
 [ADR 0032](0032-group-shipped-components-under-one-source-root.md) for Core;
 the Core / App ownership split itself is unchanged.
@@ -63,21 +67,22 @@ yet its binary contains that code.
 1. **Split by dependency, privilege and process, not by function.** A part
    leaves `hardviz-core` only when its external dependencies, its privilege or
    the process it runs in differ from the rest of Core, and a measurement
-   shows what leaving removes. Two parts qualify, and the sensor-service host
-   meets the process criterion without needing a crate of its own:
+   shows what leaving removes. Two parts qualify:
 
    | Part | Moves to | Why it is separate |
    | --- | --- | --- |
    | Persistence: SQLite and DuckDB engines, dispatch boundary, migration execution, Hardware Archive, Storage Health Record and cooling rollup workers and queries, `duckdb-archive` feature | `hardviz-persistence` | `sqlx` and DuckDB; ADR 0025 later removes SQLite from this crate alone |
    | External Component Setup status, download, extraction, installation and refresh | `hardviz-component-setup` | `reqwest`, `rustls` and `zip`; runs only in the App binary (the Settings action, and the installer setup and upgrade refresh of ADRs 0024 and 0026), never in the service |
-   | Sensor-service host and server | the `hardviz-sensor-service` binary | the only process that runs it |
+
+   The sensor-service host and server run in one process only, but moving
+   them out removes nothing, so they stay (see [Migration](#migration)).
 
    The crate that persists Storage Health Records is not named `archive`:
    [CONTEXT.md](../../CONTEXT.md) keeps the Storage Health Record distinct from
    the Hardware Archive.
 2. **`hardviz-core` stays the base crate.** It keeps everything else (models,
    the EventBus, settings, the Platform Layer and providers, the collector, the
-   sensor-service client and protocol, and shared domain functions such as the
+   sensor-service client, protocol, host and server, and shared domain functions such as the
    Storage Health device identity) and depends on no other workspace crate. The App is the composition root and
    imports each crate directly; `hardviz-core` does not re-export them. A
    feature crate depends on `hardviz-core` and only on the feature crates its
@@ -90,7 +95,7 @@ yet its binary contains that code.
      app --> core
      persistence --> core["hardviz-core<br/>base crate, no workspace dependencies"]
      setup --> core
-     service["hardviz-sensor-service<br/>binary and service host"] --> core
+     service["hardviz-sensor-service<br/>binary"] --> core
    ```
 
 3. **Feature crates live inside Core's directory.** This amends ADR 0032
@@ -118,15 +123,13 @@ function it needs moves into the base crate first.
 
 ```mermaid
 flowchart LR
-  subgraph today["hardviz-core on develop"]
+  subgraph before["hardviz-core before the split"]
     p["persistence/<br/>infrastructure/database/"]
     s["external_component_setup<br/>status, run, refresh"]
-    h["sensor_service::windows<br/>host, server"]
     rest["everything else"]
   end
   p -->|slice 1| P["hardviz-persistence"]
   s -->|slice 2| S["hardviz-component-setup"]
-  h -->|slice 3| H["hardviz-sensor-service binary"]
   rest -->|stays| C["hardviz-core"]
 ```
 
@@ -141,12 +144,21 @@ flowchart LR
    methods they would keep the download stack in every binary that uses the
    platform. The setup plan, result types and module-file checks that the
    PawnIO provider uses stay in the base crate.
-3. **Service host.** The client, its security checks and the protocol stay in
-   the base crate. The frame reader and writer, which the client also uses,
-   move out of the server module to stay with them.
 
 Each slice re-measures its claim before it starts. If a measurement changes
 what a slice is for, revise this record instead of building it as planned.
+
+A third slice was planned to move the sensor-service host and server into the
+`hardviz-sensor-service` binary, the only process that runs them. Measured
+before it started, it removes no dependency: the named pipes, `getrandom` and
+the `windows` Services feature they use are also used by the client, its
+security checks and settings, which stay in the base crate, so the service
+tree stays at 90 packages. The server also drives the service's samplers
+(`Providers`, `CoreTemperatures`), which are visible only inside
+`sensor_service::windows`, and Core-private pipe security helpers. Moving the
+server out would make them `pub`, and App code could then start the privileged PawnIO samplers
+that ADR 0029 confines to the service. Moving the samplers with it would make
+clean-room PawnIO items `pub` instead. The slice was dropped.
 
 Not planned, each with the condition that would reopen it:
 
@@ -154,6 +166,7 @@ Not planned, each with the condition that would reopen it:
 | --- | --- | --- |
 | Collector and monitoring state | No dependency of its own, and the App always runs it. Inside the base crate nothing imports `collector`, so moving it would be mechanical, but `hardviz-persistence` would then depend on its new crate for `ProcessGpuCollector`. | A binary needs Core without the collector and the collector costs something there |
 | Platform implementations and providers | The service runs them, so a separate crate removes nothing from it | A binary needs the platform traits without the implementations |
+| Sensor-service host and server | Moving them into the service binary removes no dependency, and their calls into the service's samplers would become `pub` API that App code could call | The server needs a dependency the App should not compile, or the samplers can move without widening Core's API |
 | Sensor-service protocol and framing | They need only `serde` and models | A consumer outside Core needs them |
 | SwitchBot BLE provider | `btleplug` is 11 of 157 packages after slice 1 and, by the same pruning, 13 of 90 after slice 2 | The service tree measured after slice 2 shows that share matters |
 
@@ -193,7 +206,8 @@ Not planned, each with the condition that would reopen it:
 - The sensor service stops compiling persistence and the setup download
   stack, so the binary no longer contains the download code ADR 0029 forbids
   it to run. It still compiles parts it does not run that have no separate
-  dependency cost, such as the collector, and the BLE provider.
+  dependency cost, such as the collector, and the BLE provider. The App
+  binary likewise still contains the service host and server.
 - Items used across crates become `pub`, so `pub(crate)` no longer hides them
   from other Core crates.
 - A new crate needs its package in the CI clippy, nextest and cargo-mutants
