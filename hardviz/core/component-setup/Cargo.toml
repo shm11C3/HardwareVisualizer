@@ -1,0 +1,54 @@
+[package]
+name = "hardviz-component-setup"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "External Component Setup execution for HardwareVisualizer (status, download, installation and refresh)"
+authors = ["@shm11C3"]
+
+# Tauri-independent like hardviz-core (ADR 0033): no `tauri`, `specta` or
+# `tauri-specta` dependency.
+
+[lints]
+workspace = true
+
+[lib]
+name = "hardviz_component_setup"
+path = "src/lib.rs"
+
+[dependencies]
+hardviz-core = { path = ".." }
+
+[target.'cfg(windows)'.dependencies]
+# Setup (ADR 0024) downloads pinned upstream release assets and extracts
+# module files. The TLS stack mirrors what tauri-plugin-updater already
+# compiles into the App (rustls + ring), so no second TLS implementation
+# enters the binary. `rustls` is listed directly for its `ring` provider:
+# with `rustls-no-provider`, reqwest does not pick a provider from crate
+# features, so the setup code installs it explicitly before building the
+# client (see `download_client` in src/windows.rs).
+reqwest = { version = "0.13.3", default-features = false, features = [
+    "blocking",
+    "rustls-no-provider",
+    "system-proxy",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
+zip = { version = "9.0.2", default-features = false, features = [
+    "deflate-flate2-zlib-rs",
+] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+getrandom = "0.4.2"
+# The logging macros of hardviz-core expand to `tracing::` paths.
+tracing = "0.1.44"

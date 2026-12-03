@@ -40,26 +40,6 @@ sha2 = "0.11.1"
 getrandom = "0.4.2"
 
 [target.'cfg(windows)'.dependencies]
-# External Component Setup (ADR 0024) downloads pinned upstream release
-# assets and extracts module files. The TLS stack mirrors what
-# tauri-plugin-updater already compiles into the App (rustls + ring), so no
-# second TLS implementation enters the binary. `rustls` is listed directly for
-# its `ring` provider: with `rustls-no-provider`, reqwest does not pick a
-# provider from crate features, so the setup code installs it explicitly
-# before building the client (see external_component_setup::windows).
-reqwest = { version = "0.13.3", default-features = false, features = [
-    "blocking",
-    "rustls-no-provider",
-    "system-proxy",
-] }
-rustls = { version = "0.23", default-features = false, features = [
-    "ring",
-    "std",
-    "tls12",
-] }
-zip = { version = "9.0.2", default-features = false, features = [
-    "deflate-flate2-zlib-rs",
-] }
 wmi = "0.18.4"
 winapi = { version = "0.3", features = [
     "setupapi",
@@ -78,13 +58,11 @@ windows = { version = "0.62.2", features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
-    "Win32_System_Registry",
     "Win32_System_Pipes",
     "Win32_System_Services",
     "Win32_System_ApplicationInstallationAndServicing",

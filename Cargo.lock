@@ -2155,6 +2155,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hardviz-component-setup"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hardviz-core",
+ "reqwest",
+ "rustls",
+ "tracing",
+ "windows",
+ "zip",
+]
+
+[[package]]
 name = "hardviz-core"
 version = "0.1.0"
 dependencies = [
@@ -2172,8 +2185,6 @@ dependencies = [
  "nvapi",
  "nvml-wrapper",
  "regex",
- "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2185,7 +2196,6 @@ dependencies = [
  "winapi",
  "windows",
  "wmi",
- "zip",
 ]
 
 [[package]]
@@ -2224,6 +2234,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "dirs 7.0.0",
  "getrandom 0.4.3",
+ "hardviz-component-setup",
  "hardviz-core",
  "hardviz-persistence",
  "hmac 0.13.0",

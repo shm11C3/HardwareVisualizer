@@ -56,8 +56,8 @@ impl HttpTransport {
   /// reqwest is compiled with `rustls-no-provider`, which does not pick a
   /// provider from crate features, so a client built before a default
   /// `CryptoProvider` exists panics. The updater installs its own only when
-  /// used, so this boundary installs `ring` the way
-  /// `external_component_setup::download_client` does. A second
+  /// used, so this boundary installs `ring` the way the External Component
+  /// Setup download client in `hardviz-component-setup` does. A second
   /// installation returns `Err`, which is the already-installed case.
   pub(crate) fn new(endpoint: String) -> Result<Self, reqwest::Error> {
     Self::build(endpoint, reqwest::Client::builder())

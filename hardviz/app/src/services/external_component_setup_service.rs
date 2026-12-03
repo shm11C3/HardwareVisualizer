@@ -1,22 +1,23 @@
 //! App-side orchestration of External Component Setup (ADR 0024).
 //!
 //! The service never installs anything in the app process. It reads the
-//! component state through Core, and for a setup run it launches the current
-//! executable elevated in its setup command-line mode, waits for it, and
-//! derives the outcome from the exit code of the process handle it owns. No
-//! result file or pipe exists for a same-user process to redirect or forge.
+//! component state through `hardviz-component-setup`, and for a setup run it
+//! launches the current executable elevated in its setup command-line mode,
+//! waits for it, and derives the outcome from the exit code of the process
+//! handle it owns. No result file or pipe exists for a same-user process to
+//! redirect or forge.
 
 use std::mem::DropGuard;
 use std::sync::Mutex;
 
+use hardviz_core::enums::error::PlatformError;
 use hardviz_core::external_component_setup::{
-  self as core_setup, ExternalComponentSetupPlan, setup_plan,
+  self as core_setup, ExternalComponentSetupPlan, ExternalComponentSetupStatus,
+  setup_plan,
 };
 use hardviz_core::models::ExternalComponent;
 use hardviz_core::platform::factory::PlatformFactory;
-use hardviz_core::platform::traits::{
-  ElevatedProcessRun, ExternalComponentSetupPlatform,
-};
+use hardviz_core::platform::traits::{ElevatedProcessRun, ProcessElevationPlatform};
 
 use crate::cli::{EXTERNAL_COMPONENT_SETUP_FLAG, component_cli_id};
 use crate::log_warn;
@@ -76,12 +77,38 @@ fn plan_for(
   })
 }
 
+/// What a setup run needs from the machine: the installed state of the
+/// component and an elevated launch of the current executable. The tests
+/// replace both to check the outcome rules without either.
+trait SetupHost {
+  fn status(&self, plan: &ExternalComponentSetupPlan) -> ExternalComponentSetupStatus;
+
+  fn run_current_executable_elevated(
+    &self,
+    args: &[String],
+  ) -> Result<ElevatedProcessRun, PlatformError>;
+}
+
+struct SystemSetupHost<'a>(&'a dyn ProcessElevationPlatform);
+
+impl SetupHost for SystemSetupHost<'_> {
+  fn status(&self, plan: &ExternalComponentSetupPlan) -> ExternalComponentSetupStatus {
+    hardviz_component_setup::status(plan)
+  }
+
+  fn run_current_executable_elevated(
+    &self,
+    args: &[String],
+  ) -> Result<ElevatedProcessRun, PlatformError> {
+    self.0.run_current_executable_elevated(args)
+  }
+}
+
 pub fn status(
   component: ExternalComponent,
-) -> Result<core_setup::ExternalComponentSetupStatus, String> {
+) -> Result<ExternalComponentSetupStatus, String> {
   let plan = plan_for(component)?;
-  let platform = PlatformFactory::shared().map_err(|e| e.to_string())?;
-  Ok(platform.external_component_setup_status(plan))
+  Ok(hardviz_component_setup::status(plan))
 }
 
 /// Run setup for `component` in an elevated child process and report the
@@ -101,15 +128,15 @@ pub fn run(
   guidance: &ExternalComponentGuidanceState,
 ) -> Result<ExternalComponentSetupResult, String> {
   let platform = PlatformFactory::shared().map_err(|e| e.to_string())?;
-  run_with(platform.as_ref(), component, guidance)
+  run_with(&SystemSetupHost(platform.as_ref()), component, guidance)
 }
 
 fn run_with(
-  platform: &dyn ExternalComponentSetupPlatform,
+  host: &dyn SetupHost,
   component: ExternalComponent,
   guidance: &ExternalComponentGuidanceState,
 ) -> Result<ExternalComponentSetupResult, String> {
-  let result = run_elevated(platform, component)?;
+  let result = run_elevated(host, component)?;
   // `AlreadyInstalled` is excluded: nothing changed, so a guidance the
   // providers still report (for example a permission problem) stays valid.
   if matches!(
@@ -123,13 +150,13 @@ fn run_with(
 }
 
 fn run_elevated(
-  platform: &dyn ExternalComponentSetupPlatform,
+  host: &dyn SetupHost,
   component: ExternalComponent,
 ) -> Result<ExternalComponentSetupResult, String> {
   let plan = plan_for(component)?;
   let guard = InFlightGuard::acquire(component)?;
 
-  let before = platform.external_component_setup_status(plan);
+  let before = host.status(plan);
   if let Some(blocker) = before.setup_blocker() {
     let stage = if before.support == core_setup::ExternalComponentSetupSupport::Supported
     {
@@ -150,10 +177,10 @@ fn run_elevated(
   }
 
   let args = setup_args(component);
-  let run = platform
+  let run = host
     .run_current_executable_elevated(&args)
     .map_err(|e| e.to_string())?;
-  let after = platform.external_component_setup_status(plan);
+  let after = host.status(plan);
 
   // `guard` drops with every return below unless something may still be
   // running: the elevated child itself (`StillRunning`), or the installer it
@@ -248,38 +275,17 @@ mod tests {
   }
 
   use crate::models::external_component_setup::ExternalComponentSetupFailureStage;
-  use hardviz_core::enums::error::PlatformError;
-  use hardviz_core::external_component_setup::{
-    ExternalComponentSetupPlan, ExternalComponentSetupStatus,
-    ExternalComponentSetupSupport,
-  };
+  use hardviz_core::external_component_setup::ExternalComponentSetupSupport;
 
   /// A supported platform whose component needs setup and whose elevated run
   /// always ends the same way.
   struct FakePlatform(ElevatedProcessRun);
 
-  impl ExternalComponentSetupPlatform for FakePlatform {
-    fn external_component_setup_status(
-      &self,
-      plan: &ExternalComponentSetupPlan,
-    ) -> ExternalComponentSetupStatus {
+  impl SetupHost for FakePlatform {
+    fn status(&self, plan: &ExternalComponentSetupPlan) -> ExternalComponentSetupStatus {
       let mut status = ExternalComponentSetupStatus::unsupported_platform(plan);
       status.support = ExternalComponentSetupSupport::Supported;
       status
-    }
-
-    fn run_external_component_setup(
-      &self,
-      _plan: &ExternalComponentSetupPlan,
-    ) -> core_setup::ExternalComponentSetupResult {
-      unreachable!("the service never runs setup in process")
-    }
-
-    fn refresh_external_component_files(
-      &self,
-      _plan: &ExternalComponentSetupPlan,
-    ) -> core_setup::ExternalComponentSetupResult {
-      unreachable!("the service never refreshes in process")
     }
 
     fn run_current_executable_elevated(

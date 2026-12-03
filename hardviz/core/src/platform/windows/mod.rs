@@ -4,10 +4,9 @@ use crate::models::hardware::{
   SuperIoChipIdDiagnostics,
 };
 use crate::platform::traits::{
-  ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform, GpuPlatform,
-  GpuUsageRaw, MemoryPlatform, MotherboardPlatform, NetworkPlatform, Platform,
-  ProcessElevationPlatform, ProcessExitWait, ProcessIdentity, SensorPlatform,
-  SuperIoPlatform,
+  ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
+  MotherboardPlatform, NetworkPlatform, Platform, ProcessElevationPlatform,
+  ProcessExitWait, ProcessIdentity, SensorPlatform, SuperIoPlatform,
 };
 use async_trait::async_trait;
 
@@ -148,29 +147,6 @@ impl ProcessElevationPlatform for WindowsPlatform {
     identity: &ProcessIdentity,
   ) -> Result<ProcessExitWait, PlatformError> {
     process_elevation::wait_for_process_exit(identity)
-  }
-}
-
-impl ExternalComponentSetupPlatform for WindowsPlatform {
-  fn external_component_setup_status(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupStatus {
-    crate::external_component_setup::windows::status(plan)
-  }
-
-  fn run_external_component_setup(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupResult {
-    crate::external_component_setup::windows::run(plan)
-  }
-
-  fn refresh_external_component_files(
-    &self,
-    plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-  ) -> crate::external_component_setup::ExternalComponentSetupResult {
-    crate::external_component_setup::windows::refresh(plan)
   }
 
   fn run_current_executable_elevated(

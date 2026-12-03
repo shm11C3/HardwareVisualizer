@@ -356,7 +356,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --all-targets -- -D warnings
 
       # duckdb-archive is a default feature, so this is the only place that
       # still exercises the SQLite-only fallback kept until ADR 0025 removes
@@ -413,7 +413,7 @@ jobs:
       # duckdb-archive is a default feature, so this already builds and runs
       # the DuckDB integration tests without an explicit flag.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-persistence --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --profile ci
 
   #
   # Tauri lint and clippy
