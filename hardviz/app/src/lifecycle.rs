@@ -368,7 +368,11 @@ async fn prepare_for_process_shutdown(app: &AppHandle) -> Result<(), String> {
   // The state-machine error here means another caller already moved
   // us to Stopped; the workers terminate guard handles double-call
   // safety, so we don't need to short-circuit on it.
-  let _ = ws.monitoring_state.lock().unwrap().stop();
+  let _ = ws
+    .monitoring_state
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .stop();
   ws.terminate_all().await
 }
 

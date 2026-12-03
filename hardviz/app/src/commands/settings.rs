@@ -667,11 +667,22 @@ pub mod commands {
       return Err(e);
     }
 
-    // The scan itself only stops at the next launch, but the forgotten
-    // choice must stop archiving now: otherwise the settings screen says
-    // no device is chosen while rows keep arriving under the old one.
+    // Stop archiving and release any running BLE scan immediately when the
+    // source is turned off so disabled SwitchBot scanning does not continue
+    // until process restart.
     if !new_value {
       rebind_live_ambient_provider(&workers, None)?;
+      #[cfg(target_os = "windows")]
+      {
+        let scan = workers
+          .switchbot_scan
+          .lock()
+          .unwrap_or_else(|e| e.into_inner())
+          .take();
+        if let Some(scan) = scan {
+          scan.terminate().await;
+        }
+      }
     }
     Ok(())
   }

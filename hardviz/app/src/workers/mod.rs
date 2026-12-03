@@ -157,18 +157,22 @@ impl WorkersState {
 
   fn take_for_shutdown(&self) -> ShutdownWorkers {
     ShutdownWorkers {
-      monitor: self.monitor.lock().unwrap().take(),
-      window_adapter: self.window_adapter.lock().unwrap().take(),
-      hw_archive: self.hw_archive.lock().unwrap().take(),
-      cooling_rollup: self.cooling_rollup.lock().unwrap().take(),
-      storage_health: self.storage_health.lock().unwrap().take(),
-      scheduled_cleanup: self.scheduled_cleanup.lock().unwrap().take(),
-      analytics_flush: self.analytics_flush.lock().unwrap().take(),
+      monitor: take_unpoisoned(&self.monitor),
+      window_adapter: take_unpoisoned(&self.window_adapter),
+      hw_archive: take_unpoisoned(&self.hw_archive),
+      cooling_rollup: take_unpoisoned(&self.cooling_rollup),
+      storage_health: take_unpoisoned(&self.storage_health),
+      scheduled_cleanup: take_unpoisoned(&self.scheduled_cleanup),
+      analytics_flush: take_unpoisoned(&self.analytics_flush),
       #[cfg(target_os = "windows")]
-      switchbot_scan: self.switchbot_scan.lock().unwrap().take(),
-      tray: self.tray.lock().unwrap().take(),
+      switchbot_scan: take_unpoisoned(&self.switchbot_scan),
+      tray: take_unpoisoned(&self.tray),
     }
   }
+}
+
+fn take_unpoisoned<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+  slot.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 async fn terminate_workers<Close, CloseFuture>(
@@ -321,5 +325,38 @@ mod tests {
       .await;
 
     assert_eq!(result, Err("injected native close failure".to_owned()));
+  }
+
+  #[tokio::test]
+  async fn poisoned_worker_mutex_does_not_skip_shutdown_or_native_close() {
+    let workers = Arc::new(WorkersState::default());
+    let poisoned = Arc::clone(&workers);
+    let _ = std::thread::spawn(move || {
+      let _guard = poisoned.monitor.lock().unwrap();
+      panic!("intentional worker mutex poison");
+    })
+    .join();
+
+    let (cleanup_done_tx, cleanup_done_rx) = oneshot::channel();
+    workers
+      .scheduled_cleanup
+      .lock()
+      .unwrap()
+      .replace(tokio::spawn(async move {
+        let _ = cleanup_done_tx.send(());
+      }));
+
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let closed_flag = Arc::clone(&closed);
+    let result = workers
+      .terminate_all_with(move || async move {
+        closed_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+      })
+      .await;
+
+    assert_eq!(result, Ok(()));
+    assert!(cleanup_done_rx.await.is_ok());
+    assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
   }
 }
