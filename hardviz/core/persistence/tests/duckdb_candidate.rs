@@ -126,7 +126,7 @@ async fn production_archive_writers_create_copyable_fractional_cells() {
       .await
       .unwrap();
   assert_eq!(report.tables.len(), 17);
-  assert_eq!(report.total_rows, 25);
+  assert_eq!(report.total_rows, 26);
   assert_eq!(logical_content_hash(&source).await, source_hash);
   let connection = readonly_candidate(&destination);
   let hardware: (String, f64, f64, String) = connection
@@ -648,15 +648,15 @@ async fn count_all_rows(pool: &SqlitePool) -> u64 {
     let count: i64 = sqlx::query_scalar(&sql).fetch_one(pool).await.unwrap();
     total += u64::try_from(count).unwrap();
   }
-  assert_eq!(total, 560);
+  assert_eq!(total, 561);
   total
 }
 
 fn assert_report(report: &CandidateReport, rows: u64, destination: &Path) {
   assert_eq!(report.candidate_database_path, destination);
   assert_eq!(report.snapshot_kind, "immutable_source_snapshot");
-  assert_eq!(report.source_migration_max_version, 23);
-  assert_eq!(report.source_migration_count, 23);
+  assert_eq!(report.source_migration_max_version, 24);
+  assert_eq!(report.source_migration_count, 24);
   assert_eq!(report.tables.len(), 17);
   assert_eq!(report.total_rows, rows);
   assert!(report.candidate_bytes > 0);

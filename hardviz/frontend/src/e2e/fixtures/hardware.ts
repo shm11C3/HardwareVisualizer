@@ -231,6 +231,7 @@ export const buildStorageHealthFixture = (
       mediaErrors: isCritical ? 5 + index : 0,
       errorLogEntries: isWarning || isCritical ? index * 2 : 0,
       unsafeShutdownCount: 2 + index,
+      hostWritesBytes: null,
       warningReasons,
       collectedAt: options.collectedAt ?? `${date}T00:00:00Z`,
     };

@@ -160,6 +160,7 @@ fn record(serial: &str, date_offset: i64) -> StorageHealthRecordDraft {
     media_errors: Some(0),
     error_log_entries: Some(7),
     unsafe_shutdown_count: Some(2),
+    host_writes_bytes: Some(71_680_000_000),
     warning_reasons: vec!["nothing to report".to_owned()],
     collected_at: collected(date_offset),
   }
@@ -180,6 +181,7 @@ fn bare_record(serial: &str, date_offset: i64) -> StorageHealthRecordDraft {
     media_errors: None,
     error_log_entries: None,
     unsafe_shutdown_count: None,
+    host_writes_bytes: None,
     warning_reasons: Vec::new(),
     ..record(serial, date_offset)
   }

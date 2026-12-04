@@ -174,6 +174,7 @@ pub(crate) fn nvme_health_log_to_smart_disk_info(
   let available_spare = raw[3] as u64;
   let available_spare_threshold = raw[4] as u64;
   let percentage_used = raw[5] as u64;
+  let data_units_written = read_u128_as_u64(raw, 48);
   let power_cycles = read_u128_as_u64(raw, 112);
   let power_on_hours = read_u128_as_u64(raw, 128);
   let unsafe_shutdowns = read_u128_as_u64(raw, 144);
@@ -202,6 +203,7 @@ pub(crate) fn nvme_health_log_to_smart_disk_info(
       nvme_attr("Available Spare", available_spare),
       nvme_attr("Available Spare Threshold", available_spare_threshold),
       nvme_attr("Percentage Used", percentage_used),
+      nvme_attr_opt("Data Units Written", data_units_written),
       nvme_attr_opt("Power Cycles", power_cycles),
       nvme_attr_opt("Power-On Hours", power_on_hours),
       nvme_attr_opt("Unsafe Shutdowns", unsafe_shutdowns),
@@ -587,6 +589,7 @@ mod tests {
     raw[3] = 97;
     raw[4] = 10;
     raw[5] = 8;
+    raw[48..64].copy_from_slice(&140_000_u128.to_le_bytes());
     raw[112..128].copy_from_slice(&55_u128.to_le_bytes());
     raw[128..144].copy_from_slice(&3_200_u128.to_le_bytes());
     raw[144..160].copy_from_slice(&2_u128.to_le_bytes());
@@ -621,6 +624,13 @@ mod tests {
     assert!(disk.attributes.iter().any(
       |attr| attr.name == "Unsafe Shutdowns" && attr.raw_value.as_deref() == Some("2")
     ));
+    assert!(
+      disk
+        .attributes
+        .iter()
+        .any(|attr| attr.name == "Data Units Written"
+          && attr.raw_value.as_deref() == Some("140000"))
+    );
   }
 
   #[test]

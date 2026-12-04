@@ -75,6 +75,7 @@ pub(crate) const RECORD_COLUMNS: &str = "s.device_id,
   s.media_errors,
   s.error_log_entries,
   s.unsafe_shutdown_count,
+  s.host_writes_bytes,
   s.collected_at";
 
 pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
@@ -240,6 +241,7 @@ fn record_from_row(
     media_errors: from_i64(row.try_get("media_errors")?),
     error_log_entries: from_i64(row.try_get("error_log_entries")?),
     unsafe_shutdown_count: from_i64(row.try_get("unsafe_shutdown_count")?),
+    host_writes_bytes: from_i64(row.try_get("host_writes_bytes")?),
     warning_reasons,
     collected_at: row.try_get("collected_at")?,
   })
@@ -313,9 +315,10 @@ async fn insert_daily_records_in_transaction(
         media_errors,
         error_log_entries,
         unsafe_shutdown_count,
+        host_writes_bytes,
         collected_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       ON CONFLICT(device_id, date) DO UPDATE SET
         health_status = excluded.health_status,
         warning_level = excluded.warning_level,
@@ -330,6 +333,7 @@ async fn insert_daily_records_in_transaction(
         media_errors = excluded.media_errors,
         error_log_entries = excluded.error_log_entries,
         unsafe_shutdown_count = excluded.unsafe_shutdown_count,
+        host_writes_bytes = excluded.host_writes_bytes,
         collected_at = excluded.collected_at
       "#,
     )
@@ -348,6 +352,7 @@ async fn insert_daily_records_in_transaction(
     .bind(to_i64(record.media_errors))
     .bind(to_i64(record.error_log_entries))
     .bind(to_i64(record.unsafe_shutdown_count))
+    .bind(to_i64(record.host_writes_bytes))
     .bind(record.collected_at)
     .execute(&mut **tx)
     .await?;
@@ -463,6 +468,7 @@ mod tests {
         media_errors INTEGER,
         error_log_entries INTEGER,
         unsafe_shutdown_count INTEGER,
+        host_writes_bytes INTEGER,
         collected_at TEXT NOT NULL,
         UNIQUE(device_id, date),
         FOREIGN KEY(device_id) REFERENCES storage_devices(id)
@@ -505,6 +511,7 @@ mod tests {
       media_errors: None,
       error_log_entries: None,
       unsafe_shutdown_count: None,
+      host_writes_bytes: None,
       warning_reasons: vec!["test reason".to_string()],
       collected_at: "2026-05-10T00:00:00Z".to_string(),
     }

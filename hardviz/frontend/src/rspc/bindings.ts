@@ -1411,6 +1411,7 @@ export type StorageHealthRecord = {
 	mediaErrors: number | null,
 	errorLogEntries: number | null,
 	unsafeShutdownCount: number | null,
+	hostWritesBytes: number | null,
 	warningReasons: string[],
 	collectedAt: string,
 };

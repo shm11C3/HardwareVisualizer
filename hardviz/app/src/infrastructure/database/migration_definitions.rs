@@ -479,5 +479,13 @@ pub fn get_migrations() -> Vec<SchemaMigration> {
         );
       "#,
     },
+    SchemaMigration {
+      version: 24,
+      description: "add_storage_health_host_writes",
+      // Cumulative bytes the host has written, from NVMe Data Units
+      // Written. Rows recorded before this version keep NULL rather than a
+      // value the app never read.
+      sql: "ALTER TABLE storage_health_daily_records ADD COLUMN host_writes_bytes INTEGER;",
+    },
   ]
 }

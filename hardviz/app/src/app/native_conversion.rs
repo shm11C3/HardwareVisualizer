@@ -2378,13 +2378,30 @@ mod tests {
         .collect::<Vec<_>>()
         .into_boxed_slice(),
     );
-    build_candidate_database(
-      &paths.source_database,
-      &candidate,
-      migration::get_migrations(),
-    )
-    .await
-    .unwrap();
+    // That build finalized a source its own migrations produced, before
+    // version 3 added `host_writes_bytes` on both engines.
+    let old_migrations = migration::get_migrations()
+      .into_iter()
+      .filter(|step| step.version <= 23)
+      .collect::<Vec<_>>();
+    let old_source = fixture.directory.path().join("old-source.db");
+    let old_pool = SqlitePoolOptions::new()
+      .max_connections(1)
+      .connect_with(
+        SqliteConnectOptions::new()
+          .filename(&old_source)
+          .create_if_missing(true)
+          .disable_statement_logging(),
+      )
+      .await
+      .unwrap();
+    migrate::run_on_pool(&old_pool, old_migrations.clone())
+      .await
+      .unwrap();
+    old_pool.close().await;
+    build_candidate_database(&old_source, &candidate, old_migrations)
+      .await
+      .unwrap();
     finalize_candidate_database(&candidate, &paths.native_database, old_schema)
       .await
       .unwrap();
