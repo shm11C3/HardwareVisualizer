@@ -673,6 +673,44 @@
           }
         }
       },
+      "storage": {
+        "title": "Storage",
+        "periods": {
+          "30d": "30 Days",
+          "90d": "90 Days",
+          "1y": "1 Year",
+          "all": "All records"
+        },
+        "lastSeen": "Last seen {{date}}",
+        "sharedSelection": "The open device is the one the dashboard's Storage Health shows.",
+        "dailyStatus": "Daily status",
+        "noRecord": "No record",
+        "since": "Since {{date}}",
+        "dailyWrites": "Daily writes",
+        "averagePerDay": "avg {{value}}/day",
+        "counters": "Counters",
+        "counterRose": "Day the counter rose",
+        "notReported": "Not reported by this device: {{signals}}",
+        "noHistory": "No Storage Health Records in this period.",
+        "signals": {
+          "percentageUsed": "Storage Wear",
+          "hostWritesBytes": "Total written",
+          "availableSparePercent": "Available spare",
+          "powerOnHours": "Power-on hours",
+          "mediaErrors": "Media errors",
+          "errorLogEntries": "Error log entries",
+          "unsafeShutdownCount": "Unsafe shutdowns",
+          "reallocatedSectorCount": "Reallocated sectors",
+          "currentPendingSectorCount": "Pending sectors",
+          "offlineUncorrectableCount": "Uncorrectable sectors"
+        },
+        "overview": {
+          "devicesInPeriod": "{{count}} devices with records in this period",
+          "noCounterChanges": "No counter changes",
+          "counterRise": "{{signal}} +{{delta}}",
+          "wearNotReported": "Storage Wear not reported"
+        }
+      },
       "gpu": {
         "title": "GPU"
       },

@@ -663,6 +663,44 @@
           }
         }
       },
+      "storage": {
+        "title": "Накопители",
+        "periods": {
+          "30d": "30 дней",
+          "90d": "90 дней",
+          "1y": "1 год",
+          "all": "Все записи"
+        },
+        "lastSeen": "Последнее обнаружение {{date}}",
+        "sharedSelection": "Открытый накопитель — тот же, что показан в разделе «Состояние накопителей» на панели.",
+        "dailyStatus": "Состояние по дням",
+        "noRecord": "Нет записи",
+        "since": "С {{date}}",
+        "dailyWrites": "Запись за день",
+        "averagePerDay": "в среднем {{value}}/день",
+        "counters": "Счётчики",
+        "counterRose": "День роста счётчика",
+        "notReported": "Не сообщается этим устройством: {{signals}}",
+        "noHistory": "За этот период нет записей о состоянии накопителей.",
+        "signals": {
+          "percentageUsed": "Износ накопителя",
+          "hostWritesBytes": "Всего записано",
+          "availableSparePercent": "Резервная область",
+          "powerOnHours": "Время работы",
+          "mediaErrors": "Ошибки носителя",
+          "errorLogEntries": "Записи журнала ошибок",
+          "unsafeShutdownCount": "Небезопасные отключения",
+          "reallocatedSectorCount": "Переназначенные секторы",
+          "currentPendingSectorCount": "Нестабильные секторы",
+          "offlineUncorrectableCount": "Неисправимые секторы"
+        },
+        "overview": {
+          "devicesInPeriod": "Устройств с записями за период: {{count}}",
+          "noCounterChanges": "Счётчики не менялись",
+          "counterRise": "{{signal}} +{{delta}}",
+          "wearNotReported": "Износ не сообщается"
+        }
+      },
       "gpu": {
         "title": "ГП"
       },
