@@ -165,11 +165,14 @@ pub async fn get_storage_health_latest_records() -> Result<
 }
 
 /// The local dates of a `period_days` history: today and the days before it.
+/// A period reaching past the earliest representable date reads from that date.
 fn storage_health_history_since(
   today: chrono::NaiveDate,
   period_days: u32,
 ) -> chrono::NaiveDate {
-  today - chrono::Days::new(u64::from(period_days.saturating_sub(1)))
+  today
+    .checked_sub_days(chrono::Days::new(u64::from(period_days.saturating_sub(1))))
+    .unwrap_or(chrono::NaiveDate::MIN)
 }
 
 pub async fn get_storage_health_history(
@@ -390,5 +393,15 @@ mod tests {
     assert_eq!(storage_health_history_since(today, 30), day(11, 5));
     assert_eq!(storage_health_history_since(today, 1), today);
     assert_eq!(storage_health_history_since(today, 0), today);
+  }
+
+  #[test]
+  fn storage_health_history_since_reads_from_the_earliest_date_for_a_period_past_it() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+
+    assert_eq!(
+      storage_health_history_since(today, u32::MAX),
+      chrono::NaiveDate::MIN
+    );
   }
 }
