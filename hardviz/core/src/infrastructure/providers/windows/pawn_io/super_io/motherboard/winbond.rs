@@ -17,7 +17,9 @@
 //!
 //! No other external sensor source was used.
 
-use super::super::access::{chip_id, is_absent_id, should_withhold_ite_exit, slot_ports};
+use super::super::access::{chip_id, is_absent_id};
+#[cfg(test)]
+use super::super::access::{should_withhold_ite_exit, slot_ports};
 use super::super::nuvoton::fan_speed_status_from_rpm;
 use super::super::winbond::{
   HM_BANK_SELECT_REGISTER, HM_BANKED_TEMPERATURE_CONFIGURATION_REGISTER,
@@ -39,18 +41,25 @@ use super::super::winbond::{
   winbond_fan_divisor, winbond_hm_ports, winbond_original_bank_select, winbond_profile,
   winbond_vendor_select_values,
 };
+#[cfg(test)]
 use super::rediscovery::OwedCleanup;
+use super::rediscovery::SharedRediscovery;
+#[cfg(test)]
 use super::{
-  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, ChipFailure, HM_BASE_HIGH_REGISTER,
-  HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER, LOGICAL_DEVICE_SELECT_REGISTER,
-  LpcIoOps, MotherboardSensorError, SlotProbe, SuperIoBackend, SuperIoVendor,
-  enter_nuvoton, exit_nuvoton,
+  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, SlotProbe, enter_nuvoton, exit_nuvoton,
 };
+use super::{
+  ChipFailure, HM_BASE_HIGH_REGISTER, HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER,
+  LOGICAL_DEVICE_SELECT_REGISTER, LpcIoOps, MotherboardSensorError, SuperIoBackend,
+  SuperIoVendor,
+};
+#[cfg(test)]
+use crate::log_debug;
+use crate::log_warn;
 use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
   SensorSupport,
 };
-use crate::{log_debug, log_warn};
 
 const WINBOND_CONFIGURATION_EXIT_FAILURE_CONTEXT: &str = "Winbond config exit failed";
 
@@ -267,8 +276,22 @@ fn discover_matched_chip(
   })
 }
 
+impl DetectedWinbondSlot {
+  pub(super) fn exit_failure_error(&self, exit_error: String) -> MotherboardSensorError {
+    // The raw ID is always recorded in diagnostics.
+    ChipFailure::winbond(
+      self.profile,
+      format!(
+        "{WINBOND_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error} (raw chip ID 0x{:04X})",
+        self.raw_chip_id
+      ),
+    )
+    .into()
+  }
+}
+
 /// Match the chip ID read in step 2 and run steps 3-6 on a match.
-fn discover_identified_chip(
+pub(super) fn discover_identified_chip(
   client: &impl LpcIoOps,
   slot: u8,
   id_high: u8,
@@ -440,6 +463,7 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
   /// path, including a failed entry key write, except after a slot-1 chip ID
   /// in the withhold set (step 2). A failed entry-key or exit write leaves
   /// the exit unconfirmed, matched or not ("Rediscovery eligibility").
+  #[cfg(test)]
   pub(super) fn probe_slot(
     client: &C,
     slot: u8,
@@ -551,15 +575,19 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
   }
 
   /// One sample under the ISA mutex. A failed acquisition skips the sample
-  /// before any port I/O. `owed` carries the owed bank-select restore, which
-  /// outlives this path.
+  /// before any port I/O. `rediscovery` carries the owed bank-select restore,
+  /// locked only while the ISA mutex is held so the cadence lock is never held
+  /// across hardware I/O.
   pub(super) fn sample(
     &mut self,
     backend: &impl SuperIoBackend,
-    owed: &mut OwedCleanup,
+    rediscovery: &SharedRediscovery,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
     let _mutex = backend.acquire_isa_bus()?;
-    let transaction = self.collect_sample_unlocked(owed.winbond_bank_restore_mut());
+    let transaction = {
+      let mut owed = rediscovery.lock_owed_cleanup();
+      self.collect_sample_unlocked(owed.winbond_bank_restore_mut())
+    };
     self.report_restore(&transaction.restore);
     let (sample, partial_failures) = transaction.result?;
     if partial_failures.is_empty() {
