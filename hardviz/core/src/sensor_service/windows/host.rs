@@ -1,11 +1,17 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
+use tokio::sync::watch;
 use windows::Win32::System::Services::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+  PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
+};
 use windows::core::{PCWSTR, PWSTR};
 
 use super::SERVICE_NAME;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static STOP_SIGNAL: Mutex<Option<watch::Sender<bool>>> = Mutex::new(None);
 static STATUS: AtomicUsize = AtomicUsize::new(0);
 static BUILD_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -50,9 +56,21 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
 
   let result = match runtime {
     Ok(runtime) => {
-      status(SERVICE_RUNNING, 0);
+      let (stop_tx, stop_rx) = watch::channel(STOP.load(Ordering::Acquire));
+      {
+        let mut slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(stop_tx.clone());
+      }
+      if STOP.load(Ordering::Acquire) {
+        let _ = stop_tx.send(true);
+      }
 
-      let result = runtime.block_on(super::server::serve(&STOP));
+      let result =
+        runtime.block_on(super::server::serve(stop_rx, || status(SERVICE_RUNNING, 0)));
+      {
+        let mut slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = None;
+      }
       runtime.shutdown_timeout(Duration::from_secs(3));
       result
     }
@@ -69,19 +87,30 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
   status(SERVICE_STOPPED, u32::from(result.is_err()));
 }
 
+fn should_invalidate_for_power_event(event_type: u32) -> bool {
+  matches!(
+    event_type,
+    PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
+  )
+}
+
 unsafe extern "system" fn control(
   event: u32,
-  _: u32,
+  event_type: u32,
   _: *mut std::ffi::c_void,
   _: *mut std::ffi::c_void,
 ) -> u32 {
   match event {
     SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
       STOP.store(true, Ordering::Release);
+      let slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+      if let Some(tx) = slot.as_ref() {
+        let _ = tx.send(true);
+      }
       status(SERVICE_STOP_PENDING, 0);
     }
 
-    SERVICE_CONTROL_POWEREVENT => {
+    SERVICE_CONTROL_POWEREVENT if should_invalidate_for_power_event(event_type) => {
       super::server::invalidate();
     }
 
@@ -114,5 +143,22 @@ fn status(state: SERVICE_STATUS_CURRENT_STATE, error: u32) {
       SERVICE_STATUS_HANDLE(STATUS.load(Ordering::Acquire) as *mut _),
       &status,
     );
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use windows::Win32::UI::WindowsAndMessaging::{
+    PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE,
+  };
+
+  #[test]
+  fn power_event_filter_invalidates_only_suspend_and_resume_transitions() {
+    assert!(should_invalidate_for_power_event(PBT_APMSUSPEND));
+    assert!(should_invalidate_for_power_event(PBT_APMRESUMEAUTOMATIC));
+    assert!(should_invalidate_for_power_event(PBT_APMRESUMESUSPEND));
+    assert!(!should_invalidate_for_power_event(PBT_APMPOWERSTATUSCHANGE));
+    assert!(!should_invalidate_for_power_event(PBT_POWERSETTINGCHANGE));
   }
 }
