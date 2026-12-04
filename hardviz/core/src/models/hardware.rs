@@ -311,6 +311,8 @@ pub struct StorageHealthRecordDraft {
   pub media_errors: Option<u64>,
   pub error_log_entries: Option<u64>,
   pub unsafe_shutdown_count: Option<u64>,
+  /// Cumulative bytes the host has written to the device, from NVMe Data Units Written; `None` for a device that does not report it.
+  pub host_writes_bytes: Option<u64>,
   pub warning_reasons: Vec<String>,
   pub collected_at: String,
 }
@@ -336,8 +338,25 @@ pub struct StorageHealthRecord {
   pub media_errors: Option<u64>,
   pub error_log_entries: Option<u64>,
   pub unsafe_shutdown_count: Option<u64>,
+  /// Cumulative bytes the host has written to the device, from NVMe Data Units Written; `None` for a device that does not report it.
+  pub host_writes_bytes: Option<u64>,
   pub warning_reasons: Vec<String>,
   pub collected_at: String,
+}
+
+/// One storage device's daily [`StorageHealthRecord`]s over a date range, for
+/// Storage Insight. A device that is no longer active keeps its history;
+/// `is_active` and `last_seen_at` let the view label it. `last_seen_at` is
+/// `None` only for records whose device row was never written.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageHealthDeviceHistory {
+  pub device_id: String,
+  pub is_active: bool,
+  pub last_seen_at: Option<String>,
+  /// Oldest first, one per local date the app recorded; a date without a
+  /// record is absent rather than filled.
+  pub records: Vec<StorageHealthRecord>,
 }
 
 /// One device's Live Storage Health signals (ADR 0006).

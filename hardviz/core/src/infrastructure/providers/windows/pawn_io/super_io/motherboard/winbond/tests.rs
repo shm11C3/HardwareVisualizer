@@ -607,8 +607,7 @@ impl Harness {
     self
       .sampler
       .rediscovery
-      .lock()
-      .owed_cleanup()
+      .lock_owed_cleanup()
       .winbond_bank_restore()
   }
 
@@ -1723,22 +1722,17 @@ fn discover_unsupported(bus: &Rc<FakeBus>) {
 
 #[test]
 fn winbond_slot1_withhold_ends_every_later_probe_on_that_slot() {
-  // The slot-1 chip reports an ID outside every table to the Nuvoton and
-  // Fintek probes and a withhold-set ID to the Winbond probe, as a chip
-  // whose ID depends on its configuration state can (`superio-access.md`
-  // F8), so only the Winbond probe withholds the exit.
-  let chip = FakeChip::with_chip_id(0x1234);
-  chip
-    .entry_ids
-    .borrow_mut()
-    .extend([0x1234, 0x1234, 0x1234, 0x8733]);
+  // The unified Winbond-lineage probe sees a withhold-set ID on slot 1 and
+  // skips both 0xAA and the ITE probe on that slot.
+  let chip = FakeChip::with_chip_id(0x8733);
   let bus = Rc::new(FakeBus::new(None, Some(chip)));
 
   discover_unsupported(&bus);
 
   let ops = bus.ops();
-  // Bank 4, source-selected, Fintek and Winbond probes; no ITE visit.
-  assert_eq!(bus.count(Op::SelectSlot(1)), 4);
+  // One unified Winbond-lineage probe; no 0xAA exit and no ITE visit.
+  assert_eq!(bus.count(Op::SelectSlot(1)), 1);
+  assert_eq!(bus.count(Op::ConfigKey(0x4E, 0xAA)), 0);
   assert_eq!(
     last_visit(&ops, 1),
     [
@@ -1762,7 +1756,8 @@ fn an_ordinary_winbond_miss_still_reaches_the_ite_probe() {
   discover_unsupported(&bus);
 
   let ops = bus.ops();
-  assert_eq!(bus.count(Op::SelectSlot(1)), 5);
+  // One unified Winbond-lineage probe plus one ITE probe.
+  assert_eq!(bus.count(Op::SelectSlot(1)), 2);
   assert_eq!(
     last_visit(&ops, 1),
     [

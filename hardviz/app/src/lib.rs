@@ -1,5 +1,6 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(test), debug_assertions), deny(unused_crate_dependencies))]
 
 // Re-export the logging macros from `hardviz_core` so existing
 // `use crate::{log_internal, log_warn};` sites keep compiling. The macros
@@ -334,6 +335,7 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_super_io_chip_id_diagnostics,
       hardware::get_gpu_memory_usage,
       hardware::get_storage_health_latest_records,
+      hardware::get_storage_health_history,
       hardware::get_live_storage_health,
       hardware::refresh_storage_devices,
       hardware::get_external_sensor_devices,

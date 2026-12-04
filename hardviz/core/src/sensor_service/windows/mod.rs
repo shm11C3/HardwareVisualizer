@@ -1,3 +1,4 @@
+#[cfg_attr(not(feature = "full"), allow(dead_code))]
 mod client;
 mod core_temperatures;
 mod host;
@@ -5,6 +6,7 @@ mod providers;
 pub(crate) mod security;
 mod server;
 
+#[cfg(feature = "full")]
 pub(crate) use client::collect;
 pub use client::{
   SampleError, cpu_ccd_temperatures, cpu_core_temperatures, diagnostics, motherboard,

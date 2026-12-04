@@ -398,30 +398,30 @@ mod tests {
   }
 
   #[test]
-  fn migration_v24_indexes_the_gpu_data_archive_timestamp() {
+  fn migration_v25_indexes_the_gpu_data_archive_timestamp() {
     let migrations = get_migrations();
-    let v24 = migrations
+    let v25 = migrations
       .iter()
-      .find(|m| m.version == 24)
-      .expect("Version 24 up migration must exist");
-    assert!(v24.sql.contains("CREATE INDEX IF NOT EXISTS"));
-    assert!(v24.sql.contains("idx_gpu_data_archive_timestamp"));
-    assert!(v24.sql.contains("GPU_DATA_ARCHIVE(timestamp)"));
+      .find(|m| m.version == 25)
+      .expect("Version 25 up migration must exist");
+    assert!(v25.sql.contains("CREATE INDEX IF NOT EXISTS"));
+    assert!(v25.sql.contains("idx_gpu_data_archive_timestamp"));
+    assert!(v25.sql.contains("GPU_DATA_ARCHIVE(timestamp)"));
   }
 
   #[test]
   fn max_migration_version() {
-    assert_eq!(get_max_migration_version(), 24);
+    assert_eq!(get_max_migration_version(), 25);
   }
 
   #[test]
   fn migration_count() {
     let migrations = get_migrations();
     // 16 was reserved while the ambient delta columns were in flight and
-    // is now filled, so 1..=24 happens to be contiguous. The assertion
+    // is now filled, so 1..=25 happens to be contiguous. The assertion
     // below still only requires unique and ascending - see it for why
     // contiguity is not something to depend on.
-    assert_eq!(migrations.len(), 24);
+    assert_eq!(migrations.len(), 25);
   }
 
   #[test]

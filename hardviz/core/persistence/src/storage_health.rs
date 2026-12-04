@@ -27,6 +27,8 @@ const PERCENTAGE_USED_WARNING: f32 = 80.0;
 const PERCENTAGE_USED_CRITICAL: f32 = 100.0;
 const AVAILABLE_SPARE_WARNING_PERCENT: f32 = 20.0;
 const AVAILABLE_SPARE_CRITICAL_PERCENT: f32 = 10.0;
+/// NVMe reports Data Units Written in thousands of 512-byte units.
+const NVME_DATA_UNIT_BYTES: u64 = 512_000;
 
 pub type ExternalComponentGuidanceSink =
   Arc<dyn Fn(Vec<ExternalComponentGuidanceCandidate>) + Send + Sync + 'static>;
@@ -283,6 +285,8 @@ fn build_daily_record(
   let media_errors = attr_value_u64(disk, None, "Media Errors");
   let error_log_entries = attr_value_u64(disk, None, "Error Information Log Entries");
   let unsafe_shutdown_count = attr_value_u64(disk, None, "Unsafe Shutdowns");
+  let host_writes_bytes = attr_value_u64(disk, None, "Data Units Written")
+    .and_then(|units| units.checked_mul(NVME_DATA_UNIT_BYTES));
 
   let (health_status, warning_level, warning_reasons) =
     classify_record_warnings(RecordSignals {
@@ -322,6 +326,7 @@ fn build_daily_record(
       media_errors,
       error_log_entries,
       unsafe_shutdown_count,
+      host_writes_bytes,
       warning_reasons,
       collected_at: collected_at.to_string(),
     },
@@ -578,6 +583,25 @@ mod tests {
     assert_eq!(record.health_status, StorageHealthStatus::Warning);
     assert_eq!(record.warning_level, StorageWarningLevel::Warning);
     assert_eq!(record.reallocated_sector_count, Some(3));
+  }
+
+  #[test]
+  fn records_nvme_host_writes_in_bytes() {
+    let (_, record) = build_daily_record(
+      &disk(vec![attr(None, "Data Units Written", "140000")]),
+      "2026-05-10",
+      "2026-05-10T00:00:00Z",
+      &TEST_IDENTITY_HASH_KEY,
+    );
+    let (_, without) = build_daily_record(
+      &disk(Vec::new()),
+      "2026-05-10",
+      "2026-05-10T00:00:00Z",
+      &TEST_IDENTITY_HASH_KEY,
+    );
+
+    assert_eq!(record.host_writes_bytes, Some(71_680_000_000));
+    assert_eq!(without.host_writes_bytes, None);
   }
 
   #[test]

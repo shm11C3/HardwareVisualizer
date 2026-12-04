@@ -16,6 +16,37 @@ workspace = true
 name = "hardviz_core"
 path = "src/lib.rs"
 
+[features]
+default = ["full"]
+# Full monitoring core (collector, platform traits/providers, settings,
+# Bluetooth environmental sensors, GPU/ADL/NVAPI/DXGI/PDH/SetupDi providers).
+# `hardviz-sensor-service` depends on `hardviz-core` with
+# `default-features = false` so the privileged LocalSystem service binary links
+# only the minimal sensor surface.
+full = [
+    "dep:async-trait",
+    "dep:chrono",
+    "dep:hmac",
+    "dep:sysinfo",
+    "dep:tempfile",
+    "dep:nvapi",
+    "dep:btleplug",
+    "dep:futures",
+    "dep:ipnet",
+    "dep:dirs",
+    "dep:libc",
+    "dep:nvml-wrapper",
+    "dep:regex",
+    "dep:core-foundation",
+    "windows/Wdk_Graphics_Direct3D",
+    "windows/Win32_Devices_DeviceAndDriverInstallation",
+    "windows/Win32_Devices_Properties",
+    "windows/Win32_Graphics_Dxgi",
+    "windows/Win32_System_IO",
+    "windows/Win32_System_Ioctl",
+    "windows/Win32_System_Performance",
+]
+
 [dependencies]
 tokio = { version = "1.52.3", features = [
     "rt",
@@ -31,69 +62,55 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 thiserror = "2.0.18"
 tracing = "0.1.44"
-chrono = "0.4.44"
-async-trait = "0.1"
-sysinfo = "0.40.1"
-tempfile = "3.27.0"
-hmac = "0.13.0"
 sha2 = "0.11.1"
 getrandom = "0.4.2"
+async-trait = { version = "0.1", optional = true }
+chrono = { version = "0.4.44", optional = true }
+hmac = { version = "0.13.0", optional = true }
+sysinfo = { version = "0.40.1", optional = true }
+tempfile = { version = "3.27.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 wmi = "0.18.4"
-winapi = { version = "0.3", features = [
-    "setupapi",
-    "devguid",
-    "devpkey",
-    "devpropdef",
-    "errhandlingapi",
-    "winerror",
-] }
 windows = { version = "0.62.2", features = [
-    "Data_Xml_Dom",
-    "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
-    "Win32_Graphics_Dxgi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
-    "Win32_System_IO",
-    "Win32_System_Ioctl",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
-    "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Services",
-    "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-nvapi = "=0.1.4"
 libloading = "0.9"
+nvapi = { version = "=0.1.4", optional = true }
 # SwitchBot Meter ambient source (#2044). Windows-only because Windows is
 # the verification platform; the decode and cache it feeds are portable.
 # MIT / Apache-2.0 / BSD-3-Clause, actively released.
-btleplug = "0.13.0"
+btleplug = { version = "0.13.0", optional = true }
 # Consuming btleplug's advertisement `Stream`. Already in its own
 # dependency tree, so this adds an import rather than a new library.
-futures = "0.3"
+futures = { version = "0.3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ipnet = "2.12.0"
-dirs = "7.0.0"
+ipnet = { version = "2.12.0", optional = true }
+dirs = { version = "7.0.0", optional = true }
 # CLOCK_BOOTTIME and CLOCK_MONOTONIC for the NZXT Kraken resume rule; std
 # exposes no boot-time clock.
-libc = "0.2"
-nvml-wrapper = "0.13"
-regex = "1.12.3"
+libc = { version = "0.2", optional = true }
+nvml-wrapper = { version = "0.13", optional = true }
+regex = { version = "1.12.3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-core-foundation = "0.10.1"
+libc = { version = "0.2", optional = true }
+core-foundation = { version = "0.10.1", optional = true }
 
 [dev-dependencies]
+tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["macros", "rt"] }

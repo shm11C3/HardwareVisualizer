@@ -481,6 +481,14 @@ pub fn get_migrations() -> Vec<SchemaMigration> {
     },
     SchemaMigration {
       version: 24,
+      description: "add_storage_health_host_writes",
+      // Cumulative bytes the host has written, from NVMe Data Units
+      // Written. Rows recorded before this version keep NULL rather than a
+      // value the app never read.
+      sql: "ALTER TABLE storage_health_daily_records ADD COLUMN host_writes_bytes INTEGER;",
+    },
+    SchemaMigration {
+      version: 25,
       description: "add_gpu_data_archive_timestamp_index",
       // `GPU_DATA_ARCHIVE` is queried and retained by timestamp range just like
       // `DATA_ARCHIVE`, `AMBIENT_ARCHIVE`, `FAN_ARCHIVE`, and `PROCESS_STATS`,

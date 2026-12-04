@@ -27,6 +27,7 @@ const record = (
   mediaErrors: null,
   errorLogEntries: null,
   unsafeShutdownCount: null,
+  hostWritesBytes: null,
   warningReasons: [],
   collectedAt: "2026-05-10T09:12:00Z",
   ...overrides,

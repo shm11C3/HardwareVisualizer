@@ -76,6 +76,7 @@ fn record(device_id: &str, date: &str) -> StorageHealthRecordDraft {
     media_errors: None,
     error_log_entries: None,
     unsafe_shutdown_count: None,
+    host_writes_bytes: None,
     warning_reasons: Vec::new(),
     collected_at: "2026-05-10T00:00:00Z".to_owned(),
   }
@@ -162,6 +163,22 @@ async fn dispatch_routes_storage_health_to_the_selected_backend() {
     .find(|record| record.device_id == device_id)
     .expect("the device must still be listed");
   assert_eq!(latest_for_device.date, "2026-05-11");
+
+  // The history read is routed too: it sees the day only native holds.
+  let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+  let history = dispatch::storage_health::records_since(since)
+    .await
+    .unwrap();
+  let device_history = history
+    .iter()
+    .find(|history| history.device_id == device_id)
+    .expect("the device must have a history");
+  let dates: Vec<&str> = device_history
+    .records
+    .iter()
+    .map(|record| record.date.as_str())
+    .collect();
+  assert_eq!(dates, vec!["2026-05-10", "2026-05-11"]);
 
   // Retention through the boundary also reaches the native database: deleting
   // everything (a huge retention window's complement - 0 days back) removes

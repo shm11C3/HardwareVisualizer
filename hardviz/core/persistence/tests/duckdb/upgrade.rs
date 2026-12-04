@@ -2,13 +2,14 @@
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
 //! through the production conversion against App's own schema definition.
 //!
-//! Production is at version 2, whose one step adds the native-only
+//! Production is at version 3. Its first step adds the native-only
 //! `PROCESS_GPU_STATS` (#2720). A database a version 1 build selected is
 //! reproduced with [`v1`], the production definition before that step.
 //! Nothing here hand-writes a native file.
 
 use super::native_support;
 
+use hardviz_persistence::database::migrate::SchemaMigration;
 use hardviz_persistence::database::native_database::{
   AuthorityState, NativeCancellation, NativeDatabase, NativeDatabaseError,
   NativeDatabaseOptions, NativeIdentityMode, NativeSchemaDefinition,
@@ -25,7 +26,7 @@ const NATIVE_ONLY_TABLE: &str = "PROCESS_GPU_STATS";
 
 fn production() -> NativeSchemaDefinition {
   let schema = app_native_schema::get_native_schema();
-  assert_eq!(schema.version, 2);
+  assert_eq!(schema.version, 3);
   assert_eq!(schema.native_only_tables, &[NATIVE_ONLY_TABLE]);
   schema
 }
@@ -66,9 +67,30 @@ async fn seed(pool: &SqlitePool) {
     .unwrap();
 }
 
+/// The last SQLite migration a version 1 or 2 build shipped. Version 3 adds
+/// `host_writes_bytes` on both engines, so a version 1 file only ever met a
+/// source without it.
+const V1_SQLITE_MIGRATION_VERSION: i64 = 23;
+
+fn v1_migrations() -> Vec<SchemaMigration> {
+  app_migrations::get_migrations()
+    .into_iter()
+    .filter(|migration| migration.version <= V1_SQLITE_MIGRATION_VERSION)
+    .collect()
+}
+
 async fn seeded_fixture() -> NativeFixture {
   let fixture = NativeFixture::new();
   let pool = fixture.migrated_pool().await;
+  seed(&pool).await;
+  pool.close().await;
+  fixture
+}
+
+/// A source as a version 1 build left it.
+async fn v1_seeded_fixture() -> NativeFixture {
+  let fixture = NativeFixture::new();
+  let pool = fixture.migrated_pool_with(v1_migrations()).await;
   seed(&pool).await;
   pool.close().await;
   fixture
@@ -132,19 +154,15 @@ async fn next_id(database: &NativeDatabase, table: &'static str) -> i64 {
 /// everything it held.
 #[tokio::test]
 async fn a_converted_and_selected_v1_database_upgrades_to_production() {
-  let fixture = seeded_fixture().await;
-  fixture.build_candidate().await.unwrap();
+  let fixture = v1_seeded_fixture().await;
+  fixture.build_candidate_with(v1_migrations()).await.unwrap();
   finalize_candidate_database(&fixture.candidate, &fixture.finalized, v1())
     .await
     .unwrap();
-  let (_report, verified) = reconcile_native_database(
-    &fixture.source,
-    &fixture.finalized,
-    app_migrations::get_migrations(),
-    v1(),
-  )
-  .await
-  .unwrap();
+  let (_report, verified) =
+    reconcile_native_database(&fixture.source, &fixture.finalized, v1_migrations(), v1())
+      .await
+      .unwrap();
   let paths = fixture.authority_paths();
   let marker = select_native_database(paths.clone(), verified)
     .await
@@ -157,21 +175,32 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
 
   assert_eq!(
     upgrade_selected_native_database(&paths, production()).unwrap(),
-    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 2 }
+    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 3 }
   );
 
-  assert_eq!(recorded_version(&fixture.finalized), 2);
+  assert_eq!(recorded_version(&fixture.finalized), 3);
   assert_eq!(
-    inspect_authority(&observe_authority(&paths, 2)),
+    inspect_authority(&observe_authority(&paths, 3)),
     AuthorityState::NativeSelected
   );
   let upgraded_marker: serde_json::Value =
     serde_json::from_slice(&std::fs::read(&paths.marker).unwrap()).unwrap();
-  assert_eq!(upgraded_marker["schema_version"], 2);
+  assert_eq!(upgraded_marker["schema_version"], 3);
   assert_eq!(upgraded_marker["total_rows"], marker.total_rows);
   assert_eq!(count(&fixture.finalized, "PROCESS_STATS"), process_rows);
   assert_eq!(count(&fixture.finalized, "DATA_ARCHIVE"), archive_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 0);
+  // Records kept before version 3 never read the host writes.
+  assert_eq!(
+    read_only(&fixture.finalized)
+      .query_row(
+        "SELECT count(*) FROM storage_health_daily_records          WHERE host_writes_bytes IS NOT NULL",
+        [],
+        |row| row.get::<_, i64>(0),
+      )
+      .unwrap(),
+    0
+  );
 
   let mut expected = identities_before;
   expected.push((NATIVE_ONLY_TABLE.to_owned(), "autoincrement".to_owned(), 0));
@@ -199,7 +228,7 @@ async fn converting_creates_process_gpu_stats_empty() {
 
   let report = fixture.finalize().await;
 
-  assert_eq!(report.schema_version, 2);
+  assert_eq!(report.schema_version, 3);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert!(
     report
@@ -208,7 +237,7 @@ async fn converting_creates_process_gpu_stats_empty() {
       .all(|table| table.name != NATIVE_ONLY_TABLE)
   );
   assert_eq!(report.total_rows, 4);
-  assert_eq!(recorded_version(&fixture.finalized), 2);
+  assert_eq!(recorded_version(&fixture.finalized), 3);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 0);
   assert!(identities(&fixture.finalized).contains(&(
     NATIVE_ONLY_TABLE.to_owned(),
@@ -233,7 +262,7 @@ async fn reconciliation_leaves_native_only_rows_alone() {
 
   let (report, _verified) = fixture.try_reconcile().await.unwrap();
 
-  assert_eq!(report.schema_version, 2);
+  assert_eq!(report.schema_version, 3);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert_eq!(report.total_rows, finalized.total_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 1);
@@ -277,8 +306,8 @@ async fn a_sqlite_sourced_table_listed_as_native_only_is_refused() {
 /// the upgrade only ever touches the selected authority.
 #[tokio::test]
 async fn an_unselected_v1_database_is_not_upgraded() {
-  let fixture = seeded_fixture().await;
-  fixture.build_candidate().await.unwrap();
+  let fixture = v1_seeded_fixture().await;
+  fixture.build_candidate_with(v1_migrations()).await.unwrap();
   finalize_candidate_database(&fixture.candidate, &fixture.finalized, v1())
     .await
     .unwrap();
@@ -289,9 +318,9 @@ async fn an_unselected_v1_database_is_not_upgraded() {
   );
   assert_eq!(recorded_version(&fixture.finalized), 1);
   assert!(matches!(
-    NativeDatabase::open(&fixture.finalized, NativeDatabaseOptions::new(2)).await,
+    NativeDatabase::open(&fixture.finalized, NativeDatabaseOptions::new(3)).await,
     Err(NativeDatabaseError::IncompatibleSchema {
-      expected: 2,
+      expected: 3,
       actual: 1
     })
   ));

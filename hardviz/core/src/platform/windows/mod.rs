@@ -1,30 +1,43 @@
+#[cfg(feature = "full")]
 use crate::enums::error::PlatformError;
+#[cfg(feature = "full")]
 use crate::models::hardware::{
   GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo,
   SuperIoChipIdDiagnostics,
 };
+#[cfg(feature = "full")]
 use crate::platform::traits::{
   ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
   MotherboardPlatform, NetworkPlatform, Platform, ProcessElevationPlatform,
   ProcessExitWait, ProcessIdentity, SensorPlatform, SuperIoPlatform,
 };
+#[cfg(feature = "full")]
 use async_trait::async_trait;
 
+#[cfg(feature = "full")]
 pub mod gpu;
+#[cfg(feature = "full")]
 pub mod memory;
+#[cfg(feature = "full")]
 pub mod motherboard;
+#[cfg(feature = "full")]
 pub mod network;
+#[cfg(feature = "full")]
 pub mod process_elevation;
+pub(crate) mod protected_path;
 pub mod sensors;
 
+#[cfg(feature = "full")]
 pub struct WindowsPlatform;
 
+#[cfg(feature = "full")]
 impl WindowsPlatform {
   pub fn new() -> Result<Self, PlatformError> {
     Ok(Self)
   }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl MemoryPlatform for WindowsPlatform {
   async fn get_memory_info(&self) -> Result<MemoryInfo, PlatformError> {
@@ -36,6 +49,7 @@ impl MemoryPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl GpuPlatform for WindowsPlatform {
   async fn get_gpu_usage(&self) -> Result<GpuUsageRaw, PlatformError> {
@@ -75,12 +89,14 @@ impl GpuPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 impl NetworkPlatform for WindowsPlatform {
   fn get_network_info(&self) -> Result<Vec<NetworkInfo>, PlatformError> {
     network::get_network_info()
   }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl MotherboardPlatform for WindowsPlatform {
   async fn get_motherboard_info(&self) -> Result<MotherboardInfo, PlatformError> {
@@ -88,6 +104,7 @@ impl MotherboardPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl SuperIoPlatform for WindowsPlatform {
   async fn get_super_io_chip_id_diagnostics(&self) -> SuperIoChipIdDiagnostics {
@@ -95,6 +112,7 @@ impl SuperIoPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 #[async_trait]
 impl SensorPlatform for WindowsPlatform {
   async fn sensor_service_status(&self) -> bool {
@@ -122,6 +140,7 @@ impl SensorPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 impl ProcessElevationPlatform for WindowsPlatform {
   fn is_process_elevated(&self) -> Result<bool, PlatformError> {
     process_elevation::is_process_elevated()
@@ -157,4 +176,5 @@ impl ProcessElevationPlatform for WindowsPlatform {
   }
 }
 
+#[cfg(feature = "full")]
 impl Platform for WindowsPlatform {}

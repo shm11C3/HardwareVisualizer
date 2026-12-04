@@ -4,6 +4,7 @@ import type {
   ExternalSensorDeviceCollection,
   HardwareMonitorUpdate,
   ProcessInfo_Serialize,
+  StorageHealthDeviceHistory,
   StorageHealthRecord,
   StorageInfo,
   SysInfo,
@@ -231,6 +232,7 @@ export const buildStorageHealthFixture = (
       mediaErrors: isCritical ? 5 + index : 0,
       errorLogEntries: isWarning || isCritical ? index * 2 : 0,
       unsafeShutdownCount: 2 + index,
+      hostWritesBytes: null,
       warningReasons,
       collectedAt: options.collectedAt ?? `${date}T00:00:00Z`,
     };
@@ -421,3 +423,206 @@ export const externalSensorDevicesFixture: ExternalSensorDeviceCollection = {
     corsairPsu("0008", { fanRpm: 640, plus3V3Watts: null }),
   ],
 };
+
+const historyDateKey = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+/** A deterministic value in [0, 1) for one device and day. */
+const historyNoise = (seed: number, day: number) => {
+  let x = Math.imul(seed ^ (day + 0x9e3779b9), 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return (x >>> 0) / 2 ** 32;
+};
+
+const GB = 1_000_000_000;
+const TB = 1_000 * GB;
+
+/** How far back the fixture's devices have history, longer than any period. */
+const HISTORY_SPAN_DAYS = 1_100;
+
+/**
+ * Days the PC stayed off: a week-long trip, a long weekend away and a few
+ * scattered days. No device has a record on them.
+ */
+const pcWasOff = (daysAgo: number) =>
+  (daysAgo >= 150 && daysAgo <= 158) ||
+  (daysAgo >= 60 && daysAgo <= 62) ||
+  historyNoise(7, daysAgo) < 0.03;
+
+type HistoryDay = { daysAgo: number; weekend: boolean };
+
+type HistoryDevice = {
+  deviceId: string;
+  displayName: string;
+  protocol: string;
+  /** Days before today the device was last recorded; 0 is active today. */
+  lastDaysAgo: number;
+  isActive: boolean;
+  /** Whether the device was connected on a day the PC was on. */
+  connected?: (day: HistoryDay) => boolean;
+  /** Bytes the host wrote and hours powered on, on one recorded day. */
+  usage: (day: HistoryDay) => { writtenBytes: number; hours: number };
+  record: (
+    day: HistoryDay,
+    totals: { writtenBytes: number; powerOnHours: number },
+  ) => Partial<StorageHealthRecord>;
+};
+
+/**
+ * Storage Insight's history over `periodDays` days ending today, shaped like
+ * a desktop PC's drives: an NVMe system drive written most on weekdays, with
+ * an occasional large update, whose media errors rise into a warning; a SATA
+ * SSD for games; an HDD that reports neither Storage Wear nor host writes;
+ * and a USB SSD plugged in now and then for backups until it was retired.
+ */
+const historyDevices: HistoryDevice[] = [
+  {
+    deviceId: "e2e-history-nvme",
+    displayName: "Fixture NVMe SSD 1TB",
+    protocol: "NVMe",
+    lastDaysAgo: 0,
+    isActive: true,
+    usage: ({ daysAgo, weekend }) => {
+      const noise = historyNoise(1, daysAgo);
+      const update = historyNoise(2, daysAgo) < 0.03 ? 90 + noise * 70 : 0;
+      const usual = weekend ? 12 + noise * 18 : 28 + noise * 32;
+      return {
+        writtenBytes: Math.round((usual + update) * GB),
+        hours: weekend ? 4 + Math.round(noise * 6) : 8 + Math.round(noise * 4),
+      };
+    },
+    record: ({ daysAgo }, totals) => {
+      const errors = daysAgo <= 16 ? 3 : daysAgo <= 18 ? 1 : 0;
+      return {
+        healthStatus: errors > 0 ? "warning" : "good",
+        warningLevel: errors > 0 ? "warning" : "none",
+        warningReasons: errors > 0 ? ["Media errors are present"] : [],
+        // A 600 TBW drive: one percent of wear per 6 TB written.
+        percentageUsed: Math.floor(totals.writtenBytes / (6 * TB)),
+        hostWritesBytes: totals.writtenBytes,
+        availableSparePercent: 100,
+        temperatureCelsius: 36 + Math.round(historyNoise(3, daysAgo) * 8),
+        powerOnHours: totals.powerOnHours,
+        mediaErrors: errors,
+        errorLogEntries: errors * 2,
+        unsafeShutdownCount: daysAgo >= 230 ? 41 : daysAgo >= 95 ? 42 : 43,
+      };
+    },
+  },
+  {
+    deviceId: "e2e-history-sata",
+    displayName: "Fixture SATA SSD 2TB",
+    protocol: "SATA",
+    lastDaysAgo: 0,
+    isActive: true,
+    usage: ({ daysAgo }) => ({
+      writtenBytes: 0,
+      hours: 6 + Math.round(historyNoise(4, daysAgo) * 6),
+    }),
+    record: ({ daysAgo }, totals) => ({
+      percentageUsed: daysAgo > 140 ? 3 : 4,
+      temperatureCelsius: 32 + Math.round(historyNoise(5, daysAgo) * 6),
+      powerOnHours: totals.powerOnHours,
+      reallocatedSectorCount: 0,
+      currentPendingSectorCount: 0,
+      offlineUncorrectableCount: 0,
+    }),
+  },
+  {
+    deviceId: "e2e-history-hdd",
+    displayName: "Fixture HDD 4TB",
+    protocol: "SATA",
+    lastDaysAgo: 0,
+    isActive: true,
+    usage: ({ daysAgo }) => ({
+      writtenBytes: 0,
+      hours: 6 + Math.round(historyNoise(6, daysAgo) * 6),
+    }),
+    record: ({ daysAgo }, totals) => ({
+      healthStatus: "unknown",
+      warningLevel: "unknown",
+      temperatureCelsius: 35 + Math.round(historyNoise(8, daysAgo) * 5),
+      powerOnHours: totals.powerOnHours,
+      reallocatedSectorCount: 0,
+      currentPendingSectorCount: 0,
+    }),
+  },
+  {
+    deviceId: "e2e-history-usb",
+    displayName: "Fixture USB SSD 500GB",
+    protocol: "USB",
+    lastDaysAgo: 120,
+    isActive: false,
+    connected: ({ daysAgo, weekend }) =>
+      weekend && historyNoise(9, daysAgo) < 0.4,
+    usage: ({ daysAgo }) => ({
+      writtenBytes: 0,
+      hours: 1 + Math.round(historyNoise(10, daysAgo) * 2),
+    }),
+    record: ({ daysAgo }, totals) => ({
+      percentageUsed: 2,
+      temperatureCelsius: 30 + Math.round(historyNoise(11, daysAgo) * 4),
+      powerOnHours: totals.powerOnHours,
+    }),
+  },
+];
+
+export const buildStorageHealthHistoryFixture = (
+  periodDays: number,
+  now: Date = new Date(),
+): StorageHealthDeviceHistory[] =>
+  historyDevices.flatMap((device) => {
+    const records: StorageHealthRecord[] = [];
+    const totals = { writtenBytes: 30 * TB, powerOnHours: 1_200 };
+    for (
+      let daysAgo = HISTORY_SPAN_DAYS - 1;
+      daysAgo >= device.lastDaysAgo;
+      daysAgo--
+    ) {
+      const day = new Date(now);
+      day.setDate(day.getDate() - daysAgo);
+      const historyDay = {
+        daysAgo,
+        weekend: day.getDay() === 0 || day.getDay() === 6,
+      };
+      if (pcWasOff(daysAgo)) continue;
+      if (device.connected && !device.connected(historyDay)) continue;
+      const usage = device.usage(historyDay);
+      totals.writtenBytes += usage.writtenBytes;
+      totals.powerOnHours += usage.hours;
+      if (daysAgo >= periodDays) continue;
+      const date = historyDateKey(day);
+      records.push({
+        ...buildStorageHealthFixture(1, { date })[0],
+        deviceId: device.deviceId,
+        displayName: device.displayName,
+        protocol: device.protocol,
+        healthStatus: "good",
+        warningLevel: "none",
+        warningReasons: [],
+        percentageUsed: null,
+        availableSparePercent: null,
+        temperatureCelsius: null,
+        powerOnHours: null,
+        reallocatedSectorCount: null,
+        currentPendingSectorCount: null,
+        offlineUncorrectableCount: null,
+        mediaErrors: null,
+        errorLogEntries: null,
+        unsafeShutdownCount: null,
+        hostWritesBytes: null,
+        ...device.record(historyDay, totals),
+      });
+    }
+    if (records.length === 0) return [];
+    return [
+      {
+        deviceId: device.deviceId,
+        isActive: device.isActive,
+        lastSeenAt: records[records.length - 1].collectedAt,
+        records,
+      },
+    ];
+  });

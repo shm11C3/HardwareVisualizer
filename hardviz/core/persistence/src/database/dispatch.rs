@@ -114,7 +114,8 @@ use crate::cooling_thermal_delta_rollup::{
   ThermalDeltaDailySummary, ThermalDeltaMinuteSample,
 };
 use hardviz_core::models::hardware::{
-  StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
+  StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
+  StorageHealthRecordDraft,
 };
 
 /// The one error type every dispatch function returns, regardless of which
@@ -3182,6 +3183,37 @@ pub mod storage_health {
       super::boundary::Backend::Sqlite => super::super::storage_health::latest_records()
         .await
         .map_err(DispatchError::from),
+    }
+  }
+
+  #[cfg(not(feature = "duckdb-archive"))]
+  pub async fn records_since(
+    since: chrono::NaiveDate,
+  ) -> Result<Vec<StorageHealthDeviceHistory>, DispatchError> {
+    super::super::storage_health::records_since(since)
+      .await
+      .map_err(DispatchError::from)
+  }
+
+  #[cfg(feature = "duckdb-archive")]
+  pub async fn records_since(
+    since: chrono::NaiveDate,
+  ) -> Result<Vec<StorageHealthDeviceHistory>, DispatchError> {
+    match super::boundary::resolve_backend().await? {
+      super::boundary::Backend::Native(database) => {
+        super::super::native_database::storage_health::records_since(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          since,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      super::boundary::Backend::Sqlite => {
+        super::super::storage_health::records_since(since)
+          .await
+          .map_err(DispatchError::from)
+      }
     }
   }
 }

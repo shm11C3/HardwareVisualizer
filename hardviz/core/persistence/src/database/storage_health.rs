@@ -1,7 +1,8 @@
 use super::db;
+use chrono::NaiveDate;
 use hardviz_core::models::hardware::{
-  StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
-  StorageHealthStatus, StorageWarningLevel,
+  StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
+  StorageHealthRecordDraft, StorageHealthStatus, StorageWarningLevel,
 };
 use sqlx::Row;
 
@@ -52,6 +53,31 @@ pub async fn delete_old_data(retention_days: u32) -> Result<(), sqlx::Error> {
   Ok(())
 }
 
+/// The columns every storage health read selects, in the order
+/// [`record_from_row`] and the native `StoredRow::decode` read them. `s` is
+/// `storage_health_daily_records` and `d` the left-joined `storage_devices`.
+pub(crate) const RECORD_COLUMNS: &str = "s.device_id,
+  COALESCE(d.display_name, s.device_id) AS display_name,
+  d.model,
+  d.protocol,
+  d.capacity_bytes,
+  s.date,
+  s.health_status,
+  s.warning_level,
+  s.warning_reasons,
+  s.temperature_celsius,
+  s.power_on_hours,
+  s.percentage_used,
+  s.available_spare_percent,
+  s.reallocated_sector_count,
+  s.current_pending_sector_count,
+  s.offline_uncorrectable_count,
+  s.media_errors,
+  s.error_log_entries,
+  s.unsafe_shutdown_count,
+  s.host_writes_bytes,
+  s.collected_at";
+
 pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
   let pool = db::get_pool().await?;
   latest_records_from_pool(&pool).await
@@ -69,29 +95,9 @@ pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
 async fn latest_records_from_pool(
   pool: &sqlx::SqlitePool,
 ) -> Result<Vec<StorageHealthRecord>, sqlx::Error> {
-  let rows = match sqlx::query(
+  let sql = format!(
     r#"
-    SELECT
-      s.device_id,
-      COALESCE(d.display_name, s.device_id) AS display_name,
-      d.model,
-      d.protocol,
-      d.capacity_bytes,
-      s.date,
-      s.health_status,
-      s.warning_level,
-      s.warning_reasons,
-      s.temperature_celsius,
-      s.power_on_hours,
-      s.percentage_used,
-      s.available_spare_percent,
-      s.reallocated_sector_count,
-      s.current_pending_sector_count,
-      s.offline_uncorrectable_count,
-      s.media_errors,
-      s.error_log_entries,
-      s.unsafe_shutdown_count,
-      s.collected_at
+    SELECT {RECORD_COLUMNS}
     FROM storage_health_daily_records s
     INNER JOIN (
       SELECT device_id, MAX(date) AS date
@@ -110,58 +116,135 @@ async fn latest_records_from_pool(
         ELSE 3
       END,
       display_name COLLATE NOCASE
-    "#,
-  )
-  .fetch_all(pool)
-  .await
+    "#
+  );
+  let rows = match sqlx::query(&sql).fetch_all(pool).await {
+    Ok(rows) => rows,
+    Err(error) if is_missing_table_error(&error) => return Ok(Vec::new()),
+    Err(error) => return Err(error),
+  };
+
+  rows.iter().map(record_from_row).collect()
+}
+
+pub async fn records_since(
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, sqlx::Error> {
+  let pool = db::get_pool().await?;
+  records_since_from_pool(&pool, since).await
+}
+
+/// Every device's daily records dated `since` or later, active or not, for
+/// Storage Insight. A missing table is an empty history, for the reason
+/// [`latest_records_from_pool`] gives.
+async fn records_since_from_pool(
+  pool: &sqlx::SqlitePool,
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, sqlx::Error> {
+  let sql = format!("SELECT {RECORD_COLUMNS}, {HISTORY_DEVICE_COLUMNS} {HISTORY_FROM}");
+  let rows = match sqlx::query(&sql)
+    .bind(date_key(since))
+    .fetch_all(pool)
+    .await
   {
     Ok(rows) => rows,
     Err(error) if is_missing_table_error(&error) => return Ok(Vec::new()),
     Err(error) => return Err(error),
   };
 
-  rows
-    .into_iter()
+  let rows = rows
+    .iter()
     .map(|row| {
-      let warning_reasons = row
-        .try_get::<Option<String>, _>("warning_reasons")?
-        .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
-        .unwrap_or_default();
-
-      Ok(StorageHealthRecord {
-        device_id: row.try_get("device_id")?,
-        display_name: row.try_get("display_name")?,
-        model: row.try_get("model")?,
-        protocol: row.try_get("protocol")?,
-        capacity_bytes: from_i64(row.try_get("capacity_bytes")?),
-        date: row.try_get("date")?,
-        health_status: parse_health_status(&row.try_get::<String, _>("health_status")?),
-        warning_level: parse_warning_level(&row.try_get::<String, _>("warning_level")?),
-        temperature_celsius: row
-          .try_get::<Option<f64>, _>("temperature_celsius")?
-          .map(|value| value as f32),
-        power_on_hours: from_i64(row.try_get("power_on_hours")?),
-        percentage_used: row
-          .try_get::<Option<f64>, _>("percentage_used")?
-          .map(|value| value as f32),
-        available_spare_percent: row
-          .try_get::<Option<f64>, _>("available_spare_percent")?
-          .map(|value| value as f32),
-        reallocated_sector_count: from_i64(row.try_get("reallocated_sector_count")?),
-        current_pending_sector_count: from_i64(
-          row.try_get("current_pending_sector_count")?,
-        ),
-        offline_uncorrectable_count: from_i64(
-          row.try_get("offline_uncorrectable_count")?,
-        ),
-        media_errors: from_i64(row.try_get("media_errors")?),
-        error_log_entries: from_i64(row.try_get("error_log_entries")?),
-        unsafe_shutdown_count: from_i64(row.try_get("unsafe_shutdown_count")?),
-        warning_reasons,
-        collected_at: row.try_get("collected_at")?,
-      })
+      Ok((
+        record_from_row(row)?,
+        row.try_get::<i64, _>("is_active")? != 0,
+        row.try_get::<Option<String>, _>("last_seen_at")?,
+      ))
     })
-    .collect()
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
+  Ok(group_by_device(rows))
+}
+
+/// The device columns a history read adds after [`RECORD_COLUMNS`]. A record
+/// whose device row was never written counts as active, as in
+/// [`latest_records_from_pool`].
+pub(crate) const HISTORY_DEVICE_COLUMNS: &str =
+  "COALESCE(d.is_active, 1) AS is_active, d.last_seen_at";
+
+/// The rest of a history read, after its columns: every record dated on or
+/// after the one bound date, grouped by device and oldest first, which is the
+/// order [`group_by_device`] expects. `device_id` is ASCII, so both engines
+/// order it the same way.
+pub(crate) const HISTORY_FROM: &str = "FROM storage_health_daily_records s
+  LEFT JOIN storage_devices d ON d.id = s.device_id
+  WHERE s.date >= ?
+  ORDER BY s.device_id, s.date";
+
+/// The stored spelling of a local date.
+fn date_key(date: NaiveDate) -> String {
+  date.format("%Y-%m-%d").to_string()
+}
+
+/// Folds rows ordered by device and date into one history per device.
+pub(crate) fn group_by_device(
+  rows: impl IntoIterator<Item = (StorageHealthRecord, bool, Option<String>)>,
+) -> Vec<StorageHealthDeviceHistory> {
+  let mut histories: Vec<StorageHealthDeviceHistory> = Vec::new();
+  for (record, is_active, last_seen_at) in rows {
+    match histories.last_mut() {
+      Some(history) if history.device_id == record.device_id => {
+        history.records.push(record);
+      }
+      _ => histories.push(StorageHealthDeviceHistory {
+        device_id: record.device_id.clone(),
+        is_active,
+        last_seen_at,
+        records: vec![record],
+      }),
+    }
+  }
+  histories
+}
+
+/// One `storage_health_daily_records` row joined with its device labels, as
+/// both readers select it.
+fn record_from_row(
+  row: &sqlx::sqlite::SqliteRow,
+) -> Result<StorageHealthRecord, sqlx::Error> {
+  let warning_reasons = row
+    .try_get::<Option<String>, _>("warning_reasons")?
+    .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+    .unwrap_or_default();
+
+  Ok(StorageHealthRecord {
+    device_id: row.try_get("device_id")?,
+    display_name: row.try_get("display_name")?,
+    model: row.try_get("model")?,
+    protocol: row.try_get("protocol")?,
+    capacity_bytes: from_i64(row.try_get("capacity_bytes")?),
+    date: row.try_get("date")?,
+    health_status: parse_health_status(&row.try_get::<String, _>("health_status")?),
+    warning_level: parse_warning_level(&row.try_get::<String, _>("warning_level")?),
+    temperature_celsius: row
+      .try_get::<Option<f64>, _>("temperature_celsius")?
+      .map(|value| value as f32),
+    power_on_hours: from_i64(row.try_get("power_on_hours")?),
+    percentage_used: row
+      .try_get::<Option<f64>, _>("percentage_used")?
+      .map(|value| value as f32),
+    available_spare_percent: row
+      .try_get::<Option<f64>, _>("available_spare_percent")?
+      .map(|value| value as f32),
+    reallocated_sector_count: from_i64(row.try_get("reallocated_sector_count")?),
+    current_pending_sector_count: from_i64(row.try_get("current_pending_sector_count")?),
+    offline_uncorrectable_count: from_i64(row.try_get("offline_uncorrectable_count")?),
+    media_errors: from_i64(row.try_get("media_errors")?),
+    error_log_entries: from_i64(row.try_get("error_log_entries")?),
+    unsafe_shutdown_count: from_i64(row.try_get("unsafe_shutdown_count")?),
+    host_writes_bytes: from_i64(row.try_get("host_writes_bytes")?),
+    warning_reasons,
+    collected_at: row.try_get("collected_at")?,
+  })
 }
 
 async fn insert_daily_records_in_transaction(
@@ -232,9 +315,10 @@ async fn insert_daily_records_in_transaction(
         media_errors,
         error_log_entries,
         unsafe_shutdown_count,
+        host_writes_bytes,
         collected_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       ON CONFLICT(device_id, date) DO UPDATE SET
         health_status = excluded.health_status,
         warning_level = excluded.warning_level,
@@ -249,6 +333,7 @@ async fn insert_daily_records_in_transaction(
         media_errors = excluded.media_errors,
         error_log_entries = excluded.error_log_entries,
         unsafe_shutdown_count = excluded.unsafe_shutdown_count,
+        host_writes_bytes = excluded.host_writes_bytes,
         collected_at = excluded.collected_at
       "#,
     )
@@ -267,6 +352,7 @@ async fn insert_daily_records_in_transaction(
     .bind(to_i64(record.media_errors))
     .bind(to_i64(record.error_log_entries))
     .bind(to_i64(record.unsafe_shutdown_count))
+    .bind(to_i64(record.host_writes_bytes))
     .bind(record.collected_at)
     .execute(&mut **tx)
     .await?;
@@ -382,6 +468,7 @@ mod tests {
         media_errors INTEGER,
         error_log_entries INTEGER,
         unsafe_shutdown_count INTEGER,
+        host_writes_bytes INTEGER,
         collected_at TEXT NOT NULL,
         UNIQUE(device_id, date),
         FOREIGN KEY(device_id) REFERENCES storage_devices(id)
@@ -424,6 +511,7 @@ mod tests {
       media_errors: None,
       error_log_entries: None,
       unsafe_shutdown_count: None,
+      host_writes_bytes: None,
       warning_reasons: vec!["test reason".to_string()],
       collected_at: "2026-05-10T00:00:00Z".to_string(),
     }
@@ -676,5 +764,69 @@ mod tests {
         .iter()
         .any(|record| record.device_id == "disk-b" && record.date == "2026-05-13")
     );
+  }
+
+  #[tokio::test]
+  async fn records_since_returns_each_devices_days_with_gaps_and_inactive_devices() {
+    let _dir = setup_test_db().await;
+    let pool = db::get_pool().await.unwrap();
+
+    insert_daily_records(
+      vec![device_record("disk-a")],
+      vec![
+        record("disk-a", "2026-05-08"),
+        record("disk-a", "2026-05-10"),
+        // 2026-05-11 is missing: the app did not run that day.
+        record("disk-a", "2026-05-12"),
+      ],
+    )
+    .await
+    .unwrap();
+    insert_daily_records(
+      vec![device_record("disk-b")],
+      vec![record("disk-b", "2026-05-10")],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE storage_devices SET is_active = 0 WHERE id = 'disk-b'")
+      .execute(&pool)
+      .await
+      .unwrap();
+
+    let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+    let histories = records_since(since).await.unwrap();
+
+    let ids: Vec<&str> = histories.iter().map(|h| h.device_id.as_str()).collect();
+    assert_eq!(ids, vec!["disk-a", "disk-b"]);
+
+    let disk_a = &histories[0];
+    assert!(disk_a.is_active);
+    assert_eq!(disk_a.last_seen_at.as_deref(), Some("2026-05-10T00:00:00Z"));
+    let dates: Vec<&str> = disk_a.records.iter().map(|r| r.date.as_str()).collect();
+    assert_eq!(
+      dates,
+      vec!["2026-05-10", "2026-05-12"],
+      "days before `since` are left out and a missing day stays missing"
+    );
+    assert_eq!(disk_a.records[0].display_name, "Device disk-a");
+    assert_eq!(disk_a.records[0].percentage_used, None);
+
+    let disk_b = &histories[1];
+    assert!(!disk_b.is_active, "an inactive device keeps its history");
+    assert_eq!(disk_b.records.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn records_since_returns_empty_when_table_missing() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:")
+      .await
+      .expect("in-memory sqlite pool");
+
+    let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+    let histories = records_since_from_pool(&pool, since)
+      .await
+      .expect("missing table must not be an error");
+
+    assert!(histories.is_empty());
   }
 }

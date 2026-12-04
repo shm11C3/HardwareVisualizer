@@ -11,6 +11,8 @@
 //!   [`crate::database`]. It does not share the
 //!   collector's history bag; that decoupling is the point of #1407.
 
+#![cfg_attr(not(test), deny(unused_crate_dependencies))]
+
 pub mod database;
 
 pub mod archive;

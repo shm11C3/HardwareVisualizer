@@ -132,7 +132,7 @@ pub(super) async fn connect() -> Result<NamedPipeClient, String> {
 }
 
 fn protected_path(path: &Path) -> Result<PathBuf, String> {
-  let resolved = crate::platform::windows::process_elevation::protected_file_path(path)?
+  let resolved = crate::platform::windows::protected_path::protected_file_path(path)?
     .ok_or("Privileged sensor input must be under Program Files")?;
 
   for ancestor in path.ancestors() {
@@ -153,8 +153,7 @@ fn validate_directory_acl(path: &Path, first_check: AclCheck) -> Result<(), Stri
 
   while let Some(directory) = parent {
     let last =
-      crate::platform::windows::process_elevation::protected_file_path(directory)?
-        .is_none();
+      crate::platform::windows::protected_path::protected_file_path(directory)?.is_none();
 
     let handle = std::fs::OpenOptions::new()
       .read(true)
@@ -205,7 +204,7 @@ pub(crate) fn protected_file(path: &Path) -> Result<(PathBuf, std::fs::File), St
 fn verify_opened_path(expected: &Path, file: &std::fs::File) -> Result<(), String> {
   reject_reparse(&file.metadata().map_err(|e| e.to_string())?)?;
   let handle = HANDLE(file.as_raw_handle());
-  let actual = crate::platform::windows::process_elevation::final_path_for_handle(handle)
+  let actual = crate::platform::windows::protected_path::final_path_for_handle(handle)
     .map_err(|error| error.to_string())?;
 
   if Path::new(&actual) != expected {
@@ -512,9 +511,9 @@ mod tests {
   #[test]
   fn opened_file_must_match_the_resolved_path() {
     let file = tempfile::NamedTempFile::new().unwrap();
-    let actual = crate::platform::windows::process_elevation::final_path_for_handle(
-      HANDLE(file.as_file().as_raw_handle()),
-    )
+    let actual = crate::platform::windows::protected_path::final_path_for_handle(HANDLE(
+      file.as_file().as_raw_handle(),
+    ))
     .unwrap();
     let resolved = Path::new(&actual);
 

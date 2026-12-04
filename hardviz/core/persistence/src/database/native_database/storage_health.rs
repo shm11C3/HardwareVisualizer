@@ -49,14 +49,18 @@
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::local_retention_cutoff;
+use chrono::NaiveDate;
+
+use super::archive_sql::{date_key, local_retention_cutoff};
 use super::binding::sqlite_real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use crate::database::storage_health::{
-  from_i64, parse_health_status, parse_warning_level, to_i64,
+  HISTORY_DEVICE_COLUMNS, HISTORY_FROM, RECORD_COLUMNS, from_i64, group_by_device,
+  parse_health_status, parse_warning_level, to_i64,
 };
 use hardviz_core::models::hardware::{
-  StorageDeviceRecord, StorageHealthRecord, StorageHealthRecordDraft,
+  StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
+  StorageHealthRecordDraft,
 };
 
 const RECORDS_TABLE: &str = "storage_health_daily_records";
@@ -173,27 +177,7 @@ pub async fn latest_records(
 ) -> Result<Vec<StorageHealthRecord>, NativeDatabaseError> {
   let display_name = "COALESCE(d.display_name, s.device_id)";
   let sql = format!(
-    "SELECT
-       s.device_id,
-       {display_name} AS display_name,
-       d.model,
-       d.protocol,
-       d.capacity_bytes,
-       s.date,
-       s.health_status,
-       s.warning_level,
-       s.warning_reasons,
-       s.temperature_celsius,
-       s.power_on_hours,
-       s.percentage_used,
-       s.available_spare_percent,
-       s.reallocated_sector_count,
-       s.current_pending_sector_count,
-       s.offline_uncorrectable_count,
-       s.media_errors,
-       s.error_log_entries,
-       s.unsafe_shutdown_count,
-       s.collected_at
+    "SELECT {RECORD_COLUMNS}
      FROM storage_health_daily_records s
      INNER JOIN (
        SELECT device_id, MAX(date) AS date
@@ -221,30 +205,7 @@ pub async fn latest_records(
         NativeDatabaseError::duckdb("prepare the storage health query", error)
       })?;
       let rows = statement
-        .query_map([], |row| {
-          Ok(StoredRow {
-            device_id: row.get(0)?,
-            display_name: row.get(1)?,
-            model: row.get(2)?,
-            protocol: row.get(3)?,
-            capacity_bytes: row.get(4)?,
-            date: row.get(5)?,
-            health_status: row.get(6)?,
-            warning_level: row.get(7)?,
-            warning_reasons: row.get(8)?,
-            temperature_celsius: row.get(9)?,
-            power_on_hours: row.get(10)?,
-            percentage_used: row.get(11)?,
-            available_spare_percent: row.get(12)?,
-            reallocated_sector_count: row.get(13)?,
-            current_pending_sector_count: row.get(14)?,
-            offline_uncorrectable_count: row.get(15)?,
-            media_errors: row.get(16)?,
-            error_log_entries: row.get(17)?,
-            unsafe_shutdown_count: row.get(18)?,
-            collected_at: row.get(19)?,
-          })
-        })
+        .query_map([], StoredRow::decode)
         .map_err(|error| {
           NativeDatabaseError::duckdb("run the storage health query", error)
         })?
@@ -253,6 +214,46 @@ pub async fn latest_records(
           NativeDatabaseError::duckdb("decode a storage health row", error)
         })?;
       Ok(rows.into_iter().map(StoredRow::into_record).collect())
+    })
+    .await
+}
+
+/// Every device's daily records dated `since` or later, active or not.
+///
+/// The SQLite read with the same column list, filter and order, folded by the
+/// same [`group_by_device`]. `HISTORY_FROM` orders by the ASCII `device_id`,
+/// so the `NOCASE` difference in the module header does not reach it.
+pub async fn records_since(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  since: NaiveDate,
+) -> Result<Vec<StorageHealthDeviceHistory>, NativeDatabaseError> {
+  let sql = format!("SELECT {RECORD_COLUMNS}, {HISTORY_DEVICE_COLUMNS} {HISTORY_FROM}");
+  let since = date_key(since);
+  database
+    .request_read(cancellation, move |context| {
+      context.check_cancelled()?;
+      let mut statement = context.connection().prepare(&sql).map_err(|error| {
+        NativeDatabaseError::duckdb("prepare the storage health history query", error)
+      })?;
+      let rows = statement
+        .query_map(params![since.as_str()], |row| {
+          Ok((
+            StoredRow::decode(row)?,
+            row.get::<_, i64>(RECORD_COLUMN_COUNT)? != 0,
+            row.get::<_, Option<String>>(RECORD_COLUMN_COUNT + 1)?,
+          ))
+        })
+        .map_err(|error| {
+          NativeDatabaseError::duckdb("run the storage health history query", error)
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+          NativeDatabaseError::duckdb("decode a storage health history row", error)
+        })?;
+      Ok(group_by_device(rows.into_iter().map(
+        |(row, is_active, last_seen_at)| (row.into_record(), is_active, last_seen_at),
+      )))
     })
     .await
 }
@@ -279,10 +280,43 @@ struct StoredRow {
   media_errors: Option<i64>,
   error_log_entries: Option<i64>,
   unsafe_shutdown_count: Option<i64>,
+  host_writes_bytes: Option<i64>,
   collected_at: String,
 }
 
+/// How many columns [`StoredRow::decode`] reads; columns a reader selects
+/// after the record start at this index.
+const RECORD_COLUMN_COUNT: usize = 21;
+
 impl StoredRow {
+  /// The first [`RECORD_COLUMN_COUNT`] columns of a storage health read, in the order both
+  /// readers select them.
+  fn decode(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
+    Ok(Self {
+      device_id: row.get(0)?,
+      display_name: row.get(1)?,
+      model: row.get(2)?,
+      protocol: row.get(3)?,
+      capacity_bytes: row.get(4)?,
+      date: row.get(5)?,
+      health_status: row.get(6)?,
+      warning_level: row.get(7)?,
+      warning_reasons: row.get(8)?,
+      temperature_celsius: row.get(9)?,
+      power_on_hours: row.get(10)?,
+      percentage_used: row.get(11)?,
+      available_spare_percent: row.get(12)?,
+      reallocated_sector_count: row.get(13)?,
+      current_pending_sector_count: row.get(14)?,
+      offline_uncorrectable_count: row.get(15)?,
+      media_errors: row.get(16)?,
+      error_log_entries: row.get(17)?,
+      unsafe_shutdown_count: row.get(18)?,
+      host_writes_bytes: row.get(19)?,
+      collected_at: row.get(20)?,
+    })
+  }
+
   /// The narrowing the sqlx reader performs, restated over the same values:
   /// a negative or oversized count becomes `None` rather than a wrapped
   /// number, a REAL is narrowed back to the `f32` the collector produced, and
@@ -308,6 +342,7 @@ impl StoredRow {
       media_errors: from_i64(self.media_errors),
       error_log_entries: from_i64(self.error_log_entries),
       unsafe_shutdown_count: from_i64(self.unsafe_shutdown_count),
+      host_writes_bytes: from_i64(self.host_writes_bytes),
       warning_reasons: self
         .warning_reasons
         .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
@@ -399,9 +434,10 @@ fn insert_in(
          media_errors,
          error_log_entries,
          unsafe_shutdown_count,
+         host_writes_bytes,
          collected_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (device_id, date) DO UPDATE SET
          health_status = excluded.health_status,
          warning_level = excluded.warning_level,
@@ -416,6 +452,7 @@ fn insert_in(
          media_errors = excluded.media_errors,
          error_log_entries = excluded.error_log_entries,
          unsafe_shutdown_count = excluded.unsafe_shutdown_count,
+         host_writes_bytes = excluded.host_writes_bytes,
          collected_at = excluded.collected_at",
     )
     .map_err(|error| {
@@ -448,6 +485,7 @@ fn insert_in(
         to_i64(record.media_errors),
         to_i64(record.error_log_entries),
         to_i64(record.unsafe_shutdown_count),
+        to_i64(record.host_writes_bytes),
         record.collected_at.as_str()
       ])
       .map_err(|error| {
