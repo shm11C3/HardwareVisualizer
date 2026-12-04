@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use hardviz_core::models::{
-  GpuMetric, MetricsSnapshot, MotherboardFanSpeed, MotherboardTemperature,
-  SensorTemperature,
+  ExternalComponentGuidanceCandidate, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
+  MotherboardTemperature, SensorTemperature,
 };
 use tauri::Manager as _;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -33,23 +33,26 @@ pub struct WindowAdapter {
 
 #[derive(Clone, Default)]
 struct LatestWindowSnapshot {
-  inner: Arc<Mutex<Option<MetricsSnapshot>>>,
+  inner: Arc<Mutex<Option<Arc<MetricsSnapshot>>>>,
 }
 
 impl LatestWindowSnapshot {
-  fn store(&self, snapshot: MetricsSnapshot) {
+  fn store(&self, snapshot: Arc<MetricsSnapshot>) {
     if let Ok(mut latest) = self.inner.lock() {
       latest.replace(snapshot);
     }
   }
 
-  fn load(&self) -> Option<MetricsSnapshot> {
+  fn load(&self) -> Option<Arc<MetricsSnapshot>> {
     self.inner.lock().ok().and_then(|latest| latest.clone())
   }
 }
 
 impl WindowAdapter {
-  pub fn setup(app_handle: tauri::AppHandle, mut rx: Receiver<MetricsSnapshot>) -> Self {
+  pub fn setup(
+    app_handle: tauri::AppHandle,
+    mut rx: Receiver<Arc<MetricsSnapshot>>,
+  ) -> Self {
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let latest_snapshot = LatestWindowSnapshot::default();
     let latest_for_task = latest_snapshot.clone();
@@ -59,9 +62,8 @@ impl WindowAdapter {
         tokio::select! {
           result = rx.recv() => match result {
             Ok(snapshot) => {
-              let snapshot = to_window_snapshot(snapshot);
-              latest_for_task.store(snapshot.clone());
-              emit_snapshot(&app_handle, snapshot);
+              latest_for_task.store(Arc::clone(&snapshot));
+              emit_snapshot(&app_handle, &snapshot);
             }
             Err(RecvError::Lagged(skipped)) => {
               log_warn!(
@@ -90,11 +92,11 @@ impl WindowAdapter {
 
   pub fn emit_latest_if_visible(&self, app_handle: &tauri::AppHandle) {
     if let Some(snapshot) = self.latest_snapshot.load() {
-      emit_snapshot(app_handle, snapshot);
+      emit_snapshot(app_handle, &snapshot);
     }
   }
 
-  pub(crate) fn latest_snapshot(&self) -> Option<MetricsSnapshot> {
+  pub(crate) fn latest_snapshot(&self) -> Option<Arc<MetricsSnapshot>> {
     self.latest_snapshot.load()
   }
 
@@ -104,24 +106,23 @@ impl WindowAdapter {
   }
 }
 
-fn to_window_snapshot(mut snapshot: MetricsSnapshot) -> MetricsSnapshot {
-  snapshot.processes.clear();
-  snapshot
-}
-
-fn emit_snapshot(app_handle: &tauri::AppHandle, mut snapshot: MetricsSnapshot) {
+fn emit_snapshot(app_handle: &tauri::AppHandle, snapshot: &MetricsSnapshot) {
   if !should_emit_for_main_window(main_window_state(app_handle)) {
     return;
   }
 
   let (temp_unit, acknowledged_keys) = current_window_preferences(app_handle);
-  if let Some(guidance) = app_handle.try_state::<Arc<ExternalComponentGuidanceState>>() {
-    snapshot.external_component_guidance_candidates = guidance.unsuppressed_candidates(
-      snapshot.external_component_guidance_candidates,
+  let guidance_candidates = if let Some(guidance) =
+    app_handle.try_state::<Arc<ExternalComponentGuidanceState>>()
+  {
+    guidance.unsuppressed_candidates(
+      snapshot.external_component_guidance_candidates.clone(),
       &acknowledged_keys,
-    );
-  }
-  let payload = to_hardware_monitor_update(snapshot, &temp_unit);
+    )
+  } else {
+    snapshot.external_component_guidance_candidates.clone()
+  };
+  let payload = to_hardware_monitor_update(snapshot, guidance_candidates, &temp_unit);
   if let Err(e) = payload.emit(app_handle) {
     log_warn!(
       &format!("failed to emit HardwareMonitorUpdate event: {e}"),
@@ -168,14 +169,15 @@ fn current_window_preferences(
 }
 
 fn to_hardware_monitor_update(
-  snapshot: MetricsSnapshot,
+  snapshot: &MetricsSnapshot,
+  guidance_candidates: Vec<ExternalComponentGuidanceCandidate>,
   temp_unit: &TemperatureUnit,
 ) -> HardwareMonitorUpdate {
   let power_draw = snapshot.power_draw;
   HardwareMonitorUpdate {
     cpu_usage: snapshot.cpu_usage,
     memory_usage: snapshot.memory_usage,
-    processors_usage: snapshot.processors_usage,
+    processors_usage: snapshot.processors_usage.clone(),
     cpu_power_watts: power_draw.cpu_watts,
     gpu_power_watts: power_draw.gpu_watts,
     ane_power_watts: power_draw.ane_watts,
@@ -183,7 +185,7 @@ fn to_hardware_monitor_update(
     cpu_power_support: snapshot.cpu_power_support.into(),
     gpus: snapshot
       .gpus
-      .into_iter()
+      .iter()
       .map(|g| to_gpu_monitor_data(g, temp_unit))
       .collect(),
     cpu_temperature: snapshot
@@ -191,22 +193,21 @@ fn to_hardware_monitor_update(
       .map(|t| convert_temperature(t, temp_unit)),
     sensor_temperatures: snapshot
       .sensor_temperatures
-      .into_iter()
+      .iter()
       .map(|s| to_sensor_name_value(s, temp_unit))
       .collect(),
     motherboard_temperatures: snapshot
       .motherboard_temperatures
-      .into_iter()
+      .iter()
       .map(|s| to_motherboard_temperature_value(s, temp_unit))
       .collect(),
     motherboard_fan_speeds: snapshot
       .motherboard_fan_speeds
-      .into_iter()
+      .iter()
       .map(to_motherboard_fan_speed_value)
       .collect(),
     motherboard_fan_support: snapshot.motherboard_fan_support.into(),
-    external_component_guidance_candidates: snapshot
-      .external_component_guidance_candidates
+    external_component_guidance_candidates: guidance_candidates
       .into_iter()
       .map(Into::into)
       .collect(),
@@ -214,22 +215,22 @@ fn to_hardware_monitor_update(
 }
 
 fn to_sensor_name_value(
-  sensor: SensorTemperature,
+  sensor: &SensorTemperature,
   temp_unit: &TemperatureUnit,
 ) -> NameValue {
   NameValue {
-    name: sensor.name,
+    name: sensor.name.clone(),
     value: convert_temperature(sensor.temperature, temp_unit) as i32,
   }
 }
 
-fn to_gpu_monitor_data(g: GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitorData {
+fn to_gpu_monitor_data(g: &GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitorData {
   GpuMonitorData {
-    gpu_id: g.gpu_id,
-    gpu_name: g.gpu_name,
+    gpu_id: g.gpu_id.clone(),
+    gpu_name: g.gpu_name.clone(),
     gpu_usage: g.gpu_usage,
     gpu_temperature: g.gpu_temperature.map(|t| convert_temperature(t, temp_unit)),
-    gpu_source: g.gpu_source,
+    gpu_source: g.gpu_source.clone(),
     gpu_dedicated_memory_usage_kb: g.gpu_dedicated_memory_usage_kb,
     gpu_cooler_level: g.gpu_cooler_level,
   }
@@ -237,22 +238,22 @@ fn to_gpu_monitor_data(g: GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitorD
 
 /// Convert raw °C from Core into the user's preferred unit, rounded.
 fn to_motherboard_temperature_value(
-  sensor: MotherboardTemperature,
+  sensor: &MotherboardTemperature,
   temp_unit: &TemperatureUnit,
 ) -> MotherboardTemperatureValue {
   MotherboardTemperatureValue {
-    name: sensor.name,
+    name: sensor.name.clone(),
     value: convert_temperature(sensor.temperature, temp_unit) as i32,
-    source: sensor.source,
+    source: sensor.source.clone(),
   }
 }
 
-fn to_motherboard_fan_speed_value(fan: MotherboardFanSpeed) -> MotherboardFanSpeedValue {
+fn to_motherboard_fan_speed_value(fan: &MotherboardFanSpeed) -> MotherboardFanSpeedValue {
   MotherboardFanSpeedValue {
-    name: fan.name,
+    name: fan.name.clone(),
     rpm: fan.rpm,
     status: fan.status.into(),
-    source: fan.source,
+    source: fan.source.clone(),
   }
 }
 
@@ -300,6 +301,17 @@ mod tests {
     }
   }
 
+  fn to_update(
+    snapshot: &MetricsSnapshot,
+    temp_unit: &TemperatureUnit,
+  ) -> HardwareMonitorUpdate {
+    to_hardware_monitor_update(
+      snapshot,
+      snapshot.external_component_guidance_candidates.clone(),
+      temp_unit,
+    )
+  }
+
   #[test]
   fn translation_preserves_top_level_fields() {
     let snap = MetricsSnapshot {
@@ -319,7 +331,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Celsius);
+    let update = to_update(&snap, &TemperatureUnit::Celsius);
     assert_eq!(update.cpu_usage, 12.5);
     assert_eq!(update.memory_usage, 67.0);
     assert_eq!(update.processors_usage, vec![10.0, 20.0, 30.0, 40.0]);
@@ -333,7 +345,7 @@ mod tests {
     let mut snapshot = make_snapshot(0.0);
     snapshot.power_draw.cpu_watts = Some(10.1);
     snapshot.power_draw.gpu_watts = Some(2.2);
-    let update = to_hardware_monitor_update(snapshot, &TemperatureUnit::Fahrenheit);
+    let update = to_update(&snapshot, &TemperatureUnit::Fahrenheit);
 
     assert_eq!(update.cpu_power_watts, Some(10.1));
     assert_eq!(update.gpu_power_watts, Some(2.2));
@@ -363,7 +375,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Celsius);
+    let update = to_update(&snap, &TemperatureUnit::Celsius);
     assert_eq!(update.gpus.len(), 2);
     assert_eq!(update.gpus[0].gpu_id, "pci:0:2.0");
     assert_eq!(update.gpus[0].gpu_name, "RTX 4090");
@@ -402,7 +414,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Fahrenheit);
+    let update = to_update(&snap, &TemperatureUnit::Fahrenheit);
     assert_eq!(update.gpus[0].gpu_temperature, Some(212.0));
   }
 
@@ -433,7 +445,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Celsius);
+    let update = to_update(&snap, &TemperatureUnit::Celsius);
     assert_eq!(update.gpus[0].gpu_temperature, Some(66.0));
   }
 
@@ -464,7 +476,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Fahrenheit);
+    let update = to_update(&snap, &TemperatureUnit::Fahrenheit);
     assert!(update.gpus[0].gpu_usage.is_none());
     assert!(update.gpus[0].gpu_temperature.is_none());
     assert!(update.gpus[0].gpu_dedicated_memory_usage_kb.is_none());
@@ -499,7 +511,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Fahrenheit);
+    let update = to_update(&snap, &TemperatureUnit::Fahrenheit);
     assert_eq!(update.cpu_temperature, Some(122.0));
     assert_eq!(update.sensor_temperatures.len(), 2);
     assert_eq!(update.sensor_temperatures[0].name, "CPUZ");
@@ -530,7 +542,7 @@ mod tests {
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     };
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Celsius);
+    let update = to_update(&snap, &TemperatureUnit::Celsius);
     assert_eq!(update.cpu_temperature, Some(50.0));
     assert_eq!(update.sensor_temperatures[0].value, 50);
   }
@@ -564,7 +576,7 @@ mod tests {
       optional_sensor_providers: Default::default(),
     };
 
-    let update = to_hardware_monitor_update(snap, &TemperatureUnit::Fahrenheit);
+    let update = to_update(&snap, &TemperatureUnit::Fahrenheit);
 
     assert_eq!(update.motherboard_temperatures.len(), 1);
     assert_eq!(update.motherboard_temperatures[0].name, "SYSTIN");
@@ -631,40 +643,13 @@ mod tests {
     let latest = LatestWindowSnapshot::default();
     assert!(latest.load().is_none());
 
-    latest.store(make_snapshot(1.0));
-    latest.store(make_snapshot(2.0));
+    latest.store(Arc::new(make_snapshot(1.0)));
+    let second = Arc::new(make_snapshot(2.0));
+    latest.store(Arc::clone(&second));
 
-    assert_eq!(latest.load().unwrap().cpu_usage, 2.0);
-  }
-
-  #[test]
-  fn window_snapshot_omits_process_samples() {
-    let mut snapshot = make_snapshot(1.0);
-    let candidate =
-      hardviz_core::models::ExternalComponentGuidanceCandidate::pawnio_cpu_package_temperature(
-        "PawnIOLib.dll not found".to_string(),
-      );
-    snapshot
-      .processes
-      .push(hardviz_core::models::ProcessSample {
-        pid: 42,
-        name: "test-process".into(),
-        cpu_usage: 5.0,
-        memory_kb: 1024.0,
-        run_time_secs: 60,
-        gpu_usage: None,
-      });
-    snapshot
-      .external_component_guidance_candidates
-      .push(candidate.clone());
-
-    let snapshot = to_window_snapshot(snapshot);
-
-    assert!(snapshot.processes.is_empty());
-    assert_eq!(
-      snapshot.external_component_guidance_candidates,
-      vec![candidate]
-    );
+    let loaded = latest.load().unwrap();
+    assert_eq!(loaded.cpu_usage, 2.0);
+    assert!(Arc::ptr_eq(&loaded, &second));
   }
 
   #[test]
@@ -678,13 +663,13 @@ mod tests {
     snapshot
       .external_component_guidance_candidates
       .push(candidate.clone());
-    let update = to_hardware_monitor_update(snapshot, &TemperatureUnit::Celsius);
+    let update = to_update(&snapshot, &TemperatureUnit::Celsius);
     assert_eq!(
       update.external_component_guidance_candidates[0].key,
       candidate.key
     );
     assert!(
-      to_hardware_monitor_update(make_snapshot(2.0), &TemperatureUnit::Celsius)
+      to_update(&make_snapshot(2.0), &TemperatureUnit::Celsius)
         .external_component_guidance_candidates
         .is_empty()
     );

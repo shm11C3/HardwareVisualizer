@@ -358,7 +358,8 @@ impl ArchiveTracker {
     self.dirty
   }
 
-  fn ingest(&mut self, snapshot: MetricsSnapshot) {
+  fn ingest(&mut self, snapshot: impl std::borrow::Borrow<MetricsSnapshot>) {
+    let snapshot = snapshot.borrow();
     self.dirty = true;
     self.tick_counter = self.tick_counter.saturating_add(1);
     push_capped(&mut self.cpu_history, snapshot.cpu_usage);
@@ -376,39 +377,51 @@ impl ArchiveTracker {
       self.cores = snapshot.processors_usage.len() as f32;
     }
 
-    for gpu in snapshot.gpus {
-      self.gpu_name_map.insert(gpu.gpu_id.clone(), gpu.gpu_name);
-      if let Some(usage) = gpu.gpu_usage {
-        push_capped(
+    for gpu in &snapshot.gpus {
+      match self.gpu_name_map.get_mut(&gpu.gpu_id) {
+        Some(existing) if *existing == gpu.gpu_name => {}
+        Some(existing) => existing.clone_from(&gpu.gpu_name),
+        None => {
           self
-            .gpu_usage_histories
-            .entry(gpu.gpu_id.clone())
-            .or_default(),
-          usage,
-        );
+            .gpu_name_map
+            .insert(gpu.gpu_id.clone(), gpu.gpu_name.clone());
+        }
+      }
+      if let Some(usage) = gpu.gpu_usage {
+        if let Some(history) = self.gpu_usage_histories.get_mut(&gpu.gpu_id) {
+          push_capped(history, usage);
+        } else {
+          let mut history = VecDeque::new();
+          push_capped(&mut history, usage);
+          self.gpu_usage_histories.insert(gpu.gpu_id.clone(), history);
+        }
       }
       if let Some(temperature) = gpu.gpu_temperature {
-        push_capped_i32(
+        if let Some(history) = self.gpu_temperature_histories.get_mut(&gpu.gpu_id) {
+          push_capped_i32(history, temperature as i32);
+        } else {
+          let mut history = VecDeque::new();
+          push_capped_i32(&mut history, temperature as i32);
           self
             .gpu_temperature_histories
-            .entry(gpu.gpu_id.clone())
-            .or_default(),
-          temperature as i32,
-        );
+            .insert(gpu.gpu_id.clone(), history);
+        }
       }
       if let Some(memory_kb) = gpu.gpu_dedicated_memory_usage_kb {
-        push_capped_i32(
+        if let Some(history) = self.gpu_dedicated_memory_histories.get_mut(&gpu.gpu_id) {
+          push_capped_i32(history, memory_kb as i32);
+        } else {
+          let mut history = VecDeque::new();
+          push_capped_i32(&mut history, memory_kb as i32);
           self
             .gpu_dedicated_memory_histories
-            .entry(gpu.gpu_id.clone())
-            .or_default(),
-          memory_kb as i32,
-        );
+            .insert(gpu.gpu_id.clone(), history);
+        }
       }
     }
 
-    self.ingest_fan_speeds(snapshot.motherboard_fan_speeds);
-    self.update_process_accumulators(snapshot.processes);
+    self.ingest_fan_speeds(&snapshot.motherboard_fan_speeds);
+    self.update_process_accumulators(&snapshot.processes);
   }
 
   /// Fold one snapshot's live fan readings into the per-fan rolling
@@ -416,20 +429,26 @@ impl ArchiveTracker {
   /// an Inactive Fan Reading (0 RPM) is stored as the real observation it
   /// is, an Invalid Fan Reading contributes nothing, and a missing reading
   /// stays absent. None of them collapse into each other.
-  fn ingest_fan_speeds(&mut self, fan_speeds: Vec<MotherboardFanSpeed>) {
-    let mut reported: HashSet<String> = HashSet::with_capacity(fan_speeds.len());
+  fn ingest_fan_speeds(&mut self, fan_speeds: &[MotherboardFanSpeed]) {
+    let mut reported: HashSet<&str> = HashSet::with_capacity(fan_speeds.len());
 
     for fan in fan_speeds {
-      let rpm = archivable_fan_rpm(&fan);
-      reported.insert(fan.name.clone());
-      push_capped_optional_u32(self.fan_rpm_histories.entry(fan.name).or_default(), rpm);
+      let rpm = archivable_fan_rpm(fan);
+      reported.insert(fan.name.as_str());
+      if let Some(history) = self.fan_rpm_histories.get_mut(&fan.name) {
+        push_capped_optional_u32(history, rpm);
+      } else {
+        let mut history = VecDeque::new();
+        push_capped_optional_u32(&mut history, rpm);
+        self.fan_rpm_histories.insert(fan.name.clone(), history);
+      }
     }
 
     // A fan the provider stopped reporting still ages through its own
     // window, so its last reading cannot be re-archived minute after
     // minute once the sensor is gone.
     for (name, history) in self.fan_rpm_histories.iter_mut() {
-      if !reported.contains(name) {
+      if !reported.contains(name.as_str()) {
         push_capped_optional_u32(history, None);
       }
     }
@@ -442,7 +461,7 @@ impl ArchiveTracker {
       .retain(|_, history| history.iter().any(Option::is_some));
   }
 
-  fn update_process_accumulators(&mut self, samples: Vec<ProcessSample>) {
+  fn update_process_accumulators(&mut self, samples: &[ProcessSample]) {
     let now = self.tick_counter;
 
     // Age out accumulators that haven't been refreshed within the
@@ -477,7 +496,9 @@ impl ArchiveTracker {
         entry.memory_kb_history.clear();
         entry.gpu_usage = ProcessGpuUsageSpan::default();
       }
-      entry.name = sample.name;
+      if entry.name != sample.name {
+        entry.name.clone_from(&sample.name);
+      }
       entry.run_time_secs = sample.run_time_secs;
       entry.last_seen_tick = now;
       push_capped(&mut entry.cpu_history, sample.cpu_usage);
