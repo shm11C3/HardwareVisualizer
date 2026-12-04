@@ -324,9 +324,6 @@ impl SwitchBotMeterProvider {
       {
         observed.discovered.remove(&oldest_id);
       }
-      observed
-        .reported_other_devices
-        .retain(|id| observed.discovered.contains_key(id));
     }
     observed.discovered.insert(
       device_id.to_string(),
@@ -346,19 +343,11 @@ impl SwitchBotMeterProvider {
       // launch. Reporting no ambient source until the choice is made is
       // the honest state.
       None => {
-        return record_ignored_device(
-          &mut observed.reported_other_devices,
-          &observed.discovered,
-          device_id,
-        );
+        return record_ignored_device(&mut observed.reported_other_devices, device_id);
       }
       Some(bound) if bound == device_id => ObservationOutcome::Recorded,
       Some(_) => {
-        return record_ignored_device(
-          &mut observed.reported_other_devices,
-          &observed.discovered,
-          device_id,
-        );
+        return record_ignored_device(&mut observed.reported_other_devices, device_id);
       }
     };
 
@@ -381,21 +370,13 @@ impl Default for SwitchBotMeterProvider {
 
 fn record_ignored_device(
   reported: &mut HashSet<String>,
-  discovered: &HashMap<String, DiscoveredSensor>,
   device_id: &str,
 ) -> ObservationOutcome {
-  if reported.contains(device_id) {
+  if reported.contains(device_id) || reported.len() >= MAX_TRACKED_DEVICES {
     return ObservationOutcome::IgnoredKnownDevice;
   }
-  if reported.len() >= MAX_TRACKED_DEVICES {
-    reported.retain(|id| discovered.contains_key(id));
-  }
-  if reported.len() < MAX_TRACKED_DEVICES {
-    reported.insert(device_id.to_string());
-    ObservationOutcome::IgnoredNewDevice
-  } else {
-    ObservationOutcome::IgnoredKnownDevice
-  }
+  reported.insert(device_id.to_string());
+  ObservationOutcome::IgnoredNewDevice
 }
 
 impl EnvironmentalSensorProvider for SwitchBotMeterProvider {
@@ -1061,5 +1042,36 @@ mod tests {
       observed.discovered.contains_key(METER_A),
       "bound device must not be evicted by flood of unrelated meters"
     );
+  }
+
+  #[test]
+  fn discovery_eviction_does_not_reset_ignored_device_warning_budget() {
+    let provider = SwitchBotMeterProvider::unbound();
+    let count = MAX_TRACKED_DEVICES + 1;
+
+    // First round: up to MAX_TRACKED_DEVICES emit IgnoredNewDevice, and the
+    // overflow entry suppresses warnings once the budget is full.
+    let mut new_warnings = 0usize;
+    for index in 0..count {
+      let id = format!("ee0000{:06x}", index);
+      if provider.observe(&id, frame(23.0), at(index as i64))
+        == ObservationOutcome::IgnoredNewDevice
+      {
+        new_warnings += 1;
+      }
+    }
+    assert_eq!(new_warnings, MAX_TRACKED_DEVICES);
+
+    // Second round cycling all 257 meters within the freshness window:
+    // discovery evictions must never re-arm IgnoredNewDevice warnings.
+    for index in 0..count {
+      let id = format!("ee0000{:06x}", index);
+      let outcome = provider.observe(&id, frame(23.5), at((count + index) as i64));
+      assert_eq!(
+        outcome,
+        ObservationOutcome::IgnoredKnownDevice,
+        "eviction must not re-enable warning logs for meter {id}"
+      );
+    }
   }
 }
