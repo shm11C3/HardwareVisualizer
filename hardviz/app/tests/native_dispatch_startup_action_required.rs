@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use hardviz_persistence::archive_data::ProcessStatData;
 use hardviz_persistence::database::db;
-use hardviz_persistence::database::dispatch;
+use hardviz_persistence::database::dispatch::{self, DispatchError};
 use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths,
 };
@@ -57,8 +57,8 @@ fn startup_action_required_refuses_dispatch_consumers() {
     )
     .await;
     assert!(
-      write.is_err(),
-      "dispatch must refuse writes when startup entered ActionRequired"
+      matches!(write, Err(DispatchError::NativeUnavailable { .. })),
+      "dispatch must refuse writes with DispatchError::NativeUnavailable when startup entered ActionRequired, got {write:?}"
     );
   });
 }
