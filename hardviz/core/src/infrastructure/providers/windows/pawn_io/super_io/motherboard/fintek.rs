@@ -18,7 +18,9 @@
 //!
 //! No other external sensor source was used.
 
-use super::super::access::{chip_id, is_absent_id, should_withhold_ite_exit, slot_ports};
+use super::super::access::{chip_id, is_absent_id};
+#[cfg(test)]
+use super::super::access::{should_withhold_ite_exit, slot_ports};
 use super::super::fintek::{
   F71889_HM_T1_SOURCE_SELECT_REGISTER, F71889_HM_VENDOR_ID_HIGH_REGISTER,
   F71889_HM_VENDOR_ID_LOW_REGISTER, FINTEK_HARDWARE_MONITOR_LDN,
@@ -33,17 +35,22 @@ use super::super::fintek::{
   is_fintek_hardware_monitor_powered_down, is_fintek_vendor_id,
 };
 use super::super::nuvoton::fan_speed_status_from_rpm;
+#[cfg(test)]
 use super::{
-  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, ChipFailure, HM_BASE_HIGH_REGISTER,
-  HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER, LOGICAL_DEVICE_SELECT_REGISTER,
-  LpcIoOps, MotherboardSensorError, SlotProbe, SuperIoBackend, SuperIoVendor,
-  enter_nuvoton, exit_nuvoton,
+  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, SlotProbe, enter_nuvoton, exit_nuvoton,
 };
+use super::{
+  ChipFailure, HM_BASE_HIGH_REGISTER, HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER,
+  LOGICAL_DEVICE_SELECT_REGISTER, LpcIoOps, MotherboardSensorError, SuperIoBackend,
+  SuperIoVendor,
+};
+#[cfg(test)]
+use crate::log_debug;
+use crate::log_warn;
 use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
   SensorSupport,
 };
-use crate::{log_debug, log_warn};
 
 const FINTEK_CONFIGURATION_EXIT_FAILURE_CONTEXT: &str = "Fintek config exit failed";
 
@@ -193,8 +200,22 @@ fn discover_matched_chip(
   })
 }
 
+impl DetectedFintekSlot {
+  pub(super) fn exit_failure_error(&self, exit_error: String) -> MotherboardSensorError {
+    // The raw ID is always recorded in diagnostics.
+    ChipFailure::fintek(
+      self.profile,
+      format!(
+        "{FINTEK_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error} (raw chip ID 0x{:04X})",
+        self.raw_chip_id
+      ),
+    )
+    .into()
+  }
+}
+
 /// Match the chip ID read in step 2 and run steps 3-6 on a match.
-fn discover_identified_chip(
+pub(super) fn discover_identified_chip(
   client: &impl LpcIoOps,
   slot: u8,
   id_high: u8,
@@ -264,6 +285,7 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
   /// entry-key or exit write leaves the exit unconfirmed, matched or not,
   /// even when the best-effort exit after a failed entry succeeds
   /// ("Rediscovery eligibility").
+  #[cfg(test)]
   pub(super) fn probe_slot(client: &C, slot: u8) -> SlotProbe<DetectedFintekSlot> {
     let Some((index_port, _data_port)) = slot_ports(slot) else {
       return SlotProbe::exited(Ok(None));
@@ -1727,12 +1749,15 @@ mod tests {
       };
 
     assert!(failure.is_unsupported());
-    // The ITE keys reach slot 0 only.
+    // Neither an 0xAA exit nor any ITE key ever reaches slot 1.
+    assert_eq!(bus.count(Op::ConfigKey(0x4E, 0xAA)), 0);
     assert_eq!(bus.count(Op::ConfigKey(0x4E, 0x01)), 0);
     assert_eq!(bus.count(Op::ConfigKey(0x2E, 0x01)), 1);
+    assert_eq!(bus.count(Op::SelectSlot(1)), 1);
     let ops = bus.ops();
     let last_slot1 = ops.iter().rposition(|op| *op == Op::SelectSlot(1)).unwrap();
-    // The Fintek probe is the last one on slot 1 and ends without an exit.
+    // The unified Winbond-lineage probe is the only visit on slot 1 and ends
+    // without an exit.
     assert_eq!(
       ops[last_slot1..],
       [
@@ -2150,7 +2175,7 @@ mod tests {
       let failure = request(&backend, &mut sampler, 0).unwrap_err();
       assert!(failure.is_eligible_for_rediscovery());
       assert_eq!(
-        sampler.rediscovery.lock().owed_cleanup().owed(1),
+        sampler.rediscovery.lock_owed_cleanup().owed(1),
         Some(ConfigurationSequence::NuvotonLineage)
       );
       assert_eq!(buses[0].count(Op::FindBars), 0);
@@ -2177,20 +2202,20 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(ops[6], Op::SelectSlot(0));
         assert_eq!(buses[1].count(Op::FindBars), 1);
-        assert!(sampler.rediscovery.lock().owed_cleanup().owed(1).is_none());
+        assert!(sampler.rediscovery.lock_owed_cleanup().owed(1).is_none());
       }
     }
   }
 
-  /// "Synthetic cases": slot 1 owes cleanup because a Fintek entry write
-  /// failed before the ID read; the cleanup reads `0x8733`. No exit write is
-  /// issued, the cleanup is complete, and detection continues with step 2.
+  /// "Synthetic cases": slot 1 owes cleanup because a Winbond-lineage entry
+  /// write failed before the ID read; the cleanup reads `0x8733`. No exit
+  /// write is issued, the cleanup is complete, and detection continues with
+  /// step 2 (also issuing zero `0xAA` writes on slot 1).
   #[test]
   fn fixture_withheld_cleanup_exit_completes_the_cleanup() {
     let first = FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733)));
-    // The bank 4 and source-selected Nuvoton probes enter slot 1 first; the
-    // third entry on that slot is the Fintek probe's.
-    first.fail_nth_entry_on_slot.set(Some((1, 3)));
+    // The unified Winbond-lineage probe enters slot 1 once.
+    first.fail_nth_entry_on_slot.set(Some((1, 1)));
     let (backend, buses) = fintek_backend(vec![
       first,
       FakeBus::new(None, Some(FakeChip::with_chip_id(0x8733))),
@@ -2200,37 +2225,32 @@ mod tests {
     let failure = request(&backend, &mut sampler, 0).unwrap_err();
     assert!(failure.is_eligible_for_rediscovery());
     assert_eq!(failure.to_string(), "simulated entry key failure");
-    // Detection 1: both Nuvoton probes complete on slot 1 (ID read, then
-    // exit). The Fintek probe's second entry key fails before any ID read;
-    // its best-effort exit follows, and no ITE probe runs.
+    // Detection 1: the single Winbond-lineage entry fails before any ID read;
+    // no blind 0xAA exit and no ITE probe reach slot 1.
     let ops = buses[0].ops();
     let slot1_visits: Vec<usize> = ops
       .iter()
       .enumerate()
       .filter_map(|(index, op)| (*op == Op::SelectSlot(1)).then_some(index))
       .collect();
-    assert_eq!(slot1_visits.len(), 3, "{ops:?}");
-    for window in slot1_visits.windows(2) {
-      let visit = &ops[window[0]..window[1]];
-      assert!(visit.contains(&Op::ConfigRead(0x20)), "{visit:?}");
-      assert_eq!(visit.last(), Some(&Op::ConfigKey(0x4E, 0xAA)), "{visit:?}");
-    }
+    assert_eq!(slot1_visits.len(), 1, "{ops:?}");
     assert_eq!(
-      ops[slot1_visits[2]..],
+      ops[slot1_visits[0]..],
       [
         Op::SelectSlot(1),
         Op::ConfigKey(0x4E, 0x87),
         Op::ConfigKey(0x4E, 0x87),
-        Op::ConfigKey(0x4E, 0xAA),
       ]
     );
+    assert_eq!(buses[0].count(Op::ConfigKey(0x4E, 0xAA)), 0);
     assert_eq!(buses[0].count(Op::ConfigKey(0x4E, 0x01)), 0);
     assert_eq!(
-      sampler.rediscovery.lock().owed_cleanup().owed(1),
+      sampler.rediscovery.lock_owed_cleanup().owed(1),
       Some(ConfigurationSequence::NuvotonLineage)
     );
 
-    // No path exists, so detection 2 ends not eligible after its scan.
+    // No path exists, so detection 2 ends not eligible after its scan, with
+    // zero 0xAA writes on slot 1 across both cleanup and scan.
     assert!(
       request(&backend, &mut sampler, 2_000)
         .unwrap_err()
@@ -2248,6 +2268,7 @@ mod tests {
         Op::SelectSlot(0),
       ]
     );
-    assert!(sampler.rediscovery.lock().owed_cleanup().owed(1).is_none());
+    assert_eq!(buses[1].count(Op::ConfigKey(0x4E, 0xAA)), 0);
+    assert!(sampler.rediscovery.lock_owed_cleanup().owed(1).is_none());
   }
 }

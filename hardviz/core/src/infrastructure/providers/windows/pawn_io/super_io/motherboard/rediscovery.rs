@@ -39,7 +39,7 @@ pub(super) fn rediscovery_delay(failure_count: u32) -> Duration {
 
 /// The configuration-mode key sequence a probe wrote to a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ConfigurationSequence {
+pub(in super::super) enum ConfigurationSequence {
   /// Winbond/Nuvoton lineage: `0x87`, `0x87` to enter, `0xAA` to exit.
   NuvotonLineage,
   /// ITE MB PnP: the slot's four entry keys, then register `0x02` = `0x02`.
@@ -76,19 +76,22 @@ impl ConfigurationSequence {
 /// sampler recreation or a discarded path does not clear it; only a
 /// successful restore does. It never blocks caching a path.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct OwedCleanup {
+pub(in super::super) struct OwedCleanup {
   slots: [Option<ConfigurationSequence>; 2],
   winbond_bank_restore: Option<WinbondOwedBankRestore>,
 }
 
 impl OwedCleanup {
-  pub(super) fn record(&mut self, slot: u8, sequence: ConfigurationSequence) {
-    if let Some(owed) = self.slots.get_mut(usize::from(slot)) {
+  pub(in super::super) fn record(&mut self, slot: u8, sequence: ConfigurationSequence) {
+    if let Some(owed) = self.slots.get_mut(usize::from(slot))
+      && owed.is_none()
+    {
+      // Preserve an unresolved debt on this slot until cleanup confirms it.
       *owed = Some(sequence);
     }
   }
 
-  pub(super) fn owed(&self, slot: u8) -> Option<ConfigurationSequence> {
+  pub(in super::super) fn owed(&self, slot: u8) -> Option<ConfigurationSequence> {
     self.slots.get(usize::from(slot)).copied().flatten()
   }
 
@@ -119,7 +122,7 @@ impl OwedCleanup {
 /// write and counts as complete, and a failed ID read gets no exit write and
 /// keeps the cleanup owed. Any failure stops the attempt with the cleanup
 /// still owed, so no path can be cached.
-pub(super) fn run_owed_cleanup(
+pub(in super::super) fn run_owed_cleanup(
   client: &impl LpcIoOps,
   owed: &mut OwedCleanup,
 ) -> Result<(), MotherboardSensorError> {
@@ -190,8 +193,10 @@ enum CadenceEvent {
   DiscardedPath { at: Instant },
 }
 
-/// The cadence state of the current monitoring session plus the owed cleanup
-/// that outlives it.
+/// The cadence state of the current monitoring session.
+///
+/// Owed cleanup lives in a separate lock on [`SharedRediscovery`] so hardware
+/// I/O, DLL loading, and ISA mutex waits never hold the cadence state lock.
 #[derive(Debug)]
 pub(super) struct RediscoveryState {
   session: u64,
@@ -202,7 +207,6 @@ pub(super) struct RediscoveryState {
   /// The session's most recent failure, reported unchanged while no attempt
   /// is due (R3).
   last_failure: Option<MotherboardSensorError>,
-  owed_cleanup: OwedCleanup,
 }
 
 impl RediscoveryState {
@@ -212,10 +216,6 @@ impl RediscoveryState {
       failure_count: 0,
       last_event: None,
       last_failure: None,
-      owed_cleanup: OwedCleanup {
-        slots: [None, None],
-        winbond_bank_restore: None,
-      },
     }
   }
 
@@ -225,15 +225,6 @@ impl RediscoveryState {
 
   pub(super) const fn failure_count(&self) -> u32 {
     self.failure_count
-  }
-
-  pub(super) fn owed_cleanup_mut(&mut self) -> &mut OwedCleanup {
-    &mut self.owed_cleanup
-  }
-
-  #[cfg(test)]
-  pub(super) const fn owed_cleanup(&self) -> &OwedCleanup {
-    &self.owed_cleanup
   }
 
   /// The event the next attempt waits from and the delay it waits (R2, R4,
@@ -328,20 +319,44 @@ impl RediscoveryState {
   }
 }
 
-/// A handle to cadence state shared by every sampler of one owner.
+/// A handle to cadence state and owed cleanup shared by every sampler of one
+/// owner.
+///
+/// The cadence lock (`state`) is strictly in-memory and never held across DLL
+/// loading, ISA mutex waits, or port I/O. `owed_cleanup` is locked only after
+/// the ISA bus mutex is held, so it never blocks cadence queries or session
+/// teardown.
 #[derive(Debug, Clone)]
-pub(super) struct SharedRediscovery(Arc<Mutex<RediscoveryState>>);
+pub(in super::super) struct SharedRediscovery {
+  state: Arc<Mutex<RediscoveryState>>,
+  owed_cleanup: Arc<Mutex<OwedCleanup>>,
+}
 
 impl SharedRediscovery {
   pub(super) fn new() -> Self {
-    Self(Arc::new(Mutex::new(RediscoveryState::new())))
+    Self {
+      state: Arc::new(Mutex::new(RediscoveryState::new())),
+      owed_cleanup: Arc::new(Mutex::new(OwedCleanup::default())),
+    }
   }
 
   pub(super) fn lock(&self) -> MutexGuard<'_, RediscoveryState> {
     self
-      .0
+      .state
       .lock()
       .unwrap_or_else(|poisoned| poisoned.into_inner())
+  }
+
+  pub(in super::super) fn lock_owed_cleanup(&self) -> MutexGuard<'_, OwedCleanup> {
+    self
+      .owed_cleanup
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+  }
+
+  #[cfg(test)]
+  pub(super) fn try_lock_state(&self) -> bool {
+    self.state.try_lock().is_ok()
   }
 }
 
@@ -349,7 +364,7 @@ impl SharedRediscovery {
 static PROCESS_REDISCOVERY: LazyLock<SharedRediscovery> =
   LazyLock::new(SharedRediscovery::new);
 
-pub(super) fn process_rediscovery() -> SharedRediscovery {
+pub(in super::super) fn process_rediscovery() -> SharedRediscovery {
   PROCESS_REDISCOVERY.clone()
 }
 
@@ -523,6 +538,7 @@ mod tests {
   use super::super::super::super::client::{ACCESS_ISABUS_MUTEX, MutexError};
   use super::super::{
     ActiveMotherboardSensors, MotherboardSamplerCore, MotherboardSensorError,
+    SuperIoBackend,
   };
   use super::test_support::{BusEvent, TestBackend};
   use super::*;
@@ -741,7 +757,7 @@ mod tests {
     }
 
     fn owed(&self, slot: u8) -> Option<ConfigurationSequence> {
-      self.rediscovery.lock().owed_cleanup().owed(slot)
+      self.rediscovery.lock_owed_cleanup().owed(slot)
     }
 
     /// Requests every `step_ms` from `from_ms` to `to_ms` inclusive.
@@ -1246,8 +1262,7 @@ mod tests {
     fixture.slot(1).chip_id.set(0x8733);
     fixture
       .rediscovery
-      .lock()
-      .owed_cleanup_mut()
+      .lock_owed_cleanup()
       .record(1, ConfigurationSequence::Ite);
     let mut sampler = fixture.sampler();
 
@@ -1273,8 +1288,7 @@ mod tests {
     fixture.slot(1).chip_id.set(UNMATCHED);
     fixture
       .rediscovery
-      .lock()
-      .owed_cleanup_mut()
+      .lock_owed_cleanup()
       .record(1, ConfigurationSequence::Ite);
     let mut sampler = fixture.sampler();
 
@@ -1300,8 +1314,7 @@ mod tests {
     fixture.slot(1).fail_id_read.set(true);
     fixture
       .rediscovery
-      .lock()
-      .owed_cleanup_mut()
+      .lock_owed_cleanup()
       .record(1, ConfigurationSequence::Ite);
     let mut sampler = fixture.sampler();
 
@@ -1534,6 +1547,130 @@ mod tests {
     assert_eq!(
       state.next_attempt_at(),
       Some(start + Duration::from_secs(30))
+    );
+  }
+
+  #[test]
+  fn with_exit_failure_preserves_variant_guidance_and_classification() {
+    let hardware_state =
+      MotherboardSensorError::synthetic_nuvoton_failure(true, "CR28 locked");
+    assert!(!hardware_state.offers_pawnio_guidance());
+    let hardware_with_exit =
+      hardware_state.with_exit_failure("; exit failed: io".to_string());
+    assert!(!hardware_with_exit.offers_pawnio_guidance());
+    assert!(hardware_with_exit.to_string().contains("; exit failed: io"));
+
+    let wrapped_hardware =
+      MotherboardSensorError::synthetic_ite_failure(true, "inactive LDN")
+        .exit_unconfirmed()
+        .with_exit_failure("; exit failed: io".to_string());
+    assert!(!wrapped_hardware.offers_pawnio_guidance());
+    assert!(wrapped_hardware.is_eligible_for_rediscovery());
+    assert!(wrapped_hardware.to_string().contains("; exit failed: io"));
+
+    let unsupported = MotherboardSensorError::Unsupported
+      .with_exit_failure("; exit failed: io".to_string());
+    assert!(!unsupported.offers_pawnio_guidance());
+    assert!(unsupported.is_eligible_for_rediscovery());
+    assert!(unsupported.to_string().contains("; exit failed: io"));
+
+    let pending = MotherboardSensorError::RediscoveryPending
+      .with_exit_failure("; exit failed: io".to_string());
+    assert!(!pending.offers_pawnio_guidance());
+    assert!(pending.is_eligible_for_rediscovery());
+    assert!(pending.to_string().contains("; exit failed: io"));
+
+    let mutex_err = timeout().with_exit_failure("; exit failed: io".to_string());
+    assert!(mutex_err.offers_pawnio_guidance());
+    assert!(mutex_err.is_eligible_for_rediscovery());
+    assert!(mutex_err.to_string().contains("; exit failed: io"));
+  }
+
+  #[test]
+  fn slot1_withhold_ids_never_write_0xaa_during_discovery() {
+    for protected_id in [0x8733_u16, 0x8790, 0x8695, 0x8883] {
+      let fixture = Fixture::new();
+      fixture.slot(1).chip_id.set(protected_id);
+      let mut sampler = fixture.sampler();
+
+      let failure = fixture.request(&mut sampler, 0).unwrap_err();
+      assert!(failure.is_unsupported(), "0x{protected_id:04X}: {failure}");
+
+      let events = fixture.backend.events.borrow();
+      assert!(
+        !events.iter().any(|event| matches!(
+          event,
+          BusEvent::KeyWrite {
+            slot: 1,
+            value: 0xAA
+          } | BusEvent::ConfigWrite {
+            slot: 1,
+            register: 0x02,
+            ..
+          }
+        )),
+        "slot 1 ID 0x{protected_id:04X} must not receive 0xAA or ITE exit: {events:?}"
+      );
+      assert_eq!(fixture.owed(1), None);
+    }
+  }
+
+  #[test]
+  fn discovery_and_sampling_do_not_hold_cadence_lock_across_backend_io() {
+    struct LockCheckingBackend {
+      inner: TestBackend<ScriptedClient>,
+      rediscovery: SharedRediscovery,
+      open_saw_unlocked: Rc<Cell<bool>>,
+      acquire_saw_unlocked: Rc<Cell<bool>>,
+    }
+
+    impl SuperIoBackend for LockCheckingBackend {
+      type Client = ScriptedClient;
+      type IsaGuard = test_support::TestGuard;
+
+      fn now(&self) -> Instant {
+        self.inner.now()
+      }
+
+      fn open_lpc_io(&self) -> Result<Self::Client, MotherboardSensorError> {
+        self
+          .open_saw_unlocked
+          .set(self.open_saw_unlocked.get() && self.rediscovery.try_lock_state());
+        self.inner.open_lpc_io()
+      }
+
+      fn acquire_isa_bus(&self) -> Result<Self::IsaGuard, MutexError> {
+        self
+          .acquire_saw_unlocked
+          .set(self.acquire_saw_unlocked.get() && self.rediscovery.try_lock_state());
+        self.inner.acquire_isa_bus()
+      }
+    }
+
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(D802);
+    let open_saw_unlocked = Rc::new(Cell::new(true));
+    let acquire_saw_unlocked = Rc::new(Cell::new(true));
+    let backend = LockCheckingBackend {
+      inner: fixture.backend.clone(),
+      rediscovery: fixture.rediscovery.clone(),
+      open_saw_unlocked: Rc::clone(&open_saw_unlocked),
+      acquire_saw_unlocked: Rc::clone(&acquire_saw_unlocked),
+    };
+    let mut sampler = MotherboardSamplerCore::new(backend, fixture.rediscovery.clone());
+
+    fixture.backend.set_ms(0);
+    assert!(sampler.sample().is_ok());
+    fixture.backend.set_ms(1_600);
+    assert!(sampler.sample().is_ok());
+
+    assert!(
+      open_saw_unlocked.get(),
+      "cadence lock must not be held during PawnIO open"
+    );
+    assert!(
+      acquire_saw_unlocked.get(),
+      "cadence lock must not be held during ISA mutex acquire"
     );
   }
 }

@@ -15,7 +15,9 @@
 //!
 //! No other external sensor source was used.
 
-use super::super::access::{chip_id, is_absent_id, slot_ports};
+use super::super::access::{chip_id, is_absent_id};
+#[cfg(test)]
+use super::super::access::{should_withhold_ite_exit, slot_ports};
 use super::super::nuvoton::fan_speed_status_from_rpm;
 use super::super::nuvoton_smiovt::{
   NCT6776_CR1C_REGISTER, NCT6776_CR24_REGISTER, NCT6776_CR26_REGISTER,
@@ -28,12 +30,15 @@ use super::super::nuvoton_smiovt::{
   is_smiovt_fan_routed, is_smiovt_hardware_monitor_active, is_usable_smiovt_hm_base,
   nuvoton_smiovt_profile, select_smiovt_temperatures, smiovt_vendor_id,
 };
+#[cfg(test)]
 use super::{
-  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, ChipFailure, HM_BANK_SELECT_REGISTER,
-  HM_BASE_HIGH_REGISTER, HM_BASE_LOW_REGISTER, LDN_ACTIVATION_REGISTER,
-  LOGICAL_DEVICE_SELECT_REGISTER, LpcIoOps, MotherboardSensorError,
-  NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT, NUVOTON_HARDWARE_MONITOR_LDN, SlotProbe,
-  SuperIoBackend, enter_nuvoton, exit_nuvoton, read_nuvoton_hm_byte,
+  CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, SlotProbe, enter_nuvoton, exit_nuvoton,
+};
+use super::{
+  ChipFailure, HM_BANK_SELECT_REGISTER, HM_BASE_HIGH_REGISTER, HM_BASE_LOW_REGISTER,
+  LDN_ACTIVATION_REGISTER, LOGICAL_DEVICE_SELECT_REGISTER, LpcIoOps,
+  MotherboardSensorError, NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT,
+  NUVOTON_HARDWARE_MONITOR_LDN, SuperIoBackend, read_nuvoton_hm_byte,
   write_nuvoton_hm_byte,
 };
 use crate::log_warn;
@@ -83,14 +88,27 @@ impl ChipFailure {
   }
 }
 
-/// Configuration-mode steps 2-7 of "Detection" for a slot already selected
-/// and in configuration mode.
-fn discover_in_configuration_mode(
+impl DetectedSmiovtSlot {
+  pub(super) fn exit_failure_error(&self, exit_error: String) -> MotherboardSensorError {
+    // The raw ID is always recorded in diagnostics.
+    ChipFailure::nuvoton_smiovt(
+      self.profile,
+      format!(
+        "{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error} (raw chip ID 0x{:04X})",
+        self.raw_chip_id
+      ),
+    )
+    .into()
+  }
+}
+
+/// Match the chip ID read in step 2 and run steps 3-7 on a match.
+pub(super) fn discover_identified_chip(
   client: &impl LpcIoOps,
   slot: u8,
+  id_high: u8,
+  id_low: u8,
 ) -> Result<Option<DetectedSmiovtSlot>, MotherboardSensorError> {
-  let id_high = client.superio_inb(CHIP_ID_HIGH_REGISTER)?;
-  let id_low = client.superio_inb(CHIP_ID_LOW_REGISTER)?;
   if is_absent_id(id_high, id_low) {
     return Ok(None);
   }
@@ -269,9 +287,11 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
 
   /// "Detection" for one slot. The caller holds the ISA mutex. Once the slot
   /// is selected, configuration mode is exited on every path, including a
-  /// failed entry key write ("Detection" step 8). A failed entry-key or exit
-  /// write leaves the exit unconfirmed even when the best-effort exit after
-  /// a failed entry succeeds ("Rediscovery eligibility").
+  /// failed entry key write ("Detection" step 8), except on slot 1 when the
+  /// chip ID is in the `superio-access.md` withhold set. A failed entry-key
+  /// or exit write leaves the exit unconfirmed even when the best-effort exit
+  /// after a failed entry succeeds ("Rediscovery eligibility").
+  #[cfg(test)]
   pub(super) fn probe_slot(client: &C, slot: u8) -> SlotProbe<DetectedSmiovtSlot> {
     let Some((index_port, _data_port)) = slot_ports(slot) else {
       return SlotProbe::exited(Ok(None));
@@ -282,8 +302,13 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
       return SlotProbe::exited(Err(reason.into()));
     }
     if let Err(entry_error) = enter_nuvoton(client, index_port) {
-      // Best-effort exit; the entry failure stays the primary error.
       let error = MotherboardSensorError::from(entry_error);
+      if slot == 1 {
+        // Without a chip ID on slot 1, do not issue a blind 0xAA exit write
+        // that could hit a protected secondary ITE controller.
+        return SlotProbe::unconfirmed(error);
+      }
+      // Best-effort exit on slot 0; the entry failure stays the primary error.
       return SlotProbe::unconfirmed(match exit_nuvoton(client, index_port) {
         Ok(()) => error,
         Err(exit_error) => {
@@ -291,22 +316,27 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
         }
       });
     }
-    let result = discover_in_configuration_mode(client, slot);
+    let id_bytes = client
+      .superio_inb(CHIP_ID_HIGH_REGISTER)
+      .and_then(|high| Ok((high, client.superio_inb(CHIP_ID_LOW_REGISTER)?)));
+    if let Ok((id_high, id_low)) = id_bytes
+      && should_withhold_ite_exit(slot, chip_id(id_high, id_low))
+    {
+      return SlotProbe::ExitWithheld;
+    }
+    let result =
+      id_bytes
+        .map_err(MotherboardSensorError::from)
+        .and_then(|(id_high, id_low)| {
+          discover_identified_chip(client, slot, id_high, id_low)
+        });
     let exit_result = exit_nuvoton(client, index_port);
 
     match (result, exit_result) {
       (result, Ok(())) => SlotProbe::exited(result),
-      (Ok(Some(detected)), Err(exit_error)) => SlotProbe::unconfirmed(
-        // The raw ID is always recorded in diagnostics.
-        ChipFailure::nuvoton_smiovt(
-          detected.profile,
-          format!(
-            "{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error} (raw chip ID 0x{:04X})",
-            detected.raw_chip_id
-          ),
-        )
-        .into(),
-      ),
+      (Ok(Some(detected)), Err(exit_error)) => {
+        SlotProbe::unconfirmed(detected.exit_failure_error(exit_error))
+      }
       (Ok(None), Err(exit_error)) => SlotProbe::unconfirmed(
         format!("{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error}").into(),
       ),
@@ -1111,10 +1141,11 @@ mod tests {
 
   #[test]
   fn failed_smiovt_exit_skips_the_ite_probe_on_that_slot() {
-    // Exit 1 is the bank 4 probe (no profile for 0xC333), exit 2 the
-    // source-selected probe. The fake panics on any ITE key or CR02 write.
+    // The unified Winbond-lineage probe dispatches directly to the
+    // source-selected path on its single entry. The fake panics on any ITE
+    // key or CR02 write.
     let chip = FakeSmiovtChip::nct6776();
-    chip.fail_exit_call.set(Some(2));
+    chip.fail_exit_call.set(Some(1));
     chip.fail_select_slot.set(Some(1));
     let mut owed = OwedCleanup::default();
 
@@ -1123,7 +1154,7 @@ mod tests {
       Ok(_) => panic!("discovery should fail"),
       Err(failure) => failure,
     };
-    assert_eq!(chip.exit_calls.get(), 2);
+    assert_eq!(chip.exit_calls.get(), 1);
 
     // `superio-access.md` rev 5: the unconfirmed exit ends the attempt
     // before slot 1, and slot 0 owes a Nuvoton-lineage cleanup.
@@ -1140,8 +1171,8 @@ mod tests {
   }
 
   #[test]
-  fn failed_bank4_probe_exit_skips_the_rest_of_that_slot() {
-    let chip = FakeSmiovtChip::nct6776();
+  fn failed_unmatched_winbond_lineage_exit_skips_the_rest_of_that_slot() {
+    let chip = FakeSmiovtChip::with_chip_id(0xC338);
     chip.fail_exit_call.set(Some(1));
     chip.fail_select_slot.set(Some(1));
 
@@ -1153,7 +1184,7 @@ mod tests {
       .is_err()
     );
 
-    // Neither the source-selected nor the ITE probe ran on slot 0.
+    // Only the chip ID was read and no ITE probe ran on slot 0.
     assert_eq!(chip.exit_calls.get(), 1);
     assert_eq!(chip.config_reads.borrow().as_slice(), &[0x20, 0x21]);
   }
@@ -1179,8 +1210,8 @@ mod tests {
       Err(failure) => failure,
     };
 
-    // Bank 4, source-selected, Fintek and Winbond probes each exit with 0xAA.
-    assert_eq!(chip.exit_calls.get(), 4);
+    // One shared Winbond-lineage probe exits with 0xAA before the ITE probe.
+    assert_eq!(chip.exit_calls.get(), 1);
     assert_eq!(
       chip.ite_probe_writes.borrow().as_slice(),
       &[(0x00, 0x01), (0x00, 0x55), (0x00, 0x55), (0x02, 0x02)]
@@ -1191,39 +1222,28 @@ mod tests {
 
   #[test]
   fn unconfirmed_exit_without_a_profile_match_stays_retryable() {
-    // Exits 1 and 2 are the Nuvoton probes, exit 3 the Fintek probe, exit 4
-    // the Winbond probe.
-    for (failing_exit, context) in [
-      (1, NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT),
-      (2, NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT),
-      (3, "Fintek config exit failed"),
-      (4, "Winbond config exit failed"),
-    ] {
-      let chip = unmatched_chip_with_recorded_ite_probe();
-      chip.fail_exit_call.set(Some(failing_exit));
+    let chip = unmatched_chip_with_recorded_ite_probe();
+    chip.fail_exit_call.set(Some(1));
 
-      let failure = match super::super::ActiveMotherboardSensors::discover(
-        &chip,
-        &mut OwedCleanup::default(),
-      ) {
-        Ok(_) => panic!("discovery should fail"),
-        Err(failure) => failure,
-      };
+    let failure = match super::super::ActiveMotherboardSensors::discover(
+      &chip,
+      &mut OwedCleanup::default(),
+    ) {
+      Ok(_) => panic!("discovery should fail"),
+      Err(failure) => failure,
+    };
 
-      // The ITE probe is skipped in this attempt ...
-      assert!(
-        chip.ite_probe_writes.borrow().is_empty(),
-        "exit {failing_exit}"
-      );
-      // ... and the failure is retried so a later attempt can reach it.
-      assert!(failure.is_eligible_for_rediscovery(), "exit {failing_exit}");
-      assert!(failure.offers_pawnio_guidance(), "exit {failing_exit}");
-      assert_eq!(
-        failure.to_string(),
-        format!("{context}: simulated config exit failure"),
-        "exit {failing_exit}"
-      );
-    }
+    // The ITE probe is skipped in this attempt ...
+    assert!(chip.ite_probe_writes.borrow().is_empty());
+    // ... and the failure is retried so a later attempt can reach it.
+    assert!(failure.is_eligible_for_rediscovery());
+    assert!(failure.offers_pawnio_guidance());
+    assert_eq!(
+      failure.to_string(),
+      format!(
+        "{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: simulated config exit failure"
+      )
+    );
   }
 
   #[test]

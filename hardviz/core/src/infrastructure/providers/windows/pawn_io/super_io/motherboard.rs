@@ -28,10 +28,10 @@ mod supply_voltages;
 mod winbond;
 
 use fintek::ActiveFintekSensors;
+use rediscovery::SharedRediscovery;
 pub(crate) use rediscovery::end_motherboard_monitoring_session;
-use rediscovery::{
-  ConfigurationSequence, OwedCleanup, SharedRediscovery, process_rediscovery,
-  run_owed_cleanup,
+pub(super) use rediscovery::{
+  ConfigurationSequence, OwedCleanup, process_rediscovery, run_owed_cleanup,
 };
 use smiovt::ActiveNuvotonSmiovtSensors;
 use winbond::ActiveWinbondSensors;
@@ -129,9 +129,12 @@ pub(crate) enum MotherboardSensorError {
   /// A failure after which an entry-key or exit write was not confirmed on a
   /// slot, including a failed owed cleanup. The attempt stopped probing and
   /// the slot owes cleanup, so the failure is eligible for rediscovery. Text
-  /// and guidance come from the wrapped failure.
-  #[error(transparent)]
-  ExitUnconfirmed(Box<MotherboardSensorError>),
+  /// and guidance come from the wrapped failure, plus any appended exit suffix.
+  #[error("{source}{}", exit_suffix.as_deref().unwrap_or(""))]
+  ExitUnconfirmed {
+    source: Box<MotherboardSensorError>,
+    exit_suffix: Option<String>,
+  },
   /// `superio-access.md` rev 5 R3: a path was discarded while the session
   /// has no failure, and the next discovery attempt is not due yet. No
   /// PawnIO access failed, so it offers no install or permission guidance.
@@ -155,7 +158,7 @@ impl MotherboardSensorError {
   /// PawnIO, so no PawnIO component can fix it.
   pub(crate) fn offers_pawnio_guidance(&self) -> bool {
     match self {
-      Self::ExitUnconfirmed(inner) => inner.offers_pawnio_guidance(),
+      Self::ExitUnconfirmed { source, .. } => source.offers_pawnio_guidance(),
       other => !matches!(
         other,
         Self::Unsupported
@@ -185,7 +188,7 @@ impl MotherboardSensorError {
         matches!(error, MutexError::Timeout { .. } | MutexError::Wait { .. })
       }
       Self::Chip(failure) => failure.requires_rediscovery,
-      Self::ExitUnconfirmed(_) | Self::RediscoveryPending => true,
+      Self::ExitUnconfirmed { .. } | Self::RediscoveryPending => true,
       Self::Unsupported | Self::Unclassified(_) => false,
     }
   }
@@ -211,18 +214,45 @@ impl MotherboardSensorError {
     if self.is_eligible_for_rediscovery() {
       self
     } else {
-      Self::ExitUnconfirmed(Box::new(self))
+      Self::ExitUnconfirmed {
+        source: Box::new(self),
+        exit_suffix: None,
+      }
     }
   }
 
-  /// Append the text of a configuration exit that also failed.
+  /// Append the text of a configuration exit that also failed while preserving
+  /// the wrapped variant's guidance and rediscovery classification.
   fn with_exit_failure(self, suffix: String) -> Self {
     match self {
       Self::Chip(mut failure) => {
         failure.detail.push_str(&suffix);
         Self::Chip(failure)
       }
-      other => Self::Unclassified(format!("{other}{suffix}")),
+      Self::Unclassified(mut detail) => {
+        detail.push_str(&suffix);
+        Self::Unclassified(detail)
+      }
+      Self::ExitUnconfirmed {
+        source,
+        mut exit_suffix,
+      } => match *source {
+        Self::Chip(_) | Self::Unclassified(_) => Self::ExitUnconfirmed {
+          source: Box::new(source.with_exit_failure(suffix)),
+          exit_suffix,
+        },
+        other => {
+          exit_suffix.get_or_insert_default().push_str(&suffix);
+          Self::ExitUnconfirmed {
+            source: Box::new(other),
+            exit_suffix,
+          }
+        }
+      },
+      other => Self::ExitUnconfirmed {
+        source: Box::new(other),
+        exit_suffix: Some(suffix),
+      },
     }
   }
 }
@@ -549,10 +579,10 @@ impl<B: SuperIoBackend> MotherboardSamplerCore<B> {
     let Some(active) = self.active.as_mut() else {
       return Err(self.rediscovery.lock().current_failure());
     };
-    // The cadence state is locked before the sample acquires the ISA mutex,
-    // the same order a discovery attempt uses.
+    // Keep the cadence lock off the ISA mutex wait and hardware port I/O.
+    // Owed cleanup (used only by Winbond) is locked inside the ISA guard.
+    let result = active.sample(&self.backend, &self.rediscovery);
     let mut state = self.rediscovery.lock();
-    let result = active.sample(&self.backend, state.owed_cleanup_mut());
     // R5: a successful sample resets the backoff. A failed sample on a cached
     // path is not a discovery failure and starts no attempt (R1).
     state.record_sample(&result);
@@ -576,17 +606,18 @@ impl<B: SuperIoBackend> MotherboardSamplerCore<B> {
       return Ok(());
     }
 
-    let mut state = self.rediscovery.lock();
     let started_at = self.backend.now();
-    if self.stopped || !state.is_attempt_due(started_at) {
-      return Err(state.current_failure());
+    {
+      let state = self.rediscovery.lock();
+      if self.stopped || !state.is_attempt_due(started_at) {
+        return Err(state.current_failure());
+      }
     }
 
-    match ActiveMotherboardSensors::open(&self.backend, state.owed_cleanup_mut()) {
+    match ActiveMotherboardSensors::open(&self.backend, &self.rediscovery) {
       Ok(active) => {
         self.active = Some(active);
         self.sample_failure_logged = false;
-        drop(state);
         log_debug!(
           "super_io_motherboard_discovery_attempt",
           "windows::super_io::MotherboardSensorSampler::sample",
@@ -595,14 +626,17 @@ impl<B: SuperIoBackend> MotherboardSamplerCore<B> {
         Ok(())
       }
       Err(reason) => {
-        let eligible = state.record_failed_attempt(started_at, reason.clone());
+        let (eligible, failure_count) = {
+          let mut state = self.rediscovery.lock();
+          let eligible = state.record_failed_attempt(started_at, reason.clone());
+          (eligible, state.failure_count())
+        };
         self.stopped = !eligible;
         log_debug!(
           "super_io_motherboard_discovery_attempt",
           "windows::super_io::MotherboardSensorSampler::sample",
           Some(format!(
-            "unavailable eligible={eligible} failure_count={} reason={reason}",
-            state.failure_count()
+            "unavailable eligible={eligible} failure_count={failure_count} reason={reason}"
           ))
         );
         Err(reason)
@@ -735,14 +769,15 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
   /// inside a sample transaction (R1).
   fn open<B: SuperIoBackend<Client = C>>(
     backend: &B,
-    owed: &mut OwedCleanup,
+    rediscovery: &SharedRediscovery,
   ) -> Result<Self, MotherboardSensorError> {
     let client = backend.open_lpc_io()?;
 
     let _mutex = backend.acquire_isa_bus()?;
+    let mut owed = rediscovery.lock_owed_cleanup();
     // The discovered path is built, and so cached, before the mutex guard
     // drops at the end of this function.
-    Self::discover(client, owed)
+    Self::discover(client, &mut owed)
   }
 }
 
@@ -830,78 +865,173 @@ fn record_probe_failure(
   }
 }
 
+enum DetectedWinbondLineageSlot {
+  Nuvoton(DetectedSlot),
+  NuvotonSmiovt(smiovt::DetectedSmiovtSlot),
+  Fintek(fintek::DetectedFintekSlot),
+  Winbond(winbond::DetectedWinbondSlot),
+}
+
+impl DetectedWinbondLineageSlot {
+  fn exit_failure_error(self, exit_error: String) -> MotherboardSensorError {
+    match self {
+      Self::Nuvoton(detected) => {
+        let reason =
+          format!("{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error}");
+        // Experimental rows name their path; Verified rows keep plain text.
+        if detected.profile.is_experimental() {
+          ChipFailure::nuvoton(detected.profile, reason).into()
+        } else {
+          reason.into()
+        }
+      }
+      Self::NuvotonSmiovt(detected) => detected.exit_failure_error(exit_error),
+      Self::Fintek(detected) => detected.exit_failure_error(exit_error),
+      Self::Winbond(detected) => detected.exit_failure_error(exit_error),
+    }
+  }
+}
+
+/// Probe one slot once using the shared Winbond/Nuvoton-lineage configuration
+/// keys (`0x87`, `0x87` / `0xAA`) and dispatch across the four disjoint chip
+/// tables (Nuvoton bank 4, Nuvoton source-selected, Fintek, Winbond).
+///
+/// Checking `should_withhold_ite_exit` before any family dispatch or exit
+/// guarantees that no `0xAA` exit write reaches a protected secondary ITE
+/// controller on slot 1, and avoids entering/exiting configuration mode four
+/// times per slot for the same key sequence.
+fn probe_winbond_lineage_slot(
+  client: &impl LpcIoOps,
+  slot: u8,
+  owed: &mut OwedCleanup,
+) -> SlotProbe<DetectedWinbondLineageSlot> {
+  let Some((index_port, _data_port)) = slot_ports(slot) else {
+    return SlotProbe::exited(Ok(None));
+  };
+
+  if let Err(reason) = client.select_lpc_slot(slot as u64) {
+    return SlotProbe::exited(Err(reason.into()));
+  }
+  if let Err(reason) = enter_nuvoton(client, index_port) {
+    // No exit is attempted before the chip ID is read, keeping slot 1 safe for
+    // protected secondary ITE controllers; owed cleanup handles recovery.
+    return SlotProbe::unconfirmed(reason.into());
+  }
+
+  let id_bytes = client
+    .superio_inb(CHIP_ID_HIGH_REGISTER)
+    .and_then(|high| Ok((high, client.superio_inb(CHIP_ID_LOW_REGISTER)?)));
+  if let Ok((id_high, id_low)) = id_bytes
+    && should_withhold_ite_exit(slot, chip_id(id_high, id_low))
+  {
+    log_debug!(
+      "super_io_slot1_exit_withheld",
+      "windows::super_io_motherboard::probe_winbond_lineage_slot",
+      Some(format!(
+        "configuration exit intentionally skipped on slot {slot} for raw chip ID \
+         0x{id_high:02X}{id_low:02X}"
+      ))
+    );
+    return SlotProbe::ExitWithheld;
+  }
+
+  let result =
+    id_bytes
+      .map_err(MotherboardSensorError::from)
+      .and_then(|(id_high, id_low)| {
+        discover_winbond_lineage_identified_chip(client, slot, id_high, id_low, owed)
+      });
+  let exit_result = exit_nuvoton(client, index_port);
+
+  match (result, exit_result) {
+    (result, Ok(())) => SlotProbe::exited(result),
+    (Ok(Some(detected)), Err(exit_error)) => {
+      SlotProbe::unconfirmed(detected.exit_failure_error(exit_error))
+    }
+    (Ok(None), Err(exit_error)) => SlotProbe::unconfirmed(
+      format!("{NUVOTON_CONFIGURATION_EXIT_FAILURE_CONTEXT}: {exit_error}").into(),
+    ),
+    (Err(reason), Err(exit_error)) => SlotProbe::unconfirmed(
+      reason.with_exit_failure(format!("; exit failed: {exit_error}")),
+    ),
+  }
+}
+
+fn discover_winbond_lineage_identified_chip(
+  client: &impl LpcIoOps,
+  slot: u8,
+  id_high: u8,
+  id_low: u8,
+  owed: &mut OwedCleanup,
+) -> Result<Option<DetectedWinbondLineageSlot>, MotherboardSensorError> {
+  if is_absent_id(id_high, id_low) {
+    return Ok(None);
+  }
+  if let Some(found) = discover_nuvoton_identified_chip(client, slot, id_high, id_low)? {
+    return Ok(Some(DetectedWinbondLineageSlot::Nuvoton(found)));
+  }
+  if let Some(found) = smiovt::discover_identified_chip(client, slot, id_high, id_low)? {
+    return Ok(Some(DetectedWinbondLineageSlot::NuvotonSmiovt(found)));
+  }
+  if let Some(found) = fintek::discover_identified_chip(client, slot, id_high, id_low)? {
+    return Ok(Some(DetectedWinbondLineageSlot::Fintek(found)));
+  }
+  if let Some(found) = winbond::discover_identified_chip(
+    client,
+    slot,
+    id_high,
+    id_low,
+    owed.winbond_bank_restore_mut(),
+  )? {
+    return Ok(Some(DetectedWinbondLineageSlot::Winbond(found)));
+  }
+  Ok(None)
+}
+
 impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
   /// The discovery transaction under the caller's ISA mutex: first the owed
-  /// cleanup of each slot, then both slots in order with the Nuvoton bank 4,
-  /// Nuvoton source-selected, Fintek and Winbond (the same configuration
-  /// keys) and ITE probes.
+  /// cleanup of each slot, then both slots in order with one shared
+  /// Winbond/Nuvoton-lineage probe (covering Nuvoton bank 4, Nuvoton
+  /// source-selected, Fintek, and Winbond) followed by the ITE probe.
   ///
   /// No path is cached while a cleanup is owed. An entry-key or exit write
   /// that fails on any probe ends the attempt at once with that eligible
   /// failure and records the slot as owed cleanup, even when a later probe
   /// would have qualified (`superio-access.md` rev 5 "Eligibility classes").
-  /// When the Fintek probe withholds its exit on slot 1, the rest of that
-  /// slot is skipped without a failure. The first passing probe ends
+  /// When the Winbond-lineage probe withholds its exit on slot 1, the rest of
+  /// that slot is skipped without a failure. The first passing probe ends
   /// discovery, so no slot is selected after its BAR discovery.
   fn discover(client: C, owed: &mut OwedCleanup) -> Result<Self, MotherboardSensorError> {
     run_owed_cleanup(&client, owed)?;
     let mut last_error: Option<MotherboardSensorError> = None;
 
     for slot in [0_u8, 1] {
-      if let Some(discovered) = ActiveNuvotonMotherboardSensors::probe_slot(&client, slot)
-        .settle(
-          slot,
-          ConfigurationSequence::NuvotonLineage,
-          owed,
-          &mut last_error,
-        )?
-      {
-        return Ok(Self::Nuvoton(ActiveNuvotonMotherboardSensors::new(
-          client, discovered,
-        )));
-      }
-
-      if let Some(discovered) = ActiveNuvotonSmiovtSensors::probe_slot(&client, slot)
-        .settle(
-          slot,
-          ConfigurationSequence::NuvotonLineage,
-          owed,
-          &mut last_error,
-        )?
-      {
-        return Ok(Self::NuvotonSmiovt(ActiveNuvotonSmiovtSensors::new(
-          client, discovered,
-        )));
-      }
-
-      let fintek = ActiveFintekSensors::probe_slot(&client, slot);
-      if fintek.withheld_exit() {
+      let winbond_lineage = probe_winbond_lineage_slot(&client, slot, owed);
+      if winbond_lineage.withheld_exit() {
         // The chip was left in configuration mode on purpose, so no later
         // probe writes to this slot in this attempt.
         continue;
       }
-      if let Some(discovered) = fintek.settle(
+      if let Some(discovered) = winbond_lineage.settle(
         slot,
         ConfigurationSequence::NuvotonLineage,
         owed,
         &mut last_error,
       )? {
-        return Ok(Self::Fintek(ActiveFintekSensors::new(client, discovered)));
-      }
-
-      let winbond = ActiveWinbondSensors::probe_slot(&client, slot, owed);
-      if winbond.withheld_exit() {
-        // As for Fintek: the chip was left in configuration mode on purpose,
-        // so no later probe writes to this slot in this attempt.
-        continue;
-      }
-      if let Some(discovered) = winbond.settle(
-        slot,
-        ConfigurationSequence::NuvotonLineage,
-        owed,
-        &mut last_error,
-      )? {
-        return Ok(Self::Winbond(ActiveWinbondSensors::new(client, discovered)));
+        return Ok(match discovered {
+          DetectedWinbondLineageSlot::Nuvoton(discovered) => {
+            Self::Nuvoton(ActiveNuvotonMotherboardSensors::new(client, discovered))
+          }
+          DetectedWinbondLineageSlot::NuvotonSmiovt(discovered) => {
+            Self::NuvotonSmiovt(ActiveNuvotonSmiovtSensors::new(client, discovered))
+          }
+          DetectedWinbondLineageSlot::Fintek(discovered) => {
+            Self::Fintek(ActiveFintekSensors::new(client, discovered))
+          }
+          DetectedWinbondLineageSlot::Winbond(discovered) => {
+            Self::Winbond(ActiveWinbondSensors::new(client, discovered))
+          }
+        });
       }
 
       if let Some(discovered) = ActiveIteMotherboardSensors::probe_slot(&client, slot)
@@ -932,19 +1062,20 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
     }
   }
 
-  /// One sample transaction on the cached path. `owed` is the owed state
-  /// that outlives every path; only the Winbond path uses it, for its owed
-  /// bank-select restore.
+  /// One sample transaction on the cached path. `rediscovery` holds the owed
+  /// cleanup state that outlives every path; only the Winbond path uses it
+  /// (for its owed bank-select restore), locking it only inside its ISA mutex
+  /// guard.
   fn sample(
     &mut self,
     backend: &impl SuperIoBackend,
-    owed: &mut OwedCleanup,
+    rediscovery: &SharedRediscovery,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
     match self {
       Self::Nuvoton(active) => active.sample(backend),
       Self::NuvotonSmiovt(active) => active.sample(backend),
       Self::Fintek(active) => active.sample(backend),
-      Self::Winbond(active) => active.sample(backend, owed),
+      Self::Winbond(active) => active.sample(backend, rediscovery),
       Self::Ite(active) => active.sample(backend),
     }
   }
@@ -988,7 +1119,9 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
 
   /// Discovery steps 1–7 and 11 of `superio-nuvoton-nct67xx.md` rev 10 on one
   /// slot. A failed entry-key or exit write leaves the exit unconfirmed on
-  /// every row, matched or not ("Rediscovery eligibility").
+  /// every row, matched or not ("Rediscovery eligibility"). On slot 1, chip
+  /// IDs in the `superio-access.md` withhold set skip `0xAA`.
+  #[cfg(test)]
   fn probe_slot(client: &C, slot: u8) -> SlotProbe<DetectedSlot> {
     let Some((index_port, _data_port)) = slot_ports(slot) else {
       return SlotProbe::exited(Ok(None));
@@ -1002,7 +1135,20 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
       // unconfirmed.
       return SlotProbe::unconfirmed(reason.into());
     }
-    let result = discover_nuvoton_hm_base(client, slot);
+    let id_bytes = client
+      .superio_inb(CHIP_ID_HIGH_REGISTER)
+      .and_then(|high| Ok((high, client.superio_inb(CHIP_ID_LOW_REGISTER)?)));
+    if let Ok((id_high, id_low)) = id_bytes
+      && should_withhold_ite_exit(slot, chip_id(id_high, id_low))
+    {
+      return SlotProbe::ExitWithheld;
+    }
+    let result =
+      id_bytes
+        .map_err(MotherboardSensorError::from)
+        .and_then(|(id_high, id_low)| {
+          discover_nuvoton_identified_chip(client, slot, id_high, id_low)
+        });
     let exit_result = exit_nuvoton(client, index_port);
 
     match (result, exit_result) {
@@ -1749,12 +1895,12 @@ struct DetectedIteSlot {
   diagnostic_revision: Option<u8>,
 }
 
-fn discover_nuvoton_hm_base(
+fn discover_nuvoton_identified_chip(
   client: &impl LpcIoOps,
   slot: u8,
+  id_high: u8,
+  id_low: u8,
 ) -> Result<Option<DetectedSlot>, MotherboardSensorError> {
-  let id_high = client.superio_inb(CHIP_ID_HIGH_REGISTER)?;
-  let id_low = client.superio_inb(CHIP_ID_LOW_REGISTER)?;
   if is_absent_id(id_high, id_low) {
     return Ok(None);
   }

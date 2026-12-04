@@ -4,7 +4,9 @@ use super::super::client::{
   ACCESS_ISABUS_MUTEX, NamedMutex, PawnIoClient, PawnIoDiscovery, PawnIoModule,
 };
 use super::access::{chip_id, is_absent_id, should_withhold_ite_exit, slot_ports};
-use super::motherboard::LpcIoOps;
+use super::motherboard::{
+  ConfigurationSequence, LpcIoOps, OwedCleanup, process_rediscovery, run_owed_cleanup,
+};
 use crate::models::hardware::{
   PawnIoRuntimeDiagnostics, SuperIoChipIdAttempt, SuperIoChipIdDiagnostics,
   SuperIoChipIdSlotProbe, SuperIoVendor,
@@ -48,15 +50,48 @@ pub fn read_super_io_chip_id_diagnostics() -> SuperIoChipIdDiagnostics {
     }
   };
 
+  let rediscovery = process_rediscovery();
+  let mut owed = rediscovery.lock_owed_cleanup();
+  let (slots, error) = probe_slots_with_owed(&client, &mut owed);
+
   SuperIoChipIdDiagnostics {
     platform_supported: true,
     pawnio: Some(pawnio),
-    slots: vec![probe_slot(&client, 0), probe_slot(&client, 1)],
-    error: None,
+    slots,
+    error,
   }
 }
 
+/// Drain any owed configuration-mode cleanup before probing both slots, and
+/// record new owed cleanup if an entry or exit write fails. This coordinates
+/// with the motherboard sampler's `OwedCleanup` without touching its
+/// rediscovery cadence (`superio-access.md` rev 5).
+fn probe_slots_with_owed(
+  client: &impl LpcIoOps,
+  owed: &mut OwedCleanup,
+) -> (Vec<SuperIoChipIdSlotProbe>, Option<String>) {
+  if let Err(error) = run_owed_cleanup(client, owed) {
+    return (Vec::new(), Some(error.to_string()));
+  }
+  (
+    vec![
+      probe_slot_with_owed(client, 0, owed),
+      probe_slot_with_owed(client, 1, owed),
+    ],
+    None,
+  )
+}
+
+#[cfg(test)]
 fn probe_slot(client: &impl LpcIoOps, slot: u8) -> SuperIoChipIdSlotProbe {
+  probe_slot_with_owed(client, slot, &mut OwedCleanup::default())
+}
+
+fn probe_slot_with_owed(
+  client: &impl LpcIoOps,
+  slot: u8,
+  owed: &mut OwedCleanup,
+) -> SuperIoChipIdSlotProbe {
   let Some((index_port, data_port)) = slot_ports(slot) else {
     return SuperIoChipIdSlotProbe {
       slot,
@@ -79,19 +114,67 @@ fn probe_slot(client: &impl LpcIoOps, slot: u8) -> SuperIoChipIdSlotProbe {
     return probe;
   }
 
-  probe.attempts.push(probe_nuvoton(client, index_port));
-  probe.attempts.push(probe_ite(client, slot, index_port));
+  probe
+    .attempts
+    .push(probe_nuvoton(client, slot, index_port, owed));
+  // Do not start an ITE probe on the same slot while a Nuvoton entry or exit
+  // left configuration-mode cleanup unresolved (`superio-access.md` rev 5).
+  if owed.owed(slot).is_none() {
+    probe
+      .attempts
+      .push(probe_ite(client, slot, index_port, owed));
+  }
   probe
 }
 
-fn probe_nuvoton(client: &impl LpcIoOps, index_port: u16) -> SuperIoChipIdAttempt {
-  let result = enter_nuvoton(client, index_port).and_then(|_| read_chip_id(client));
+fn probe_nuvoton(
+  client: &impl LpcIoOps,
+  slot: u8,
+  index_port: u16,
+  owed: &mut OwedCleanup,
+) -> SuperIoChipIdAttempt {
+  let entered = enter_nuvoton(client, index_port);
+  let result = match entered {
+    Ok(()) => read_chip_id(client),
+    Err(error) => {
+      owed.record(slot, ConfigurationSequence::NuvotonLineage);
+      // Without a chip ID on slot 1, avoid writing 0xAA blindly; owed cleanup
+      // will read 0x20/0x21 first before deciding whether to exit.
+      let exit_error = if slot == 1 {
+        None
+      } else {
+        exit_nuvoton(client, index_port).err()
+      };
+      return attempt_from_result(SuperIoVendor::Nuvoton, Err(error), exit_error, false);
+    }
+  };
   let exit_error = exit_nuvoton(client, index_port).err();
+  if exit_error.is_some() {
+    owed.record(slot, ConfigurationSequence::NuvotonLineage);
+  }
   attempt_from_result(SuperIoVendor::Nuvoton, result, exit_error, false)
 }
 
-fn probe_ite(client: &impl LpcIoOps, slot: u8, index_port: u16) -> SuperIoChipIdAttempt {
-  let result = enter_ite(client, slot, index_port).and_then(|_| read_chip_id(client));
+fn probe_ite(
+  client: &impl LpcIoOps,
+  slot: u8,
+  index_port: u16,
+  owed: &mut OwedCleanup,
+) -> SuperIoChipIdAttempt {
+  let entered = enter_ite(client, slot, index_port);
+  let result = match entered {
+    Ok(()) => read_chip_id(client),
+    Err(error) => {
+      owed.record(slot, ConfigurationSequence::Ite);
+      // Without a chip ID on slot 1, do not issue CR02=0x02 blindly.
+      let exit_error = if slot == 1 {
+        None
+      } else {
+        exit_ite(client).err()
+      };
+      return attempt_from_result(SuperIoVendor::Ite, Err(error), exit_error, false);
+    }
+  };
   let exit_skipped = matches!(
     result,
     Ok((id_high, id_low)) if should_withhold_ite_exit(slot, chip_id(id_high, id_low))
@@ -99,7 +182,11 @@ fn probe_ite(client: &impl LpcIoOps, slot: u8, index_port: u16) -> SuperIoChipId
   let exit_error = if exit_skipped {
     None
   } else {
-    exit_ite(client).err()
+    let err = exit_ite(client).err();
+    if err.is_some() {
+      owed.record(slot, ConfigurationSequence::Ite);
+    }
+    err
   };
   attempt_from_result(SuperIoVendor::Ite, result, exit_error, exit_skipped)
 }
@@ -195,7 +282,11 @@ mod tests {
   struct FakeChipIdLpcIo {
     chip_id: u16,
     superio_writes: RefCell<Vec<(u8, u8)>>,
+    pio_writes: RefCell<Vec<(u16, u8)>>,
+    selected_slots: RefCell<Vec<u64>>,
     selected_slot: Cell<Option<u64>>,
+    fail_nuvoton_exit: Cell<bool>,
+    fail_ite_exit: Cell<bool>,
   }
 
   impl FakeChipIdLpcIo {
@@ -203,7 +294,11 @@ mod tests {
       Self {
         chip_id,
         superio_writes: RefCell::new(Vec::new()),
+        pio_writes: RefCell::new(Vec::new()),
+        selected_slots: RefCell::new(Vec::new()),
         selected_slot: Cell::new(None),
+        fail_nuvoton_exit: Cell::new(false),
+        fail_ite_exit: Cell::new(false),
       }
     }
 
@@ -220,6 +315,7 @@ mod tests {
   impl LpcIoOps for FakeChipIdLpcIo {
     fn select_lpc_slot(&self, slot: u64) -> Result<(), String> {
       self.selected_slot.set(Some(slot));
+      self.selected_slots.borrow_mut().push(slot);
       Ok(())
     }
 
@@ -233,17 +329,20 @@ mod tests {
       ))
     }
 
-    fn pio_outb(&self, port: u16, _value: u8) -> Result<(), String> {
+    fn pio_outb(&self, port: u16, value: u8) -> Result<(), String> {
       let expected = match self.selected_slot.get() {
         Some(0) => 0x2E,
         Some(1) => 0x4E,
         _ => return Err("no slot selected".to_string()),
       };
-      if port == expected {
-        Ok(())
-      } else {
-        Err(format!("unexpected index port 0x{port:04X}"))
+      if port != expected {
+        return Err(format!("unexpected index port 0x{port:04X}"));
       }
+      self.pio_writes.borrow_mut().push((port, value));
+      if value == 0xAA && self.fail_nuvoton_exit.get() {
+        return Err("simulated nuvoton exit failure".to_string());
+      }
+      Ok(())
     }
 
     fn superio_inb(&self, register: u8) -> Result<u8, String> {
@@ -256,6 +355,9 @@ mod tests {
 
     fn superio_outb(&self, register: u8, value: u8) -> Result<(), String> {
       self.superio_writes.borrow_mut().push((register, value));
+      if (register, value) == (0x02, 0x02) && self.fail_ite_exit.get() {
+        return Err("simulated ITE exit failure".to_string());
+      }
       Ok(())
     }
   }
@@ -348,5 +450,78 @@ mod tests {
     }
 
     assert_eq!(process_rediscovery_fingerprint(), before);
+  }
+
+  #[test]
+  fn diagnostics_drains_owed_cleanup_before_probing_slots() {
+    let client = FakeChipIdLpcIo::with_chip_id(0x8728);
+    let mut owed = OwedCleanup::default();
+    owed.record(1, ConfigurationSequence::NuvotonLineage);
+
+    let (slots, error) = probe_slots_with_owed(&client, &mut owed);
+
+    assert_eq!(error, None);
+    assert_eq!(slots.len(), 2);
+    assert_eq!(owed.owed(1), None);
+    // Cleanup ran on slot 1 before probing slot 0 and slot 1.
+    assert_eq!(*client.selected_slots.borrow(), vec![1, 0, 1]);
+  }
+
+  #[test]
+  fn diagnostics_stops_and_keeps_debt_when_owed_cleanup_fails() {
+    let client = FakeChipIdLpcIo::with_chip_id(0x8728);
+    client.fail_nuvoton_exit.set(true);
+    let mut owed = OwedCleanup::default();
+    owed.record(1, ConfigurationSequence::NuvotonLineage);
+
+    let (slots, error) = probe_slots_with_owed(&client, &mut owed);
+
+    assert!(slots.is_empty());
+    assert!(
+      error
+        .as_deref()
+        .is_some_and(|text| text.contains("slot 1 configuration cleanup failed"))
+    );
+    assert_eq!(owed.owed(1), Some(ConfigurationSequence::NuvotonLineage));
+    // Slot 0 was never probed while slot 1 cleanup failed.
+    assert_eq!(*client.selected_slots.borrow(), vec![1]);
+  }
+
+  #[test]
+  fn diagnostics_records_owed_cleanup_when_exits_fail() {
+    let nuvoton_client = FakeChipIdLpcIo::with_chip_id(0x1234);
+    nuvoton_client.fail_nuvoton_exit.set(true);
+    let mut nuvoton_owed = OwedCleanup::default();
+    let probe = probe_slot_with_owed(&nuvoton_client, 0, &mut nuvoton_owed);
+    assert!(probe.attempts[0].exit_error.is_some());
+    assert_eq!(
+      nuvoton_owed.owed(0),
+      Some(ConfigurationSequence::NuvotonLineage)
+    );
+
+    let ite_client = FakeChipIdLpcIo::with_chip_id(0x8728);
+    ite_client.fail_ite_exit.set(true);
+    let mut ite_owed = OwedCleanup::default();
+    let probe = probe_slot_with_owed(&ite_client, 0, &mut ite_owed);
+    assert!(probe.attempts[1].exit_error.is_some());
+    assert_eq!(ite_owed.owed(0), Some(ConfigurationSequence::Ite));
+  }
+
+  #[test]
+  fn nuvoton_exit_failure_skips_ite_probe_and_preserves_nuvoton_debt() {
+    let client = FakeChipIdLpcIo::with_chip_id(0x8728);
+    client.fail_nuvoton_exit.set(true);
+    client.fail_ite_exit.set(true);
+    let mut owed = OwedCleanup::default();
+
+    let probe = probe_slot_with_owed(&client, 0, &mut owed);
+
+    assert_eq!(probe.attempts.len(), 1);
+    assert_eq!(probe.attempts[0].vendor, SuperIoVendor::Nuvoton);
+    assert!(probe.attempts[0].exit_error.is_some());
+    assert_eq!(owed.owed(0), Some(ConfigurationSequence::NuvotonLineage));
+    // Direct second record on the same slot must also keep the original debt.
+    owed.record(0, ConfigurationSequence::Ite);
+    assert_eq!(owed.owed(0), Some(ConfigurationSequence::NuvotonLineage));
   }
 }
