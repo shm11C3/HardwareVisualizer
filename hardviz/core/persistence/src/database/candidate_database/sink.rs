@@ -23,6 +23,9 @@ use super::source::{SourceSchema, TableSchema};
 
 const METADATA_TABLE: &str = "__hv_snapshot_metadata";
 const SOURCE_ORDINAL_COLUMN: &str = "__hv_source_ordinal";
+const VERIFY_ROWS: u64 = 512;
+const DUCKDB_STANDARD_VECTOR_SIZE: u64 = 2048;
+const MAX_STREAMING_ROW_BYTES: u64 = MAX_BATCH_BYTES / DUCKDB_STANDARD_VECTOR_SIZE;
 const EXPECTED_DUCKDB_MAJOR_MINOR: (u64, u64) = (2, 0);
 
 pub(super) struct CandidateSink {
@@ -823,51 +826,12 @@ fn validate_table(
   }
 
   let mut digest = Sha256::new();
-  let mut next_ordinal = 0_u64;
   if count > 0 {
-    let sql = readback_stream_sql(table);
-    let mut statement = connection.prepare(&sql).map_err(|error| {
-      candidate_error(format!("prepare reopened read for {}", table.name), error)
-    })?;
-    let stream = statement.stream_arrow([]).map_err(|error| {
-      candidate_error(format!("read reopened table {}", table.name), error)
-    })?;
-    for batch in stream {
-      let batch = batch.map_err(|error| {
-        candidate_error(format!("read reopened table {}", table.name), error)
-      })?;
-      let ordinals = batch_column(&batch, 0, SOURCE_ORDINAL_COLUMN, &table.name)?;
-      for row_index in 0..batch.num_rows() {
-        let ordinal =
-          read_arrow_u64(ordinals, row_index, SOURCE_ORDINAL_COLUMN, &table.name)?
-            .ok_or_else(|| {
-              candidate_error(
-                format!("decode reopened ordinal for {}", table.name),
-                "source ordinal is NULL",
-              )
-            })?;
-        if ordinal != next_ordinal {
-          return Err(candidate_error(
-            format!("validate reopened table {}", table.name),
-            format!("non-contiguous source ordinal {ordinal}"),
-          ));
-        }
-        let cells = read_arrow_cells(&batch, row_index, table)?;
-        SourceRow { ordinal, cells }.update_digest(&mut digest);
-        next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
-          candidate_error(
-            format!("validate reopened table {}", table.name),
-            "source ordinal overflowed u64",
-          )
-        })?;
-      }
+    if max_table_row_bytes(connection, table)? <= MAX_STREAMING_ROW_BYTES {
+      validate_table_streaming(connection, table, count, &mut digest)?;
+    } else {
+      validate_table_byte_bounded(connection, table, count, &mut digest)?;
     }
-  }
-  if next_ordinal != count {
-    return Err(candidate_error(
-      format!("validate reopened table {}", table.name),
-      format!("expected {count} rows during streaming readback, read {next_ordinal}"),
-    ));
   }
   let actual: [u8; 32] = digest.finalize().into();
   if actual != expected.sha256 {
@@ -881,6 +845,322 @@ fn validate_table(
     row_count: count,
     sha256: actual,
   })
+}
+
+fn table_row_bytes_expression(table: &TableSchema) -> String {
+  if table.columns.is_empty() {
+    return "0".to_owned();
+  }
+  table
+    .columns
+    .iter()
+    .map(|column| match column.native_kind {
+      CanonicalKind::Integer | CanonicalKind::Real => format!(
+        "CASE WHEN {} IS NULL THEN 0 ELSE 8 END",
+        quote_identifier(&column.name)
+      ),
+      CanonicalKind::IntegerOrReal => format!(
+        "CASE WHEN {} IS NULL THEN 0 ELSE 9 END",
+        quote_identifier(&column.name)
+      ),
+      CanonicalKind::Text => format!(
+        "CASE WHEN {} IS NULL THEN 0 ELSE octet_length(encode({})) END",
+        quote_identifier(&column.name),
+        quote_identifier(&column.name)
+      ),
+      CanonicalKind::Blob => format!(
+        "CASE WHEN {} IS NULL THEN 0 ELSE octet_length({}) END",
+        quote_identifier(&column.name),
+        quote_identifier(&column.name)
+      ),
+    })
+    .collect::<Vec<_>>()
+    .join(" + ")
+}
+
+fn max_table_row_bytes(
+  connection: &Connection,
+  table: &TableSchema,
+) -> Result<u64, CandidateError> {
+  let has_variable_width = table.columns.iter().any(|column| {
+    matches!(
+      column.native_kind,
+      CanonicalKind::Text | CanonicalKind::Blob
+    )
+  });
+  if !has_variable_width {
+    return Ok((table.columns.len() as u64).saturating_mul(9));
+  }
+  let sql = format!(
+    "SELECT COALESCE(MAX({}), 0) FROM {}",
+    table_row_bytes_expression(table),
+    quote_identifier(&table.name)
+  );
+  let max_bytes: i64 =
+    connection
+      .query_row(&sql, [], |row| row.get(0))
+      .map_err(|error| {
+        candidate_error(
+          format!("measure maximum reopened row size for {}", table.name),
+          error,
+        )
+      })?;
+  Ok(u64::try_from(max_bytes).unwrap_or(u64::MAX))
+}
+
+fn validate_table_streaming(
+  connection: &Connection,
+  table: &TableSchema,
+  count: u64,
+  digest: &mut Sha256,
+) -> Result<(), CandidateError> {
+  let mut next_ordinal = 0_u64;
+  let sql = readback_stream_sql(table);
+  let mut statement = connection.prepare(&sql).map_err(|error| {
+    candidate_error(format!("prepare reopened read for {}", table.name), error)
+  })?;
+  let stream = statement.stream_arrow([]).map_err(|error| {
+    candidate_error(format!("read reopened table {}", table.name), error)
+  })?;
+  for batch in stream {
+    let batch = batch.map_err(|error| {
+      candidate_error(format!("read reopened table {}", table.name), error)
+    })?;
+    let ordinals = batch_column(&batch, 0, SOURCE_ORDINAL_COLUMN, &table.name)?;
+    for row_index in 0..batch.num_rows() {
+      let ordinal =
+        read_arrow_u64(ordinals, row_index, SOURCE_ORDINAL_COLUMN, &table.name)?
+          .ok_or_else(|| {
+            candidate_error(
+              format!("decode reopened ordinal for {}", table.name),
+              "source ordinal is NULL",
+            )
+          })?;
+      if ordinal != next_ordinal {
+        return Err(candidate_error(
+          format!("validate reopened table {}", table.name),
+          format!("non-contiguous source ordinal {ordinal}"),
+        ));
+      }
+      let cells = read_arrow_cells(&batch, row_index, table)?;
+      SourceRow { ordinal, cells }.update_digest(digest);
+      next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
+        candidate_error(
+          format!("validate reopened table {}", table.name),
+          "source ordinal overflowed u64",
+        )
+      })?;
+    }
+  }
+  if next_ordinal != count {
+    return Err(candidate_error(
+      format!("validate reopened table {}", table.name),
+      format!("expected {count} rows during streaming readback, read {next_ordinal}"),
+    ));
+  }
+  Ok(())
+}
+
+fn validate_table_byte_bounded(
+  connection: &Connection,
+  table: &TableSchema,
+  count: u64,
+  digest: &mut Sha256,
+) -> Result<(), CandidateError> {
+  let mut next_ordinal = 0_u64;
+  let payload_sql = readback_payload_sql(table);
+  while next_ordinal < count {
+    let ordinals = readback_preflight(connection, table, next_ordinal)?;
+    if ordinals.is_empty() {
+      return Err(candidate_error(
+        format!("validate reopened table {}", table.name),
+        format!("missing source ordinal {next_ordinal}"),
+      ));
+    }
+    let last = *ordinals.last().expect("non-empty preflight");
+    let mut statement = connection.prepare(&payload_sql).map_err(|error| {
+      candidate_error(format!("prepare reopened read for {}", table.name), error)
+    })?;
+    let mut rows = statement
+      .query(params![next_ordinal, last])
+      .map_err(|error| {
+        candidate_error(format!("read reopened table {}", table.name), error)
+      })?;
+    let mut read = 0_usize;
+    while let Some(row) = rows.next().map_err(|error| {
+      candidate_error(format!("read reopened table {}", table.name), error)
+    })? {
+      let ordinal: u64 = row.get(0).map_err(|error| {
+        candidate_error(format!("decode reopened ordinal for {}", table.name), error)
+      })?;
+      if ordinal != next_ordinal + read as u64 {
+        return Err(candidate_error(
+          format!("validate reopened table {}", table.name),
+          format!("non-contiguous source ordinal {ordinal}"),
+        ));
+      }
+      let cells = read_cells(row, table)?;
+      SourceRow { ordinal, cells }.update_digest(digest);
+      read += 1;
+    }
+    if read != ordinals.len() {
+      return Err(candidate_error(
+        format!("validate reopened table {}", table.name),
+        "readback preflight and payload row counts differ",
+      ));
+    }
+    next_ordinal = last.checked_add(1).ok_or_else(|| {
+      candidate_error(
+        format!("validate reopened table {}", table.name),
+        "source ordinal overflowed u64",
+      )
+    })?;
+  }
+  Ok(())
+}
+
+fn readback_preflight(
+  connection: &Connection,
+  table: &TableSchema,
+  next_ordinal: u64,
+) -> Result<Vec<u64>, CandidateError> {
+  let end_ordinal = next_ordinal.checked_add(VERIFY_ROWS).ok_or_else(|| {
+    candidate_error(
+      format!("bound readback preflight for {}", table.name),
+      "source ordinal window overflowed u64",
+    )
+  })?;
+  let byte_expression = table_row_bytes_expression(table);
+  let sql = format!(
+    "SELECT {}, {byte_expression} FROM {} WHERE {} >= ? AND {} < ? ORDER BY {} LIMIT {VERIFY_ROWS}",
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+    quote_identifier(&table.name),
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+  );
+  let mut statement = connection.prepare(&sql).map_err(|error| {
+    candidate_error(
+      format!("prepare readback preflight for {}", table.name),
+      error,
+    )
+  })?;
+  let mut rows = statement
+    .query(params![next_ordinal, end_ordinal])
+    .map_err(|error| {
+      candidate_error(format!("readback preflight for {}", table.name), error)
+    })?;
+  let mut accepted = Vec::new();
+  let mut bytes = 0_u64;
+  while let Some(row) = rows.next().map_err(|error| {
+    candidate_error(format!("readback preflight for {}", table.name), error)
+  })? {
+    let ordinal: u64 = row.get(0).map_err(|error| {
+      candidate_error(format!("decode readback ordinal for {}", table.name), error)
+    })?;
+    let row_bytes: i64 = row.get(1).map_err(|error| {
+      candidate_error(format!("decode readback size for {}", table.name), error)
+    })?;
+    let row_bytes = u64::try_from(row_bytes).map_err(|_| {
+      candidate_error(
+        format!("decode readback size for {}", table.name),
+        "DuckDB returned a negative row byte count",
+      )
+    })?;
+    if !accepted.is_empty() && bytes.saturating_add(row_bytes) > MAX_BATCH_BYTES {
+      break;
+    }
+    bytes = bytes.saturating_add(row_bytes);
+    accepted.push(ordinal);
+  }
+  Ok(accepted)
+}
+
+fn readback_payload_sql(table: &TableSchema) -> String {
+  let mut columns = vec![quote_identifier(SOURCE_ORDINAL_COLUMN)];
+  for column in &table.columns {
+    let name = quote_identifier(&column.name);
+    if column.native_kind == CanonicalKind::IntegerOrReal {
+      columns.push(format!("CAST(union_tag({name}) AS VARCHAR)"));
+      columns.push(format!("union_extract({name}, 'i')"));
+      columns.push(format!("union_extract({name}, 'r')"));
+    } else {
+      columns.push(name);
+    }
+  }
+  format!(
+    "SELECT {} FROM {} WHERE {} BETWEEN ? AND ? ORDER BY {}",
+    columns.join(", "),
+    quote_identifier(&table.name),
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+    quote_identifier(SOURCE_ORDINAL_COLUMN),
+  )
+}
+
+fn read_cells(
+  row: &duckdb::Row<'_>,
+  table: &TableSchema,
+) -> Result<Vec<Cell>, CandidateError> {
+  let mut cells = Vec::with_capacity(table.columns.len());
+  let mut index = 1_usize;
+  for column in &table.columns {
+    if column.native_kind == CanonicalKind::IntegerOrReal {
+      let tag: Option<String> = row
+        .get(index)
+        .map_err(|error| candidate_error("decode reopened mixed numeric tag", error))?;
+      let integer: Option<i64> = row.get(index + 1).map_err(|error| {
+        candidate_error("decode reopened mixed integer member", error)
+      })?;
+      let real: Option<f64> = row
+        .get(index + 2)
+        .map_err(|error| candidate_error("decode reopened mixed real member", error))?;
+      let cell = match (tag.as_deref(), integer, real) {
+        (None, None, None) => Cell::Null,
+        (Some("i"), Some(value), None) => Cell::Integer(value),
+        (Some("r"), None, Some(value)) => Cell::Real(value.to_bits()),
+        _ => {
+          return Err(candidate_error(
+            "decode reopened mixed numeric cell",
+            "UNION tag and member payloads are inconsistent",
+          ));
+        }
+      };
+      cells.push(cell);
+      index += 3;
+    } else {
+      cells.push(read_cell(row, index, column.native_kind)?);
+      index += 1;
+    }
+  }
+  Ok(cells)
+}
+
+fn read_cell(
+  row: &duckdb::Row<'_>,
+  index: usize,
+  kind: CanonicalKind,
+) -> Result<Cell, CandidateError> {
+  match kind {
+    CanonicalKind::Integer => row
+      .get::<_, Option<i64>>(index)
+      .map(|value| value.map_or(Cell::Null, Cell::Integer)),
+    CanonicalKind::Real => row
+      .get::<_, Option<f64>>(index)
+      .map(|value| value.map_or(Cell::Null, |value| Cell::Real(value.to_bits()))),
+    CanonicalKind::IntegerOrReal => {
+      return Err(candidate_error(
+        "decode reopened candidate cell",
+        "mixed numeric cells require union tag and member projections",
+      ));
+    }
+    CanonicalKind::Text => row
+      .get::<_, Option<String>>(index)
+      .map(|value| value.map_or(Cell::Null, Cell::Text)),
+    CanonicalKind::Blob => row
+      .get::<_, Option<Vec<u8>>>(index)
+      .map(|value| value.map_or(Cell::Null, Cell::Blob)),
+  }
+  .map_err(|error| candidate_error("decode reopened candidate cell", error))
 }
 
 fn readback_stream_sql(table: &TableSchema) -> String {
