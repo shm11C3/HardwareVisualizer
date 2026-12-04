@@ -40,8 +40,9 @@ mod native_support;
 
 use chrono::{Duration, Local};
 use hardviz_core::models::hardware::{
-  SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthRecord,
-  StorageHealthRecordDraft, StorageHealthStatus, StorageWarningLevel,
+  SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthDeviceHistory,
+  StorageHealthRecord, StorageHealthRecordDraft, StorageHealthStatus,
+  StorageWarningLevel,
 };
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::storage_device_id;
@@ -221,6 +222,7 @@ const ACTIVE_AT_SEED: &[&str] = &[
 struct Shared {
   fixture: NativeFixture,
   latest_at_seed: Vec<StorageHealthRecord>,
+  history_at_seed: Vec<StorageHealthDeviceHistory>,
 }
 
 static SHARED: OnceCell<Shared> = OnceCell::const_new();
@@ -236,12 +238,16 @@ async fn shared() -> &'static Shared {
       // line stands beside, and a live read later would be compared against a
       // database that never saw the intervening writes.
       let latest_at_seed = storage_health::latest_records().await.unwrap();
+      let history_at_seed = storage_health::records_since(history_since())
+        .await
+        .unwrap();
       pool.close().await;
 
       fixture.finalize().await;
       Shared {
         fixture,
         latest_at_seed,
+        history_at_seed,
       }
     })
     .await
@@ -751,6 +757,54 @@ async fn latest_records_answers_what_sqlite_answers() {
   assert_eq!(
     accented,
     vec!["Ábc disk", "Älpha disk", "ábc disk", "älpha disk"]
+  );
+  owned.close().await;
+}
+
+/// The first day the history parity read asks for: after the read devices'
+/// oldest record (5 days ago) and before their next two (3 and 1), so the
+/// answer drops one day per device and keeps the missing day 2 missing.
+fn history_since() -> chrono::NaiveDate {
+  Local::now().date_naive() - Duration::days(4)
+}
+
+#[tokio::test]
+async fn records_since_answers_what_sqlite_answers() {
+  let shared = shared().await;
+  let mut owned = Owned::open("history.duckdb").await;
+
+  let actual =
+    native_storage_health::records_since(owned.database(), cancel(), history_since())
+      .await
+      .unwrap();
+  assert_eq!(actual, shared.history_at_seed);
+
+  // The comparison is only evidence if the fixture produced the shapes the
+  // query has to get right.
+  let expected = &shared.history_at_seed;
+  let upper = expected
+    .iter()
+    .find(|history| history.device_id == device_id("READ-UPPER"))
+    .unwrap();
+  let dates: Vec<&str> = upper.records.iter().map(|r| r.date.as_str()).collect();
+  assert_eq!(dates, vec![day(3), day(1)], "oldest first, gaps kept");
+  assert!(upper.is_active);
+  assert!(upper.last_seen_at.is_some());
+
+  let inactive = expected
+    .iter()
+    .find(|history| history.device_id == device_id("READ-INACTIVE"))
+    .expect("an inactive device keeps its history");
+  assert!(!inactive.is_active);
+
+  let retained = expected
+    .iter()
+    .find(|history| history.device_id == device_id("RET-A"))
+    .unwrap();
+  assert_eq!(
+    retained.records.len(),
+    1,
+    "records older than `since` are left out"
   );
   owned.close().await;
 }

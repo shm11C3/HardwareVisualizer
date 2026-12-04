@@ -330,6 +330,25 @@ pub async fn get_storage_health_latest_records(
     .map_err(|e| format!("Failed to fetch latest storage health records: {e}"))
 }
 
+/// Storage Insight's daily Storage Health Records for the last `period_days`
+/// local dates including today, one history per device, inactive devices included.
+#[command]
+#[specta::specta]
+pub async fn get_storage_health_history(
+  app: tauri::AppHandle,
+  period_days: u32,
+) -> Result<Vec<models::hardware::StorageHealthDeviceHistory>, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::hardware_service;
+
+  ensure_database_available(&app)?;
+
+  hardware_service::get_storage_health_history(period_days)
+    .await
+    .map(|histories| histories.into_iter().map(Into::into).collect())
+    .map_err(|e| format!("Failed to fetch storage health history: {e}"))
+}
+
 ///
 /// ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 ///

@@ -164,6 +164,28 @@ pub async fn get_storage_health_latest_records() -> Result<
   hardviz_persistence::database::dispatch::storage_health::latest_records().await
 }
 
+/// The local dates of a `period_days` history: today and the days before it.
+/// A period reaching past the earliest representable date reads from that date.
+fn storage_health_history_since(
+  today: chrono::NaiveDate,
+  period_days: u32,
+) -> chrono::NaiveDate {
+  today
+    .checked_sub_days(chrono::Days::new(u64::from(period_days.saturating_sub(1))))
+    .unwrap_or(chrono::NaiveDate::MIN)
+}
+
+pub async fn get_storage_health_history(
+  period_days: u32,
+) -> Result<
+  Vec<hardviz_core::models::hardware::StorageHealthDeviceHistory>,
+  hardviz_persistence::database::dispatch::DispatchError,
+> {
+  let since =
+    storage_health_history_since(chrono::Local::now().date_naive(), period_days);
+  hardviz_persistence::database::dispatch::storage_health::records_since(since).await
+}
+
 pub async fn get_super_io_chip_id_diagnostics()
 -> hardviz_core::models::hardware::SuperIoChipIdDiagnostics {
   match PlatformFactory::shared() {
@@ -361,5 +383,25 @@ mod tests {
     assert!(diagnostics.pawnio.is_none());
     assert!(diagnostics.slots.is_empty());
     assert!(diagnostics.error.unwrap().contains("Windows only"));
+  }
+
+  #[test]
+  fn storage_health_history_since_counts_today_as_the_first_day() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let day = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+
+    assert_eq!(storage_health_history_since(today, 30), day(11, 5));
+    assert_eq!(storage_health_history_since(today, 1), today);
+    assert_eq!(storage_health_history_since(today, 0), today);
+  }
+
+  #[test]
+  fn storage_health_history_since_reads_from_the_earliest_date_for_a_period_past_it() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+
+    assert_eq!(
+      storage_health_history_since(today, u32::MAX),
+      chrono::NaiveDate::MIN
+    );
   }
 }
