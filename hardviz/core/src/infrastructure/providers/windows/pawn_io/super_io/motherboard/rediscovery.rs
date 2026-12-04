@@ -83,7 +83,10 @@ pub(in super::super) struct OwedCleanup {
 
 impl OwedCleanup {
   pub(in super::super) fn record(&mut self, slot: u8, sequence: ConfigurationSequence) {
-    if let Some(owed) = self.slots.get_mut(usize::from(slot)) {
+    if let Some(owed) = self.slots.get_mut(usize::from(slot))
+      && owed.is_none()
+    {
+      // Preserve an unresolved debt on this slot until cleanup confirms it.
       *owed = Some(sequence);
     }
   }

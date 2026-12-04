@@ -117,9 +117,13 @@ fn probe_slot_with_owed(
   probe
     .attempts
     .push(probe_nuvoton(client, slot, index_port, owed));
-  probe
-    .attempts
-    .push(probe_ite(client, slot, index_port, owed));
+  // Do not start an ITE probe on the same slot while a Nuvoton entry or exit
+  // left configuration-mode cleanup unresolved (`superio-access.md` rev 5).
+  if owed.owed(slot).is_none() {
+    probe
+      .attempts
+      .push(probe_ite(client, slot, index_port, owed));
+  }
   probe
 }
 
@@ -501,5 +505,23 @@ mod tests {
     let probe = probe_slot_with_owed(&ite_client, 0, &mut ite_owed);
     assert!(probe.attempts[1].exit_error.is_some());
     assert_eq!(ite_owed.owed(0), Some(ConfigurationSequence::Ite));
+  }
+
+  #[test]
+  fn nuvoton_exit_failure_skips_ite_probe_and_preserves_nuvoton_debt() {
+    let client = FakeChipIdLpcIo::with_chip_id(0x8728);
+    client.fail_nuvoton_exit.set(true);
+    client.fail_ite_exit.set(true);
+    let mut owed = OwedCleanup::default();
+
+    let probe = probe_slot_with_owed(&client, 0, &mut owed);
+
+    assert_eq!(probe.attempts.len(), 1);
+    assert_eq!(probe.attempts[0].vendor, SuperIoVendor::Nuvoton);
+    assert!(probe.attempts[0].exit_error.is_some());
+    assert_eq!(owed.owed(0), Some(ConfigurationSequence::NuvotonLineage));
+    // Direct second record on the same slot must also keep the original debt.
+    owed.record(0, ConfigurationSequence::Ite);
+    assert_eq!(owed.owed(0), Some(ConfigurationSequence::NuvotonLineage));
   }
 }
