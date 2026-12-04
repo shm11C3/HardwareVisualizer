@@ -107,7 +107,7 @@ use super::finalize::{
   read_columns, read_primary_key, require_every_candidate_table_is_declared,
   require_no_wal, stage_cell, staged_value_sql, write_identities,
 };
-use super::paging::{PagedReader, ReadColumn};
+use super::paging::{PagedReader, PreparedPagedReader, ReadColumn};
 use super::schema::NativeSchemaDefinition;
 use super::selection::VerifiedNativeDatabase;
 use crate::database::candidate_database::build_candidate_database;
@@ -282,12 +282,27 @@ fn reconcile(
         })?;
     }
 
+    // A second connection to the same DuckDB instance lets `reconcile_table`
+    // keep a streaming snapshot cursor open on the committed pre-reconciliation
+    // state while `native` executes deletes, updates, and inserts inside its
+    // uncommitted transaction. Dropped before `COMMIT` / `CHECKPOINT` so
+    // `native` is the sole connection when the transaction finishes.
+    let native_reader = native.try_clone().map_err(|error| {
+      NativeDatabaseError::duckdb("open the reconciliation read connection", error)
+    })?;
+
     native.execute_batch("BEGIN TRANSACTION").map_err(|error| {
       NativeDatabaseError::duckdb("begin the reconciliation transaction", error)
     })?;
     let result = (|| -> Result<(), NativeDatabaseError> {
       for table in &prepared {
-        tables.push(reconcile_table(&candidate, &native, &mut epoch, table)?);
+        tables.push(reconcile_table(
+          &candidate,
+          &native_reader,
+          &native,
+          &mut epoch,
+          table,
+        )?);
       }
       rewrite_identities(&candidate, &native, &schema)?;
       let total_rows = tables.iter().try_fold(
@@ -303,6 +318,7 @@ fn reconcile(
       )?;
       rewrite_metadata(&native, candidate_path, &source_schema_sha256, total_rows)
     })();
+    drop(native_reader);
     if let Err(error) = result {
       let _ = native.execute_batch("ROLLBACK");
       return Err(error);
@@ -557,22 +573,25 @@ fn read_column(column: &TableColumn) -> ReadColumn {
 /// Merge one table's two key-ordered streams and apply the differences.
 fn reconcile_table(
   candidate: &Connection,
+  native_reader: &Connection,
   native: &Connection,
   epoch: &mut EpochMilliseconds,
   table: &PreparedTable,
 ) -> Result<NativeReconciliationTableReport, NativeDatabaseError> {
-  let mut candidate_rows = CandidateRows::new(PagedReader::new(
+  let mut candidate_prepared = PreparedPagedReader::new(
     candidate,
     &table.name,
     table.candidate_projection.clone(),
     table.key_columns.clone(),
-  )?);
-  let mut native_rows = NativeRows::new(PagedReader::new(
-    native,
+  )?;
+  let mut native_prepared = PreparedPagedReader::new(
+    native_reader,
     &table.name,
     table.native_projection.clone(),
     table.key_columns.clone(),
-  )?);
+  )?;
+  let mut candidate_rows = CandidateRows::new(candidate_prepared.stream()?);
+  let mut native_rows = NativeRows::new(native_prepared.stream()?);
 
   let mut change = ChangeBuffer::default();
   let mut expected = RowMultisetDigest::default();
@@ -1110,12 +1129,13 @@ fn verify_reconciled(
   for table in tables {
     let columns = read_columns(&connection, &table.name)?;
     let key_columns = read_primary_key(&connection, &table.name)?;
-    let mut reader = PagedReader::new(
+    let mut prepared_reader = PreparedPagedReader::new(
       &connection,
       &table.name,
       columns.iter().map(read_column).collect(),
       key_columns,
     )?;
+    let mut reader = prepared_reader.stream()?;
     let mut digest = RowMultisetDigest::default();
     while let Some(page) = reader.next_page()? {
       for row in page {
