@@ -18,7 +18,7 @@ path = "src/lib.rs"
 
 [features]
 default = ["duckdb-archive"]
-duckdb-archive = ["dep:duckdb"]
+duckdb-archive = ["dep:duckdb", "dep:sha2", "dep:sysinfo", "dep:tempfile"]
 
 [dependencies]
 hardviz-core = { path = ".." }
@@ -35,9 +35,9 @@ serde_json = "1.0.150"
 thiserror = "2.0.18"
 tracing = "0.1.44"
 chrono = "0.4.44"
-sysinfo = "0.40.1"
-tempfile = "3.27.0"
-sha2 = "0.11.1"
+sysinfo = { version = "0.40.1", optional = true }
+tempfile = { version = "3.27.0", optional = true }
+sha2 = { version = "0.11.1", optional = true }
 sqlx = { version = "0.8.6", features = [
     "sqlite",
     "runtime-tokio-rustls",
@@ -50,4 +50,5 @@ duckdb = { version = "=1.20000.1", default-features = false, features = [
 ], optional = true }
 
 [dev-dependencies]
+tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["macros", "rt"] }

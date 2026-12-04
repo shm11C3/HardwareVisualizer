@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(not(test), deny(unused_crate_dependencies))]
 
 fn main() {
   #[cfg(target_os = "windows")]
