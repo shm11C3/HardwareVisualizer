@@ -32,6 +32,9 @@ pub const SWITCHBOT_METER_SOURCE_LABEL: &str = "SwitchBot Meter";
 
 /// How many trailing characters of a device handle appear in the label.
 const DEVICE_HANDLE_LEN: usize = 4;
+/// Upper bound on distinct BLE device addresses retained in memory so noisy or
+/// randomized advertisements cannot grow session maps without limit.
+const MAX_TRACKED_DEVICES: usize = 256;
 
 /// The Sensor Source Label for readings from `device_id`.
 ///
@@ -248,6 +251,7 @@ impl SwitchBotMeterProvider {
       .observed
       .write()
       .unwrap_or_else(PoisonError::into_inner);
+    let observed = &mut *observed;
 
     observed.active_source = source_label(device_id.as_deref());
     observed.bound_device = device_id;
@@ -297,8 +301,30 @@ impl SwitchBotMeterProvider {
       .observed
       .write()
       .unwrap_or_else(PoisonError::into_inner);
+    let observed = &mut *observed;
 
-    // Everything heard is offered to the user, chosen or not.
+    // Everything heard is offered to the user, chosen or not. Bound the cache
+    // so transient or randomized BLE addresses cannot grow it without limit.
+    if !observed.discovered.contains_key(device_id)
+      && observed.discovered.len() >= MAX_TRACKED_DEVICES
+    {
+      let bound = observed.bound_device.as_deref();
+      observed.discovered.retain(|id, sensor| {
+        bound == Some(id.as_str())
+          || observed_at - sensor.last_seen
+            <= Duration::seconds(AMBIENT_READING_MAX_AGE_SECONDS)
+      });
+      if observed.discovered.len() >= MAX_TRACKED_DEVICES
+        && let Some(oldest_id) = observed
+          .discovered
+          .iter()
+          .filter(|(id, _)| bound != Some(id.as_str()))
+          .min_by_key(|(_, sensor)| sensor.last_seen)
+          .map(|(id, _)| id.clone())
+      {
+        observed.discovered.remove(&oldest_id);
+      }
+    }
     observed.discovered.insert(
       device_id.to_string(),
       DiscoveredSensor {
@@ -317,25 +343,11 @@ impl SwitchBotMeterProvider {
       // launch. Reporting no ambient source until the choice is made is
       // the honest state.
       None => {
-        return if observed
-          .reported_other_devices
-          .insert(device_id.to_string())
-        {
-          ObservationOutcome::IgnoredNewDevice
-        } else {
-          ObservationOutcome::IgnoredKnownDevice
-        };
+        return record_ignored_device(&mut observed.reported_other_devices, device_id);
       }
       Some(bound) if bound == device_id => ObservationOutcome::Recorded,
       Some(_) => {
-        return if observed
-          .reported_other_devices
-          .insert(device_id.to_string())
-        {
-          ObservationOutcome::IgnoredNewDevice
-        } else {
-          ObservationOutcome::IgnoredKnownDevice
-        };
+        return record_ignored_device(&mut observed.reported_other_devices, device_id);
       }
     };
 
@@ -354,6 +366,17 @@ impl Default for SwitchBotMeterProvider {
   fn default() -> Self {
     Self::unbound()
   }
+}
+
+fn record_ignored_device(
+  reported: &mut HashSet<String>,
+  device_id: &str,
+) -> ObservationOutcome {
+  if reported.contains(device_id) || reported.len() >= MAX_TRACKED_DEVICES {
+    return ObservationOutcome::IgnoredKnownDevice;
+  }
+  reported.insert(device_id.to_string());
+  ObservationOutcome::IgnoredNewDevice
 }
 
 impl EnvironmentalSensorProvider for SwitchBotMeterProvider {
@@ -1000,5 +1023,55 @@ mod tests {
     assert_eq!(status.availability, AmbientSensorAvailability::Unavailable);
     assert_eq!(status.last_reading_at, None);
     assert_eq!(status.source, SWITCHBOT_METER_SOURCE_LABEL);
+  }
+
+  #[test]
+  fn advertisement_caches_stay_bounded_and_preserve_bound_device() {
+    let provider = SwitchBotMeterProvider::bound(METER_A);
+    provider.observe(METER_A, frame(22.0), at(0));
+
+    for index in 0..(MAX_TRACKED_DEVICES + 32) {
+      let id = format!("ff0000{:06x}", index);
+      provider.observe(&id, frame(25.0), at(index as i64 + 1));
+    }
+
+    let observed = provider.observed.read().unwrap();
+    assert!(observed.discovered.len() <= MAX_TRACKED_DEVICES);
+    assert!(observed.reported_other_devices.len() <= MAX_TRACKED_DEVICES);
+    assert!(
+      observed.discovered.contains_key(METER_A),
+      "bound device must not be evicted by flood of unrelated meters"
+    );
+  }
+
+  #[test]
+  fn discovery_eviction_does_not_reset_ignored_device_warning_budget() {
+    let provider = SwitchBotMeterProvider::unbound();
+    let count = MAX_TRACKED_DEVICES + 1;
+
+    // First round: up to MAX_TRACKED_DEVICES emit IgnoredNewDevice, and the
+    // overflow entry suppresses warnings once the budget is full.
+    let mut new_warnings = 0usize;
+    for index in 0..count {
+      let id = format!("ee0000{:06x}", index);
+      if provider.observe(&id, frame(23.0), at(index as i64))
+        == ObservationOutcome::IgnoredNewDevice
+      {
+        new_warnings += 1;
+      }
+    }
+    assert_eq!(new_warnings, MAX_TRACKED_DEVICES);
+
+    // Second round cycling all 257 meters within the freshness window:
+    // discovery evictions must never re-arm IgnoredNewDevice warnings.
+    for index in 0..count {
+      let id = format!("ee0000{:06x}", index);
+      let outcome = provider.observe(&id, frame(23.5), at((count + index) as i64));
+      assert_eq!(
+        outcome,
+        ObservationOutcome::IgnoredKnownDevice,
+        "eviction must not re-enable warning logs for meter {id}"
+      );
+    }
   }
 }

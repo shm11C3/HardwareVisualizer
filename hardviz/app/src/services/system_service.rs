@@ -6,9 +6,16 @@ use hardviz_core::platform::traits::{ElevationAvailability, ProcessElevationPlat
 use std::sync::Arc;
 use tauri::Manager;
 
-pub async fn restart_app(app_handle: &tauri::AppHandle) {
-  // Get current executable file path
-  let exe_path = std::env::current_exe().expect("Failed to obtain executable file path");
+pub async fn restart_app(app_handle: &tauri::AppHandle) -> Result<(), String> {
+  let state = app_handle.state::<WorkersState>();
+  hand_off_to_restarted_process(&state, spawn_restarted_child).await?;
+  app_handle.exit(0);
+  Ok(())
+}
+
+fn spawn_restarted_child() -> Result<(), String> {
+  let exe_path = std::env::current_exe()
+    .map_err(|e| format!("Failed to obtain executable file path: {e}"))?;
 
   // Spawn new process. It waits for this one to exit (`cli::restart_args`)
   // so it neither opens the database beside this process's live owner nor
@@ -17,12 +24,17 @@ pub async fn restart_app(app_handle: &tauri::AppHandle) {
   std::process::Command::new(exe_path)
     .args(cli::restart_args())
     .spawn()
-    .expect("Failed to restart process");
+    .map_err(|e| format!("Failed to restart process: {e}"))?;
+  Ok(())
+}
 
-  let state = app_handle.state::<WorkersState>();
-  let _ = state.terminate_all().await;
-
-  app_handle.exit(0);
+async fn hand_off_to_restarted_process(
+  workers: &WorkersState,
+  spawn: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+  spawn()?;
+  let _ = workers.terminate_all().await;
+  Ok(())
 }
 
 pub async fn restart_app_elevated(
@@ -193,5 +205,15 @@ mod tests {
         format!("{}:{CREATION_TIME}", std::process::id()),
       ]
     );
+  }
+
+  #[tokio::test]
+  async fn failed_restart_spawn_returns_error_and_leaves_workers_running() {
+    let workers = WorkersState::default();
+    let result =
+      hand_off_to_restarted_process(&workers, || Err("spawn failed".to_owned())).await;
+
+    assert_eq!(result, Err("spawn failed".to_owned()));
+    assert!(!workers.shutting_down.load(Ordering::SeqCst));
   }
 }

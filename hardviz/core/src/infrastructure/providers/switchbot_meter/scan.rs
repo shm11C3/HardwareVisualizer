@@ -42,6 +42,8 @@ use super::provider::{ObservationOutcome, SwitchBotMeterProvider};
 
 /// Log target for everything this module reports.
 const LOG_TARGET: &str = "providers::switchbot_meter::scan";
+/// Upper bound on distinct encrypted-meter addresses retained for log dedup.
+const MAX_REPORTED_ENCRYPTED_DEVICES: usize = 256;
 
 /// A running SwitchBot advertisement scan.
 ///
@@ -265,7 +267,7 @@ fn handle_event(
       // otherwise have no way to learn why the sensor they own reports
       // nothing.
       MeterAdvertisement::Encrypted(model) => {
-        if reported_encrypted.insert(device_id.clone()) {
+        if record_encrypted_device(reported_encrypted, &device_id) {
           log_warn!(
             &format!(
               "a SwitchBot {model:?} is broadcasting an encrypted payload; its readings cannot be decoded and are ignored"
@@ -316,5 +318,28 @@ fn record_reading(
       );
     }
     ObservationOutcome::Recorded | ObservationOutcome::IgnoredKnownDevice => {}
+  }
+}
+
+fn record_encrypted_device(reported: &mut HashSet<String>, device_id: &str) -> bool {
+  if reported.contains(device_id) || reported.len() >= MAX_REPORTED_ENCRYPTED_DEVICES {
+    return false;
+  }
+  reported.insert(device_id.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn reported_encrypted_devices_set_is_bounded() {
+    let mut reported = HashSet::new();
+    for i in 0..MAX_REPORTED_ENCRYPTED_DEVICES {
+      assert!(record_encrypted_device(&mut reported, &format!("dev-{i}")));
+    }
+    assert!(!record_encrypted_device(&mut reported, "dev-0"));
+    assert!(!record_encrypted_device(&mut reported, "dev-overflow"));
+    assert_eq!(reported.len(), MAX_REPORTED_ENCRYPTED_DEVICES);
   }
 }

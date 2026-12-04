@@ -771,8 +771,15 @@ pub fn run() {
     .setup(move |app| {
       let path_resolver = app.path();
 
-      // Initialize logger
-      utils::logger::init(path_resolver.app_log_dir().unwrap());
+      // Initialize logger (degrading to stderr if the log directory cannot be resolved)
+      let log_dir = match path_resolver.app_log_dir() {
+        Ok(dir) => Some(dir),
+        Err(error) => {
+          eprintln!("Failed to resolve log directory ({error}); falling back to stderr");
+          None
+        }
+      };
+      utils::logger::init(log_dir);
 
       if let Some(note) = HANDOFF_NOTE.get() {
         log_info!(note, "lib::setup", None::<&str>);
