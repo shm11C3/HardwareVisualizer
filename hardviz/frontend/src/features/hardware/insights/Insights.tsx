@@ -3,6 +3,7 @@ import {
   CpuIcon,
   GearIcon,
   GraphicsCardIcon,
+  HardDrivesIcon,
   MemoryIcon,
   ThermometerIcon,
 } from "@phosphor-icons/react";
@@ -31,6 +32,7 @@ import { CoolingInsightView } from "./cooling/CoolingInsightView";
 import { SnapshotIcon } from "./icons/SnapshotIcon";
 import { ProcessInsight } from "./process/ProcessInsight";
 import { Snapshot } from "./snapshot/Snapshot";
+import { StorageInsightView } from "./storage/StorageInsightView";
 import type { InsightType } from "./types/insight";
 
 const arrowButtonVariants = tv({
@@ -513,6 +515,7 @@ const Icon = ({ type }: { type: InsightType }) => {
   const iconMap: Record<InsightType, JSX.Element> = {
     main: <ComputerTowerIcon size={32} />,
     cooling: <ThermometerIcon size={32} />,
+    storage: <HardDrivesIcon size={32} />,
     gpu: <GraphicsCardIcon size={32} />,
     process: <GearIcon size={32} />,
     snapshot: <SnapshotIcon size={32} color="currentColor" />,
@@ -521,9 +524,13 @@ const Icon = ({ type }: { type: InsightType }) => {
   return iconMap[type];
 };
 
-/** The Product Event's Insight for a tab: every GPU tab is one `gpu`. */
-const productInsight = (type: InsightType): Insight =>
-  type === "main" ? "hardware" : type;
+/**
+ * The Product Event's Insight for a tab: every GPU tab is one `gpu`. Storage
+ * has no name in analytics contract v1 yet, so opening it records nothing
+ * until the contract and the analytics service add one.
+ */
+const productInsight = (type: InsightType): Insight | null =>
+  type === "main" ? "hardware" : type === "storage" ? null : type;
 
 export const Insights = () => {
   const { t } = useTranslation();
@@ -554,6 +561,11 @@ export const Insights = () => {
       name: "cooling",
       type: "cooling",
       element: <CoolingInsightView />,
+    },
+    {
+      name: "storage",
+      type: "storage",
+      element: <StorageInsightView />,
     },
     ...(gpuNames.length
       ? gpuNames.map(
@@ -597,9 +609,9 @@ export const Insights = () => {
       return;
     }
     lastRecordedTab.current = activeName;
-    recordProductEvent({
-      capability: { insightOpened: productInsight(activeType) },
-    });
+    const insight = productInsight(activeType);
+    if (insight === null) return;
+    recordProductEvent({ capability: { insightOpened: insight } });
   }, [isPending, gpuNamesSettled, activeName, activeType, recordProductEvent]);
 
   return (
@@ -616,7 +628,13 @@ export const Insights = () => {
                   onClick={() => setDisplayTarget(name)}
                 >
                   <Icon type={type} />
-                  {["main", "cooling", "process", "snapshot"].includes(name)
+                  {[
+                    "main",
+                    "cooling",
+                    "storage",
+                    "process",
+                    "snapshot",
+                  ].includes(name)
                     ? t(`pages.insights.${name}.title`, {
                         defaultValue: name,
                       })

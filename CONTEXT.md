@@ -67,7 +67,7 @@ A historical view of archived hardware performance metrics grouped by CPU, memor
 _Avoid_: History, live graph, dashboard graph
 
 **Insights Screen**:
-The app screen that groups historical views such as Hardware Insight, Cooling Insight, Process Insight, and Insight Snapshot.
+The app screen that groups historical views such as Hardware Insight, Cooling Insight, Storage Insight, Process Insight, and Insight Snapshot.
 _Avoid_: Hardware Insight, Storage Health Display, dashboard
 
 **Cooling Insight**:
@@ -77,6 +77,10 @@ _Avoid_: CPU/Memory Insight, live sensor panel, cooling dashboard
 **Process Insight**:
 A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager
+
+**Storage Insight**:
+A historical view on the Insights Screen of Storage Health Records and volume capacity history.
+_Avoid_: Storage Health Display, disk history
 
 **Insight Snapshot**:
 A filterable historical view that relates archived CPU or memory usage to process records for the same period.
@@ -139,6 +143,10 @@ _Avoid_: Storage Health Snapshot, Hardware archive, raw SMART data, dashboard it
 **Storage Wear**:
 A storage health signal estimating how much of a storage device's expected lifetime has been consumed, distinct from capacity usage.
 _Avoid_: Used, disk usage, capacity used, storage utilization
+
+**Host Writes**:
+The cumulative amount of data the host has written to a storage device, as the device reports it; the rise from one Storage Health Record to the next day's is that day's writes.
+_Avoid_: TBW (a drive's endurance rating), disk I/O, write throughput
 
 **Storage Health Display**:
 Presenting already available Storage Health Records in the user interface, including dashboard summaries and historical views.

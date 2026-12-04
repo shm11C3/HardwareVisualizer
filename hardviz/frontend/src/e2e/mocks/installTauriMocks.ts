@@ -28,6 +28,7 @@ import {
 import {
   buildHardwareUpdateSeries,
   buildStorageHealthFixture,
+  buildStorageHealthHistoryFixture,
   buildStorageInfoFixture,
   externalSensorDevicesFixture,
   GPU_FIXTURES,
@@ -701,6 +702,10 @@ const buildInvokeHandlers = (
       : buildStorageHealthFixture(fixtureOverrides.storageDeviceCount, {
           date: new Date().toISOString().slice(0, 10),
         }),
+  get_storage_health_history: (args) =>
+    buildStorageHealthHistoryFixture(
+      (args as { periodDays: number }).periodDays,
+    ),
   get_live_storage_health: () => [],
   get_external_sensor_devices: () => externalSensorDevicesFixture,
   refresh_storage_devices: () =>

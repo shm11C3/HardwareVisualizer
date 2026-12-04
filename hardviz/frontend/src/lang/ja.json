@@ -673,6 +673,45 @@
           }
         }
       },
+      "storage": {
+        "title": "ストレージ",
+        "periods": {
+          "30d": "30日間",
+          "90d": "90日間",
+          "1y": "1年間",
+          "all": "すべての記録"
+        },
+        "lastSeen": "最終検出 {{date}}",
+        "sharedSelection": "デバイスを開くと、ダッシュボードのストレージヘルスでも同じデバイスが選択されます。",
+        "dailyStatus": "日ごとの状態",
+        "noRecord": "記録なし",
+        "since": "{{date}} 以降",
+        "dailyWrites": "1日あたりの書き込み量",
+        "averagePerDay": "平均 {{value}}/日",
+        "counters": "カウンタ",
+        "counterRose": "カウンタが増えた日",
+        "notReported": "このデバイスが報告しない項目: {{signals}}",
+        "noHistory": "この期間のストレージヘルス記録はありません。",
+        "signals": {
+          "percentageUsed": "ストレージ摩耗",
+          "hostWritesBytes": "総書き込み量",
+          "availableSparePercent": "予備領域",
+          "powerOnHours": "電源投入時間",
+          "mediaErrors": "メディアエラー",
+          "errorLogEntries": "エラーログ",
+          "unsafeShutdownCount": "異常シャットダウン",
+          "reallocatedSectorCount": "代替処理済みセクタ",
+          "currentPendingSectorCount": "代替保留中セクタ",
+          "offlineUncorrectableCount": "回復不能セクタ"
+        },
+        "overview": {
+          "devicesInPeriod": "この期間に記録のあるデバイス {{count}} 台",
+          "noCounterChanges": "カウンタの増加なし",
+          "countersNotReported": "カウンタの報告なし",
+          "counterRise": "{{signal}} +{{delta}}",
+          "wearNotReported": "ストレージ摩耗の報告なし"
+        }
+      },
       "gpu": {
         "title": "GPU"
       },
