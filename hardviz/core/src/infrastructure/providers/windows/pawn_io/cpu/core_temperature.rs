@@ -450,18 +450,40 @@ unsafe fn read_record<T: Copy>(bytes: &[u8]) -> Option<T> {
   Some(unsafe { bytes.as_ptr().cast::<T>().read_unaligned() })
 }
 
-pub(crate) fn acquire(
-  profile: CoreDtsProfile,
-  topology: &CoreTopology,
-  deadline: Instant,
-) -> Option<Vec<CpuCoreTemperature>> {
-  if Instant::now() >= deadline || !profile.supports_topology(topology) {
-    return None;
+/// Persistent IntelMSR executor owned by the dedicated core-temperature worker
+/// thread so steady-state 1 Hz polls reuse one open `PawnIoClient` instead of
+/// reloading and hashing `IntelMSR.bin` on every tick.
+#[derive(Default)]
+pub(crate) struct CoreTemperatureClient {
+  client: Option<PawnIoClient>,
+}
+
+impl CoreTemperatureClient {
+  pub(crate) fn clear(&mut self) {
+    self.client = None;
   }
-  // A synchronous request can outlive its wait budget. Give this disposable
-  // thread its own client so an in-flight call holds no package sampler lock.
-  let (client, _) = PawnIoClient::open(PawnIoModule::IntelMsr).ok()?;
-  collect(profile, topology, deadline, &client)
+
+  pub(crate) fn acquire(
+    &mut self,
+    profile: CoreDtsProfile,
+    topology: &CoreTopology,
+    deadline: Instant,
+  ) -> Option<Vec<CpuCoreTemperature>> {
+    if Instant::now() >= deadline || !profile.supports_topology(topology) {
+      return None;
+    }
+    if self.client.is_none() {
+      // Give this dedicated thread its own client so an in-flight call holds no
+      // package sampler lock, while reusing it across steady-state polls.
+      let (client, _) = PawnIoClient::open(PawnIoModule::IntelMsr).ok()?;
+      self.client = Some(client);
+    }
+    let result = collect(profile, topology, deadline, self.client.as_ref()?);
+    if result.is_none() {
+      self.client = None;
+    }
+    result
+  }
 }
 
 trait CoreAccess {
