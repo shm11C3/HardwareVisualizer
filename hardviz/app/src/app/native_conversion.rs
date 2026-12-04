@@ -909,7 +909,6 @@ pub async fn run_conversion(
     return Ok(outcome);
   }
   pause_and_drain_producers(workers).await;
-  hardviz_persistence::database::db::close_pool().await;
   log_info!(
     "database producers paused for native conversion reconciliation",
     "app::native_conversion::run_conversion",
@@ -1487,7 +1486,14 @@ async fn hand_off(
     SelectionHandoff::OwnerOnly => selected,
     SelectionHandoff::ThroughDispatch => {
       match adopt_selected_database_via_dispatch(owner).await {
-        Ok(()) => selected,
+        Ok(()) => {
+          // Dispatch now routes all new consumers to the native database.
+          // Evict the cached SQLite pool without calling `Pool::close()` so
+          // any history read already holding a cloned pool finishes cleanly
+          // and SQLite handles close as soon as the last clone drops.
+          hardviz_persistence::database::db::evict_pool().await;
+          selected
+        }
         Err(_) => ConversionOutcome::ActionRequired,
       }
     }

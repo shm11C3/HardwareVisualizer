@@ -72,11 +72,11 @@ pub async fn get_pool() -> Result<SqlitePool, sqlx::Error> {
 
 /// Explicitly close and evict the cached process-wide `SqlitePool`, if any.
 ///
-/// Call after draining SQLite producers before native conversion reconciliation
-/// and during App shutdown so SQLite connections and WAL handles are released
-/// deterministically instead of being dropped lazily. A subsequent [`get_pool`]
-/// call (for example if conversion is cancelled and SQLite producers resume)
-/// transparently opens a fresh pool.
+/// Use only at quiescent lifecycle boundaries with no concurrent readers (such
+/// as after startup migrations or during App shutdown). For transitions where
+/// an already-admitted reader may still hold a cloned handle before acquiring
+/// its connection, prefer [`evict_pool`] so in-flight reads cannot fail with
+/// `PoolClosed`.
 pub async fn close_pool() {
   let current_runtime = tokio::runtime::Handle::current().id();
   let previous = cached_pool().lock().await.take();
@@ -86,6 +86,17 @@ pub async fn close_pool() {
   {
     cached.pool.close().await;
   }
+}
+
+/// Evict the cached process-wide `SqlitePool` without forcing `Pool::close` on
+/// clones already held by in-flight readers.
+///
+/// Any reader that already obtained a handle from [`get_pool`] completes its
+/// query normally; once the last clone drops, `sqlx`'s `PoolInner` drop closes
+/// the idle SQLite connections and releases their file handles. A subsequent
+/// [`get_pool`] call transparently opens a fresh pool.
+pub async fn evict_pool() {
+  let _ = cached_pool().lock().await.take();
 }
 
 async fn open_pool(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -154,6 +165,24 @@ mod tests {
     assert_eq!(busy_timeout, 5_000);
     // SQLite represents NORMAL as the integer value 1.
     assert_eq!(synchronous, 1);
+  }
+
+  #[tokio::test]
+  async fn evict_pool_allows_already_handed_out_pool_to_finish_query() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("evict.db");
+    let pool = open_pool(&path).await.unwrap();
+    let cloned = pool.clone();
+    // Simulate evicting the cache's copy while a reader already holds a clone.
+    drop(pool);
+
+    assert!(!cloned.is_closed());
+    let value: i64 = sqlx::query_scalar("SELECT 1")
+      .fetch_one(&cloned)
+      .await
+      .unwrap();
+    assert_eq!(value, 1);
+    cloned.close().await;
   }
 
   #[tokio::test]
