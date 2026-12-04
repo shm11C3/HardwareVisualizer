@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Sparkline } from "@/components/charts/Sparkline";
 import { StorageHealthStatusIcon } from "@/features/hardware/dashboard/components/StorageHealthStatusIcon";
 import {
-  counterChange,
-  counterSignals,
+  counterSummary,
   dailySeries,
   wearDomain,
 } from "@/features/hardware/insights/storage/utils/storageHistory";
@@ -15,28 +14,27 @@ import { DeviceHistoryDetail, formatSignalValue } from "./DeviceHistoryDetail";
 /** The wear sparkline's colour, the detail chart's `--chart-1` blue. */
 const WEAR_SPARKLINE_RGB = "55, 138, 221";
 
-const CounterSummary = ({
+const CounterSummaryText = ({
   history,
 }: {
   history: StorageHealthDeviceHistory;
 }) => {
   const { t } = useTranslation();
-  const rises = counterSignals.flatMap((signal) => {
-    const change = counterChange(history.records, signal);
-    return change && change.last > change.first
-      ? [{ signal, delta: change.last - change.first }]
-      : [];
-  });
-  if (rises.length === 0) {
+  const summary = counterSummary(history.records);
+  if (summary.kind !== "rose") {
     return (
       <span className="text-muted-foreground">
-        {t("pages.insights.storage.overview.noCounterChanges")}
+        {t(
+          summary.kind === "notReported"
+            ? "pages.insights.storage.overview.countersNotReported"
+            : "pages.insights.storage.overview.noCounterChanges",
+        )}
       </span>
     );
   }
   return (
     <span className="text-red-600 dark:text-red-400">
-      {rises
+      {summary.rises
         .map(({ signal, delta }) =>
           t("pages.insights.storage.overview.counterRise", {
             signal: t(`pages.insights.storage.signals.${signal}`),
@@ -131,7 +129,7 @@ export const DeviceOverviewList = ({
                     {formatSignalValue("percentageUsed", latest.percentageUsed)}
                   </span>
                 )}
-                <CounterSummary history={history} />
+                <CounterSummaryText history={history} />
               </span>
             </button>
             {open && (

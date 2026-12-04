@@ -158,14 +158,15 @@ const WEAR_AXIS_PADDING = 2;
 
 /**
  * The Storage Wear axis: the recorded range with a little room, not 0 to
- * 100, since wear moves a few points a year and would read as flat.
+ * 100, since wear moves a few points a year and would read as flat. There is
+ * no ceiling: a drive past its rated endurance reports more than 100.
  */
 export const wearDomain = (points: DailyPoint[]): [number, number] => {
   const values = points.flatMap(({ value }) => (value == null ? [] : [value]));
   if (values.length === 0) return [0, 100];
   return [
     Math.max(0, Math.floor(Math.min(...values)) - WEAR_AXIS_PADDING),
-    Math.min(100, Math.ceil(Math.max(...values)) + WEAR_AXIS_PADDING),
+    Math.ceil(Math.max(...values)) + WEAR_AXIS_PADDING,
   ];
 };
 
@@ -173,6 +174,11 @@ export type CounterChange = {
   first: number;
   last: number;
   increaseDates: string[];
+  /**
+   * Every rise added up. A pending sector count can go back down once the
+   * sectors are reallocated, so `last - first` would hide the rise.
+   */
+  totalRise: number;
 };
 
 /** How a counter moved over the period, or null when it was never reported. */
@@ -183,15 +189,41 @@ export const counterChange = (
   let first: number | null = null;
   let previous: number | null = null;
   const increaseDates: string[] = [];
+  let totalRise = 0;
   for (const record of records) {
     const value = signalValue(record, signal);
     if (value == null) continue;
     if (first === null) first = value;
-    if (previous !== null && value > previous) increaseDates.push(record.date);
+    if (previous !== null && value > previous) {
+      increaseDates.push(record.date);
+      totalRise += value - previous;
+    }
     previous = value;
   }
   if (first === null || previous === null) return null;
-  return { first, last: previous, increaseDates };
+  return { first, last: previous, increaseDates, totalRise };
+};
+
+export type CounterSummary =
+  | { kind: "notReported" }
+  | { kind: "unchanged" }
+  | { kind: "rose"; rises: { signal: CounterSignal; delta: number }[] };
+
+/**
+ * A device's counters in one line: which rose and by how much, or that none
+ * rose, or that the device reports none, which is not the same as none rising
+ * (DP-02).
+ */
+export const counterSummary = (
+  records: StorageHealthRecord[],
+): CounterSummary => {
+  const changes = counterSignals.flatMap((signal) => {
+    const change = counterChange(records, signal);
+    return change ? [{ signal, delta: change.totalRise }] : [];
+  });
+  if (changes.length === 0) return { kind: "notReported" };
+  const rises = changes.filter(({ delta }) => delta > 0);
+  return rises.length > 0 ? { kind: "rose", rises } : { kind: "unchanged" };
 };
 
 /** The signals reported on at least one day, in display order. */

@@ -707,6 +707,7 @@
         "overview": {
           "devicesInPeriod": "{{count}} devices with records in this period",
           "noCounterChanges": "No counter changes",
+          "countersNotReported": "Counters not reported",
           "counterRise": "{{signal}} +{{delta}}",
           "wearNotReported": "Storage Wear not reported"
         }

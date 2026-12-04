@@ -697,6 +697,7 @@
         "overview": {
           "devicesInPeriod": "Устройств с записями за период: {{count}}",
           "noCounterChanges": "Счётчики не менялись",
+          "countersNotReported": "Счётчики не сообщаются",
           "counterRise": "{{signal}} +{{delta}}",
           "wearNotReported": "Износ не сообщается"
         }

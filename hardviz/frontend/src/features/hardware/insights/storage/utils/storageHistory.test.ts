@@ -6,6 +6,7 @@ import type {
 import {
   chooseSubjectDeviceId,
   counterChange,
+  counterSummary,
   dailySeries,
   dailyWrites,
   orderDeviceHistories,
@@ -147,6 +148,12 @@ describe("wearDomain", () => {
     ).toEqual([7, 14]);
     expect(wearDomain([{ date: "2026-12-01", value: 1 }])).toEqual([0, 3]);
   });
+
+  it("keeps readings past 100, which an exhausted drive reports", () => {
+    expect(wearDomain([{ date: "2026-12-01", value: 105 }])).toEqual([
+      103, 107,
+    ]);
+  });
 });
 
 describe("counterChange", () => {
@@ -162,6 +169,21 @@ describe("counterChange", () => {
       first: 0,
       last: 3,
       increaseDates: ["2026-12-03", "2026-12-05"],
+      totalRise: 3,
+    });
+  });
+
+  it("counts a rise that later went back down", () => {
+    const records = [
+      record("a", "2026-12-01", { currentPendingSectorCount: 0 }),
+      record("a", "2026-12-02", { currentPendingSectorCount: 2 }),
+      record("a", "2026-12-03", { currentPendingSectorCount: 0 }),
+    ];
+    expect(counterChange(records, "currentPendingSectorCount")).toEqual({
+      first: 0,
+      last: 0,
+      increaseDates: ["2026-12-02"],
+      totalRise: 2,
     });
   });
 
@@ -169,6 +191,48 @@ describe("counterChange", () => {
     expect(
       counterChange([record("a", "2026-12-01")], "reallocatedSectorCount"),
     ).toBeNull();
+  });
+});
+
+describe("counterSummary", () => {
+  it("says no counter is reported rather than that none changed", () => {
+    expect(counterSummary([record("a", "2026-12-01")])).toEqual({
+      kind: "notReported",
+    });
+  });
+
+  it("is unchanged when reported counters never rose", () => {
+    expect(
+      counterSummary([
+        record("a", "2026-12-01", { mediaErrors: 1 }),
+        record("a", "2026-12-02", { mediaErrors: 1 }),
+      ]),
+    ).toEqual({ kind: "unchanged" });
+  });
+
+  it("lists each counter that rose, with everything it rose by", () => {
+    expect(
+      counterSummary([
+        record("a", "2026-12-01", {
+          mediaErrors: 0,
+          currentPendingSectorCount: 0,
+        }),
+        record("a", "2026-12-02", {
+          mediaErrors: 2,
+          currentPendingSectorCount: 3,
+        }),
+        record("a", "2026-12-03", {
+          mediaErrors: 2,
+          currentPendingSectorCount: 0,
+        }),
+      ]),
+    ).toEqual({
+      kind: "rose",
+      rises: [
+        { signal: "mediaErrors", delta: 2 },
+        { signal: "currentPendingSectorCount", delta: 3 },
+      ],
+    });
   });
 });
 
