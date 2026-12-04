@@ -18,9 +18,11 @@ anywhere today.
 A user opens the Insights Screen and, on a Storage tab, sees for a chosen
 period:
 
-1. for each storage device, how its health signals changed from day to day:
-   Storage Wear, available spare, the error and sector counters, temperature
-  and power-on hours, as far as the device reports them;
+1. for each storage device, how its health changed from day to day: its daily
+   status, Storage Wear, how much the host wrote each day (Host Writes), and
+   the error and sector counters with the days they rose, as far as the device
+   reports them, plus the latest total written, available spare and power-on
+   hours;
 2. for each volume, how its used space changed, in detail over the last month
   and day by day before that, with a projected line showing where the recent
   trend would lead.
@@ -33,9 +35,8 @@ volume-to-device mapping on every platform, and Storage Wear is explicitly not
 capacity usage in [CONTEXT.md](../../CONTEXT.md#storage-health), so the view
 never merges them into one "disk" line.
 
-Out of scope for these slices: alerts and notifications, new SMART signals
-such as data written (TBW), per-folder or per-file usage, and the Hardware
-Dashboard.
+Out of scope for these slices: alerts and notifications, SMART signals beyond
+Host Writes, per-folder or per-file usage, and the Hardware Dashboard.
 
 Design principles served: DP-05 (detailed, daily and live values keep their
 own lifetimes), DP-02 (gaps, unsupported signals and the projection's limits
@@ -64,15 +65,42 @@ Add a range query over `storage_health_daily_records` joined with
 decision 2). It returns one series per device for a date range, with each
 signal nullable per day.
 
-The Storage tab charts one device at a time. Its default subject is the
-Selected Storage Device when that id is still known, otherwise the Focus
-Storage Device, the same fallback the dashboard summary uses (DP-06). The
-choice is shared with the dashboard rather than becoming a second preference.
+Each record also gains Host Writes: the cumulative bytes the host has written
+to the device, from the NVMe Data Units Written counter (thousands of 512-byte
+units). It is added on both engines for the same reason, as SQLite migration
+24 and native schema version 3; records kept before keep `NULL`. ATA write
+counters are left out, because their unit differs by vendor.
+
+The Storage tab lists every device with records in the period, one row each:
+its status, name, protocol or last seen date, a Storage Wear sparkline, its
+latest Storage Wear and the counters that rose. One row is open at a time,
+with the full history of that device. The open row is the Selected Storage
+Device when that id still has records in the period, otherwise the Focus
+Storage Device, the same fallback the dashboard summary uses (DP-06). Opening
+another row selects that device, so the choice is shared with the dashboard
+rather than becoming a second preference; closing the open row only hides it.
+
+The open row shows:
+
+- the daily status as one cell per date, with the day a warning began;
+- Storage Wear as a stepped line, because devices report it in whole percent,
+  on an axis fitted to the recorded range so a few points a year stay visible;
+- Host Writes per day as bars, each the rise from the previous date's record;
+- the latest total written, available spare and power-on hours as values;
+- the counters, with their first and last values and the days they rose.
+
+Temperature and power-on hours are not charted. A daily record holds the last
+reading of the day, so its temperature says nothing about health over time,
+and power-on hours only climb. Available spare stays flat until it crosses its
+threshold, which the daily status already shows.
 
 Presentation rules:
 
 - A day with no record is a gap, never an interpolated or repeated value. The
-  app writes a record only on days it ran.
+  app writes a record only on days it ran. A day's writes need the previous
+  date's record too; without it the rise spans days the app did not see and
+  is left out rather than given to one day. A day with a value but none on
+  either side is drawn as a dot, since a line has nothing to join it to.
 - A signal the device never reported is "not reported", not zero (DP-02).
   NVMe and ATA expose different counters, so the chart set is chosen per
   device from the signals present in the range.
@@ -175,8 +203,8 @@ daily records, the same split Cooling Insight makes between archive rows and
 its daily rollup. On the sample periods the capacity query also returns the
 daily records of the projection's fit window, so the 24-hour, 7-day and 30-day
 views can draw the projection without fitting it to samples. Device health
-has only daily records, so on 24 hours and 7 days the health section shows the latest records only or hides those two
-periods (Q10).
+has only daily records, so health offers 30 days, 90 days, 1 year and all records,
+and is not offered on 24 hours and 7 days.
 
 Samples are kept for a fixed 30 days, a Core constant. Daily records use the
 same `storageHealth.retentionDays` setting and the same cleanup site as the
@@ -190,6 +218,9 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 - **Storage Insight**: a historical view on the Insights Screen of Storage
   Health Records and volume capacity history. _Avoid_: Storage Health Display
   (which also covers the dashboard), disk history.
+- **Host Writes**: the cumulative amount of data the host has written to a
+  storage device, as the device reports it. _Avoid_: TBW (an endurance
+  rating), disk I/O, write throughput.
 - **Volume Capacity Sample**: one volume's total and used space at one
   instant, kept for a month. _Avoid_: Storage Monitoring, Hardware Archive.
 - **Volume Capacity Record**: one volume's total space and the range of its
@@ -217,6 +248,8 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 | Claim | Evidence |
 | --- | --- |
 | Health range query returns gaps, not fills | Persistence tests on both engines with a range that has missing dates and missing signals; differential test, since the family is two-engine. |
+| Host Writes survive both engines and the upgrade | Parity test with a non-null value; upgrade test that records kept before version 3 read back `NULL`; NVMe health log parsing test. |
+| A day's writes need the previous date | Unit test: the day after a missing date has no writes. |
 | Capacity tables are native-only and survive conversion as empty | Native schema upgrade test from the previous version; conversion test that both tables exist empty and are not reconciled. |
 | SQLite shows the unavailable state for capacity only | App command test on a SQLite-selected database; component test for the three states (unavailable, empty, failed). |
 | One volume read per sampling interval and per refresh | Worker test with a fake disk source and a paused clock. |
@@ -229,9 +262,10 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 
 ## Implementation Slices
 
-1. Health history: range query on both engines, command and DTOs, the Storage
-  tab with device charts, `CONTEXT.md` entries. Useful on every install,
-  because the records already exist.
+1. Health history: range query on both engines, command and DTOs, Host Writes
+  on both engines, the Storage tab with the device list, `CONTEXT.md`
+  entries. Useful on every install, because the records already exist; Host
+  Writes start from the version that records them.
 2. Capacity collection: raw byte reading, volume identity, native schema
   upgrade with both tables, sampling, rollup and cleanup.
 3. Capacity display: range queries, the capacity section, the unavailable
@@ -250,6 +284,17 @@ Maintainer answers of 2026-12-04 (JST):
 3. Forecasting is shown as a projected line on the line chart. The maintainer
   gave this as a leaning rather than a final answer, so the shape in
    [Projected line](#projected-line) is still to confirm (Q5).
+4. The Storage tab lists every device, with one row open at a time; the open
+   row is the Selected Storage Device shared with the dashboard.
+5. Only Storage Wear and Host Writes per day are charted. Host Writes were
+   added to the slice after comparing with what CrystalDiskInfo shows, since
+   they explain how fast a drive wears.
+6. Host Writes go on both engines. The SQLite side is one migration and one
+   column, so it costs less than a native-only table with its own retention
+   and an unavailable state.
+7. Health is not offered on 24 hours and 7 days (Q10).
+8. The `storage` Product Analytics event is a later change: the analytics
+   service rejects event names it does not know.
 
 ## Open Questions
 
@@ -271,8 +316,6 @@ Maintainer answers of 2026-12-04 (JST):
 - **Q8. Projection fit window.** The 30 calendar days ending today, or the
   period on screen?
 - **Q9. Wear projection.** Should Storage Wear get a projected line too?
-- **Q10. Short periods for health.** On 24 hours and 7 days, show the latest
-  health records or hide the health section?
 - **Q11. Platform volume id.** Read a platform volume id (the Windows volume
   GUID, the filesystem UUID on Linux, the volume UUID on macOS) so that
   same-sized volumes swapped at one mount point stay apart, or accept the
