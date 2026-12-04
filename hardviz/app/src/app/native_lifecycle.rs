@@ -29,7 +29,7 @@ use hardviz_persistence::database::native_database::{
   AuthorityState, MarkerFacts, NativeDatabase, NativeMetadataFacts,
   NativeSchemaDefinition, NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome,
   NativeState, inspect_authority, observe_authority, repair_authority_marker,
-  upgrade_selected_native_database,
+  upgrade_selected_native_database_and_observe,
 };
 
 use crate::{log_error, log_info};
@@ -157,6 +157,14 @@ pub fn inspect_startup_authority(
   expected_schema_version: u32,
 ) -> DatabaseLifecycleState {
   let facts = observe_authority(paths, expected_schema_version);
+  inspect_startup_authority_from_facts(paths, expected_schema_version, facts)
+}
+
+fn inspect_startup_authority_from_facts(
+  paths: &AuthorityPaths,
+  expected_schema_version: u32,
+  facts: AuthorityFacts,
+) -> DatabaseLifecycleState {
   if let Some(reason) = native_rebuild_availability(&facts) {
     return DatabaseLifecycleState::ActionRequired(
       LifecycleIssue::NativeRebuildInspectionRequired { reason },
@@ -314,6 +322,10 @@ pub struct NativeStartupPreparation {
   /// [`with_schema_upgrade_outcome`] for how it reaches the startup state.
   pub schema_upgrade: Result<(), LifecycleIssue>,
   pub default_retention_days: u32,
+  /// Authority decision already inspected during startup preparation so `run()`
+  /// does not open the native database again just to re-run
+  /// [`inspect_startup_authority`].
+  pub inspected_state: DatabaseLifecycleState,
 }
 
 /// Upgrade a selected native database to `schema.version`, then derive the
@@ -339,40 +351,54 @@ pub fn prepare_native_startup(
   paths: &AuthorityPaths,
   schema: NativeSchemaDefinition,
 ) -> NativeStartupPreparation {
-  let (schema_upgrade, native_authority_planned) =
-    match upgrade_selected_native_database(paths, schema) {
-      Ok(NativeSchemaUpgradeOutcome::NotNeeded) => (Ok(()), false),
-      Ok(NativeSchemaUpgradeOutcome::Upgraded { from, to }) => {
-        log_info!(
-          "upgraded the selected native database schema",
-          "app::native_lifecycle::prepare_native_startup",
-          Some(format!("from version {from} to {to}"))
-        );
-        (Ok(()), true)
-      }
-      Err(error) => {
-        log_error!(
-          "failed to upgrade the selected native database schema",
-          "app::native_lifecycle::prepare_native_startup",
-          Some(error.to_string())
-        );
-        let planned = matches!(error, NativeSchemaUpgradeError::Failed { .. });
-        (
-          Err(LifecycleIssue::NativeSchemaUpgradeFailed {
-            message: error.to_string(),
-          }),
-          planned,
-        )
-      }
-    };
-  let default_retention_days = if native_authority_planned {
-    hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS
+  use hardviz_core::settings::HardwareArchiveSettings;
+
+  let expected_schema_version = schema.version;
+  let (upgrade_outcome, observed_facts) =
+    upgrade_selected_native_database_and_observe(paths, schema);
+  let (schema_upgrade, native_authority_planned) = match upgrade_outcome {
+    Ok(NativeSchemaUpgradeOutcome::NotNeeded) => (Ok(()), false),
+    Ok(NativeSchemaUpgradeOutcome::Upgraded { from, to }) => {
+      log_info!(
+        "upgraded the selected native database schema",
+        "app::native_lifecycle::prepare_native_startup",
+        Some(format!("from version {from} to {to}"))
+      );
+      (Ok(()), true)
+    }
+    Err(error) => {
+      log_error!(
+        "failed to upgrade the selected native database schema",
+        "app::native_lifecycle::prepare_native_startup",
+        Some(error.to_string())
+      );
+      let planned = matches!(error, NativeSchemaUpgradeError::Failed { .. });
+      (
+        Err(LifecycleIssue::NativeSchemaUpgradeFailed {
+          message: error.to_string(),
+        }),
+        planned,
+      )
+    }
+  };
+  let inspected_state = match observed_facts {
+    Some(facts) => {
+      inspect_startup_authority_from_facts(paths, expected_schema_version, facts)
+    }
+    None => inspect_startup_authority(paths, expected_schema_version),
+  };
+  let default_retention_days = if native_authority_planned
+    || is_fresh_profile(paths)
+    || matches!(inspected_state, DatabaseLifecycleState::NativeAuthoritative)
+  {
+    HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS
   } else {
-    default_hardware_archive_retention_days(paths, schema.version)
+    HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS
   };
   NativeStartupPreparation {
     schema_upgrade,
     default_retention_days,
+    inspected_state,
   }
 }
 

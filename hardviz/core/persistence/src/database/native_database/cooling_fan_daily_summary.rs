@@ -99,32 +99,45 @@ pub async fn select_all_fan_daily_summaries(
     .await
 }
 
-/// Upsert one fan-day inside a caller's transaction.
-pub(super) fn upsert_in(
+const UPSERT_SQL: &str = "INSERT INTO cooling_fan_daily_summary
+     (date, source, rpm_avg, rpm_max, rpm_min, sample_minutes)
+   VALUES (?, ?, ?, ?, ?, ?)
+   ON CONFLICT (date, source) DO UPDATE SET
+     rpm_avg = excluded.rpm_avg,
+     rpm_max = excluded.rpm_max,
+     rpm_min = excluded.rpm_min,
+     sample_minutes = excluded.sample_minutes";
+
+/// Upsert a batch of fan-days inside a caller's transaction with one prepared
+/// statement.
+pub(super) fn upsert_all_in(
   transaction: &NativeTransactionContext<'_, '_>,
-  summary: &FanDailySummary,
+  summaries: &[FanDailySummary],
 ) -> Result<(), NativeDatabaseError> {
-  transaction
+  if summaries.is_empty() {
+    return Ok(());
+  }
+  let mut statement = transaction
     .connection()
-    .execute(
-      "INSERT INTO cooling_fan_daily_summary
-         (date, source, rpm_avg, rpm_max, rpm_min, sample_minutes)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (date, source) DO UPDATE SET
-         rpm_avg = excluded.rpm_avg,
-         rpm_max = excluded.rpm_max,
-         rpm_min = excluded.rpm_min,
-         sample_minutes = excluded.sample_minutes",
-      params![
+    .prepare(UPSERT_SQL)
+    .map_err(|error| {
+      NativeDatabaseError::duckdb("prepare a fan daily summary upsert", error)
+    })?;
+  for summary in summaries {
+    transaction.check_cancelled()?;
+    statement
+      .execute(params![
         date_key(summary.date),
         summary.source.as_str(),
         required_real(TABLE, "rpm_avg", f64::from(summary.rpm_avg))?,
         i64::from(summary.rpm_max),
         i64::from(summary.rpm_min),
         i64::from(summary.sample_minutes),
-      ],
-    )
-    .map_err(|error| NativeDatabaseError::duckdb("upsert a fan daily summary", error))?;
+      ])
+      .map_err(|error| {
+        NativeDatabaseError::duckdb("upsert a fan daily summary", error)
+      })?;
+  }
   Ok(())
 }
 

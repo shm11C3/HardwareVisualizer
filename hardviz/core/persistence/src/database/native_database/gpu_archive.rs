@@ -19,7 +19,7 @@ use super::data_archive::{tagged_reading_placeholder, union_member_expression};
 use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
-use super::write_stamp::stamp_for_write;
+use super::write_stamp::write_stamp;
 use crate::archive_data::GpuData;
 use crate::database::archive_queries::{
   ArchiveSeriesPoint, GpuArchiveColumn, format_datetime,
@@ -98,11 +98,9 @@ pub async fn insert(
     columns.join(", "),
     placeholders.join(", ")
   );
+  let (stamp, epoch_milliseconds) = write_stamp(timestamp).await?;
   database
     .request_write(cancellation, move |context| {
-      // See `super::data_archive::insert`: the stamp and its derived key come
-      // from SQLite, once per write cycle, on this blocking lane.
-      let (stamp, epoch_milliseconds) = stamp_for_write(&timestamp)?;
       context.with_transaction(|transaction| {
         let id = transaction.next_id(TABLE)?;
         let mut bound = Vec::with_capacity(parameters.len() + 3);
