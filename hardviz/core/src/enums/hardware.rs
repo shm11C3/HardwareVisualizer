@@ -8,6 +8,7 @@ pub enum DiskKind {
   Unknown,
 }
 
+#[cfg(feature = "full")]
 impl From<sysinfo::DiskKind> for DiskKind {
   fn from(kind: sysinfo::DiskKind) -> Self {
     match kind {

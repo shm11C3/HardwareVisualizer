@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::enums;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "full"))]
 use nvapi::Kibibytes;
 
 const KILOBYTE: u64 = 1024;
@@ -33,7 +33,7 @@ impl fmt::Display for SizeUnit {
   }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "full"))]
 pub struct RoundedKibibytes {
   pub kibibytes: Kibibytes,
   pub precision: u32,
@@ -42,7 +42,7 @@ pub struct RoundedKibibytes {
 ///
 /// ## Format `Kibibytes`
 ///
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "full"))]
 impl fmt::Display for RoundedKibibytes {
   fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
     let value = self.kibibytes.0;
@@ -204,7 +204,7 @@ mod tests {
   use super::*;
   use crate::enums;
 
-  #[cfg(target_os = "windows")]
+  #[cfg(all(target_os = "windows", feature = "full"))]
   use nvapi::Kibibytes;
 
   #[test]
@@ -270,7 +270,7 @@ mod tests {
   }
 
   #[test]
-  #[cfg(target_os = "windows")]
+  #[cfg(all(target_os = "windows", feature = "full"))]
   fn test_rounded_kibibytes_display() {
     let kibibytes = RoundedKibibytes {
       kibibytes: Kibibytes(500),

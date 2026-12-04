@@ -32,6 +32,7 @@ fn motherboard_service_failure(error: SampleError) -> MotherboardSensorCollectio
   sample
 }
 
+#[cfg(any(feature = "full", test))]
 fn temperature_service_failure(error: SampleError) -> TemperatureSample {
   let mut sample = TemperatureSample::unavailable(error.to_string());
 
@@ -100,6 +101,7 @@ fn motherboard_guidance_candidates(
 /// then fall back to ACPI thermal zones via the WMI sampler thread. When only
 /// ACPI is available, the headline CPU value picks a CPU-named zone when one
 /// exists, otherwise the hottest zone.
+#[cfg(feature = "full")]
 pub fn sample_temperatures() -> TemperatureSample {
   use crate::infrastructure::providers::windows::thermal_zone;
 
@@ -110,6 +112,7 @@ pub fn sample_temperatures() -> TemperatureSample {
   merge_service_and_acpi(service, sensor_temperatures)
 }
 
+#[cfg(any(feature = "full", test))]
 fn merge_service_and_acpi(
   mut sample: TemperatureSample,
   acpi: Vec<SensorTemperature>,
