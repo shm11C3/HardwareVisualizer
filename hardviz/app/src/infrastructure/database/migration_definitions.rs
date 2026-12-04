@@ -479,5 +479,15 @@ pub fn get_migrations() -> Vec<SchemaMigration> {
         );
       "#,
     },
+    SchemaMigration {
+      version: 24,
+      description: "add_gpu_data_archive_timestamp_index",
+      // `GPU_DATA_ARCHIVE` is queried and retained by timestamp range just like
+      // `DATA_ARCHIVE`, `AMBIENT_ARCHIVE`, `FAN_ARCHIVE`, and `PROCESS_STATS`,
+      // but previously lacked a timestamp index.
+      sql: r#"
+        CREATE INDEX IF NOT EXISTS idx_gpu_data_archive_timestamp ON GPU_DATA_ARCHIVE(timestamp);
+      "#,
+    },
   ]
 }

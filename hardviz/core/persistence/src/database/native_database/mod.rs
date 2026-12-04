@@ -78,6 +78,7 @@ pub use selection::{
 pub use series::NativeSeriesWindow;
 pub use upgrade::{
   NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, upgrade_selected_native_database,
+  upgrade_selected_native_database_and_observe,
 };
 
 /// Point one DuckDB instance at its own spill directory and close it to the

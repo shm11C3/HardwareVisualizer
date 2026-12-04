@@ -250,6 +250,8 @@ where
 }
 
 async fn close_native_database_owner() -> Result<(), String> {
+  hardviz_persistence::database::db::close_pool().await;
+
   #[cfg(feature = "duckdb-archive")]
   if let Err(error) = hardviz_persistence::database::dispatch::shutdown().await {
     hardviz_core::log_error!(

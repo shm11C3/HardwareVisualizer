@@ -78,7 +78,11 @@ fn apply_pending_migrations() -> Result<(), String> {
     .enable_all()
     .build()
     .map_err(|e| format!("Failed to build runtime for migrations: {e}"))?;
-  runtime.block_on(hardviz_persistence::database::migrate::run(migrations))
+  runtime.block_on(async {
+    let result = hardviz_persistence::database::migrate::run(migrations).await;
+    hardviz_persistence::database::db::close_pool().await;
+    result
+  })
 }
 
 /// The single startup authority decision, and the App's half of the seam
@@ -125,12 +129,21 @@ pub fn resolve_native_authority(
   paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
 ) -> app::native_lifecycle::DatabaseLifecycleState {
+  let inspected =
+    app::native_lifecycle::inspect_startup_authority(paths, expected_schema_version);
+  resolve_native_authority_from_inspected(paths, expected_schema_version, inspected)
+}
+
+#[cfg(feature = "duckdb-archive")]
+fn resolve_native_authority_from_inspected(
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
+  expected_schema_version: u32,
+  inspected: app::native_lifecycle::DatabaseLifecycleState,
+) -> app::native_lifecycle::DatabaseLifecycleState {
   use app::native_lifecycle::{DatabaseLifecycleState, LifecycleIssue};
   use hardviz_persistence::database::dispatch;
   use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
-  let inspected =
-    app::native_lifecycle::inspect_startup_authority(paths, expected_schema_version);
   let state = match inspected {
     DatabaseLifecycleState::SqliteAuthoritative
       if !path_exists(&paths.source_database)
@@ -161,6 +174,17 @@ pub fn resolve_native_authority(
   // `state`: it only records the path and expected schema version, and does
   // not open anything.
   let _ = dispatch::init(paths.clone(), expected_schema_version);
+
+  // SQLite-authoritative and recoverable-conversion states keep dispatch on
+  // its initial `Active::Sqlite` backend without opening DuckDB or spinning up
+  // a startup Tokio runtime.
+  if matches!(
+    state,
+    DatabaseLifecycleState::SqliteAuthoritative
+      | DatabaseLifecycleState::ConversionRecoverable { .. }
+  ) {
+    return state;
+  }
 
   let runtime = match tokio::runtime::Builder::new_current_thread()
     .enable_all()
@@ -195,17 +219,11 @@ pub fn resolve_native_authority(
     return state;
   }
 
-  match runtime.block_on(dispatch::reobserve_authority()) {
-    // `state` is trusted as the decision, not re-derived from dispatch's own
-    // `AuthorityState` return value: `inspect_startup_authority` is the
-    // single decision owner, and this `Ok` only confirms dispatch adopted
-    // (or safely stayed off) whatever `state` already named.
-    Ok(_) => state,
-    // The only way `reobserve_authority` returns `Err` is a failed native
-    // open (see its own documentation) - which can only follow from `state`
-    // being `NativeAuthoritative`, since every other state leaves dispatch on
-    // SQLite without opening anything. Downgraded uniformly, the same as a
-    // failed open anywhere else in this lifecycle.
+  // `inspect_startup_authority` (or fresh creation above) already verified
+  // `NativeAuthoritative`; adopt the live owner directly without a redundant
+  // `observe_authority` DuckDB open.
+  match runtime.block_on(dispatch::adopt_startup_native_selected()) {
+    Ok(()) => state,
     Err(e) => {
       log_error!(
         "the dispatch boundary could not open the selected native database",
@@ -690,9 +708,10 @@ pub fn run() {
   #[cfg(feature = "duckdb-archive")]
   let native_lifecycle_state = app::native_lifecycle::with_schema_upgrade_outcome(
     native_startup.schema_upgrade,
-    resolve_native_authority(
+    resolve_native_authority_from_inspected(
       &infrastructure::database::native_paths::authority_paths(),
       infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      native_startup.inspected_state,
     ),
   );
 

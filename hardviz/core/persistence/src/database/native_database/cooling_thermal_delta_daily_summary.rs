@@ -309,45 +309,56 @@ pub async fn select_all_thermal_delta_daily_summaries(
     .await
 }
 
-/// Upsert one source-day inside a caller's transaction.
-pub(super) fn upsert_in(
+const UPSERT_SQL: &str = "INSERT INTO cooling_thermal_delta_daily_summary (
+     date, source, coverage_minutes,
+     idle_delta_temperature_avg, idle_delta_temperature_max, idle_delta_temperature_min, idle_delta_sample_minutes,
+     low_delta_temperature_avg, low_delta_temperature_max, low_delta_temperature_min, low_delta_sample_minutes,
+     mid_delta_temperature_avg, mid_delta_temperature_max, mid_delta_temperature_min, mid_delta_sample_minutes,
+     high_delta_temperature_avg, high_delta_temperature_max, high_delta_temperature_min, high_delta_sample_minutes
+   )
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT (date, source) DO UPDATE SET
+     coverage_minutes = excluded.coverage_minutes,
+     idle_delta_temperature_avg = excluded.idle_delta_temperature_avg,
+     idle_delta_temperature_max = excluded.idle_delta_temperature_max,
+     idle_delta_temperature_min = excluded.idle_delta_temperature_min,
+     idle_delta_sample_minutes = excluded.idle_delta_sample_minutes,
+     low_delta_temperature_avg = excluded.low_delta_temperature_avg,
+     low_delta_temperature_max = excluded.low_delta_temperature_max,
+     low_delta_temperature_min = excluded.low_delta_temperature_min,
+     low_delta_sample_minutes = excluded.low_delta_sample_minutes,
+     mid_delta_temperature_avg = excluded.mid_delta_temperature_avg,
+     mid_delta_temperature_max = excluded.mid_delta_temperature_max,
+     mid_delta_temperature_min = excluded.mid_delta_temperature_min,
+     mid_delta_sample_minutes = excluded.mid_delta_sample_minutes,
+     high_delta_temperature_avg = excluded.high_delta_temperature_avg,
+     high_delta_temperature_max = excluded.high_delta_temperature_max,
+     high_delta_temperature_min = excluded.high_delta_temperature_min,
+     high_delta_sample_minutes = excluded.high_delta_sample_minutes";
+
+/// Upsert a batch of source-days inside a caller's transaction with one
+/// prepared statement.
+pub(super) fn upsert_all_in(
   transaction: &NativeTransactionContext<'_, '_>,
-  summary: &ThermalDeltaDailySummary,
+  summaries: &[ThermalDeltaDailySummary],
 ) -> Result<(), NativeDatabaseError> {
+  if summaries.is_empty() {
+    return Ok(());
+  }
   let minutes = |band: &BandSummary| i64::from(band.sample_minutes);
   let value = |reading: Option<f32>| {
     reading.and_then(|reading| sqlite_real_binding(f64::from(reading)))
   };
-  transaction
+  let mut statement = transaction
     .connection()
-    .execute(
-      "INSERT INTO cooling_thermal_delta_daily_summary (
-         date, source, coverage_minutes,
-         idle_delta_temperature_avg, idle_delta_temperature_max, idle_delta_temperature_min, idle_delta_sample_minutes,
-         low_delta_temperature_avg, low_delta_temperature_max, low_delta_temperature_min, low_delta_sample_minutes,
-         mid_delta_temperature_avg, mid_delta_temperature_max, mid_delta_temperature_min, mid_delta_sample_minutes,
-         high_delta_temperature_avg, high_delta_temperature_max, high_delta_temperature_min, high_delta_sample_minutes
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (date, source) DO UPDATE SET
-         coverage_minutes = excluded.coverage_minutes,
-         idle_delta_temperature_avg = excluded.idle_delta_temperature_avg,
-         idle_delta_temperature_max = excluded.idle_delta_temperature_max,
-         idle_delta_temperature_min = excluded.idle_delta_temperature_min,
-         idle_delta_sample_minutes = excluded.idle_delta_sample_minutes,
-         low_delta_temperature_avg = excluded.low_delta_temperature_avg,
-         low_delta_temperature_max = excluded.low_delta_temperature_max,
-         low_delta_temperature_min = excluded.low_delta_temperature_min,
-         low_delta_sample_minutes = excluded.low_delta_sample_minutes,
-         mid_delta_temperature_avg = excluded.mid_delta_temperature_avg,
-         mid_delta_temperature_max = excluded.mid_delta_temperature_max,
-         mid_delta_temperature_min = excluded.mid_delta_temperature_min,
-         mid_delta_sample_minutes = excluded.mid_delta_sample_minutes,
-         high_delta_temperature_avg = excluded.high_delta_temperature_avg,
-         high_delta_temperature_max = excluded.high_delta_temperature_max,
-         high_delta_temperature_min = excluded.high_delta_temperature_min,
-         high_delta_sample_minutes = excluded.high_delta_sample_minutes",
-      params![
+    .prepare(UPSERT_SQL)
+    .map_err(|error| {
+      NativeDatabaseError::duckdb("prepare a ΔT daily summary upsert", error)
+    })?;
+  for summary in summaries {
+    transaction.check_cancelled()?;
+    statement
+      .execute(params![
         date_key(summary.date),
         summary.source.as_str(),
         i64::from(summary.coverage_minutes),
@@ -367,9 +378,9 @@ pub(super) fn upsert_in(
         value(summary.high.max),
         value(summary.high.min),
         minutes(&summary.high),
-      ],
-    )
-    .map_err(|error| NativeDatabaseError::duckdb("upsert a ΔT daily summary", error))?;
+      ])
+      .map_err(|error| NativeDatabaseError::duckdb("upsert a ΔT daily summary", error))?;
+  }
   Ok(())
 }
 

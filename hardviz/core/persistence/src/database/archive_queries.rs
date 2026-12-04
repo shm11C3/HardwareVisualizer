@@ -373,13 +373,15 @@ async fn select_fan_archive_series_from_pool(
   // shaped bind string - a `Z`-suffixed bound would drop the row sitting
   // exactly on it.
   let epoch_ms = sqlite_epoch_milliseconds();
+  let (lower_text, upper_text) = sqlite_timestamp_text_bracket(start, end);
   let sql = format!(
     "SELECT source,
             {bucket} AS timestamp,
             AVG(CAST(rpm AS REAL)) AS value,
             COUNT(rpm) AS value_count
      FROM FAN_ARCHIVE
-     WHERE {epoch_ms} BETWEEN $1 AND $2
+     WHERE timestamp >= $4 AND timestamp < $5
+       AND {epoch_ms} BETWEEN $1 AND $2
      GROUP BY source, 2
      ORDER BY source ASC, 2 ASC"
   );
@@ -387,6 +389,8 @@ async fn select_fan_archive_series_from_pool(
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(bucket_width_ms)
+    .bind(&lower_text)
+    .bind(&upper_text)
     .fetch_all(pool)
     .await?;
 
@@ -554,6 +558,7 @@ async fn select_ambient_archive_series_in_transaction(
   let ambient_minute_key = format!("(({ambient_epoch_ms}) / 60000)");
   let data_minute_key = format!("(({data_epoch_ms}) / 60000)");
   let bucket = bucket_of_epoch_sql(bucket_timestamp, "ambient.minute_epoch_ms", "$3");
+  let (lower_text, upper_text) = sqlite_timestamp_text_bracket(start, end);
   // `AVG` skips NULLs, so the unpaired minutes drop out of `delta_avg`
   // while still counting towards `ambient_avg`: an ambient reading with no
   // CPU temperature beside it is real data that simply has no delta.
@@ -563,14 +568,18 @@ async fn select_ambient_archive_series_in_transaction(
               MIN({ambient_epoch_ms}) AS minute_epoch_ms,
               AVG(CAST(AMBIENT_ARCHIVE.temperature AS REAL)) AS ambient_value
        FROM AMBIENT_ARCHIVE
-       WHERE {ambient_epoch_ms} BETWEEN $1 AND $2
+       WHERE AMBIENT_ARCHIVE.timestamp >= $4
+         AND AMBIENT_ARCHIVE.timestamp < $5
+         AND {ambient_epoch_ms} BETWEEN $1 AND $2
        GROUP BY minute_key
      ),
      cpu AS (
        SELECT {data_minute_key} AS minute_key,
               AVG(CAST(DATA_ARCHIVE.cpu_temperature_avg AS REAL)) AS cpu_value
        FROM DATA_ARCHIVE
-       WHERE {data_epoch_ms} BETWEEN $1 AND $2
+       WHERE DATA_ARCHIVE.timestamp >= $4
+         AND DATA_ARCHIVE.timestamp < $5
+         AND {data_epoch_ms} BETWEEN $1 AND $2
          AND DATA_ARCHIVE.cpu_temperature_avg IS NOT NULL
        GROUP BY minute_key
      )
@@ -587,6 +596,8 @@ async fn select_ambient_archive_series_in_transaction(
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(bucket_width_ms)
+    .bind(&lower_text)
+    .bind(&upper_text)
     .fetch_all(&mut **tx)
     .await?;
 
@@ -599,11 +610,15 @@ async fn select_ambient_archive_series_in_transaction(
   let sources = sqlx::query_as::<_, AmbientSourceRow>(&format!(
     "SELECT DISTINCT source
      FROM AMBIENT_ARCHIVE
-     WHERE {ambient_epoch_ms} BETWEEN $1 AND $2
+     WHERE AMBIENT_ARCHIVE.timestamp >= $3
+       AND AMBIENT_ARCHIVE.timestamp < $4
+       AND {ambient_epoch_ms} BETWEEN $1 AND $2
      ORDER BY source ASC"
   ))
   .bind(start.timestamp_millis())
   .bind(end.timestamp_millis())
+  .bind(&lower_text)
+  .bind(&upper_text)
   .fetch_all(&mut **tx)
   .await?;
 
@@ -739,6 +754,32 @@ pub(crate) fn sqlite_epoch_milliseconds_of(column: &str) -> String {
     "(CAST(strftime('%s', {column}) AS INTEGER) * 1000 + \
      CAST(substr(strftime('%f', {column}), 4, 3) AS INTEGER))"
   )
+}
+
+/// Wide text bounds (`[start - 1 day, end + 2 days)`) guaranteed to enclose
+/// every valid ISO-8601 spelling of instants in `[start, end]` regardless of
+/// `T`/space separator, fractional precision, or timezone offset
+/// (`-12:00..=+14:00`), so SQLite can range-scan the `timestamp` B-tree index
+/// before evaluating [`sqlite_epoch_milliseconds`].
+pub(crate) fn sqlite_timestamp_text_bracket(
+  start: &DateTime<Utc>,
+  end: &DateTime<Utc>,
+) -> (String, String) {
+  let lower = (*start - chrono::Duration::days(1))
+    .format("%Y-%m-%d")
+    .to_string();
+  let upper = (*end + chrono::Duration::days(2))
+    .format("%Y-%m-%d")
+    .to_string();
+  (lower, upper)
+}
+
+/// Wide upper text bound (`before + 2 days`) for `timestamp < upper` index
+/// range narrowing before an exact [`sqlite_epoch_milliseconds`] `<` filter.
+pub(crate) fn sqlite_timestamp_upper_bracket(before: &DateTime<Utc>) -> String {
+  (*before + chrono::Duration::days(2))
+    .format("%Y-%m-%d")
+    .to_string()
 }
 
 fn bucket_timestamp_sql(

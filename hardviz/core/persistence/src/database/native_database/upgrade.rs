@@ -119,28 +119,49 @@ pub fn upgrade_selected_native_database(
   paths: &AuthorityPaths,
   schema: NativeSchemaDefinition,
 ) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  upgrade_selected_native_database_and_observe(paths, schema).0
+}
+
+/// [`upgrade_selected_native_database`] paired with the [`AuthorityFacts`]
+/// already observed when no upgrade was needed, so startup does not open the
+/// native database a second time just to inspect the same metadata.
+pub fn upgrade_selected_native_database_and_observe(
+  paths: &AuthorityPaths,
+  schema: NativeSchemaDefinition,
+) -> (
+  Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError>,
+  Option<AuthorityFacts>,
+) {
   if !paths.native_database.is_file() {
-    return Ok(NativeSchemaUpgradeOutcome::NotNeeded);
+    return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), None);
   }
   // Claimed before observing: reading the metadata opens the file, and beside
   // a live owner that read is refused on Windows and unsound elsewhere.
-  let _claim = OpenClaim::acquire(&paths.native_database)
-    .map_err(NativeSchemaUpgradeError::Unclaimed)?;
+  let _claim = match OpenClaim::acquire(&paths.native_database) {
+    Ok(claim) => claim,
+    Err(error) => return (Err(NativeSchemaUpgradeError::Unclaimed(error)), None),
+  };
   let facts = observe_authority(paths, schema.version);
   let Some(plan) = plan_upgrade(&facts, &schema) else {
-    return Ok(NativeSchemaUpgradeOutcome::NotNeeded);
+    return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), Some(facts));
   };
-  run_upgrade(paths, &schema, &plan).map_err(|source| {
-    NativeSchemaUpgradeError::Failed {
-      from: plan.from,
-      to: schema.version,
-      source,
-    }
-  })?;
-  Ok(NativeSchemaUpgradeOutcome::Upgraded {
-    from: plan.from,
-    to: schema.version,
-  })
+  match run_upgrade(paths, &schema, &plan) {
+    Ok(()) => (
+      Ok(NativeSchemaUpgradeOutcome::Upgraded {
+        from: plan.from,
+        to: schema.version,
+      }),
+      None,
+    ),
+    Err(source) => (
+      Err(NativeSchemaUpgradeError::Failed {
+        from: plan.from,
+        to: schema.version,
+        source,
+      }),
+      None,
+    ),
+  }
 }
 
 /// Carry out `plan` while the caller holds the file's open claim.

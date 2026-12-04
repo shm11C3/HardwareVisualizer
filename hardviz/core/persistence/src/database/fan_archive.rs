@@ -97,15 +97,20 @@ pub(crate) async fn select_fan_minutes_for_range_from_pool(
   // TEXT shape is not guaranteed to sort against the written column at
   // exact-second boundaries.
   let epoch_ms = super::archive_queries::sqlite_epoch_milliseconds();
+  let (lower_text, upper_text) =
+    super::archive_queries::sqlite_timestamp_text_bracket(start, end);
   let sql = format!(
     "SELECT timestamp, source, CAST(rpm AS INTEGER) AS rpm
      FROM FAN_ARCHIVE
-     WHERE {epoch_ms} >= $1 AND {epoch_ms} < $2
+     WHERE timestamp >= $3 AND timestamp < $4
+       AND {epoch_ms} >= $1 AND {epoch_ms} < $2
      ORDER BY timestamp ASC, id ASC"
   );
   let rows = sqlx::query_as::<_, FanArchiveMinuteRow>(&sql)
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
+    .bind(&lower_text)
+    .bind(&upper_text)
     .fetch_all(pool)
     .await?;
 
@@ -169,9 +174,14 @@ pub(crate) async fn max_fan_archive_timestamp_before_from_pool(
   before: &DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
   let epoch_ms = super::archive_queries::sqlite_epoch_milliseconds();
-  let sql = format!("SELECT MAX(timestamp) FROM FAN_ARCHIVE WHERE {epoch_ms} < $1");
+  let upper_text = super::archive_queries::sqlite_timestamp_upper_bracket(before);
+  let sql = format!(
+    "SELECT MAX(timestamp) FROM FAN_ARCHIVE
+     WHERE timestamp < $2 AND {epoch_ms} < $1"
+  );
   sqlx::query_scalar::<_, Option<DateTime<Utc>>>(&sql)
     .bind(before.timestamp_millis())
+    .bind(&upper_text)
     .fetch_one(pool)
     .await
 }

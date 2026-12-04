@@ -295,6 +295,51 @@ mod boundary {
     })?
   }
 
+  /// Adopt a `NativeSelected` authority decision that App startup has just
+  /// verified via `inspect_startup_authority`, opening the live
+  /// [`NativeDatabase`] directly without opening DuckDB a second time to
+  /// re-run `observe_authority`.
+  pub async fn adopt_startup_native_selected() -> Result<(), DispatchError> {
+    let active = active();
+    tokio::spawn(async move {
+      let mut guard = active.write().await;
+      if matches!(&*guard, Active::Shutdown) {
+        return Err(DispatchError::Shutdown);
+      }
+      if matches!(&*guard, Active::Reobserving) {
+        return Err(DispatchError::NativeUnavailable {
+          reason: "a previous native authority reobservation was interrupted; restart the app to establish a new owner".to_owned(),
+        });
+      }
+      let previous = std::mem::replace(&mut *guard, Active::Reobserving);
+      if let Active::Native(database) = previous {
+        close_or_refuse(&mut guard, database).await?;
+      }
+      let config = config();
+      match NativeDatabase::open(
+        &config.paths.native_database,
+        NativeDatabaseOptions::new(config.expected_schema_version),
+      )
+      .await
+      {
+        Ok(database) => {
+          *guard = Active::Native(database);
+          Ok(())
+        }
+        Err(error) => {
+          *guard = Active::Unavailable(format!(
+            "the durable state says selected, but opening it failed: {error}"
+          ));
+          Err(DispatchError::Native(error))
+        }
+      }
+    })
+    .await
+    .map_err(|error| DispatchError::NativeUnavailable {
+      reason: format!("the native authority startup adoption task failed: {error}"),
+    })?
+  }
+
   /// Reobserve while the caller holds the active-state write lock. Keeping
   /// the lock across close and reopen preserves the one-owner handoff.
   async fn reobserve_authority_locked(
@@ -317,7 +362,17 @@ mod boundary {
     if let Active::Native(database) = previous {
       close_or_refuse(guard, database).await?;
     }
-    let facts = observe_authority(&config.paths, config.expected_schema_version);
+    let paths = config.paths.clone();
+    let expected_schema_version = config.expected_schema_version;
+    let facts = tokio::task::spawn_blocking(move || {
+      observe_authority(&paths, expected_schema_version)
+    })
+    .await
+    .map_err(|error| {
+      let reason = format!("the native authority observation task failed: {error}");
+      *guard = Active::Unavailable(reason.clone());
+      DispatchError::NativeUnavailable { reason }
+    })?;
     let state = inspect_authority(&facts);
     let next = match state {
       AuthorityState::SqliteAuthoritative
@@ -1015,8 +1070,9 @@ mod boundary {
 
 #[cfg(feature = "duckdb-archive")]
 pub use boundary::{
-  WritePermit, acquire_write_permit, init, refuse_consumers, reobserve_authority,
-  reobserve_expecting_selected, set_writable, shutdown,
+  WritePermit, acquire_write_permit, adopt_startup_native_selected, init,
+  refuse_consumers, reobserve_authority, reobserve_expecting_selected, set_writable,
+  shutdown,
 };
 
 /// [`boundary::WritePermit`] with `duckdb-archive` disabled: there is no

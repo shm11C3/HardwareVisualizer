@@ -53,9 +53,10 @@ pub async fn insert(
           .map_err(|error| {
             NativeDatabaseError::duckdb("prepare the fan archive insert", error)
           })?;
-        for row in &rows {
+        let first_id = transaction.next_id_range(TABLE, rows.len())?;
+        for (offset, row) in rows.iter().enumerate() {
           transaction.check_cancelled()?;
-          let id = transaction.next_id(TABLE)?;
+          let id = first_id + offset as i64;
           statement
             .execute(params![
               id,

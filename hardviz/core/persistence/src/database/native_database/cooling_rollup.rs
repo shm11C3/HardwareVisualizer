@@ -54,26 +54,20 @@ pub async fn persist_day_rollup(
         if let Some(summary) = &rollup.summary {
           cooling_daily_summary::upsert_in(transaction, summary)?;
         }
-        for hour in &rollup.hours {
-          transaction.check_cancelled()?;
-          cooling_hourly_summary::upsert_in(transaction, hour)?;
-        }
-        for fan in &rollup.fans {
-          transaction.check_cancelled()?;
-          cooling_fan_daily_summary::upsert_in(transaction, fan)?;
-        }
-        for thermal_delta in &rollup.thermal_deltas {
-          transaction.check_cancelled()?;
-          cooling_thermal_delta_daily_summary::upsert_in(transaction, thermal_delta)?;
-        }
-        for covariate in &rollup.covariates.bands {
-          transaction.check_cancelled()?;
-          cooling_covariate_daily_summary::upsert_in(transaction, covariate)?;
-        }
-        for covariate in &rollup.covariates.fans {
-          transaction.check_cancelled()?;
-          cooling_covariate_daily_summary::upsert_fan_in(transaction, covariate)?;
-        }
+        cooling_hourly_summary::upsert_all_in(transaction, &rollup.hours)?;
+        cooling_fan_daily_summary::upsert_all_in(transaction, &rollup.fans)?;
+        cooling_thermal_delta_daily_summary::upsert_all_in(
+          transaction,
+          &rollup.thermal_deltas,
+        )?;
+        cooling_covariate_daily_summary::upsert_all_in(
+          transaction,
+          &rollup.covariates.bands,
+        )?;
+        cooling_covariate_daily_summary::upsert_all_fans_in(
+          transaction,
+          &rollup.covariates.fans,
+        )?;
         Ok(())
       })
     })

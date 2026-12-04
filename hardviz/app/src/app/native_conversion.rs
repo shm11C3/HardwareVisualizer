@@ -909,6 +909,7 @@ pub async fn run_conversion(
     return Ok(outcome);
   }
   pause_and_drain_producers(workers).await;
+  hardviz_persistence::database::db::close_pool().await;
   log_info!(
     "database producers paused for native conversion reconciliation",
     "app::native_conversion::run_conversion",

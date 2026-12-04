@@ -248,36 +248,62 @@ pub async fn select_all_fan_covariate_daily_summaries(
     .await
 }
 
-/// Upsert one source-band-day inside a caller's transaction.
-pub(super) fn upsert_in(
+const UPSERT_SQL: &str = "INSERT INTO cooling_covariate_daily_summary (
+     date, source, band, sample_minutes, band_share, ambient_temperature_median,
+     delta_minutes, delta_temperature_median, power_minutes, cpu_power_median,
+     power_fit_n, power_fit_sum_x, power_fit_sum_y, power_fit_sum_xy, power_fit_sum_xx, power_fit_sum_yy
+   )
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT (date, source, band) DO UPDATE SET
+     sample_minutes = excluded.sample_minutes,
+     band_share = excluded.band_share,
+     ambient_temperature_median = excluded.ambient_temperature_median,
+     delta_minutes = excluded.delta_minutes,
+     delta_temperature_median = excluded.delta_temperature_median,
+     power_minutes = excluded.power_minutes,
+     cpu_power_median = excluded.cpu_power_median,
+     power_fit_n = excluded.power_fit_n,
+     power_fit_sum_x = excluded.power_fit_sum_x,
+     power_fit_sum_y = excluded.power_fit_sum_y,
+     power_fit_sum_xy = excluded.power_fit_sum_xy,
+     power_fit_sum_xx = excluded.power_fit_sum_xx,
+     power_fit_sum_yy = excluded.power_fit_sum_yy";
+
+const UPSERT_FAN_SQL: &str = "INSERT INTO cooling_fan_covariate_daily_summary (
+     date, source, fan_source, band, rpm_minutes, rpm_median,
+     fit_n, fit_sum_x, fit_sum_y, fit_sum_xy, fit_sum_xx, fit_sum_yy
+   )
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT (date, source, fan_source, band) DO UPDATE SET
+     rpm_minutes = excluded.rpm_minutes,
+     rpm_median = excluded.rpm_median,
+     fit_n = excluded.fit_n,
+     fit_sum_x = excluded.fit_sum_x,
+     fit_sum_y = excluded.fit_sum_y,
+     fit_sum_xy = excluded.fit_sum_xy,
+     fit_sum_xx = excluded.fit_sum_xx,
+     fit_sum_yy = excluded.fit_sum_yy";
+
+/// Upsert a batch of source-band-day rows inside a caller's transaction with
+/// one prepared statement.
+pub(super) fn upsert_all_in(
   transaction: &NativeTransactionContext<'_, '_>,
-  summary: &CovariateDailySummary,
+  summaries: &[CovariateDailySummary],
 ) -> Result<(), NativeDatabaseError> {
-  let fit = &summary.delta_per_watt;
-  transaction
+  if summaries.is_empty() {
+    return Ok(());
+  }
+  let mut statement = transaction
     .connection()
-    .execute(
-      "INSERT INTO cooling_covariate_daily_summary (
-         date, source, band, sample_minutes, band_share, ambient_temperature_median,
-         delta_minutes, delta_temperature_median, power_minutes, cpu_power_median,
-         power_fit_n, power_fit_sum_x, power_fit_sum_y, power_fit_sum_xy, power_fit_sum_xx, power_fit_sum_yy
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (date, source, band) DO UPDATE SET
-         sample_minutes = excluded.sample_minutes,
-         band_share = excluded.band_share,
-         ambient_temperature_median = excluded.ambient_temperature_median,
-         delta_minutes = excluded.delta_minutes,
-         delta_temperature_median = excluded.delta_temperature_median,
-         power_minutes = excluded.power_minutes,
-         cpu_power_median = excluded.cpu_power_median,
-         power_fit_n = excluded.power_fit_n,
-         power_fit_sum_x = excluded.power_fit_sum_x,
-         power_fit_sum_y = excluded.power_fit_sum_y,
-         power_fit_sum_xy = excluded.power_fit_sum_xy,
-         power_fit_sum_xx = excluded.power_fit_sum_xx,
-         power_fit_sum_yy = excluded.power_fit_sum_yy",
-      params![
+    .prepare(UPSERT_SQL)
+    .map_err(|error| {
+      NativeDatabaseError::duckdb("prepare a co-variate daily summary upsert", error)
+    })?;
+  for summary in summaries {
+    transaction.check_cancelled()?;
+    let fit = &summary.delta_per_watt;
+    statement
+      .execute(params![
         date_key(summary.date),
         summary.source.as_str(),
         summary.band.column_key(),
@@ -302,38 +328,38 @@ pub(super) fn upsert_in(
         required_real(TABLE, "power_fit_sum_xy", fit.sum_xy)?,
         required_real(TABLE, "power_fit_sum_xx", fit.sum_xx)?,
         required_real(TABLE, "power_fit_sum_yy", fit.sum_yy)?,
-      ],
-    )
-    .map_err(|error| {
-      NativeDatabaseError::duckdb("upsert a co-variate daily summary", error)
-    })?;
+      ])
+      .map_err(|error| {
+        NativeDatabaseError::duckdb("upsert a co-variate daily summary", error)
+      })?;
+  }
   Ok(())
 }
 
-/// Upsert one fan row inside a caller's transaction.
-pub(super) fn upsert_fan_in(
+/// Upsert a batch of fan co-variate rows inside a caller's transaction with
+/// one prepared statement.
+pub(super) fn upsert_all_fans_in(
   transaction: &NativeTransactionContext<'_, '_>,
-  summary: &FanCovariateDailySummary,
+  summaries: &[FanCovariateDailySummary],
 ) -> Result<(), NativeDatabaseError> {
-  let fit = &summary.delta_per_rpm;
-  transaction
-    .connection()
-    .execute(
-      "INSERT INTO cooling_fan_covariate_daily_summary (
-         date, source, fan_source, band, rpm_minutes, rpm_median,
-         fit_n, fit_sum_x, fit_sum_y, fit_sum_xy, fit_sum_xx, fit_sum_yy
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (date, source, fan_source, band) DO UPDATE SET
-         rpm_minutes = excluded.rpm_minutes,
-         rpm_median = excluded.rpm_median,
-         fit_n = excluded.fit_n,
-         fit_sum_x = excluded.fit_sum_x,
-         fit_sum_y = excluded.fit_sum_y,
-         fit_sum_xy = excluded.fit_sum_xy,
-         fit_sum_xx = excluded.fit_sum_xx,
-         fit_sum_yy = excluded.fit_sum_yy",
-      params![
+  if summaries.is_empty() {
+    return Ok(());
+  }
+  let mut statement =
+    transaction
+      .connection()
+      .prepare(UPSERT_FAN_SQL)
+      .map_err(|error| {
+        NativeDatabaseError::duckdb(
+          "prepare a fan co-variate daily summary upsert",
+          error,
+        )
+      })?;
+  for summary in summaries {
+    transaction.check_cancelled()?;
+    let fit = &summary.delta_per_rpm;
+    statement
+      .execute(params![
         date_key(summary.date),
         summary.source.as_str(),
         summary.fan_source.as_str(),
@@ -346,11 +372,11 @@ pub(super) fn upsert_fan_in(
         required_real(FAN_TABLE, "fit_sum_xy", fit.sum_xy)?,
         required_real(FAN_TABLE, "fit_sum_xx", fit.sum_xx)?,
         required_real(FAN_TABLE, "fit_sum_yy", fit.sum_yy)?,
-      ],
-    )
-    .map_err(|error| {
-      NativeDatabaseError::duckdb("upsert a fan co-variate daily summary", error)
-    })?;
+      ])
+      .map_err(|error| {
+        NativeDatabaseError::duckdb("upsert a fan co-variate daily summary", error)
+      })?;
+  }
   Ok(())
 }
 
