@@ -107,6 +107,7 @@ const record = (
   mediaErrors: null,
   errorLogEntries: null,
   unsafeShutdownCount: null,
+  hostWritesBytes: null,
   warningReasons: [],
   collectedAt: `${TEST_DATE}T09:12:00Z`,
   ...overrides,

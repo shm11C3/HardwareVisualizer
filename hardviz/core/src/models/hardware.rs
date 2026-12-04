@@ -311,6 +311,8 @@ pub struct StorageHealthRecordDraft {
   pub media_errors: Option<u64>,
   pub error_log_entries: Option<u64>,
   pub unsafe_shutdown_count: Option<u64>,
+  /// Cumulative bytes the host has written to the device, from NVMe Data Units Written; `None` for a device that does not report it.
+  pub host_writes_bytes: Option<u64>,
   pub warning_reasons: Vec<String>,
   pub collected_at: String,
 }
@@ -336,6 +338,8 @@ pub struct StorageHealthRecord {
   pub media_errors: Option<u64>,
   pub error_log_entries: Option<u64>,
   pub unsafe_shutdown_count: Option<u64>,
+  /// Cumulative bytes the host has written to the device, from NVMe Data Units Written; `None` for a device that does not report it.
+  pub host_writes_bytes: Option<u64>,
   pub warning_reasons: Vec<String>,
   pub collected_at: String,
 }

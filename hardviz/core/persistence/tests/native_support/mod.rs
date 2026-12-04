@@ -53,20 +53,33 @@ impl NativeFixture {
   }
 
   pub async fn migrated_pool(&self) -> SqlitePool {
-    let pool = open_pool(&self.source, true).await;
-    migrate::run_on_pool(&pool, app_migrations::get_migrations())
+    self
+      .migrated_pool_with(app_migrations::get_migrations())
       .await
-      .unwrap();
+  }
+
+  /// The source migrated by `migrations`, such as the set an older build
+  /// shipped.
+  pub async fn migrated_pool_with(
+    &self,
+    migrations: Vec<migrate::SchemaMigration>,
+  ) -> SqlitePool {
+    let pool = open_pool(&self.source, true).await;
+    migrate::run_on_pool(&pool, migrations).await.unwrap();
     pool
   }
 
   pub async fn build_candidate(&self) -> Result<CandidateReport, CandidateError> {
-    build_candidate_database(
-      &self.source,
-      &self.candidate,
-      app_migrations::get_migrations(),
-    )
-    .await
+    self
+      .build_candidate_with(app_migrations::get_migrations())
+      .await
+  }
+
+  pub async fn build_candidate_with(
+    &self,
+    migrations: Vec<migrate::SchemaMigration>,
+  ) -> Result<CandidateReport, CandidateError> {
+    build_candidate_database(&self.source, &self.candidate, migrations).await
   }
 
   pub async fn try_finalize(

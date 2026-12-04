@@ -240,8 +240,8 @@ pub async fn records_since(
         .query_map(params![since.as_str()], |row| {
           Ok((
             StoredRow::decode(row)?,
-            row.get::<_, i64>(20)? != 0,
-            row.get::<_, Option<String>>(21)?,
+            row.get::<_, i64>(RECORD_COLUMN_COUNT)? != 0,
+            row.get::<_, Option<String>>(RECORD_COLUMN_COUNT + 1)?,
           ))
         })
         .map_err(|error| {
@@ -280,11 +280,16 @@ struct StoredRow {
   media_errors: Option<i64>,
   error_log_entries: Option<i64>,
   unsafe_shutdown_count: Option<i64>,
+  host_writes_bytes: Option<i64>,
   collected_at: String,
 }
 
+/// How many columns [`StoredRow::decode`] reads; columns a reader selects
+/// after the record start at this index.
+const RECORD_COLUMN_COUNT: usize = 21;
+
 impl StoredRow {
-  /// The first twenty columns of a storage health read, in the order both
+  /// The first [`RECORD_COLUMN_COUNT`] columns of a storage health read, in the order both
   /// readers select them.
   fn decode(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
     Ok(Self {
@@ -307,7 +312,8 @@ impl StoredRow {
       media_errors: row.get(16)?,
       error_log_entries: row.get(17)?,
       unsafe_shutdown_count: row.get(18)?,
-      collected_at: row.get(19)?,
+      host_writes_bytes: row.get(19)?,
+      collected_at: row.get(20)?,
     })
   }
 
@@ -336,6 +342,7 @@ impl StoredRow {
       media_errors: from_i64(self.media_errors),
       error_log_entries: from_i64(self.error_log_entries),
       unsafe_shutdown_count: from_i64(self.unsafe_shutdown_count),
+      host_writes_bytes: from_i64(self.host_writes_bytes),
       warning_reasons: self
         .warning_reasons
         .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
@@ -427,9 +434,10 @@ fn insert_in(
          media_errors,
          error_log_entries,
          unsafe_shutdown_count,
+         host_writes_bytes,
          collected_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (device_id, date) DO UPDATE SET
          health_status = excluded.health_status,
          warning_level = excluded.warning_level,
@@ -444,6 +452,7 @@ fn insert_in(
          media_errors = excluded.media_errors,
          error_log_entries = excluded.error_log_entries,
          unsafe_shutdown_count = excluded.unsafe_shutdown_count,
+         host_writes_bytes = excluded.host_writes_bytes,
          collected_at = excluded.collected_at",
     )
     .map_err(|error| {
@@ -476,6 +485,7 @@ fn insert_in(
         to_i64(record.media_errors),
         to_i64(record.error_log_entries),
         to_i64(record.unsafe_shutdown_count),
+        to_i64(record.host_writes_bytes),
         record.collected_at.as_str()
       ])
       .map_err(|error| {
