@@ -155,6 +155,8 @@ pub(super) struct CoreTemperatures {
   // service and is independent of motherboard sensor preferences or demand.
   board: Mutex<BoardLookup>,
   windows_11_client: Arc<OnceLock<bool>>,
+  #[cfg(test)]
+  epoch_override: Option<Arc<AtomicU64>>,
 }
 
 #[derive(Default)]
@@ -217,6 +219,26 @@ fn spawn_worker(
 }
 
 impl CoreTemperatures {
+  #[cfg(test)]
+  fn with_isolated_epoch() -> (Self, Arc<AtomicU64>) {
+    let epoch = Arc::new(AtomicU64::new(0));
+    (
+      Self {
+        epoch_override: Some(Arc::clone(&epoch)),
+        ..Self::default()
+      },
+      epoch,
+    )
+  }
+
+  fn current_epoch(&self) -> u64 {
+    #[cfg(test)]
+    if let Some(epoch) = &self.epoch_override {
+      return epoch.load(Ordering::Acquire);
+    }
+    INVALIDATION_EPOCH.load(Ordering::Acquire)
+  }
+
   pub(super) async fn request(&self) -> Option<CoreReading> {
     self
       .sample_with_client(
@@ -236,7 +258,7 @@ impl CoreTemperatures {
     let Ok(mut state) = self.state.try_lock() else {
       return;
     };
-    let current_epoch = INVALIDATION_EPOCH.load(Ordering::Acquire);
+    let current_epoch = self.current_epoch();
     match state.worker.take() {
       Some(WorkerSlot::Ready {
         jobs,
@@ -329,7 +351,7 @@ impl CoreTemperatures {
         state
       }
     };
-    let epoch = INVALIDATION_EPOCH.load(Ordering::Acquire);
+    let epoch = self.current_epoch();
     let Some(topology) = topology.filter(|topology| profile.supports_topology(topology))
     else {
       state.cache = None;
@@ -345,7 +367,7 @@ impl CoreTemperatures {
       && cached_context == &context
       && reading.is_fresh(now)
       && now - reading.acquired_at_ms < CPU_INTERVAL_MS
-      && INVALIDATION_EPOCH.load(Ordering::Acquire) == epoch
+      && self.current_epoch() == epoch
       && Instant::now() < deadline
     {
       return Some(reading.clone());
@@ -421,7 +443,7 @@ impl CoreTemperatures {
 
     let outcome = timeout_at(deadline, receiver).await.ok()?.ok()?;
 
-    let invalidated = INVALIDATION_EPOCH.load(Ordering::Acquire) != epoch;
+    let invalidated = self.current_epoch() != epoch;
     if outcome.is_some() && !invalidated {
       // The worker finished the job and returned to idle; restore it for reuse.
       if let Some(WorkerSlot::Draining(handle)) = state.worker.take() {
@@ -1034,7 +1056,7 @@ mod tests {
 
   #[tokio::test]
   async fn steady_state_requests_reuse_worker_thread_and_reap_on_invalidation() {
-    let sampler = CoreTemperatures::default();
+    let (sampler, epoch) = CoreTemperatures::with_isolated_epoch();
     let first_thread = Arc::new(std::sync::Mutex::new(None));
     let second_thread = Arc::new(std::sync::Mutex::new(None));
 
@@ -1086,8 +1108,9 @@ mod tests {
       "steady-state polls must reuse the dedicated core-temperature worker thread"
     );
 
-    // Invalidation followed by housekeeping reaps the idle worker cleanly.
-    invalidate();
+    // Invalidation followed by housekeeping reaps the idle worker cleanly
+    // without touching the process-global epoch used by parallel tests.
+    epoch.fetch_add(1, Ordering::AcqRel);
     sampler.reap_stale_worker();
     let worker = sampler.state.lock().await.worker.take().unwrap();
     worker.join().unwrap();
