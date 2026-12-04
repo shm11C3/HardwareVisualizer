@@ -28,7 +28,7 @@ mod paging;
 mod preflight;
 pub mod process_gpu_stats;
 pub mod process_stats;
-mod publish;
+pub(crate) mod publish;
 mod reconcile;
 mod runtime;
 mod schema;

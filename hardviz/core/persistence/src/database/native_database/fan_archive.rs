@@ -36,6 +36,9 @@ pub async fn insert(
   rows: Vec<FanArchiveRow>,
   timestamp: DateTime<Utc>,
 ) -> Result<(), NativeDatabaseError> {
+  if rows.is_empty() {
+    return Ok(());
+  }
   let (timestamp_text, timestamp_epoch_ms) = write_stamp(timestamp).await?;
   database
     .request_write(cancellation, move |context| {

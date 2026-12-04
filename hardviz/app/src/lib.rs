@@ -162,16 +162,6 @@ pub fn resolve_native_authority(
   // not open anything.
   let _ = dispatch::init(paths.clone(), expected_schema_version);
 
-  if matches!(state, DatabaseLifecycleState::ActionRequired(_)) {
-    // Nothing to adopt - `inspect_startup_authority` already refused to
-    // guess, and every consumer must be refused the same way. Leaving
-    // dispatch un-adopted here (still on its own default) is safe because
-    // `is_db_ok` (computed from this same `state`) keeps every
-    // database-backed producer and command from running while it is
-    // `ActionRequired`.
-    return state;
-  }
-
   let runtime = match tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -188,6 +178,22 @@ pub fn resolve_native_authority(
       });
     }
   };
+
+  if let DatabaseLifecycleState::ActionRequired(ref issue) = state {
+    // `inspect_startup_authority` already refused to guess; also move the
+    // dispatch boundary out of its initial `Active::Sqlite` default so any
+    // consumer invoked while `ActionRequired` (for example after "Continue
+    // Anyway") is refused instead of silently touching SQLite.
+    let reason = format!("startup database authority requires action: {issue:?}");
+    if let Err(error) = runtime.block_on(dispatch::refuse_consumers(reason)) {
+      log_error!(
+        "failed to mark the dispatch boundary unavailable for startup ActionRequired",
+        "lib::resolve_native_authority",
+        Some(error.to_string())
+      );
+    }
+    return state;
+  }
 
   match runtime.block_on(dispatch::reobserve_authority()) {
     // `state` is trusted as the decision, not re-derived from dispatch's own
