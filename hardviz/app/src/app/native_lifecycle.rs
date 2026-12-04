@@ -428,10 +428,13 @@ pub fn sqlite_source_is_authoritative(state: &DatabaseLifecycleState) -> bool {
 /// Broader than [`sqlite_source_is_authoritative`]: once dispatch is
 /// actually routing consumers, a write is fine in
 /// [`DatabaseLifecycleState::NativeAuthoritative`] too - dispatch answers it
-/// from the native database, not a possibly-retired SQLite file - so
-/// [`DatabaseLifecycleState::Converting`] (reconciliation is capturing the
-/// snapshot a write outside the paused producers could otherwise race)
-/// refuses here.
+/// from the native database, not a possibly-retired SQLite file. During
+/// [`DatabaseLifecycleState::Converting`], writes remain allowed while SQLite
+/// is still live (`Preflight`, `BuildingCandidate`, `Finalizing`) because live
+/// producers are still writing to SQLite and reconciliation will capture them;
+/// writes are refused only for the quiesced window
+/// (`PausingProducers`, `Reconciling`, `Selecting`, `ResumingProducers`) where
+/// reconciliation captures the final snapshot and hands authority over.
 ///
 /// `ActionRequired` is not a single case: `run_conversion`
 /// (`app::native_conversion`) resumes the paused producers, and SQLite
@@ -442,7 +445,17 @@ pub fn sqlite_source_is_authoritative(state: &DatabaseLifecycleState) -> bool {
 /// that underlying state.
 pub fn database_writable(state: &DatabaseLifecycleState) -> bool {
   match state {
-    DatabaseLifecycleState::Converting(_) => false,
+    DatabaseLifecycleState::Converting(
+      ConversionProgress::PausingProducers
+      | ConversionProgress::Reconciling
+      | ConversionProgress::Selecting
+      | ConversionProgress::ResumingProducers,
+    ) => false,
+    DatabaseLifecycleState::Converting(
+      ConversionProgress::Preflight
+      | ConversionProgress::BuildingCandidate
+      | ConversionProgress::Finalizing,
+    ) => true,
     DatabaseLifecycleState::ActionRequired(
       LifecycleIssue::ConversionFailed { .. }
       | LifecycleIssue::ConversionCancelled { .. },
@@ -450,6 +463,22 @@ pub fn database_writable(state: &DatabaseLifecycleState) -> bool {
     DatabaseLifecycleState::ActionRequired(_) => false,
     _ => true,
   }
+}
+
+fn gate_writable_after_conditional_transition(
+  was_writable: bool,
+  next: &DatabaseLifecycleState,
+) -> bool {
+  let next_writable = database_writable(next);
+  let is_preflight = matches!(
+    next,
+    DatabaseLifecycleState::Converting(ConversionProgress::Preflight)
+  );
+  // Do not reopen the dispatch write gate while optimistically entering
+  // `Preflight` from a non-writable `ActionRequired` state (for example a
+  // retry from `NativeOpenFailed`) before entry inspection confirms which
+  // backend is authoritative.
+  next_writable && (was_writable || !is_preflight)
 }
 
 /// The App's single owner of native database lifecycle state and the
@@ -532,20 +561,24 @@ impl NativeLifecycleOwner {
     predicate: impl FnOnce(&DatabaseLifecycleState) -> bool,
     next: DatabaseLifecycleState,
   ) -> bool {
-    let writable = database_writable(&next);
-    let applied = {
+    let gate_writable = {
       let mut guard = self.state.lock().unwrap();
       if predicate(&guard) {
+        let was_writable = database_writable(&guard);
+        let gate_writable =
+          gate_writable_after_conditional_transition(was_writable, &next);
         *guard = next;
-        true
+        Some(gate_writable)
       } else {
-        false
+        None
       }
     };
-    if applied {
-      hardviz_persistence::database::dispatch::set_writable(writable).await;
+    if let Some(gate_writable) = gate_writable {
+      hardviz_persistence::database::dispatch::set_writable(gate_writable).await;
+      true
+    } else {
+      false
     }
-    applied
   }
 
   // #2134 seam: the selected native database, once startup
@@ -941,11 +974,16 @@ mod tests {
   }
 
   #[test]
-  fn database_is_writable_through_dispatch_except_mid_conversion_or_blocked() {
+  fn database_is_writable_through_dispatch_except_quiesced_conversion_or_blocked() {
     for state in [
       DatabaseLifecycleState::SqliteAuthoritative,
       DatabaseLifecycleState::ConversionRecoverable { resumable: true },
       DatabaseLifecycleState::ConversionRecoverable { resumable: false },
+      // Live producers are still writing to SQLite during these stages and
+      // reconciliation will capture them.
+      DatabaseLifecycleState::Converting(ConversionProgress::Preflight),
+      DatabaseLifecycleState::Converting(ConversionProgress::BuildingCandidate),
+      DatabaseLifecycleState::Converting(ConversionProgress::Finalizing),
       // Unlike `sqlite_source_is_authoritative`, writable: dispatch answers
       // it from the native database.
       DatabaseLifecycleState::NativeAuthoritative,
@@ -954,8 +992,10 @@ mod tests {
     }
 
     for state in [
-      DatabaseLifecycleState::Converting(ConversionProgress::Reconciling),
       DatabaseLifecycleState::Converting(ConversionProgress::PausingProducers),
+      DatabaseLifecycleState::Converting(ConversionProgress::Reconciling),
+      DatabaseLifecycleState::Converting(ConversionProgress::Selecting),
+      DatabaseLifecycleState::Converting(ConversionProgress::ResumingProducers),
       DatabaseLifecycleState::ActionRequired(LifecycleIssue::Authority(
         AuthorityInconsistency::SourceDatabaseMissing,
       )),
@@ -1164,5 +1204,22 @@ mod tests {
 
     assert!(!applied);
     assert_eq!(owner.state(), DatabaseLifecycleState::NativeAuthoritative);
+  }
+
+  #[test]
+  fn optimistic_preflight_from_non_writable_state_keeps_write_gate_closed() {
+    let preflight = DatabaseLifecycleState::Converting(ConversionProgress::Preflight);
+    assert!(gate_writable_after_conditional_transition(true, &preflight));
+    assert!(!gate_writable_after_conditional_transition(
+      false, &preflight
+    ));
+    assert!(gate_writable_after_conditional_transition(
+      false,
+      &DatabaseLifecycleState::NativeAuthoritative
+    ));
+    assert!(!gate_writable_after_conditional_transition(
+      true,
+      &DatabaseLifecycleState::Converting(ConversionProgress::PausingProducers)
+    ));
   }
 }

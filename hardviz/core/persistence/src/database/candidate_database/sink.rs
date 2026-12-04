@@ -1,8 +1,15 @@
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use duckdb::arrow::array::{
+  Array, BinaryArray, BinaryViewArray, Float64Array, Int64Array, LargeBinaryArray,
+  LargeStringArray, StringArray, StringViewArray, UInt64Array,
+};
+use duckdb::arrow::record_batch::RecordBatch;
 use duckdb::types::Value;
-use duckdb::{AccessMode, Config, Connection, appender_params_from_iter, params};
+use duckdb::{
+  AccessMode, Appender, Config, Connection, appender_params_from_iter, params,
+};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -16,7 +23,6 @@ use super::source::{SourceSchema, TableSchema};
 
 const METADATA_TABLE: &str = "__hv_snapshot_metadata";
 const SOURCE_ORDINAL_COLUMN: &str = "__hv_source_ordinal";
-const VERIFY_ROWS: u64 = 512;
 const EXPECTED_DUCKDB_MAJOR_MINOR: (u64, u64) = (2, 0);
 
 pub(super) struct CandidateSink {
@@ -166,95 +172,36 @@ impl CandidateSink {
     })
   }
 
-  pub(super) fn write_batch(
+  /// Open a writer that reuses one DuckDB [`Appender`] across all batches of
+  /// the next source table, flushing it once when [`TableWriter::finish`] is
+  /// called.
+  pub(super) fn table_writer(
     &mut self,
     table: &TableSchema,
-    batch: &RowBatch,
-  ) -> Result<(), CandidateError> {
+  ) -> Result<TableWriter<'_>, CandidateError> {
     let state_index = self.current_state_index(table)?;
-    let expected_ordinal = self.tables[state_index].next_ordinal;
-    if batch.rows.len() > 512 {
-      return Err(candidate_error(
-        format!("write candidate table {}", table.name),
-        format!("batch contains {} rows; maximum is 512", batch.rows.len()),
-      ));
-    }
-    for (offset, row) in batch.rows.iter().enumerate() {
-      let ordinal = expected_ordinal.checked_add(offset as u64).ok_or_else(|| {
-        candidate_error(
-          format!("write candidate table {}", table.name),
-          "source ordinal overflowed u64",
-        )
-      })?;
-      if row.ordinal != ordinal {
-        return Err(candidate_error(
-          format!("write candidate table {}", table.name),
-          format!(
-            "source ordinal {} is not the expected contiguous ordinal {}",
-            row.ordinal, ordinal
-          ),
-        ));
-      }
-      if row.cells.len() != table.columns.len() {
-        return Err(candidate_error(
-          format!("write candidate table {}", table.name),
-          format!(
-            "row {} has {} cells for {} columns",
-            row.ordinal,
-            row.cells.len(),
-            table.columns.len()
-          ),
-        ));
-      }
-    }
-
     let connection = self.connection.as_ref().ok_or_else(|| {
       candidate_error("write candidate batch", "candidate connection is closed")
     })?;
-    if has_mixed_columns(table) {
-      write_mixed_batch(connection, state_index, table, batch)?;
+    let state = &mut self.tables[state_index];
+    let appender = if has_mixed_columns(&state.schema) {
+      TableAppender::Mixed {
+        appender: None,
+        staged_bytes: 0,
+      }
     } else {
-      write_direct_batch(connection, table, batch)?;
-    }
-    let state = &mut self.tables[state_index];
-    for row in &batch.rows {
-      row.update_digest(&mut state.digest);
-      state.next_ordinal = state.next_ordinal.checked_add(1).ok_or_else(|| {
-        candidate_error(
-          format!("write candidate table {}", table.name),
-          "source ordinal overflowed u64",
-        )
+      let appender = connection.appender(&state.schema.name).map_err(|error| {
+        candidate_error(format!("open appender for {}", state.schema.name), error)
       })?;
-      state.row_count = state.row_count.checked_add(1).ok_or_else(|| {
-        candidate_error(
-          format!("write candidate table {}", table.name),
-          "candidate row count overflowed u64",
-        )
-      })?;
-    }
-    Ok(())
-  }
-
-  pub(super) fn finish_table(
-    &mut self,
-    table: &TableSchema,
-    expected: &TableDigest,
-  ) -> Result<(), CandidateError> {
-    let state_index = self.current_state_index(table)?;
-    let state = &mut self.tables[state_index];
-    let actual_digest: [u8; 32] = state.digest.clone().finalize().into();
-    if expected.name != table.name
-      || expected.row_count != state.row_count
-      || expected.sha256 != actual_digest
-    {
-      return Err(candidate_error(
-        format!("finish candidate table {}", table.name),
-        "source count or tagged-cell digest changed between source and sink",
-      ));
-    }
-    state.finished = true;
-    self.current_table += 1;
-    Ok(())
+      TableAppender::Direct(appender)
+    };
+    Ok(TableWriter {
+      connection,
+      state_index,
+      state,
+      current_table: &mut self.current_table,
+      appender,
+    })
   }
 
   pub(super) fn finish_and_validate(
@@ -427,14 +374,193 @@ fn create_staging_table_sql(table_index: usize, table: &TableSchema) -> String {
   )
 }
 
-fn write_direct_batch(
-  connection: &Connection,
+pub(super) struct TableWriter<'a> {
+  connection: &'a Connection,
+  state_index: usize,
+  state: &'a mut TableState,
+  current_table: &'a mut usize,
+  appender: TableAppender<'a>,
+}
+
+enum TableAppender<'a> {
+  Direct(Appender<'a>),
+  Mixed {
+    appender: Option<Appender<'a>>,
+    staged_bytes: u64,
+  },
+}
+
+impl TableWriter<'_> {
+  pub(super) fn write_batch(&mut self, batch: &RowBatch) -> Result<(), CandidateError> {
+    let table = &self.state.schema;
+    let expected_ordinal = self.state.next_ordinal;
+    if batch.rows.len() > 512 {
+      return Err(candidate_error(
+        format!("write candidate table {}", table.name),
+        format!("batch contains {} rows; maximum is 512", batch.rows.len()),
+      ));
+    }
+    for (offset, row) in batch.rows.iter().enumerate() {
+      let ordinal = expected_ordinal.checked_add(offset as u64).ok_or_else(|| {
+        candidate_error(
+          format!("write candidate table {}", table.name),
+          "source ordinal overflowed u64",
+        )
+      })?;
+      if row.ordinal != ordinal {
+        return Err(candidate_error(
+          format!("write candidate table {}", table.name),
+          format!(
+            "source ordinal {} is not the expected contiguous ordinal {}",
+            row.ordinal, ordinal
+          ),
+        ));
+      }
+      if row.cells.len() != table.columns.len() {
+        return Err(candidate_error(
+          format!("write candidate table {}", table.name),
+          format!(
+            "row {} has {} cells for {} columns",
+            row.ordinal,
+            row.cells.len(),
+            table.columns.len()
+          ),
+        ));
+      }
+    }
+
+    match &mut self.appender {
+      TableAppender::Direct(appender) => {
+        append_direct_batch(appender, &self.state.schema, batch)?;
+      }
+      TableAppender::Mixed {
+        appender,
+        staged_bytes,
+      } => {
+        let batch_bytes = estimate_batch_bytes(batch);
+        if appender.is_some()
+          && staged_bytes.saturating_add(batch_bytes) > MAX_BATCH_BYTES
+        {
+          flush_mixed_staging(
+            self.connection,
+            self.state_index,
+            &self.state.schema,
+            appender,
+            staged_bytes,
+          )?;
+        }
+        let active = match appender {
+          Some(active) => active,
+          None => {
+            let staging_name = staging_table_name(self.state_index);
+            let opened = self
+              .connection
+              .appender_to_catalog_and_db(&staging_name, "temp", "main")
+              .map_err(|error| {
+                candidate_error(
+                  format!(
+                    "open bounded staging appender for {}",
+                    self.state.schema.name
+                  ),
+                  error,
+                )
+              })?;
+            appender.insert(opened)
+          }
+        };
+        append_mixed_batch(active, &self.state.schema, batch)?;
+        *staged_bytes = staged_bytes.saturating_add(batch_bytes);
+        if *staged_bytes >= MAX_BATCH_BYTES {
+          flush_mixed_staging(
+            self.connection,
+            self.state_index,
+            &self.state.schema,
+            appender,
+            staged_bytes,
+          )?;
+        }
+      }
+    }
+
+    for row in &batch.rows {
+      row.update_digest(&mut self.state.digest);
+      self.state.next_ordinal =
+        self.state.next_ordinal.checked_add(1).ok_or_else(|| {
+          candidate_error(
+            format!("write candidate table {}", self.state.schema.name),
+            "source ordinal overflowed u64",
+          )
+        })?;
+      self.state.row_count = self.state.row_count.checked_add(1).ok_or_else(|| {
+        candidate_error(
+          format!("write candidate table {}", self.state.schema.name),
+          "candidate row count overflowed u64",
+        )
+      })?;
+    }
+    Ok(())
+  }
+
+  pub(super) fn finish(mut self, expected: &TableDigest) -> Result<(), CandidateError> {
+    match &mut self.appender {
+      TableAppender::Direct(appender) => {
+        appender.flush().map_err(|error| {
+          candidate_error(
+            format!("flush appender for {}", self.state.schema.name),
+            error,
+          )
+        })?;
+      }
+      TableAppender::Mixed {
+        appender,
+        staged_bytes,
+      } => {
+        flush_mixed_staging(
+          self.connection,
+          self.state_index,
+          &self.state.schema,
+          appender,
+          staged_bytes,
+        )?;
+      }
+    }
+    drop(self.appender);
+
+    let actual_digest: [u8; 32] = self.state.digest.clone().finalize().into();
+    if expected.name != self.state.schema.name
+      || expected.row_count != self.state.row_count
+      || expected.sha256 != actual_digest
+    {
+      return Err(candidate_error(
+        format!("finish candidate table {}", self.state.schema.name),
+        "source count or tagged-cell digest changed between source and sink",
+      ));
+    }
+    self.state.finished = true;
+    *self.current_table += 1;
+    Ok(())
+  }
+}
+
+fn estimate_batch_bytes(batch: &RowBatch) -> u64 {
+  batch.rows.iter().fold(0_u64, |acc, row| {
+    row.cells.iter().fold(acc, |row_acc, cell| {
+      let bytes = match cell {
+        Cell::Null => 0,
+        Cell::Integer(_) | Cell::Real(_) => 8,
+        Cell::Text(value) => value.len() as u64,
+        Cell::Blob(value) => value.len() as u64,
+      };
+      row_acc.saturating_add(bytes)
+    })
+  })
+}
+
+fn append_direct_batch(
+  appender: &mut Appender<'_>,
   table: &TableSchema,
   batch: &RowBatch,
 ) -> Result<(), CandidateError> {
-  let mut appender = connection.appender(&table.name).map_err(|error| {
-    candidate_error(format!("open appender for {}", table.name), error)
-  })?;
   for row in &batch.rows {
     let mut values = Vec::with_capacity(row.cells.len() + 1);
     for (cell, column) in row.cells.iter().zip(&table.columns) {
@@ -451,26 +577,14 @@ fn write_direct_batch(
         candidate_error(format!("append candidate row into {}", table.name), error)
       })?;
   }
-  appender
-    .flush()
-    .map_err(|error| candidate_error(format!("flush appender for {}", table.name), error))
+  Ok(())
 }
 
-fn write_mixed_batch(
-  connection: &Connection,
-  table_index: usize,
+fn append_mixed_batch(
+  appender: &mut Appender<'_>,
   table: &TableSchema,
   batch: &RowBatch,
 ) -> Result<(), CandidateError> {
-  let staging_name = staging_table_name(table_index);
-  let mut appender = connection
-    .appender_to_catalog_and_db(&staging_name, "temp", "main")
-    .map_err(|error| {
-      candidate_error(
-        format!("open bounded staging appender for {}", table.name),
-        error,
-      )
-    })?;
   for row in &batch.rows {
     let mut values = Vec::with_capacity(row.cells.len() * 3 + 1);
     for (cell, column) in row.cells.iter().zip(&table.columns) {
@@ -519,14 +633,29 @@ fn write_mixed_batch(
         )
       })?;
   }
-  appender.flush().map_err(|error| {
+  Ok(())
+}
+
+fn flush_mixed_staging(
+  connection: &Connection,
+  table_index: usize,
+  table: &TableSchema,
+  appender: &mut Option<Appender<'_>>,
+  staged_bytes: &mut u64,
+) -> Result<(), CandidateError> {
+  let Some(mut active) = appender.take() else {
+    return Ok(());
+  };
+  *staged_bytes = 0;
+  active.flush().map_err(|error| {
     candidate_error(
       format!("flush bounded staging rows for {}", table.name),
       error,
     )
   })?;
-  drop(appender);
+  drop(active);
 
+  let staging_name = staging_table_name(table_index);
   connection
     .execute_batch(&insert_staging_sql(table_index, table))
     .map_err(|error| {
@@ -695,53 +824,50 @@ fn validate_table(
 
   let mut digest = Sha256::new();
   let mut next_ordinal = 0_u64;
-  while next_ordinal < count {
-    let ordinals = readback_preflight(connection, table, next_ordinal)?;
-    if ordinals.is_empty() {
-      return Err(candidate_error(
-        format!("validate reopened table {}", table.name),
-        format!("missing source ordinal {next_ordinal}"),
-      ));
-    }
-    let last = *ordinals.last().expect("non-empty preflight");
-    let sql = readback_payload_sql(table);
+  if count > 0 {
+    let sql = readback_stream_sql(table);
     let mut statement = connection.prepare(&sql).map_err(|error| {
       candidate_error(format!("prepare reopened read for {}", table.name), error)
     })?;
-    let mut rows = statement
-      .query(params![next_ordinal, last])
-      .map_err(|error| {
+    let stream = statement.stream_arrow([]).map_err(|error| {
+      candidate_error(format!("read reopened table {}", table.name), error)
+    })?;
+    for batch in stream {
+      let batch = batch.map_err(|error| {
         candidate_error(format!("read reopened table {}", table.name), error)
       })?;
-    let mut read = 0_usize;
-    while let Some(row) = rows.next().map_err(|error| {
-      candidate_error(format!("read reopened table {}", table.name), error)
-    })? {
-      let ordinal: u64 = row.get(0).map_err(|error| {
-        candidate_error(format!("decode reopened ordinal for {}", table.name), error)
-      })?;
-      if ordinal != next_ordinal + read as u64 {
-        return Err(candidate_error(
-          format!("validate reopened table {}", table.name),
-          format!("non-contiguous source ordinal {ordinal}"),
-        ));
+      let ordinals = batch_column(&batch, 0, SOURCE_ORDINAL_COLUMN, &table.name)?;
+      for row_index in 0..batch.num_rows() {
+        let ordinal =
+          read_arrow_u64(ordinals, row_index, SOURCE_ORDINAL_COLUMN, &table.name)?
+            .ok_or_else(|| {
+              candidate_error(
+                format!("decode reopened ordinal for {}", table.name),
+                "source ordinal is NULL",
+              )
+            })?;
+        if ordinal != next_ordinal {
+          return Err(candidate_error(
+            format!("validate reopened table {}", table.name),
+            format!("non-contiguous source ordinal {ordinal}"),
+          ));
+        }
+        let cells = read_arrow_cells(&batch, row_index, table)?;
+        SourceRow { ordinal, cells }.update_digest(&mut digest);
+        next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
+          candidate_error(
+            format!("validate reopened table {}", table.name),
+            "source ordinal overflowed u64",
+          )
+        })?;
       }
-      let cells = read_cells(row, table)?;
-      SourceRow { ordinal, cells }.update_digest(&mut digest);
-      read += 1;
     }
-    if read != ordinals.len() {
-      return Err(candidate_error(
-        format!("validate reopened table {}", table.name),
-        "readback preflight and payload row counts differ",
-      ));
-    }
-    next_ordinal = last.checked_add(1).ok_or_else(|| {
-      candidate_error(
-        format!("validate reopened table {}", table.name),
-        "source ordinal overflowed u64",
-      )
-    })?;
+  }
+  if next_ordinal != count {
+    return Err(candidate_error(
+      format!("validate reopened table {}", table.name),
+      format!("expected {count} rows during streaming readback, read {next_ordinal}"),
+    ));
   }
   let actual: [u8; 32] = digest.finalize().into();
   if actual != expected.sha256 {
@@ -757,93 +883,12 @@ fn validate_table(
   })
 }
 
-fn readback_preflight(
-  connection: &Connection,
-  table: &TableSchema,
-  next_ordinal: u64,
-) -> Result<Vec<u64>, CandidateError> {
-  let end_ordinal = next_ordinal.checked_add(VERIFY_ROWS).ok_or_else(|| {
-    candidate_error(
-      format!("bound readback preflight for {}", table.name),
-      "source ordinal window overflowed u64",
-    )
-  })?;
-  let byte_expression = table
-    .columns
-    .iter()
-    .map(|column| match column.native_kind {
-      CanonicalKind::Integer | CanonicalKind::Real => format!(
-        "CASE WHEN {} IS NULL THEN 0 ELSE 8 END",
-        quote_identifier(&column.name)
-      ),
-      CanonicalKind::IntegerOrReal => format!(
-        "CASE WHEN {} IS NULL THEN 0 ELSE 9 END",
-        quote_identifier(&column.name)
-      ),
-      CanonicalKind::Text => format!(
-        "CASE WHEN {} IS NULL THEN 0 ELSE octet_length(encode({})) END",
-        quote_identifier(&column.name),
-        quote_identifier(&column.name)
-      ),
-      CanonicalKind::Blob => format!(
-        "CASE WHEN {} IS NULL THEN 0 ELSE octet_length({}) END",
-        quote_identifier(&column.name),
-        quote_identifier(&column.name)
-      ),
-    })
-    .collect::<Vec<_>>()
-    .join(" + ");
-  let sql = format!(
-    "SELECT {}, {byte_expression} FROM {} WHERE {} >= ? AND {} < ? ORDER BY {} LIMIT {VERIFY_ROWS}",
-    quote_identifier(SOURCE_ORDINAL_COLUMN),
-    quote_identifier(&table.name),
-    quote_identifier(SOURCE_ORDINAL_COLUMN),
-    quote_identifier(SOURCE_ORDINAL_COLUMN),
-    quote_identifier(SOURCE_ORDINAL_COLUMN),
-  );
-  let mut statement = connection.prepare(&sql).map_err(|error| {
-    candidate_error(
-      format!("prepare readback preflight for {}", table.name),
-      error,
-    )
-  })?;
-  let mut rows = statement
-    .query(params![next_ordinal, end_ordinal])
-    .map_err(|error| {
-      candidate_error(format!("readback preflight for {}", table.name), error)
-    })?;
-  let mut accepted = Vec::new();
-  let mut bytes = 0_u64;
-  while let Some(row) = rows.next().map_err(|error| {
-    candidate_error(format!("readback preflight for {}", table.name), error)
-  })? {
-    let ordinal: u64 = row.get(0).map_err(|error| {
-      candidate_error(format!("decode readback ordinal for {}", table.name), error)
-    })?;
-    let row_bytes: i64 = row.get(1).map_err(|error| {
-      candidate_error(format!("decode readback size for {}", table.name), error)
-    })?;
-    let row_bytes = u64::try_from(row_bytes).map_err(|_| {
-      candidate_error(
-        format!("decode readback size for {}", table.name),
-        "DuckDB returned a negative row byte count",
-      )
-    })?;
-    if !accepted.is_empty() && bytes.saturating_add(row_bytes) > MAX_BATCH_BYTES {
-      break;
-    }
-    bytes = bytes.saturating_add(row_bytes);
-    accepted.push(ordinal);
-  }
-  Ok(accepted)
-}
-
-fn readback_payload_sql(table: &TableSchema) -> String {
+fn readback_stream_sql(table: &TableSchema) -> String {
   let mut columns = vec![quote_identifier(SOURCE_ORDINAL_COLUMN)];
   for column in &table.columns {
     let name = quote_identifier(&column.name);
     if column.native_kind == CanonicalKind::IntegerOrReal {
-      columns.push(format!("union_tag({name})"));
+      columns.push(format!("CAST(union_tag({name}) AS VARCHAR)"));
       columns.push(format!("union_extract({name}, 'i')"));
       columns.push(format!("union_extract({name}, 'r')"));
     } else {
@@ -851,32 +896,41 @@ fn readback_payload_sql(table: &TableSchema) -> String {
     }
   }
   format!(
-    "SELECT {} FROM {} WHERE {} BETWEEN ? AND ? ORDER BY {}",
+    "SELECT {} FROM {} ORDER BY {}",
     columns.join(", "),
     quote_identifier(&table.name),
-    quote_identifier(SOURCE_ORDINAL_COLUMN),
     quote_identifier(SOURCE_ORDINAL_COLUMN),
   )
 }
 
-fn read_cells(
-  row: &duckdb::Row<'_>,
+fn read_arrow_cells(
+  batch: &RecordBatch,
+  row_index: usize,
   table: &TableSchema,
 ) -> Result<Vec<Cell>, CandidateError> {
   let mut cells = Vec::with_capacity(table.columns.len());
   let mut index = 1_usize;
   for column in &table.columns {
     if column.native_kind == CanonicalKind::IntegerOrReal {
-      let tag: Option<String> = row
-        .get(index)
-        .map_err(|error| candidate_error("decode reopened mixed numeric tag", error))?;
-      let integer: Option<i64> = row.get(index + 1).map_err(|error| {
-        candidate_error("decode reopened mixed integer member", error)
-      })?;
-      let real: Option<f64> = row
-        .get(index + 2)
-        .map_err(|error| candidate_error("decode reopened mixed real member", error))?;
-      let cell = match (tag.as_deref(), integer, real) {
+      let tag = read_arrow_str(
+        batch_column(batch, index, &column.name, &table.name)?,
+        row_index,
+        &column.name,
+        &table.name,
+      )?;
+      let integer = read_arrow_i64(
+        batch_column(batch, index + 1, &column.name, &table.name)?,
+        row_index,
+        &column.name,
+        &table.name,
+      )?;
+      let real = read_arrow_f64(
+        batch_column(batch, index + 2, &column.name, &table.name)?,
+        row_index,
+        &column.name,
+        &table.name,
+      )?;
+      let cell = match (tag, integer, real) {
         (None, None, None) => Cell::Null,
         (Some("i"), Some(value), None) => Cell::Integer(value),
         (Some("r"), None, Some(value)) => Cell::Real(value.to_bits()),
@@ -890,39 +944,162 @@ fn read_cells(
       cells.push(cell);
       index += 3;
     } else {
-      cells.push(read_cell(row, index, column.native_kind)?);
+      let array = batch_column(batch, index, &column.name, &table.name)?;
+      let cell = match column.native_kind {
+        CanonicalKind::Integer => {
+          read_arrow_i64(array, row_index, &column.name, &table.name)?
+            .map_or(Cell::Null, Cell::Integer)
+        }
+        CanonicalKind::Real => {
+          read_arrow_f64(array, row_index, &column.name, &table.name)?
+            .map_or(Cell::Null, |value| Cell::Real(value.to_bits()))
+        }
+        CanonicalKind::IntegerOrReal => {
+          return Err(candidate_error(
+            "decode reopened candidate cell",
+            "mixed numeric cells require union tag and member projections",
+          ));
+        }
+        CanonicalKind::Text => {
+          read_arrow_str(array, row_index, &column.name, &table.name)?
+            .map_or(Cell::Null, |value| Cell::Text(value.to_owned()))
+        }
+        CanonicalKind::Blob => {
+          read_arrow_bytes(array, row_index, &column.name, &table.name)?
+            .map_or(Cell::Null, |value| Cell::Blob(value.to_vec()))
+        }
+      };
+      cells.push(cell);
       index += 1;
     }
   }
   Ok(cells)
 }
 
-fn read_cell(
-  row: &duckdb::Row<'_>,
+fn batch_column<'a>(
+  batch: &'a RecordBatch,
   index: usize,
-  kind: CanonicalKind,
-) -> Result<Cell, CandidateError> {
-  match kind {
-    CanonicalKind::Integer => row
-      .get::<_, Option<i64>>(index)
-      .map(|value| value.map_or(Cell::Null, Cell::Integer)),
-    CanonicalKind::Real => row
-      .get::<_, Option<f64>>(index)
-      .map(|value| value.map_or(Cell::Null, |value| Cell::Real(value.to_bits()))),
-    CanonicalKind::IntegerOrReal => {
-      return Err(candidate_error(
-        "decode reopened candidate cell",
-        "mixed numeric cells require union tag and member projections",
-      ));
-    }
-    CanonicalKind::Text => row
-      .get::<_, Option<String>>(index)
-      .map(|value| value.map_or(Cell::Null, Cell::Text)),
-    CanonicalKind::Blob => row
-      .get::<_, Option<Vec<u8>>>(index)
-      .map(|value| value.map_or(Cell::Null, Cell::Blob)),
+  column_name: &str,
+  table_name: &str,
+) -> Result<&'a dyn Array, CandidateError> {
+  batch
+    .columns()
+    .get(index)
+    .map(|column| column.as_ref())
+    .ok_or_else(|| {
+      candidate_error(
+        format!("decode reopened table {table_name}"),
+        format!("streaming batch is missing column {column_name} at index {index}"),
+      )
+    })
+}
+
+fn read_arrow_i64(
+  array: &dyn Array,
+  row_index: usize,
+  column_name: &str,
+  table_name: &str,
+) -> Result<Option<i64>, CandidateError> {
+  if array.is_null(row_index) {
+    return Ok(None);
   }
-  .map_err(|error| candidate_error("decode reopened candidate cell", error))
+  let array = array.as_any().downcast_ref::<Int64Array>().ok_or_else(|| {
+    candidate_error(
+      format!("decode reopened column {table_name}.{column_name}"),
+      format!("expected Int64Array, got {:?}", array.data_type()),
+    )
+  })?;
+  Ok(Some(array.value(row_index)))
+}
+
+fn read_arrow_u64(
+  array: &dyn Array,
+  row_index: usize,
+  column_name: &str,
+  table_name: &str,
+) -> Result<Option<u64>, CandidateError> {
+  if array.is_null(row_index) {
+    return Ok(None);
+  }
+  let array = array
+    .as_any()
+    .downcast_ref::<UInt64Array>()
+    .ok_or_else(|| {
+      candidate_error(
+        format!("decode reopened column {table_name}.{column_name}"),
+        format!("expected UInt64Array, got {:?}", array.data_type()),
+      )
+    })?;
+  Ok(Some(array.value(row_index)))
+}
+
+fn read_arrow_f64(
+  array: &dyn Array,
+  row_index: usize,
+  column_name: &str,
+  table_name: &str,
+) -> Result<Option<f64>, CandidateError> {
+  if array.is_null(row_index) {
+    return Ok(None);
+  }
+  let array = array
+    .as_any()
+    .downcast_ref::<Float64Array>()
+    .ok_or_else(|| {
+      candidate_error(
+        format!("decode reopened column {table_name}.{column_name}"),
+        format!("expected Float64Array, got {:?}", array.data_type()),
+      )
+    })?;
+  Ok(Some(array.value(row_index)))
+}
+
+fn read_arrow_str<'a>(
+  array: &'a dyn Array,
+  row_index: usize,
+  column_name: &str,
+  table_name: &str,
+) -> Result<Option<&'a str>, CandidateError> {
+  if array.is_null(row_index) {
+    return Ok(None);
+  }
+  if let Some(array) = array.as_any().downcast_ref::<StringArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  if let Some(array) = array.as_any().downcast_ref::<LargeStringArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  if let Some(array) = array.as_any().downcast_ref::<StringViewArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  Err(candidate_error(
+    format!("decode reopened column {table_name}.{column_name}"),
+    format!("expected UTF-8 array, got {:?}", array.data_type()),
+  ))
+}
+
+fn read_arrow_bytes<'a>(
+  array: &'a dyn Array,
+  row_index: usize,
+  column_name: &str,
+  table_name: &str,
+) -> Result<Option<&'a [u8]>, CandidateError> {
+  if array.is_null(row_index) {
+    return Ok(None);
+  }
+  if let Some(array) = array.as_any().downcast_ref::<BinaryArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  if let Some(array) = array.as_any().downcast_ref::<LargeBinaryArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  if let Some(array) = array.as_any().downcast_ref::<BinaryViewArray>() {
+    return Ok(Some(array.value(row_index)));
+  }
+  Err(candidate_error(
+    format!("decode reopened column {table_name}.{column_name}"),
+    format!("expected binary array, got {:?}", array.data_type()),
+  ))
 }
 
 fn duckdb_type(kind: CanonicalKind) -> &'static str {

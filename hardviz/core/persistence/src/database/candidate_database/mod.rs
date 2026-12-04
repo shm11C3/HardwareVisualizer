@@ -15,7 +15,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use self::cell::TableDigest;
-use self::sink::CandidateSink;
+use self::sink::{CandidateSink, TableWriter};
 use self::source::{SourceSchema, TableSchema};
 use super::migrate::SchemaMigration;
 
@@ -236,15 +236,16 @@ async fn copy_snapshot(
         message: "captured table high-water metadata is out of order".to_owned(),
       });
     }
+    let mut writer = sink.table_writer(table)?;
     let table_digest = copy_table(
       &mut connection,
-      &mut sink,
+      &mut writer,
       table,
       high_water.max_rowid,
       high_water.row_count,
     )
     .await?;
-    sink.finish_table(table, &table_digest)?;
+    writer.finish(&table_digest)?;
     expected.push(table_digest);
   }
 
@@ -278,7 +279,7 @@ async fn copy_snapshot(
 
 async fn copy_table(
   connection: &mut sqlx::SqliteConnection,
-  sink: &mut CandidateSink,
+  writer: &mut TableWriter<'_>,
   table: &TableSchema,
   max_rowid: Option<i64>,
   expected_row_count: u64,
@@ -298,7 +299,7 @@ async fn copy_table(
       .ok_or_else(|| CandidateError::SourceRead {
         message: format!("row count overflow while copying {}", table.name),
       })?;
-    sink.write_batch(table, &batch)?;
+    writer.write_batch(&batch)?;
     after_rowid = Some(last_rowid);
   }
 

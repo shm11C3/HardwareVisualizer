@@ -26,7 +26,7 @@ use super::compatibility::{
   verify_storage_version,
 };
 use super::epoch::EpochMilliseconds;
-use super::paging::{PagedReader, ReadColumn};
+use super::paging::{PreparedPagedReader, ReadColumn};
 use super::publish::publish_without_replacing;
 use super::schema::{NativeIdentity, NativeIdentityMode, NativeSchemaDefinition};
 
@@ -428,12 +428,13 @@ fn copy_table(
       kind: column.kind,
     })
     .collect::<Vec<_>>();
-  let mut reader = PagedReader::new(
+  let mut prepared_reader = PreparedPagedReader::new(
     candidate,
     table,
     projection,
     vec![SOURCE_ORDINAL_COLUMN.to_owned()],
   )?;
+  let mut reader = prepared_reader.stream()?;
 
   let mut digest = RowMultisetDigest::default();
   let mut rows = 0_u64;
@@ -1015,7 +1016,7 @@ fn verify_finalized(
   for table in copied {
     let columns = read_columns(&connection, &table.name)?;
     let key_columns = read_primary_key(&connection, &table.name)?;
-    let mut reader = PagedReader::new(
+    let mut prepared_reader = PreparedPagedReader::new(
       &connection,
       &table.name,
       columns
@@ -1027,6 +1028,7 @@ fn verify_finalized(
         .collect(),
       key_columns,
     )?;
+    let mut reader = prepared_reader.stream()?;
     let mut digest = RowMultisetDigest::default();
     while let Some(page) = reader.next_page()? {
       for row in page {
