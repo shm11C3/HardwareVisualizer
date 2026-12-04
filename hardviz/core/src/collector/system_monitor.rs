@@ -57,13 +57,6 @@ impl SystemMonitorController {
         (sender, task)
       };
 
-      let tick_interval = Duration::from_secs(SYSTEM_INFO_INIT_INTERVAL);
-      // Schedule the first periodic tick one full interval ahead because
-      // we prime an immediate startup snapshot right below; using plain
-      // `interval()` would fire an immediate 0 ms tick and double-sample at t=0.
-      let mut ticker = interval_at(Instant::now() + tick_interval, tick_interval);
-      ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
       // Resolve the shared platform once. While resolution fails, each
       // cycle reports unavailable sensor samples with the error as the
       // reason and the next tick retries, so a transient startup
@@ -84,6 +77,13 @@ impl SystemMonitorController {
       if let Some(snapshot) = sampling::collect_snapshot(&store, &platform, &process_gpu).await {
         bus.publish(snapshot);
       }
+
+      // Start the periodic timer after startup priming finishes so a slow
+      // platform init or first sample (> 1 s) does not make the first tick
+      // fire immediately on loop entry.
+      let tick_interval = Duration::from_secs(SYSTEM_INFO_INIT_INTERVAL);
+      let mut ticker = interval_at(Instant::now() + tick_interval, tick_interval);
+      ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
       loop {
         tokio::select! {
