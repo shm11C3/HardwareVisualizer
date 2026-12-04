@@ -1,4 +1,4 @@
-use hardviz_core::infrastructure::database::migrate::SchemaMigration;
+use hardviz_persistence::database::migrate::SchemaMigration;
 
 #[allow(dead_code)]
 pub fn get_max_migration_version() -> i64 {
@@ -10,7 +10,7 @@ pub fn get_max_migration_version() -> i64 {
 }
 
 /// Ordered forward migrations applied at startup by Core's migrator
-/// ([`hardviz_core::infrastructure::database::migrate::run`]). Append-only:
+/// ([`hardviz_persistence::database::migrate::run`]). Append-only:
 /// the SQL of an already-released version must never change, or `sqlx`
 /// will reject it as a checksum mismatch on existing databases.
 pub fn get_migrations() -> Vec<SchemaMigration> {
@@ -478,6 +478,14 @@ pub fn get_migrations() -> Vec<SchemaMigration> {
           PRIMARY KEY (date, source, fan_source, band)
         );
       "#,
+    },
+    SchemaMigration {
+      version: 24,
+      description: "add_storage_health_host_writes",
+      // Cumulative bytes the host has written, from NVMe Data Units
+      // Written. Rows recorded before this version keep NULL rather than a
+      // value the app never read.
+      sql: "ALTER TABLE storage_health_daily_records ADD COLUMN host_writes_bytes INTEGER;",
     },
   ]
 }

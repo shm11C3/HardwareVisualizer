@@ -27,6 +27,8 @@
 //!   caller, which logs, disables close-to-tray for the current
 //!   session, and continues without a tray.
 
+use std::sync::Arc;
+
 use tauri::{AppHandle, Manager};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio::sync::watch;
@@ -56,7 +58,10 @@ impl TrayAdapter {
   /// The default window icon is reused as the tray icon — Phase 6
   /// keeps the visual minimal. A dedicated tray-tuned asset can land
   /// alongside #1401's live widget.
-  pub fn setup(app: &tauri::App, rx: Receiver<MetricsSnapshot>) -> tauri::Result<Self> {
+  pub fn setup(
+    app: &tauri::App,
+    rx: Receiver<Arc<MetricsSnapshot>>,
+  ) -> tauri::Result<Self> {
     let surface = surface::create(app)?;
     let (handle, stop_tx) = spawn_widget_updater(app.handle().clone(), surface, rx);
 
@@ -72,7 +77,7 @@ impl TrayAdapter {
 fn spawn_widget_updater(
   app_handle: AppHandle,
   surface: Box<dyn TraySurface>,
-  mut rx: Receiver<MetricsSnapshot>,
+  mut rx: Receiver<Arc<MetricsSnapshot>>,
 ) -> (tauri::async_runtime::JoinHandle<()>, watch::Sender<bool>) {
   let (stop_tx, mut stop_rx) = watch::channel(false);
 

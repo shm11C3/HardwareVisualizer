@@ -1,8 +1,14 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::models::hardware::NetworkInfo;
+
+static IFACE_LINE_RE: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"^\d+:\s+([\w\-\.@]+):").expect("valid ip addr regex"));
 
 ///
 /// ## Get network information
@@ -59,32 +65,33 @@ fn collect_interfaces_with_mac() -> Result<HashMap<String, NetworkInfo>, String>
 /// ## Collect IP addresses, subnets, and link-local IPv6
 ///
 fn populate_ip_addresses(map: &mut HashMap<String, NetworkInfo>) -> Result<(), String> {
-  use regex::Regex;
-
-  let iface_line_re = Regex::new(r"^\d+:\s+([\w\-\.@]+):").unwrap();
-
   let output = Command::new("ip")
     .arg("addr")
     .output()
     .map_err(|e| format!("Failed to run ip addr: {e}"))?;
 
   let stdout = String::from_utf8_lossy(&output.stdout);
+  parse_ip_addr_output(&stdout, map);
+  Ok(())
+}
+
+fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
   let mut current_iface = None;
 
   for line in stdout.lines() {
-    if let Some(caps) = iface_line_re.captures(line) {
+    if let Some(caps) = IFACE_LINE_RE.captures(line) {
       let iface = caps[1].to_string();
-      current_iface = if map.contains_key(&iface) {
-        Some(iface)
-      } else {
-        None
-      };
-    } else if let Some(iface) = &current_iface
-      && line.trim().starts_with("inet ")
-      && let Some(ip_str) = line.split_whitespace().nth(1)
+      current_iface = map.contains_key(&iface).then_some(iface);
+      continue;
+    }
+
+    let trimmed = line.trim();
+    if let Some(iface) = &current_iface
+      && (trimmed.starts_with("inet ") || trimmed.starts_with("inet6 "))
+      && let Some(ip_str) = trimmed.split_whitespace().nth(1)
       && let Ok(addr) = ip_str.parse::<ipnet::IpNet>()
+      && let Some(iface_entry) = map.get_mut(iface)
     {
-      let iface_entry = map.get_mut(iface).unwrap();
       match addr.addr() {
         IpAddr::V4(v4) => {
           iface_entry.ipv4.push(v4.to_string());
@@ -100,8 +107,6 @@ fn populate_ip_addresses(map: &mut HashMap<String, NetworkInfo>) -> Result<(), S
       }
     }
   }
-
-  Ok(())
 }
 
 ///
@@ -129,4 +134,46 @@ fn get_default_gateway(cmd: &str, ip_pos: usize) -> Result<Vec<String>, String> 
       .map(|s| s.to_string())
       .collect(),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn parse_ip_addr_output_populates_ipv4_ipv6_and_link_local() {
+    let mut map = HashMap::from([(
+      "eth0".to_string(),
+      NetworkInfo {
+        description: Some("eth0".to_string()),
+        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
+        ipv4: vec![],
+        ipv6: vec![],
+        link_local_ipv6: vec![],
+        ip_subnet: vec![],
+        default_ipv4_gateway: vec![],
+        default_ipv6_gateway: vec![],
+        receive_link_speed_bps: None,
+        transmit_link_speed_bps: None,
+      },
+    )]);
+
+    let sample = "\
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    link/ether aa:bb:cc:dd:ee:ff brd ff:ff:ff:ff:ff:ff
+    inet 192.168.1.42/24 brd 192.168.1.255 scope global eth0
+    inet6 2001:db8::42/64 scope global dynamic
+    inet6 fe80::a8bb:ccff:fedd:eeff/64 scope link
+3: unknown0: <UP> mtu 1500
+    inet6 2001:db8::99/64 scope global
+";
+
+    parse_ip_addr_output(sample, &mut map);
+
+    let eth0 = &map["eth0"];
+    assert_eq!(eth0.ipv4, vec!["192.168.1.42"]);
+    assert_eq!(eth0.ip_subnet, vec!["192.168.1.42/24"]);
+    assert_eq!(eth0.ipv6, vec!["2001:db8::42"]);
+    assert_eq!(eth0.link_local_ipv6, vec!["fe80::a8bb:ccff:fedd:eeff"]);
+  }
 }

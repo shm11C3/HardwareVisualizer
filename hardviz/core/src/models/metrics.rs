@@ -154,7 +154,7 @@ pub struct MotherboardTemperature {
   pub source: String,
 }
 
-/// Display classification for one motherboard fan-speed reading.
+/// Display classification for one fan-speed reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FanSpeedStatus {
   Active,
@@ -171,11 +171,63 @@ pub struct MotherboardFanSpeed {
   pub source: String,
 }
 
+/// One motherboard voltage input, in raw millivolts at the measured chip pin.
+///
+/// `name` is the input's stable channel identity, bound to one register (for
+/// a Super I/O supply pin, the vendor pin mnemonic such as `3VSB`). It never
+/// names a motherboard rail, and no rail name may be derived from it. `source`
+/// names the chip. An input that is read but has no value in this sample keeps
+/// its slot, with `millivolts: None` and an `Unavailable` reason, so consumers
+/// that depend on list position keep the later inputs in place. Raw ADC codes
+/// are diagnostic only and are not part of the reading.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MotherboardVoltage {
+  pub name: String,
+  pub millivolts: Option<u32>,
+  pub availability: SensorAvailability,
+  pub source: String,
+}
+
+impl MotherboardVoltage {
+  /// A published reading.
+  pub fn measured(
+    name: impl Into<String>,
+    millivolts: u32,
+    source: impl Into<String>,
+  ) -> Self {
+    Self {
+      name: name.into(),
+      millivolts: Some(millivolts),
+      availability: SensorAvailability::Available,
+      source: source.into(),
+    }
+  }
+
+  /// An input without a value in this sample, with the reason.
+  pub fn unavailable(
+    name: impl Into<String>,
+    reason: impl Into<String>,
+    source: impl Into<String>,
+  ) -> Self {
+    Self {
+      name: name.into(),
+      millivolts: None,
+      availability: SensorAvailability::unavailable(reason),
+      source: source.into(),
+    }
+  }
+}
+
 /// One round of motherboard sensor readings.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MotherboardSensorSample {
   pub temperatures: Vec<MotherboardTemperature>,
   pub fan_speeds: Vec<MotherboardFanSpeed>,
+  /// Voltage inputs, a kind separate from temperatures and fans: they never
+  /// share labels or positions with them. Absent in replies from a sensor
+  /// service that predates the field.
+  #[serde(default)]
+  pub voltages: Vec<MotherboardVoltage>,
 }
 
 /// One round of CPU / sensor temperature readings, always in raw °C.
@@ -227,6 +279,58 @@ impl MotherboardSensorCollection {
       fan_support: SensorSupport::Unknown,
       ..Self::default()
     }
+  }
+
+  /// Combine the collections of independent providers, keeping every
+  /// reading in provider order. The result is available when any provider
+  /// is; otherwise it carries the first unavailable reason, then the first
+  /// unsupported one. Fans are supported when any provider supports them.
+  #[cfg(any(target_os = "linux", test))]
+  pub fn combine(collections: impl IntoIterator<Item = Self>) -> Self {
+    let mut combined = Self::unsupported("No motherboard sensor provider");
+    let mut first_unsupported = None;
+    let mut first_unavailable = None;
+    let mut available = false;
+    let mut fan_support = SensorSupport::Unsupported;
+    for collection in collections {
+      combined
+        .sample
+        .temperatures
+        .extend(collection.sample.temperatures);
+      combined
+        .sample
+        .fan_speeds
+        .extend(collection.sample.fan_speeds);
+      combined.sample.voltages.extend(collection.sample.voltages);
+      combined
+        .guidance_candidates
+        .extend(collection.guidance_candidates);
+      fan_support = match (fan_support, collection.fan_support) {
+        (SensorSupport::Supported, _) | (_, SensorSupport::Supported) => {
+          SensorSupport::Supported
+        }
+        (SensorSupport::Unknown, _) | (_, SensorSupport::Unknown) => {
+          SensorSupport::Unknown
+        }
+        _ => SensorSupport::Unsupported,
+      };
+      match collection.availability {
+        SensorAvailability::Available => available = true,
+        unavailable @ SensorAvailability::Unavailable { .. } => {
+          first_unavailable.get_or_insert(unavailable);
+        }
+        unsupported @ SensorAvailability::Unsupported { .. } => {
+          first_unsupported.get_or_insert(unsupported);
+        }
+      }
+    }
+    combined.fan_support = fan_support;
+    if available {
+      combined.availability = SensorAvailability::Available;
+    } else if let Some(availability) = first_unavailable.or(first_unsupported) {
+      combined.availability = availability;
+    }
+    combined
   }
 }
 
@@ -344,4 +448,114 @@ pub struct OptionalSensorProviderOutcomes {
   pub cpu_package_temperature: Option<ProviderAttemptOutcome>,
   /// Super I/O motherboard temperatures and fans.
   pub motherboard_sensors: Option<ProviderAttemptOutcome>,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn collection(
+    temperature: &str,
+    fan: &str,
+    source: &str,
+  ) -> MotherboardSensorCollection {
+    MotherboardSensorCollection {
+      sample: MotherboardSensorSample {
+        temperatures: vec![MotherboardTemperature {
+          name: temperature.to_owned(),
+          temperature: 40.0,
+          source: source.to_owned(),
+        }],
+        fan_speeds: vec![MotherboardFanSpeed {
+          name: fan.to_owned(),
+          rpm: Some(900),
+          status: FanSpeedStatus::Active,
+          source: source.to_owned(),
+        }],
+        voltages: vec![MotherboardVoltage::measured(
+          format!("{temperature} voltage"),
+          3296,
+          source,
+        )],
+      },
+      availability: SensorAvailability::Available,
+      fan_support: SensorSupport::Supported,
+      ..MotherboardSensorCollection::default()
+    }
+  }
+
+  #[test]
+  fn combine_keeps_the_only_admitted_provider_unchanged() {
+    let super_io = collection("Temperature 2", "Fan 1", "NCT6687D (hwmon)");
+    let ec = collection("Chipset", "PCH_FAN", "ASUS EC (hwmon)");
+    let unsupported = MotherboardSensorCollection::unsupported("Not this board");
+    assert_eq!(
+      MotherboardSensorCollection::combine([super_io.clone(), unsupported.clone()]),
+      super_io
+    );
+    assert_eq!(
+      MotherboardSensorCollection::combine([unsupported, ec.clone()]),
+      ec
+    );
+  }
+
+  #[test]
+  fn combine_keeps_every_reading_when_several_providers_answer() {
+    let first = collection("Temperature 2", "Fan 1", "first");
+    let second = collection("Chipset", "PCH_FAN", "second");
+    let unavailable = MotherboardSensorCollection::unavailable("Lock timeout");
+    let combined =
+      MotherboardSensorCollection::combine([first.clone(), unavailable, second.clone()]);
+    assert_eq!(combined.availability, SensorAvailability::Available);
+    assert_eq!(combined.fan_support, SensorSupport::Supported);
+    assert_eq!(
+      combined.sample.temperatures,
+      [
+        first.sample.temperatures[0].clone(),
+        second.sample.temperatures[0].clone()
+      ]
+    );
+    assert_eq!(
+      combined.sample.fan_speeds,
+      [
+        first.sample.fan_speeds[0].clone(),
+        second.sample.fan_speeds[0].clone()
+      ]
+    );
+    assert_eq!(
+      combined.sample.voltages,
+      [
+        first.sample.voltages[0].clone(),
+        second.sample.voltages[0].clone()
+      ]
+    );
+  }
+
+  #[test]
+  fn combine_prefers_the_first_unavailable_reason_over_unsupported() {
+    let combined = MotherboardSensorCollection::combine([
+      MotherboardSensorCollection::unsupported("Not this board"),
+      MotherboardSensorCollection::unavailable("Endpoint missing"),
+      MotherboardSensorCollection::unavailable("Second reason"),
+    ]);
+    assert_eq!(
+      combined,
+      MotherboardSensorCollection::unavailable("Endpoint missing")
+    );
+  }
+
+  #[test]
+  fn combine_is_unsupported_only_when_every_provider_is() {
+    assert_eq!(
+      MotherboardSensorCollection::combine([
+        MotherboardSensorCollection::unsupported("First"),
+        MotherboardSensorCollection::unsupported("Second"),
+      ]),
+      MotherboardSensorCollection::unsupported("First")
+    );
+    assert_eq!(
+      MotherboardSensorCollection::combine([]),
+      MotherboardSensorCollection::unsupported("No motherboard sensor provider")
+    );
+  }
 }

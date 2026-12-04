@@ -57,9 +57,9 @@ flowchart LR
 | Concern | Owner |
 | --- | --- |
 | Component catalog: pinned URLs, sizes, digests, module file list, installer switches, exit-code meaning | Core (`hardviz/core/src/external_component_setup`) |
-| Detection of the installed runtime and module files | Core, behind the platform trait |
-| Download, digest verification, running the runtime installer, extracting module files | Core Windows platform implementation |
-| Launching the current executable elevated and waiting for it | Core Windows platform implementation (generalizes the existing relaunch path) |
+| Detection of the installed runtime and module files | `hardviz-component-setup` (`hardviz/core/component-setup`), Windows only |
+| Download, digest verification, running the runtime installer, extracting module files | `hardviz-component-setup`, Windows only ([ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md)) |
+| Launching the current executable elevated and waiting for it | Core Windows platform implementation, `ProcessElevationPlatform` (generalizes the existing relaunch path) |
 | Command-line dispatch of the setup mode and its exit code | App (`hardviz/app/src/cli`) |
 | Typed IPC, wire DTOs, Settings UI, restart prompt, copy | App and frontend |
 | Installer dialogs, properties, custom actions (#2118), uninstall notice (#2119) | App bundle configuration (`hardviz/app/windows/`, wired in `hardviz/app/tauri.conf.json`) |
@@ -75,7 +75,9 @@ but it does not read registers or share code with the provider.
    absent; any other failure is unknown state and stops the run without
    changing anything.
 2. Resolve the module state. The plan lists the module files the app can use:
-   `IntelMSR.bin`, `RyzenSMU.bin`, `AMDFamily17.bin`, `LpcIO.bin`. Each file
+   `IntelMSR.bin`, `RyzenSMU.bin`, `AMDFamily17.bin`, `LpcIO.bin` and
+   `AMDFamily10.bin`. The AMD Family 10h-14h and Family 15h/16h Tctl
+   samplers load `AMDFamily10.bin`. Each file
    is looked up under the known PawnIO roots in the provider's order, and the
    first one found is classified by its SHA-256 against the catalog: current
    (the pinned release), outdated (only an earlier release), or unrecognized
@@ -120,7 +122,7 @@ but it does not read registers or share code with the provider.
    sibling partial file, the target is checked again, and the partial file is
    renamed over it only while the target is still outdated. Current and
    unrecognized files are never replaced. The refresh-only entry point
-   (`refresh` in `hardviz/core/src/external_component_setup/windows.rs`) runs only
+   (`refresh` in `hardviz/core/component-setup/src/windows.rs`) runs only
    this replacement; it never installs the runtime or adds a missing file.
 5. Re-read the state. Report success only when the component is complete
    (or the installer asked for a restart), then exit with a code that encodes

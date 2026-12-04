@@ -11,7 +11,7 @@ use crate::services::external_component_guidance_service::ExternalComponentGuida
 use crate::services::hardware_compatibility_service::{self, ReportEvidenceCache};
 use chrono::{DateTime, SecondsFormat, Utc};
 use hardviz_core::collector::{HistoryStore, ProcessGpuCollector, live_process_list};
-use hardviz_core::persistence::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
+use hardviz_persistence::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use std::sync::Arc;
 use tauri::{Manager, command};
 
@@ -264,10 +264,27 @@ pub fn get_gpu_usage_history(
 ///
 #[command]
 #[specta::specta]
-pub fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
+pub async fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
   use crate::services::network_service;
 
-  network_service::fetch_network_info()
+  // Network enumeration blocks on OS APIs (WMI + `GetIfTable2` on Windows,
+  // interface/route queries on Linux and macOS), so it runs on Tokio's
+  // blocking pool rather than the main UI thread.
+  run_network_info_blocking(network_service::fetch_network_info).await
+}
+
+async fn run_network_info_blocking<F>(fetch: F) -> Result<Vec<NetworkInfo>, BackendError>
+where
+  F: FnOnce() -> Result<Vec<NetworkInfo>, BackendError> + Send + 'static,
+{
+  tokio::task::spawn_blocking(fetch).await.map_err(|e| {
+    crate::log_error!(
+      "Network info worker failed",
+      "commands::hardware::get_network_info",
+      Some(e.to_string())
+    );
+    BackendError::UnexpectedError
+  })?
 }
 
 ///
@@ -313,6 +330,25 @@ pub async fn get_storage_health_latest_records(
     .map_err(|e| format!("Failed to fetch latest storage health records: {e}"))
 }
 
+/// Storage Insight's daily Storage Health Records for the last `period_days`
+/// local dates including today, one history per device, inactive devices included.
+#[command]
+#[specta::specta]
+pub async fn get_storage_health_history(
+  app: tauri::AppHandle,
+  period_days: u32,
+) -> Result<Vec<models::hardware::StorageHealthDeviceHistory>, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::hardware_service;
+
+  ensure_database_available(&app)?;
+
+  hardware_service::get_storage_health_history(period_days)
+    .await
+    .map(|histories| histories.into_iter().map(Into::into).collect())
+    .map_err(|e| format!("Failed to fetch storage health history: {e}"))
+}
+
 ///
 /// ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 ///
@@ -339,6 +375,32 @@ pub async fn get_live_storage_health(
   hardware_service::get_live_storage_health(collector)
     .await
     .map(|signals| signals.into_iter().map(Into::into).collect())
+}
+
+/// Live External Sensor Device readings with temperatures in the user's unit. Calls within one second of the previous read return that read, and nothing is persisted.
+#[command]
+#[specta::specta]
+pub async fn get_external_sensor_devices(
+  state: tauri::State<'_, settings::AppState>,
+  workers: tauri::State<'_, crate::workers::WorkersState>,
+  report_evidence: tauri::State<'_, ReportEvidenceCache>,
+) -> Result<models::external_sensor_device::ExternalSensorDeviceCollection, String> {
+  use crate::services::external_sensor_device_service;
+
+  let temperature_unit = state
+    .settings
+    .lock()
+    .map_err(|_| "settings lock was poisoned".to_string())?
+    .temperature_unit
+    .clone();
+  let collector = workers.external_sensor_devices.lock().unwrap().clone();
+
+  external_sensor_device_service::get_external_sensor_devices(
+    collector,
+    temperature_unit,
+    &report_evidence,
+  )
+  .await
 }
 
 ///
@@ -387,7 +449,7 @@ pub async fn refresh_storage_devices(
 
   let collector = workers.live_storage_health.lock().unwrap().clone();
   let guidance_state = Arc::clone(guidance_state.inner());
-  let guidance_sink: hardviz_core::persistence::ExternalComponentGuidanceSink =
+  let guidance_sink: hardviz_persistence::ExternalComponentGuidanceSink =
     Arc::new(move |candidates| {
       guidance_state.record_candidates(candidates);
     });
@@ -710,5 +772,31 @@ mod tests {
       "bucket_width_ms must be positive"
     );
     assert!(validate_bucket_width_ms(1).is_ok());
+  }
+
+  #[tokio::test]
+  async fn network_info_runs_on_blocking_worker_thread() {
+    let caller_thread = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    let result = run_network_info_blocking(move || {
+      tx.send(std::thread::current().id()).unwrap();
+      Ok(Vec::new())
+    })
+    .await;
+
+    assert_eq!(result, Ok(Vec::new()));
+    assert_ne!(rx.recv().unwrap(), caller_thread);
+  }
+
+  #[tokio::test]
+  async fn network_info_maps_worker_panic_to_unexpected_error() {
+    let result =
+      run_network_info_blocking(|| -> Result<Vec<NetworkInfo>, BackendError> {
+        panic!("simulated worker failure");
+      })
+      .await;
+
+    assert_eq!(result, Err(BackendError::UnexpectedError));
   }
 }

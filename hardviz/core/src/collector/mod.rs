@@ -10,15 +10,20 @@
 //! - [`live_storage_health::LiveStorageHealthCollector`] serves on-demand
 //!   Live Storage Health reads against a startup-cached device list
 //!   (ADR 0006); nothing is persisted.
+//! - [`external_sensor_devices::ExternalSensorDeviceCollector`] serves
+//!   on-demand External Sensor Device reads with a 1 s floor; the readings
+//!   are never part of the snapshot and nothing is persisted.
 //! - [`process_gpu::ProcessGpuCollector`] serves per-process GPU
 //!   usage only while the Live Process Table polls; nothing is persisted.
 
+pub mod external_sensor_devices;
 pub mod history;
 pub mod live_storage_health;
 pub mod process_gpu;
 pub mod sampling;
 pub mod system_monitor;
 
+pub use external_sensor_devices::ExternalSensorDeviceCollector;
 pub use history::HistoryStore;
 pub use live_storage_health::LiveStorageHealthCollector;
 pub use process_gpu::{ProcessGpuCollector, live_process_list};

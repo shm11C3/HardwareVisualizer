@@ -47,6 +47,8 @@ const RAPTOR_LAKE_U_Q0_SIGNATURE: u32 = 0x000b_06a3;
 const LUNAR_LAKE_B0_SIGNATURE: u32 = 0x000b_06d1;
 const GRACEMONT_N0_SIGNATURE: u32 = 0x000b_06e0;
 const ALDER_LAKE_S_HX: u32 = 0x0009_0672;
+// The non-hybrid 6+0 die. The same signature with the hybrid flag set is excluded.
+const ALDER_LAKE_S_H0_SIGNATURE: u32 = 0x0009_0675;
 const ALDER_LAKE_H_P_PS: u32 = 0x0009_06a3;
 const RAPTOR_LAKE_S_HX: u32 = 0x000b_0671;
 const METEOR_LAKE_C0: u32 = 0x000a_06a4;
@@ -133,12 +135,19 @@ fn profile_from_cpuid(
   let extended_features = read_leaf(7);
   if matches!(
     signature,
-    KABY_LAKE_Z270F_SIGNATURE | GRACEMONT_N0_SIGNATURE | SAPPHIRE_RAPIDS_SIGNATURE
+    KABY_LAKE_Z270F_SIGNATURE
+      | GRACEMONT_N0_SIGNATURE
+      | SAPPHIRE_RAPIDS_SIGNATURE
+      | ALDER_LAKE_S_H0_SIGNATURE
   ) && (leaf0.eax < 7 || extended_features.is_none())
   {
     return None;
   }
-  if signature == GRACEMONT_N0_SIGNATURE && leaf1.edx & THERMAL_STATUS_CAPABILITY == 0 {
+  if matches!(
+    signature,
+    GRACEMONT_N0_SIGNATURE | ALDER_LAKE_S_H0_SIGNATURE
+  ) && leaf1.edx & THERMAL_STATUS_CAPABILITY == 0
+  {
     return None;
   }
   select_profile(
@@ -198,6 +207,7 @@ const EXACT_LEGACY_OFFSETS: &[(u32, u64)] = &[
   (SAPPHIRE_RAPIDS_SIGNATURE, 0),
   (ROCKET_LAKE_SIGNATURE, 0),
   (GRACEMONT_N0_SIGNATURE, 0),
+  (ALDER_LAKE_S_H0_SIGNATURE, 0),
 ];
 
 fn legacy_zero_offset_mask(signature: u32) -> Option<u64> {
@@ -440,18 +450,40 @@ unsafe fn read_record<T: Copy>(bytes: &[u8]) -> Option<T> {
   Some(unsafe { bytes.as_ptr().cast::<T>().read_unaligned() })
 }
 
-pub(crate) fn acquire(
-  profile: CoreDtsProfile,
-  topology: &CoreTopology,
-  deadline: Instant,
-) -> Option<Vec<CpuCoreTemperature>> {
-  if Instant::now() >= deadline || !profile.supports_topology(topology) {
-    return None;
+/// Persistent IntelMSR executor owned by the dedicated core-temperature worker
+/// thread so steady-state 1 Hz polls reuse one open `PawnIoClient` instead of
+/// reloading and hashing `IntelMSR.bin` on every tick.
+#[derive(Default)]
+pub(crate) struct CoreTemperatureClient {
+  client: Option<PawnIoClient>,
+}
+
+impl CoreTemperatureClient {
+  pub(crate) fn clear(&mut self) {
+    self.client = None;
   }
-  // A synchronous request can outlive its wait budget. Give this disposable
-  // thread its own client so an in-flight call holds no package sampler lock.
-  let (client, _) = PawnIoClient::open(PawnIoModule::IntelMsr).ok()?;
-  collect(profile, topology, deadline, &client)
+
+  pub(crate) fn acquire(
+    &mut self,
+    profile: CoreDtsProfile,
+    topology: &CoreTopology,
+    deadline: Instant,
+  ) -> Option<Vec<CpuCoreTemperature>> {
+    if Instant::now() >= deadline || !profile.supports_topology(topology) {
+      return None;
+    }
+    if self.client.is_none() {
+      // Give this dedicated thread its own client so an in-flight call holds no
+      // package sampler lock, while reusing it across steady-state polls.
+      let (client, _) = PawnIoClient::open(PawnIoModule::IntelMsr).ok()?;
+      self.client = Some(client);
+    }
+    let result = collect(profile, topology, deadline, self.client.as_ref()?);
+    if result.is_none() {
+      self.client = None;
+    }
+    result
+  }
 }
 
 trait CoreAccess {
@@ -632,7 +664,9 @@ fn decode_core_temperature(
     && matches!(
       profile,
       CoreDtsProfile::Legacy {
-        signature: TIGER_LAKE_B1_SIGNATURE | TIGER_LAKE_H_R0_SIGNATURE,
+        signature: TIGER_LAKE_B1_SIGNATURE
+          | TIGER_LAKE_H_R0_SIGNATURE
+          | ALDER_LAKE_S_H0_SIGNATURE,
         ..
       } | CoreDtsProfile::HybridSignature(
         ALDER_LAKE_S_HX
@@ -1044,7 +1078,7 @@ mod tests {
       );
     }
     for other_signature in [
-      0x0009_0675,
+      0x0009_0675, // The separate non-hybrid Alder Lake-S H0 scope rejects hybrid.
       0x0009_06a2,
       0x0009_06a4,
       0x000a_06a3,
@@ -2346,6 +2380,577 @@ mod tests {
         reads_on_core_zero
       );
       assert!(calls.contains(&Call::Restore(0)));
+    }
+  }
+
+  const ALDER_LAKE_S_H0_FIXTURE: CoreDtsProfile = CoreDtsProfile::Legacy {
+    signature: 0x0009_0675,
+    zero_offset_mask: 0,
+  };
+
+  // Spec cpu-intel-alder-lake-s-h0-dts-msr rev 1, Detection and the first,
+  // second, fourth and fifth Acceptance fixtures. All CPUID words are synthetic.
+  #[test]
+  fn alder_lake_s_h0_requires_exact_nonhybrid_cpuid_with_thermal_status_and_dts() {
+    let signature = 0x0009_0675;
+    let thermal_status = 1 << 22;
+    for ptm in [0, 1 << 6] {
+      // Leaf 1AH is never requested, whether it reports zero or a core type,
+      // or the maximum basic leaf stops at 07H.
+      for leaf1a_eax in [None, Some(0), Some(0x4000_0000)] {
+        assert_eq!(
+          synthetic_profile(signature, thermal_status, ptm | 1, Some(0), leaf1a_eax),
+          Some(ALDER_LAKE_S_H0_FIXTURE)
+        );
+      }
+      for (leaf1, leaf6, leaf7) in [
+        (thermal_status, ptm | 1, Some(HYBRID_CAPABILITY)),
+        (thermal_status, ptm, Some(0)),
+        (0, ptm | 1, Some(0)),
+        // Maximum basic leaf below 07H.
+        (thermal_status, ptm | 1, None),
+      ] {
+        assert_eq!(
+          synthetic_profile(signature, leaf1, leaf6, leaf7, None),
+          None
+        );
+      }
+      // Near signatures, including the hybrid C0 die with its flag clear.
+      for excluded in [
+        0x0009_0672,
+        0x0009_0674,
+        0x0009_0676,
+        0x0009_06a4,
+        0x000b_06f2,
+        0x000b_06f5,
+      ] {
+        assert_eq!(
+          synthetic_profile(excluded, thermal_status, ptm | 1, Some(0), None),
+          None,
+          "signature {excluded:#x}"
+        );
+      }
+    }
+    assert_eq!(select_profile("AuthenticAMD", signature, 0x41, 0), None);
+    // The hybrid gate keeps rejecting this signature with the flag set.
+    assert_eq!(
+      select_profile("GenuineIntel", signature, 0x41, HYBRID_CAPABILITY),
+      None
+    );
+  }
+
+  // Spec rev 1, Read procedure and decode step 4, Quirks (S6 G7400 and
+  // i5-12500 register words) and the decode Acceptance fixtures.
+  #[test]
+  fn alder_lake_s_h0_uses_the_live_target_and_rejects_status_bit_23() {
+    for (target, status, expected) in [
+      // S6 observed pairs.
+      (0x8064_1400, 0x883d_0000, Some(39.0)),
+      (0x8064_1400, 0x8836_0000, Some(46.0)),
+      (0x8064_1400, 0x8835_0000, Some(47.0)),
+      // Synthetic: a TCC offset of 10 and a nonzero averaging window.
+      (0x8a64_1400, 0x8832_0000, Some(50.0)),
+      (0x8a64_147f, 0x8832_0000, Some(50.0)),
+      // Synthetic: bit 23 set, then the same readout with bit 23 clear.
+      (0x0064_0000, 0x889e_0000, None),
+      (0x0064_0000, 0x881e_0000, Some(70.0)),
+      // Synthetic: Reading Valid clear.
+      (0x8064_1400, 0x083d_0000, None),
+    ] {
+      assert_eq!(
+        decode_core_temperature(ALDER_LAKE_S_H0_FIXTURE, target, status),
+        expected,
+        "target {target:#x}, status {status:#x}"
+      );
+    }
+    for (target, readout, expected) in [
+      (50, 0, Some(50.0)),
+      (120, 0, Some(120.0)),
+      (0, 0, None),
+      (49, 0, None),
+      (121, 0, None),
+      (100, 100, None),
+      (100, 101, None),
+    ] {
+      assert_eq!(
+        decode_core_temperature(
+          ALDER_LAKE_S_H0_FIXTURE,
+          target << 16,
+          (1 << 31) | (readout << 16)
+        ),
+        expected,
+        "target {target}, readout {readout}"
+      );
+    }
+  }
+
+  // Spec rev 1, first and third Acceptance fixtures: one target per Windows
+  // core record, independent of the package thermal management bit.
+  #[test]
+  fn alder_lake_s_h0_samples_one_representative_per_windows_core_record() {
+    for (core_masks, representatives) in [
+      (
+        vec![0b11, 0b11 << 2, 0b11 << 4, 0b11 << 6, 0b11 << 8, 0b11 << 10],
+        vec![0, 2, 4, 6, 8, 10],
+      ),
+      (vec![0b1, 0b10], vec![0, 1]),
+      (
+        vec![0b11, 0b11 << 2, 0b11 << 4, 0b11 << 6],
+        vec![0, 2, 4, 6],
+      ),
+    ] {
+      let topology = synthetic_topology(&core_masks);
+      for thermal_features in [1, 0x41] {
+        let mut fixture = Fixture::new((u8::MAX, Failure::Pin));
+        fixture.signature = 0x0009_0675;
+        fixture.thermal_features = thermal_features;
+        assert_eq!(fixture.profile(), Some(ALDER_LAKE_S_H0_FIXTURE));
+        // The fixture panics on any MSR other than 0x1A2 and 0x19C.
+        let readings = collect(
+          ALDER_LAKE_S_H0_FIXTURE,
+          &topology,
+          Instant::now() + Duration::from_secs(1),
+          &fixture,
+        )
+        .unwrap();
+        assert_eq!(
+          readings
+            .iter()
+            .map(|reading| (reading.logical_processor, reading.temperature_celsius))
+            .collect::<Vec<_>>(),
+          representatives
+            .iter()
+            .map(|&number| (number, Some(58.0)))
+            .collect::<Vec<_>>()
+        );
+        let pinned = fixture
+          .calls
+          .into_inner()
+          .into_iter()
+          .filter_map(|call| match call {
+            Call::Pin(number) => Some(number),
+            _ => None,
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(pinned, representatives);
+      }
+    }
+  }
+
+  // Spec rev 1, sixth, ninth and tenth Acceptance fixtures: a pinned recheck
+  // failure, a fault, a rejected field or a set bit 23 leaves only that core
+  // unavailable.
+  #[test]
+  fn alder_lake_s_h0_rechecks_pinned_targets_and_keeps_valid_siblings() {
+    let topology = synthetic_topology(&[0b0011, 0b1100, 0b11_0000]);
+    for affected in [0, 2] {
+      for (failure, affected_reads) in [
+        (Failure::DifferentSignature, 0),
+        (Failure::UnexpectedHybridFlag, 0),
+        (Failure::NoDts, 0),
+        (Failure::NoThermalStatus, 0),
+        (Failure::MissingLeaf7, 0),
+        (Failure::Target, 1),
+        (Failure::Status, 2),
+        (Failure::InvalidStatus, 2),
+        (Failure::AmbiguousStatusBit, 2),
+      ] {
+        let mut fixture = Fixture::new((affected, failure));
+        fixture.signature = 0x0009_0675;
+        fixture.thermal_features = 1;
+        fixture.status_word = 0x881e_0000;
+        let readings = collect(
+          ALDER_LAKE_S_H0_FIXTURE,
+          &topology,
+          Instant::now() + Duration::from_secs(1),
+          &fixture,
+        )
+        .unwrap();
+        assert_eq!(
+          readings
+            .iter()
+            .map(|reading| (reading.logical_processor, reading.temperature_celsius))
+            .collect::<Vec<_>>(),
+          [0, 2, 4].map(|number| (number, (number != affected).then_some(70.0))),
+          "affected {affected}"
+        );
+        let calls = fixture.calls.into_inner();
+        assert_eq!(
+          calls
+            .iter()
+            .filter(|call| matches!(call, Call::Read(number, _) if *number == affected))
+            .count(),
+          affected_reads
+        );
+        assert!(calls.contains(&Call::Restore(affected)));
+      }
+    }
+  }
+
+  // Spec rev 1, Detection (one active group and one package) and the last
+  // Acceptance fixture.
+  #[test]
+  fn alder_lake_s_h0_rejects_multiple_groups_or_packages() {
+    let two_groups = synthetic_grouped_topology(vec![(0, 1), (1, 1)]);
+    assert!(!ALDER_LAKE_S_H0_FIXTURE.supports_topology(&two_groups));
+    let mut fixture = Fixture::new((u8::MAX, Failure::Pin));
+    fixture.signature = 0x0009_0675;
+    fixture.thermal_features = 1;
+    assert!(
+      collect(
+        ALDER_LAKE_S_H0_FIXTURE,
+        &two_groups,
+        Instant::now() + Duration::from_secs(1),
+        &fixture,
+      )
+      .is_none()
+    );
+    assert!(fixture.calls.into_inner().is_empty());
+
+    let two_packages = [
+      group_record(1, 0b1111),
+      processor_record(RelationProcessorPackage.0, 0, 0b0011),
+      processor_record(RelationProcessorPackage.0, 0, 0b1100),
+      processor_record(RelationProcessorCore.0, 0, 0b0011),
+      processor_record(RelationProcessorCore.0, 0, 0b1100),
+    ]
+    .concat();
+    assert_eq!(parse_topology(&two_packages), None);
+  }
+
+  // Exact-signature specs whose acceptance fixtures are pinned below. Each
+  // entry is (spec, signature, leaf 07H EDX, rejects status bit 23), where the
+  // spec is docs/specs/sensors/cpu-intel-<name>-dts-msr.md at that revision.
+  const EXACT_DTS_SPECS: [(&str, u32, u32, bool); 9] = [
+    ("coffee-lake-r0 rev 1", 0x0009_06ed, 0, false),
+    ("comet-lake-q0 rev 1", 0x000a_0655, 0, false),
+    ("kaby-lake-s rev 2", 0x0009_06e9, 0, false),
+    ("skylake-desktop-ddr3 rev 1", 0x0005_06e3, 0, false),
+    ("ice-lake-d1 rev 1", 0x0007_06e5, 0, false),
+    ("tiger-lake-b1 rev 1", 0x0008_06c1, 0, true),
+    (
+      "raptor-lake-mobile rev 2",
+      0x000b_06a2,
+      HYBRID_CAPABILITY,
+      true,
+    ),
+    (
+      "raptor-lake-u-q0 rev 2",
+      0x000b_06a3,
+      HYBRID_CAPABILITY,
+      true,
+    ),
+    ("lunar-lake rev 1", 0x000b_06d1, HYBRID_CAPABILITY, false),
+  ];
+
+  // Each spec's Detection table and its decode Acceptance fixtures (TCC offset
+  // and averaging window independence, zero delta, target bounds, Reading
+  // Valid, delta at least the target, and the bit-23 rule where the spec has
+  // one). All words are synthetic.
+  #[test]
+  fn exact_intel_dts_specs_decode_their_acceptance_fixtures() {
+    let valid = 1u64 << 31;
+    for (spec, signature, extended_features, rejects_bit_23) in EXACT_DTS_SPECS {
+      let expected_profile = if extended_features == 0 {
+        CoreDtsProfile::Legacy {
+          signature,
+          zero_offset_mask: 0,
+        }
+      } else {
+        CoreDtsProfile::HybridSignature(signature)
+      };
+      for ptm in [0, 1 << 6] {
+        assert_eq!(
+          synthetic_profile(signature, 0, ptm | 1, Some(extended_features), None),
+          Some(expected_profile),
+          "{spec}"
+        );
+        assert_eq!(
+          synthetic_profile(signature, 0, ptm, Some(extended_features), None),
+          None,
+          "{spec}: core DTS clear"
+        );
+      }
+      assert_eq!(
+        select_profile("AuthenticAMD", signature, 1, extended_features),
+        None,
+        "{spec}: wrong vendor"
+      );
+      let profile = expected_profile;
+      for offset in [0, 5, 10] {
+        for averaging_window in [0, 0x7f] {
+          let target = (offset << 24) | (100 << 16) | averaging_window;
+          for (delta, expected) in [(30, 70.0), (42, 58.0), (50, 50.0), (0, 100.0)] {
+            assert_eq!(
+              decode_core_temperature(profile, target, valid | (delta << 16)),
+              Some(expected),
+              "{spec}: offset {offset}, delta {delta}"
+            );
+          }
+        }
+      }
+      for (reference, delta, expected) in [
+        (0, 0, None),
+        (49, 0, None),
+        (50, 0, Some(50.0)),
+        (120, 0, Some(120.0)),
+        (121, 0, None),
+        (100, 100, None),
+        (100, 101, None),
+      ] {
+        assert_eq!(
+          decode_core_temperature(profile, reference << 16, valid | (delta << 16)),
+          expected,
+          "{spec}: target {reference}, delta {delta}"
+        );
+      }
+      assert_eq!(
+        decode_core_temperature(profile, 100 << 16, 30 << 16),
+        None,
+        "{spec}: Reading Valid clear"
+      );
+      // The synthetic bit-23 pair from the specs that carry the rule.
+      assert_eq!(
+        decode_core_temperature(profile, 0x0064_0000, 0x881e_0000),
+        Some(70.0),
+        "{spec}"
+      );
+      assert_eq!(
+        decode_core_temperature(profile, 0x0064_0000, 0x889e_0000),
+        (!rejects_bit_23).then_some(70.0),
+        "{spec}: status bit 23"
+      );
+    }
+  }
+
+  // The observed register words in each spec's Quirks or Observed readback
+  // section that the shared decode tests above do not already pin.
+  #[test]
+  fn exact_intel_dts_specs_decode_their_observed_register_words() {
+    for (spec, signature, extended_features, target, status, expected) in [
+      // Comet Lake-S Q0 rev 1, Quirks and safety: logical CPU 2 of S6.
+      (
+        "comet-lake-q0 rev 1",
+        0x000a_0655,
+        0,
+        0x0064_1200,
+        0x883c_0000,
+        40.0,
+      ),
+      // Ice Lake D1 rev 1, Quirks: the i5 and i3 captures of S5.
+      (
+        "ice-lake-d1 rev 1",
+        0x0007_06e5,
+        0,
+        0x0764_0000,
+        0x8834_0002,
+        48.0,
+      ),
+      (
+        "ice-lake-d1 rev 1",
+        0x0007_06e5,
+        0,
+        0x0064_0000,
+        0x8835_0808,
+        47.0,
+      ),
+      // Tiger Lake B1 rev 1, Quirks: logical CPU 2 of the i5-1135G7 capture.
+      (
+        "tiger-lake-b1 rev 1",
+        0x0008_06c1,
+        0,
+        0x8064_0000,
+        0x881f_8282,
+        69.0,
+      ),
+      // Skylake desktop DDR3 rev 1, Observed readback: S6 cores 2 and 4.
+      (
+        "skylake-desktop-ddr3 rev 1",
+        0x0005_06e3,
+        0,
+        0x0064_1400,
+        0x8847_0008,
+        29.0,
+      ),
+      (
+        "skylake-desktop-ddr3 rev 1",
+        0x0005_06e3,
+        0,
+        0x0064_1400,
+        0x8840_0008,
+        36.0,
+      ),
+      // Raptor Lake mobile J-0 rev 2, Quirks: P and E cores of both S5 captures.
+      (
+        "raptor-lake-mobile rev 2",
+        0x000b_06a2,
+        HYBRID_CAPABILITY,
+        0x0364_0000,
+        0x8832_2a82,
+        50.0,
+      ),
+      (
+        "raptor-lake-mobile rev 2",
+        0x000b_06a2,
+        HYBRID_CAPABILITY,
+        0x0364_0000,
+        0x8830_2a82,
+        52.0,
+      ),
+      (
+        "raptor-lake-mobile rev 2",
+        0x000b_06a2,
+        HYBRID_CAPABILITY,
+        0x0d64_0000,
+        0x883f_280a,
+        37.0,
+      ),
+      (
+        "raptor-lake-mobile rev 2",
+        0x000b_06a2,
+        HYBRID_CAPABILITY,
+        0x0d64_0000,
+        0x883a_280a,
+        42.0,
+      ),
+      // Lunar Lake B0 rev 1, Quirks: the four P-core words of S5.
+      (
+        "lunar-lake rev 1",
+        0x000b_06d1,
+        HYBRID_CAPABILITY,
+        0x8564_0000,
+        0x882a_2800,
+        58.0,
+      ),
+      (
+        "lunar-lake rev 1",
+        0x000b_06d1,
+        HYBRID_CAPABILITY,
+        0x8564_0000,
+        0x881d_0000,
+        71.0,
+      ),
+      (
+        "lunar-lake rev 1",
+        0x000b_06d1,
+        HYBRID_CAPABILITY,
+        0x8564_0000,
+        0x882b_0000,
+        57.0,
+      ),
+      (
+        "lunar-lake rev 1",
+        0x000b_06d1,
+        HYBRID_CAPABILITY,
+        0x8564_0000,
+        0x8827_0000,
+        61.0,
+      ),
+    ] {
+      let profile =
+        synthetic_profile(signature, 0, 1, Some(extended_features), None).unwrap();
+      assert_eq!(
+        decode_core_temperature(profile, target, status),
+        Some(expected),
+        "{spec}: target {target:#x}, status {status:#x}"
+      );
+    }
+  }
+
+  // The first Acceptance fixture of each non-hybrid spec: package thermal
+  // management clear or set, one group and package, with and without SMT.
+  // Only 0x1A2 and 0x19C are read, on one representative per physical core.
+  #[test]
+  fn exact_nonhybrid_dts_specs_read_only_the_two_msrs_on_each_representative() {
+    for (spec, signature, extended_features, _) in EXACT_DTS_SPECS {
+      if extended_features != 0 {
+        continue;
+      }
+      for (core_masks, representatives) in [
+        (vec![0b0011, 0b0100], vec![0, 2]),
+        (vec![1, 2, 4, 8], vec![0, 1, 2, 3]),
+      ] {
+        let topology = synthetic_topology(&core_masks);
+        for thermal_features in [1, 0x41] {
+          let mut fixture = Fixture::new((u8::MAX, Failure::Pin));
+          fixture.signature = signature;
+          fixture.thermal_features = thermal_features;
+          let profile = fixture.profile().unwrap();
+          // The fixture panics on any MSR other than 0x1A2 and 0x19C.
+          let readings = collect(
+            profile,
+            &topology,
+            Instant::now() + Duration::from_secs(1),
+            &fixture,
+          )
+          .unwrap();
+          assert_eq!(
+            readings
+              .iter()
+              .map(|reading| (reading.logical_processor, reading.temperature_celsius))
+              .collect::<Vec<_>>(),
+            representatives
+              .iter()
+              .map(|&number| (number, Some(58.0)))
+              .collect::<Vec<_>>(),
+            "{spec}"
+          );
+          assert_eq!(
+            fixture.calls.into_inner(),
+            representatives
+              .iter()
+              .flat_map(|&number| [
+                Call::Pin(number),
+                Call::Read(number, MSR_TEMPERATURE_TARGET),
+                Call::Read(number, IA32_THERM_STATUS),
+                Call::Restore(number),
+              ])
+              .collect::<Vec<_>>(),
+            "{spec}"
+          );
+        }
+      }
+    }
+  }
+
+  // Kaby Lake-S rev 2 and Skylake desktop DDR3 rev 1, Detection (the
+  // non-hybrid check repeated on each representative): a pinned core that
+  // reports the hybrid flag, or on Kaby Lake lacks leaf 07H, is skipped before
+  // either MSR and its sibling keeps its reading.
+  #[test]
+  fn board_gated_desktop_specs_recheck_the_nonhybrid_flag_on_pinned_cores() {
+    let topology = synthetic_topology(&[0b0101, 0b1010]);
+    for (signature, failures) in [
+      (
+        0x0009_06e9,
+        &[Failure::UnexpectedHybridFlag, Failure::MissingLeaf7][..],
+      ),
+      (0x0005_06e3, &[Failure::UnexpectedHybridFlag][..]),
+    ] {
+      for &failure in failures {
+        let mut fixture = Fixture::new((0, failure));
+        fixture.signature = signature;
+        fixture.thermal_features = 1;
+        let profile = synthetic_legacy_profile(signature, 1, Some(0)).unwrap();
+        let readings = collect(
+          profile,
+          &topology,
+          Instant::now() + Duration::from_secs(1),
+          &fixture,
+        )
+        .unwrap();
+        assert_eq!(
+          readings
+            .iter()
+            .map(|reading| (reading.logical_processor, reading.temperature_celsius))
+            .collect::<Vec<_>>(),
+          [(0, None), (1, Some(58.0))],
+          "signature {signature:#x}"
+        );
+        let calls = fixture.calls.into_inner();
+        assert!(calls.contains(&Call::Restore(0)));
+        assert!(!calls.iter().any(|call| matches!(call, Call::Read(0, _))));
+      }
     }
   }
 

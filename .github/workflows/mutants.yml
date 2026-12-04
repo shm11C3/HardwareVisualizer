@@ -1,0 +1,91 @@
+name: "Mutation Test"
+
+# Opt-in mutation testing of the Core lines a pull request changes. A Core
+# feature PR yields 60 to 270 mutants at about 25 s each on a 16-core machine,
+# so this never runs by default and is not part of the CI Merge Gate.
+# Add the `run:mutants` label to a pull request to run it once; remove and add
+# the label again after new commits. See docs/development/mutation-testing.md.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+# Every label added to a pull request starts this workflow. Keying the group by
+# label name keeps those skipped runs from cancelling a mutants run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+permissions: read-all
+
+# Repository R2 credentials must never be used by fork or Dependabot PRs.
+env:
+  R2_CACHE_ALLOWED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository) }}
+
+jobs:
+  mutants-core:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run:mutants'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    # cargo-mutants does not evaluate cfg, so a mutant in code the host does
+    # not compile builds, passes, and is reported as missed. Windows compiles
+    # the most Core code (PawnIO sensors); the linux and macos trees are
+    # excluded below.
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the branch diff
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+        run: git diff "origin/${BASE_REF}...HEAD" > git.diff
+        shell: bash
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          # Never saves (not a default-branch job). Reuses the persistence test
+          # build, which holds DuckDB and the hardviz-core dependencies.
+          cache-key: persistence-test
+
+      - name: Cache DuckDB build
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Install cargo-nextest and cargo-mutants
+        uses: taiki-e/install-action@v2.90.8
+        with:
+          tool: cargo-nextest,cargo-mutants
+
+      # Test runner and test selection come from .cargo/mutants.toml. Every
+      # shard must use the same arguments, or the shards overlap or skip
+      # mutants.
+      - name: Run cargo-mutants on the diff
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: >-
+          cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --in-diff git.diff --in-place
+          --no-shuffle -vV --exclude linux --exclude macos
+          --shard "${SHARD}/8"
+        shell: bash
+
+      - name: Upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mutants-core-shard${{ matrix.shard }}
+          path: mutants.out
+          if-no-files-found: ignore

@@ -32,6 +32,7 @@ fn motherboard_service_failure(error: SampleError) -> MotherboardSensorCollectio
   sample
 }
 
+#[cfg(any(feature = "full", test))]
 fn temperature_service_failure(error: SampleError) -> TemperatureSample {
   let mut sample = TemperatureSample::unavailable(error.to_string());
 
@@ -100,6 +101,7 @@ fn motherboard_guidance_candidates(
 /// then fall back to ACPI thermal zones via the WMI sampler thread. When only
 /// ACPI is available, the headline CPU value picks a CPU-named zone when one
 /// exists, otherwise the hottest zone.
+#[cfg(feature = "full")]
 pub fn sample_temperatures() -> TemperatureSample {
   use crate::infrastructure::providers::windows::thermal_zone;
 
@@ -110,6 +112,7 @@ pub fn sample_temperatures() -> TemperatureSample {
   merge_service_and_acpi(service, sensor_temperatures)
 }
 
+#[cfg(any(feature = "full", test))]
 fn merge_service_and_acpi(
   mut sample: TemperatureSample,
   acpi: Vec<SensorTemperature>,
@@ -229,6 +232,11 @@ pub(crate) fn build_temperature_sample(
           CpuPackageTemperatureError::Internal(_) => format!(
             "CPU temperature sampler internal error ({pawnio_reason}); ACPI thermal zones unavailable"
           ),
+          // Unavailable, not Unsupported, so the service retries the gate;
+          // no component failed, so no setup guidance is offered.
+          CpuPackageTemperatureError::Undetermined(_) => format!(
+            "PawnIO CPU package path not admitted yet ({pawnio_reason}); ACPI thermal zones unavailable"
+          ),
         };
         if unsupported {
           SensorAvailability::unsupported(reason)
@@ -262,6 +270,12 @@ fn cpu_package_sensor_name(sample: &CpuPackageTemperature) -> &'static str {
   match sample.source {
     CpuTemperatureSource::IntelDtsPackageMsr => "CPU Package (PawnIO Intel DTS)",
     CpuTemperatureSource::AmdZenSmnTctl => "CPU Package (PawnIO AMD SMN)",
+    // A control temperature on AMD's own Tctl scale: the label must say Tctl
+    // and never Package, die or case (cpu-amd-family-15h-16h-tctl.md rev 2).
+    CpuTemperatureSource::AmdFamily15h16hTctl => "CPU Tctl (PawnIO AMD Family 15h/16h)",
+    // The same rule for the D18F3xA4 control temperature of Family 10h, 11h,
+    // 12h and 14h (cpu-amd-family-10h-14h-tctl.md rev 1, Meaning and label).
+    CpuTemperatureSource::AmdFamily10h14hTctl => "CPU Tctl (PawnIO AMD Family 10h-14h)",
   }
 }
 
@@ -556,6 +570,48 @@ mod tests {
   }
 
   #[test]
+  fn family_15h_16h_reading_is_labelled_as_a_control_temperature() {
+    let sample = build_temperature_sample(
+      Ok(CpuPackageTemperature {
+        temperature_celsius: 18.5,
+        source: CpuTemperatureSource::AmdFamily15h16hTctl,
+        thermal_status: None,
+      }),
+      Vec::new(),
+    );
+
+    let name = &sample.sensor_temperatures[0].name;
+    assert_eq!(name, "CPU Tctl (PawnIO AMD Family 15h/16h)");
+    assert!(!name.contains("Package") && !name.contains("Die"));
+    assert_eq!(sample.cpu_temperature, Some(18.5));
+    assert_eq!(sample.availability, SensorAvailability::Available);
+  }
+
+  // cpu-amd-family-10h-14h-tctl.md rev 1, Meaning and label: named as Tctl,
+  // never as a die, case or package temperature; a low idle value is not an
+  // error.
+  #[test]
+  fn family_10h_14h_reading_is_labelled_as_a_control_temperature() {
+    let sample = build_temperature_sample(
+      Ok(CpuPackageTemperature {
+        temperature_celsius: 12.0,
+        source: CpuTemperatureSource::AmdFamily10h14hTctl,
+        thermal_status: None,
+      }),
+      Vec::new(),
+    );
+
+    let name = &sample.sensor_temperatures[0].name;
+    assert_eq!(name, "CPU Tctl (PawnIO AMD Family 10h-14h)");
+    for forbidden in ["Package", "Die", "Case"] {
+      assert!(!name.contains(forbidden), "{name}");
+    }
+    assert_eq!(sample.cpu_temperature, Some(12.0));
+    assert_eq!(sample.availability, SensorAvailability::Available);
+    assert!(sample.guidance_candidates.is_empty());
+  }
+
+  #[test]
   fn temperature_sample_falls_back_to_acpi_cpu_zone() {
     let sample = build_temperature_sample(
       Err(CpuPackageTemperatureError::Unavailable {
@@ -671,7 +727,7 @@ mod tests {
   fn temperature_sample_suppresses_guidance_for_unsupported_cpu_path() {
     let sample = build_temperature_sample(
       Err(CpuPackageTemperatureError::Unsupported(
-        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x16),
+        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x0f),
       )),
       Vec::new(),
     );

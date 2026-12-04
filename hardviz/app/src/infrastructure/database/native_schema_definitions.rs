@@ -2,7 +2,7 @@
 //!
 //! This is the authoritative runtime shape, not a translation of SQLite
 //! syntax. Candidate finalization
-//! ([`hardviz_core::infrastructure::database::native_database::finalize_candidate_database`])
+//! ([`hardviz_persistence::database::native_database::finalize_candidate_database`])
 //! copies the validated snapshot into these constrained tables before the
 //! result can be exercised as a native backend. App owns the ordered schema
 //! definition for the same reason it owns the SQLite migration set; Core owns
@@ -19,12 +19,12 @@
 // the ordered SQLite migration set here, so the lint is suppressed instead.
 #![allow(dead_code)]
 
-use hardviz_core::infrastructure::database::native_database::{
+use hardviz_persistence::database::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 2;
+pub const NATIVE_SCHEMA_VERSION: u32 = 3;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -157,15 +157,30 @@ CREATE TABLE PROCESS_GPU_STATS (
 /// the version 1 baseline. A new step takes `NATIVE_SCHEMA_VERSION` from the
 /// previous step's `to` to its own; App startup runs the steps a selected
 /// database still needs, and fresh creation and conversion run all of them.
-/// A step never changes a SQLite-sourced table (ADR 0030 decision 3).
+/// A step changes a SQLite-sourced table only in step with the SQLite
+/// migration that makes the same change, so conversion still finds every
+/// native column in the candidate; it never adds a native-only column to one
+/// (ADR 0030 decisions 2 and 3).
 ///
 /// The upgrade is one-way: a build that predates a step stops on the
 /// upgraded database with a schema version mismatch, and the data is kept.
-pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[NativeSchemaUpgrade {
-  from: 1,
-  to: 2,
-  sql: PROCESS_GPU_STATS_SQL,
-}];
+pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
+  NativeSchemaUpgrade {
+    from: 1,
+    to: 2,
+    sql: PROCESS_GPU_STATS_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 2,
+    to: 3,
+    sql: STORAGE_HOST_WRITES_SQL,
+  },
+];
+
+/// Adds the cumulative host writes to Storage Health Records. Existing rows
+/// keep `NULL`: the writes before this version were never read.
+const STORAGE_HOST_WRITES_SQL: &str =
+  "ALTER TABLE storage_health_daily_records ADD COLUMN host_writes_bytes BIGINT;";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {
   NativeSchemaDefinition {

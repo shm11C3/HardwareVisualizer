@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::NamedPipeServer;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
   MAX_CLIENTS, core_temperatures::CoreTemperatures, providers::Providers, security,
@@ -13,6 +13,8 @@ use super::{
 use crate::sensor_service::protocol::*;
 
 static INVALIDATE: AtomicBool = AtomicBool::new(false);
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+const PROVIDER_GATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) fn invalidate() {
   INVALIDATE.store(true, Ordering::Release);
@@ -54,37 +56,89 @@ pub(super) async fn write_frame<T: Serialize>(
   stream.write_all(&bytes).await.map_err(|e| e.to_string())
 }
 
-pub(super) async fn serve(stop: &'static AtomicBool) -> Result<(), String> {
+pub(super) async fn serve(
+  mut stop: watch::Receiver<bool>,
+  on_ready: impl FnOnce(),
+) -> Result<(), String> {
   let mut random = [0u8; 8];
   getrandom::fill(&mut random).map_err(|e| e.to_string())?;
 
   let generation = u64::from_le_bytes(random).max(1);
   let providers = Arc::new(Mutex::new(Providers::new()));
+  // Single-flight async gate so slow/hung hardware calls never pile up multiple
+  // `spawn_blocking` threads against `Mutex<Providers>`.
+  let providers_gate = Arc::new(Semaphore::new(1));
   let core_temperatures = Arc::new(CoreTemperatures::default());
   let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
   let mut pipe = security::server_pipe(true)?;
+  // Only report SERVICE_RUNNING after the initial named pipe exists.
+  on_ready();
   let mut housekeeping = tokio::time::interval(Duration::from_secs(1));
 
-  while !stop.load(Ordering::Acquire) {
+  while !*stop.borrow() {
     tokio::select! {
+      biased;
+
+      changed = stop.changed() => {
+        if changed.is_err() || *stop.borrow() {
+          break;
+        }
+      }
+
       connected = pipe.connect() => {
-        connected.map_err(|e| e.to_string())?;
+        if let Err(error) = connected {
+          crate::log_warn!(
+            "sensor_service_pipe_connect_failed",
+            "sensor_service::serve",
+            Some(error.to_string())
+          );
+          let _ = pipe.disconnect();
+          backoff_or_stop(&mut stop, ACCEPT_BACKOFF).await;
+          continue;
+        }
 
         let Some(permit) = admit_client(&mut pipe, &clients) else {
+          backoff_or_stop(&mut stop, ACCEPT_BACKOFF).await;
           continue;
         };
 
         // Keep an instance alive while creating the next one so a caller
-        // cannot squat the name between connections.
-        let next = security::server_pipe(false)?;
+        // cannot squat the name between connections. If creating the next
+        // instance transiently fails, disconnect this client and keep the
+        // existing listener owning the endpoint name.
+        let next = match security::server_pipe(false) {
+          Ok(next) => next,
+          Err(error) => {
+            crate::log_warn!(
+              "sensor_service_next_pipe_failed",
+              "sensor_service::serve",
+              Some(error)
+            );
+            let _ = pipe.disconnect();
+            drop(permit);
+            backoff_or_stop(&mut stop, ACCEPT_BACKOFF).await;
+            continue;
+          }
+        };
         let connected = std::mem::replace(&mut pipe, next);
 
         let providers = Arc::clone(&providers);
+        let providers_gate = Arc::clone(&providers_gate);
         let core_temperatures = Arc::clone(&core_temperatures);
+        let client_stop = stop.clone();
         tokio::spawn(async move {
           let _permit = permit;
 
-          if let Err(error) = connection(connected, generation, providers, core_temperatures).await {
+          if let Err(error) = connection(
+            connected,
+            generation,
+            providers,
+            providers_gate,
+            core_temperatures,
+            client_stop,
+          )
+          .await
+          {
             crate::log_debug!("sensor_service_client_disconnected", "sensor_service::serve", Some(error));
           }
         });
@@ -92,11 +146,23 @@ pub(super) async fn serve(stop: &'static AtomicBool) -> Result<(), String> {
 
       _ = housekeeping.tick() => {
         if let Ok(mut state) = providers.try_lock() { state.expire_idle(); }
+        core_temperatures.reap_stale_worker();
       }
     }
   }
 
   Ok(())
+}
+
+async fn backoff_or_stop(stop: &mut watch::Receiver<bool>, duration: Duration) {
+  if *stop.borrow_and_update() {
+    return;
+  }
+  tokio::select! {
+    biased;
+    _ = stop.changed() => {}
+    _ = tokio::time::sleep(duration) => {}
+  }
 }
 
 fn admit_client(
@@ -114,16 +180,37 @@ fn admit_client(
   }
 }
 
+async fn wait_or_stop<T>(
+  stop: &mut watch::Receiver<bool>,
+  fut: impl std::future::Future<Output = T>,
+) -> Option<T> {
+  if *stop.borrow_and_update() {
+    return None;
+  }
+  tokio::select! {
+    biased;
+    _ = stop.changed() => None,
+    result = fut => Some(result),
+  }
+}
+
 async fn connection(
   mut pipe: NamedPipeServer,
   generation: u64,
   providers: Arc<Mutex<Providers>>,
+  providers_gate: Arc<Semaphore>,
   core_temperatures: Arc<CoreTemperatures>,
+  mut stop: watch::Receiver<bool>,
 ) -> Result<(), String> {
-  let hello: Request =
-    tokio::time::timeout(Duration::from_secs(3), read_frame(&mut pipe))
-      .await
-      .map_err(|_| "Sensor handshake timed out")??;
+  let Some(hello_result) = wait_or_stop(
+    &mut stop,
+    tokio::time::timeout(Duration::from_secs(3), read_frame::<Request>(&mut pipe)),
+  )
+  .await
+  else {
+    return Ok(());
+  };
+  let hello = hello_result.map_err(|_| "Sensor handshake timed out")??;
   hello.validate()?;
 
   if !matches!(hello.operation, Operation::Hello) {
@@ -137,25 +224,56 @@ async fn connection(
       service_version: super::host::build_version().to_string(),
     },
   };
-  tokio::time::timeout(Duration::from_secs(2), write_frame(&mut pipe, &response))
-    .await
-    .map_err(|_| "Sensor handshake write timed out")??;
+  let Some(write_result) = wait_or_stop(
+    &mut stop,
+    tokio::time::timeout(Duration::from_secs(2), write_frame(&mut pipe, &response)),
+  )
+  .await
+  else {
+    return Ok(());
+  };
+  write_result.map_err(|_| "Sensor handshake write timed out")??;
 
   loop {
-    let request: Request =
-      tokio::time::timeout(Duration::from_secs(15), read_frame(&mut pipe))
-        .await
-        .map_err(|_| "Sensor pipe read timed out")??;
+    let Some(request_result) = wait_or_stop(
+      &mut stop,
+      tokio::time::timeout(Duration::from_secs(15), read_frame::<Request>(&mut pipe)),
+    )
+    .await
+    else {
+      return Ok(());
+    };
+    let request = request_result.map_err(|_| "Sensor pipe read timed out")??;
     request.validate()?;
 
     let payload = match request.operation {
       Operation::Hello => return Err("Duplicate Hello".into()),
       Operation::CpuCoreTemperatures => {
-        Payload::CpuCoreTemperatures(core_temperatures.request().await)
+        let Some(reading) = wait_or_stop(&mut stop, core_temperatures.request()).await
+        else {
+          return Ok(());
+        };
+        Payload::CpuCoreTemperatures(reading)
       }
       Operation::Sample | Operation::Diagnostics | Operation::CpuCcdTemperatures => {
+        let Some(gate_result) = wait_or_stop(
+          &mut stop,
+          tokio::time::timeout(
+            PROVIDER_GATE_TIMEOUT,
+            Arc::clone(&providers_gate).acquire_owned(),
+          ),
+        )
+        .await
+        else {
+          return Ok(());
+        };
+        let gate_permit = gate_result
+          .map_err(|_| "Sensor sampler busy")?
+          .map_err(|_| "Sensor sampler closed")?;
+
         let owner = Arc::clone(&providers);
         tokio::task::spawn_blocking(move || {
+          let _gate_permit = gate_permit;
           let mut providers = owner.lock().map_err(|_| "Sensor sampler unavailable")?;
 
           if INVALIDATE.swap(false, Ordering::AcqRel) {
@@ -181,12 +299,21 @@ async fn connection(
       generation,
       payload,
     };
-    tokio::time::timeout(Duration::from_secs(2), write_frame(&mut pipe, &reply))
-      .await
-      .map_err(|_| "Slow sensor client")??;
+    let Some(write_result) = wait_or_stop(
+      &mut stop,
+      tokio::time::timeout(Duration::from_secs(2), write_frame(&mut pipe, &reply)),
+    )
+    .await
+    else {
+      return Ok(());
+    };
+    write_result.map_err(|_| "Slow sensor client")??;
 
     // A client cannot turn IPC requests into unbounded hardware work.
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    backoff_or_stop(&mut stop, Duration::from_millis(250)).await;
+    if *stop.borrow() {
+      return Ok(());
+    }
   }
 }
 
@@ -266,5 +393,21 @@ mod tests {
     parsed.validate().unwrap();
     assert!(matches!(parsed.operation, Operation::Sample));
     send.await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn stop_signal_cancels_waiting_and_backoff_immediately() {
+    let (stop_tx, mut stop_rx) = watch::channel(false);
+    let wait_task = tokio::spawn(async move {
+      wait_or_stop(&mut stop_rx, std::future::pending::<()>()).await
+    });
+    tokio::task::yield_now().await;
+    stop_tx.send(true).unwrap();
+
+    let result = tokio::time::timeout(Duration::from_millis(200), wait_task)
+      .await
+      .expect("stop signal must cancel wait immediately")
+      .unwrap();
+    assert!(result.is_none());
   }
 }

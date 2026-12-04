@@ -1,5 +1,5 @@
 use crate::utils;
-use hardviz_core::persistence::preflight::DbStartupError;
+use hardviz_persistence::preflight::DbStartupError;
 use std::path::Path;
 use tauri_plugin_dialog::{
   DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
@@ -84,7 +84,7 @@ pub fn prompt_startup_error(
 /// 1. Closes the dispatch boundary's live native owner
 ///    ([`close_native_owner_before_reset`]) - the native database may only
 ///    ever be open once per process
-///    ([`hardviz_core::infrastructure::database::native_database::NativeDatabaseError::AlreadyOpen`]),
+///    ([`hardviz_persistence::database::native_database::NativeDatabaseError::AlreadyOpen`]),
 ///    so the file cannot be removed while dispatch still holds it.
 /// 2. Removes the native database, its write-ahead log, the authority
 ///    marker and any interrupted conversion work directories
@@ -173,17 +173,15 @@ pub fn restart(handle: &tauri::AppHandle) {
 /// Close the dispatch boundary's live native owner (if any) so its file can
 /// be removed. Idempotent and safe to call from a state where dispatch never
 /// opened a native database at all -
-/// [`hardviz_core::infrastructure::database::dispatch::shutdown`] is itself
+/// [`hardviz_persistence::database::dispatch::shutdown`] is itself
 /// a no-op in that case. Runs on a short-lived current-thread runtime, the
 /// same pattern [`crate::resolve_native_authority`] uses to call into
 /// dispatch outside of Tauri's own async runtime.
 #[cfg(feature = "duckdb-archive")]
-fn close_native_owner_before_reset() -> Result<
-  (),
-  hardviz_core::infrastructure::database::native_database::NativeDatabaseError,
-> {
-  use hardviz_core::infrastructure::database::dispatch;
-  use hardviz_core::infrastructure::database::native_database::NativeDatabaseError;
+fn close_native_owner_before_reset()
+-> Result<(), hardviz_persistence::database::native_database::NativeDatabaseError> {
+  use hardviz_persistence::database::dispatch;
+  use hardviz_persistence::database::native_database::NativeDatabaseError;
 
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
@@ -295,7 +293,7 @@ pub fn prompt_native_authority_issue(
 /// ([`AuthorityInconsistency::may_clear_on_retry`]); `NativeOpenFailed` is the
 /// same failure to open a database already selected, which Reset would delete.
 ///
-/// [`AuthorityInconsistency::may_clear_on_retry`]: hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::may_clear_on_retry
+/// [`AuthorityInconsistency::may_clear_on_retry`]: hardviz_persistence::database::native_database::AuthorityInconsistency::may_clear_on_retry
 #[cfg(feature = "duckdb-archive")]
 fn offers_retry_first(issue: &LifecycleIssue) -> bool {
   match issue {
@@ -473,7 +471,7 @@ mod tests {
   #[cfg(feature = "duckdb-archive")]
   #[test]
   fn only_an_issue_that_may_clear_offers_retry_first() {
-    use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency as A;
+    use hardviz_persistence::database::native_database::AuthorityInconsistency as A;
 
     for issue in [
       LifecycleIssue::Authority(A::NativeMetadataUnreadable),
@@ -539,7 +537,7 @@ mod tests {
   #[test]
   fn native_retry_message_names_retry_and_keeps_reset_secondary() {
     let msg = build_native_retry_message(&LifecycleIssue::Authority(
-      hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
+      hardviz_persistence::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
     ));
     assert!(msg.contains("Retry"));
     assert!(msg.contains("More Options"));
@@ -554,7 +552,7 @@ mod tests {
   fn native_rebuild_message_describes_conditional_inspection() {
     let msg = build_native_authority_message(
       &LifecycleIssue::NativeRebuildInspectionRequired {
-        reason: hardviz_core::infrastructure::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
+        reason: hardviz_persistence::database::native_database::AuthorityInconsistency::NativeMetadataUnreadable,
       },
     );
     assert!(msg.contains("Settings > Insights"));

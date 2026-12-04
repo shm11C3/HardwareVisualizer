@@ -100,6 +100,11 @@ export const commands = {
 	// ## Get latest Storage Health records for the dashboard
 	getStorageHealthLatestRecords: () => typedError<StorageHealthRecord[], string>(__TAURI_INVOKE("get_storage_health_latest_records")),
 	/**
+	 *  Storage Insight's daily Storage Health Records for the last `period_days`
+	 *  local dates including today, one history per device, inactive devices included.
+	 */
+	getStorageHealthHistory: (periodDays: number) => typedError<StorageHealthDeviceHistory[], string>(__TAURI_INVOKE("get_storage_health_history", { periodDays })),
+	/**
 	 *  ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 	 * 
 	 *  Reads the startup-cached device list with one `DeviceIoControl` query
@@ -118,6 +123,8 @@ export const commands = {
 	 *  for the dashboard.
 	 */
 	refreshStorageDevices: () => typedError<StorageHealthRecord[], string>(__TAURI_INVOKE("refresh_storage_devices")),
+	// Live External Sensor Device readings with temperatures in the user's unit. Calls within one second of the previous read return that read, and nothing is persisted.
+	getExternalSensorDevices: () => typedError<ExternalSensorDeviceCollection, string>(__TAURI_INVOKE("get_external_sensor_devices")),
 	getExternalComponentGuidanceCandidates: () => typedError<ExternalComponentGuidanceCandidate[], string>(__TAURI_INVOKE("get_external_component_guidance_candidates")),
 	deferExternalComponentGuidanceForSession: (key: string) => typedError<null, string>(__TAURI_INVOKE("defer_external_component_guidance_for_session", { key })),
 	/**
@@ -257,6 +264,11 @@ export const commands = {
 	 *  does nothing; it never fails and never reports whether analytics is on.
 	 */
 	recordProductEvent: (event: ProductEvent) => __TAURI_INVOKE<void>("record_product_event", { event }),
+	/**
+	 *  Reports whether the consent dialog is open and unanswered, so quitting
+	 *  the app while it is open can count as a decline.
+	 */
+	setProductAnalyticsPromptOpen: (open: boolean) => __TAURI_INVOKE<void>("set_product_analytics_prompt_open", { open }),
 	readLicenseFile: () => typedError<string, string>(__TAURI_INVOKE("read_license_file")),
 	readThirdPartyNoticesFile: () => typedError<string, string>(__TAURI_INVOKE("read_third_party_notices_file")),
 	openLicenseFilePath: () => typedError<null, string>(__TAURI_INVOKE("open_license_file_path")),
@@ -668,7 +680,7 @@ export type CoolingBaselineDelta = {
 
 /**
  *  Lifecycle of the idle cooling baseline (see
- *  `hardviz_core::persistence::cooling_baseline::BaselineState`).
+ *  `hardviz_persistence::cooling_baseline::BaselineState`).
  */
 export type CoolingBaselineState = { status: "establishing"; qualifyingDays: number; requiredDays: number } | { status: "established"; idleTemperatureAvg: number; windowStartDate: string; windowEndDate: string; sampleMinutes: number };
 
@@ -1075,6 +1087,47 @@ export type ExternalComponentSetupSupport = "supported" | "unsupportedPlatform";
 
 export type ExternalComponentUsage = "cpuPackageTemperature" | "motherboardSensors" | "storageHealth";
 
+// One role-tagged reading of an External Sensor Device.
+export type ExternalSensorChannel = {
+	role: ExternalSensorChannelRole,
+	reading: ExternalSensorReading,
+};
+
+// What a channel measures on its device. `totalOutput` is the PSU's reported total DC output, not wall power and not Power Draw.
+export type ExternalSensorChannelRole = { kind: "coolant" } | { kind: "psuVrm" } | { kind: "psuCase" } | { kind: "fan" } | { kind: "pump" } | { kind: "acInput" } | { kind: "totalOutput" } | { kind: "railOutput"; rail: Rail };
+
+// One USB-attached cooling or power device and its readings for this sample.
+export type ExternalSensorDevice = {
+	// Session-local key, valid only while the device is listed. Never persist it or treat it as a device identity.
+	key: string,
+	kind: ExternalSensorDeviceKind,
+	displayName: string,
+	// Sensor Source Label, for example `kraken2 / Linux hwmon`.
+	source: string,
+	availability: ExternalSensorDeviceAvailability,
+	channels: ExternalSensorChannel[],
+};
+
+export type ExternalSensorDeviceAvailability = { status: "available" } | { status: "unavailable"; reason: ExternalSensorDeviceUnavailableReason };
+
+// This platform's External Sensor Devices with temperatures in `temperatureUnit`. An empty `devices` list means no matching device was found only when `platformSupport` is `supported` and `enumeration` is `complete`.
+export type ExternalSensorDeviceCollection = {
+	platformSupport: SensorSupport,
+	enumeration: ExternalSensorDeviceEnumeration,
+	temperatureUnit: TemperatureUnit,
+	devices: ExternalSensorDevice[],
+};
+
+// Whether every provider answered this read. `partial` lists only the devices of the providers that answered; `failed` means none answered, so the panel shows a load failure rather than an empty state.
+export type ExternalSensorDeviceEnumeration = "complete" | "partial" | "failed";
+
+export type ExternalSensorDeviceKind = "cooler" | "powerSupply";
+
+export type ExternalSensorDeviceUnavailableReason = "endpointNotQualified" | "awaitingFreshReadings" | "notResponding" | "noUsableReadings";
+
+// A channel's quantity and value. `value` is `null` when the channel is unavailable in this sample, never zero, and a rotational speed's `status` is then `null` too. Temperature is in the collection's `temperatureUnit`; the other units are RPM, V, A and W.
+export type ExternalSensorReading = { quantity: "temperature"; value: number | null } | { quantity: "rotationalSpeed"; value: number | null; status: FanSpeedStatus | null } | { quantity: "voltage"; value: number | null } | { quantity: "current"; value: number | null } | { quantity: "power"; value: number | null };
+
 /**
  *  One archived fan's bucketed RPM series (#2022). Row-per-fan on disk, so
  *  how many series come back depends on the machine's configuration rather
@@ -1323,12 +1376,21 @@ export type ProductAnalyticsDecision = "granted" | "declined";
  */
 export type ProductEvent = ({ screenView: Screen }) & { capability?: never } | ({ capability: Capability }) & { screenView?: never };
 
+export type Rail = "plus12V" | "plus5V" | "plus3V3";
+
 // Mirrors the frontend `SelectedDisplayType`.
 export type Screen = "dashboard" | "performance" | "systemSpecifications" | "usage" | "cpuDetail" | "insights" | "settings";
 
 export type SensorSupport = "unknown" | "supported" | "unsupported";
 
 export type SizeUnit = "B" | "KB" | "MB" | "GB";
+
+export type StorageHealthDeviceHistory = {
+	deviceId: string,
+	isActive: boolean,
+	lastSeenAt: string | null,
+	records: StorageHealthRecord[],
+};
 
 export type StorageHealthRecord = {
 	deviceId: string,
@@ -1349,6 +1411,7 @@ export type StorageHealthRecord = {
 	mediaErrors: number | null,
 	errorLogEntries: number | null,
 	unsafeShutdownCount: number | null,
+	hostWritesBytes: number | null,
 	warningReasons: string[],
 	collectedAt: string,
 };

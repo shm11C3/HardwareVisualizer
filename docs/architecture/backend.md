@@ -1,18 +1,32 @@
 # Backend Architecture
 
 This document describes the current backend shape after the Core / App split.
-The backend is now split across two Rust crates:
+The backend is split into the Tauri App crate and the Tauri-independent Core
+crates:
 
 - `hardviz/core/` (`hardviz-core`): Tauri-independent hardware collection, platform
-  access, persistence primitives, settings consumed by Core, and shared data
-  models.
+  access, settings consumed by Core, and shared data models. It is the base
+  crate and depends on no other workspace crate.
+- `hardviz/core/persistence/` (`hardviz-persistence`): SQLite and native
+  DuckDB persistence, the database dispatch boundary, and the persistence
+  workers. It depends on `hardviz-core`.
+- `hardviz/core/component-setup/` (`hardviz-component-setup`): External
+  Component Setup status, download, installation and refresh. It depends on
+  `hardviz-core`, and only the App depends on it.
 - `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
   services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
   runtime wiring.
 
+[ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md) splits a part
+of Core into a feature crate at `hardviz/core/<name>/` only when its
+dependencies, privilege or process differ from the rest. "Core" names every
+Tauri-independent crate under `hardviz/core/`.
+
 Use this document together with:
 
 - [`hardviz/core/README.md`](../../hardviz/core/README.md)
+- [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
+- [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
 
 ## High-Level Flow
@@ -22,9 +36,11 @@ The main dependency direction is:
 ```text
 Frontend
   -> Tauri commands (`hardviz/app/src/commands`)
-  -> App services / Core APIs (`hardviz/app/src/services`, `hardviz_core::*`)
-  -> Core collector / platform / persistence (`hardviz/core/src/*`)
-  -> Core's database dispatch boundary (`infrastructure/database/dispatch.rs`)
+  -> App services / Core APIs (`hardviz/app/src/services`, `hardviz_core::*`,
+     `hardviz_persistence::*`)
+  -> Core collector / platform (`hardviz/core/src/*`) and persistence
+     (`hardviz/core/persistence/src/*`)
+  -> Core's database dispatch boundary (`database/dispatch.rs`)
   -> OS APIs, system providers, and SQLite or a native DuckDB database
 ```
 
@@ -46,14 +62,18 @@ hardviz/core/src/
 ├── enums/                 # Core-level error, hardware, and settings enums
 ├── event_bus.rs           # In-process broadcast bus for MetricsSnapshot
 ├── infrastructure/
-│   ├── database/          # Core DB initialization and access
 │   └── providers/         # OS / vendor / system providers
 ├── models/                # Core data models, including MetricsSnapshot
 ├── monitoring/            # Monitoring state types
-├── persistence/           # Archive, preflight, cleanup, storage health workers
 ├── platform/              # Platform traits, factory, and OS implementations
 ├── settings/              # Core-consumed settings subset
+├── storage_health.rs      # Storage Health device identity and SMART values
 └── utils/                 # Core helpers and logging macros
+
+hardviz/core/persistence/src/
+├── database/              # Dispatch boundary, SQLite and native DuckDB access
+└── *.rs                   # Archive, preflight, cleanup, storage health and
+                           # cooling rollup workers and queries
 
 hardviz/app/src/
 ├── adapters/              # Core EventBus subscribers -> Tauri event/tray output
@@ -80,11 +100,29 @@ Core owns code that does not need a Tauri context:
 - publishing `MetricsSnapshot` values through `event_bus::EventBus`;
 - defining platform traits and OS-specific platform implementations;
 - using infrastructure providers for OS, vendor, kernel, and system data;
-- running persistence workers that do not need Tauri objects;
 - reading and writing settings that affect Core behavior.
 
 Core must not depend on Tauri. This boundary is enforced by
-`hardviz/core/Cargo.toml`: adding `tauri` there is a design violation.
+`hardviz/core/Cargo.toml`: adding `tauri` there is a design violation. It must
+not depend on a feature crate under `hardviz/core/` either.
+
+### `hardviz-persistence` (`hardviz/core/persistence/`)
+
+Persistence owns the code that stores and reads history without a Tauri
+context: the SQLite pool and migration execution, the native DuckDB runtime,
+the dispatch boundary, and the Hardware Archive, Storage Health Record and
+cooling rollup workers and queries. The same no-Tauri rule applies to its
+manifest.
+
+### `hardviz-component-setup` (`hardviz/core/component-setup/`)
+
+External Component Setup ([ADR 0024](../adr/0024-external-component-setup.md))
+reads the installed state of a component and, in an elevated process, downloads
+the pinned release, runs the installer and places or refreshes module files.
+The plan, the status and result types and the module-file classification stay
+in `hardviz-core`, because the PawnIO provider checks module files against the
+same catalog. Only the App depends on this crate, so the download stack
+(`reqwest`, `rustls`, `zip`) stays out of the sensor service.
 
 ### `hardware_visualizer` (`hardviz/app/`)
 
@@ -204,18 +242,17 @@ Current platform traits include memory, GPU, network, and motherboard access.
 
 Core infrastructure contains lower-level external access used by Core:
 
-- `database/`: Core database initialization and DB access used by persistence,
-  including the `dispatch` boundary every persistence consumer calls through
-  and, behind the `duckdb-archive` feature, `native_database` (the native
-  DuckDB schema, conversion primitives, and the single-owner runtime);
 - `providers/`: OS, vendor, and system data providers. See
   [`hardviz/core/README.md`](../../hardviz/core/README.md) for Core-specific provider details.
+
+Database access lives in the persistence crate under
+`hardviz/core/persistence/src/database/`.
 
 Windows sensor providers that depend on external runtime components, such as
 PawnIO and its CPU-specific module blobs, are documented in
 [`windows-sensor-external-components.md`](windows-sensor-external-components.md).
 
-### Persistence (`hardviz/core/src/persistence/`, `hardviz/app/src/infrastructure/`)
+### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/infrastructure/`)
 
 This section describes the current persistence implementation, which now runs
 against one of two engines behind a single dispatch boundary.
@@ -243,9 +280,12 @@ published release, v1.10.1, predates that change and does not include it.
 
 Persistence is split:
 
-- Core owns persistence workers and DB operations that are independent of
-  Tauri, and the `dispatch` boundary every one of those consumers calls
-  through instead of reaching either engine directly.
+- Core (`hardviz-persistence`) owns persistence workers and DB operations
+  that are independent of Tauri, and the `dispatch` boundary every one of
+  those consumers calls through instead of reaching either engine directly.
+  Its `database/` module holds database initialization, `dispatch`, and,
+  behind the `duckdb-archive` feature, `native_database` (the native DuckDB
+  schema, conversion primitives, and the single-owner runtime).
 - A durable selection record, not a per-call flag, decides which engine
   `dispatch` answers from. The record is written to the native database's own
   metadata first and a marker file beside it second, so the only crash window
@@ -261,7 +301,7 @@ Persistence is split:
   path, the native database path, and the marker path, and passes them to
   Core during startup.
 - Core owns the database pool and executes the App-supplied migration set
-  through `hardviz_core::infrastructure::database::migrate` when SQLite is
+  through `hardviz_persistence::database::migrate` when SQLite is
   still authoritative.
 - The native schema follows the same split. App owns the ordered definition
   (`hardviz/app/src/infrastructure/database/native_schema_definitions.rs`):
@@ -504,7 +544,7 @@ Hardware Archive. Dashboard display can use the latest record and recent
 changes, while future historical views can keep following long-term storage
 health even if short-window utilization archive settings are reduced.
 
-The cooling daily rollup (`hardviz/core/src/persistence/cooling_rollup.rs`) derives one
+The cooling daily rollup (`hardviz/core/persistence/src/cooling_rollup.rs`) derives one
 `cooling_daily_summary` row per completed local day from the one-minute
 Hardware Archive rows: CPU temperature avg/min/max per CPU-load band
 (idle/low/mid/high) plus per-band sample-minute counts, the day's CPU package
@@ -524,7 +564,7 @@ site as the Hardware Archive cleanup (see ADR 0018).
 The same pass folds the ambient-normalized thermal delta
 (`ΔT = CPU package temperature − ambient temperature`) per CPU-load band into
 `cooling_thermal_delta_daily_summary`
-(`hardviz/core/src/persistence/cooling_thermal_delta_rollup.rs`): one row per ambient
+(`hardviz/core/persistence/src/cooling_thermal_delta_rollup.rs`): one row per ambient
 Sensor Source Label per completed day, keyed by `(date, source)` exactly like
 the fan rollup, each carrying that source's per-band ΔT and how many archived
 minutes it paired with. **The pairing rule is normative: samples are paired
@@ -713,7 +753,7 @@ The archive worker writes one `FAN_ARCHIVE` row per fan per interval, stamped
 with the write cycle's single tick instant so a fan reading and the hardware
 row folded from the same snapshots cannot land in adjacent buckets. The same
 rollup pass folds a completed day into one `cooling_fan_daily_summary` row per
-fan (`hardviz/core/src/persistence/cooling_fan_rollup.rs`). Both are row-per-fan
+fan (`hardviz/core/persistence/src/cooling_fan_rollup.rs`). Both are row-per-fan
 because how many fans a machine exposes is configuration-dependent. The
 one-minute fan archive follows `hardwareArchive.retentionDays`; the daily fan
 summary follows the separate cooling daily rollup retention window. The three
@@ -732,7 +772,7 @@ again on the first day of collection. The archive answers that, because it
 holds a reading from the first collected minute.
 
 The same pass also folds the day's paired co-variates
-(`hardviz/core/src/persistence/cooling_covariate_rollup.rs`, #2068), so Cooling
+(`hardviz/core/persistence/src/cooling_covariate_rollup.rs`, #2068), so Cooling
 Insight can say which of package power, fan speed, ambient temperature and
 load mix moved with a Thermal Delta change and which did not. Per ambient
 source and CPU-load band, `cooling_covariate_daily_summary` keeps the
@@ -796,7 +836,7 @@ When adding a setting:
 ## Design Rules
 
 1. **Core has no Tauri dependency.** No `tauri` crate and no `use tauri::*`
-   under `hardviz/core/src/`.
+   under `hardviz/core/`.
 2. **Commands stay thin.** Put business logic in App services or Core.
 3. **Core publishes snapshots, App emits events.** `window.emit(...)` belongs in
    App adapters, not in Core.
@@ -914,8 +954,8 @@ exists.
 
 1. Keep the App-owned ordered migration definitions in
    `hardviz/app/src/infrastructure/database/`.
-2. Keep Tauri-independent persistence code in `hardviz/core/src/persistence/` or
-   `hardviz/core/src/infrastructure/database/`.
+2. Keep Tauri-independent persistence code in `hardviz/core/persistence/src/`,
+   with database access under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
 4. Add tests for migration or preflight behavior where practical.
 5. A new family is native-only (ADR 0030): append one step to `UPGRADES` in
@@ -938,18 +978,23 @@ cargo tauri-test
 For Core-only checks:
 
 ```bash
-cargo build -p hardviz-core
-cargo nextest run -p hardviz-core
+cargo build -p hardviz-core -p hardviz-persistence
+cargo nextest run -p hardviz-core -p hardviz-persistence
 ```
 
-`duckdb-archive` is a default feature, so no `--features` flag is needed;
-pass `--no-default-features` to build the SQLite-only fallback kept until
-ADR 0025 removes it in v2.0.0.
+`duckdb-archive` is a default feature of `hardviz-persistence`, so no
+`--features` flag is needed; pass `--no-default-features` to build the
+SQLite-only fallback kept until ADR 0025 removes it in v2.0.0.
 
-`test-core` in CI uses cargo-nextest with the `ci` profile from
-`.config/nextest.toml` so the DuckDB integration binaries run in parallel.
-`cargo test -p hardviz-core` remains a slower serial fallback when nextest is
-not installed. See [`hardviz/core/README.md`](../../hardviz/core/README.md#build--test).
+`test-core`, `test-persistence` and `test-tauri` in CI use cargo-nextest with
+the `ci` profile from `.config/nextest.toml`, which runs every test in its own
+process so the DuckDB integration binaries run in parallel. `test-persistence`
+runs the `hardviz-persistence` tests in a job of their own; see that crate's
+README for when a pull request runs it. The `cargo tauri-test` alias uses nextest
+too. Plain `cargo test -p <crate>` runs the tests of each binary inside one
+shared process, so it is slower for the DuckDB binaries and does not give the
+per-test process isolation CI relies on; use nextest for results that match CI.
+See [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md#build--test).
 
 Frontend and TypeScript checks are run from the repository root:
 

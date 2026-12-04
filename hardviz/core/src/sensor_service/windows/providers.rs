@@ -5,7 +5,8 @@ use crate::infrastructure::providers::windows::pawn_io::{
     temperature::CpuTemperatureSampler,
   },
   super_io::{
-    diagnostics::read_super_io_chip_id_diagnostics, motherboard::MotherboardSensorSampler,
+    diagnostics::read_super_io_chip_id_diagnostics,
+    motherboard::{MotherboardSensorSampler, end_motherboard_monitoring_session},
   },
 };
 use crate::models::{
@@ -106,7 +107,11 @@ impl Providers {
       self.temperature.sampler = None;
     }
     self.power = Slot::default();
+    // Drop the motherboard sampler before ending its monitoring session, so
+    // the released path is not counted as a discard in the next session.
+    // Owed Super I/O cleanup survives the session end.
     self.motherboard = Slot::default();
+    end_motherboard_monitoring_session();
     self.last_sample_ms = None;
     release_shared_intel_msr();
   }
@@ -160,17 +165,16 @@ impl Providers {
       power: self
         .power
         .sample(now, CPU_INTERVAL_MS, CpuPowerSampler::new, |sampler| {
-          let watts = sampler.sample().ok().flatten().map(|v| v as f32);
+          let sample = sampler.sample();
           let support = if sampler.diagnostics.selected_enablement.is_some() {
             SensorSupport::Supported
           } else {
             SensorSupport::Unsupported
           };
+          let reopen = should_reopen_cpu_power(support, sample.is_ok());
+          let watts = sample.ok().flatten().map(|v| v as f32);
 
-          (
-            CpuPower { watts, support },
-            !sampler.diagnostics.pawnio.module_loadable,
-          )
+          (CpuPower { watts, support }, reopen)
         }),
       motherboard: self.motherboard.sample(
         now,
@@ -249,12 +253,16 @@ impl Providers {
   }
 }
 
+fn should_reopen_cpu_power(support: SensorSupport, sample_ok: bool) -> bool {
+  support == SensorSupport::Supported && !sample_ok
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::infrastructure::providers::windows::pawn_io::cpu::ccd_temperature::{
-    synthetic_dragon_range_target, synthetic_genoa_target, synthetic_raphael_target,
-    synthetic_target,
+    synthetic_dragon_range_target, synthetic_fire_range_target, synthetic_genoa_target,
+    synthetic_raphael_target, synthetic_storm_peak_target, synthetic_target,
   };
 
   #[test]
@@ -317,7 +325,13 @@ mod tests {
 
   #[test]
   fn module_required_profiles_do_not_invalidate_package_temperature() {
-    for target in [synthetic_dragon_range_target(), synthetic_genoa_target()] {
+    for target in [
+      synthetic_dragon_range_target(),
+      synthetic_fire_range_target(),
+      synthetic_genoa_target(),
+      // Storm Peak rev 1, Synthetic fixture acceptance row 8 (module).
+      synthetic_storm_peak_target(),
+    ] {
       let now = uptime_ms();
       let mut providers = Providers::new();
       providers.temperature.sampler =
@@ -398,5 +412,13 @@ mod tests {
     );
 
     assert_eq!(next.value, 42);
+  }
+
+  #[test]
+  fn cpu_power_reopens_only_when_supported_sampling_fails() {
+    assert!(!should_reopen_cpu_power(SensorSupport::Unsupported, false));
+    assert!(!should_reopen_cpu_power(SensorSupport::Unsupported, true));
+    assert!(!should_reopen_cpu_power(SensorSupport::Supported, true));
+    assert!(should_reopen_cpu_power(SensorSupport::Supported, false));
   }
 }

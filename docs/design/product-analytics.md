@@ -219,7 +219,11 @@ identifiers, error text), and links to the contract,
 the privacy notice, the client source directory, and the service repository.
 Links open in the system browser through the existing `openURL` path.
 
-Closing the dialog without choosing counts as decline. The alternative, leaving
+Closing the dialog without choosing counts as decline. Quitting the app while
+the dialog is open closes it too: the dialog tells the analytics service it is
+open and unanswered, and the process shutdown path records a decline before the
+workers stop. Hiding the window to the tray does not, because the dialog is
+still there when the window returns. The alternative, leaving
 the installation `undecided` and asking again next launch, is the nagging that
 RFC section 2 rules out, and the privacy-preserving outcome of "I did not
 answer" is no data.
@@ -516,9 +520,10 @@ Worker validates every one against the same enums and rejects unknown keys.
   changes it in a release build.
 - `reqwest` async client with a 10 second total timeout, the existing
   `HardwareVisualizer/<version>` user agent, and the `ring` provider installed
-  the way `external_component_setup::download_client` does it (reqwest is
-  compiled with `rustls-no-provider`; the updater installs its own provider
-  only when used, so this boundary installs one too).
+  the way the External Component Setup download client in
+  `hardviz-component-setup` does it (reqwest is compiled with
+  `rustls-no-provider`; the updater installs its own provider only when
+  used, so this boundary installs one too).
 - No retry inside a flush. A network error, timeout, `429`, or `5xx` is
   logged at debug level without the payload, and the sealed batch waits for
   the next flush point. Any other `4xx` is terminal: the Worker rejected the
@@ -531,7 +536,13 @@ Worker validates every one against the same enums and rejects unknown keys.
   batch, mirroring `fetch_update`, which skips the updater in debug builds.
   Development data would otherwise pollute the dataset, and the contract
   between client and service is tested through shared example payloads, not a
-  live call.
+  live call. The one exception is `HARDVIZ_ANALYTICS_DEBUG_ENDPOINT`: when it
+  names an `http` or `https` URL on a loopback host (`localhost`, `127.0.0.1`,
+  `::1`), a debug build uploads there instead, so a developer can check the
+  real client against a local `wrangler dev`. Any other host is ignored with
+  a warning, and that client uses no system proxy and follows no redirect, so
+  the override cannot reach the production service. Release builds never
+  read the variable.
 - The transport is a trait with the reqwest implementation and a recording
   test double, so the Rust tests that prove "zero requests before opt-in and
   after opt-out" count calls on the double rather than inspecting sockets.
@@ -626,8 +637,12 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   went live. A `flags` array must hold exactly one variant of each exclusive
   group, and `provider_available.*` is valid only with
   `osFamily = windows`. Every counter `count` is between 1 and a
-  published per-batch maximum. Responses are `202` accepted, `400` invalid,
-  `413` too large, `429` rate limited. No request body or header is logged.
+  published per-batch maximum. The body must be declared
+  `application/json`: browsers send `text/plain`, form, and multipart bodies
+  cross-origin without a preflight, so this keeps web pages from making their
+  visitors post batches. Responses are `202` accepted, `400` invalid, `413`
+  too large, `415` unsupported media type, `429` rate limited. No request
+  body or header is logged.
 - Deduplication: `batch_id` is kept for 7 days; a repeated id is acknowledged
   with `202` and not counted again. `(period_kind, period, token)` rows are
   unique, so a repeated token in a period does not inflate counts. Flags need

@@ -1,0 +1,15 @@
+# cargo-mutants configuration. Usage, scope, and cost: docs/development/mutation-testing.md.
+
+# Same test runner as CI (.config/nextest.toml); its default profile fails fast,
+# so a caught mutant stops at the first failing test.
+test_tool = "nextest"
+
+# Each mutant builds and runs only the library unit tests. This is a cargo arg,
+# not a test arg: as a test arg it reached only `nextest run`, so the
+# `nextest run --no-run` build still relinked the integration binaries under
+# hardviz/core/persistence/tests/ (DuckDB conversion and archive tests). On
+# 2026-12-01 (Windows, 16 cores, 11 mutants) a mutant took 15 s to build and
+# 10 s to test, against 48 s and 86 s with the integration binaries. A mutant
+# that only those binaries would catch is reported as missed; check that before
+# adding a test.
+additional_cargo_args = ["--lib"]

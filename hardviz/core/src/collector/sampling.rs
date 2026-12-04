@@ -65,7 +65,7 @@ pub async fn collect_snapshot(
   };
 
   let mut snapshot = build_metrics_snapshot(
-    &system_sample,
+    system_sample,
     &gpu_samples,
     power_draw,
     cpu_power_support,
@@ -83,7 +83,12 @@ pub fn sample_system(
   store: &HistoryStore,
   gpu_usage: &ProcessGpuUsage,
 ) -> Option<SystemSample> {
-  let result = store.system().ok()?.lock().ok().map(|mut sys| {
+  let (cpu_usage, memory_usage, processors_usage, processes, process_history_input) = {
+    let mut sys = store
+      .system()
+      .ok()?
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     sys.refresh_cpu_usage();
     sys.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
     // Keep sysinfo's default task enumeration so Linux process membership
@@ -128,10 +133,7 @@ pub fn sample_system(
       processes,
       process_history_input,
     )
-  });
-
-  let (cpu_usage, memory_usage, processors_usage, processes, process_history_input) =
-    result?;
+  };
 
   store.push_cpu_history(cpu_usage);
   store.push_memory_history(memory_usage);
@@ -191,7 +193,7 @@ fn build_gpu_metrics(gpu_samples: &[GpuSample]) -> Vec<GpuMetric> {
 /// temperature samples. Temperatures are forwarded as raw °C (rounded);
 /// the App-side adapter applies the user's preferred unit.
 pub fn build_metrics_snapshot(
-  system_sample: &SystemSample,
+  system_sample: SystemSample,
   gpu_samples: &[GpuSample],
   power_draw: PowerDraw,
   cpu_power_support: crate::models::SensorSupport,
@@ -203,11 +205,11 @@ pub fn build_metrics_snapshot(
   MetricsSnapshot {
     cpu_usage: system_sample.cpu_usage,
     memory_usage: system_sample.memory_usage,
-    processors_usage: system_sample.processors_usage.clone(),
+    processors_usage: system_sample.processors_usage,
     gpus: build_gpu_metrics(gpu_samples),
     power_draw,
     cpu_power_support,
-    processes: system_sample.processes.clone(),
+    processes: system_sample.processes,
     cpu_temperature: temperature_sample.cpu_temperature.map(|t| t.round()),
     cpu_package_thermal_status: temperature_sample.cpu_package_thermal_status,
     sensor_temperatures: temperature_sample
@@ -242,17 +244,23 @@ pub fn build_metrics_snapshot(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::collector::ExternalSensorDeviceCollector;
   use crate::enums::error::PlatformError;
+  use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use crate::models::hardware::{
     GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NameValue, NetworkInfo,
     SuperIoChipIdDiagnostics,
   };
-  use crate::models::{MotherboardSensorSample, SensorAvailability};
+  use crate::models::{
+    ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
+    ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
+    ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
+    MotherboardSensorSample, SensorAvailability,
+  };
   use crate::platform::traits::{
-    ElevatedProcessRun, ElevationAvailability, ExternalComponentSetupPlatform,
-    GpuPlatform, GpuUsageRaw, MemoryPlatform, MotherboardPlatform, NetworkPlatform,
-    ProcessElevationPlatform, ProcessExitWait, ProcessIdentity, SensorPlatform,
-    SuperIoPlatform,
+    ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
+    MotherboardPlatform, NetworkPlatform, ProcessElevationPlatform, ProcessExitWait,
+    ProcessIdentity, SensorPlatform, SuperIoPlatform,
   };
   use async_trait::async_trait;
   use std::sync::Arc;
@@ -358,6 +366,45 @@ mod tests {
     fn sample_motherboard_sensors(&self) -> MotherboardSensorCollection {
       MotherboardSensorCollection::unsupported("fake fan path")
     }
+
+    fn external_sensor_device_providers(
+      &self,
+    ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
+      vec![Box::new(FakeExternalProvider)]
+    }
+  }
+
+  const FAKE_EXTERNAL_SOURCE: &str = "fake external / Linux hwmon";
+
+  /// One PSU with a fan and a total-output power channel, the readings that
+  /// must never reach the motherboard lists, Power Draw or the archive.
+  struct FakeExternalProvider;
+
+  impl ExternalSensorDeviceProvider for FakeExternalProvider {
+    fn sample(&mut self) -> Result<Vec<ExternalSensorDevice>, String> {
+      let device = ExternalSensorDevice::new(
+        ExternalSensorDeviceKey::new("linux-hid:0003:1B1C:1C05.0007"),
+        ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
+        ExternalSensorDeviceKind::PowerSupply,
+        "Corsair HX750i",
+        FAKE_EXTERNAL_SOURCE,
+        ExternalSensorDeviceAvailability::Available,
+        [
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::Fan,
+            quantity: ExternalSensorQuantity::RotationalSpeed(
+              ExternalSensorValue::Reading(640),
+            ),
+          },
+          ExternalSensorChannel {
+            role: ExternalSensorChannelRole::TotalOutput,
+            quantity: ExternalSensorQuantity::Power(ExternalSensorValue::Reading(310.0)),
+          },
+        ],
+      )
+      .unwrap();
+      Ok(vec![device])
+    }
   }
 
   impl ProcessElevationPlatform for FakePlatform {
@@ -385,35 +432,6 @@ mod tests {
       _identity: &ProcessIdentity,
     ) -> Result<ProcessExitWait, PlatformError> {
       Err(PlatformError::unsupported("fake"))
-    }
-  }
-
-  impl ExternalComponentSetupPlatform for FakePlatform {
-    fn external_component_setup_status(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupStatus {
-      crate::external_component_setup::ExternalComponentSetupStatus::unsupported_platform(
-        plan,
-      )
-    }
-
-    fn run_external_component_setup(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupResult {
-      crate::external_component_setup::ExternalComponentSetupResult::failed(
-        plan.component,
-        crate::external_component_setup::SetupFailureStage::Other,
-        "fake",
-      )
-    }
-
-    fn refresh_external_component_files(
-      &self,
-      plan: &crate::external_component_setup::ExternalComponentSetupPlan,
-    ) -> crate::external_component_setup::ExternalComponentSetupResult {
-      self.run_external_component_setup(plan)
     }
 
     fn run_current_executable_elevated(
@@ -458,6 +476,45 @@ mod tests {
     );
     // The fake GPU sample also landed in the history rings.
     assert_eq!(store.gpu_history("fake:0", 60).len(), 1);
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn external_device_readings_never_reach_the_snapshot() {
+    let fake = FakePlatform;
+    let external =
+      ExternalSensorDeviceCollector::new(fake.external_sensor_device_providers()).read();
+    assert_eq!(
+      external.devices.len(),
+      1,
+      "the platform has external readings"
+    );
+
+    let store = HistoryStore::new();
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
+      .await
+      .expect("system sample must be available in tests");
+
+    // The motherboard lists and Power Draw are exactly the platform's own.
+    // Archive fan history reads only `motherboard_fan_speeds` and archived
+    // power reads only `power_draw`, so no external reading reaches either.
+    let motherboard = fake.sample_motherboard_sensors();
+    assert_eq!(
+      snapshot.motherboard_temperatures,
+      motherboard.sample.temperatures
+    );
+    assert_eq!(
+      snapshot.motherboard_fan_speeds,
+      motherboard.sample.fan_speeds
+    );
+    assert_eq!(snapshot.motherboard_fan_support, motherboard.fan_support);
+    assert_eq!(snapshot.power_draw, fake.sample_power_draw());
+    assert!(
+      snapshot
+        .motherboard_fan_speeds
+        .iter()
+        .all(|fan| fan.source != FAKE_EXTERNAL_SOURCE)
+    );
   }
 
   #[tokio::test(flavor = "current_thread")]
@@ -698,7 +755,7 @@ mod tests {
     };
     let gpus = vec![make_sample("gpu:0", "RTX 4090", Some(50.0), Some(70.0))];
     let snap = build_metrics_snapshot(
-      &sys,
+      sys,
       &gpus,
       PowerDraw::default(),
       crate::models::SensorSupport::Unknown,
@@ -721,7 +778,7 @@ mod tests {
   #[test]
   fn snapshot_carries_live_power_without_filling_missing_components() {
     let snapshot = build_metrics_snapshot(
-      &SystemSample {
+      SystemSample {
         cpu_usage: 0.0,
         memory_usage: 0.0,
         processors_usage: vec![],
@@ -774,7 +831,7 @@ mod tests {
       guidance_candidates: Vec::new(),
     };
     let snap = build_metrics_snapshot(
-      &sys,
+      sys,
       &[],
       PowerDraw::default(),
       crate::models::SensorSupport::Unknown,
@@ -822,6 +879,7 @@ mod tests {
         status: crate::models::FanSpeedStatus::Inactive,
         source: "NCT6799D / Super I/O".into(),
       }],
+      voltages: Vec::new(),
     };
     let motherboard_collection = MotherboardSensorCollection {
       sample: motherboard_sample.clone(),
@@ -831,7 +889,7 @@ mod tests {
     };
 
     let snap = build_metrics_snapshot(
-      &sys,
+      sys,
       &[],
       PowerDraw::default(),
       crate::models::SensorSupport::Unknown,
@@ -872,7 +930,7 @@ mod tests {
     };
 
     let snap = build_metrics_snapshot(
-      &sys,
+      sys,
       &[],
       PowerDraw::default(),
       crate::models::SensorSupport::Unknown,
@@ -897,7 +955,7 @@ mod tests {
     );
 
     let snap = build_metrics_snapshot(
-      &sys,
+      sys,
       &[],
       PowerDraw::default(),
       crate::models::SensorSupport::Unknown,

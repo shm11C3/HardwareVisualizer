@@ -28,7 +28,9 @@ import {
 import {
   buildHardwareUpdateSeries,
   buildStorageHealthFixture,
+  buildStorageHealthHistoryFixture,
   buildStorageInfoFixture,
+  externalSensorDevicesFixture,
   GPU_FIXTURES,
   processListFixture,
   storageHealthFixture,
@@ -43,6 +45,9 @@ import type {
   ExternalComponentGuidanceCandidate,
   HardwareMonitorUpdate,
   MemoryDetails,
+  ProductAnalyticsClientSettings,
+  ProductAnalyticsDecision,
+  ProductEvent,
 } from "@/rspc/bindings";
 
 declare global {
@@ -54,6 +59,8 @@ declare global {
       emitHardwareUpdateSeries: (count?: number) => Promise<void>;
       /** Number of mocked IPC invocations observed for a command. */
       getInvokeCount: (command: string) => number;
+      /** Payloads of every mocked `record_product_event` call, in order. */
+      getProductEvents: () => ProductEvent[];
       setGuidanceCandidates: (
         candidates: ExternalComponentGuidanceCandidate[],
       ) => void;
@@ -117,6 +124,9 @@ type FixtureOverrides = {
   cpuCoreTemperatures: string | null;
   cpuCcdTemperatures: boolean;
   dimmTemperature: string | null;
+  /** `?platform=linux` reports Linux from `platform()`, so a fresh layout
+   * follows the Linux defaults (the cooling and power devices panel shows). */
+  linuxPlatform: boolean;
   /** Seeds `store.json`'s `display` so upgrade paths can be exercised. */
   storedDisplayTarget: string | null;
   /** `?legacyPerformanceLayout=1` seeds the pre-#2293 default Performance
@@ -197,6 +207,10 @@ type FixtureOverrides = {
    * render the inline failure line under a settings row. Mutable at runtime
    * through `window.__E2E__.setSettingsWriteFailure`. */
   settingsWriteFailure: boolean;
+  /** `?productAnalytics=undecided` starts the mocked Analytics Consent as
+   * `undecided` so the startup consent dialog can be exercised. Unset, the
+   * fixture is `declined`, so no other spec meets the dialog. */
+  productAnalyticsUndecided: boolean;
 };
 type CoolingAmbientOverride = "present" | "only" | null;
 /** See `FixtureOverrides.databaseConversionScenario`. `"converting"` and
@@ -293,6 +307,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
       "missing",
     firstClose:
       new URLSearchParams(window.location.search).get("firstClose") === "1",
+    productAnalyticsUndecided:
+      new URLSearchParams(window.location.search).get("productAnalytics") ===
+      "undecided",
     settingsReadFailure:
       new URLSearchParams(window.location.search).get("settingsReadFailure") ===
       "1",
@@ -314,6 +331,8 @@ const readFixtureOverrides = (): FixtureOverrides => {
     dimmTemperature: new URLSearchParams(window.location.search).get(
       "dimmTemperature",
     ),
+    linuxPlatform:
+      new URLSearchParams(window.location.search).get("platform") === "linux",
     storedDisplayTarget: new URLSearchParams(window.location.search).get(
       "storedDisplay",
     ),
@@ -465,12 +484,20 @@ type GuidanceMockState = {
   acknowledged: Set<string>;
 };
 
+/** Mutable Analytics Consent answer, so `get_settings` reflects a decision
+ * made through `set_product_analytics_consent` the way the real service does. */
+type ProductAnalyticsMockState = {
+  settings: ProductAnalyticsClientSettings;
+  events: ProductEvent[];
+};
+
 const buildInvokeHandlers = (
   store: Map<string, unknown>,
   eventListeners: Map<string, Set<number>>,
   fixtureOverrides: FixtureOverrides,
   databaseConversion: DatabaseConversionMockState,
   guidance: GuidanceMockState,
+  productAnalytics: ProductAnalyticsMockState,
 ): Record<string, InvokeHandler> => ({
   // --- @tauri-apps/plugin-event ---
   "plugin:event|listen": (args) => {
@@ -535,6 +562,7 @@ const buildInvokeHandlers = (
   // --- generated commands ---
   get_settings: () => ({
     ...settingsFixture,
+    productAnalytics: productAnalytics.settings,
     closeToTrayChoiceMade: fixtureOverrides.firstClose
       ? false
       : settingsFixture.closeToTrayChoiceMade,
@@ -557,6 +585,19 @@ const buildInvokeHandlers = (
         : settingsFixture.hardwareArchive.enabled,
     },
   }),
+  record_product_event: (args) => {
+    productAnalytics.events.push((args as { event: ProductEvent }).event);
+    return null;
+  },
+  set_product_analytics_consent: (args) => {
+    const { decision } = args as { decision: ProductAnalyticsDecision };
+    productAnalytics.settings = {
+      ...productAnalytics.settings,
+      consent: decision,
+      consentVersion: productAnalytics.settings.currentConsentVersion,
+    };
+    return null;
+  },
   dismiss_nsis_migration_notice: () => {
     window.localStorage.setItem(NSIS_MIGRATION_NOTICE_DISMISSED_KEY, "1");
     return null;
@@ -661,7 +702,12 @@ const buildInvokeHandlers = (
       : buildStorageHealthFixture(fixtureOverrides.storageDeviceCount, {
           date: new Date().toISOString().slice(0, 10),
         }),
+  get_storage_health_history: (args) =>
+    buildStorageHealthHistoryFixture(
+      (args as { periodDays: number }).periodDays,
+    ),
   get_live_storage_health: () => [],
+  get_external_sensor_devices: () => externalSensorDevicesFixture,
   refresh_storage_devices: () =>
     fixtureOverrides.storageDeviceCount == null
       ? storageHealthFixture
@@ -1002,15 +1048,17 @@ const dispatchTauriEvent = (
 export const installTauriMocks = () => {
   mockWindows("main");
   const fixtureOverrides = readFixtureOverrides();
-  const isLinuxMemoryFixture = fixtureOverrides.dimmTemperature !== null;
+  // The DIMM temperature fixtures model a Linux host.
+  const isLinuxFixture =
+    fixtureOverrides.dimmTemperature !== null || fixtureOverrides.linuxPlatform;
 
   (
     window as Window & { __TAURI_OS_PLUGIN_INTERNALS__?: unknown }
   ).__TAURI_OS_PLUGIN_INTERNALS__ = {
-    platform: isLinuxMemoryFixture ? "linux" : "windows",
+    platform: isLinuxFixture ? "linux" : "windows",
     version: "10.0.26100",
-    family: isLinuxMemoryFixture ? "unix" : "windows",
-    os_type: isLinuxMemoryFixture ? "linux" : "windows",
+    family: isLinuxFixture ? "unix" : "windows",
+    os_type: isLinuxFixture ? "linux" : "windows",
     arch: "x86_64",
     exe_extension: "exe",
     eol: "\r\n",
@@ -1051,12 +1099,23 @@ export const installTauriMocks = () => {
       ) as string[],
     ),
   };
+  const productAnalytics: ProductAnalyticsMockState = {
+    settings: fixtureOverrides.productAnalyticsUndecided
+      ? {
+          ...settingsFixture.productAnalytics,
+          consent: "undecided",
+          consentVersion: 0,
+        }
+      : settingsFixture.productAnalytics,
+    events: [],
+  };
   const handlers = buildInvokeHandlers(
     store,
     eventListeners,
     fixtureOverrides,
     databaseConversion,
     guidance,
+    productAnalytics,
   );
   const invokeCounts = new Map<string, number>();
   let streamTimer: number | undefined;
@@ -1137,6 +1196,7 @@ export const installTauriMocks = () => {
 
   window.__E2E__ = {
     getInvokeCount: (command) => invokeCounts.get(command) ?? 0,
+    getProductEvents: () => [...productAnalytics.events],
     setGuidanceCandidates: (candidates) => {
       guidance.candidates = candidates;
       emitMonitorUpdate(buildHardwareUpdateSeries(1)[0]);

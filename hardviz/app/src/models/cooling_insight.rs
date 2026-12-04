@@ -9,7 +9,7 @@
 //! `cooling_daily_summary.date` is already stored and compared in Core.
 
 use chrono::NaiveDate;
-use hardviz_core::persistence::cooling_band_comparison::{
+use hardviz_persistence::cooling_band_comparison::{
   AmbientAdjustedBandComparison as CoreAmbientAdjustedBandComparison,
   BandComparability as CoreBandComparability, BandComparison as CoreBandComparison,
   BandDeltaWindowSummary as CoreBandDeltaWindowSummary,
@@ -18,15 +18,15 @@ use hardviz_core::persistence::cooling_band_comparison::{
   COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
   CoolingBandComparison as CoreCoolingBandComparison,
 };
-use hardviz_core::persistence::cooling_baseline::{
+use hardviz_persistence::cooling_baseline::{
   BaselineState as CoreBaselineState, RecentIdleSummary as CoreRecentIdleSummary,
 };
-use hardviz_core::persistence::cooling_baseline_delta::{
+use hardviz_persistence::cooling_baseline_delta::{
   AmbientAdjustedBaselineDelta as CoreAmbientAdjustedBaselineDelta,
   CoolingBaselineDelta as CoreCoolingBaselineDelta,
   CoolingDeltaObservation as CoreCoolingDeltaObservation, DailyDelta as CoreDailyDelta,
 };
-use hardviz_core::persistence::cooling_covariate_comparison::{
+use hardviz_persistence::cooling_covariate_comparison::{
   CoolingCovariateComparison as CoreCoolingCovariateComparison,
   CovariateComparability as CoreCovariateComparability,
   EstablishedCovariateComparison as CoreEstablishedCovariateComparison,
@@ -34,12 +34,12 @@ use hardviz_core::persistence::cooling_covariate_comparison::{
   FanCovariateComparison as CoreFanCovariateComparison,
   LeastSquaresFit as CoreLeastSquaresFit,
 };
-use hardviz_core::persistence::cooling_delta_baseline::DeltaBaselineState as CoreDeltaBaselineState;
-use hardviz_core::persistence::cooling_fan_rollup::FanDailySummary as CoreFanDailySummary;
-use hardviz_core::persistence::cooling_fan_trend::{
+use hardviz_persistence::cooling_delta_baseline::DeltaBaselineState as CoreDeltaBaselineState;
+use hardviz_persistence::cooling_fan_rollup::FanDailySummary as CoreFanDailySummary;
+use hardviz_persistence::cooling_fan_trend::{
   CoolingFanTrend as CoreCoolingFanTrend, FanTrendSeries as CoreFanTrendSeries,
 };
-use hardviz_core::persistence::cooling_load_temperature_explorer::{
+use hardviz_persistence::cooling_load_temperature_explorer::{
   BandMedian as CoreBandMedian, BandMedianDelta as CoreBandMedianDelta,
   CoolingLoadTemperatureExplorer as CoreCoolingLoadTemperatureExplorer,
   ExplorerWindow as CoreExplorerWindow, LoadTemperaturePoint as CoreLoadTemperaturePoint,
@@ -48,7 +48,7 @@ use hardviz_core::persistence::cooling_load_temperature_explorer::{
 // deliberately absent here: the daily trend point carries no ambient field
 // (#2045 exposes the thermal delta through the baseline/recent aggregates,
 // not the long-range series).
-use hardviz_core::persistence::cooling_rollup::{
+use hardviz_persistence::cooling_rollup::{
   BandSummary as CoreBandSummary, CpuLoadBand as CoreCpuLoadBand,
   DailyCoolingSummary as CoreDailyCoolingSummary, PowerSummary as CorePowerSummary,
 };
@@ -498,7 +498,7 @@ impl From<CoreDeltaBaselineState> for CoolingDeltaBaselineState {
 }
 
 /// Lifecycle of the idle cooling baseline (see
-/// `hardviz_core::persistence::cooling_baseline::BaselineState`).
+/// `hardviz_persistence::cooling_baseline::BaselineState`).
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(
   tag = "status",
@@ -686,7 +686,7 @@ pub struct CoolingLoadTemperaturePoint {
 impl From<CoreLoadTemperaturePoint> for CoolingLoadTemperaturePoint {
   fn from(value: CoreLoadTemperaturePoint) -> Self {
     Self {
-      hour_start: hardviz_core::persistence::cooling_hourly_rollup::format_hour_start(
+      hour_start: hardviz_persistence::cooling_hourly_rollup::format_hour_start(
         value.hour_start,
       ),
       cpu_usage_avg: value.cpu_usage_avg,
@@ -1056,7 +1056,7 @@ impl From<CoreCoolingCovariateComparison> for CoolingCovariateComparison {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::persistence::cooling_rollup::CpuLoadBand;
+  use hardviz_persistence::cooling_rollup::CpuLoadBand;
 
   fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap()

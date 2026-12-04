@@ -3,11 +3,12 @@ import {
   CpuIcon,
   GearIcon,
   GraphicsCardIcon,
+  HardDrivesIcon,
   MemoryIcon,
   ThermometerIcon,
 } from "@phosphor-icons/react";
 import { ChevronLeft, ChevronRight, ZapIcon } from "lucide-react";
-import { type JSX, useEffect, useState } from "react";
+import { type JSX, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tv } from "tailwind-variants";
 import { LoadFailure } from "@/components/LoadFailure";
@@ -21,8 +22,9 @@ import {
 } from "@/features/hardware/insights/components/InsightChart";
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
 import type { DataStats } from "@/features/hardware/types/hardwareDataType";
+import { useProductEvent } from "@/hooks/analytics/useProductEvent";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
-import type { DataArchiveHardwareType } from "@/rspc/bindings";
+import type { DataArchiveHardwareType, Insight } from "@/rspc/bindings";
 import type { GpuDataType } from "@/types/chart";
 import { RetentionNote } from "./components/RetentionNote";
 import { SelectPeriod } from "./components/SelectPeriod";
@@ -30,6 +32,7 @@ import { CoolingInsightView } from "./cooling/CoolingInsightView";
 import { SnapshotIcon } from "./icons/SnapshotIcon";
 import { ProcessInsight } from "./process/ProcessInsight";
 import { Snapshot } from "./snapshot/Snapshot";
+import { StorageInsightView } from "./storage/StorageInsightView";
 import type { InsightType } from "./types/insight";
 
 const arrowButtonVariants = tv({
@@ -512,6 +515,7 @@ const Icon = ({ type }: { type: InsightType }) => {
   const iconMap: Record<InsightType, JSX.Element> = {
     main: <ComputerTowerIcon size={32} />,
     cooling: <ThermometerIcon size={32} />,
+    storage: <HardDrivesIcon size={32} />,
     gpu: <GraphicsCardIcon size={32} />,
     process: <GearIcon size={32} />,
     snapshot: <SnapshotIcon size={32} color="currentColor" />,
@@ -520,11 +524,21 @@ const Icon = ({ type }: { type: InsightType }) => {
   return iconMap[type];
 };
 
+/**
+ * The Product Event's Insight for a tab: every GPU tab is one `gpu`. Storage
+ * has no name in analytics contract v1 yet, so opening it records nothing
+ * until the contract and the analytics service add one.
+ */
+const productInsight = (type: InsightType): Insight | null =>
+  type === "main" ? "hardware" : type === "storage" ? null : type;
+
 export const Insights = () => {
   const { t } = useTranslation();
+  const recordProductEvent = useProductEvent();
   const {
     gpuNames,
     hasError: gpuNamesHasError,
+    settled: gpuNamesSettled,
     retry: retryGpuNames,
   } = useGpuNames();
   const { init } = useHardwareInfoAtom();
@@ -547,6 +561,11 @@ export const Insights = () => {
       name: "cooling",
       type: "cooling",
       element: <CoolingInsightView />,
+    },
+    {
+      name: "storage",
+      type: "storage",
+      element: <StorageInsightView />,
     },
     ...(gpuNames.length
       ? gpuNames.map(
@@ -573,15 +592,31 @@ export const Insights = () => {
     },
   ];
 
+  const activeChild = insightsChild.find((v) => v.name === displayTarget);
+  const activeName = activeChild?.name ?? "main";
+  const activeType = activeChild?.type ?? "main";
+
+  // One event per resolved tab change, including the first resolved tab once
+  // the stored selection and the GPU names have loaded (a stored GPU tab shows
+  // as main until then); a rerender of the same tab records nothing.
+  const lastRecordedTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      isPending ||
+      !gpuNamesSettled ||
+      lastRecordedTab.current === activeName
+    ) {
+      return;
+    }
+    lastRecordedTab.current = activeName;
+    const insight = productInsight(activeType);
+    if (insight === null) return;
+    recordProductEvent({ capability: { insightOpened: insight } });
+  }, [isPending, gpuNamesSettled, activeName, activeType, recordProductEvent]);
+
   return (
     !isPending && (
-      <Tabs
-        value={
-          insightsChild.some((v) => v.name === displayTarget)
-            ? displayTarget
-            : "main"
-        }
-      >
+      <Tabs value={activeName}>
         {insightsChild.length > 1 && (
           <TabsList className="sticky top-[8px] z-50 ml-1">
             {insightsChild.map((child) => {
@@ -593,7 +628,13 @@ export const Insights = () => {
                   onClick={() => setDisplayTarget(name)}
                 >
                   <Icon type={type} />
-                  {["main", "cooling", "process", "snapshot"].includes(name)
+                  {[
+                    "main",
+                    "cooling",
+                    "storage",
+                    "process",
+                    "snapshot",
+                  ].includes(name)
                     ? t(`pages.insights.${name}.title`, {
                         defaultValue: name,
                       })

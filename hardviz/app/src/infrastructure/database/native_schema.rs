@@ -8,7 +8,7 @@ pub(crate) use definitions::{
 #[allow(unused_imports)]
 pub use definitions::{NATIVE_SCHEMA_SQL, NATIVE_SCHEMA_VERSION, get_native_schema};
 #[cfg(test)]
-use hardviz_core::infrastructure::database::native_database::NativeIdentityMode;
+use hardviz_persistence::database::native_database::NativeIdentityMode;
 
 #[cfg(test)]
 mod tests {

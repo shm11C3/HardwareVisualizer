@@ -1,4 +1,4 @@
-use std::ffi::CString;
+use std::ffi::{CStr, CString, c_char};
 
 use core_foundation::{
   base::{CFRelease, CFTypeID, CFTypeRef, TCFType, kCFAllocatorDefault},
@@ -16,7 +16,7 @@ const K_IOMASTER_PORT_DEFAULT: MachPort = 0;
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
-  fn IOServiceMatching(name: *const i8) -> CFTypeRef;
+  fn IOServiceMatching(name: *const c_char) -> CFTypeRef;
 
   fn IOServiceGetMatchingServices(
     master_port: MachPort,
@@ -40,13 +40,15 @@ unsafe extern "C" {
     entry_id: *mut u64,
   ) -> KernReturn;
 
+  // `<IOKit/IOKitLib.h>`: `const io_name_t plane` (NUL-terminated C string),
+  // NOT a `CFStringRef`.
   fn IORegistryEntryGetParentEntry(
     entry: IoRegistryEntry,
-    plane: CFStringRef,
+    plane: *const c_char,
     parent: *mut IoRegistryEntry,
   ) -> KernReturn;
 
-  fn IORegistryEntryGetName(entry: IoRegistryEntry, name: *mut i8) -> KernReturn;
+  fn IORegistryEntryGetName(entry: IoRegistryEntry, name: *mut c_char) -> KernReturn;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -242,7 +244,7 @@ fn find_parent_model_and_vendor(
   entry: IoRegistryEntry,
   max_depth: u8,
 ) -> (Option<String>, Option<u32>) {
-  let plane = CFString::new("IOService");
+  let plane = c"IOService";
 
   let mut current: IoRegistryEntry = entry;
   let mut depth: u8 = 0;
@@ -253,11 +255,7 @@ fn find_parent_model_and_vendor(
   while depth < max_depth {
     let mut parent: IoRegistryEntry = 0;
     let kr = unsafe {
-      IORegistryEntryGetParentEntry(
-        current,
-        plane.as_concrete_TypeRef(),
-        &mut parent as *mut _,
-      )
+      IORegistryEntryGetParentEntry(current, plane.as_ptr(), &mut parent as *mut _)
     };
 
     if kr != KERN_SUCCESS || parent == 0 {
@@ -502,12 +500,13 @@ pub fn read_gpu_dvfs_freqs_mhz() -> Option<Vec<u32>> {
       break;
     }
 
-    let mut name_buf = [0i8; 128];
+    let mut name_buf = [0 as c_char; 128];
     if unsafe { IORegistryEntryGetName(entry, name_buf.as_mut_ptr()) } != KERN_SUCCESS {
       unsafe { IOObjectRelease(entry) };
       continue;
     }
-    let name = unsafe { std::ffi::CStr::from_ptr(name_buf.as_ptr()) }.to_string_lossy();
+    name_buf[127] = 0;
+    let name = unsafe { CStr::from_ptr(name_buf.as_ptr()) }.to_string_lossy();
     if name != "pmgr" {
       unsafe { IOObjectRelease(entry) };
       continue;
@@ -536,10 +535,11 @@ pub fn read_gpu_dvfs_freqs_mhz() -> Option<Vec<u32>> {
       continue;
     }
 
-    let len = unsafe { CFDataGetLength(prop) } as usize;
+    let raw_len = unsafe { CFDataGetLength(prop) };
     let ptr = unsafe { CFDataGetBytePtr(prop) };
+    let len = usize::try_from(raw_len).unwrap_or(0);
 
-    // Guard against null pointer, empty data, and truncated records.
+    // Guard against negative/zero length, null pointer, and truncated records.
     if ptr.is_null() || len == 0 || !len.is_multiple_of(8) {
       unsafe { CFRelease(prop as _) };
       continue;

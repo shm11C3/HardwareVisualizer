@@ -267,6 +267,33 @@
       "openDownload": "Failed to open the download page."
     }
   },
+  "productAnalyticsConsent": {
+    "title": "Share anonymous usage statistics?",
+    "intro": "HardwareVisualizer can send aggregate usage counts that help decide what to improve. Nothing is sent unless you choose Share, and you can change this at any time in Settings → Advanced.",
+    "sentTitle": "What is sent",
+    "sent": {
+      "usage": "Daily counts of which screens and capabilities are used",
+      "features": "Which features are switched on",
+      "hardware": "CPU and GPU vendor class, and whether a sensor provider works",
+      "build": "App version, OS family, and CPU architecture",
+      "tokens": "The month you turned this on, and tokens that change every day and every month"
+    },
+    "neverSent": "Never sent: hardware readings, device model names, serial numbers, persistent device or user identifiers, or error text.",
+    "links": {
+      "dataContract": "Data contract",
+      "privacyNotice": "Privacy notice",
+      "clientSource": "Client source",
+      "serviceSource": "Service source"
+    },
+    "actions": {
+      "share": "Share",
+      "decline": "Don't share"
+    },
+    "errors": {
+      "save": "Could not save your choice. Nothing is shared; you can choose again in Settings → Advanced.",
+      "openLink": "Could not open the link."
+    }
+  },
   "navigation": {
     "performance": "Performance",
     "systemSpecifications": "System Specifications",
@@ -388,7 +415,34 @@
         "perCore": "Per-core usage",
         "motherboardSensors": "Motherboard sensors",
         "power": "Power draw",
-        "network": "Network"
+        "network": "Network",
+        "externalSensorDevices": "Cooling and power devices"
+      },
+      "externalSensorDevices": {
+        "unsupported": "Not supported on this platform.",
+        "noDevices": "No supported cooling or power device found.",
+        "partial": "Some devices could not be checked, so this list may be incomplete.",
+        "unavailable": {
+          "endpointNotQualified": "Detected, but its driver does not provide the expected readings.",
+          "awaitingFreshReadings": "Waiting for fresh readings from the device.",
+          "notResponding": "The device is not responding.",
+          "noUsableReadings": "The device reported no usable readings."
+        },
+        "channels": {
+          "coolant": "Coolant temperature",
+          "psuVrm": "VRM temperature",
+          "psuCase": "Case temperature",
+          "fan": "Fan",
+          "pump": "Pump",
+          "acInput": "AC input voltage",
+          "totalOutput": "Total output, PSU-reported"
+        },
+        "rails": {
+          "rail": "Rail",
+          "voltage": "Voltage",
+          "current": "Current",
+          "power": "Power"
+        }
       },
       "network": {
         "linkSpeed": "Link speed",
@@ -617,6 +671,45 @@
               "notCollected": "Not collected for this period"
             }
           }
+        }
+      },
+      "storage": {
+        "title": "Storage",
+        "periods": {
+          "30d": "30 Days",
+          "90d": "90 Days",
+          "1y": "1 Year",
+          "all": "All records"
+        },
+        "lastSeen": "Last seen {{date}}",
+        "sharedSelection": "Opening a device also selects it for the dashboard's Storage Health.",
+        "dailyStatus": "Daily status",
+        "noRecord": "No record",
+        "since": "Since {{date}}",
+        "dailyWrites": "Daily writes",
+        "averagePerDay": "avg {{value}}/day",
+        "counters": "Counters",
+        "counterRose": "Day the counter rose",
+        "notReported": "Not reported by this device: {{signals}}",
+        "noHistory": "No Storage Health Records in this period.",
+        "signals": {
+          "percentageUsed": "Storage Wear",
+          "hostWritesBytes": "Total written",
+          "availableSparePercent": "Available spare",
+          "powerOnHours": "Power-on hours",
+          "mediaErrors": "Media errors",
+          "errorLogEntries": "Error log entries",
+          "unsafeShutdownCount": "Unsafe shutdowns",
+          "reallocatedSectorCount": "Reallocated sectors",
+          "currentPendingSectorCount": "Pending sectors",
+          "offlineUncorrectableCount": "Uncorrectable sectors"
+        },
+        "overview": {
+          "devicesInPeriod": "{{count}} devices with records in this period",
+          "noCounterChanges": "No counter increases",
+          "countersNotReported": "Counters not reported",
+          "counterRise": "{{signal}} +{{delta}}",
+          "wearNotReported": "Storage Wear not reported"
         }
       },
       "gpu": {
@@ -897,6 +990,8 @@
         "license": "License",
         "checkGitHub": "Check GitHub",
         "checkLatestVersion": "Check Latest Version",
+        "answerSurvey": "Answer the Survey",
+        "openSurveyFailed": "Could not open the survey.",
         "author": "Author: {{author}}"
       },
       "license": {
@@ -973,6 +1068,14 @@
               "description": "Enables CPU package temperature and power, and motherboard temperatures and fan speeds on supported hardware."
             }
           }
+        },
+        "productAnalytics": {
+          "name": "Product analytics",
+          "description": "Send aggregate usage counts that help decide what to improve. Hardware readings and persistent device or user identifiers are never sent.",
+          "stateGranted": "Sharing aggregate usage under contract v{{version}}",
+          "stateNotSharing": "Not sharing",
+          "staleNote": "The data contract changed to v{{current}}. Turning this switch on shares usage under it.",
+          "openLinkError": "Could not open the link."
         }
       }
     },

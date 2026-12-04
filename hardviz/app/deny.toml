@@ -117,6 +117,8 @@ exceptions = [
     # (docs/adr/0020-relicense-to-gpl-3.0-or-later.md). The allow list
     # above still governs third-party dependencies.
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-core" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-persistence" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-component-setup" },
     { allow = ["GPL-3.0-or-later"], crate = "hardware_visualizer" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-sensor-service" },
     # DuckDB's Arrow dependency reaches tiny-keccak through const-random. CC0

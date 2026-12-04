@@ -1,10 +1,14 @@
 //! External Component Setup: the explicit, user-initiated installation of an
 //! optional external component from its pinned upstream release.
 //!
-//! Core owns the component catalog (pinned artifact URLs, sizes, digests,
-//! module file names, installer switches), the verification rules, and the
-//! OS-level setup steps behind the platform boundary. App owns the entry
-//! points (command-line mode, IPC, installer custom actions) and the UI.
+//! This module owns the component catalog (pinned artifact URLs, sizes,
+//! digests, module file names, installer switches), the status and result
+//! types, and the module-file classification that the PawnIO provider also
+//! uses. The `hardviz-component-setup` crate reads the installed state and
+//! runs the setup steps (`docs/adr/0033-split-core-into-base-and-feature-crates.md`),
+//! so the download and archive stack stays out of every binary that only
+//! needs these types. App owns the entry points (command-line mode, IPC,
+//! installer custom actions) and the UI.
 //!
 //! The setup process reports back through its exit code only. A result file
 //! or pipe in a user-writable location would let a same-user medium-integrity
@@ -19,9 +23,6 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 use crate::models::ExternalComponent;
-
-#[cfg(target_os = "windows")]
-pub mod windows;
 
 /// A release asset pinned by version, size, and SHA-256 digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +189,15 @@ const PAWNIO_MODULE_FILES: &[ModuleFile] = &[
       "3dcf8b2bc80ff642d97c4608511a818642b5bf315ff53df3df393d043e71d101", // 0.1.6-0.2.7
       "4247d588b9da9c598a65c6f5b8255a90bedee510ee1c354f9a909a2f959cd4df", // 0.2.8-0.2.9
     ],
+  },
+  ModuleFile {
+    file_name: "AMDFamily10.bin",
+    // 0.2.11, pinned by `docs/specs/sensors/cpu-amd-family-15h-16h-tctl.md`
+    // rev 2 (S11). Setup never placed this file before the pin, and the
+    // specification records no earlier release digest, so an older copy
+    // classifies as unrecognized and is kept rather than replaced.
+    sha256_hex: "6443080b2968474ffbc38aa4356cc56f9664349fa4b917afdb33027d6bb50525",
+    earlier_sha256_hex: &[],
   },
 ];
 
@@ -533,74 +543,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     .collect()
 }
 
-/// Check a downloaded artifact against its pinned size and digest.
-pub fn verify_artifact(bytes: &[u8], artifact: &PinnedArtifact) -> Result<(), String> {
-  if bytes.len() as u64 != artifact.size {
-    return Err(format!(
-      "{} size mismatch: expected {} bytes, downloaded {} bytes",
-      artifact.file_name,
-      artifact.size,
-      bytes.len()
-    ));
-  }
-
-  let digest_hex = sha256_hex(bytes);
-  if !digest_hex.eq_ignore_ascii_case(artifact.sha256_hex) {
-    return Err(format!(
-      "{} SHA-256 mismatch: expected {}, downloaded {}",
-      artifact.file_name, artifact.sha256_hex, digest_hex
-    ));
-  }
-
-  Ok(())
-}
-
-/// What an installer exit status means for the plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallerExitOutcome {
-  Installed,
-  RebootRequired,
-  Failed(Option<i32>),
-}
-
-pub fn interpret_installer_exit_code(
-  step: &InstallerStep,
-  exit_code: Option<i32>,
-) -> InstallerExitOutcome {
-  match exit_code {
-    Some(0) => InstallerExitOutcome::Installed,
-    Some(code) if step.reboot_required_exit_codes.contains(&code) => {
-      InstallerExitOutcome::RebootRequired
-    }
-    other => InstallerExitOutcome::Failed(other),
-  }
-}
-
-/// Map archive entry names to the missing module files they satisfy.
-///
-/// Matching uses the entry's base name, case-insensitively, so an archive
-/// that nests files in a directory still resolves. Returns
-/// `(entry_name, file_name)` pairs in the order of `missing`.
-pub fn select_bundle_entries<'a>(
-  entry_names: &'a [String],
-  missing: &[&'a str],
-) -> Vec<(&'a str, &'a str)> {
-  missing
-    .iter()
-    .filter_map(|file_name| {
-      entry_names
-        .iter()
-        .find(|entry| {
-          entry
-            .rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|base| base.eq_ignore_ascii_case(file_name))
-        })
-        .map(|entry| (entry.as_str(), *file_name))
-    })
-    .collect()
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -632,84 +574,12 @@ mod tests {
         "IntelMSR.bin",
         "RyzenSMU.bin",
         "AMDFamily17.bin",
-        "LpcIO.bin"
+        "LpcIO.bin",
+        "AMDFamily10.bin"
       ]
     );
     assert_eq!(plan.installer.artifact.sha256_hex.len(), 64);
     assert_eq!(plan.file_bundle.artifact.sha256_hex.len(), 64);
-  }
-
-  #[test]
-  fn verify_artifact_accepts_matching_size_and_digest() {
-    let bytes = b"hello world";
-    let artifact = PinnedArtifact {
-      version: "1",
-      file_name: "hello.txt",
-      url: "https://example.invalid/hello.txt",
-      size: 11,
-      sha256_hex: "B94D27B9934D3E08A52E52D7DA7DABFAC484EFE37A5380EE9088F7ACE2EFCDE9",
-    };
-
-    assert_eq!(verify_artifact(bytes, &artifact), Ok(()));
-  }
-
-  #[test]
-  fn verify_artifact_rejects_size_and_digest_mismatches() {
-    let artifact = PinnedArtifact {
-      version: "1",
-      file_name: "hello.txt",
-      url: "https://example.invalid/hello.txt",
-      size: 11,
-      sha256_hex: "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
-    };
-
-    let size_error = verify_artifact(b"hello", &artifact).unwrap_err();
-    assert!(size_error.contains("size mismatch"), "{size_error}");
-
-    let digest_error = verify_artifact(b"hello worle", &artifact).unwrap_err();
-    assert!(digest_error.contains("SHA-256 mismatch"), "{digest_error}");
-  }
-
-  #[test]
-  fn installer_exit_codes_map_to_plan_outcomes() {
-    let step = setup_plan(ExternalComponent::Pawnio).unwrap().installer;
-
-    assert_eq!(
-      interpret_installer_exit_code(&step, Some(0)),
-      InstallerExitOutcome::Installed
-    );
-    assert_eq!(
-      interpret_installer_exit_code(&step, Some(3010)),
-      InstallerExitOutcome::RebootRequired
-    );
-    assert_eq!(
-      interpret_installer_exit_code(&step, Some(5)),
-      InstallerExitOutcome::Failed(Some(5))
-    );
-    assert_eq!(
-      interpret_installer_exit_code(&step, None),
-      InstallerExitOutcome::Failed(None)
-    );
-  }
-
-  #[test]
-  fn select_bundle_entries_matches_base_names_case_insensitively() {
-    let entries = vec![
-      "COPYING".to_string(),
-      "nested/intelmsr.bin".to_string(),
-      "LpcIO.bin".to_string(),
-    ];
-
-    let selected =
-      select_bundle_entries(&entries, &["IntelMSR.bin", "RyzenSMU.bin", "LpcIO.bin"]);
-
-    assert_eq!(
-      selected,
-      vec![
-        ("nested/intelmsr.bin", "IntelMSR.bin"),
-        ("LpcIO.bin", "LpcIO.bin")
-      ]
-    );
   }
 
   fn is_sha256_hex(value: &str) -> bool {
@@ -776,7 +646,7 @@ mod tests {
   }
 
   fn installed_status(
-    conditions: [ModuleFileCondition; 4],
+    conditions: [ModuleFileCondition; 5],
   ) -> ExternalComponentSetupStatus {
     let plan = setup_plan(ExternalComponent::Pawnio).unwrap();
     let mut status = ExternalComponentSetupStatus::unsupported_platform(plan);
@@ -795,7 +665,7 @@ mod tests {
   fn an_outdated_file_leaves_the_component_incomplete() {
     use ModuleFileCondition::{Current, Outdated, Unrecognized};
 
-    let status = installed_status([Current, Outdated, Unrecognized, Current]);
+    let status = installed_status([Current, Outdated, Unrecognized, Current, Current]);
 
     assert!(!status.is_complete());
     assert!(status.missing_module_files().is_empty());
@@ -804,10 +674,41 @@ mod tests {
   }
 
   #[test]
+  fn a_missing_amd_family10_module_is_its_own_missing_file() {
+    use ModuleFileCondition::{Current, Missing};
+
+    // An installation that holds only the four earlier module files.
+    let status = installed_status([Current, Current, Current, Current, Missing]);
+
+    assert!(!status.is_complete());
+    assert_eq!(status.missing_module_files(), vec!["AMDFamily10.bin"]);
+    assert!(status.outdated_module_files().is_empty());
+  }
+
+  #[test]
+  fn amd_family10_module_pins_the_specified_signed_release_digest() {
+    // docs/specs/sensors/cpu-amd-family-15h-16h-tctl.md rev 2, S11.
+    let file = setup_plan(ExternalComponent::Pawnio)
+      .unwrap()
+      .file_bundle
+      .file("AMDFamily10.bin")
+      .unwrap();
+
+    assert_eq!(
+      file.condition_of_digest(
+        "6443080b2968474ffbc38aa4356cc56f9664349fa4b917afdb33027d6bb50525"
+      ),
+      ModuleFileCondition::Current
+    );
+    assert!(file.earlier_sha256_hex.is_empty());
+  }
+
+  #[test]
   fn an_unrecognized_file_counts_as_complete_and_is_never_outdated() {
     use ModuleFileCondition::{Current, Unrecognized};
 
-    let status = installed_status([Current, Unrecognized, Unrecognized, Current]);
+    let status =
+      installed_status([Current, Unrecognized, Unrecognized, Current, Unrecognized]);
 
     assert!(status.is_complete());
     assert!(status.outdated_module_files().is_empty());
@@ -819,7 +720,7 @@ mod tests {
     let plan = setup_plan(ExternalComponent::Pawnio).unwrap();
     let mut status = ExternalComponentSetupStatus::unsupported_platform(plan);
     assert!(!status.is_complete());
-    assert_eq!(status.missing_module_files().len(), 4);
+    assert_eq!(status.missing_module_files().len(), 5);
     assert!(status.setup_blocker().is_some());
 
     status.support = ExternalComponentSetupSupport::Supported;

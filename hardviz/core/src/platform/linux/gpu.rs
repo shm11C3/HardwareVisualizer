@@ -223,7 +223,7 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
           .ok();
         let temperature = hwmon::read_hwmon_temperatures(card_id)
           .ok()
-          .and_then(|temps| temps.first().map(|t| t.value as f32));
+          .and_then(|temps| select_headline_hwmon_temperature(&temps));
         (usage, temperature)
       }
       GpuVendor::Intel => {
@@ -263,6 +263,29 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
   }));
 
   metrics
+}
+
+/// Select the headline GPU temperature deterministically from hwmon sensors:
+/// prefer `Edge`, then `Junction`, then the first deterministically sorted
+/// sensor (`tempN` index order).
+fn select_headline_hwmon_temperature(
+  temps: &[models::hardware::NameValue],
+) -> Option<f32> {
+  let pick_suffix = |suffix: &str| {
+    temps
+      .iter()
+      .find(|entry| {
+        entry
+          .name
+          .rsplit_once(' ')
+          .is_some_and(|(_, label)| label.eq_ignore_ascii_case(suffix))
+      })
+      .map(|entry| entry.value as f32)
+  };
+
+  pick_suffix("edge")
+    .or_else(|| pick_suffix("junction"))
+    .or_else(|| temps.first().map(|entry| entry.value as f32))
 }
 
 struct DrmCard {
@@ -605,5 +628,46 @@ mod tests {
         assert!(identity.live_source.starts_with("DRM"));
       }
     }
+  }
+
+  #[test]
+  fn select_headline_hwmon_temperature_prefers_edge_then_junction_regardless_of_order() {
+    let readings = vec![
+      models::hardware::NameValue {
+        name: "card0 Mem".to_string(),
+        value: 74,
+      },
+      models::hardware::NameValue {
+        name: "card0 Junction".to_string(),
+        value: 81,
+      },
+      models::hardware::NameValue {
+        name: "card0 Edge".to_string(),
+        value: 62,
+      },
+    ];
+    assert_eq!(select_headline_hwmon_temperature(&readings), Some(62.0));
+
+    let without_edge = vec![
+      models::hardware::NameValue {
+        name: "card0 Mem".to_string(),
+        value: 74,
+      },
+      models::hardware::NameValue {
+        name: "card0 Junction".to_string(),
+        value: 81,
+      },
+    ];
+    assert_eq!(select_headline_hwmon_temperature(&without_edge), Some(81.0));
+
+    let fallback_only = vec![models::hardware::NameValue {
+      name: "card0 temp1".to_string(),
+      value: 55,
+    }];
+    assert_eq!(
+      select_headline_hwmon_temperature(&fallback_only),
+      Some(55.0)
+    );
+    assert_eq!(select_headline_hwmon_temperature(&[]), None);
   }
 }

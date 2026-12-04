@@ -123,15 +123,16 @@ Frontend (`hardviz/frontend/src/`)
   -> typed Tauri commands
 Tauri App (`hardviz/app/`)
   -> commands, App services, adapters, lifecycle, wire DTOs
-Core (`hardviz/core/`)
-  -> collector, EventBus, platform traits/factory, providers, persistence
+Core (`hardviz/core/`, base crate and feature crates)
+  -> collector, EventBus, platform traits/factory, providers, persistence,
+     External Component Setup
 OS APIs / vendor APIs / SQLite or a native DuckDB database (one authoritative engine)
 ```
 
 The App also talks directly to Tauri windows, plugins, lifecycle APIs, app-data
 path resolution, and migration definitions. Every database consumer goes
 through one dispatch boundary
-(`hardviz/core/src/infrastructure/database/dispatch.rs`); a durable selection record
+(`hardviz/core/persistence/src/database/dispatch.rs`); a durable selection record
 on disk, not a per-call flag, decides whether SQLite or the native database
 answers. App resolves paths and drives the App-owned native lifecycle:
 converting an existing SQLite archive is explicit and user-started (trigger
@@ -141,7 +142,10 @@ starting on SQLite. Exactly one process-local owner may hold the native file
 open at a time; see [`docs/architecture/backend.md`](docs/architecture/backend.md)
 for the boundary, the lifecycle states, and the single-owner rule.
 
-- `hardviz/core/` is Tauri-independent and owns hardware facts and Core behavior.
+- `hardviz/core/` is Tauri-independent and owns hardware facts and Core
+  behavior. `hardviz-core` at its root is the base crate; feature crates in its
+  subdirectories depend on it and never the other way round
+  ([ADR 0033](docs/adr/0033-split-core-into-base-and-feature-crates.md)).
 - `hardviz/app/` owns Tauri runtime concerns, IPC, presentation conversion, and
   App lifecycle.
 - `hardviz/frontend/src/` owns interaction, frontend state, and views.
@@ -214,9 +218,10 @@ cargo tauri-lint
 cargo tauri-test
 ```
 
-Use focused checks first. For Core-only Rust work, prefer
-`cargo test -p hardviz-core` or the relevant test target before the full
-workspace suite.
+Use focused checks first. For Rust work in one crate, prefer
+`cargo nextest run -p hardviz-core`, `cargo nextest run -p hardviz-persistence` or
+`cargo nextest run -p hardware_visualizer` (or the relevant test target) before
+the full workspace suite.
 
 In a sandbox, Rust tests can fail before exercising code because the default
 `HOME` is not writable. Retry with a writable temporary `HOME` while preserving

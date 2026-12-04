@@ -1,5 +1,6 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(test), debug_assertions), deny(unused_crate_dependencies))]
 
 // Re-export the logging macros from `hardviz_core` so existing
 // `use crate::{log_internal, log_warn};` sites keep compiling. The macros
@@ -78,9 +79,7 @@ fn apply_pending_migrations() -> Result<(), String> {
     .enable_all()
     .build()
     .map_err(|e| format!("Failed to build runtime for migrations: {e}"))?;
-  runtime.block_on(hardviz_core::infrastructure::database::migrate::run(
-    migrations,
-  ))
+  runtime.block_on(hardviz_persistence::database::migrate::run(migrations))
 }
 
 /// The single startup authority decision, and the App's half of the seam
@@ -90,15 +89,15 @@ fn apply_pending_migrations() -> Result<(), String> {
 /// that interprets the on-disk authority facts and performs the one allowed
 /// automatic repair - this function does not build a second decision tree
 /// the way an earlier version of #2134's own startup wiring did. Once that
-/// decision is made, [`hardviz_core::infrastructure::database::dispatch::init`]
-/// and [`hardviz_core::infrastructure::database::dispatch::reobserve_authority`]
+/// decision is made, [`hardviz_persistence::database::dispatch::init`]
+/// and [`hardviz_persistence::database::dispatch::reobserve_authority`]
 /// only *adopt* it: `reobserve_authority`'s own re-check of the same facts is
 /// expected to reach the same conclusion, since nothing on disk changes
 /// between the two calls other than the marker repair this function's own
 /// `inspect_startup_authority` call may have just performed - which
 /// `reobserve_authority` then also sees. This App's own
 /// [`app::native_lifecycle::NativeLifecycleOwner`] does not open or hold a
-/// [`hardviz_core::infrastructure::database::native_database::NativeDatabase`]
+/// [`hardviz_persistence::database::native_database::NativeDatabase`]
 /// of its own any more: dispatch's boundary is the one live owner for every
 /// consumer, opened here by `reobserve_authority` and again by the
 /// `// #2134 seam:` in `app::native_conversion` after a later conversion
@@ -124,12 +123,12 @@ fn apply_pending_migrations() -> Result<(), String> {
 /// reaches `NativeAuthoritative` through this same function `run()` calls.
 #[cfg(feature = "duckdb-archive")]
 pub fn resolve_native_authority(
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
 ) -> app::native_lifecycle::DatabaseLifecycleState {
   use app::native_lifecycle::{DatabaseLifecycleState, LifecycleIssue};
-  use hardviz_core::infrastructure::database::dispatch;
-  use hardviz_core::infrastructure::database::native_database::AuthorityInconsistency;
+  use hardviz_persistence::database::dispatch;
+  use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
   let inspected =
     app::native_lifecycle::inspect_startup_authority(paths, expected_schema_version);
@@ -164,16 +163,6 @@ pub fn resolve_native_authority(
   // not open anything.
   let _ = dispatch::init(paths.clone(), expected_schema_version);
 
-  if matches!(state, DatabaseLifecycleState::ActionRequired(_)) {
-    // Nothing to adopt - `inspect_startup_authority` already refused to
-    // guess, and every consumer must be refused the same way. Leaving
-    // dispatch un-adopted here (still on its own default) is safe because
-    // `is_db_ok` (computed from this same `state`) keeps every
-    // database-backed producer and command from running while it is
-    // `ActionRequired`.
-    return state;
-  }
-
   let runtime = match tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -190,6 +179,22 @@ pub fn resolve_native_authority(
       });
     }
   };
+
+  if let DatabaseLifecycleState::ActionRequired(ref issue) = state {
+    // `inspect_startup_authority` already refused to guess; also move the
+    // dispatch boundary out of its initial `Active::Sqlite` default so any
+    // consumer invoked while `ActionRequired` (for example after "Continue
+    // Anyway") is refused instead of silently touching SQLite.
+    let reason = format!("startup database authority requires action: {issue:?}");
+    if let Err(error) = runtime.block_on(dispatch::refuse_consumers(reason)) {
+      log_error!(
+        "failed to mark the dispatch boundary unavailable for startup ActionRequired",
+        "lib::resolve_native_authority",
+        Some(error.to_string())
+      );
+    }
+    return state;
+  }
 
   match runtime.block_on(dispatch::reobserve_authority()) {
     // `state` is trusted as the decision, not re-derived from dispatch's own
@@ -217,11 +222,11 @@ pub fn resolve_native_authority(
 
 #[cfg(feature = "duckdb-archive")]
 fn create_fresh_native_authority(
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
 ) -> app::native_lifecycle::DatabaseLifecycleState {
   use app::native_lifecycle::{DatabaseLifecycleState, LifecycleIssue};
-  use hardviz_core::infrastructure::database::native_database::create_empty_native_database;
+  use hardviz_persistence::database::native_database::create_empty_native_database;
 
   let runtime = match tokio::runtime::Builder::new_current_thread()
     .enable_all()
@@ -266,12 +271,12 @@ fn create_fresh_native_authority(
 
 #[cfg(feature = "duckdb-archive")]
 fn recreate_interrupted_fresh_native_authority(
-  paths: &hardviz_core::infrastructure::database::native_database::AuthorityPaths,
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   fallback: app::native_lifecycle::DatabaseLifecycleState,
 ) -> app::native_lifecycle::DatabaseLifecycleState {
   use app::native_lifecycle::{DatabaseLifecycleState, LifecycleIssue};
-  use hardviz_core::infrastructure::database::native_database::discard_interrupted_fresh_creation_work;
+  use hardviz_persistence::database::native_database::discard_interrupted_fresh_creation_work;
   match discard_interrupted_fresh_creation_work(paths) {
     Ok(true) => create_fresh_native_authority(paths, expected_schema_version),
     Ok(false) => fallback,
@@ -312,8 +317,10 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_super_io_chip_id_diagnostics,
       hardware::get_gpu_memory_usage,
       hardware::get_storage_health_latest_records,
+      hardware::get_storage_health_history,
       hardware::get_live_storage_health,
       hardware::refresh_storage_devices,
+      hardware::get_external_sensor_devices,
       external_component_guidance::get_external_component_guidance_candidates,
       external_component_guidance::defer_external_component_guidance_for_session,
       external_component_setup::get_external_component_setup_components,
@@ -381,6 +388,7 @@ fn build_specta_builder() -> Builder<Wry> {
       settings::commands::set_elevated_startup_mode,
       settings::commands::set_product_analytics_consent,
       commands::analytics::record_product_event,
+      commands::analytics::set_product_analytics_prompt_open,
       settings::commands::read_license_file,
       settings::commands::read_third_party_notices_file,
       settings::commands::open_license_file_path,
@@ -656,11 +664,11 @@ pub fn run() {
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
-  // `hardviz_core::infrastructure::database::db`. We don't care about
+  // `hardviz_persistence::database::db`. We don't care about
   // the return value here: this is the first and only caller during
   // App startup. This alone performs no I/O — it only records the path —
   // so it is safe before authority inspection below.
-  let _ = hardviz_core::infrastructure::database::db::init(db_path.clone());
+  let _ = hardviz_persistence::database::db::init(db_path.clone());
 
   // App resolves the native database, marker and spill paths beside the
   // SQLite file (Core cannot see the app-data directory) and is the single
@@ -728,10 +736,7 @@ pub fn run() {
   // producers from starting on a native database that opened fine.
   let app_max_version = infrastructure::database::migration::get_max_migration_version();
   let mut db_error = if sqlite_source_is_authoritative {
-    hardviz_core::persistence::preflight::check_db_compatibility(
-      &db_path,
-      app_max_version,
-    )
+    hardviz_persistence::preflight::check_db_compatibility(&db_path, app_max_version)
   } else {
     None
   };
@@ -752,9 +757,7 @@ pub fn run() {
       "lib::run",
       Some(e.clone())
     );
-    db_error = Some(hardviz_core::persistence::preflight::DbStartupError::Other(
-      e,
-    ));
+    db_error = Some(hardviz_persistence::preflight::DbStartupError::Other(e));
   }
 
   let is_db_ok = db_error.is_none() && !native_authority_blocks_sqlite;
@@ -770,8 +773,15 @@ pub fn run() {
     .setup(move |app| {
       let path_resolver = app.path();
 
-      // Initialize logger
-      utils::logger::init(path_resolver.app_log_dir().unwrap());
+      // Initialize logger (degrading to stderr if the log directory cannot be resolved)
+      let log_dir = match path_resolver.app_log_dir() {
+        Ok(dir) => Some(dir),
+        Err(error) => {
+          eprintln!("Failed to resolve log directory ({error}); falling back to stderr");
+          None
+        }
+      };
+      utils::logger::init(log_dir);
 
       if let Some(note) = HANDOFF_NOTE.get() {
         log_info!(note, "lib::setup", None::<&str>);
@@ -829,6 +839,30 @@ pub fn run() {
         let ws = app.state::<workers::WorkersState>();
         ws.monitor.lock().unwrap().replace(monitor);
         ws.window_adapter.lock().unwrap().replace(window_adapter);
+      }
+
+      // External Sensor Devices: one on-demand collector per process owns
+      // the platform's providers and their endpoint state. Nothing samples
+      // it until the Performance panel asks, and creating it touches no
+      // device, so it is built here rather than on a blocking worker.
+      match hardviz_core::platform::factory::PlatformFactory::shared() {
+        Ok(platform) => {
+          let collector = hardviz_core::collector::ExternalSensorDeviceCollector::new(
+            platform.external_sensor_device_providers(),
+          );
+          let ws = app.state::<workers::WorkersState>();
+          ws.external_sensor_devices
+            .lock()
+            .unwrap()
+            .replace(Arc::new(collector));
+        }
+        Err(e) => {
+          log_error!(
+            "External sensor device collector was not created because the platform is unavailable",
+            "lib::setup",
+            Some(e.to_string())
+          );
+        }
       }
 
       // #1422: register the tray unconditionally. The visibility
@@ -925,7 +959,7 @@ pub fn run() {
           );
 
           let hw_archive =
-            hardviz_core::persistence::ArchiveController::setup_with_environmental_sensors(
+            hardviz_persistence::ArchiveController::setup_with_environmental_sensors(
               &bus,
               runtime_handle.clone(),
               environmental_sensors,
@@ -948,7 +982,7 @@ pub fn run() {
         // writes through dispatch now, not a raw SQLite pool.
         let cooling_rollup_first_catch_up = {
           let (cooling_rollup, first_catch_up) =
-            hardviz_core::persistence::CoolingRollupController::setup(runtime_handle.clone());
+            hardviz_persistence::CoolingRollupController::setup(runtime_handle.clone());
           let ws = app.state::<workers::WorkersState>();
           ws.cooling_rollup.lock().unwrap().replace(cooling_rollup);
           first_catch_up
@@ -959,12 +993,12 @@ pub fn run() {
             Ok(identity_hash_key) => {
               let storage_guidance_state = Arc::clone(&guidance_for_setup);
               let storage_guidance_sink:
-                hardviz_core::persistence::ExternalComponentGuidanceSink =
+                hardviz_persistence::ExternalComponentGuidanceSink =
                 Arc::new(move |candidates| {
                   storage_guidance_state.record_candidates(candidates);
                 });
               let storage_health =
-                hardviz_core::persistence::StorageHealthController::setup_with_guidance_sink(
+                hardviz_persistence::StorageHealthController::setup_with_guidance_sink(
                   runtime_handle.clone(),
                   core_settings.storage_health.retention_days,
                   identity_hash_key,
@@ -1004,7 +1038,7 @@ pub fn run() {
         // `batch_delete_old_data` wrapper had the same one-shot semantics.
         // The `scheduled_data_deletion` flag still means startup cleanup,
         // not a recurring background schedule.
-        // See `hardviz_core::persistence::cleanup_old_data` doc comment.
+        // See `hardviz_persistence::cleanup_old_data` doc comment.
         //
         // It waits for the cooling rollup's first catch-up pass: archive
         // rows older than the retention cutoff can still be present at
@@ -1025,7 +1059,7 @@ pub fn run() {
           // this one-shot pass to finish.
           let cleanup = runtime_handle.spawn(async move {
             if cooling_rollup_first_catch_up.await == Ok(true) {
-              hardviz_core::persistence::cleanup_old_data(retention_days).await;
+              hardviz_persistence::cleanup_old_data(retention_days).await;
             } else {
               log_warn!(
                 "Skipping this boot's retention cleanup: the cooling rollup's first catch-up did not succeed",

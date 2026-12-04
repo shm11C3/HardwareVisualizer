@@ -1,3 +1,5 @@
+import type { Platform } from "@tauri-apps/plugin-os";
+
 export const performanceViews = ["panels", "compact", "monitor"] as const;
 
 export type PerformanceView = (typeof performanceViews)[number];
@@ -22,6 +24,7 @@ export const performancePanelIds = [
   "motherboardSensors",
   "power",
   "network",
+  "externalSensorDevices",
 ] as const;
 
 export type PerformancePanelId = (typeof performancePanelIds)[number];
@@ -53,18 +56,37 @@ export type PerformanceCustomLayout = {
 export const DEFAULT_PERFORMANCE_VIEW: PerformanceView = "panels";
 
 /**
- * Panels every fresh layout shows. Hiding perCore and motherboardSensors by
- * default let them go unnoticed (#2293), so a fresh layout carries all of
- * them. Only visible panels mount, so hiding one still removes its cost.
+ * Panels a fresh layout shows only on Linux. External Sensor Devices have a
+ * provider only there; elsewhere the panel could only say it is unsupported,
+ * so a fresh layout leaves it hidden and the user can still add it.
  */
-const DEFAULT_VISIBLE_PANELS: readonly PerformancePanelId[] = [
-  ...performancePanelIds,
+const LINUX_ONLY_DEFAULT_PANELS: readonly PerformancePanelId[] = [
+  "externalSensorDevices",
 ];
 
-export const DEFAULT_PERFORMANCE_CUSTOM_LAYOUT: PerformanceCustomLayout = {
+/**
+ * Fresh layouts per platform. Hiding perCore and motherboardSensors by default
+ * let them go unnoticed (#2293), so a fresh layout carries every panel the
+ * platform can fill. Only visible panels mount, so hiding one still removes
+ * its cost. Module-level so each platform's default keeps a stable identity
+ * as a `useTauriStore` default.
+ */
+const LINUX_DEFAULT_LAYOUT: PerformanceCustomLayout = {
   order: [...performancePanelIds],
-  visible: [...DEFAULT_VISIBLE_PANELS],
+  visible: [...performancePanelIds],
 };
+
+const OTHER_DEFAULT_LAYOUT: PerformanceCustomLayout = {
+  order: [...performancePanelIds],
+  visible: performancePanelIds.filter(
+    (panel) => !LINUX_ONLY_DEFAULT_PANELS.includes(panel),
+  ),
+};
+
+export const defaultPerformanceCustomLayout = (
+  os: Platform,
+): PerformanceCustomLayout =>
+  os === "linux" ? LINUX_DEFAULT_LAYOUT : OTHER_DEFAULT_LAYOUT;
 
 /**
  * The retired Detailed and Custom Performance Layout Presets both map onto the
@@ -115,17 +137,20 @@ export const normalizePerformanceDiscoveredPanels = (
  * Normalize a stored layout: unknown panels are dropped, panels the stored
  * layout has never seen are appended to the order but stay hidden (this is how
  * a newly introduced panel arrives on an existing install). Existing
- * visibility is preserved exactly; the all-visible default applies only when
- * the stored visibility is absent or malformed. An empty visible set is valid
- * because the Instrument Strip stays mounted regardless of panel visibility.
+ * visibility is preserved exactly; the platform's fresh-layout visibility
+ * applies only when the stored visibility is absent or malformed. An empty
+ * visible set is valid because the Instrument Strip stays mounted regardless
+ * of panel visibility.
  */
 export const normalizePerformanceCustomLayout = (
   value: unknown,
+  os: Platform,
 ): PerformanceCustomLayout => {
+  const defaultLayout = defaultPerformanceCustomLayout(os);
   if (value == null || typeof value !== "object") {
     return {
-      order: [...DEFAULT_PERFORMANCE_CUSTOM_LAYOUT.order],
-      visible: [...DEFAULT_PERFORMANCE_CUSTOM_LAYOUT.visible],
+      order: [...defaultLayout.order],
+      visible: [...defaultLayout.visible],
     };
   }
 
@@ -136,7 +161,7 @@ export const normalizePerformanceCustomLayout = (
   );
   const visible = Array.isArray(candidate.visible)
     ? uniqueKnownPanels(candidate.visible)
-    : [...DEFAULT_VISIBLE_PANELS];
+    : [...defaultLayout.visible];
 
   return {
     order: [...knownOrder, ...missingPanels],

@@ -10,6 +10,7 @@ documentation.
 
 - [Product and design principles](design-principles.md)
 - [Backend architecture](architecture/backend.md)
+- [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
 - [External components](user/external-components.md) /
   [Japanese](user/external-components.ja.md)
 - [Hardware Compatibility Reports](user/hardware-compatibility.md)
@@ -25,6 +26,8 @@ documentation.
 - [External Component Setup Design Doc](design/external-component-setup.md)
 - [Windows sensor service decision](adr/0029-windows-sensor-service.md)
 - [Windows sensor service Design Doc](design/windows-sensor-service.md)
+- [External sensor devices Design Doc](design/external-sensor-devices.md)
+- [Storage Insight Design Doc (proposal)](design/storage-insight.md)
 - [Windows sensor service release-note copy](release/windows-sensor-service.md) /
   [Japanese](release/windows-sensor-service.ja.md)
 - [Opt-in Product Analytics decision](adr/0028-opt-in-product-analytics.md)
@@ -48,6 +51,7 @@ documentation.
 - [GitHub label guide](development/labels.md)
 - [CI fast feedback](design/ci-fast-feedback.md)
 - [Local build cache across git worktrees](development/local-build-cache.md)
+- [Mutation testing](development/mutation-testing.md)
 - [macOS native window opacity evidence](agents/lessons/macos-native-window-opacity.md)
 - [CI telemetry](development/ci-telemetry.md)
 - [Download verification](download-verification.md)

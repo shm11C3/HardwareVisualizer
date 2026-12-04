@@ -15,10 +15,10 @@ use crate::adapters::window::WindowAdapter;
 pub struct WorkersState {
   pub monitor: Mutex<Option<hardviz_core::collector::SystemMonitorController>>,
   pub window_adapter: Mutex<Option<WindowAdapter>>,
-  pub hw_archive: Mutex<Option<hardviz_core::persistence::ArchiveController>>,
-  pub cooling_rollup: Mutex<Option<hardviz_core::persistence::CoolingRollupController>>,
-  pub storage_health: Mutex<Option<hardviz_core::persistence::StorageHealthController>>,
-  /// The one-shot startup retention cleanup (`hardviz_core::persistence::cleanup_old_data`),
+  pub hw_archive: Mutex<Option<hardviz_persistence::ArchiveController>>,
+  pub cooling_rollup: Mutex<Option<hardviz_persistence::CoolingRollupController>>,
+  pub storage_health: Mutex<Option<hardviz_persistence::StorageHealthController>>,
+  /// The one-shot startup retention cleanup (`hardviz_persistence::cleanup_old_data`),
   /// if this boot scheduled one. It is a single pass, not a recurring worker,
   /// but it is still a database producer while it runs: `terminate_all` and
   /// the #2135 conversion driver's pause/drain both need to wait for it
@@ -55,6 +55,12 @@ pub struct WorkersState {
   /// invalid; the command then returns an empty result.
   pub live_storage_health:
     Mutex<Option<std::sync::Arc<hardviz_core::collector::LiveStorageHealthCollector>>>,
+  /// The process's one on-demand External Sensor Device collector, which
+  /// owns the platform's providers. Not a worker — no background task, so
+  /// `terminate_all` leaves it alone. `None` only when the platform could
+  /// not be resolved at startup; the command then reports a failed read.
+  pub external_sensor_devices:
+    Mutex<Option<std::sync::Arc<hardviz_core::collector::ExternalSensorDeviceCollector>>>,
 
   /// Holds the tray icon for as long as the process should display it.
   /// Dropping this releases the OS handle and removes the icon, so it
@@ -75,9 +81,9 @@ pub struct WorkersState {
 struct ShutdownWorkers {
   monitor: Option<hardviz_core::collector::SystemMonitorController>,
   window_adapter: Option<WindowAdapter>,
-  hw_archive: Option<hardviz_core::persistence::ArchiveController>,
-  cooling_rollup: Option<hardviz_core::persistence::CoolingRollupController>,
-  storage_health: Option<hardviz_core::persistence::StorageHealthController>,
+  hw_archive: Option<hardviz_persistence::ArchiveController>,
+  cooling_rollup: Option<hardviz_persistence::CoolingRollupController>,
+  storage_health: Option<hardviz_persistence::StorageHealthController>,
   scheduled_cleanup: Option<tokio::task::JoinHandle<()>>,
   analytics_flush: Option<tokio::task::JoinHandle<()>>,
   #[cfg(target_os = "windows")]
@@ -103,6 +109,7 @@ impl Default for WorkersState {
       #[cfg(target_os = "windows")]
       switchbot_provider: Mutex::new(None),
       live_storage_health: Mutex::new(None),
+      external_sensor_devices: Mutex::new(None),
       tray: Mutex::new(None),
       shutting_down: AtomicBool::new(false),
       shutdown_result,
@@ -150,18 +157,22 @@ impl WorkersState {
 
   fn take_for_shutdown(&self) -> ShutdownWorkers {
     ShutdownWorkers {
-      monitor: self.monitor.lock().unwrap().take(),
-      window_adapter: self.window_adapter.lock().unwrap().take(),
-      hw_archive: self.hw_archive.lock().unwrap().take(),
-      cooling_rollup: self.cooling_rollup.lock().unwrap().take(),
-      storage_health: self.storage_health.lock().unwrap().take(),
-      scheduled_cleanup: self.scheduled_cleanup.lock().unwrap().take(),
-      analytics_flush: self.analytics_flush.lock().unwrap().take(),
+      monitor: take_unpoisoned(&self.monitor),
+      window_adapter: take_unpoisoned(&self.window_adapter),
+      hw_archive: take_unpoisoned(&self.hw_archive),
+      cooling_rollup: take_unpoisoned(&self.cooling_rollup),
+      storage_health: take_unpoisoned(&self.storage_health),
+      scheduled_cleanup: take_unpoisoned(&self.scheduled_cleanup),
+      analytics_flush: take_unpoisoned(&self.analytics_flush),
       #[cfg(target_os = "windows")]
-      switchbot_scan: self.switchbot_scan.lock().unwrap().take(),
-      tray: self.tray.lock().unwrap().take(),
+      switchbot_scan: take_unpoisoned(&self.switchbot_scan),
+      tray: take_unpoisoned(&self.tray),
     }
   }
+}
+
+fn take_unpoisoned<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+  slot.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 async fn terminate_workers<Close, CloseFuture>(
@@ -240,7 +251,7 @@ where
 
 async fn close_native_database_owner() -> Result<(), String> {
   #[cfg(feature = "duckdb-archive")]
-  if let Err(error) = hardviz_core::infrastructure::database::dispatch::shutdown().await {
+  if let Err(error) = hardviz_persistence::database::dispatch::shutdown().await {
     hardviz_core::log_error!(
       "Failed to close the native database owner during shutdown",
       "workers::WorkersState::terminate_all",
@@ -314,5 +325,38 @@ mod tests {
       .await;
 
     assert_eq!(result, Err("injected native close failure".to_owned()));
+  }
+
+  #[tokio::test]
+  async fn poisoned_worker_mutex_does_not_skip_shutdown_or_native_close() {
+    let workers = Arc::new(WorkersState::default());
+    let poisoned = Arc::clone(&workers);
+    let _ = std::thread::spawn(move || {
+      let _guard = poisoned.monitor.lock().unwrap();
+      panic!("intentional worker mutex poison");
+    })
+    .join();
+
+    let (cleanup_done_tx, cleanup_done_rx) = oneshot::channel();
+    workers
+      .scheduled_cleanup
+      .lock()
+      .unwrap()
+      .replace(tokio::spawn(async move {
+        let _ = cleanup_done_tx.send(());
+      }));
+
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let closed_flag = Arc::clone(&closed);
+    let result = workers
+      .terminate_all_with(move || async move {
+        closed_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+      })
+      .await;
+
+    assert_eq!(result, Ok(()));
+    assert!(cleanup_done_rx.await.is_ok());
+    assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
   }
 }

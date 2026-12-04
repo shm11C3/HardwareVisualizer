@@ -399,17 +399,17 @@ mod tests {
 
   #[test]
   fn max_migration_version() {
-    assert_eq!(get_max_migration_version(), 23);
+    assert_eq!(get_max_migration_version(), 24);
   }
 
   #[test]
   fn migration_count() {
     let migrations = get_migrations();
     // 16 was reserved while the ambient delta columns were in flight and
-    // is now filled, so 1..=23 happens to be contiguous. The assertion
+    // is now filled, so 1..=24 happens to be contiguous. The assertion
     // below still only requires unique and ascending - see it for why
     // contiguity is not something to depend on.
-    assert_eq!(migrations.len(), 23);
+    assert_eq!(migrations.len(), 24);
   }
 
   #[test]
@@ -444,7 +444,7 @@ mod tests {
   /// Guards against the migrations silently never running again.
   #[tokio::test]
   async fn shipped_migrations_create_storage_tables_and_allow_insert() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     // A file-backed (not `:memory:`) throwaway DB so every pooled connection
@@ -537,7 +537,7 @@ mod tests {
   /// local day and let a full 4-band insert succeed.
   #[tokio::test]
   async fn shipped_migrations_create_cooling_daily_summary_table_and_allow_insert() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -619,7 +619,7 @@ mod tests {
   /// temperature-only sensor, and reject a row with no temperature.
   #[tokio::test]
   async fn shipped_migrations_create_ambient_archive_and_allow_row_per_source_insert() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -673,7 +673,7 @@ mod tests {
   /// the source-blind v16 columns.
   #[tokio::test]
   async fn shipped_migrations_create_the_row_per_source_thermal_delta_table() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -752,7 +752,7 @@ mod tests {
   /// from (#2062), and stays a single write-once row.
   #[tokio::test]
   async fn shipped_migrations_pin_the_delta_baseline_with_its_source() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -802,7 +802,7 @@ mod tests {
   /// same key, and read a reading the day never carried back as absent.
   #[tokio::test]
   async fn shipped_migrations_create_the_row_per_source_and_band_covariate_tables() {
-    use hardviz_core::infrastructure::database::migrate;
+    use hardviz_persistence::database::migrate;
     use sqlx::sqlite::SqlitePool;
 
     let file = tempfile::NamedTempFile::new().unwrap();

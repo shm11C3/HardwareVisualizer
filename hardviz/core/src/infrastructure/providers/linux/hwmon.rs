@@ -21,20 +21,24 @@ pub fn read_hwmon_temperatures(card_id: u8) -> Result<Vec<NameValue>, String> {
   let hwmon_dir = find_hwmon_dir(card_id)?;
   let mut temps = Vec::new();
 
-  // Scan for temp*_input files (temp1_input, temp2_input, …)
+  // Scan for temp*_input files (temp1_input, temp2_input, …) and sort by
+  // numeric channel index so output order does not depend on `read_dir`.
   let entries = fs::read_dir(&hwmon_dir)
     .map_err(|e| format!("Failed to read hwmon dir {hwmon_dir}: {e}"))?;
 
+  let mut input_entries: Vec<(u32, String, std::path::PathBuf)> = Vec::new();
   for entry in entries.flatten() {
     let fname = entry.file_name();
     let fname_str = fname.to_string_lossy();
-
-    if !fname_str.starts_with("temp") || !fname_str.ends_with("_input") {
+    let Some(index) = parse_temp_input_index(&fname_str) else {
       continue;
-    }
+    };
+    input_entries.push((index, fname_str.into_owned(), entry.path()));
+  }
+  input_entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+  for (_index, fname_str, input_path) in input_entries {
     // Read millidegrees value
-    let input_path = entry.path();
     let raw = match fs::read_to_string(&input_path) {
       Ok(v) => v,
       Err(_) => continue,
@@ -71,8 +75,13 @@ pub fn read_hwmon_temperatures(card_id: u8) -> Result<Vec<NameValue>, String> {
   }
 }
 
+fn parse_temp_input_index(file_name: &str) -> Option<u32> {
+  let middle = file_name.strip_prefix("temp")?.strip_suffix("_input")?;
+  middle.parse::<u32>().ok()
+}
+
 /// Find the first `hwmon*` subdirectory under
-/// `/sys/class/drm/card{id}/device/hwmon/`.
+/// `/sys/class/drm/card{id}/device/hwmon/`, ordered deterministically.
 fn find_hwmon_dir(card_id: u8) -> Result<String, String> {
   let base = format!("/sys/class/drm/card{card_id}/device/hwmon");
   let base_path = Path::new(&base);
@@ -84,15 +93,22 @@ fn find_hwmon_dir(card_id: u8) -> Result<String, String> {
   let entries =
     fs::read_dir(base_path).map_err(|e| format!("Failed to read {base}: {e}"))?;
 
-  for entry in entries.flatten() {
-    let name = entry.file_name();
-    let name_str = name.to_string_lossy();
-    if name_str.starts_with("hwmon") {
-      return Ok(entry.path().to_string_lossy().to_string());
-    }
-  }
+  let mut hwmon_dirs: Vec<String> = entries
+    .flatten()
+    .filter_map(|entry| {
+      let name = entry.file_name();
+      name
+        .to_string_lossy()
+        .starts_with("hwmon")
+        .then(|| entry.path().to_string_lossy().to_string())
+    })
+    .collect();
+  hwmon_dirs.sort();
 
-  Err(format!("No hwmon* directory found under {base}"))
+  hwmon_dirs
+    .into_iter()
+    .next()
+    .ok_or_else(|| format!("No hwmon* directory found under {base}"))
 }
 
 /// Capitalise first letter of a label string (e.g. "edge" → "Edge").

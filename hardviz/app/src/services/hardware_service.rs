@@ -159,9 +159,31 @@ fn format_cpu_detail_temperatures(
 
 pub async fn get_storage_health_latest_records() -> Result<
   Vec<hardviz_core::models::hardware::StorageHealthRecord>,
-  hardviz_core::infrastructure::database::dispatch::DispatchError,
+  hardviz_persistence::database::dispatch::DispatchError,
 > {
-  hardviz_core::infrastructure::database::dispatch::storage_health::latest_records().await
+  hardviz_persistence::database::dispatch::storage_health::latest_records().await
+}
+
+/// The local dates of a `period_days` history: today and the days before it.
+/// A period reaching past the earliest representable date reads from that date.
+fn storage_health_history_since(
+  today: chrono::NaiveDate,
+  period_days: u32,
+) -> chrono::NaiveDate {
+  today
+    .checked_sub_days(chrono::Days::new(u64::from(period_days.saturating_sub(1))))
+    .unwrap_or(chrono::NaiveDate::MIN)
+}
+
+pub async fn get_storage_health_history(
+  period_days: u32,
+) -> Result<
+  Vec<hardviz_core::models::hardware::StorageHealthDeviceHistory>,
+  hardviz_persistence::database::dispatch::DispatchError,
+> {
+  let since =
+    storage_health_history_since(chrono::Local::now().date_naive(), period_days);
+  hardviz_persistence::database::dispatch::storage_health::records_since(since).await
 }
 
 pub async fn get_super_io_chip_id_diagnostics()
@@ -212,7 +234,7 @@ pub async fn refresh_storage_devices(
   retention_days: u32,
   identity_hash_key: [u8; hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   collector: Option<std::sync::Arc<hardviz_core::collector::LiveStorageHealthCollector>>,
-  guidance_sink: Option<hardviz_core::persistence::ExternalComponentGuidanceSink>,
+  guidance_sink: Option<hardviz_persistence::ExternalComponentGuidanceSink>,
 ) -> Result<Vec<hardviz_core::models::hardware::StorageHealthRecord>, String> {
   let Some(collector) = collector else {
     return Err("Storage device re-detection is unavailable".to_string());
@@ -242,16 +264,16 @@ pub async fn refresh_storage_devices(
     }
   };
 
-  hardviz_core::persistence::refresh_storage_health_for_date(
+  hardviz_persistence::refresh_storage_health_for_date(
     retention_days,
-    &hardviz_core::persistence::local_storage_health_date_string(),
+    &hardviz_persistence::local_storage_health_date_string(),
     &identity_hash_key,
     active_device_ids,
     guidance_sink.as_ref(),
   )
   .await?;
 
-  hardviz_core::infrastructure::database::dispatch::storage_health::latest_records()
+  hardviz_persistence::database::dispatch::storage_health::latest_records()
     .await
     .map_err(|e| format!("Failed to fetch refreshed storage health records: {e}"))
 }
@@ -361,5 +383,25 @@ mod tests {
     assert!(diagnostics.pawnio.is_none());
     assert!(diagnostics.slots.is_empty());
     assert!(diagnostics.error.unwrap().contains("Windows only"));
+  }
+
+  #[test]
+  fn storage_health_history_since_counts_today_as_the_first_day() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let day = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+
+    assert_eq!(storage_health_history_since(today, 30), day(11, 5));
+    assert_eq!(storage_health_history_since(today, 1), today);
+    assert_eq!(storage_health_history_since(today, 0), today);
+  }
+
+  #[test]
+  fn storage_health_history_since_reads_from_the_earliest_date_for_a_period_past_it() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+
+    assert_eq!(
+      storage_health_history_since(today, u32::MAX),
+      chrono::NaiveDate::MIN
+    );
   }
 }

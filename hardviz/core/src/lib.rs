@@ -4,15 +4,27 @@
 //! The Cargo dependency graph enforces "no `tauri::*` under `hardviz/core/src/`"
 //! at compile time.
 
+#![cfg_attr(
+  all(not(test), any(feature = "full", target_os = "windows")),
+  deny(unused_crate_dependencies)
+)]
+
+#[cfg(feature = "full")]
 pub mod collector;
 
-pub mod persistence;
-
+#[cfg(feature = "full")]
 pub mod monitoring;
 
+#[cfg(feature = "full")]
 pub mod event_bus;
 
+#[cfg(feature = "full")]
 pub mod settings;
+
+/// Storage Health device identity and SMART attribute values shared by Live
+/// Storage Health and the Storage Health Record.
+#[cfg(feature = "full")]
+pub mod storage_health;
 
 pub mod platform;
 

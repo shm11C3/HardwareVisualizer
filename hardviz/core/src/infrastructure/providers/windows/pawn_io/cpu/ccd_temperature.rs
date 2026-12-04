@@ -15,7 +15,7 @@ use windows::Win32::{
 use windows::core::HRESULT;
 
 use super::{
-  super::client::PawnIoClient,
+  super::client::{PawnIoClient, PawnIoError},
   identity::{CpuidLeaf, cpuid_leaf, effective_family_model, vendor_id_from_leaf0},
 };
 use crate::models::CpuCcdTemperature;
@@ -55,27 +55,64 @@ impl ProcessorMatch {
 #[derive(Debug, PartialEq, Eq)]
 struct CcdRegisterMap {
   processor: ProcessorMatch,
-  /// The required CPUID `Fn8000_0001_EBX[31:28]` package type.
-  package_field: u32,
+  /// The required CPUID `Fn8000_0001_EBX[31:28]` package type, or `None`
+  /// where the specification records the field as evidence only. Such a
+  /// row never reads the extended leaf.
+  package_field: Option<u32>,
   /// Authorized SMN words in fixed slot order.
   slots: &'static [u64],
+  /// The physical package topology the specification requires.
+  topology: PackageTopology,
+  /// Whether the profile exposes no slots until the signed module loads.
+  requires_module: bool,
+}
+
+/// How the specification admits the Windows physical package topology.
+#[derive(Debug, PartialEq, Eq)]
+enum PackageTopology {
+  /// Exactly one physical package record.
+  SinglePackage,
+  /// Exactly one physical package record whose group masks cover every
+  /// active processor group, taken from the same OS snapshot.
+  SinglePackageCoveringActiveGroups,
+}
+
+/// Validates the records of one OS topology snapshot.
+type TopologyValidator = fn(&[u8]) -> Option<()>;
+
+impl PackageTopology {
+  /// The OS relationship query and the validator that admit this topology.
+  fn gate(&self) -> (LOGICAL_PROCESSOR_RELATIONSHIP, TopologyValidator) {
+    match self {
+      Self::SinglePackage => (RelationProcessorPackage, validate_single_package_record),
+      // The fixed boot-package route is only authorized if that package
+      // covers every active processor group in the same OS snapshot.
+      Self::SinglePackageCoveringActiveGroups => {
+        (RelationAll, validate_active_single_package)
+      }
+    }
+  }
 }
 
 const VERMEER: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::FamilyModel(0x19, 0x21),
-  package_field: AM4_PACKAGE_FIELD,
+  package_field: Some(AM4_PACKAGE_FIELD),
   slots: &[0x0005_9954, 0x0005_9958],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const MATISSE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x0087_0F10),
-  package_field: AM4_PACKAGE_FIELD,
+  package_field: Some(AM4_PACKAGE_FIELD),
   slots: &[0x0005_9954, 0x0005_9958],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const CASTLE_PEAK: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x0083_0F10),
-  package_field: STRX4_PACKAGE_FIELD,
+  package_field: Some(STRX4_PACKAGE_FIELD),
   slots: &[
     0x0005_9954,
     0x0005_9958,
@@ -86,30 +123,46 @@ const CASTLE_PEAK: CcdRegisterMap = CcdRegisterMap {
     0x0005_996C,
     0x0005_9970,
   ],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 // Each specification independently pins these SMN words.
 const RAPHAEL: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00A6_0F12),
-  package_field: AM5_PACKAGE_FIELD,
+  package_field: Some(AM5_PACKAGE_FIELD),
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
 };
 
 const DRAGON_RANGE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00A6_0F12),
-  package_field: FL1_PACKAGE_FIELD,
+  package_field: Some(FL1_PACKAGE_FIELD),
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: true,
 };
 
 const GRANITE_RIDGE: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00B4_0F40),
-  package_field: AM5_PACKAGE_FIELD,
+  package_field: Some(AM5_PACKAGE_FIELD),
   slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: false,
+};
+
+const FIRE_RANGE: CcdRegisterMap = CcdRegisterMap {
+  processor: ProcessorMatch::Signature(0x00B4_0F40),
+  package_field: Some(FL1_PACKAGE_FIELD),
+  slots: &[0x0005_9B08, 0x0005_9B0C],
+  topology: PackageTopology::SinglePackage,
+  requires_module: true,
 };
 
 const GENOA_B1: CcdRegisterMap = CcdRegisterMap {
   processor: ProcessorMatch::Signature(0x00A1_0F11),
-  package_field: SP5_PACKAGE_FIELD,
+  package_field: Some(SP5_PACKAGE_FIELD),
   slots: &[
     0x0005_9B00,
     0x0005_9B04,
@@ -124,16 +177,43 @@ const GENOA_B1: CcdRegisterMap = CcdRegisterMap {
     0x0005_9B28,
     0x0005_9B2C,
   ],
+  topology: PackageTopology::SinglePackageCoveringActiveGroups,
+  requires_module: true,
 };
 
-const CCD_REGISTER_MAPS: [&CcdRegisterMap; 7] = [
+// The Storm Peak specification pins the same twelve words as Genoa B1 for
+// its own signature. The package field selects nothing for this model.
+const STORM_PEAK: CcdRegisterMap = CcdRegisterMap {
+  processor: ProcessorMatch::Signature(0x00A1_0F81),
+  package_field: None,
+  slots: &[
+    0x0005_9B00,
+    0x0005_9B04,
+    0x0005_9B08,
+    0x0005_9B0C,
+    0x0005_9B10,
+    0x0005_9B14,
+    0x0005_9B18,
+    0x0005_9B1C,
+    0x0005_9B20,
+    0x0005_9B24,
+    0x0005_9B28,
+    0x0005_9B2C,
+  ],
+  topology: PackageTopology::SinglePackageCoveringActiveGroups,
+  requires_module: true,
+};
+
+const CCD_REGISTER_MAPS: [&CcdRegisterMap; 9] = [
   &VERMEER,
   &RAPHAEL,
   &DRAGON_RANGE,
   &GRANITE_RIDGE,
+  &FIRE_RANGE,
   &MATISSE,
   &CASTLE_PEAK,
   &GENOA_B1,
+  &STORM_PEAK,
 ];
 
 /// Experimental target admitted by the CPU mechanism and a single physical
@@ -144,19 +224,12 @@ pub(crate) struct AmdCcdTarget(&'static CcdRegisterMap);
 impl AmdCcdTarget {
   pub(crate) fn detect() -> Option<Self> {
     let map = processor_register_map()?;
-    authorize_target(Some(map), || {
-      if *map == GENOA_B1 {
-        // The fixed boot-package route is only authorized if that package
-        // covers every active processor group in the same OS snapshot.
-        query_relationships(RelationAll, validate_active_single_package)
-      } else {
-        query_relationships(RelationProcessorPackage, validate_single_package_record)
-      }
-    })
+    let (relationship, validate) = map.topology.gate();
+    authorize_target(Some(map), || query_relationships(relationship, validate))
   }
 
   pub(crate) fn read(&self, client: &PawnIoClient) -> Vec<CpuCcdTemperature> {
-    self.read_with(|address| u32::try_from(client.read_smu_register(address).ok()?).ok())
+    self.read_with(|address| smu_word(client.read_smu_register(address)))
   }
 
   pub(crate) fn unavailable_readings(&self) -> Vec<CpuCcdTemperature> {
@@ -164,8 +237,7 @@ impl AmdCcdTarget {
   }
 
   pub(crate) fn readings_without_module(&self) -> Option<Vec<CpuCcdTemperature>> {
-    // Dragon Range and Genoa require a loaded module before exposing slots.
-    (*self.0 != DRAGON_RANGE && *self.0 != GENOA_B1).then(|| self.unavailable_readings())
+    (!self.0.requires_module).then(|| self.unavailable_readings())
   }
 
   /// Reads each authorized word once, in slot order, with no retries. A slot
@@ -187,6 +259,13 @@ impl AmdCcdTarget {
       })
       .collect()
   }
+}
+
+/// Whether `GetLogicalProcessorInformationEx(RelationProcessorPackage)`
+/// succeeds and returns exactly one physical package record. A failed query
+/// is not evidence of a single package.
+pub(super) fn is_single_physical_package() -> bool {
+  query_relationships(RelationProcessorPackage, validate_single_package_record).is_some()
 }
 
 /// The processor-side mechanism gates. The service also validates the
@@ -211,10 +290,16 @@ fn select_register_map(
   }
 
   let signature = read_leaf(1)?.eax;
-  let package_field = read_leaf(0x8000_0001)?.ebx >> 28;
-  CCD_REGISTER_MAPS
-    .into_iter()
-    .find(|map| map.processor.matches(signature) && map.package_field == package_field)
+  // The extended leaf is read only for a matching row that gates on it.
+  let mut package_field = None;
+  CCD_REGISTER_MAPS.into_iter().find(|map| {
+    map.processor.matches(signature)
+      && map.package_field.is_none_or(|expected| {
+        *package_field
+          .get_or_insert_with(|| read_leaf(0x8000_0001).map(|leaf| leaf.ebx >> 28))
+          == Some(expected)
+      })
+  })
 }
 
 fn authorize_target(
@@ -364,6 +449,12 @@ fn parse_active_group_masks(data: &[u8]) -> Option<HashMap<u16, usize>> {
   Some(masks)
 }
 
+/// A failed signed read, including a mutex that was denied or timed out
+/// before the request, leaves its slot without a word.
+fn smu_word(result: Result<u64, PawnIoError>) -> Option<u32> {
+  u32::try_from(result.ok()?).ok()
+}
+
 fn decode_ccd_temperature(value: u32) -> Option<f32> {
   if value == u32::MAX || value & (1 << 11) == 0 {
     return None;
@@ -391,15 +482,30 @@ pub(crate) fn synthetic_dragon_range_target() -> AmdCcdTarget {
 }
 
 #[cfg(test)]
+pub(crate) fn synthetic_fire_range_target() -> AmdCcdTarget {
+  authorize_target(Some(&FIRE_RANGE), || Some(())).unwrap()
+}
+
+#[cfg(test)]
 pub(crate) fn synthetic_genoa_target() -> AmdCcdTarget {
   authorize_target(Some(&GENOA_B1), || Some(())).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn synthetic_storm_peak_target() -> AmdCcdTarget {
+  authorize_target(Some(&STORM_PEAK), || Some(())).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
   use std::cell::RefCell;
 
+  use windows::Win32::Foundation::{E_ACCESSDENIED, WAIT_FAILED};
+
   use super::*;
+  use crate::infrastructure::providers::windows::pawn_io::client::{
+    ACCESS_PCI_MUTEX, MutexError,
+  };
 
   #[test]
   fn no_processor_and_package_select_more_than_one_register_map() {
@@ -414,10 +520,12 @@ mod tests {
             map.processor == other.processor
           }
         };
-        assert!(
-          !overlaps || map.package_field != other.package_field,
-          "{map:?} overlaps {other:?}"
-        );
+        // A row without a package gate accepts every package field.
+        let disjoint_packages = match (map.package_field, other.package_field) {
+          (Some(field), Some(other_field)) => field != other_field,
+          _ => false,
+        };
+        assert!(!overlaps || disjoint_packages, "{map:?} overlaps {other:?}");
       }
     }
   }
@@ -598,6 +706,190 @@ mod tests {
     }
   }
 
+  const RYZEN_9_9955HX: &[u8] = b"AMD Ryzen 9 9955HX 16-Core Processor";
+  const FIRE_RANGE_WORDS: [u64; 2] = [0x0005_9B08, 0x0005_9B0C];
+
+  fn fire_range_identity(package: u32, brand: Option<&'static [u8]>) -> Identity {
+    Identity {
+      vendor: AMD,
+      signature: GRANITE_RIDGE_B0,
+      package,
+      brand,
+    }
+  }
+
+  fn slot_temperatures(readings: &[CpuCcdTemperature]) -> Vec<(u8, u8, Option<f32>)> {
+    readings
+      .iter()
+      .map(|reading| {
+        (
+          reading.package_index,
+          reading.ccd_slot,
+          reading.temperature_celsius,
+        )
+      })
+      .collect()
+  }
+
+  /// Fire Range rev 1, Synthetic fixture acceptance row 1 (admission). The
+  /// gate never requests a brand leaf, so a changed, absent or desktop
+  /// name cannot change it. No laptop or firmware identity is an input.
+  #[test]
+  fn fire_range_fl1_selects_its_map_without_reading_the_name() {
+    for brand in [
+      Some(RYZEN_9_9955HX),
+      Some(b"AMD Ryzen 9 9955HX3D 16-Core Processor".as_slice()),
+      Some(b"AMD Ryzen 9 9850HX 12-Core Processor".as_slice()),
+      Some(b"AMD Ryzen 9 9950X 16-Core Processor".as_slice()),
+      None,
+    ] {
+      let (map, requested) = identify(&fire_range_identity(FL1, brand));
+      assert_eq!(map, Some(&FIRE_RANGE), "name {brand:?}");
+      assert_eq!(requested, [0, 1, 0x8000_0001]);
+    }
+  }
+
+  /// Fire Range rev 1, fixture rows 2 and 3. Field 0 stays with Granite
+  /// Ridge, field 1 is Fire Range, and every other field is outside both.
+  /// Only EBX bits 31:28 select the package.
+  #[test]
+  fn fire_range_signature_routes_each_package_field_to_at_most_one_scope() {
+    for field in 0..=0xf_u32 {
+      let expected = match field {
+        0 => Some(&GRANITE_RIDGE),
+        1 => Some(&FIRE_RANGE),
+        _ => None,
+      };
+      for low_bits in [0, 0x0fff_ffff] {
+        let package = (field << 28) | low_bits;
+        let (map, requested) =
+          identify(&fire_range_identity(package, Some(RYZEN_9_9955HX)));
+        assert_eq!(map, expected, "EBX {package:#010x}");
+        assert_eq!(requested, [0, 1, 0x8000_0001]);
+      }
+    }
+  }
+
+  /// Fire Range rev 1, fixture rows 1 and 4 (topology and requests). One
+  /// package record admits the target. The only CCD requests are the two
+  /// fixed words, once each, decoded to 40 °C and 54 °C.
+  #[test]
+  fn fire_range_reads_two_fixed_words_on_exactly_one_package() {
+    let (map, _) = identify(&fire_range_identity(FL1, None));
+    let first = package_record(&[(0, 0xffff)]);
+    let second = package_record(&[(0, 0xffff_0000)]);
+    for refused in [
+      [first.as_slice(), second.as_slice()].concat(),
+      package_record(&[(0, 1), (0, 2)]),
+      package_record(&[]),
+      Vec::new(),
+    ] {
+      assert!(
+        authorize_target(map, || validate_single_package_record(&refused)).is_none()
+      );
+    }
+
+    let target =
+      authorize_target(map, || validate_single_package_record(&first)).unwrap();
+    let mut addresses = Vec::new();
+    let readings = target.read_with(|address| {
+      addresses.push(address);
+      match address {
+        0x0005_9B08 => Some(0x0AC8),
+        0x0005_9B0C => Some(0x0B38),
+        _ => panic!("unexpected Fire Range address: {address:#x}"),
+      }
+    });
+    assert_eq!(addresses, FIRE_RANGE_WORDS);
+    assert_eq!(
+      slot_temperatures(&readings),
+      [(0, 1, Some(40.0)), (0, 2, Some(54.0))]
+    );
+  }
+
+  /// Fire Range rev 1, fixture row 6 in both slot positions. The boundary
+  /// values survive and one increment beyond either limit is unavailable.
+  #[test]
+  fn fire_range_slots_keep_the_plausibility_limits_in_either_position() {
+    let target = synthetic_fire_range_target();
+    for (word, expected) in [
+      (0x0988, Some(0.0)),
+      (0x0848, Some(-40.0)),
+      (0x0D48, Some(120.0)),
+      (0x0847, None),
+      (0x0D49, None),
+    ] {
+      let mut words = [Some(word), Some(0x0AC8)].into_iter();
+      assert_eq!(
+        slot_temperatures(&target.read_with(|_| words.next().unwrap())),
+        [(0, 1, expected), (0, 2, Some(40.0))]
+      );
+      let mut words = [Some(0x0AC8), Some(word)].into_iter();
+      assert_eq!(
+        slot_temperatures(&target.read_with(|_| words.next().unwrap())),
+        [(0, 1, Some(40.0)), (0, 2, expected)]
+      );
+    }
+  }
+
+  /// Fire Range rev 1, fixture row 7 (mutex). A denied or timed-out
+  /// `Global\Access_PCI` acquisition fails that slot's signed request. The
+  /// slot keeps its identity without a temperature, the sibling survives,
+  /// and nothing is retried, in both slot orders.
+  #[test]
+  fn fire_range_mutex_failure_leaves_only_its_slot_unavailable() {
+    let target = synthetic_fire_range_target();
+    let denied = windows::core::Error::from_hresult(E_ACCESSDENIED);
+    for failure in [
+      MutexError::Timeout {
+        name: ACCESS_PCI_MUTEX,
+      },
+      MutexError::OpenOrCreate {
+        name: ACCESS_PCI_MUTEX,
+        open: denied.clone(),
+        create: denied,
+      },
+      MutexError::Wait {
+        name: ACCESS_PCI_MUTEX,
+        wait: WAIT_FAILED,
+      },
+    ] {
+      for (locked, expected) in [
+        (FIRE_RANGE_WORDS[0], [(0, 1, None), (0, 2, Some(54.0))]),
+        (FIRE_RANGE_WORDS[1], [(0, 1, Some(54.0)), (0, 2, None)]),
+      ] {
+        let mut attempts = Vec::new();
+        let readings = target.read_with(|address| {
+          attempts.push(address);
+          smu_word(if address == locked {
+            Err(PawnIoError::Mutex(failure.clone()))
+          } else {
+            Ok(0x0B38)
+          })
+        });
+        assert_eq!(attempts, FIRE_RANGE_WORDS, "{failure}");
+        assert_eq!(slot_temperatures(&readings), expected, "{failure}");
+      }
+    }
+  }
+
+  /// Fire Range rev 1, fixture row 7 (module). Without the signed module
+  /// the profile returns no target, unlike Granite Ridge on the same
+  /// signature, which keeps its slots unavailable.
+  #[test]
+  fn fire_range_returns_no_target_without_the_module() {
+    assert!(
+      synthetic_fire_range_target()
+        .readings_without_module()
+        .is_none()
+    );
+    let granite_ridge = authorize_target(Some(&GRANITE_RIDGE), || Some(())).unwrap();
+    assert_eq!(
+      granite_ridge.readings_without_module(),
+      Some(granite_ridge.unavailable_readings())
+    );
+  }
+
   #[test]
   fn other_dies_vendors_and_packages_are_rejected_regardless_of_name() {
     assert_eq!(effective_family_model(CEZANNE), (0x19, 0x50));
@@ -618,10 +910,12 @@ mod tests {
       (INTEL, GENOA_B1_SIGNATURE, SP5),
       (INTEL, RAPHAEL_B2, 0),
       (INTEL, RAPHAEL_B2, FL1),
-      (AMD, GRANITE_RIDGE_B0, 0x1000_0000), // Fire Range FL1
       (AMD, GRANITE_RIDGE_B0, NOT_AM4),
-      (AMD, 0x00b4_0f41, 0), // Granite Ridge B1
+      (AMD, 0x00b4_0f41, 0),   // Granite Ridge B1
+      (AMD, 0x00b4_0f41, FL1), // Stepping 1 is outside Fire Range rev 1
+      (AMD, OTHER_FAMILY_1AH, FL1),
       (INTEL, GRANITE_RIDGE_B0, 0),
+      (INTEL, GRANITE_RIDGE_B0, FL1),
       (AMD, 0x0087_0f11, AM4), // Matisse with a different stepping
       (AMD, MATISSE_B0, STRX4),
       (INTEL, MATISSE_B0, AM4),
@@ -658,6 +952,7 @@ mod tests {
       (RAPHAEL_B2, 0),
       (RAPHAEL_B2, FL1),
       (GRANITE_RIDGE_B0, 0),
+      (GRANITE_RIDGE_B0, FL1),
       (MATISSE_B0, AM4),
       (CASTLE_PEAK_B0, STRX4),
       (GENOA_B1_SIGNATURE, SP5),
@@ -1031,6 +1326,7 @@ mod tests {
       (&RAPHAEL, [0x0005_9B08, 0x0005_9B0C]),
       (&DRAGON_RANGE, [0x0005_9B08, 0x0005_9B0C]),
       (&GRANITE_RIDGE, [0x0005_9B08, 0x0005_9B0C]),
+      (&FIRE_RANGE, [0x0005_9B08, 0x0005_9B0C]),
     ] {
       let target =
         authorize_target(Some(map), || validate_single_package_record(&package)).unwrap();
@@ -1063,6 +1359,369 @@ mod tests {
         target.read_with(|_| None),
         "failed requests preserve both fixed positions"
       );
+    }
+  }
+
+  const STORM_PEAK_SIGNATURE: u32 = 0x00a1_0f81;
+  const STORM_PEAK_PACKAGE_FIELD_8: u32 = 0x8000_0000;
+  const STORM_PEAK_WORDS: [u64; 12] = [
+    0x0005_9B00,
+    0x0005_9B04,
+    0x0005_9B08,
+    0x0005_9B0C,
+    0x0005_9B10,
+    0x0005_9B14,
+    0x0005_9B18,
+    0x0005_9B1C,
+    0x0005_9B20,
+    0x0005_9B24,
+    0x0005_9B28,
+    0x0005_9B2C,
+  ];
+  const STORM_PEAK_NAMES: [Option<&[u8]>; 6] = [
+    Some(b"AMD Ryzen Threadripper PRO 7975WX 32-Cores"),
+    Some(b"AMD Ryzen Threadripper PRO 7995WX 96-Cores"),
+    Some(b"AMD Ryzen Threadripper 7960X 24-Cores"),
+    Some(b"AMD Ryzen Threadripper 7980X 64-Cores"),
+    Some(b"AMD EPYC 9124 16-Core Processor"),
+    None,
+  ];
+
+  fn storm_peak_identity(package: u32, brand: Option<&'static [u8]>) -> Identity {
+    Identity {
+      vendor: AMD,
+      signature: STORM_PEAK_SIGNATURE,
+      package,
+      brand,
+    }
+  }
+
+  /// The validator the selected Storm Peak map applies to one OS snapshot of
+  /// every relationship, as `AmdCcdTarget::detect` queries it.
+  fn storm_peak_topology_gate(map: Option<&'static CcdRegisterMap>) -> TopologyValidator {
+    let (relationship, validate) = map.unwrap().topology.gate();
+    assert_eq!(relationship, RelationAll);
+    validate
+  }
+
+  /// Authorizes Storm Peak through its topology gate with one package whose
+  /// group masks equal the active groups.
+  fn storm_peak_target_on(active_masks: &[usize]) -> AmdCcdTarget {
+    let (map, _) = identify(&storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, None));
+    let validate = storm_peak_topology_gate(map);
+    let package_masks: Vec<_> = active_masks
+      .iter()
+      .enumerate()
+      .map(|(group, &mask)| (group as u16, mask))
+      .collect();
+    let topology = [
+      package_record(&package_masks),
+      active_group_record(active_masks),
+    ]
+    .concat();
+    authorize_target(map, || validate(&topology)).unwrap()
+  }
+
+  /// `(package_index, ccd_slot, temperature_celsius)` for each position.
+  type SlotTemperatures = Vec<(u8, u8, Option<f32>)>;
+
+  /// Reads one Storm Peak sample and records the requested addresses.
+  fn read_storm_peak(
+    target: &AmdCcdTarget,
+    mut word: impl FnMut(usize) -> Option<u32>,
+  ) -> (Vec<u64>, SlotTemperatures) {
+    let mut addresses = Vec::new();
+    let readings = target.read_with(|address| {
+      let position = STORM_PEAK_WORDS
+        .iter()
+        .position(|&approved| approved == address)
+        .unwrap_or_else(|| panic!("unexpected Storm Peak address: {address:#x}"));
+      addresses.push(address);
+      word(position + 1)
+    });
+    (addresses, slot_temperatures(&readings))
+  }
+
+  fn storm_peak_expected(valid: &[(u8, f32)]) -> SlotTemperatures {
+    (1..=12)
+      .map(|slot| {
+        let temperature = valid
+          .iter()
+          .find(|(position, _)| *position == slot)
+          .map(|&(_, temperature)| temperature);
+        (0, slot, temperature)
+      })
+      .collect()
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 1. The exact
+  /// signature admits the target without reading the brand string or the
+  /// package field, so a changed, absent, PRO or non-PRO name cannot change
+  /// admission. No workstation or board identity is an input. The twelve
+  /// approved words are requested once each in order.
+  #[test]
+  fn storm_peak_reads_twelve_fixed_words_without_reading_the_name() {
+    for brand in STORM_PEAK_NAMES {
+      let (map, requested) =
+        identify(&storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, brand));
+      assert_eq!(map, Some(&STORM_PEAK), "name {brand:?}");
+      assert_eq!(requested, [0, 1]);
+    }
+    // Every approved word lies in the signed module's SMN read window.
+    assert!(
+      STORM_PEAK_WORDS
+        .iter()
+        .all(|address| (0x0005_6000..=0x0005_AFFF).contains(address))
+    );
+
+    let target = storm_peak_target_on(&[0xffff_ffff]);
+    let (addresses, readings) = read_storm_peak(&target, |position| {
+      Some(match position {
+        1 => 0x0AC8,
+        2 => 0x0B38,
+        3 => 0x0B00,
+        4 => 0x0AC4,
+        _ => 0,
+      })
+    });
+    assert_eq!(addresses, STORM_PEAK_WORDS);
+    assert_eq!(
+      readings,
+      storm_peak_expected(&[(1, 40.0), (2, 54.0), (3, 47.0), (4, 39.5)])
+    );
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 2. One package
+  /// spanning three processor groups with 192 active logical processors is
+  /// admitted, and valid values at positions 1, 9 and 12 keep their own
+  /// positions with every hole unavailable.
+  #[test]
+  fn storm_peak_keeps_sparse_positions_on_one_package_across_three_groups() {
+    // Three full 64-processor groups on x86-64.
+    let masks = [usize::MAX; 3];
+    assert_eq!(masks.iter().map(|mask| mask.count_ones()).sum::<u32>(), 192);
+    let target = storm_peak_target_on(&masks);
+    let (addresses, readings) = read_storm_peak(&target, |position| {
+      Some(match position {
+        1 => 0x0AC8,
+        9 => 0x0B38,
+        12 => 0x0B00,
+        _ => 0x02C8,
+      })
+    });
+    assert_eq!(addresses, STORM_PEAK_WORDS);
+    assert_eq!(
+      readings,
+      storm_peak_expected(&[(1, 40.0), (9, 54.0), (12, 47.0)])
+    );
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 3. Genoa B1 with
+  /// package field 4 stays with the Genoa B1 profile.
+  #[test]
+  fn genoa_b1_is_not_admitted_by_the_storm_peak_profile() {
+    let (map, requested) = identify(&Identity {
+      vendor: AMD,
+      signature: GENOA_B1_SIGNATURE,
+      package: SP5,
+      brand: Some(b"AMD EPYC 9124 16-Core Processor"),
+    });
+    assert_eq!(map, Some(&GENOA_B1));
+    assert_ne!(map, Some(&STORM_PEAK));
+    assert_eq!(requested, [0, 1, 0x8000_0001]);
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 4. Every package
+  /// field, including the observed 8, SP5 field 4 and 0, and an unavailable
+  /// extended leaf leave admission and results unchanged. The profile never
+  /// requests the extended leaf.
+  #[test]
+  fn storm_peak_admission_ignores_the_package_field_and_extended_leaf() {
+    let baseline = read_storm_peak(&storm_peak_target_on(&[0xff]), |_| Some(0x0AC8));
+    for field in 0..=0xf_u32 {
+      for low_bits in [0, 0x0fff_ffff] {
+        let package = (field << 28) | low_bits;
+        let (map, requested) = identify(&storm_peak_identity(package, None));
+        assert_eq!(map, Some(&STORM_PEAK), "EBX {package:#010x}");
+        assert_eq!(requested, [0, 1]);
+      }
+    }
+
+    let identity = storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, None);
+    let map = select_register_map(|leaf| {
+      (leaf != 0x8000_0001).then(|| identity.leaf(leaf)).flatten()
+    });
+    assert_eq!(map, Some(&STORM_PEAK));
+    let validate = storm_peak_topology_gate(map);
+    let target = authorize_target(map, || {
+      validate(&[package_record(&[(0, 0xff)]), active_group_record(&[0xff])].concat())
+    })
+    .unwrap();
+    assert_eq!(read_storm_peak(&target, |_| Some(0x0AC8)), baseline);
+
+    // The vendor and signature leaves remain required.
+    for missing in [0, 1] {
+      assert!(
+        select_register_map(|leaf| (leaf != missing).then(|| identity.leaf(leaf))?)
+          .is_none()
+      );
+    }
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 5. Other model
+  /// `0x18` steppings, family `0x19` model `0x08`, family `0x1A` model
+  /// `0x08` and another vendor select no map. Unknown, malformed,
+  /// incomplete or multiple package records return no target, so no CCD
+  /// request can be made.
+  #[test]
+  fn storm_peak_rejects_other_identities_and_ambiguous_packages() {
+    const CHAGALL: u32 = 0x00a0_0f82;
+    const SHIMADA_PEAK: u32 = 0x00b0_0f81;
+    assert_eq!(effective_family_model(STORM_PEAK_SIGNATURE), (0x19, 0x18));
+    assert_eq!(effective_family_model(CHAGALL), (0x19, 0x08));
+    assert_eq!(effective_family_model(SHIMADA_PEAK), (0x1a, 0x08));
+
+    for (vendor, signature) in [
+      (AMD, 0x00a1_0f80),
+      (AMD, 0x00a1_0f82),
+      (AMD, CHAGALL),
+      (AMD, SHIMADA_PEAK),
+      (INTEL, STORM_PEAK_SIGNATURE),
+    ] {
+      for package in [STORM_PEAK_PACKAGE_FIELD_8, SP5, 0] {
+        for brand in STORM_PEAK_NAMES {
+          let (map, requested) = identify(&Identity {
+            vendor,
+            signature,
+            package,
+            brand,
+          });
+          assert!(map.is_none(), "signature {signature:#010x}, name {brand:?}");
+          assert!(requested.iter().all(|leaf| !BRAND_LEAVES.contains(leaf)));
+        }
+      }
+    }
+
+    let (map, _) = identify(&storm_peak_identity(STORM_PEAK_PACKAGE_FIELD_8, None));
+    let validate = storm_peak_topology_gate(map);
+    let groups = active_group_record(&[usize::MAX, usize::MAX, usize::MAX]);
+    let package = package_record(&[(0, usize::MAX), (1, usize::MAX), (2, usize::MAX)]);
+    let second_package = package_record(&[(2, 1)]);
+    let missing_group = package_record(&[(0, usize::MAX), (1, usize::MAX)]);
+    for records in [
+      Vec::new(),
+      groups.clone(),
+      package.clone(),
+      [&groups[..], &package[..package.len() - 1]].concat(),
+      [&groups[..], &missing_group[..]].concat(),
+      [&groups[..], &package[..], &second_package[..]].concat(),
+      [&groups[..], &package_record(&[])[..]].concat(),
+    ] {
+      assert!(authorize_target(map, || validate(&records)).is_none());
+    }
+    assert!(authorize_target(map, || None).is_none());
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 6. A failed read,
+  /// zero word, all-ones word or clear bit 11 at the first, a middle or the
+  /// last position leaves only that position unavailable, including when a
+  /// position that was valid on an earlier sample turns invalid.
+  #[test]
+  fn storm_peak_positions_fail_independently_across_samples() {
+    let target = synthetic_storm_peak_target();
+    let all_valid: Vec<_> = (1..=12).map(|slot| (slot, 40.0)).collect();
+    for failed in [1_u8, 6, 12] {
+      let (_, earlier) = read_storm_peak(&target, |_| Some(0x0AC8));
+      assert_eq!(earlier, storm_peak_expected(&all_valid));
+      for invalid in [None, Some(0), Some(u32::MAX), Some(0x02C8)] {
+        let (addresses, later) = read_storm_peak(&target, |position| {
+          if position == usize::from(failed) {
+            invalid
+          } else {
+            Some(0x0AC8)
+          }
+        });
+        assert_eq!(addresses, STORM_PEAK_WORDS);
+        let expected: Vec<_> = all_valid
+          .iter()
+          .copied()
+          .filter(|&(slot, _)| slot != failed)
+          .collect();
+        assert_eq!(
+          later,
+          storm_peak_expected(&expected),
+          "position {failed}, word {invalid:?}"
+        );
+      }
+    }
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 7. The plausibility
+  /// limits are inclusive, one increment outside either limit is
+  /// unavailable, and the bit-11-set word decoding to 148.625 °C is
+  /// unavailable in its own position.
+  #[test]
+  fn storm_peak_positions_keep_the_plausibility_limits() {
+    assert_eq!((0x0E2D & 0x7ff) as f32 * 0.125 - 49.0, 148.625);
+    let words = [0x0988, 0x0848, 0x0D48, 0x0847, 0x0D49, 0x0E2D];
+    let (_, readings) = read_storm_peak(&synthetic_storm_peak_target(), |position| {
+      Some(words.get(position - 1).copied().unwrap_or(0x0AC8))
+    });
+    assert_eq!(
+      readings,
+      storm_peak_expected(&[
+        (1, 0.0),
+        (2, -40.0),
+        (3, 120.0),
+        (7, 40.0),
+        (8, 40.0),
+        (9, 40.0),
+        (10, 40.0),
+        (11, 40.0),
+        (12, 40.0),
+      ])
+    );
+  }
+
+  /// Storm Peak rev 1, Synthetic fixture acceptance row 8. Without the
+  /// signed module the profile returns no target. A denied or timed-out
+  /// `Global\Access_PCI` acquisition fails only that position's request,
+  /// which is attempted once and not retried, and the siblings survive.
+  #[test]
+  fn storm_peak_module_and_mutex_failures_stay_scoped() {
+    let target = synthetic_storm_peak_target();
+    assert!(target.readings_without_module().is_none());
+
+    let denied = windows::core::Error::from_hresult(E_ACCESSDENIED);
+    for failure in [
+      MutexError::Timeout {
+        name: ACCESS_PCI_MUTEX,
+      },
+      MutexError::OpenOrCreate {
+        name: ACCESS_PCI_MUTEX,
+        open: denied.clone(),
+        create: denied,
+      },
+      MutexError::Wait {
+        name: ACCESS_PCI_MUTEX,
+        wait: WAIT_FAILED,
+      },
+    ] {
+      for locked in [1_u8, 6, 12] {
+        let (addresses, readings) = read_storm_peak(&target, |position| {
+          smu_word(if position == usize::from(locked) {
+            Err(PawnIoError::Mutex(failure.clone()))
+          } else {
+            Ok(0x0B38)
+          })
+        });
+        assert_eq!(addresses, STORM_PEAK_WORDS, "{failure}");
+        let expected: Vec<_> = (1..=12)
+          .filter(|&slot| slot != locked)
+          .map(|slot| (slot, 54.0))
+          .collect();
+        assert_eq!(readings, storm_peak_expected(&expected), "{failure}");
+      }
     }
   }
 }

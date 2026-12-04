@@ -20,7 +20,13 @@ fn close_to_tray_available_for_command(
 #[tauri::command]
 #[specta::specta]
 pub async fn restart_app(app_handle: tauri::AppHandle) {
-  crate::services::system_service::restart_app(&app_handle).await;
+  if let Err(error) = crate::services::system_service::restart_app(&app_handle).await {
+    crate::log_error!(
+      "Failed to restart application",
+      "commands::system::restart_app",
+      Some(error)
+    );
+  }
 }
 
 /// Returns whether the current process is running with administrator privileges.

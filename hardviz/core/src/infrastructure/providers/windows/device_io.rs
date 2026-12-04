@@ -3,7 +3,7 @@ use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::ffi::c_void;
-use std::mem::size_of;
+use std::mem::{align_of, offset_of, size_of};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -22,13 +22,51 @@ const MAX_PHYSICAL_DRIVES: usize = 32;
 const NVME_HEALTH_LOG_MIN_LEN: usize = 192;
 const NVME_HEALTH_LOG_LEN: usize = 512;
 const NVME_HEALTH_INFO_LOG_PAGE: u32 = 0x02;
-const STORAGE_PROPERTY_QUERY_ADDITIONAL_PARAMETERS_OFFSET: usize = 8;
 const PROTOCOL_SPECIFIC_DATA_OFFSET: usize =
-  std::mem::offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, ProtocolSpecificData);
+  offset_of!(STORAGE_PROTOCOL_DATA_DESCRIPTOR, ProtocolSpecificData);
 const PROTOCOL_DATA_OFFSET_FIELD: usize = PROTOCOL_SPECIFIC_DATA_OFFSET
-  + std::mem::offset_of!(STORAGE_PROTOCOL_SPECIFIC_DATA, ProtocolDataOffset);
+  + offset_of!(STORAGE_PROTOCOL_SPECIFIC_DATA, ProtocolDataOffset);
 const PROTOCOL_DATA_LENGTH_FIELD: usize = PROTOCOL_SPECIFIC_DATA_OFFSET
-  + std::mem::offset_of!(STORAGE_PROTOCOL_SPECIFIC_DATA, ProtocolDataLength);
+  + offset_of!(STORAGE_PROTOCOL_SPECIFIC_DATA, ProtocolDataLength);
+
+/// Aligned in/out buffer for `IOCTL_STORAGE_QUERY_PROPERTY` protocol-specific
+/// NVMe health log queries. Matches `STORAGE_PROPERTY_QUERY` followed
+/// immediately by `STORAGE_PROTOCOL_SPECIFIC_DATA` and the 512-byte log page.
+#[repr(C)]
+struct NvmeHealthLogQueryBuffer {
+  property_id: i32,
+  query_type: i32,
+  protocol: STORAGE_PROTOCOL_SPECIFIC_DATA,
+  payload: [u8; NVME_HEALTH_LOG_LEN],
+}
+
+const _: () = {
+  assert!(
+    offset_of!(NvmeHealthLogQueryBuffer, property_id)
+      == offset_of!(STORAGE_PROPERTY_QUERY, PropertyId)
+  );
+  assert!(
+    offset_of!(NvmeHealthLogQueryBuffer, query_type)
+      == offset_of!(STORAGE_PROPERTY_QUERY, QueryType)
+  );
+  assert!(
+    offset_of!(NvmeHealthLogQueryBuffer, protocol)
+      == offset_of!(STORAGE_PROPERTY_QUERY, AdditionalParameters)
+  );
+  assert!(align_of::<NvmeHealthLogQueryBuffer>() >= align_of::<STORAGE_PROPERTY_QUERY>());
+  assert!(
+    align_of::<NvmeHealthLogQueryBuffer>()
+      >= align_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>()
+  );
+  assert!(
+    align_of::<NvmeHealthLogQueryBuffer>()
+      >= align_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>()
+  );
+  assert!(
+    size_of::<NvmeHealthLogQueryBuffer>()
+      >= size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + NVME_HEALTH_LOG_LEN
+  );
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -136,6 +174,7 @@ pub(crate) fn nvme_health_log_to_smart_disk_info(
   let available_spare = raw[3] as u64;
   let available_spare_threshold = raw[4] as u64;
   let percentage_used = raw[5] as u64;
+  let data_units_written = read_u128_as_u64(raw, 48);
   let power_cycles = read_u128_as_u64(raw, 112);
   let power_on_hours = read_u128_as_u64(raw, 128);
   let unsafe_shutdowns = read_u128_as_u64(raw, 144);
@@ -160,13 +199,11 @@ pub(crate) fn nvme_health_log_to_smart_disk_info(
     power_cycle_count: power_cycles,
     attributes: vec![
       nvme_attr("Critical Warning", critical_warning),
-      nvme_attr(
-        "Temperature",
-        temperature_celsius.unwrap_or_default() as u64,
-      ),
+      nvme_temp_attr(temperature_celsius),
       nvme_attr("Available Spare", available_spare),
       nvme_attr("Available Spare Threshold", available_spare_threshold),
       nvme_attr("Percentage Used", percentage_used),
+      nvme_attr_opt("Data Units Written", data_units_written),
       nvme_attr_opt("Power Cycles", power_cycles),
       nvme_attr_opt("Power-On Hours", power_on_hours),
       nvme_attr_opt("Unsafe Shutdowns", unsafe_shutdowns),
@@ -265,48 +302,34 @@ impl Drop for StorageHandle {
 
 fn query_nvme_health_log(handle: HANDLE) -> Result<Vec<u8>, String> {
   let protocol_data_offset = size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>();
-  let buffer_len = STORAGE_PROPERTY_QUERY_ADDITIONAL_PARAMETERS_OFFSET
-    + protocol_data_offset
-    + NVME_HEALTH_LOG_LEN;
-  let mut buffer = vec![0_u8; buffer_len];
-
-  let query = buffer.as_mut_ptr().cast::<STORAGE_PROPERTY_QUERY>();
-  unsafe {
-    (*query).PropertyId = StorageDeviceProtocolSpecificProperty;
-    (*query).QueryType = PropertyStandardQuery;
-  }
-
-  let protocol = unsafe {
-    buffer
-      .as_mut_ptr()
-      .add(STORAGE_PROPERTY_QUERY_ADDITIONAL_PARAMETERS_OFFSET)
-      .cast::<STORAGE_PROTOCOL_SPECIFIC_DATA>()
+  let buffer_len = size_of::<NvmeHealthLogQueryBuffer>();
+  // Zero-initialize the entire `#[repr(C)]` struct so every byte (including
+  // any struct padding) is initialized before viewing the output as `&[u8]`.
+  let mut buffer: NvmeHealthLogQueryBuffer = unsafe { std::mem::zeroed() };
+  buffer.property_id = StorageDeviceProtocolSpecificProperty.0;
+  buffer.query_type = PropertyStandardQuery.0;
+  buffer.protocol = STORAGE_PROTOCOL_SPECIFIC_DATA {
+    ProtocolType: ProtocolTypeNvme,
+    DataType: NVMeDataTypeLogPage.0 as u32,
+    ProtocolDataRequestValue: NVME_HEALTH_INFO_LOG_PAGE,
+    ProtocolDataRequestSubValue: 0,
+    ProtocolDataOffset: protocol_data_offset as u32,
+    ProtocolDataLength: NVME_HEALTH_LOG_LEN as u32,
+    FixedProtocolReturnData: 0,
+    ProtocolDataRequestSubValue2: 0,
+    ProtocolDataRequestSubValue3: 0,
+    ProtocolDataRequestSubValue4: 0,
   };
-  unsafe {
-    *protocol = STORAGE_PROTOCOL_SPECIFIC_DATA {
-      ProtocolType: ProtocolTypeNvme,
-      DataType: NVMeDataTypeLogPage.0 as u32,
-      ProtocolDataRequestValue: NVME_HEALTH_INFO_LOG_PAGE,
-      ProtocolDataRequestSubValue: 0,
-      ProtocolDataOffset: protocol_data_offset as u32,
-      ProtocolDataLength: NVME_HEALTH_LOG_LEN as u32,
-      FixedProtocolReturnData: 0,
-      ProtocolDataRequestSubValue2: 0,
-      ProtocolDataRequestSubValue3: 0,
-      ProtocolDataRequestSubValue4: 0,
-    };
-  }
 
   let mut bytes_returned = 0_u32;
-  let input_ptr = buffer.as_ptr().cast::<c_void>();
-  let output_ptr = buffer.as_mut_ptr().cast::<c_void>();
+  let buffer_ptr = (&mut buffer as *mut NvmeHealthLogQueryBuffer).cast::<c_void>();
   unsafe {
     DeviceIoControl(
       handle,
       IOCTL_STORAGE_QUERY_PROPERTY,
-      Some(input_ptr),
+      Some(buffer_ptr.cast_const()),
       buffer_len as u32,
-      Some(output_ptr),
+      Some(buffer_ptr),
       buffer_len as u32,
       Some(&mut bytes_returned),
       None,
@@ -314,7 +337,13 @@ fn query_nvme_health_log(handle: HANDLE) -> Result<Vec<u8>, String> {
   }
   .map_err(|e| format!("DeviceIoControl NVMe health log query failed: {e:?}"))?;
 
-  extract_nvme_health_log(&buffer, bytes_returned)
+  let raw_bytes = unsafe {
+    std::slice::from_raw_parts(
+      (&buffer as *const NvmeHealthLogQueryBuffer).cast::<u8>(),
+      buffer_len,
+    )
+  };
+  extract_nvme_health_log(raw_bytes, bytes_returned)
 }
 
 fn extract_nvme_health_log(
@@ -322,16 +351,18 @@ fn extract_nvme_health_log(
   bytes_returned: u32,
 ) -> Result<Vec<u8>, String> {
   let descriptor_len = size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>();
-  if (bytes_returned as usize) < descriptor_len {
+  let returned_len = bytes_returned as usize;
+  if returned_len < descriptor_len || returned_len > buffer.len() {
     return Err(format!(
-      "DeviceIoControl NVMe health log query returned too few bytes: {bytes_returned}"
+      "DeviceIoControl NVMe health log query returned invalid byte count: {bytes_returned}"
     ));
   }
+  let returned = &buffer[..returned_len];
 
   // Per the IOCTL_STORAGE_QUERY_PROPERTY protocol query contract, the storage
   // stack reports both Version and Size as sizeof(STORAGE_PROTOCOL_DATA_DESCRIPTOR).
-  let version = read_u32(buffer, 0).unwrap_or_default();
-  let size = read_u32(buffer, 4).unwrap_or_default();
+  let version = read_u32(returned, 0).unwrap_or_default();
+  let size = read_u32(returned, 4).unwrap_or_default();
   if version as usize != descriptor_len || size as usize != descriptor_len {
     return Err(format!(
       "DeviceIoControl NVMe health log descriptor is invalid: version {version}, size {size}, expected {descriptor_len}"
@@ -339,9 +370,9 @@ fn extract_nvme_health_log(
   }
 
   let protocol_data_offset =
-    read_u32(buffer, PROTOCOL_DATA_OFFSET_FIELD).unwrap_or_default() as usize;
+    read_u32(returned, PROTOCOL_DATA_OFFSET_FIELD).unwrap_or_default() as usize;
   let protocol_data_len =
-    read_u32(buffer, PROTOCOL_DATA_LENGTH_FIELD).unwrap_or_default() as usize;
+    read_u32(returned, PROTOCOL_DATA_LENGTH_FIELD).unwrap_or_default() as usize;
   if protocol_data_offset < size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>() {
     return Err(format!(
       "DeviceIoControl NVMe health log descriptor has invalid data offset {protocol_data_offset}"
@@ -349,21 +380,42 @@ fn extract_nvme_health_log(
   }
 
   // ProtocolDataOffset is relative to the start of STORAGE_PROTOCOL_SPECIFIC_DATA.
-  let data_offset = PROTOCOL_SPECIFIC_DATA_OFFSET + protocol_data_offset;
-  let data_len = protocol_data_len.min(NVME_HEALTH_LOG_LEN);
-  let data = buffer
-    .get(data_offset..data_offset + data_len)
+  let data_offset = PROTOCOL_SPECIFIC_DATA_OFFSET
+    .checked_add(protocol_data_offset)
     .ok_or_else(|| {
       format!(
-        "DeviceIoControl NVMe health log data is out of range: offset {data_offset}, length {data_len}"
+        "DeviceIoControl NVMe health log descriptor offset overflow: {protocol_data_offset}"
       )
     })?;
+  let data_len = protocol_data_len.min(NVME_HEALTH_LOG_LEN);
+  let data_end = data_offset.checked_add(data_len).ok_or_else(|| {
+    format!(
+      "DeviceIoControl NVMe health log data range overflow: offset {data_offset}, length {data_len}"
+    )
+  })?;
+  let data = returned.get(data_offset..data_end).ok_or_else(|| {
+    format!(
+      "DeviceIoControl NVMe health log data is out of range: offset {data_offset}, length {data_len}, returned {returned_len}"
+    )
+  })?;
 
   Ok(data.to_vec())
 }
 
 fn nvme_attr(name: &str, value: u64) -> SmartAttribute {
   nvme_attr_opt(name, Some(value))
+}
+
+fn nvme_temp_attr(temperature_celsius: Option<i32>) -> SmartAttribute {
+  SmartAttribute {
+    id: None,
+    name: "Temperature".to_string(),
+    current: temperature_celsius.and_then(|value| u64::try_from(value).ok()),
+    worst: None,
+    threshold: None,
+    raw_value: temperature_celsius.map(|value| value.to_string()),
+    when_failed: None,
+  }
 }
 
 fn nvme_attr_opt(name: &str, value: Option<u64>) -> SmartAttribute {
@@ -537,6 +589,7 @@ mod tests {
     raw[3] = 97;
     raw[4] = 10;
     raw[5] = 8;
+    raw[48..64].copy_from_slice(&140_000_u128.to_le_bytes());
     raw[112..128].copy_from_slice(&55_u128.to_le_bytes());
     raw[128..144].copy_from_slice(&3_200_u128.to_le_bytes());
     raw[144..160].copy_from_slice(&2_u128.to_le_bytes());
@@ -571,6 +624,13 @@ mod tests {
     assert!(disk.attributes.iter().any(
       |attr| attr.name == "Unsafe Shutdowns" && attr.raw_value.as_deref() == Some("2")
     ));
+    assert!(
+      disk
+        .attributes
+        .iter()
+        .any(|attr| attr.name == "Data Units Written"
+          && attr.raw_value.as_deref() == Some("140000"))
+    );
   }
 
   #[test]
@@ -612,5 +672,80 @@ mod tests {
     assert_eq!(disks.len(), 1);
     assert_eq!(disks[0].device_name, r"\\.\PhysicalDrive0");
     assert_eq!(disks[0].model_name.as_deref(), Some("Healthy NVMe"));
+  }
+
+  #[test]
+  fn rejects_health_log_extending_past_bytes_returned() {
+    let payload = vec![0xAB_u8; NVME_HEALTH_LOG_LEN];
+    let descriptor_len = size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() as u32;
+    let buffer = descriptor_buffer(
+      descriptor_len,
+      descriptor_len,
+      size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>() as u32,
+      NVME_HEALTH_LOG_LEN as u32,
+      &payload,
+    );
+
+    let short_bytes_returned = (buffer.len() - 64) as u32;
+    let error = extract_nvme_health_log(&buffer, short_bytes_returned)
+      .expect_err("payload extending beyond bytes_returned must be rejected");
+
+    assert!(error.contains("out of range"));
+  }
+
+  #[test]
+  fn rejects_health_log_with_overflowing_protocol_data_offset() {
+    let descriptor_len = size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() as u32;
+    let mut buffer = vec![0_u8; size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + 64];
+    buffer[0..4].copy_from_slice(&descriptor_len.to_le_bytes());
+    buffer[4..8].copy_from_slice(&descriptor_len.to_le_bytes());
+    buffer[PROTOCOL_DATA_OFFSET_FIELD..PROTOCOL_DATA_OFFSET_FIELD + 4]
+      .copy_from_slice(&u32::MAX.to_le_bytes());
+    buffer[PROTOCOL_DATA_LENGTH_FIELD..PROTOCOL_DATA_LENGTH_FIELD + 4]
+      .copy_from_slice(&(NVME_HEALTH_LOG_LEN as u32).to_le_bytes());
+
+    let error = extract_nvme_health_log(&buffer, buffer.len() as u32)
+      .expect_err("overflowing data offset must be rejected");
+
+    assert!(error.contains("out of range") || error.contains("overflow"));
+  }
+
+  #[test]
+  fn preserves_missing_and_negative_temperatures_without_fabricating_zero_or_wrapping() {
+    let device = WindowsStorageDevice {
+      device_path: r"\\.\PhysicalDrive0".to_string(),
+      model: None,
+      serial_number: None,
+      firmware_version: None,
+      capacity_bytes: None,
+      interface_type: Some("NVMe".to_string()),
+    };
+
+    // Missing temperature (0 K in NVMe SMART log) must not become 0 °C.
+    let raw_missing = vec![0_u8; 512];
+    let missing_disk = nvme_health_log_to_smart_disk_info(&device, &raw_missing)
+      .expect("missing temperature log should parse");
+    assert_eq!(missing_disk.temperature_celsius, None);
+    let missing_temp_attr = missing_disk
+      .attributes
+      .iter()
+      .find(|attr| attr.name == "Temperature")
+      .expect("Temperature attribute should exist");
+    assert_eq!(missing_temp_attr.current, None);
+    assert_eq!(missing_temp_attr.raw_value, None);
+
+    // Sub-zero temperature (268 K = -5 °C) must not wrap to u64::MAX - 4.
+    let mut raw_subzero = vec![0_u8; 512];
+    raw_subzero[1..3].copy_from_slice(&268_u16.to_le_bytes());
+    let subzero_disk = nvme_health_log_to_smart_disk_info(&device, &raw_subzero)
+      .expect("sub-zero temperature log should parse");
+    assert_eq!(subzero_disk.temperature_celsius, Some(-5));
+    let subzero_temp_attr = subzero_disk
+      .attributes
+      .iter()
+      .find(|attr| attr.name == "Temperature")
+      .expect("Temperature attribute should exist");
+    assert_eq!(subzero_temp_attr.current, None);
+    assert_eq!(subzero_temp_attr.raw_value.as_deref(), Some("-5"));
   }
 }

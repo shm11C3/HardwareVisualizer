@@ -1,10 +1,20 @@
 [workspace]
 resolver = "3"
-members = ["hardviz/core", "hardviz/app", "hardviz/sensor-service"]
+members = [
+    "hardviz/core",
+    "hardviz/core/persistence",
+    "hardviz/core/component-setup",
+    "hardviz/app",
+    "hardviz/sensor-service",
+]
 exclude = ["perf-monitor"]
 
-[workspace.lints.cargo]
-unused_dependencies = "deny"
+# Unused regular dependencies are enforced at each library/service crate root
+# via `#![cfg_attr(not(test), deny(unused_crate_dependencies))]` (and
+# `all(not(test), debug_assertions)` on `hardware_visualizer`, whose
+# `specta-typescript` dependency is debug-only). Setting it workspace-wide
+# would fail thin `[[bin]]` shims and `tests/*.rs` integration test targets.
+[workspace.lints.rust]
 
 [profile.dev]
 opt-level = 0
