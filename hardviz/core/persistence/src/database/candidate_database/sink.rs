@@ -26,6 +26,10 @@ const SOURCE_ORDINAL_COLUMN: &str = "__hv_source_ordinal";
 const VERIFY_ROWS: u64 = 512;
 const DUCKDB_STANDARD_VECTOR_SIZE: u64 = 2048;
 const MAX_STREAMING_ROW_BYTES: u64 = MAX_BATCH_BYTES / DUCKDB_STANDARD_VECTOR_SIZE;
+/// Upper bound on rows accumulated in a mixed-numeric staging table before
+/// materializing and clearing it, preventing sparse/all-NULL tables from
+/// creating an arbitrarily large staging sort.
+const MAX_STAGED_MIXED_ROWS: usize = 8192;
 const EXPECTED_DUCKDB_MAJOR_MINOR: (u64, u64) = (2, 0);
 
 pub(super) struct CandidateSink {
@@ -191,12 +195,16 @@ impl CandidateSink {
       TableAppender::Mixed {
         appender: None,
         staged_bytes: 0,
+        staged_rows: 0,
       }
     } else {
       let appender = connection.appender(&state.schema.name).map_err(|error| {
         candidate_error(format!("open appender for {}", state.schema.name), error)
       })?;
-      TableAppender::Direct(appender)
+      TableAppender::Direct {
+        appender,
+        buffered_bytes: 0,
+      }
     };
     Ok(TableWriter {
       connection,
@@ -386,10 +394,14 @@ pub(super) struct TableWriter<'a> {
 }
 
 enum TableAppender<'a> {
-  Direct(Appender<'a>),
+  Direct {
+    appender: Appender<'a>,
+    buffered_bytes: u64,
+  },
   Mixed {
     appender: Option<Appender<'a>>,
     staged_bytes: u64,
+    staged_rows: usize,
   },
 }
 
@@ -432,17 +444,43 @@ impl TableWriter<'_> {
       }
     }
 
+    let batch_bytes = estimate_batch_bytes(&self.state.schema, batch);
     match &mut self.appender {
-      TableAppender::Direct(appender) => {
+      TableAppender::Direct {
+        appender,
+        buffered_bytes,
+      } => {
+        if *buffered_bytes > 0
+          && buffered_bytes.saturating_add(batch_bytes) > MAX_BATCH_BYTES
+        {
+          appender.flush().map_err(|error| {
+            candidate_error(
+              format!("flush appender for {}", self.state.schema.name),
+              error,
+            )
+          })?;
+          *buffered_bytes = 0;
+        }
         append_direct_batch(appender, &self.state.schema, batch)?;
+        *buffered_bytes = buffered_bytes.saturating_add(batch_bytes);
+        if *buffered_bytes >= MAX_BATCH_BYTES {
+          appender.flush().map_err(|error| {
+            candidate_error(
+              format!("flush appender for {}", self.state.schema.name),
+              error,
+            )
+          })?;
+          *buffered_bytes = 0;
+        }
       }
       TableAppender::Mixed {
         appender,
         staged_bytes,
+        staged_rows,
       } => {
-        let batch_bytes = estimate_batch_bytes(batch);
         if appender.is_some()
-          && staged_bytes.saturating_add(batch_bytes) > MAX_BATCH_BYTES
+          && (staged_bytes.saturating_add(batch_bytes) > MAX_BATCH_BYTES
+            || staged_rows.saturating_add(batch.rows.len()) > MAX_STAGED_MIXED_ROWS)
         {
           flush_mixed_staging(
             self.connection,
@@ -450,6 +488,7 @@ impl TableWriter<'_> {
             &self.state.schema,
             appender,
             staged_bytes,
+            staged_rows,
           )?;
         }
         let active = match appender {
@@ -473,13 +512,15 @@ impl TableWriter<'_> {
         };
         append_mixed_batch(active, &self.state.schema, batch)?;
         *staged_bytes = staged_bytes.saturating_add(batch_bytes);
-        if *staged_bytes >= MAX_BATCH_BYTES {
+        *staged_rows = staged_rows.saturating_add(batch.rows.len());
+        if *staged_bytes >= MAX_BATCH_BYTES || *staged_rows >= MAX_STAGED_MIXED_ROWS {
           flush_mixed_staging(
             self.connection,
             self.state_index,
             &self.state.schema,
             appender,
             staged_bytes,
+            staged_rows,
           )?;
         }
       }
@@ -506,17 +547,22 @@ impl TableWriter<'_> {
 
   pub(super) fn finish(mut self, expected: &TableDigest) -> Result<(), CandidateError> {
     match &mut self.appender {
-      TableAppender::Direct(appender) => {
+      TableAppender::Direct {
+        appender,
+        buffered_bytes,
+      } => {
         appender.flush().map_err(|error| {
           candidate_error(
             format!("flush appender for {}", self.state.schema.name),
             error,
           )
         })?;
+        *buffered_bytes = 0;
       }
       TableAppender::Mixed {
         appender,
         staged_bytes,
+        staged_rows,
       } => {
         flush_mixed_staging(
           self.connection,
@@ -524,6 +570,7 @@ impl TableWriter<'_> {
           &self.state.schema,
           appender,
           staged_bytes,
+          staged_rows,
         )?;
       }
     }
@@ -545,9 +592,19 @@ impl TableWriter<'_> {
   }
 }
 
-fn estimate_batch_bytes(batch: &RowBatch) -> u64 {
+fn estimate_batch_bytes(table: &TableSchema, batch: &RowBatch) -> u64 {
+  // Every appended row carries a mandatory 8-byte UBIGINT ordinal, and every
+  // mixed-numeric column carries a mandatory 1-byte staging tag even when the
+  // source cell is NULL.
+  let fixed_row_overhead = 8_u64.saturating_add(
+    table
+      .columns
+      .iter()
+      .filter(|column| column.native_kind == CanonicalKind::IntegerOrReal)
+      .count() as u64,
+  );
   batch.rows.iter().fold(0_u64, |acc, row| {
-    row.cells.iter().fold(acc, |row_acc, cell| {
+    let row_bytes = row.cells.iter().fold(fixed_row_overhead, |row_acc, cell| {
       let bytes = match cell {
         Cell::Null => 0,
         Cell::Integer(_) | Cell::Real(_) => 8,
@@ -555,7 +612,8 @@ fn estimate_batch_bytes(batch: &RowBatch) -> u64 {
         Cell::Blob(value) => value.len() as u64,
       };
       row_acc.saturating_add(bytes)
-    })
+    });
+    acc.saturating_add(row_bytes)
   })
 }
 
@@ -645,11 +703,13 @@ fn flush_mixed_staging(
   table: &TableSchema,
   appender: &mut Option<Appender<'_>>,
   staged_bytes: &mut u64,
+  staged_rows: &mut usize,
 ) -> Result<(), CandidateError> {
   let Some(mut active) = appender.take() else {
     return Ok(());
   };
   *staged_bytes = 0;
+  *staged_rows = 0;
   active.flush().map_err(|error| {
     candidate_error(
       format!("flush bounded staging rows for {}", table.name),
@@ -1518,5 +1578,57 @@ mod tests {
       .unwrap();
 
     assert_eq!(async_threads, 0);
+  }
+
+  #[test]
+  fn estimate_batch_bytes_counts_ordinal_and_mixed_tags_even_for_null_rows() {
+    use super::super::source::ColumnSchema;
+
+    let table = TableSchema {
+      name: "mixed".to_owned(),
+      sql: Some("CREATE TABLE mixed (a INTEGER, b INTEGER)".to_owned()),
+      columns: vec![
+        ColumnSchema {
+          cid: 0,
+          name: "a".to_owned(),
+          declared_type: "INTEGER".to_owned(),
+          not_null: false,
+          default_sql: None,
+          primary_key_ordinal: 0,
+          hidden: 0,
+          canonical_kind: CanonicalKind::Integer,
+          native_kind: CanonicalKind::IntegerOrReal,
+        },
+        ColumnSchema {
+          cid: 1,
+          name: "b".to_owned(),
+          declared_type: "INTEGER".to_owned(),
+          not_null: false,
+          default_sql: None,
+          primary_key_ordinal: 0,
+          hidden: 0,
+          canonical_kind: CanonicalKind::Integer,
+          native_kind: CanonicalKind::IntegerOrReal,
+        },
+      ],
+      indexes: Vec::new(),
+      foreign_keys: Vec::new(),
+    };
+    let batch = RowBatch {
+      rows: vec![
+        SourceRow {
+          ordinal: 0,
+          cells: vec![Cell::Null, Cell::Null],
+        },
+        SourceRow {
+          ordinal: 1,
+          cells: vec![Cell::Integer(42), Cell::Null],
+        },
+      ],
+    };
+
+    // Row 0: 8 (ordinal) + 2 (mixed tags) = 10 bytes.
+    // Row 1: 8 (ordinal) + 2 (mixed tags) + 8 (integer) = 18 bytes.
+    assert_eq!(estimate_batch_bytes(&table, &batch), 28);
   }
 }
