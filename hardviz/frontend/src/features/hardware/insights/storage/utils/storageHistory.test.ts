@@ -88,6 +88,15 @@ describe("chooseSubjectDeviceId", () => {
     expect(chooseSubjectDeviceId([failedEarlier, good], null)).toBe("a");
   });
 
+  it("takes the latest date from active devices only, as the dashboard does", () => {
+    const unpluggedToday = history(
+      "u",
+      [record("u", "2026-12-02", { healthStatus: "critical" })],
+      false,
+    );
+    expect(chooseSubjectDeviceId([unpluggedToday, good], null)).toBe("a");
+  });
+
   it("returns null without history", () => {
     expect(chooseSubjectDeviceId([], "a")).toBeNull();
   });

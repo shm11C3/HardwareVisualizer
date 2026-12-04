@@ -57,17 +57,19 @@ const latestDateOf = (histories: StorageHealthDeviceHistory[]) =>
   }, null);
 
 /**
- * Devices recorded on the latest date first, by that record's severity and
- * then by name: the order the dashboard uses to pick its Focus Storage
- * Device. The rest follow, active devices first, each by its last record's
- * severity and then by name.
+ * Active devices recorded on the latest date among active devices first, by
+ * that record's severity and then by name: the candidates and order the
+ * dashboard uses to pick its Focus Storage Device. The rest follow, active
+ * devices first, each by its last record's severity and then by name.
  */
 export const orderDeviceHistories = (
   histories: StorageHealthDeviceHistory[],
 ): StorageHealthDeviceHistory[] => {
-  const latestDate = latestDateOf(histories);
+  const latestDate = latestDateOf(
+    histories.filter((history) => history.isActive),
+  );
   const onLatestDate = (history: StorageHealthDeviceHistory) =>
-    latestRecord(history).date === latestDate;
+    history.isActive && latestRecord(history).date === latestDate;
   return [...histories].sort((a, b) => {
     if (onLatestDate(a) !== onLatestDate(b)) return onLatestDate(a) ? -1 : 1;
     if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
