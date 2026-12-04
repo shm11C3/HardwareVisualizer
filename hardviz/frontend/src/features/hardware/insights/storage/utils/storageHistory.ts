@@ -50,14 +50,26 @@ const healthRank: Record<StorageHealthStatus, number> = {
 const latestRecord = (history: StorageHealthDeviceHistory) =>
   history.records[history.records.length - 1];
 
+const latestDateOf = (histories: StorageHealthDeviceHistory[]) =>
+  histories.reduce<string | null>((latest, history) => {
+    const date = latestRecord(history)?.date ?? null;
+    return date && (!latest || date > latest) ? date : latest;
+  }, null);
+
 /**
- * Active devices first, each group by its latest severity and then by name,
- * the order the dashboard uses to pick its Focus Storage Device.
+ * Devices recorded on the latest date first, by that record's severity and
+ * then by name: the order the dashboard uses to pick its Focus Storage
+ * Device. The rest follow, active devices first, each by its last record's
+ * severity and then by name.
  */
 export const orderDeviceHistories = (
   histories: StorageHealthDeviceHistory[],
-): StorageHealthDeviceHistory[] =>
-  [...histories].sort((a, b) => {
+): StorageHealthDeviceHistory[] => {
+  const latestDate = latestDateOf(histories);
+  const onLatestDate = (history: StorageHealthDeviceHistory) =>
+    latestRecord(history).date === latestDate;
+  return [...histories].sort((a, b) => {
+    if (onLatestDate(a) !== onLatestDate(b)) return onLatestDate(a) ? -1 : 1;
     if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
     const latestA = latestRecord(a);
     const latestB = latestRecord(b);
@@ -66,6 +78,26 @@ export const orderDeviceHistories = (
     if (rankDiff !== 0) return rankDiff;
     return latestA.displayName.localeCompare(latestB.displayName);
   });
+};
+
+const isWarning = (record: StorageHealthRecord) =>
+  record.warningLevel === "warning" || record.warningLevel === "critical";
+
+/**
+ * The first record of the warning the latest record still shows, or null when
+ * the latest record is not a warning. An `unknown` day ends the run: it is no
+ * evidence that the warning had already started (DP-02).
+ */
+export const warningSince = (
+  records: StorageHealthRecord[],
+): StorageHealthRecord | null => {
+  let since: StorageHealthRecord | null = null;
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    if (!isWarning(records[index])) break;
+    since = records[index];
+  }
+  return since;
+};
 
 /**
  * The device Storage Insight opens on: the Selected Storage Device while it

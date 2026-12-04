@@ -26,6 +26,7 @@ import {
   reportedSignals,
   type StorageSignal,
   signalValue,
+  warningSince,
   wearDomain,
 } from "@/features/hardware/insights/storage/utils/storageHistory";
 import { cn } from "@/lib/utils";
@@ -330,15 +331,7 @@ export const DeviceHistoryDetail = ({
       .reverse()
       .map((record) => signalValue(record, signal))
       .find((value) => value != null) ?? null;
-  const firstWarning = [...records]
-    .reverse()
-    .find((record, index, reversed) => {
-      const older = reversed[index + 1];
-      return (
-        record.warningLevel !== "none" &&
-        (!older || older.warningLevel === "none")
-      );
-    });
+  const firstWarning = warningSince(records);
   const wear = reported.includes("percentageUsed")
     ? dailySeries(records, "percentageUsed", since, until)
     : null;

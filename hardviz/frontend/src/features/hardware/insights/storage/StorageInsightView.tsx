@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ActionFailure } from "@/components/ActionFailure";
 import { LoadFailure } from "@/components/LoadFailure";
 import {
   Select,
@@ -23,7 +24,6 @@ import {
 import {
   chooseSubjectDeviceId,
   orderDeviceHistories,
-  periodRange,
 } from "./utils/storageHistory";
 
 /** The Storage Health retention default, used until settings have loaded. */
@@ -52,7 +52,7 @@ export const StorageInsightView = () => {
     settings.storageHealth.retentionDays ?? DEFAULT_RETENTION_DAYS;
   const periodDays = storageInsightPeriodDays(period ?? "1y", retentionDays);
   const { state, retry } = useStorageHealthHistory(periodDays);
-  const { since, until } = useMemo(() => periodRange(periodDays), [periodDays]);
+  const [periodSaveFailed, setPeriodSaveFailed] = useState(false);
 
   if (periodPending) return null;
 
@@ -84,26 +84,40 @@ export const StorageInsightView = () => {
             </>
           )}
         </div>
-        <Select
-          value={period ?? "1y"}
-          onValueChange={(next) => {
-            if (isStorageInsightPeriod(next)) setPeriod(next);
-          }}
-        >
-          <SelectTrigger
-            className="w-[180px]"
-            data-testid="storage-insight-period-select"
+        <div className="flex flex-col items-end gap-1">
+          <Select
+            value={period ?? "1y"}
+            onValueChange={(next) => {
+              if (!isStorageInsightPeriod(next)) return;
+              setPeriod(next)
+                .then(() => setPeriodSaveFailed(false))
+                .catch((error) => {
+                  console.error(
+                    "Failed to save the Storage Insight period",
+                    error,
+                  );
+                  setPeriodSaveFailed(true);
+                });
+            }}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {storageInsightPeriods.map((value) => (
-              <SelectItem key={value} value={value}>
-                {t(`pages.insights.storage.periods.${value}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              className="w-[180px]"
+              data-testid="storage-insight-period-select"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {storageInsightPeriods.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`pages.insights.storage.periods.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {periodSaveFailed && (
+            <ActionFailure message={t("shared.settingWriteFailed")} />
+          )}
+        </div>
       </div>
 
       {state.status === "loading" && <Skeleton className="h-64 w-full" />}
@@ -120,8 +134,8 @@ export const StorageInsightView = () => {
           histories={histories}
           openDeviceId={collapsed ? null : subjectId}
           onToggle={toggle}
-          since={since}
-          until={until}
+          since={state.since}
+          until={state.until}
         />
       )}
     </div>

@@ -682,7 +682,7 @@
           "all": "すべての記録"
         },
         "lastSeen": "最終検出 {{date}}",
-        "sharedSelection": "開いているデバイスは、ダッシュボードのストレージヘルスと同じデバイスです。",
+        "sharedSelection": "デバイスを開くと、ダッシュボードのストレージヘルスでも同じデバイスが選択されます。",
         "dailyStatus": "日ごとの状態",
         "noRecord": "記録なし",
         "since": "{{date}} 以降",
@@ -706,7 +706,7 @@
         },
         "overview": {
           "devicesInPeriod": "この期間に記録のあるデバイス {{count}} 台",
-          "noCounterChanges": "カウンタの変化なし",
+          "noCounterChanges": "カウンタの増加なし",
           "countersNotReported": "カウンタの報告なし",
           "counterRise": "{{signal}} +{{delta}}",
           "wearNotReported": "ストレージ摩耗の報告なし"

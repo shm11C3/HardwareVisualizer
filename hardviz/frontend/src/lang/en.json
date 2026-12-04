@@ -682,7 +682,7 @@
           "all": "All records"
         },
         "lastSeen": "Last seen {{date}}",
-        "sharedSelection": "The open device is the one the dashboard's Storage Health shows.",
+        "sharedSelection": "Opening a device also selects it for the dashboard's Storage Health.",
         "dailyStatus": "Daily status",
         "noRecord": "No record",
         "since": "Since {{date}}",
@@ -706,7 +706,7 @@
         },
         "overview": {
           "devicesInPeriod": "{{count}} devices with records in this period",
-          "noCounterChanges": "No counter changes",
+          "noCounterChanges": "No counter increases",
           "countersNotReported": "Counters not reported",
           "counterRise": "{{signal}} +{{delta}}",
           "wearNotReported": "Storage Wear not reported"

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
+import { periodRange } from "@/features/hardware/insights/storage/utils/storageHistory";
 import { commands, type StorageHealthDeviceHistory } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 export type StorageHealthHistoryState =
   | { status: "loading" }
   | { status: "failed" }
-  | { status: "loaded"; histories: StorageHealthDeviceHistory[] };
+  | {
+      status: "loaded";
+      histories: StorageHealthDeviceHistory[];
+      /** The local dates the read covered, from the day it was requested. */
+      since: string;
+      until: string;
+    };
 
 /**
  * Storage Insight's one read: every device's daily records for the period.
@@ -22,6 +29,7 @@ export const useStorageHealthHistory = (periodDays: number) => {
     void attempt;
     let cancelled = false;
     setState({ status: "loading" });
+    const range = periodRange(periodDays);
     commands.getStorageHealthHistory(periodDays).then((result) => {
       if (cancelled) return;
       if (isError(result)) {
@@ -29,7 +37,7 @@ export const useStorageHealthHistory = (periodDays: number) => {
         setState({ status: "failed" });
         return;
       }
-      setState({ status: "loaded", histories: result.data });
+      setState({ status: "loaded", histories: result.data, ...range });
     });
     return () => {
       cancelled = true;

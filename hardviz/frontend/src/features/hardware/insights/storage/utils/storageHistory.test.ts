@@ -12,6 +12,7 @@ import {
   orderDeviceHistories,
   periodRange,
   reportedSignals,
+  warningSince,
   wearDomain,
 } from "./storageHistory";
 
@@ -80,6 +81,13 @@ describe("chooseSubjectDeviceId", () => {
     expect(chooseSubjectDeviceId([good, failingRetired], null)).toBe("a");
   });
 
+  it("opens the dashboard's focus: a device recorded on the latest date", () => {
+    const failedEarlier = history("e", [
+      record("e", "2026-11-20", { healthStatus: "critical" }),
+    ]);
+    expect(chooseSubjectDeviceId([failedEarlier, good], null)).toBe("a");
+  });
+
   it("returns null without history", () => {
     expect(chooseSubjectDeviceId([], "a")).toBeNull();
   });
@@ -99,6 +107,43 @@ describe("orderDeviceHistories", () => {
       "z",
       "r",
     ]);
+  });
+
+  it("lists devices recorded on the latest date first, whatever their earlier records", () => {
+    const histories = [
+      history("old", [
+        record("old", "2026-11-20", { healthStatus: "critical" }),
+      ]),
+      history("now", [record("now", "2026-12-01")]),
+    ];
+    expect(orderDeviceHistories(histories).map((h) => h.deviceId)).toEqual([
+      "now",
+      "old",
+    ]);
+  });
+});
+
+describe("warningSince", () => {
+  const levels = (...warningLevels: StorageHealthRecord["warningLevel"][]) =>
+    warningLevels.map((warningLevel, index) =>
+      record("a", `2026-12-0${index + 1}`, { warningLevel }),
+    );
+
+  it("is the first record of the warning that is still going on", () => {
+    expect(
+      warningSince(levels("warning", "none", "warning", "critical"))?.date,
+    ).toBe("2026-12-03");
+    expect(warningSince(levels("warning", "warning"))?.date).toBe("2026-12-01");
+  });
+
+  it("does not count an unknown day as part of the warning", () => {
+    expect(warningSince(levels("unknown", "warning"))?.date).toBe("2026-12-02");
+  });
+
+  it("is null when the latest record is not a warning", () => {
+    expect(warningSince(levels("warning", "unknown"))).toBeNull();
+    expect(warningSince(levels("warning", "none"))).toBeNull();
+    expect(warningSince([])).toBeNull();
   });
 });
 
