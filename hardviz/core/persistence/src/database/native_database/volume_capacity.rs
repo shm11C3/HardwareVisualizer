@@ -20,6 +20,8 @@
 //! [`crate::database::dispatch::NativeOnly::NeedsNativeDatabase`] instead of
 //! reaching these functions.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use duckdb::params;
 
@@ -27,7 +29,10 @@ use super::NativeDatabaseError;
 use super::archive_sql::{date_key, local_retention_cutoff};
 use super::runtime::{NativeCancellation, NativeDatabase};
 use crate::archive_data::VolumeCapacitySampleRow;
-use crate::volume_capacity::SAMPLE_RETENTION_DAYS;
+use crate::volume_capacity::{
+  SAMPLE_RETENTION_DAYS, VolumeCapacityRecordPoint, VolumeCapacitySamplePoint,
+  VolumeCapacitySeries,
+};
 
 /// The stored spelling of a sample instant: UTC to the second with a `Z`
 /// suffix, so a byte-wise comparison orders samples by time.
@@ -167,6 +172,158 @@ async fn delete_before(
       })
     })
     .await
+}
+
+/// Every volume's samples taken at or after `since`.
+pub async fn samples_since(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  since: DateTime<Utc>,
+) -> Result<Vec<VolumeCapacitySeries<VolumeCapacitySamplePoint>>, NativeDatabaseError> {
+  let since = sampled_at_text(&since);
+  read_series(
+    database,
+    cancellation,
+    "SELECT volume_id, mount_point, total_bytes, sampled_at, used_bytes \
+     FROM volume_capacity_samples WHERE sampled_at >= ? \
+     ORDER BY volume_id, sampled_at",
+    since,
+    |row| {
+      Ok(VolumeCapacitySamplePoint {
+        sampled_at: row.get(3)?,
+        used_bytes: row.get(4)?,
+      })
+    },
+  )
+  .await
+}
+
+/// Every volume's daily records on or after the local date `since`.
+pub async fn records_since(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  since: NaiveDate,
+) -> Result<Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>, NativeDatabaseError> {
+  read_series(
+    database,
+    cancellation,
+    "SELECT volume_id, mount_point, total_bytes, date, start_used_bytes, \
+       end_used_bytes, min_used_bytes, max_used_bytes, sample_count \
+     FROM volume_capacity_daily_records WHERE date >= ? \
+     ORDER BY volume_id, date",
+    date_key(since),
+    |row| {
+      Ok(VolumeCapacityRecordPoint {
+        date: row.get(3)?,
+        start_used_bytes: row.get(4)?,
+        end_used_bytes: row.get(5)?,
+        min_used_bytes: row.get(6)?,
+        max_used_bytes: row.get(7)?,
+        sample_count: row.get::<_, i64>(8)?.unsigned_abs(),
+      })
+    },
+  )
+  .await
+}
+
+/// Run `sql`, whose first three columns are `volume_id`, `mount_point` and
+/// `total_bytes` and whose rows come ordered by volume and then time, and fold
+/// the rows into one series per volume. In the same transaction, read each
+/// volume's newest sample, so `is_current` and the points agree.
+async fn read_series<P: Send + 'static>(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  sql: &'static str,
+  since: String,
+  point: fn(&duckdb::Row<'_>) -> duckdb::Result<P>,
+) -> Result<Vec<VolumeCapacitySeries<P>>, NativeDatabaseError> {
+  database
+    .request_read(cancellation, move |context| {
+      context.with_transaction(|transaction| {
+        transaction.check_cancelled()?;
+        let connection = transaction.connection();
+        let mut statement = connection.prepare(sql).map_err(|error| {
+          NativeDatabaseError::duckdb("prepare the volume capacity history query", error)
+        })?;
+        let rows = statement
+          .query_map(params![since.as_str()], |row| {
+            Ok((
+              row.get::<_, String>(0)?,
+              row.get::<_, String>(1)?,
+              row.get::<_, u64>(2)?,
+              point(row)?,
+            ))
+          })
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("run the volume capacity history query", error)
+          })?
+          .collect::<Result<Vec<_>, _>>()
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("decode a volume capacity history row", error)
+          })?;
+
+        let mut last_sampled = connection
+          .prepare(
+            "SELECT volume_id, max(sampled_at) FROM volume_capacity_samples \
+             GROUP BY volume_id",
+          )
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("prepare the newest volume sample query", error)
+          })?;
+        let last_sampled = last_sampled
+          .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+          })
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("run the newest volume sample query", error)
+          })?
+          .collect::<Result<HashMap<_, _>, _>>()
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("decode a newest volume sample row", error)
+          })?;
+
+        Ok(fold_series(rows, &last_sampled))
+      })
+    })
+    .await
+}
+
+/// One series per volume from rows ordered by volume and then time, current
+/// volumes first and then by mount point. The newest sampling pass is the
+/// newest `last_sampled` value; a volume is current when it was in that pass.
+fn fold_series<P>(
+  rows: Vec<(String, String, u64, P)>,
+  last_sampled: &HashMap<String, String>,
+) -> Vec<VolumeCapacitySeries<P>> {
+  let newest_pass = last_sampled.values().max();
+  let mut series: Vec<VolumeCapacitySeries<P>> = Vec::new();
+  for (volume_id, mount_point, total_bytes, point) in rows {
+    match series.last_mut() {
+      Some(current) if current.volume_id == volume_id => {
+        current.mount_point = mount_point;
+        current.points.push(point);
+      }
+      _ => {
+        let last_sampled_at = last_sampled.get(&volume_id).cloned();
+        series.push(VolumeCapacitySeries {
+          is_current: last_sampled_at.is_some()
+            && last_sampled_at.as_ref() == newest_pass,
+          last_sampled_at,
+          volume_id,
+          mount_point,
+          total_bytes,
+          points: vec![point],
+        });
+      }
+    }
+  }
+  series.sort_by(|a, b| {
+    b.is_current
+      .cmp(&a.is_current)
+      .then_with(|| a.mount_point.cmp(&b.mount_point))
+      .then_with(|| a.volume_id.cmp(&b.volume_id))
+  });
+  series
 }
 
 #[cfg(test)]
@@ -515,6 +672,174 @@ CREATE TABLE volume_capacity_daily_records (
         .await
         .unwrap();
     assert_eq!((samples, records_deleted), (3, 0));
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn samples_since_reads_each_volume_from_the_bound_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record(
+      &database,
+      vec![row("b", 2_000, 900), row("a", 1_000, 100)],
+      "2026-12-05T00:00:00Z",
+      "2026-12-05",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("b", 2_000, 950), row("a", 1_000, 150)],
+      "2026-12-05T00:10:00Z",
+      "2026-12-05",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("b", 2_000, 990), row("a", 1_000, 200)],
+      "2026-12-05T00:20:00Z",
+      "2026-12-05",
+    )
+    .await;
+
+    let series = samples_since(
+      &database,
+      NativeCancellation::new(),
+      at("2026-12-05T00:10:00Z"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+      series,
+      vec![
+        VolumeCapacitySeries {
+          volume_id: "a".to_owned(),
+          mount_point: "mount of a".to_owned(),
+          total_bytes: 1_000,
+          is_current: true,
+          last_sampled_at: Some("2026-12-05T00:20:00Z".to_owned()),
+          points: vec![
+            VolumeCapacitySamplePoint {
+              sampled_at: "2026-12-05T00:10:00Z".to_owned(),
+              used_bytes: 150
+            },
+            VolumeCapacitySamplePoint {
+              sampled_at: "2026-12-05T00:20:00Z".to_owned(),
+              used_bytes: 200
+            },
+          ],
+        },
+        VolumeCapacitySeries {
+          volume_id: "b".to_owned(),
+          mount_point: "mount of b".to_owned(),
+          total_bytes: 2_000,
+          is_current: true,
+          last_sampled_at: Some("2026-12-05T00:20:00Z".to_owned()),
+          points: vec![
+            VolumeCapacitySamplePoint {
+              sampled_at: "2026-12-05T00:10:00Z".to_owned(),
+              used_bytes: 950
+            },
+            VolumeCapacitySamplePoint {
+              sampled_at: "2026-12-05T00:20:00Z".to_owned(),
+              used_bytes: 990
+            },
+          ],
+        },
+      ]
+    );
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_volume_missing_from_the_newest_pass_keeps_its_history_after_current_ones() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record(
+      &database,
+      vec![row("a", 1_000, 100), row("z", 500, 50)],
+      "2026-12-04T00:00:00Z",
+      "2026-12-04",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("z", 500, 60)],
+      "2026-12-05T00:00:00Z",
+      "2026-12-05",
+    )
+    .await;
+
+    let series = records_since(&database, NativeCancellation::new(), day("2026-12-04"))
+      .await
+      .unwrap();
+
+    assert_eq!(
+      series
+        .iter()
+        .map(|volume| (
+          volume.volume_id.as_str(),
+          volume.is_current,
+          volume.last_sampled_at.as_deref(),
+          volume.points.len()
+        ))
+        .collect::<Vec<_>>(),
+      vec![
+        ("z", true, Some("2026-12-05T00:00:00Z"), 2),
+        ("a", false, Some("2026-12-04T00:00:00Z"), 1),
+      ]
+    );
+    assert_eq!(
+      series[0].points[1],
+      VolumeCapacityRecordPoint {
+        date: "2026-12-05".to_owned(),
+        start_used_bytes: 60,
+        end_used_bytes: 60,
+        min_used_bytes: 60,
+        max_used_bytes: 60,
+        sample_count: 1,
+      }
+    );
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_record_whose_samples_expired_reads_with_no_sample_behind_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record(
+      &database,
+      vec![row("a", 1_000, 100)],
+      "2020-01-01T00:00:00Z",
+      "2020-01-01",
+    )
+    .await;
+    delete_before(
+      &database,
+      NativeCancellation::new(),
+      sampled_at_text(&at("2021-01-01T00:00:00Z")),
+      "2019-01-01".to_owned(),
+    )
+    .await
+    .unwrap();
+
+    let series = records_since(&database, NativeCancellation::new(), day("2019-12-31"))
+      .await
+      .unwrap();
+
+    assert_eq!(series.len(), 1);
+    assert!(!series[0].is_current);
+    assert_eq!(series[0].last_sampled_at, None);
+    assert!(
+      samples_since(
+        &database,
+        NativeCancellation::new(),
+        at("2019-01-01T00:00:00Z")
+      )
+      .await
+      .unwrap()
+      .is_empty()
+    );
     database.close().await.unwrap();
   }
 
