@@ -30,6 +30,7 @@ import {
   buildStorageHealthFixture,
   buildStorageHealthHistoryFixture,
   buildStorageInfoFixture,
+  buildVolumeCapacityHistoryFixture,
   externalSensorDevicesFixture,
   GPU_FIXTURES,
   processListFixture,
@@ -272,6 +273,7 @@ const ARCHIVE_READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_cooling_covariate_comparison",
   "get_cooling_load_temperature_explorer",
   "get_cooling_baseline_delta",
+  "get_volume_capacity_history",
 ]);
 
 const STORE_RID = 1;
@@ -706,6 +708,14 @@ const buildInvokeHandlers = (
     buildStorageHealthHistoryFixture(
       (args as { periodDays: number }).periodDays,
     ),
+  // Capacity history is native-only (ADR 0030), answered like GPU history.
+  get_volume_capacity_history: (args) =>
+    databaseConversion.scenario != null &&
+    databaseConversion.current.kind !== "nativeAuthoritative"
+      ? { kind: "needsNativeDatabase" }
+      : buildVolumeCapacityHistoryFixture(
+          (args as { periodDays: number }).periodDays,
+        ),
   get_live_storage_health: () => [],
   get_external_sensor_devices: () => externalSensorDevicesFixture,
   refresh_storage_devices: () =>

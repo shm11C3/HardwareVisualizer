@@ -692,6 +692,24 @@
         "counterRose": "Day the counter rose",
         "notReported": "Not reported by this device: {{signals}}",
         "noHistory": "No Storage Health Records in this period.",
+        "capacity": {
+          "title": "Volume capacity",
+          "description": "Used space of each fixed volume, sampled every 10 minutes and kept as daily records.",
+          "periods": {
+            "24h": "24 Hours",
+            "7d": "7 Days",
+            "30d": "30 Days",
+            "90d": "90 Days",
+            "1y": "1 Year",
+            "all": "All records"
+          },
+          "used": "Used",
+          "usedOfTotal": "{{used}} of {{total}} used ({{percent}}%)",
+          "lastRecorded": "Last recorded {{date}}",
+          "noHistory": "No volume capacity history in this period.",
+          "needsNativeDatabase": "Volume capacity history is recorded only in the native database.",
+          "openSettings": "Convert in Settings"
+        },
         "signals": {
           "percentageUsed": "Storage Wear",
           "hostWritesBytes": "Total written",
