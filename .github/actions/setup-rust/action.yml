@@ -42,16 +42,16 @@ runs:
       with:
         targets: ${{ inputs.targets }}
 
-    # .cargo/config.toml moves intermediate artifacts to
-    # $CARGO_HOME/build/shared/{workspace-path-hash} for local multi-worktree
-    # hygiene (docs/development/local-build-cache.md). rust-cache only saves
-    # and prunes the workspace `target/` it is told about, so with that setting
-    # a restored entry held the registry but no compiled crates and every job
-    # rebuilt from scratch. CI is a single checkout, so put the build dir back
-    # under target/ here instead of listing the hashed path as an extra cache
-    # directory: an extra directory is saved wholesale (workspace crates and
-    # test binaries included) and never pruned. Must run before rust-cache so
-    # the variable is part of its environment hash and its cargo metadata call.
+    # rust-cache only saves and prunes the workspace `target/` it is told
+    # about. Pin Cargo's build dir there so no Cargo configuration can move
+    # intermediate artifacts out of its reach: when the repository's
+    # .cargo/config.toml still set a shared `build-dir`, a restored entry held
+    # the registry but no compiled crates and every job rebuilt from scratch
+    # (docs/development/local-build-cache.md). Listing another directory as an
+    # extra cache directory is not the fix: it is saved wholesale (workspace
+    # crates and test binaries included) and never pruned. Must run before
+    # rust-cache so the variable is part of its environment hash and its cargo
+    # metadata call.
     - name: Keep Cargo build artifacts under target/ for rust-cache
       run: echo 'CARGO_BUILD_BUILD_DIR={workspace-root}/target' >> "$GITHUB_ENV"
       shell: bash
