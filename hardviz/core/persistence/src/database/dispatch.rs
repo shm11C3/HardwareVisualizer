@@ -1331,6 +1331,99 @@ pub mod process_gpu_stats {
   }
 }
 
+/// Volume capacity history (#2948), native-only (ADR 0030):
+/// `super::native_database::volume_capacity` is its only engine. While SQLite
+/// answers, and in builds without `duckdb-archive`, writes and cleanup are
+/// no-ops; SQLite is never touched.
+///
+/// The caller holds a [`acquire_write_permit`] across a write, as the Storage
+/// Health writes do, because Storage Device Refresh writes here on demand
+/// outside the producers a conversion pauses.
+pub mod volume_capacity {
+  use super::*;
+  use crate::archive_data::VolumeCapacitySampleRow;
+
+  pub async fn record_samples(
+    rows: Vec<VolumeCapacitySampleRow>,
+    sampled_at: DateTime<Utc>,
+    date: NaiveDate,
+  ) -> Result<(), DispatchError> {
+    if rows.is_empty() {
+      return Ok(());
+    }
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::volume_capacity::record_samples(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          rows,
+          sampled_at,
+          date,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (rows, sampled_at, date);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn delete_old_data(record_retention_days: u32) -> Result<(), DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::volume_capacity::delete_old_data(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          record_retention_days,
+        )
+        .await
+        .map(|_deleted| ())
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = record_retention_days;
+        match never {}
+      }
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    /// Nothing in this crate's unit tests selects a native database through
+    /// the process-wide boundary, so SQLite answers - in both builds - and
+    /// the family stays out of it: the write and the cleanup succeed without
+    /// touching anything.
+    #[tokio::test]
+    async fn while_sqlite_answers_the_family_writes_nothing() {
+      let row = VolumeCapacitySampleRow {
+        volume_id: "volume:hmac-sha256:v1:00".to_owned(),
+        mount_point: "C:\\".to_owned(),
+        total_bytes: 1_000,
+        used_bytes: 400,
+      };
+
+      record_samples(
+        vec![row],
+        "2026-12-05T00:00:00Z".parse().unwrap(),
+        "2026-12-05".parse().unwrap(),
+      )
+      .await
+      .unwrap();
+      delete_old_data(1_095).await.unwrap();
+    }
+  }
+}
+
 /// The Process Stats family: [`super::process_stats`] (SQLite) and
 /// [`super::native_database::process_stats`] (native).
 pub mod process_stats {
