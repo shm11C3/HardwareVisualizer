@@ -119,7 +119,7 @@ the cooling daily rollup:
 | Tier | Row | Kept for |
 | --- | --- | --- |
 | Volume Capacity Sample | One volume's total and used bytes at one instant | 30 days |
-| Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | Long-term (Q4) |
+| Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | `storageHealth.retentionDays` (three years by default) |
 
 **Sampling.** `StorageHealthController` already wakes every 60 seconds. It
 also reads `sysinfo::Disks` once every 10 minutes and writes one sample per
@@ -306,13 +306,13 @@ Maintainer answers of 2026-12-05 (JST):
 4. The sampling interval is 10 minutes (Q7).
 5. No platform volume id is read (Q11). With removable volumes left out, two
    same-sized volumes swapped at one mount point is not a realistic case.
+6. Daily capacity records share `storageHealth.retentionDays` (three years by
+   default) with the Storage Health Record (Q4).
 
 ## Open Questions
 
 - **Q1. Name.** "Storage Insight", matching Cooling Insight and Process Insight,
   or "Storage Insights"?
-- **Q4. Retention of daily records.** Share `storageHealth.retentionDays` (three
-  years by default) with the Storage Health Record, or a fixed Core constant?
 - **Q5. Projected line.** Confirm the shape in [Projected line](#projected-line).
 - **Q8. Projection fit window.** The 30 calendar days ending today, or the
   period on screen?
