@@ -72,8 +72,10 @@ pub fn get_storage_info() -> Result<Vec<models::hardware::StorageInfo>, String> 
 
 /// Reads the total and used bytes of every fixed local volume.
 ///
-/// Removable volumes are left out. `sysinfo` already leaves out network
-/// volumes on every platform. Only the filesystem statistics are refreshed,
+/// Removable and network volumes are left out. `sysinfo` already leaves out
+/// network volumes on Windows and macOS and some kernel network filesystems
+/// on Linux; [`NETWORK_FILE_SYSTEMS`] covers the Linux ones it still lists.
+/// Only the filesystem statistics are refreshed,
 /// so the read needs no SMART access and stays cheap enough for a background
 /// worker.
 pub fn read_fixed_volume_capacities()
@@ -98,6 +100,22 @@ pub fn read_fixed_volume_capacities()
   )
 }
 
+/// Linux network filesystems `sysinfo` still lists: the ones mounted through
+/// FUSE and the kernel ones outside its own list (`cifs`, `nfs`, `nfs4`,
+/// `autofs`). A sample of one would describe another machine's disk.
+const NETWORK_FILE_SYSTEMS: &[&str] = &[
+  "fuse.sshfs",
+  "fuse.rclone",
+  "fuse.s3fs",
+  "fuse.gcsfuse",
+  "fuse.glusterfs",
+  "glusterfs",
+  "ceph",
+  "davfs",
+  "smb3",
+  "smbfs",
+];
+
 /// One volume as `sysinfo` lists it, before the fixed-volume filter.
 struct VolumeReading<'a> {
   mount_point: &'a Path,
@@ -107,13 +125,18 @@ struct VolumeReading<'a> {
   is_removable: bool,
 }
 
-/// The volume's capacity, or `None` for a removable volume or one that reports
-/// no size. Used space is what is not available to the user, the same reading
-/// the dashboard's free space shows.
+/// The volume's capacity, or `None` for a removable or network volume or one
+/// that reports no size. Used space is what is not available to the user, the
+/// same reading the dashboard's free space shows.
 fn fixed_volume_capacity(
   reading: VolumeReading<'_>,
 ) -> Option<models::hardware::VolumeCapacity> {
-  if reading.is_removable || reading.total_bytes == 0 {
+  if reading.is_removable
+    || reading.total_bytes == 0
+    || NETWORK_FILE_SYSTEMS
+      .iter()
+      .any(|network| reading.file_system == OsStr::new(network))
+  {
     return None;
   }
 
@@ -181,6 +204,26 @@ mod tests {
   #[test]
   fn removable_volume_is_left_out() {
     assert_eq!(capacity(64_000_000_000, 1_000, true), None);
+  }
+
+  fn reading_on(file_system: &str) -> Option<models::hardware::VolumeCapacity> {
+    fixed_volume_capacity(VolumeReading {
+      mount_point: Path::new("/mnt/data"),
+      file_system: OsStr::new(file_system),
+      total_bytes: 1_000,
+      available_bytes: 100,
+      is_removable: false,
+    })
+  }
+
+  #[test]
+  fn network_volume_mounted_through_fuse_is_left_out() {
+    assert_eq!(reading_on("fuse.sshfs"), None);
+  }
+
+  #[test]
+  fn local_volume_mounted_through_fuse_is_kept() {
+    assert!(reading_on("fuseblk").is_some());
   }
 
   #[test]
