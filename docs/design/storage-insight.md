@@ -122,13 +122,13 @@ the cooling daily rollup:
 | Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | Long-term (Q4) |
 
 **Sampling.** `StorageHealthController` already wakes every 60 seconds. It
-also reads `sysinfo::Disks` once every 10 minutes (Q7) and writes one
-sample per volume. Storage Device Refresh writes a sample as well. The read is
-a filesystem statistics call per volume, with no SMART access or external
-process, so it can run while the window is hidden: the history is its
-background value (DP-04). It is not added to the metrics stream. Core needs to
-expose raw byte counts for this, because `StorageInfo` carries rounded GB
-values for display.
+also reads `sysinfo::Disks` once every 10 minutes and writes one sample per
+fixed local volume; removable and network volumes are left out. Storage
+Device Refresh writes a sample as well. The read is a filesystem statistics
+call per volume, with no SMART access or external process, so it can run
+while the window is hidden: the history is its background value (DP-04). It
+is not added to the metrics stream. Core needs to expose raw byte counts for
+this, because `StorageInfo` carries rounded GB values for display.
 
 **Rollup.** The daily record for a completed local date is derived from that
 date's samples, like the cooling daily rollup, and is written before those
@@ -148,17 +148,17 @@ choosing one sample for it.
   (decisions 4 and 6). The health section still works there, so the tab
   degrades to its existing part rather than becoming unavailable as a whole.
 
-**Identity.** Volume identity and naming are open (Q2, Q11). The proposal
-is a keyed id derived with the existing Storage Health identity key from the
-mount point, filesystem and total bytes, plus the mount point stored as the
-display name, because the view has to show which volume a line is and the
-data stays local. Mount point and filesystem alone would merge two volumes
-mounted at the same path one after the other, such as two USB drives at the
-same drive letter, and the chart would read the swap as growth or shrinkage.
-Total bytes separates volumes of different sizes; a resized volume therefore
-starts a new history instead of joining the old one. Two same-sized volumes
-with the same filesystem at the same path still share one key, and only a
-platform volume id would separate them (Q11).
+**Identity.** A volume is a keyed id derived with the existing Storage Health
+identity key from the mount point, filesystem and total bytes, plus the mount
+point stored as the display name, because the view has to show which volume a
+line is and the data stays local. Mount point and filesystem alone would merge
+two volumes mounted at the same path one after the other, such as two USB
+drives at the same drive letter, and the chart would read the swap as growth
+or shrinkage. Total bytes separates volumes of different sizes; a resized
+volume therefore starts a new history instead of joining the old one. Two
+same-sized volumes with the same filesystem at the same path still share one
+key, and only a platform volume id would separate them. With removable volumes
+left out, that swap is not a realistic case, so no platform volume id is read.
 
 ### Projected line
 
@@ -296,27 +296,24 @@ Maintainer answers of 2026-12-04 (JST):
 8. The `storage` Product Analytics event is a later change: the analytics
    service rejects event names it does not know.
 
+Maintainer answers of 2026-12-05 (JST):
+
+1. Only fixed local volumes are recorded; removable and network volumes are
+   left out (Q3).
+2. The mount point is stored as the volume's display name (Q2).
+3. Turning off Storage Health (`storageHealth.enabled`) also stops capacity
+   history. There is no separate switch (Q6).
+4. The sampling interval is 10 minutes (Q7).
+5. No platform volume id is read (Q11). With removable volumes left out, two
+   same-sized volumes swapped at one mount point is not a realistic case.
+
 ## Open Questions
 
 - **Q1. Name.** "Storage Insight", matching Cooling Insight and Process Insight,
   or "Storage Insights"?
-- **Q2. Volume identity and what is stored.** Mount points can carry personal
-  names (a volume label, a user folder). Store the mount point as the display
-  name, store only a keyed id and show the live name when the volume is
-  mounted, or let the user name volumes?
-- **Q3. Which volumes.** All volumes `sysinfo` lists, or only fixed local ones,
-  leaving out removable and network volumes?
 - **Q4. Retention of daily records.** Share `storageHealth.retentionDays` (three
   years by default) with the Storage Health Record, or a fixed Core constant?
 - **Q5. Projected line.** Confirm the shape in [Projected line](#projected-line).
-- **Q6. Switch.** Does turning off Storage Health (`storageHealth.enabled`) also
-  stop capacity history, which runs on the same worker, or does capacity get
-  its own switch?
-- **Q7. Sampling interval.** 10 minutes, or another interval?
 - **Q8. Projection fit window.** The 30 calendar days ending today, or the
   period on screen?
 - **Q9. Wear projection.** Should Storage Wear get a projected line too?
-- **Q11. Platform volume id.** Read a platform volume id (the Windows volume
-  GUID, the filesystem UUID on Linux, the volume UUID on macOS) so that
-  same-sized volumes swapped at one mount point stay apart, or accept the
-  limit described under Identity?
