@@ -21,6 +21,10 @@ use hardviz_core::models::hardware::VolumeCapacity;
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::volume_id;
 
+/// How long a Volume Capacity Sample is kept. Longer periods read the daily
+/// records instead.
+pub const SAMPLE_RETENTION_DAYS: u32 = 30;
+
 /// How often the Storage Health worker samples volume capacity.
 pub const VOLUME_CAPACITY_SAMPLE_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
