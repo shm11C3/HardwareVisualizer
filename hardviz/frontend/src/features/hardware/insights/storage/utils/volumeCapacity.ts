@@ -187,6 +187,23 @@ export const capacityVolumes = (
 export const usedPercent = (used: number, total: number) =>
   total > 0 ? Math.round((used / total) * 100) : 0;
 
+const BYTES_PER_MB = 1_000_000;
+const BYTES_PER_GB = 1_000_000_000;
+const BYTES_PER_TB = 1_000_000_000_000;
+
+/**
+ * Volume sizes in decimal units, as drive makers and the dashboard state
+ * them. Below 1 GB it reads in MB, so a small fixed volume such as an EFI
+ * partition does not read as 0 GB.
+ */
+export const formatCapacityBytes = (bytes: number) => {
+  if (bytes >= BYTES_PER_TB) return `${(bytes / BYTES_PER_TB).toFixed(1)} TB`;
+  if (bytes >= BYTES_PER_GB) {
+    return `${Math.round(bytes / BYTES_PER_GB).toLocaleString()} GB`;
+  }
+  return `${Math.round(bytes / BYTES_PER_MB).toLocaleString()} MB`;
+};
+
 /** The instants a samples read covers: the same window the backend reads. */
 export const sampleWindow = (periodDays: number, now: number) => ({
   from: now - periodDays * DAY_MS,

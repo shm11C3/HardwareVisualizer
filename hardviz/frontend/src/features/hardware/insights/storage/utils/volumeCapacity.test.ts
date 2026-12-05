@@ -7,6 +7,7 @@ import type {
 import {
   capacityPeriodDays,
   capacityVolumes,
+  formatCapacityBytes,
   isCapacityPeriod,
   isIsolatedPoint,
   latestUsedBytes,
@@ -167,5 +168,16 @@ describe("capacityVolumes", () => {
 
     expect(volume.lastRecorded).toEqual({ kind: "date", date: "2026-12-04" });
     expect(volume.points.map((point) => point.used)).toEqual([400, null]);
+  });
+});
+
+describe("formatCapacityBytes", () => {
+  it("reads a small volume in MB instead of 0 GB", () => {
+    expect(formatCapacityBytes(300_000_000)).toBe("300 MB");
+  });
+
+  it("reads GB and TB in decimal units", () => {
+    expect(formatCapacityBytes(571_000_000_000)).toBe("571 GB");
+    expect(formatCapacityBytes(2_000_000_000_000)).toBe("2.0 TB");
   });
 });
