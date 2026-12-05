@@ -18,7 +18,8 @@ their own machine.
 
 Until December 2026 `.cargo/config.toml` set
 `build-dir = "{cargo-cache-home}/build/shared/{workspace-path-hash}"`, which
-moved every checkout's intermediate artifacts under `~/.cargo/build/shared/`,
+moved every checkout's intermediate artifacts under `$CARGO_HOME/build/shared/`
+(usually `~/.cargo/build/shared/`),
 and the agent `Stop` hook ran `scripts/build-cache/prune-build-dirs.mjs` to
 delete subtrees of worktrees that no longer existed. It was removed because
 it did not share compiled dependencies between worktrees (the
@@ -31,7 +32,7 @@ If you built under that setting, its artifacts are still on disk. Remove them
 once:
 
 ```bash
-rm -rf ~/.cargo/build/shared
+rm -rf "${CARGO_HOME:-$HOME/.cargo}/build/shared"
 ```
 
 The next build in each checkout fills its own `target/` from scratch.
