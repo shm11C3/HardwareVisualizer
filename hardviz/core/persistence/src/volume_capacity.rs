@@ -50,6 +50,76 @@ impl VolumeCapacitySchedule {
   }
 }
 
+/// One Volume Capacity Sample as Storage Insight reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeCapacitySamplePoint {
+  /// UTC, to the second, with a `Z` suffix.
+  pub sampled_at: String,
+  pub used_bytes: u64,
+}
+
+/// One Volume Capacity Record as Storage Insight reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeCapacityRecordPoint {
+  /// The local date, `YYYY-MM-DD`.
+  pub date: String,
+  pub start_used_bytes: u64,
+  pub end_used_bytes: u64,
+  pub min_used_bytes: u64,
+  pub max_used_bytes: u64,
+  pub sample_count: u64,
+}
+
+/// One volume's capacity history over a period, oldest point first. A volume
+/// that is no longer mounted keeps its history; `is_current` is whether it
+/// was in the newest sampling pass, and `last_sampled_at` is its own newest
+/// sample, or `None` once every sample of it has expired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeCapacitySeries<P> {
+  pub volume_id: String,
+  /// The mount point of the volume's newest point in the period.
+  pub mount_point: String,
+  pub total_bytes: u64,
+  pub is_current: bool,
+  pub last_sampled_at: Option<String>,
+  pub points: Vec<P>,
+}
+
+/// Storage Insight's capacity history: samples for periods up to
+/// [`SAMPLE_RETENTION_DAYS`], daily records for longer ones. Volumes come
+/// current ones first, then by mount point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolumeCapacityHistory {
+  Samples(Vec<VolumeCapacitySeries<VolumeCapacitySamplePoint>>),
+  Records(Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>),
+}
+
+/// Where a Storage Insight capacity read starts: an instant on the samples,
+/// or a local date on the daily records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeCapacityHistoryRange {
+  SamplesSince(DateTime<Utc>),
+  RecordsSince(NaiveDate),
+}
+
+impl VolumeCapacityHistoryRange {
+  /// A period of up to [`SAMPLE_RETENTION_DAYS`] reads the samples of the
+  /// last `period_days` × 24 hours, so a one-day period is the last 24 hours.
+  /// A longer period reads the daily records of its local dates, today
+  /// included, the same dates Storage Health history reads.
+  pub fn for_period(period_days: u32, now: DateTime<Utc>, today: NaiveDate) -> Self {
+    if period_days <= SAMPLE_RETENTION_DAYS {
+      Self::SamplesSince(now - chrono::Duration::days(i64::from(period_days.max(1))))
+    } else {
+      Self::RecordsSince(
+        today
+          .checked_sub_days(chrono::Days::new(u64::from(period_days - 1)))
+          .unwrap_or(NaiveDate::MIN),
+      )
+    }
+  }
+}
+
 /// Sample every fixed local volume and store the samples, expiring daily
 /// records older than `record_retention_days`.
 pub async fn record_volume_capacity(
@@ -108,6 +178,36 @@ mod tests {
   use super::*;
 
   const TEST_IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x42; 32];
+
+  #[test]
+  fn periods_up_to_the_sample_retention_read_samples_of_whole_days() {
+    let now: DateTime<Utc> = "2026-12-05T12:00:00Z".parse().unwrap();
+    let today: NaiveDate = "2026-12-05".parse().unwrap();
+
+    assert_eq!(
+      VolumeCapacityHistoryRange::for_period(1, now, today),
+      VolumeCapacityHistoryRange::SamplesSince("2026-12-04T12:00:00Z".parse().unwrap())
+    );
+    assert_eq!(
+      VolumeCapacityHistoryRange::for_period(SAMPLE_RETENTION_DAYS, now, today),
+      VolumeCapacityHistoryRange::SamplesSince("2026-11-05T12:00:00Z".parse().unwrap())
+    );
+  }
+
+  #[test]
+  fn longer_periods_read_records_counting_today_as_the_first_day() {
+    let now: DateTime<Utc> = "2026-12-05T12:00:00Z".parse().unwrap();
+    let today: NaiveDate = "2026-12-05".parse().unwrap();
+
+    assert_eq!(
+      VolumeCapacityHistoryRange::for_period(90, now, today),
+      VolumeCapacityHistoryRange::RecordsSince("2026-09-07".parse().unwrap())
+    );
+    assert_eq!(
+      VolumeCapacityHistoryRange::for_period(u32::MAX, now, today),
+      VolumeCapacityHistoryRange::RecordsSince(NaiveDate::MIN)
+    );
+  }
 
   #[test]
   fn the_first_tick_samples_and_the_next_waits_a_full_interval() {

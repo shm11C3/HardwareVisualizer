@@ -21,6 +21,9 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
+use hardviz_persistence::volume_capacity::{
+  VolumeCapacityHistory, VolumeCapacityHistoryRange,
+};
 use native_support::{NativeFixture, app_native_schema};
 
 fn at(text: &str) -> DateTime<Utc> {
@@ -188,6 +191,30 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   )
   .await
   .unwrap();
+  // Storage Insight reads both tiers back through the same boundary.
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Samples(samples)) =
+    dispatch::volume_capacity::history(VolumeCapacityHistoryRange::SamplesSince(at(
+      "2026-09-01T00:15:00Z",
+    )))
+    .await
+    .unwrap()
+  else {
+    panic!("the selected native database answers the sample tier");
+  };
+  assert_eq!(samples.len(), 1);
+  assert!(samples[0].is_current);
+  assert_eq!(samples[0].points.len(), 1);
+  assert_eq!(samples[0].points[0].used_bytes, 600);
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Records(records)) =
+    dispatch::volume_capacity::history(VolumeCapacityHistoryRange::RecordsSince(
+      "2026-09-01".parse().unwrap(),
+    ))
+    .await
+    .unwrap()
+  else {
+    panic!("the selected native database answers the record tier");
+  };
+  assert_eq!(records[0].points[0].end_used_bytes, 600);
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
   assert_eq!(
