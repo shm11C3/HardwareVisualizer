@@ -98,8 +98,13 @@ can drift from the toolchain Cargo actually selects. It also takes a required
 finish with a given key is the only one that saves it, so a key shared by a
 `clippy` job and a `test` job stores whichever finished first, which the other
 cannot reuse. Per-kind keys cost one entry per kind, platform, and lockfile
-hash. The repository cache limit is configured to 64 GB (GitHub's default is
-10 GB) so one complete platform/job generation fits without eviction churn.
+hash. rust-cache does not hash the virtual workspace's root `Cargo.toml`, so
+the action exports `RUST_CACHE_CARGO_PROFILES`, a hash of that file's
+`[profile.*]` tables, into rust-cache's environment hash. Without it a profile
+change kept the old key, `develop` never saved the rebuilt `target/`, and every
+later job recompiled what the change touched. The repository cache limit is
+configured to 64 GB (GitHub's default is 10 GB) so one complete platform/job
+generation fits without eviction churn.
 Pull requests remain restore-only because their merge-ref caches cannot serve
 `develop` or sibling pull requests.
 

@@ -28,8 +28,14 @@ lto = false
 
 # The bundled DuckDB C++ library carried 2.3 GiB of debuginfo per build, and
 # nothing in this repository debugs into it.
+#
+# Without an opt-level here, dev and test builds compile the engine
+# unoptimized, and the hardviz-persistence conversion and reconcile tests spend
+# their 30-60 s each inside DuckDB. "s" matches `[profile.release]` and
+# `[profile.ci.package.libduckdb-sys]`, so tests run the engine as shipped.
 [profile.dev.package.libduckdb-sys]
 debug = false
+opt-level = "s"
 
 [profile.release]
 opt-level = "s"
