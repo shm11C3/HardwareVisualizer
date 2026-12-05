@@ -186,6 +186,23 @@ pub async fn get_storage_health_history(
   hardviz_persistence::database::dispatch::storage_health::records_since(since).await
 }
 
+pub async fn get_volume_capacity_history(
+  period_days: u32,
+) -> Result<
+  hardviz_persistence::database::dispatch::NativeOnly<
+    hardviz_persistence::volume_capacity::VolumeCapacityHistory,
+  >,
+  hardviz_persistence::database::dispatch::DispatchError,
+> {
+  let range =
+    hardviz_persistence::volume_capacity::VolumeCapacityHistoryRange::for_period(
+      period_days,
+      chrono::Utc::now(),
+      chrono::Local::now().date_naive(),
+    );
+  hardviz_persistence::database::dispatch::volume_capacity::history(range).await
+}
+
 pub async fn get_super_io_chip_id_diagnostics()
 -> hardviz_core::models::hardware::SuperIoChipIdDiagnostics {
   match PlatformFactory::shared() {
