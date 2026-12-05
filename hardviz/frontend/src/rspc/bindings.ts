@@ -104,6 +104,8 @@ export const commands = {
 	 *  local dates including today, one history per device, inactive devices included.
 	 */
 	getStorageHealthHistory: (periodDays: number) => typedError<StorageHealthDeviceHistory[], string>(__TAURI_INVOKE("get_storage_health_history", { periodDays })),
+	// Storage Insight's volume capacity history for the last `period_days`: samples up to 30 days, daily records beyond. Native-only (ADR 0030), so the answer may be `needsNativeDatabase`.
+	getVolumeCapacityHistory: (periodDays: number) => typedError<VolumeCapacityHistory, string>(__TAURI_INVOKE("get_volume_capacity_history", { periodDays })),
 	/**
 	 *  ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 	 * 
@@ -1507,6 +1509,45 @@ export type UpdateMetadata = {
 };
 
 export type UpdaterError = "NoPendingUpdate" | ({ Updater: string }) & { RestartRequired?: never } | ({ RestartRequired: string }) & { Updater?: never };
+
+// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, daily records for longer ones. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
+export type VolumeCapacityHistory = { kind: "samples"; volumes: VolumeCapacitySampleSeries[] } | { kind: "records"; volumes: VolumeCapacityRecordSeries[] } | { kind: "needsNativeDatabase" };
+
+// One Volume Capacity Record: the used bytes at the start and end of one local date, its minimum and maximum, and the number of samples behind them.
+export type VolumeCapacityRecord = {
+	date: string,
+	startUsedBytes: number,
+	endUsedBytes: number,
+	minUsedBytes: number,
+	maxUsedBytes: number,
+	sampleCount: number,
+};
+
+// One volume's daily records over the period, oldest first, with the same volume fields as `VolumeCapacitySampleSeries`. A date the app did not run has no record.
+export type VolumeCapacityRecordSeries = {
+	volumeId: string,
+	mountPoint: string,
+	totalBytes: number,
+	isCurrent: boolean,
+	lastSampledAt: string | null,
+	records: VolumeCapacityRecord[],
+};
+
+// One Volume Capacity Sample: the used bytes at `sampledAt`, a UTC instant to the second.
+export type VolumeCapacitySample = {
+	sampledAt: string,
+	usedBytes: number,
+};
+
+// One volume's samples over the period, oldest first. `isCurrent` is whether the volume was in the newest sampling pass; a volume that is no longer mounted keeps its history, and `lastSampledAt` is its newest sample, or null once all of them have expired.
+export type VolumeCapacitySampleSeries = {
+	volumeId: string,
+	mountPoint: string,
+	totalBytes: number,
+	isCurrent: boolean,
+	lastSampledAt: string | null,
+	samples: VolumeCapacitySample[],
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
