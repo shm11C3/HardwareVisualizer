@@ -445,8 +445,20 @@ jobs:
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.persistence-changed == 'true'
     strategy:
       fail-fast: false
+      # Windows runs these tests the slowest and is the last job before Merge
+      # Gate on most Core pull requests, so its tests are split across two
+      # jobs. Each shard builds the test binaries itself; the split pays off
+      # because running the tests, not building them, takes most of the job.
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        include:
+          - platform: windows-latest
+            partition: "1/2"
+          - platform: windows-latest
+            partition: "2/2"
+          - platform: ubuntu-22.04
+            partition: "1/1"
+          - platform: macos-latest
+            partition: "1/1"
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -486,7 +498,7 @@ jobs:
       # duckdb-archive is a default feature, so this already builds and runs
       # the DuckDB integration tests without an explicit flag.
       - name: Run persistence tests
-        run: cargo nextest run -p hardviz-persistence --profile ci
+        run: cargo nextest run -p hardviz-persistence --profile ci --partition count:${{ matrix.partition }}
 
   #
   # Tauri lint and clippy
