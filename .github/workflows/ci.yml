@@ -111,6 +111,7 @@ jobs:
               - 'hardviz/core/src/event_bus.rs'
               - 'hardviz/core/src/infrastructure/providers/environmental.rs'
               - 'hardviz/core/src/infrastructure/providers/*/smart.rs'
+              - 'hardviz/core/src/infrastructure/providers/sysinfo_provider.rs'
               - 'hardviz/core/src/models/**'
               - 'hardviz/core/src/settings/**'
               - 'hardviz/core/src/storage_health.rs'
