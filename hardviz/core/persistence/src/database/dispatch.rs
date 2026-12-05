@@ -1343,6 +1343,16 @@ pub mod volume_capacity {
   use super::*;
   use crate::archive_data::VolumeCapacitySampleRow;
 
+  /// Whether the native database answers this family right now. The worker
+  /// asks before each pass, so it reads no volume while there is nowhere to
+  /// store the sample.
+  pub async fn available() -> Result<bool, DispatchError> {
+    Ok(matches!(
+      super::native_only_backend().await?,
+      NativeOnly::Available(_)
+    ))
+  }
+
   pub async fn record_samples(
     rows: Vec<VolumeCapacitySampleRow>,
     sampled_at: DateTime<Utc>,
@@ -1405,6 +1415,7 @@ pub mod volume_capacity {
     /// touching anything.
     #[tokio::test]
     async fn while_sqlite_answers_the_family_writes_nothing() {
+      assert!(!available().await.unwrap());
       let row = VolumeCapacitySampleRow {
         volume_id: "volume:hmac-sha256:v1:00".to_owned(),
         mount_point: "C:\\".to_owned(),

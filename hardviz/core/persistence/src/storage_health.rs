@@ -1,4 +1,5 @@
-//! Daily storage health record worker.
+//! Daily storage health record worker, which also samples volume capacity
+//! (see [`crate::volume_capacity`]).
 
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -7,6 +8,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, MissedTickBehavior, interval};
 
 use crate::database::dispatch;
+use crate::volume_capacity::{VolumeCapacitySchedule, record_volume_capacity};
 use hardviz_core::models::hardware::{
   SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthRecordDraft,
   StorageHealthStatus, StorageWarningLevel,
@@ -70,6 +72,10 @@ impl StorageHealthController {
       )
       .await;
       let mut last_checked_date = Some(today);
+      let mut capacity_schedule = VolumeCapacitySchedule::default();
+      if capacity_schedule.take_due(tokio::time::Instant::now()) {
+        run_volume_capacity_sample(retention_days, &identity_hash_key).await;
+      }
 
       let mut ticker =
         interval(Duration::from_secs(STORAGE_HEALTH_CHECK_INTERVAL_SECONDS));
@@ -100,6 +106,9 @@ impl StorageHealthController {
               ).await;
               last_checked_date = Some(today);
             }
+            if capacity_schedule.take_due(tokio::time::Instant::now()) {
+              run_volume_capacity_sample(retention_days, &identity_hash_key).await;
+            }
           }
         }
       }
@@ -111,6 +120,21 @@ impl StorageHealthController {
   pub async fn terminate(self) {
     let _ = self.stop_tx.send(true);
     let _ = self.handle.await;
+  }
+}
+
+/// One volume capacity pass of the background worker. Capacity history shares
+/// the Storage Health Retention Period for its daily records.
+async fn run_volume_capacity_sample(
+  retention_days: u32,
+  identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) {
+  if let Err(e) = record_volume_capacity(retention_days, identity_hash_key).await {
+    log_error!(
+      "Failed to record volume capacity",
+      "persistence::storage_health::run_volume_capacity_sample",
+      Some(e)
+    );
   }
 }
 
