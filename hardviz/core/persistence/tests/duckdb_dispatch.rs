@@ -201,10 +201,14 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(
     native
       .query_row(
-        "SELECT start_used_bytes, end_used_bytes, sample_count 
+        "SELECT start_used_bytes, end_used_bytes, sample_count \
          FROM volume_capacity_daily_records",
         [],
-        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?, row.get::<_, i64>(2)?)),
+        |row| Ok((
+          row.get::<_, u64>(0)?,
+          row.get::<_, u64>(1)?,
+          row.get::<_, i64>(2)?
+        )),
       )
       .unwrap(),
     (500, 600, 2)

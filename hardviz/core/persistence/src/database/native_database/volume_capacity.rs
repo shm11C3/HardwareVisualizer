@@ -67,7 +67,10 @@ pub async fn record_samples(
              ON CONFLICT (volume_id, sampled_at) DO NOTHING",
           )
           .map_err(|error| {
-            NativeDatabaseError::duckdb("prepare the volume capacity sample insert", error)
+            NativeDatabaseError::duckdb(
+              "prepare the volume capacity sample insert",
+              error,
+            )
           })?;
         for row in &rows {
           transaction.check_cancelled()?;
@@ -113,7 +116,10 @@ pub async fn record_samples(
             params![date.as_str()],
           )
           .map_err(|error| {
-            NativeDatabaseError::duckdb("recompute the volume capacity daily records", error)
+            NativeDatabaseError::duckdb(
+              "recompute the volume capacity daily records",
+              error,
+            )
           })?;
         Ok(())
       })
@@ -239,10 +245,21 @@ CREATE TABLE volume_capacity_daily_records (
     text.parse().unwrap()
   }
 
-  async fn record(database: &NativeDatabase, rows: Vec<VolumeCapacitySampleRow>, stamp: &str, date: &str) {
-    record_samples(database, NativeCancellation::new(), rows, at(stamp), day(date))
-      .await
-      .unwrap();
+  async fn record(
+    database: &NativeDatabase,
+    rows: Vec<VolumeCapacitySampleRow>,
+    stamp: &str,
+    date: &str,
+  ) {
+    record_samples(
+      database,
+      NativeCancellation::new(),
+      rows,
+      at(stamp),
+      day(date),
+    )
+    .await
+    .unwrap();
   }
 
   /// `(volume_id, date, mount_point, total, start, end, min, max, samples)`
@@ -324,7 +341,13 @@ CREATE TABLE volume_capacity_daily_records (
     let directory = tempfile::tempdir().unwrap();
     let database = database(directory.path()).await;
 
-    record(&database, vec![row("a", 1_000, 400)], "2026-12-05T00:00:00Z", "2026-12-05").await;
+    record(
+      &database,
+      vec![row("a", 1_000, 400)],
+      "2026-12-05T00:00:00Z",
+      "2026-12-05",
+    )
+    .await;
     assert_eq!(
       records(&database).await,
       vec![expected("a", "2026-12-05", 1_000, [400, 400, 400, 400], 1)]
@@ -360,7 +383,13 @@ CREATE TABLE volume_capacity_daily_records (
       "2026-12-05",
     )
     .await;
-    record(&database, vec![row("a", 1_000, 200)], "2026-12-05T23:50:00Z", "2026-12-06").await;
+    record(
+      &database,
+      vec![row("a", 1_000, 200)],
+      "2026-12-05T23:50:00Z",
+      "2026-12-06",
+    )
+    .await;
 
     assert_eq!(
       records(&database).await,
@@ -378,9 +407,20 @@ CREATE TABLE volume_capacity_daily_records (
     let directory = tempfile::tempdir().unwrap();
     let database = database(directory.path()).await;
 
-    record(&database, vec![row("a", 1_000, 400)], "2026-12-05T00:00:00Z", "2026-12-05").await;
-    record(&database, vec![row("a", 1_000, 900)], "2026-12-05T00:00:00.400Z", "2026-12-05")
-      .await;
+    record(
+      &database,
+      vec![row("a", 1_000, 400)],
+      "2026-12-05T00:00:00Z",
+      "2026-12-05",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("a", 1_000, 900)],
+      "2026-12-05T00:00:00.400Z",
+      "2026-12-05",
+    )
+    .await;
 
     assert_eq!(sample_count(&database).await, 1);
     assert_eq!(
@@ -394,9 +434,27 @@ CREATE TABLE volume_capacity_daily_records (
   async fn a_completed_date_keeps_its_record_after_its_samples_expire() {
     let directory = tempfile::tempdir().unwrap();
     let database = database(directory.path()).await;
-    record(&database, vec![row("a", 1_000, 100)], "2026-11-01T12:00:00Z", "2026-11-01").await;
-    record(&database, vec![row("a", 1_000, 150)], "2026-11-01T12:10:00Z", "2026-11-01").await;
-    record(&database, vec![row("a", 1_000, 200)], "2026-12-05T12:00:00Z", "2026-12-05").await;
+    record(
+      &database,
+      vec![row("a", 1_000, 100)],
+      "2026-11-01T12:00:00Z",
+      "2026-11-01",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("a", 1_000, 150)],
+      "2026-11-01T12:10:00Z",
+      "2026-11-01",
+    )
+    .await;
+    record(
+      &database,
+      vec![row("a", 1_000, 200)],
+      "2026-12-05T12:00:00Z",
+      "2026-12-05",
+    )
+    .await;
 
     let deleted = delete_before(
       &database,
@@ -474,5 +532,4 @@ CREATE TABLE volume_capacity_daily_records (
     assert!(records(&database).await.is_empty());
     database.close().await.unwrap();
   }
-
 }
