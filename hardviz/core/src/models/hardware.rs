@@ -81,6 +81,17 @@ pub struct NameValue {
   pub value: i32,
 }
 
+/// One volume's total and used space in bytes at one instant, as the
+/// filesystem reports it. Unlike `StorageInfo`, the values are not rounded for
+/// display, so a change of a few megabytes stays visible in the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeCapacity {
+  pub mount_point: String,
+  pub file_system: String,
+  pub total_bytes: u64,
+  pub used_bytes: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StorageInfo {
   pub name: String,

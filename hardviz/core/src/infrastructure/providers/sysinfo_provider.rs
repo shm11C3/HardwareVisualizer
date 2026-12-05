@@ -3,8 +3,10 @@ use crate::models;
 use crate::utils;
 use crate::utils::formatter::SizeUnit;
 
+use std::ffi::OsStr;
+use std::path::Path;
 use std::sync::MutexGuard;
-use sysinfo::{Disks, System};
+use sysinfo::{DiskRefreshKind, Disks, System};
 
 ///
 /// ## Get CPU information
@@ -68,6 +70,61 @@ pub fn get_storage_info() -> Result<Vec<models::hardware::StorageInfo>, String> 
   Ok(storage_info)
 }
 
+/// Reads the total and used bytes of every fixed local volume.
+///
+/// Removable volumes are left out. `sysinfo` already leaves out network
+/// volumes on every platform. Only the filesystem statistics are refreshed,
+/// so the read needs no SMART access and stays cheap enough for a background
+/// worker.
+pub fn read_fixed_volume_capacities()
+-> Result<Vec<models::hardware::VolumeCapacity>, String> {
+  let disks =
+    Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+      .map_err(|error| format!("Failed to read volume capacity: {error}"))?;
+
+  Ok(
+    disks
+      .iter()
+      .filter_map(|disk| {
+        fixed_volume_capacity(VolumeReading {
+          mount_point: disk.mount_point(),
+          file_system: disk.file_system(),
+          total_bytes: disk.total_space(),
+          available_bytes: disk.available_space(),
+          is_removable: disk.is_removable(),
+        })
+      })
+      .collect(),
+  )
+}
+
+/// One volume as `sysinfo` lists it, before the fixed-volume filter.
+struct VolumeReading<'a> {
+  mount_point: &'a Path,
+  file_system: &'a OsStr,
+  total_bytes: u64,
+  available_bytes: u64,
+  is_removable: bool,
+}
+
+/// The volume's capacity, or `None` for a removable volume or one that reports
+/// no size. Used space is what is not available to the user, the same reading
+/// the dashboard's free space shows.
+fn fixed_volume_capacity(
+  reading: VolumeReading<'_>,
+) -> Option<models::hardware::VolumeCapacity> {
+  if reading.is_removable || reading.total_bytes == 0 {
+    return None;
+  }
+
+  Some(models::hardware::VolumeCapacity {
+    mount_point: reading.mount_point.to_string_lossy().into_owned(),
+    file_system: reading.file_system.to_string_lossy().into_owned(),
+    total_bytes: reading.total_bytes,
+    used_bytes: reading.total_bytes.saturating_sub(reading.available_bytes),
+  })
+}
+
 /// Reads OS-reported link rates for every interface sysinfo can see.
 ///
 /// Link speed is optional: if sysinfo cannot list interfaces the result is
@@ -88,4 +145,54 @@ pub fn read_interface_link_rates() -> Vec<crate::platform::link_speed::Interface
       },
     )
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn capacity(
+    total_bytes: u64,
+    available_bytes: u64,
+    is_removable: bool,
+  ) -> Option<models::hardware::VolumeCapacity> {
+    fixed_volume_capacity(VolumeReading {
+      mount_point: Path::new("C:\\"),
+      file_system: OsStr::new("NTFS"),
+      total_bytes,
+      available_bytes,
+      is_removable,
+    })
+  }
+
+  #[test]
+  fn fixed_volume_reports_used_bytes_as_total_minus_available() {
+    assert_eq!(
+      capacity(1_000_204_886_016, 400_000_000_000, false),
+      Some(models::hardware::VolumeCapacity {
+        mount_point: "C:\\".to_string(),
+        file_system: "NTFS".to_string(),
+        total_bytes: 1_000_204_886_016,
+        used_bytes: 600_204_886_016,
+      })
+    );
+  }
+
+  #[test]
+  fn removable_volume_is_left_out() {
+    assert_eq!(capacity(64_000_000_000, 1_000, true), None);
+  }
+
+  #[test]
+  fn volume_without_a_size_is_left_out() {
+    assert_eq!(capacity(0, 0, false), None);
+  }
+
+  #[test]
+  fn available_space_past_the_total_reads_as_nothing_used() {
+    assert_eq!(
+      capacity(100, 150, false).map(|volume| volume.used_bytes),
+      Some(0)
+    );
+  }
 }
