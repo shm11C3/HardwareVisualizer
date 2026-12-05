@@ -13,7 +13,9 @@
 mod native_support;
 
 use chrono::{DateTime, Utc};
-use hardviz_persistence::archive_data::{ProcessGpuStatData, ProcessStatData};
+use hardviz_persistence::archive_data::{
+  ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
+};
 use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
@@ -82,6 +84,16 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     select_gpu().await,
     dispatch::NativeOnly::NeedsNativeDatabase
   );
+  dispatch::volume_capacity::record_samples(
+    vec![volume(400)],
+    at("2026-09-01T00:00:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  dispatch::volume_capacity::delete_old_data(1_095)
+    .await
+    .unwrap();
 
   // Build a verified, reconciled native database from the same source, but
   // do not yet tell the dispatch boundary anything about it.
@@ -159,6 +171,57 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(stats.records.len(), 1);
   assert_eq!(stats.records[0].process_name, "native-proc");
   assert_eq!(stats.records[0].avg_gpu_usage, 40.0);
+
+  // The volume capacity family writes to the production tables once native
+  // answers. The sample written while SQLite answered was dropped.
+  dispatch::volume_capacity::record_samples(
+    vec![volume(500)],
+    at("2026-09-01T00:10:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  dispatch::volume_capacity::record_samples(
+    vec![volume(600)],
+    at("2026-09-01T00:20:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  dispatch::shutdown().await.unwrap();
+  let native = native_support::read_only(&fixture.finalized);
+  assert_eq!(
+    native
+      .query_row("SELECT count(*) FROM volume_capacity_samples", [], |row| {
+        row.get::<_, i64>(0)
+      })
+      .unwrap(),
+    2
+  );
+  assert_eq!(
+    native
+      .query_row(
+        "SELECT start_used_bytes, end_used_bytes, sample_count \
+         FROM volume_capacity_daily_records",
+        [],
+        |row| Ok((
+          row.get::<_, u64>(0)?,
+          row.get::<_, u64>(1)?,
+          row.get::<_, i64>(2)?
+        )),
+      )
+      .unwrap(),
+    (500, 600, 2)
+  );
+}
+
+fn volume(used_bytes: u64) -> VolumeCapacitySampleRow {
+  VolumeCapacitySampleRow {
+    volume_id: "volume:hmac-sha256:v1:0000".to_owned(),
+    mount_point: "/".to_owned(),
+    total_bytes: 1_000,
+    used_bytes,
+  }
 }
 
 fn gpu(pid: i32, name: &str, usage: f64) -> ProcessGpuStatData {

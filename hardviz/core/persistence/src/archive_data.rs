@@ -89,3 +89,13 @@ pub struct ProcessGpuStatData {
   pub gpu_usage: f64,
   pub covered_seconds: f64,
 }
+
+/// One volume's capacity at one instant, keyed by its volume id (native only,
+/// ADR 0030). The mount point is stored as the volume's display name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeCapacitySampleRow {
+  pub volume_id: String,
+  pub mount_point: String,
+  pub total_bytes: u64,
+  pub used_bytes: u64,
+}

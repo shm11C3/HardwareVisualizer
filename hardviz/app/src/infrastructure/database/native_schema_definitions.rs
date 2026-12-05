@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 3;
+pub const NATIVE_SCHEMA_VERSION: u32 = 4;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -131,7 +131,11 @@ pub(crate) const IDENTITIES: &[NativeIdentity] = &[
 /// its family, as the step in [`UPGRADES`] that creates it, together with a
 /// `NativeIdentityMode::NativeOnly` row in [`IDENTITIES`] when it has an
 /// allocated `id`.
-pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &["PROCESS_GPU_STATS"];
+pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
+  "PROCESS_GPU_STATS",
+  "volume_capacity_samples",
+  "volume_capacity_daily_records",
+];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
 ///
@@ -175,12 +179,53 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     to: 3,
     sql: STORAGE_HOST_WRITES_SQL,
   },
+  NativeSchemaUpgrade {
+    from: 3,
+    to: 4,
+    sql: VOLUME_CAPACITY_SQL,
+  },
 ];
 
 /// Adds the cumulative host writes to Storage Health Records. Existing rows
 /// keep `NULL`: the writes before this version were never read.
 const STORAGE_HOST_WRITES_SQL: &str =
   "ALTER TABLE storage_health_daily_records ADD COLUMN host_writes_bytes BIGINT;";
+
+/// Version 4 (#2948): volume capacity history for Storage Insight.
+///
+/// A sample is one fixed local volume's total and used bytes at one instant,
+/// kept for 30 days. A daily record is that volume's total bytes and its used
+/// bytes at the start, end, minimum and maximum of one local date, with the
+/// number of samples behind it. `volume_id` is Core's keyed volume id and
+/// `mount_point` its display name. `sampled_at` is UTC text to the second, so
+/// it orders byte-wise; `date` is the local date the sample was taken on, so a
+/// daily record never depends on the time zone at read time. Byte counts are
+/// `UBIGINT`, the filesystem's own unsigned type. Neither table has an `id`,
+/// so neither needs an identity.
+const VOLUME_CAPACITY_SQL: &str = "
+CREATE TABLE volume_capacity_samples (
+  volume_id VARCHAR NOT NULL,
+  mount_point VARCHAR NOT NULL,
+  total_bytes UBIGINT NOT NULL,
+  used_bytes UBIGINT NOT NULL,
+  sampled_at VARCHAR NOT NULL,
+  date VARCHAR NOT NULL,
+  PRIMARY KEY (volume_id, sampled_at)
+);
+
+CREATE TABLE volume_capacity_daily_records (
+  volume_id VARCHAR NOT NULL,
+  date VARCHAR NOT NULL,
+  mount_point VARCHAR NOT NULL,
+  total_bytes UBIGINT NOT NULL,
+  start_used_bytes UBIGINT NOT NULL,
+  end_used_bytes UBIGINT NOT NULL,
+  min_used_bytes UBIGINT NOT NULL,
+  max_used_bytes UBIGINT NOT NULL,
+  sample_count BIGINT NOT NULL,
+  PRIMARY KEY (volume_id, date)
+);
+";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {
   NativeSchemaDefinition {
