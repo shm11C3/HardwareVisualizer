@@ -645,10 +645,11 @@ const capacityFixtureVolumes: CapacityFixtureVolume[] = [
     mountPoint: "C:\\",
     totalBytes: 1 * TB,
     lastDaysAgo: 0,
-    // Steady growth with a cleanup 40 days ago.
+    // Steady growth with a cleanup 40 days ago. It stays above zero over the
+    // whole 1,095-day retention that All records reads.
     usedAtDayStart: (daysAgo) =>
       640 * GB -
-      daysAgo * 0.6 * GB -
+      daysAgo * 0.4 * GB -
       (daysAgo < 40 ? 70 * GB : 0) +
       historyNoise(11, daysAgo) * 2 * GB,
   },
