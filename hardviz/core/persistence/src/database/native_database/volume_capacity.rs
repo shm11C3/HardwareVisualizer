@@ -27,10 +27,7 @@ use super::NativeDatabaseError;
 use super::archive_sql::{date_key, local_retention_cutoff};
 use super::runtime::{NativeCancellation, NativeDatabase};
 use crate::archive_data::VolumeCapacitySampleRow;
-
-/// How long a Volume Capacity Sample is kept. Longer periods read the daily
-/// records instead.
-pub const SAMPLE_RETENTION_DAYS: u32 = 30;
+use crate::volume_capacity::SAMPLE_RETENTION_DAYS;
 
 /// The stored spelling of a sample instant: UTC to the second with a `Z`
 /// suffix, so a byte-wise comparison orders samples by time.
