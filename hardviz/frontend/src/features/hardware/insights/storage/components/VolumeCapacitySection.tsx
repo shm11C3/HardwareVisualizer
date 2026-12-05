@@ -18,7 +18,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatWrittenBytes } from "@/features/hardware/insights/storage/components/DeviceHistoryDetail";
 import { useVolumeCapacityHistory } from "@/features/hardware/insights/storage/hooks/useVolumeCapacityHistory";
 import {
   type CapacityChartRange,
@@ -26,6 +25,7 @@ import {
   type CapacityVolume,
   capacityPeriodDays,
   capacityPeriods,
+  formatCapacityBytes,
   isCapacityPeriod,
   isIsolatedPoint,
   latestUsedBytes,
@@ -116,7 +116,7 @@ const VolumeCapacityChart = ({
           tickLine={false}
           fontSize={11}
           domain={[0, volume.totalBytes]}
-          tickFormatter={(value: number) => formatWrittenBytes(value)}
+          tickFormatter={(value: number) => formatCapacityBytes(value)}
         />
         <ChartTooltip
           content={
@@ -127,7 +127,7 @@ const VolumeCapacityChart = ({
                   ? tooltipFormatter(range)(time)
                   : "";
               }}
-              formatter={(value) => formatWrittenBytes(Number(value))}
+              formatter={(value) => formatCapacityBytes(Number(value))}
             />
           }
         />
@@ -191,8 +191,8 @@ const VolumeCapacityCard = ({
         {used != null && (
           <span className="text-sm text-muted-foreground tabular-nums">
             {t("pages.insights.storage.capacity.usedOfTotal", {
-              used: formatWrittenBytes(used),
-              total: formatWrittenBytes(volume.totalBytes),
+              used: formatCapacityBytes(used),
+              total: formatCapacityBytes(volume.totalBytes),
               percent: usedPercent(used, volume.totalBytes),
             })}
           </span>
