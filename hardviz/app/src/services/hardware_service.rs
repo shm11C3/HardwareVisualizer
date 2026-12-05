@@ -229,7 +229,9 @@ pub async fn get_live_storage_health(
 /// before its own write; the actual correctness guarantee is
 /// `persistence::storage_health::store_storage_health_collection` holding a
 /// `dispatch::acquire_write_permit` across the write itself, the same
-/// mechanism the cooling baseline pins use.
+/// mechanism the cooling baseline pins use. The volume capacity sample written
+/// afterwards holds its own permit the same way
+/// (`persistence::volume_capacity::record_volume_capacity`).
 pub async fn refresh_storage_devices(
   retention_days: u32,
   identity_hash_key: [u8; hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
@@ -272,6 +274,19 @@ pub async fn refresh_storage_devices(
     guidance_sink.as_ref(),
   )
   .await?;
+
+  // A refresh also samples volume capacity. Capacity history is not what the
+  // refresh returns, so a failed sample is logged rather than failing the
+  // refreshed device list.
+  if let Err(e) =
+    hardviz_persistence::record_volume_capacity(retention_days, &identity_hash_key).await
+  {
+    log_warn!(
+      "Volume capacity sample during storage device refresh failed",
+      "services::hardware_service::refresh_storage_devices",
+      Some(e)
+    );
+  }
 
   hardviz_persistence::database::dispatch::storage_health::latest_records()
     .await
