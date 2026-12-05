@@ -349,6 +349,24 @@ pub async fn get_storage_health_history(
     .map_err(|e| format!("Failed to fetch storage health history: {e}"))
 }
 
+/// Storage Insight's volume capacity history for the last `period_days`: samples up to 30 days, daily records beyond. Native-only (ADR 0030), so the answer may be `needsNativeDatabase`.
+#[command]
+#[specta::specta]
+pub async fn get_volume_capacity_history(
+  app: tauri::AppHandle,
+  period_days: u32,
+) -> Result<crate::models::volume_capacity::VolumeCapacityHistory, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::hardware_service;
+
+  ensure_database_available(&app)?;
+
+  hardware_service::get_volume_capacity_history(period_days)
+    .await
+    .map(Into::into)
+    .map_err(|e| format!("Failed to fetch volume capacity history: {e}"))
+}
+
 ///
 /// ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 ///

@@ -11,3 +11,4 @@ pub mod hardware;
 pub mod hardware_archive;
 pub mod settings;
 pub mod storage_health;
+pub mod volume_capacity;
