@@ -269,10 +269,11 @@ test("test-persistence runs every shard of each platform's partition", () => {
     entry.seen.push(Number(shard));
     shards.set(platform, entry);
   }
-  assert.deepEqual(
-    [...shards.keys()].sort(),
-    ["macos-latest", "ubuntu-22.04", "windows-latest"],
-  );
+  assert.deepEqual([...shards.keys()].sort(), [
+    "macos-latest",
+    "ubuntu-22.04",
+    "windows-latest",
+  ]);
   for (const [platform, { total, seen }] of shards) {
     assert.deepEqual(
       seen.sort((a, b) => a - b),
