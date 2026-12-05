@@ -26,7 +26,7 @@ vi.mock("@/hooks/window/useWindowSize", () => ({
 }));
 
 const gaugeRing = (container: HTMLElement) =>
-  container.querySelector("circle[stroke-dasharray]");
+  container.querySelector<SVGCircleElement>("circle[stroke-dasharray]");
 
 const sweptFraction = (container: HTMLElement) => {
   const ring = gaugeRing(container);
@@ -48,9 +48,11 @@ describe("DoughnutChart", () => {
     // never shows the current value and the compositor never idles — that is
     // what spun up the fan on macOS.
     expect(gaugeAnimationDurationMs).toBeLessThan(HARDWARE_UPDATE_INTERVAL_MS);
-    expect(gaugeRing(container)).toHaveStyle({
-      transitionDuration: `${gaugeAnimationDurationMs}ms`,
-    });
+    // Read the inline style the component emits: jsdom's computed style
+    // normalizes the duration (500ms -> 0.5s).
+    expect(gaugeRing(container)?.style.transitionDuration).toBe(
+      `${gaugeAnimationDurationMs}ms`,
+    );
   });
 
   it("moves only the dash offset when the value changes", () => {
