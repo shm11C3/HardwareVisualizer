@@ -617,15 +617,16 @@ pub fn run() {
   // launch only signals the first process and exits, so it cannot open another
   // database owner while the existing app is hidden in the tray.
   #[cfg(target_os = "windows")]
-  let activation_event =
-    match windows_activation::claim_or_forward(&utils::tauri::get_identifier()) {
-      Ok(windows_activation::StartupInstance::Primary(event)) => event,
-      Ok(windows_activation::StartupInstance::Forwarded) => return,
-      Err(error) => {
-        windows_activation::report_startup_error(&error);
-        std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
-      }
-    };
+  let activation_event = match windows_activation::claim_or_forward(
+    &infrastructure::app_identity::get_identifier(),
+  ) {
+    Ok(windows_activation::StartupInstance::Primary(event)) => event,
+    Ok(windows_activation::StartupInstance::Forwarded) => return,
+    Err(error) => {
+      windows_activation::report_startup_error(&error);
+      std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
+    }
+  };
 
   let builder = build_specta_builder();
 
@@ -679,7 +680,7 @@ pub fn run() {
 
   let core_settings = app_state.core_settings.lock().unwrap().clone();
 
-  let db_path = utils::file::get_app_data_dir("hv-database.db");
+  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
@@ -1224,7 +1225,7 @@ pub fn run() {
     .manage(app::native_conversion::ConversionRuntime::default());
 
   let mut context = tauri::generate_context!();
-  utils::tauri::apply_runtime_config(context.config_mut());
+  infrastructure::app_identity::apply_runtime_config(context.config_mut());
 
   tauri_builder
     .build(context)

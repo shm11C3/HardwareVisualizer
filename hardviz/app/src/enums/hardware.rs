@@ -1,4 +1,5 @@
 use hardviz_core::enums::hardware as core_hw;
+use hardviz_core::utils::formatter as core_formatter;
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 use std::fmt;
@@ -78,6 +79,53 @@ impl From<core_hw::DiskKind> for DiskKind {
       core_hw::DiskKind::Hdd => Self::Hdd,
       core_hw::DiskKind::Ssd => Self::Ssd,
       core_hw::DiskKind::Unknown => Self::Unknown,
+    }
+  }
+}
+
+// Wire-format unit of a `StorageInfo` size, mirroring
+// `hardviz_core::utils::formatter::SizeUnit`.
+#[derive(Serialize, Deserialize, Type, Debug, PartialEq, Eq, Clone)]
+pub enum SizeUnit {
+  #[serde(rename = "B")]
+  Bytes,
+  #[serde(rename = "KB")]
+  KBytes,
+  #[serde(rename = "MB")]
+  MBytes,
+  #[serde(rename = "GB")]
+  GBytes,
+}
+
+impl fmt::Display for SizeUnit {
+  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+    f.write_str(match *self {
+      SizeUnit::Bytes => "B",
+      SizeUnit::KBytes => "KB",
+      SizeUnit::MBytes => "MB",
+      SizeUnit::GBytes => "GB",
+    })
+  }
+}
+
+impl From<core_formatter::SizeUnit> for SizeUnit {
+  fn from(src: core_formatter::SizeUnit) -> Self {
+    match src {
+      core_formatter::SizeUnit::Bytes => Self::Bytes,
+      core_formatter::SizeUnit::KBytes => Self::KBytes,
+      core_formatter::SizeUnit::MBytes => Self::MBytes,
+      core_formatter::SizeUnit::GBytes => Self::GBytes,
+    }
+  }
+}
+
+impl From<SizeUnit> for core_formatter::SizeUnit {
+  fn from(src: SizeUnit) -> Self {
+    match src {
+      SizeUnit::Bytes => Self::Bytes,
+      SizeUnit::KBytes => Self::KBytes,
+      SizeUnit::MBytes => Self::MBytes,
+      SizeUnit::GBytes => Self::GBytes,
     }
   }
 }
@@ -208,6 +256,29 @@ mod tests {
 
     for disk_kind in all_kinds {
       assert!(serde_json::to_string(&disk_kind).is_ok());
+    }
+  }
+
+  #[test]
+  fn test_size_unit_display() {
+    assert_eq!(SizeUnit::Bytes.to_string(), "B");
+    assert_eq!(SizeUnit::KBytes.to_string(), "KB");
+    assert_eq!(SizeUnit::MBytes.to_string(), "MB");
+    assert_eq!(SizeUnit::GBytes.to_string(), "GB");
+  }
+
+  #[test]
+  fn test_size_unit_round_trip_to_core() {
+    let cases = [
+      SizeUnit::Bytes,
+      SizeUnit::KBytes,
+      SizeUnit::MBytes,
+      SizeUnit::GBytes,
+    ];
+    for u in cases {
+      let core: core_formatter::SizeUnit = u.clone().into();
+      let back: SizeUnit = core.into();
+      assert_eq!(u, back);
     }
   }
 }

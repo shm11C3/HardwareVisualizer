@@ -1,4 +1,5 @@
 use crate::enums;
+use crate::infrastructure;
 use crate::models;
 use crate::services::external_component_guidance_service::normalize_external_component_guidance_key;
 use crate::utils;
@@ -24,7 +25,7 @@ pub trait SettingActions {
 
 impl SettingActions for models::settings::Settings {
   fn write_file(&self) -> Result<(), String> {
-    let config_file = utils::file::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
     let config_dir = match config_file.parent() {
       Some(dir) => dir,
       None => {
@@ -102,7 +103,7 @@ impl SettingActions for models::settings::Settings {
   }
 
   fn read_file(&mut self) -> Result<(), String> {
-    let config_file = utils::file::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
 
     let input = std::fs::read_to_string(config_file).map_err(|e| {
       log_error!(
@@ -258,7 +259,7 @@ impl models::settings::Settings {
   }
 
   pub fn new() -> Self {
-    let config_file = utils::file::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
 
     let mut settings = Self::default();
 
@@ -272,7 +273,7 @@ impl models::settings::Settings {
     }
 
     // Update version and persist new fields added by app updates
-    let current_version = utils::tauri::get_app_version();
+    let current_version = infrastructure::app_identity::get_app_version();
     if settings.version != current_version {
       settings.version = current_version;
       if let Err(e) = settings.write_file() {

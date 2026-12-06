@@ -1,8 +1,10 @@
-//! Pure helpers for thermal-sensor (ACPI thermal zone) readings.
+//! Pure rules for ACPI thermal-zone readings.
 //!
-//! The Windows thermal-zone provider and the collector use these to turn
-//! raw WMI values into displayable °C readings. They are platform-neutral
-//! pure functions so the logic stays unit-testable on every OS.
+//! The Windows thermal-zone provider (`windows::thermal_zone`) and the
+//! Windows temperature platform use these to turn raw WMI values into
+//! displayable °C readings and to pick the headline CPU temperature. They
+//! are platform-neutral pure functions so the logic stays unit-testable on
+//! every OS.
 
 use crate::models::SensorTemperature;
 

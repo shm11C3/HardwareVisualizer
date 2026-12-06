@@ -85,7 +85,7 @@ hardviz/app/src/
 ├── models/                # App-side DTOs with specta/tauri-specta types
 ├── services/              # App-side business logic and Core API wrappers
 ├── tray/                  # Tray widget UI/runtime code
-├── utils/                 # Tauri-aware helpers
+├── utils/                 # Domain-neutral helpers (color, logger setup)
 └── workers/               # Handles for background controllers/adapters
 ```
 

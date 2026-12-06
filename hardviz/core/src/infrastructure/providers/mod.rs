@@ -1,3 +1,6 @@
+// Platform-neutral ACPI thermal-zone rules of the Windows thermal-zone
+// provider, compiled on every host so their tests run everywhere.
+pub mod acpi_thermal_zone;
 #[cfg(feature = "full")]
 pub mod environmental;
 #[cfg(feature = "full")]

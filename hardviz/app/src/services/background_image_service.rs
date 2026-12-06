@@ -5,8 +5,8 @@ use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
+use crate::infrastructure::app_data_dir::get_app_data_dir;
 use crate::models::background_image::BackgroundImage;
-use crate::utils::file::get_app_data_dir;
 
 const FILE_NAME_FORMAT: &str = "bg-img-{}.png";
 const BG_IMG_DIR_NAME: &str = "BgImages";
