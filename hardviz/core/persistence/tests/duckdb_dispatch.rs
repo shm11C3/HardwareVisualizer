@@ -199,12 +199,16 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   .await
   .unwrap();
   // Storage Insight reads both tiers back through the same boundary.
-  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Samples(samples)) =
-    dispatch::volume_capacity::history(VolumeCapacityHistoryRange::SamplesSince(at(
-      "2026-09-01T00:15:00Z",
-    )))
-    .await
-    .unwrap()
+  // Both tiers carry the daily records of the trend window as well.
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Samples {
+    volumes: samples,
+    trend_records,
+  }) = dispatch::volume_capacity::history(
+    VolumeCapacityHistoryRange::SamplesSince(at("2026-09-01T00:15:00Z")),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap()
   else {
     panic!("the selected native database answers the sample tier");
   };
@@ -212,16 +216,25 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert!(samples[0].is_current);
   assert_eq!(samples[0].points.len(), 1);
   assert_eq!(samples[0].points[0].used_bytes, 600);
-  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Records(records)) =
-    dispatch::volume_capacity::history(VolumeCapacityHistoryRange::RecordsSince(
-      "2026-09-01".parse().unwrap(),
-    ))
-    .await
-    .unwrap()
+  assert_eq!(trend_records.len(), 1);
+  assert_eq!(trend_records[0].points[0].end_used_bytes, 600);
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Records {
+    volumes: records,
+    trend_records,
+  }) = dispatch::volume_capacity::history(
+    VolumeCapacityHistoryRange::RecordsSince("2026-09-01".parse().unwrap()),
+    "2026-09-02".parse().unwrap(),
+  )
+  .await
+  .unwrap()
   else {
     panic!("the selected native database answers the record tier");
   };
   assert_eq!(records[0].points[0].end_used_bytes, 600);
+  assert!(
+    trend_records.is_empty(),
+    "the trend window reads its own dates, not the period's"
+  );
 
   // Hardware Change records are written and read through the same boundary,
   // under the write permit, into the production table.

@@ -85,13 +85,33 @@ pub struct VolumeCapacitySeries<P> {
   pub points: Vec<P>,
 }
 
+/// How many local dates, today included, the projected used-space line is
+/// fitted to. Every capacity history carries the daily records of these dates,
+/// whatever its period, so the projection reads the same window on every
+/// period.
+pub const TREND_RECORD_DAYS: u32 = 30;
+
+/// The first local date of the trend window that ends on `today`.
+pub fn trend_records_since(today: NaiveDate) -> NaiveDate {
+  today
+    .checked_sub_days(chrono::Days::new(u64::from(TREND_RECORD_DAYS - 1)))
+    .unwrap_or(NaiveDate::MIN)
+}
+
 /// Storage Insight's capacity history: samples for periods up to
-/// [`SAMPLE_RETENTION_DAYS`], daily records for longer ones. Volumes come
+/// [`SAMPLE_RETENTION_DAYS`], daily records for longer ones, and on both the
+/// daily records of the trend window ([`TREND_RECORD_DAYS`]). Volumes come
 /// current ones first, then by mount point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VolumeCapacityHistory {
-  Samples(Vec<VolumeCapacitySeries<VolumeCapacitySamplePoint>>),
-  Records(Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>),
+  Samples {
+    volumes: Vec<VolumeCapacitySeries<VolumeCapacitySamplePoint>>,
+    trend_records: Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>,
+  },
+  Records {
+    volumes: Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>,
+    trend_records: Vec<VolumeCapacitySeries<VolumeCapacityRecordPoint>>,
+  },
 }
 
 /// Where a Storage Insight capacity read starts: an instant on the samples,
@@ -207,6 +227,15 @@ mod tests {
       VolumeCapacityHistoryRange::for_period(u32::MAX, now, today),
       VolumeCapacityHistoryRange::RecordsSince(NaiveDate::MIN)
     );
+  }
+
+  #[test]
+  fn the_trend_window_is_the_thirty_local_dates_ending_today() {
+    assert_eq!(
+      trend_records_since("2026-12-05".parse().unwrap()),
+      "2026-11-06".parse::<NaiveDate>().unwrap()
+    );
+    assert_eq!(trend_records_since(NaiveDate::MIN), NaiveDate::MIN);
   }
 
   #[test]

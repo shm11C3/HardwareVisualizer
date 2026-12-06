@@ -60,7 +60,7 @@ pub struct VolumeCapacityRecordSeries {
   pub records: Vec<VolumeCapacityRecord>,
 }
 
-/// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
+/// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Both carry `trendRecords`, the daily records of the 30 local dates ending today, which the projected used-space line is fitted to whatever the period. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum VolumeCapacityHistory {
@@ -69,9 +69,12 @@ pub enum VolumeCapacityHistory {
     #[specta(type = f64)]
     sample_interval_seconds: u64,
     volumes: Vec<VolumeCapacitySampleSeries>,
+    trend_records: Vec<VolumeCapacityRecordSeries>,
   },
+  #[serde(rename_all = "camelCase")]
   Records {
     volumes: Vec<VolumeCapacityRecordSeries>,
+    trend_records: Vec<VolumeCapacityRecordSeries>,
   },
   NeedsNativeDatabase,
 }
@@ -79,17 +82,21 @@ pub enum VolumeCapacityHistory {
 impl From<NativeOnly<CoreVolumeCapacityHistory>> for VolumeCapacityHistory {
   fn from(history: NativeOnly<CoreVolumeCapacityHistory>) -> Self {
     match history {
-      NativeOnly::Available(CoreVolumeCapacityHistory::Samples(volumes)) => {
-        Self::Samples {
-          sample_interval_seconds: VOLUME_CAPACITY_SAMPLE_INTERVAL.as_secs(),
-          volumes: volumes.into_iter().map(sample_series).collect(),
-        }
-      }
-      NativeOnly::Available(CoreVolumeCapacityHistory::Records(volumes)) => {
-        Self::Records {
-          volumes: volumes.into_iter().map(record_series).collect(),
-        }
-      }
+      NativeOnly::Available(CoreVolumeCapacityHistory::Samples {
+        volumes,
+        trend_records,
+      }) => Self::Samples {
+        sample_interval_seconds: VOLUME_CAPACITY_SAMPLE_INTERVAL.as_secs(),
+        volumes: volumes.into_iter().map(sample_series).collect(),
+        trend_records: trend_records.into_iter().map(record_series).collect(),
+      },
+      NativeOnly::Available(CoreVolumeCapacityHistory::Records {
+        volumes,
+        trend_records,
+      }) => Self::Records {
+        volumes: volumes.into_iter().map(record_series).collect(),
+        trend_records: trend_records.into_iter().map(record_series).collect(),
+      },
       NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
     }
   }
@@ -163,15 +170,27 @@ mod tests {
     );
   }
 
+  fn record(date: &str, end_used_bytes: u64) -> CoreVolumeCapacityRecordPoint {
+    CoreVolumeCapacityRecordPoint {
+      date: date.to_owned(),
+      start_used_bytes: 400,
+      end_used_bytes,
+      min_used_bytes: 300,
+      max_used_bytes: 700,
+      sample_count: 4,
+    }
+  }
+
   #[test]
   fn samples_serialize_with_camel_case_fields_and_byte_counts_as_numbers() {
     let history = VolumeCapacityHistory::from(NativeOnly::Available(
-      CoreVolumeCapacityHistory::Samples(vec![series(vec![
-        CoreVolumeCapacitySamplePoint {
+      CoreVolumeCapacityHistory::Samples {
+        volumes: vec![series(vec![CoreVolumeCapacitySamplePoint {
           sampled_at: "2026-12-05T00:20:00Z".to_owned(),
           used_bytes: 600_204_886_016,
-        },
-      ])]),
+        }])],
+        trend_records: vec![series(vec![record("2026-12-05", 500)])],
+      },
     ));
 
     assert_eq!(
@@ -187,6 +206,21 @@ mod tests {
           "lastSampledAt": "2026-12-05T00:20:00Z",
           "samples": [{"sampledAt": "2026-12-05T00:20:00Z", "usedBytes": 600_204_886_016_u64}],
         }],
+        "trendRecords": [{
+          "volumeId": "volume:hmac-sha256:v1:00",
+          "mountPoint": "C:\\",
+          "totalBytes": 1_000_204_886_016_u64,
+          "isCurrent": true,
+          "lastSampledAt": "2026-12-05T00:20:00Z",
+          "records": [{
+            "date": "2026-12-05",
+            "startUsedBytes": 400,
+            "endUsedBytes": 500,
+            "minUsedBytes": 300,
+            "maxUsedBytes": 700,
+            "sampleCount": 4,
+          }],
+        }],
       })
     );
   }
@@ -194,19 +228,17 @@ mod tests {
   #[test]
   fn records_keep_every_daily_statistic() {
     let history = VolumeCapacityHistory::from(NativeOnly::Available(
-      CoreVolumeCapacityHistory::Records(vec![series(vec![
-        CoreVolumeCapacityRecordPoint {
-          date: "2026-12-05".to_owned(),
-          start_used_bytes: 400,
-          end_used_bytes: 500,
-          min_used_bytes: 300,
-          max_used_bytes: 700,
-          sample_count: 4,
-        },
-      ])]),
+      CoreVolumeCapacityHistory::Records {
+        volumes: vec![series(vec![record("2026-12-05", 500)])],
+        trend_records: vec![series(vec![record("2026-12-05", 500)])],
+      },
     ));
 
-    let VolumeCapacityHistory::Records { volumes } = history else {
+    let VolumeCapacityHistory::Records {
+      volumes,
+      trend_records,
+    } = history
+    else {
       panic!("records stay records");
     };
     assert_eq!(
@@ -220,5 +252,6 @@ mod tests {
         sample_count: 4,
       }]
     );
+    assert_eq!(trend_records, volumes);
   }
 }

@@ -194,13 +194,16 @@ pub async fn get_volume_capacity_history(
   >,
   hardviz_persistence::database::dispatch::DispatchError,
 > {
+  let today = chrono::Local::now().date_naive();
   let range =
     hardviz_persistence::volume_capacity::VolumeCapacityHistoryRange::for_period(
       period_days,
       chrono::Utc::now(),
-      chrono::Local::now().date_naive(),
+      today,
     );
-  hardviz_persistence::database::dispatch::volume_capacity::history(range).await
+  let trend_since = hardviz_persistence::volume_capacity::trend_records_since(today);
+  hardviz_persistence::database::dispatch::volume_capacity::history(range, trend_since)
+    .await
 }
 
 pub async fn get_super_io_chip_id_diagnostics()

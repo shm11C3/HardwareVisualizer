@@ -42,7 +42,7 @@ describe("useVolumeCapacityHistory", () => {
   it("charts samples over the instants the read covered", async () => {
     hoisted.getVolumeCapacityHistoryMock.mockResolvedValueOnce({
       status: "ok",
-      data: { kind: "samples", volumes: [] },
+      data: { kind: "samples", volumes: [], trendRecords: [] },
     });
 
     const { result } = renderHook(() => useVolumeCapacityHistory(1));
@@ -63,7 +63,7 @@ describe("useVolumeCapacityHistory", () => {
   it("charts records over the local dates the read covered", async () => {
     hoisted.getVolumeCapacityHistoryMock.mockResolvedValueOnce({
       status: "ok",
-      data: { kind: "records", volumes: [] },
+      data: { kind: "records", volumes: [], trendRecords: [] },
     });
 
     const { result } = renderHook(() => useVolumeCapacityHistory(90));
@@ -83,7 +83,7 @@ describe("useVolumeCapacityHistory", () => {
       .mockResolvedValueOnce({ status: "error", error: "read failed" })
       .mockResolvedValueOnce({
         status: "ok",
-        data: { kind: "records", volumes: [] },
+        data: { kind: "records", volumes: [], trendRecords: [] },
       });
 
     const { result } = renderHook(() => useVolumeCapacityHistory(90));
