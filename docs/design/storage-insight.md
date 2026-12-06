@@ -160,8 +160,10 @@ left out, that swap is not a realistic case, so no platform volume id is read.
 
 ### Projected line
 
-The capacity chart extends the used-space line past today as a dashed
-projected line, in the same chart and visibly distinct from recorded data.
+The capacity chart extends the used-space line past today as a grey dotted
+projected line, in the same chart and visibly distinct from recorded data: the
+recorded line already breaks into dashes wherever the PC slept, so a dashed
+line in the same colour would read as more of it.
 Only a volume that is still mounted draws one: a past volume's trend does not
 continue from today.
 
@@ -236,7 +238,7 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 - **Volume Capacity Record**: one volume's total space and the range of its
   used space on one local date, derived from that date's samples. _Avoid_:
   Storage Wear, Storage Health Record.
-- **Capacity Projection**: the dashed line that extends a volume's recent
+- **Capacity Projection**: the dotted line that extends a volume's recent
   used-space trend on the chart. _Avoid_: prediction, forecast, time to full.
 
 ## Alternatives Considered
