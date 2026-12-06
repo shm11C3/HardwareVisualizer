@@ -4,13 +4,13 @@ import type {
   VolumeCapacityRecordSeries,
   VolumeCapacitySampleSeries,
 } from "@/rspc/bindings";
+import { MIN_TREND_RECORDS } from "./trend";
 import {
   type CapacityVolume,
   capacityVolumes,
   chartPoints,
   isIsolatedPoint,
   latestUsedBytes,
-  MIN_TREND_RECORDS,
   projectCapacity,
   projectionEnd,
   recordPoints,

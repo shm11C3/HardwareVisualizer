@@ -8,6 +8,7 @@ import type {
   VolumeCapacityRecord,
   VolumeCapacitySample,
 } from "@/rspc/bindings";
+import { PROJECTION_HORIZON_SHARE, trendPerDay } from "./trend";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -111,15 +112,6 @@ export type CapacityChartRange =
   | { kind: "samples"; from: number; to: number }
   | { kind: "records"; since: string; until: string };
 
-/**
- * How far the chart reaches past now for the projected line, as a share of
- * the shown period: six hours on 24 hours, about three months on a year.
- */
-export const PROJECTION_HORIZON_SHARE = 0.25;
-
-/** The fewest daily records in the trend window a projection is fitted to. */
-export const MIN_TREND_RECORDS = 14;
-
 /** A straight projected line from the newest recorded point. */
 export type CapacityProjection = {
   from: { time: number; used: number };
@@ -129,30 +121,16 @@ export type CapacityProjection = {
 };
 
 /**
- * The growth of used bytes per day, fitted by least squares to the used
- * bytes at the end of each daily record. Null with fewer than
- * {@link MIN_TREND_RECORDS} records, or when used space did not grow: a flat
- * or shrinking trend projects nothing rather than a line that never ends
- * (DP-02).
+ * The growth of used bytes per day, fitted to the used bytes at the end of
+ * each daily record (see {@link trendPerDay}).
  */
-export const trendBytesPerDay = (
-  records: VolumeCapacityRecord[],
-): number | null => {
-  if (records.length < MIN_TREND_RECORDS) return null;
-  const days = records.map((record) => dateKeyToUtc(record.date) / DAY_MS);
-  const used = records.map((record) => record.endUsedBytes);
-  const meanDay = days.reduce((sum, day) => sum + day, 0) / days.length;
-  const meanUsed = used.reduce((sum, value) => sum + value, 0) / used.length;
-  let covariance = 0;
-  let variance = 0;
-  for (let index = 0; index < days.length; index += 1) {
-    covariance += (days[index] - meanDay) * (used[index] - meanUsed);
-    variance += (days[index] - meanDay) ** 2;
-  }
-  if (variance === 0) return null;
-  const slope = covariance / variance;
-  return slope > 0 ? slope : null;
-};
+export const trendBytesPerDay = (records: VolumeCapacityRecord[]) =>
+  trendPerDay(
+    records.map((record) => ({
+      date: record.date,
+      value: record.endUsedBytes,
+    })),
+  );
 
 /** The first and last instants a chart range covers before any projection. */
 export const rangeBounds = (range: CapacityChartRange): [number, number] =>
