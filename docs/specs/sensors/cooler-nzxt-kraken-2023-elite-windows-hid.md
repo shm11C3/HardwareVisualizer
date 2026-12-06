@@ -58,7 +58,7 @@ and the CAM version are evidence identities. They never gate a read.
 | A `CreateFile` of that interface with the access and sharing in Read procedure step 2 succeeds | mechanism: the passive read path is open; a sharing violation or denied access means another program does not share reading | S2 (S12 there), E1 |
 | A received input report is exactly 64 bytes, byte 0 is `0x75` and byte 1 is `0x02` | mechanism: the status-report variant whose offsets E1 checked; every other report ID and every other byte-1 value is ignored | E1, S1 |
 | Bytes 15 and 16 of that report are not both `0xFF` | mechanism: excludes the fault report | S1 (lead-only) |
-| Each decoded value is within the admitted range in Read procedure | mechanism (plausibility) | [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
+| Each decoded value is within the admitted range in Read procedure step 6 | mechanism (plausibility), per channel: a value outside makes only that channel Unavailable for that report; the report is still accepted and its other channels are published | [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 The USB serial number in report bytes 2–9 (E1), the collection's device
 path, the cooler's firmware revision and the CAM version never gate a
@@ -135,9 +135,16 @@ CAM screenshot.
    `HidD_SetOutputReport`, `HidD_SetFeature`, `HidD_GetFeature`,
    `HidD_GetInputReport`, `HidD_FlushQueue` or `HidD_SetNumInputBuffers`
    on it.
-5. On each completed read, record its time with
-   `QueryUnbiasedInterruptTime` (S5) and apply the report gates. A
-   report that fails them is ignored and changes nothing.
+5. Read `QueryUnbiasedInterruptTime` (S5) immediately before issuing
+   each read (I) and immediately after its completion is observed (P).
+   Apply the report gates; a report that fails them is ignored and
+   changes nothing. A report that passes them is accepted only if
+   P − I is at least 50 ms and at most 3 s. Its receive time is I, the
+   earliest moment it can have arrived on a handle whose queue was
+   empty when the read was issued. A shorter wait means the report may
+   already have been waiting in the handle's queue, so its age is
+   unknown; a longer one means its age can exceed 3 s. Either report is
+   ignored and changes nothing.
 6. Decode an accepted report into one set of values that replaces the
    previous set:
    - Coolant: byte 15 + byte 16 / 10 °C. If byte 16 is above 9, the
@@ -149,9 +156,9 @@ CAM screenshot.
      65535. 0 is an Inactive Fan Reading, a positive value an Active
      Fan Reading.
    - Duty bytes are not published.
-7. A sample publishes the current set only if its accepted report was
-   received less than 3 s of `QueryUnbiasedInterruptTime` time before
-   the sample. Otherwise every channel of the cooler is Unavailable.
+7. A sample publishes the current set only if the receive time (I) of
+   its accepted report is less than 3 s of `QueryUnbiasedInterruptTime`
+   time before the sample. Otherwise every channel of the cooler is Unavailable.
    Sampling reads the in-memory set and causes no I/O.
 8. Release rule (product policy). Cancel the pending read and close the
    handle when no report has been accepted for 3 s, counted from the
@@ -176,7 +183,11 @@ Why these bounds:
 - The HID class driver buffers reports for a reader that has no read
   pending and drops them when its buffer overflows (S2, S3). Keeping a
   read pending and closing the handle when readings are not requested
-  keeps buffered, older reports from being decoded later.
+  keeps buffered, older reports from being decoded later. The 50 ms
+  floor in step 5 discards a report that completes at once, which is
+  what a report already queued for the handle does, and the 3 s ceiling
+  discards a report whose completion was observed too late to bound its
+  age. A discarded `0x75` report counts as a lost response.
 
 Cadence and cost: the application causes no device traffic. The values
 change as often as the polling program asks, once a second with CAM
@@ -246,6 +257,9 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
 | Readings stop being requested | Read cancelled and handle closed. |
 | Collection `1E71:300C` with usage page `0xFF00` and usage `0x0002`, or input report length 65 | Not opened; Unavailable. |
 | HID collection `1E71:2012`, `1E71:201B` or `1E71:300E` | Not opened by this scope. |
+| `0x75` report whose read completed 10 ms after it was issued | Report ignored; the previous set is kept and ages from its own receive time. |
+| `0x75` report whose completion is observed 3.4 s after its read was issued | Report ignored. |
+| Accepted report whose read was issued at I = 10.0 s; samples at 12.9 s and 13.0 s | Published at 12.9 s; Unavailable at 13.0 s unless a later report was accepted. |
 | Two qualifying collections | Two independent coolers; never merged. |
 
 ## Open questions
@@ -313,9 +327,11 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
     E1 shows only three distinct pump values and three fan values per
     run, about 5 % to 10 % apart. The cooler's RPM resolution is not
     documented.
-11. Non-blocking for #2527 Windows passive scope: the first report after
-    a resume arrives only after CAM reconnects and asks again, and a
-    report held from before sleep would be replaced within about 1 s.
+11. Non-blocking for #2527 Windows passive scope: a set accepted just
+    before sleep can be published for at most 3 s of working time after
+    resume, and if CAM resumes polling at its observed rate it is
+    replaced within about 1 s; if nothing polls, it ages out within
+    those 3 s.
     `QueryUnbiasedInterruptTime` excludes sleep (S5), so a set accepted
     just before sleep stays publishable for up to 3 s of working time
     after resume if the handle survives. Whether the HID handle survives
@@ -325,9 +341,21 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
     implementation design review, as for the Linux Kraken scopes.
     Also: the same pump can appear once here and once as a motherboard
     fan through the sense pin (S1).
+13. Non-blocking for #2527 Windows passive scope: the exposure needs the
+    reader thread to stall for 50 ms or more between issuing a read and
+    observing its completion while an older report waits in the queue,
+    and the report is still published for less than 3 s after the read
+    was issued.
+    The HID class driver gives no arrival time for a report (S3), so
+    step 5 bounds the age from the read's own wait. A report that was
+    queued for the handle before the read was issued, and whose
+    completion the reader observes 50 ms or more after issuing the read,
+    is accepted with a receive time later than its real arrival. The
+    queue fills only while no read is pending, which step 4 keeps to the
+    time between a completion and the next issue.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-12-06 | Initial version. Propose Implementation-ready for one Experimental Windows scope: a passive, shared read-only open of the `1E71:300C` vendor-defined HID collection that decodes the `0x75` variant `0x02` status responses produced by another program's requests, in practice NZXT CAM, and sends nothing. Record the Windows device inventory, the observed report variant, the decode with a value cross-check against CAM (E1), the 3 s freshness and release bounds, the 30 s retry delay, the open-order argument and every remaining unknown as a non-blocking Open question. Duty is decoded but not published. |
+| 1 | 2026-12-06 | Initial version. Propose Implementation-ready for one Experimental Windows scope: a passive, shared read-only open of the `1E71:300C` vendor-defined HID collection that decodes the `0x75` variant `0x02` status responses produced by another program's requests, in practice NZXT CAM, and sends nothing. Record the Windows device inventory, the observed report variant, the decode with a value cross-check against CAM (E1), the 3 s freshness and release bounds measured from the time each read was issued, the 50 ms to 3 s read-wait window that rejects reports of unknown age, per-channel plausibility, the 30 s retry delay, the open-order argument and every remaining unknown as a non-blocking Open question. Duty is decoded but not published. |

@@ -113,7 +113,7 @@ ID at byte 0.
 | Byte offset | Meaning | Encoding | Source |
 | --- | --- | --- | --- |
 | 0 | Report ID | `0x75` | S2, S5 |
-| 1 | Operation echo | `0x01` per S5; S14 shows `0x02` in reports answering CAM (Open question 14). Neither the driver nor this scope uses it | S5, S14 |
+| 1 | Not established (Open question 14) | S5 gives `0x01`; S14 observed `0x02` in every report answering CAM. Neither the driver nor this scope uses it | S5, S14 |
 | 15 | Coolant temperature, whole degrees Celsius | unsigned 8-bit | S2, S5 |
 | 16 | Coolant temperature, tenths of a degree | unsigned 8-bit | S2, S5 |
 | 17–18 | Pump speed | unsigned 16-bit, little-endian, RPM | S2, S5 |
