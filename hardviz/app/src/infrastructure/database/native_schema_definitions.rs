@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 4;
+pub const NATIVE_SCHEMA_VERSION: u32 = 5;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -135,6 +135,7 @@ pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
   "PROCESS_GPU_STATS",
   "volume_capacity_samples",
   "volume_capacity_daily_records",
+  "hardware_changes",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -184,6 +185,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     to: 4,
     sql: VOLUME_CAPACITY_SQL,
   },
+  NativeSchemaUpgrade {
+    from: 4,
+    to: 5,
+    sql: HARDWARE_CHANGES_SQL,
+  },
 ];
 
 /// Adds the cumulative host writes to Storage Health Records. Existing rows
@@ -224,6 +230,23 @@ CREATE TABLE volume_capacity_daily_records (
   max_used_bytes UBIGINT NOT NULL,
   sample_count BIGINT NOT NULL,
   PRIMARY KEY (volume_id, date)
+);
+";
+
+/// Version 5 (#2543): Hardware Change records for Cooling Insight.
+///
+/// One row per local date the user recorded a Hardware Change on. `date` is
+/// the local date text, so a record never depends on the time zone at read
+/// time. `parts` is the changed parts' keys (`hardviz_persistence::
+/// hardware_change::HardwareChangePart::key`) in display order, joined with
+/// commas, and never empty; `note` is the user's note, `NULL` when they wrote
+/// none. The records are user-entered, so nothing expires them. The table has
+/// no `id`, so it needs no identity.
+const HARDWARE_CHANGES_SQL: &str = "
+CREATE TABLE hardware_changes (
+  date VARCHAR PRIMARY KEY,
+  parts VARCHAR NOT NULL CHECK (parts <> ''),
+  note VARCHAR
 );
 ";
 

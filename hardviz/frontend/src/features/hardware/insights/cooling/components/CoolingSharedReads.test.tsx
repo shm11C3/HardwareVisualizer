@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   getCoolingTrend: vi.fn(),
   getCoolingFanTrend: vi.fn(),
   getCoolingBaselineDelta: vi.fn(),
+  getHardwareChanges: vi.fn(),
   /** The rows the timeline handed to its lanes on the latest render. */
   timelineRowKeys: [] as string[],
 }));
@@ -103,6 +104,9 @@ describe("Cooling panels sharing one read", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.getCoolingTrend.mockResolvedValue(ok(dailyTrend));
     mocks.getCoolingFanTrend.mockResolvedValue(ok(fanTrend));
+    mocks.getHardwareChanges.mockResolvedValue(
+      ok({ kind: "needsNativeDatabase" }),
+    );
     mocks.getCoolingBaselineDelta.mockResolvedValue(
       ok<CoolingBaselineDelta>(coolingBaselineDeltaFixture),
     );

@@ -1,0 +1,58 @@
+import { atom } from "jotai";
+import { createSharedRead } from "@/features/hardware/store/sharedRead";
+import {
+  commands,
+  type HardwareChange,
+  type HardwareChanges,
+} from "@/rspc/bindings";
+import { isError } from "@/types/result";
+
+/**
+ * The Hardware Change records (#2543): the toolbar button, the timeline
+ * markers, the dialog and the native-database notice all read them. A
+ * successful write refreshes this read rather than patching it, so every
+ * reader shows what Core stored.
+ */
+export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
+  {
+    // The records are not a range the period selector drives: every record
+    // is read, and each view places the ones its window covers.
+    params: atom<"current">("current"),
+    fetch: async () => {
+      const result = await commands.getHardwareChanges();
+      if (isError(result)) {
+        throw new Error(`Failed to fetch hardware changes: ${result.error}`);
+      }
+      return result.data;
+    },
+  },
+);
+
+/**
+ * Which Hardware Change dialog is open: a new record from the toolbar, or
+ * an existing record. UI-local state, never a preference.
+ */
+export type HardwareChangeDialogTarget =
+  | { mode: "record" }
+  | { mode: "edit"; change: HardwareChange };
+
+/**
+ * An open dialog: its target, and which opening it is. A save that lands
+ * after its dialog was closed or replaced by another opening closes nothing,
+ * so it cannot discard a newer draft. `null` while closed.
+ */
+export type HardwareChangeDialogOpening = {
+  target: HardwareChangeDialogTarget;
+  opening: number;
+};
+
+export const hardwareChangeDialogAtom =
+  atom<HardwareChangeDialogOpening | null>(null);
+
+let lastOpening = 0;
+
+/** A number no earlier opening of the dialog had. */
+export const nextHardwareChangeOpening = (): number => {
+  lastOpening += 1;
+  return lastOpening;
+};

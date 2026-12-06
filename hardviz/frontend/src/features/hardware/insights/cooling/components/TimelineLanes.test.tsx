@@ -117,6 +117,8 @@ const renderLanes = (
       baseline={null}
       loadMode="usage"
       temperatureUnit="C"
+      markers={[]}
+      onSelectMarker={() => {}}
     />,
   );
 };
@@ -190,6 +192,8 @@ describe("TimelineLanes shared tooltip", () => {
         baseline={null}
         loadMode="usage"
         temperatureUnit="C"
+        markers={[]}
+        onSelectMarker={() => {}}
       />,
     );
     expect(readouts()).toHaveLength(1);
