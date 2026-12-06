@@ -12,7 +12,7 @@ it. It was published before any release offered the opt-in; see
 **Available from v1.13.0, and off unless you opt in.** v1.13.0 is the first
 version that includes the opt-in: the consent dialog and the Settings entry
 described under [Your choice](#your-choice). Earlier versions have neither, so
-they offer no way to turn product analytics on. This notice was published
+no control in the app turns product analytics on. This notice was published
 first, on purpose, so that the decision was public before the opt-in shipped
 ([ADR 0028](../adr/0028-opt-in-product-analytics.md)): it was merged on
 2026-11-03, and no stable release included the opt-in earlier than 30 days

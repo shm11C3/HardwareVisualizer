@@ -14,10 +14,12 @@ HardwareVisualizer release that can send product analytics is published
 before T0 + 30 days, 2026-12-03; the project
 publishes no pre-releases, so the rule has no second case.
 
-The first version that offers the opt-in, and so the first that can send
-product analytics, is v1.13.0. v1.12.0, published on 2026-11-22, already
-contained the analytics runtime, but not the consent surface: consent
-defaults to not granted, and that version offers no way to grant it.
+The first version that offers the opt-in is v1.13.0. v1.12.0, published on
+2026-11-22, already contained the analytics runtime, but not the consent
+surface: the command that records consent was registered, and no control in
+the app called it. Consent defaults to not granted, so that version uploads
+nothing as installed. Its runtime would still have uploaded for a valid
+granted `productAnalytics` section in `settings.json`.
 
 ## Context
 
