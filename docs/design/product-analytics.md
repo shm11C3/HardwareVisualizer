@@ -1030,9 +1030,9 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
    language files, E2E mocks and tests, screenshots.
 7. **Website** (`hardviz-webpage`): aggregate display from the public
    endpoint.
-8. **Release**: the first stable tag that can send product analytics, no
-   earlier than T0 + 30 days (2026-12-03); record the version in ADR 0028. The
-   opt-in first ships in v1.13.0.
+8. **Release**: the first stable tag that offers the opt-in, no earlier than
+   T0 + 30 days (2026-12-03); record the version in ADR 0028. The opt-in first
+   ships in v1.13.0.
 
 Slices 3, 5, and 6 are stacked and each is independently reviewable; slice 4
 can proceed beside slice 3, and slice 2 beside all of them once the contract
