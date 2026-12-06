@@ -44,6 +44,9 @@ vi.mock("./components/SelectPeriod", () => ({ SelectPeriod: () => null }));
 vi.mock("./cooling/CoolingInsightView", () => ({
   CoolingInsightView: () => null,
 }));
+vi.mock("./storage/StorageInsightView", () => ({
+  StorageInsightView: () => null,
+}));
 vi.mock("./process/ProcessInsight", () => ({ ProcessInsight: () => null }));
 vi.mock("./snapshot/Snapshot", () => ({ Snapshot: () => null }));
 
@@ -101,6 +104,16 @@ describe("Insights product events", () => {
       { capability: { insightOpened: "gpu" } },
       { capability: { insightOpened: "process" } },
     ]);
+  });
+
+  it("records the storage tab as storage", () => {
+    mocks.target = "storage";
+    render(<Insights />);
+
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+    expect(mocks.record).toHaveBeenCalledWith({
+      capability: { insightOpened: "storage" },
+    });
   });
 
   it("records the tab a stored target resolves to, not the stored name", () => {

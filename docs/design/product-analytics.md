@@ -261,7 +261,7 @@ Capability(Capability)
              | TrayWidgetOpened
              | ExternalComponentSetupStarted
              | InsightOpened(Insight)
-    Insight = Hardware | Cooling | Gpu | Process | Snapshot
+    Insight = Hardware | Cooling | Gpu | Process | Snapshot | Storage
 ```
 
 `Screen` mirrors `SelectedDisplayType`; `Insight` mirrors `InsightType`. The

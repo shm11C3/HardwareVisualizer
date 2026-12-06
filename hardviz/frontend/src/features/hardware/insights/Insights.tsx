@@ -525,12 +525,11 @@ const Icon = ({ type }: { type: InsightType }) => {
 };
 
 /**
- * The Product Event's Insight for a tab: every GPU tab is one `gpu`. Storage
- * has no name in analytics contract v1 yet, so opening it records nothing
- * until the contract and the analytics service add one.
+ * The Product Event's Insight for a tab: `main` is `hardware`, and every GPU
+ * tab is one `gpu`.
  */
-const productInsight = (type: InsightType): Insight | null =>
-  type === "main" ? "hardware" : type === "storage" ? null : type;
+const productInsight = (type: InsightType): Insight =>
+  type === "main" ? "hardware" : type;
 
 export const Insights = () => {
   const { t } = useTranslation();
@@ -609,9 +608,9 @@ export const Insights = () => {
       return;
     }
     lastRecordedTab.current = activeName;
-    const insight = productInsight(activeType);
-    if (insight === null) return;
-    recordProductEvent({ capability: { insightOpened: insight } });
+    recordProductEvent({
+      capability: { insightOpened: productInsight(activeType) },
+    });
   }, [isPending, gpuNamesSettled, activeName, activeType, recordProductEvent]);
 
   return (

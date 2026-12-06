@@ -317,7 +317,10 @@ Maintainer answers of 2026-12-04 (JST):
    and an unavailable state.
 7. Health is not offered on 24 hours and 7 days (Q10).
 8. The `storage` Product Analytics event is a later change: the analytics
-   service rejects event names it does not know.
+   service rejects event names it does not know. The service accepts
+   `capability.insight_opened.storage` first
+   ([shm11C3/hardviz-product-analytics#21](https://github.com/shm11C3/hardviz-product-analytics/pull/21)),
+   and the app starts recording the Storage tab only after that is deployed.
 
 Maintainer answers of 2026-12-05 (JST):
 
