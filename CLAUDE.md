@@ -5,6 +5,9 @@ Read and follow the shared project instructions first:
 - `AGENTS.md` - always-on product, architecture, evidence, Git, and learning rules
 - `docs/design-principles.md` - the maintainer's product and design decision lens
 - the nearest scoped `AGENTS.md` for `hardviz/core/`, `hardviz/app/`, `hardviz/frontend/src/`, or `docs/`
+- before adding to a helpers folder, its `AGENTS.md` (`hardviz/core/src/utils/`,
+  `hardviz/app/src/utils/`, `hardviz/frontend/src/lib/`), which asks whether the
+  code is really a util
 
 Then read the matching shared rule from `.agents/rules/README.md`:
 
