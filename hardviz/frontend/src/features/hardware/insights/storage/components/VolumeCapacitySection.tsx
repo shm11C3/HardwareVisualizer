@@ -48,16 +48,15 @@ import {
 } from "@/hooks/navigation/useDatabaseConversionSettings";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import { formatDecimalBytes } from "@/lib/formatter";
+import {
+  PROJECTION_COLOR,
+  PROJECTION_DASH,
+  ProjectionLegend,
+} from "./ProjectionLegend";
 
 const DEFAULT_PERIOD: CapacityPeriod = "30d";
 const CHART_HEIGHT = 140;
 const CHART_MARGIN = { top: 4, right: 8, bottom: 0, left: 0 };
-/**
- * The projected line is grey and dotted, so it does not read as recorded
- * data: the recorded line is broken into dashes wherever the PC slept.
- */
-const PROJECTION_COLOR = "var(--muted-foreground)";
-const PROJECTION_DASH = "0.5 5";
 
 type DotProps = { cx?: number; cy?: number; index: number };
 
@@ -218,44 +217,6 @@ const VolumeCapacityChart = ({
   );
 };
 
-/**
- * Names the dashed line a projection of the recent trend, never a
- * prediction, and the dot where it reaches the total size.
- */
-const ProjectionLegend = ({ reachesTotal }: { reachesTotal: boolean }) => {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="mt-1 flex flex-wrap gap-x-4 text-xs text-muted-foreground"
-      data-testid="volume-capacity-projection-legend"
-    >
-      <span className="inline-flex items-center gap-1.5">
-        <svg width="16" height="2" aria-hidden="true">
-          <line
-            x1="0"
-            y1="1"
-            x2="16"
-            y2="1"
-            stroke={PROJECTION_COLOR}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeDasharray={PROJECTION_DASH}
-          />
-        </svg>
-        {t("pages.insights.storage.capacity.projected")}
-      </span>
-      {reachesTotal && (
-        <span className="inline-flex items-center gap-1.5">
-          <svg width="6" height="6" aria-hidden="true">
-            <circle cx="3" cy="3" r="3" fill={PROJECTION_COLOR} />
-          </svg>
-          {t("pages.insights.storage.capacity.reachesTotal")}
-        </span>
-      )}
-    </div>
-  );
-};
-
 const lastRecordedText = (lastRecorded: CapacityVolume["lastRecorded"]) => {
   if (lastRecorded == null) return null;
   return lastRecorded.kind === "instant"
@@ -299,7 +260,14 @@ const VolumeCapacityCard = ({
       </div>
       <VolumeCapacityChart volume={volume} range={range} />
       {volume.projection != null && (
-        <ProjectionLegend reachesTotal={volume.projection.reachesTotal} />
+        <ProjectionLegend
+          limitLabel={
+            volume.projection.reachesTotal
+              ? t("pages.insights.storage.capacity.reachesTotal")
+              : null
+          }
+          testId="volume-capacity-projection-legend"
+        />
       )}
     </div>
   );
