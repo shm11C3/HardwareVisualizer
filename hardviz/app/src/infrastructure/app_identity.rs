@@ -1,3 +1,7 @@
+//! App identity: the bundle identifier, product name and version for the
+//! release, development and E2E builds, read from `tauri.conf.json` and
+//! applied to the Tauri runtime config.
+
 use std::sync::OnceLock;
 
 use serde_json::Value;

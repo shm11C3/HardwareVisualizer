@@ -1,4 +1,5 @@
 use crate::enums;
+use crate::infrastructure;
 use crate::models;
 use crate::services::external_component_guidance_service::normalize_external_component_guidance_key;
 use crate::utils;
@@ -272,7 +273,7 @@ impl models::settings::Settings {
     }
 
     // Update version and persist new fields added by app updates
-    let current_version = utils::tauri::get_app_version();
+    let current_version = infrastructure::app_identity::get_app_version();
     if settings.version != current_version {
       settings.version = current_version;
       if let Err(e) = settings.write_file() {

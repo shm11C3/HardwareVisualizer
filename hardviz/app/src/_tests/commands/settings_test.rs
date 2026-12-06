@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
   use crate::enums::{self, hardware};
+  use crate::infrastructure;
   use crate::models;
   use crate::services::language_service;
-  use crate::utils;
 
   #[test]
   fn test_default_settings() {
@@ -11,7 +11,7 @@ mod tests {
     let settings = models::settings::Settings::default();
 
     let expected = models::settings::Settings {
-      version: utils::tauri::get_app_version(),
+      version: infrastructure::app_identity::get_app_version(),
       language: language_service::get_default_language(),
       theme: enums::settings::Theme::System,
       navigation_layout: enums::settings::NavigationLayout::Grouped,

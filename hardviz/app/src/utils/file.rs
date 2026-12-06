@@ -45,13 +45,17 @@ fn test_app_data_root() -> PathBuf {
       tempfile::tempdir().expect("create a per-test app data directory");
   }
 
-  ROOT.with(|dir| dir.path().join(crate::utils::tauri::get_identifier()))
+  ROOT.with(|dir| {
+    dir
+      .path()
+      .join(crate::infrastructure::app_identity::get_identifier())
+  })
 }
 
 #[cfg(target_os = "windows")]
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   // Create directory based on identifier from tauri.conf.json
-  let identifier = crate::utils::tauri::get_identifier();
+  let identifier = crate::infrastructure::app_identity::get_identifier();
 
   let app_data = PathBuf::from(env.get_var("APPDATA").unwrap());
   app_data.join(identifier).join(sub_item)
@@ -61,7 +65,7 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   use std::path::Path;
 
-  let identifier = crate::utils::tauri::get_identifier();
+  let identifier = crate::infrastructure::app_identity::get_identifier();
 
   let home = env.get_var("HOME").unwrap_or_else(|_| ".".to_string());
   Path::new(&home)
@@ -75,7 +79,7 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   use std::path::Path;
 
-  let identifier = crate::utils::tauri::get_identifier();
+  let identifier = crate::infrastructure::app_identity::get_identifier();
 
   let home = env.get_var("HOME").unwrap_or_else(|_| ".".to_string());
   Path::new(&home)
