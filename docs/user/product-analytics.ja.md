@@ -42,7 +42,7 @@
 
 - `screen_view.dashboard`, `screen_view.performance`, `screen_view.system_specifications`, `screen_view.usage`, `screen_view.cpu_detail`, `screen_view.insights`, `screen_view.settings`
 - `capability.hardware_report_exported`, `capability.tray_widget_opened`, `capability.external_component_setup_started`
-- `capability.insight_opened.hardware`, `.cooling`, `.gpu`, `.process`, `.snapshot`
+- `capability.insight_opened.hardware`, `.cooling`, `.gpu`, `.process`, `.snapshot`, `.storage`
 
 カウンタは UTC の 1 日あたりの件数です。その日のいつ起きたかは含まれません。
 
