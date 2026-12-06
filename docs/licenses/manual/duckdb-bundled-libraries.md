@@ -1,12 +1,12 @@
 # DuckDB bundled libraries
 
-Covered `duckdb` version: `1.20000.1` (DuckDB 2.0.0)
+Covered `duckdb` version: `1.20001.0` (DuckDB 2.0.1)
 
-Covered libduckdb-sys version: `1.20000.1`
+Covered libduckdb-sys version: `1.20001.0`
 
 Covered duckdb features: `bundled`
 
-Source: `libduckdb-sys-1.20000.1/duckdb.tar.gz`, `third_party/`
+Source: `libduckdb-sys-1.20001.0/duckdb.tar.gz`, `third_party/`
 
 This notice covers the C and C++ libraries compiled into the bundled DuckDB
 engine. The published tarball contains no separate `LICENSE`, `COPYING`, or

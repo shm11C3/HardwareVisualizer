@@ -89,8 +89,8 @@ lifecycle, and typed IPC. The frontend continues to receive domain results and
 incomplete-coverage information without storage routing.
 
 The Rust archive uses
-[`duckdb 1.20000.1` with `bundled`](https://docs.rs/crate/duckdb/1.20000.1/source/README.md),
-matching the DuckDB 2.0.0 engine. Bundling avoids a separately
+[`duckdb 1.20001.0` with `bundled`](https://docs.rs/crate/duckdb/1.20001.0/source/README.md),
+matching the DuckDB 2.0.1 engine. Bundling avoids a separately
 installed runtime. File
 [compatibility](https://duckdb.org/docs/current/internals/storage) remains a
 separate versioning decision.
