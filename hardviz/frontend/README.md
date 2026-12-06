@@ -57,7 +57,7 @@ a test file may use either case. `npm run lint:ci` enforces this with
 Imports point only downward:
 
 ```text
-foundation (rspc, types, consts, lib) -> store -> hooks -> components/ui
+foundation (rspc, types, consts, lib, model) -> store -> hooks -> components/ui
   -> components/{charts,*.tsx} -> features/<feature> -> app
 ```
 
