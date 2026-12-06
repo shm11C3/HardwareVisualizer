@@ -54,8 +54,8 @@ import { useTitleIconVisualSelector } from "@/hooks/appearance/useTitleIconVisua
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import { useFullScreenMode } from "@/hooks/window/useFullScreenMode";
 import { useKeydown } from "@/hooks/window/useInputListener";
-import type { PerformanceGuidanceContext } from "@/lib/externalComponentGuidance";
 import { cn } from "@/lib/utils";
+import type { PerformanceGuidanceContext } from "@/model/externalComponentGuidance";
 import { displayTargetAtom } from "@/store/navigation";
 import { AppStateProvider, useAppStateReset } from "./AppStateProvider";
 import { FullScreenButton } from "./FullScreenButton";

@@ -6,8 +6,8 @@ import { LoadFailure } from "@/components/LoadFailure";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useSensorServiceSettingsFocus } from "@/hooks/navigation/useSensorServiceSettings";
-import { sensorServiceRecoveryDocsUrl } from "@/lib/externalComponentGuidance";
 import { openURL } from "@/lib/openUrl";
+import { sensorServiceRecoveryDocsUrl } from "@/model/externalComponentGuidance";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

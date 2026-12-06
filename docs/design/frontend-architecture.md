@@ -17,7 +17,7 @@ listed below it.
 
 | Layer | Paths | May import |
 | --- | --- | --- |
-| Foundation | `hardviz/frontend/src/rspc`, `hardviz/frontend/src/types`, `hardviz/frontend/src/consts`, `hardviz/frontend/src/lib` | Foundation only. No React, no Jotai. |
+| Foundation | `hardviz/frontend/src/rspc`, `hardviz/frontend/src/types`, `hardviz/frontend/src/consts`, `hardviz/frontend/src/lib`, `hardviz/frontend/src/model` | Foundation only. No React, no Jotai. |
 | Store | `hardviz/frontend/src/store`, `hardviz/frontend/src/features/<f>/store` | Foundation, plus the feature's own non-UI modules. No React or Jotai React bindings. |
 | Shared hooks | `hardviz/frontend/src/hooks` | Foundation, store |
 | UI primitives | `hardviz/frontend/src/components/ui`, `hardviz/frontend/src/components/icons` | Foundation. Never IPC `commands` or `events`. No Jotai. |
@@ -25,8 +25,11 @@ listed below it.
 | Feature | `hardviz/frontend/src/features/<f>` | All of the above and its own feature. Never another feature. |
 | App | `hardviz/frontend/src/app`, `hardviz/frontend/src/main*.tsx` | Anything |
 
-The root directories (`types`, `consts`, `lib`, `store`, `hooks`, `components`)
-are the shared layer, organized by kind. Grouping by concern happens in
+The root directories (`types`, `consts`, `lib`, `model`, `store`, `hooks`,
+`components`) are the shared layer, organized by kind. `lib` holds helpers any
+frontend could use; `model` holds domain logic that several features or the
+app layer share, such as the Product Analytics consent predicates, and that
+therefore has no single feature to live in. Grouping by concern happens in
 sub-folders inside them (for example `hardviz/frontend/src/hooks/window`), never as new
 top-level directories, so the path scopes above stay fixed.
 

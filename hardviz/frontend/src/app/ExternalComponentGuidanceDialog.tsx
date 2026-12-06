@@ -30,13 +30,13 @@ import {
 } from "@/hooks/settings/useElevationAvailability";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { useTauriDialog } from "@/hooks/tauri/useTauriDialog";
+import { openURL } from "@/lib/openUrl";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import {
   externalComponentGuidanceActionKey,
   externalComponentGuidanceCopyKey,
   externalComponentGuidanceDocsUrl,
-} from "@/lib/externalComponentGuidance";
-import { openURL } from "@/lib/openUrl";
-import { startVisiblePolling } from "@/lib/visiblePolling";
+} from "@/model/externalComponentGuidance";
 import type { ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";

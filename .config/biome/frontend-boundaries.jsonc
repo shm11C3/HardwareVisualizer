@@ -40,6 +40,7 @@
         "hardviz/frontend/src/lib/**",
         "hardviz/frontend/src/types/**",
         "hardviz/frontend/src/consts/**",
+        "hardviz/frontend/src/model/**",
         "!hardviz/frontend/src/**/*.test.ts",
         "!hardviz/frontend/src/**/*.test.tsx"
       ],
