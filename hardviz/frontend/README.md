@@ -34,7 +34,7 @@ hardviz/frontend/src/
 │   └── window/              # Full screen, visibility, window size, input, sticky observer
 ├── lang/                    # i18next translation JSON files
 ├── lib/                     # Framework-agnostic helpers and Tauri wrappers
-├── model/                   # Domain logic shared by several features or the app
+├── model/                   # Domain logic that no single feature owns
 ├── rspc/bindings.ts         # Generated Tauri command bindings; do not edit
 ├── store/                   # Cross-feature Jotai atoms
 └── types/                   # Shared frontend-only types
@@ -42,7 +42,7 @@ hardviz/frontend/src/
 
 Keep feature-specific code under `features/<feature>/` when the code is not
 meaningfully reused elsewhere. Put reusable primitives in `components/`,
-cross-feature hooks in `hooks/`, domain logic several features share in
+cross-feature hooks in `hooks/`, domain logic no single feature owns in
 `model/`, and helpers any frontend could use in `lib/`. The root
 directories are the shared layer, organized by kind; group by concern in
 sub-folders inside them, not with new top-level directories.

@@ -3,7 +3,7 @@
 Status: accepted
 
 Amended 2026-12-06: the foundation layer gains `model` for domain logic that
-several features or the app layer share. `lib` stays for helpers any frontend
+several features, shared hooks or components, or the app layer share. `lib` stays for helpers any frontend
 could use. Domain logic of one feature lives in that feature's `model/`.
 
 Tracking issue: [#2325](https://github.com/shm11c3/HardwareVisualizer/issues/2325).
