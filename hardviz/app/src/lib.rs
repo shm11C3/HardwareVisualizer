@@ -79,7 +79,11 @@ fn apply_pending_migrations() -> Result<(), String> {
     .enable_all()
     .build()
     .map_err(|e| format!("Failed to build runtime for migrations: {e}"))?;
-  runtime.block_on(hardviz_persistence::database::migrate::run(migrations))
+  runtime.block_on(async {
+    let result = hardviz_persistence::database::migrate::run(migrations).await;
+    hardviz_persistence::database::db::close_pool().await;
+    result
+  })
 }
 
 /// The single startup authority decision, and the App's half of the seam
@@ -126,12 +130,21 @@ pub fn resolve_native_authority(
   paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
 ) -> app::native_lifecycle::DatabaseLifecycleState {
+  let inspected =
+    app::native_lifecycle::inspect_startup_authority(paths, expected_schema_version);
+  resolve_native_authority_from_inspected(paths, expected_schema_version, inspected)
+}
+
+#[cfg(feature = "duckdb-archive")]
+fn resolve_native_authority_from_inspected(
+  paths: &hardviz_persistence::database::native_database::AuthorityPaths,
+  expected_schema_version: u32,
+  inspected: app::native_lifecycle::DatabaseLifecycleState,
+) -> app::native_lifecycle::DatabaseLifecycleState {
   use app::native_lifecycle::{DatabaseLifecycleState, LifecycleIssue};
   use hardviz_persistence::database::dispatch;
   use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
-  let inspected =
-    app::native_lifecycle::inspect_startup_authority(paths, expected_schema_version);
   let state = match inspected {
     DatabaseLifecycleState::SqliteAuthoritative
       if !path_exists(&paths.source_database)
@@ -162,6 +175,17 @@ pub fn resolve_native_authority(
   // `state`: it only records the path and expected schema version, and does
   // not open anything.
   let _ = dispatch::init(paths.clone(), expected_schema_version);
+
+  // SQLite-authoritative and recoverable-conversion states keep dispatch on
+  // its initial `Active::Sqlite` backend without opening DuckDB or spinning up
+  // a startup Tokio runtime.
+  if matches!(
+    state,
+    DatabaseLifecycleState::SqliteAuthoritative
+      | DatabaseLifecycleState::ConversionRecoverable { .. }
+  ) {
+    return state;
+  }
 
   let runtime = match tokio::runtime::Builder::new_current_thread()
     .enable_all()
@@ -196,17 +220,11 @@ pub fn resolve_native_authority(
     return state;
   }
 
-  match runtime.block_on(dispatch::reobserve_authority()) {
-    // `state` is trusted as the decision, not re-derived from dispatch's own
-    // `AuthorityState` return value: `inspect_startup_authority` is the
-    // single decision owner, and this `Ok` only confirms dispatch adopted
-    // (or safely stayed off) whatever `state` already named.
-    Ok(_) => state,
-    // The only way `reobserve_authority` returns `Err` is a failed native
-    // open (see its own documentation) - which can only follow from `state`
-    // being `NativeAuthoritative`, since every other state leaves dispatch on
-    // SQLite without opening anything. Downgraded uniformly, the same as a
-    // failed open anywhere else in this lifecycle.
+  // `inspect_startup_authority` (or fresh creation above) already verified
+  // `NativeAuthoritative`; adopt the live owner directly without a redundant
+  // `observe_authority` DuckDB open.
+  match runtime.block_on(dispatch::adopt_startup_native_selected()) {
+    Ok(()) => state,
     Err(e) => {
       log_error!(
         "the dispatch boundary could not open the selected native database",
@@ -318,6 +336,7 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_gpu_memory_usage,
       hardware::get_storage_health_latest_records,
       hardware::get_storage_health_history,
+      hardware::get_volume_capacity_history,
       hardware::get_live_storage_health,
       hardware::refresh_storage_devices,
       hardware::get_external_sensor_devices,
@@ -340,6 +359,10 @@ fn build_specta_builder() -> Builder<Wry> {
       cooling_insight::get_cooling_baseline_delta,
       cooling_insight::get_cooling_load_temperature_explorer,
       cooling_insight::get_cooling_covariate_comparison,
+      cooling_insight::get_hardware_changes,
+      cooling_insight::record_hardware_change,
+      cooling_insight::update_hardware_change,
+      cooling_insight::delete_hardware_change,
       database_conversion::get_database_conversion_state,
       database_conversion::start_database_conversion,
       database_conversion::rebuild_native_database_from_sqlite,
@@ -598,15 +621,16 @@ pub fn run() {
   // launch only signals the first process and exits, so it cannot open another
   // database owner while the existing app is hidden in the tray.
   #[cfg(target_os = "windows")]
-  let activation_event =
-    match windows_activation::claim_or_forward(&utils::tauri::get_identifier()) {
-      Ok(windows_activation::StartupInstance::Primary(event)) => event,
-      Ok(windows_activation::StartupInstance::Forwarded) => return,
-      Err(error) => {
-        windows_activation::report_startup_error(&error);
-        std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
-      }
-    };
+  let activation_event = match windows_activation::claim_or_forward(
+    &infrastructure::app_identity::get_identifier(),
+  ) {
+    Ok(windows_activation::StartupInstance::Primary(event)) => event,
+    Ok(windows_activation::StartupInstance::Forwarded) => return,
+    Err(error) => {
+      windows_activation::report_startup_error(&error);
+      std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
+    }
+  };
 
   let builder = build_specta_builder();
 
@@ -660,7 +684,7 @@ pub fn run() {
 
   let core_settings = app_state.core_settings.lock().unwrap().clone();
 
-  let db_path = utils::file::get_app_data_dir("hv-database.db");
+  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
@@ -692,9 +716,10 @@ pub fn run() {
   #[cfg(feature = "duckdb-archive")]
   let native_lifecycle_state = app::native_lifecycle::with_schema_upgrade_outcome(
     native_startup.schema_upgrade,
-    resolve_native_authority(
+    resolve_native_authority_from_inspected(
       &infrastructure::database::native_paths::authority_paths(),
       infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      native_startup.inspected_state,
     ),
   );
 
@@ -1204,7 +1229,7 @@ pub fn run() {
     .manage(app::native_conversion::ConversionRuntime::default());
 
   let mut context = tauri::generate_context!();
-  utils::tauri::apply_runtime_config(context.config_mut());
+  infrastructure::app_identity::apply_runtime_config(context.config_mut());
 
   tauri_builder
     .build(context)

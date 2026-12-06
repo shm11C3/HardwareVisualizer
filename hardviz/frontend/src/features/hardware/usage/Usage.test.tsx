@@ -82,10 +82,12 @@ describe("ChartTemplate", () => {
 
     const layout = screen.getByTestId("usage-chart-layout");
     expect(layout).toHaveClass("flex", "overflow-y-auto");
-    expect(layout).toHaveStyle({
-      height: "calc(100dvh - var(--burnin-padding) - var(--burnin-padding))",
-      padding: "24px",
-    });
+    // Read the inline style the component emits: jsdom resolves the computed
+    // height to the viewport's pixels, hiding which formula produced it.
+    expect(layout.style.height).toBe(
+      "calc(100dvh - var(--burnin-padding) - var(--burnin-padding))",
+    );
+    expect(layout.style.padding).toBe("24px");
     expect(screen.getAllByTestId("usage-chart")).toHaveLength(2);
     for (const chart of screen.getAllByTestId("usage-chart")) {
       expect(chart).toHaveAttribute("data-fit-to-container", "true");

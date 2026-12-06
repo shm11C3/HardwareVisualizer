@@ -1,5 +1,5 @@
 import { useAtomValue } from "jotai";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,17 +8,19 @@ import {
   useRetryCoolingArchive,
   useRetryCoolingDailyTrend,
 } from "@/features/hardware/insights/cooling/hooks/useCoolingReadRetry";
+import { useOpenHardwareChangeDialog } from "@/features/hardware/insights/cooling/hooks/useHardwareChangeDialog";
 import {
   buildAmbientLaneRows,
   computeAmbientDomain,
-} from "@/features/hardware/insights/cooling/utils/ambientTimeline";
+} from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
   buildFanLaneRows,
   computeFanDomain,
   resolveFanSeries,
   toArchiveFanSeries,
   toDailyFanSeries,
-} from "@/features/hardware/insights/cooling/utils/fanTimeline";
+} from "@/features/hardware/insights/cooling/model/fanTimeline";
+import { placeHardwareChangeMarkers } from "@/features/hardware/insights/cooling/model/hardwareChanges";
 import {
   buildArchiveTimelineRows,
   buildDailyTimelineRows,
@@ -30,7 +32,7 @@ import {
   hasRecordedLoad,
   resolveBaselineBand,
   type ThermalTimelineRow,
-} from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import { coolingPeriodRouteAtom } from "@/features/hardware/store/coolingPeriod";
 import {
   coolingArchiveAtom,
@@ -38,8 +40,9 @@ import {
   coolingDailyTrendAtom,
   coolingFanTrendAtom,
 } from "@/features/hardware/store/coolingReads";
+import { hardwareChangesAtom } from "@/features/hardware/store/hardwareChanges";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { FanArchiveSeries } from "@/rspc/bindings";
+import type { FanArchiveSeries, HardwareChange } from "@/rspc/bindings";
 import { type LoadLaneMode, TimelineLanes } from "./TimelineLanes";
 
 // Day keys are UTC-midnight anchored (`${isoDate}T00:00:00Z`); the labels
@@ -70,6 +73,7 @@ const archiveDateFormatOptions = (
 };
 
 const NO_FAN_SERIES: readonly FanArchiveSeries[] = [];
+const NO_HARDWARE_CHANGES: readonly HardwareChange[] = [];
 
 /**
  * Zone (2) of the Cooling Insight layout: the synchronized thermal timeline.
@@ -100,6 +104,11 @@ export const ThermalTimelineLane = () => {
   const retryArchive = useRetryCoolingArchive();
   // The archive is re-read every minute for as long as this lane is mounted.
   useCoolingArchiveRefresh();
+  // Hardware Changes are drawn as markers only once they are read; while
+  // they load, fail or need the native database the lanes stay as they are
+  // and the notice below the timeline says why.
+  const hardwareChangesState = useAtomValue(hardwareChangesAtom);
+  const openHardwareChange = useOpenHardwareChangeDialog();
 
   const baseline =
     baselineState.kind === "ready" ? baselineState.data.baseline : null;
@@ -217,6 +226,27 @@ export const ThermalTimelineLane = () => {
     [ambientRows],
   );
 
+  const hardwareChanges =
+    hardwareChangesState.kind === "ready" &&
+    hardwareChangesState.data.kind === "available"
+      ? hardwareChangesState.data.changes
+      : NO_HARDWARE_CHANGES;
+  const markers = useMemo(
+    () =>
+      placeHardwareChangeMarkers(
+        hardwareChanges,
+        rows,
+        route.kind === "archive"
+          ? { kind: "archive", stepMs }
+          : { kind: "daily" },
+      ),
+    [hardwareChanges, rows, route.kind, stepMs],
+  );
+  const selectMarker = useCallback(
+    (change: HardwareChange) => openHardwareChange({ mode: "edit", change }),
+    [openHardwareChange],
+  );
+
   const loadMode: LoadLaneMode =
     route.kind === "archive" ? "usage" : "composition";
 
@@ -272,6 +302,8 @@ export const ThermalTimelineLane = () => {
           baseline={baselineBand}
           loadMode={loadMode}
           temperatureUnit={temperatureUnit}
+          markers={markers}
+          onSelectMarker={selectMarker}
         />
       )}
     </section>

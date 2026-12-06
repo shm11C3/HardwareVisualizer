@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatBytes,
   formatBytesBigint,
+  formatDecimalBytes,
   formatDuration,
 } from "@/lib/formatter";
 
@@ -62,5 +63,16 @@ describe("formatBytesBigint", () => {
     expect(formatBytesBigint(1024n ** 2n)).toBe("1.0 MB");
     expect(formatBytesBigint(1024n ** 3n)).toBe("1.0 GB");
     expect(formatBytesBigint(1024n ** 4n)).toBe("1.0 TB");
+  });
+});
+
+describe("formatDecimalBytes", () => {
+  it("reads a small volume in MB instead of 0 GB", () => {
+    expect(formatDecimalBytes(300_000_000)).toBe("300 MB");
+  });
+
+  it("reads GB and TB in decimal units", () => {
+    expect(formatDecimalBytes(571_000_000_000)).toBe("571 GB");
+    expect(formatDecimalBytes(2_000_000_000_000)).toBe("2.0 TB");
   });
 });

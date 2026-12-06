@@ -1,4 +1,4 @@
-use crate::utils;
+use crate::infrastructure;
 use hardviz_persistence::preflight::DbStartupError;
 use std::path::Path;
 use tauri_plugin_dialog::{
@@ -134,7 +134,7 @@ pub fn reset_database_and_restart(handle: &tauri::AppHandle) {
     }
   }
 
-  let db_path = utils::file::get_app_data_dir("hv-database.db");
+  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
   if let Err(e) = delete_database_files(&db_path) {
     show_error_dialog(handle, &format!("Failed to delete database file: {e}"));
     handle.exit(1);

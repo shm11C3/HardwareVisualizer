@@ -296,6 +296,51 @@ mod boundary {
     })?
   }
 
+  /// Adopt a `NativeSelected` authority decision that App startup has just
+  /// verified via `inspect_startup_authority`, opening the live
+  /// [`NativeDatabase`] directly without opening DuckDB a second time to
+  /// re-run `observe_authority`.
+  pub async fn adopt_startup_native_selected() -> Result<(), DispatchError> {
+    let active = active();
+    tokio::spawn(async move {
+      let mut guard = active.write().await;
+      if matches!(&*guard, Active::Shutdown) {
+        return Err(DispatchError::Shutdown);
+      }
+      if matches!(&*guard, Active::Reobserving) {
+        return Err(DispatchError::NativeUnavailable {
+          reason: "a previous native authority reobservation was interrupted; restart the app to establish a new owner".to_owned(),
+        });
+      }
+      let previous = std::mem::replace(&mut *guard, Active::Reobserving);
+      if let Active::Native(database) = previous {
+        close_or_refuse(&mut guard, database).await?;
+      }
+      let config = config();
+      match NativeDatabase::open(
+        &config.paths.native_database,
+        NativeDatabaseOptions::new(config.expected_schema_version),
+      )
+      .await
+      {
+        Ok(database) => {
+          *guard = Active::Native(database);
+          Ok(())
+        }
+        Err(error) => {
+          *guard = Active::Unavailable(format!(
+            "the durable state says selected, but opening it failed: {error}"
+          ));
+          Err(DispatchError::Native(error))
+        }
+      }
+    })
+    .await
+    .map_err(|error| DispatchError::NativeUnavailable {
+      reason: format!("the native authority startup adoption task failed: {error}"),
+    })?
+  }
+
   /// Reobserve while the caller holds the active-state write lock. Keeping
   /// the lock across close and reopen preserves the one-owner handoff.
   async fn reobserve_authority_locked(
@@ -318,7 +363,17 @@ mod boundary {
     if let Active::Native(database) = previous {
       close_or_refuse(guard, database).await?;
     }
-    let facts = observe_authority(&config.paths, config.expected_schema_version);
+    let paths = config.paths.clone();
+    let expected_schema_version = config.expected_schema_version;
+    let facts = tokio::task::spawn_blocking(move || {
+      observe_authority(&paths, expected_schema_version)
+    })
+    .await
+    .map_err(|error| {
+      let reason = format!("the native authority observation task failed: {error}");
+      *guard = Active::Unavailable(reason.clone());
+      DispatchError::NativeUnavailable { reason }
+    })?;
     let state = inspect_authority(&facts);
     let next = match state {
       AuthorityState::SqliteAuthoritative
@@ -1016,8 +1071,9 @@ mod boundary {
 
 #[cfg(feature = "duckdb-archive")]
 pub use boundary::{
-  WritePermit, acquire_write_permit, init, refuse_consumers, reobserve_authority,
-  reobserve_expecting_selected, set_writable, shutdown,
+  WritePermit, acquire_write_permit, adopt_startup_native_selected, init,
+  refuse_consumers, reobserve_authority, reobserve_expecting_selected, set_writable,
+  shutdown,
 };
 
 /// [`boundary::WritePermit`] with `duckdb-archive` disabled: there is no
@@ -1271,6 +1327,283 @@ pub mod process_gpu_stats {
         .unwrap(),
         NativeOnly::NeedsNativeDatabase
       );
+    }
+  }
+}
+
+/// Volume capacity history (#2948), native-only (ADR 0030):
+/// `super::native_database::volume_capacity` is its only engine. While SQLite
+/// answers, and in builds without `duckdb-archive`, writes and cleanup are
+/// no-ops; SQLite is never touched.
+///
+/// The caller holds a [`acquire_write_permit`] across a write, as the Storage
+/// Health writes do, because Storage Device Refresh writes here on demand
+/// outside the producers a conversion pauses.
+pub mod volume_capacity {
+  use super::*;
+  use crate::archive_data::VolumeCapacitySampleRow;
+
+  /// Whether the native database answers this family right now. The worker
+  /// asks before each pass, so it reads no volume while there is nowhere to
+  /// store the sample.
+  pub async fn available() -> Result<bool, DispatchError> {
+    Ok(matches!(
+      super::native_only_backend().await?,
+      NativeOnly::Available(_)
+    ))
+  }
+
+  pub async fn record_samples(
+    rows: Vec<VolumeCapacitySampleRow>,
+    sampled_at: DateTime<Utc>,
+    date: NaiveDate,
+  ) -> Result<(), DispatchError> {
+    if rows.is_empty() {
+      return Ok(());
+    }
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::volume_capacity::record_samples(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          rows,
+          sampled_at,
+          date,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (rows, sampled_at, date);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn delete_old_data(record_retention_days: u32) -> Result<(), DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::volume_capacity::delete_old_data(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          record_retention_days,
+        )
+        .await
+        .map(|_deleted| ())
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = record_retention_days;
+        match never {}
+      }
+    }
+  }
+
+  /// Storage Insight's capacity history over `range`, or
+  /// [`NativeOnly::NeedsNativeDatabase`] while SQLite answers.
+  pub async fn history(
+    range: crate::volume_capacity::VolumeCapacityHistoryRange,
+    trend_since: NaiveDate,
+  ) -> Result<NativeOnly<crate::volume_capacity::VolumeCapacityHistory>, DispatchError>
+  {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        use super::super::native_database::{NativeCancellation, volume_capacity};
+        use crate::volume_capacity::{VolumeCapacityHistory, VolumeCapacityHistoryRange};
+        let read = async {
+          let trend_records = volume_capacity::records_since(
+            &database,
+            NativeCancellation::new(),
+            trend_since,
+          )
+          .await?;
+          Ok::<_, super::super::native_database::NativeDatabaseError>(match range {
+            VolumeCapacityHistoryRange::SamplesSince(since) => {
+              VolumeCapacityHistory::Samples {
+                volumes: volume_capacity::samples_since(
+                  &database,
+                  NativeCancellation::new(),
+                  since,
+                )
+                .await?,
+                trend_records,
+              }
+            }
+            VolumeCapacityHistoryRange::RecordsSince(since) => {
+              VolumeCapacityHistory::Records {
+                volumes: volume_capacity::records_since(
+                  &database,
+                  NativeCancellation::new(),
+                  since,
+                )
+                .await?,
+                trend_records,
+              }
+            }
+          })
+        };
+        read
+          .await
+          .map(NativeOnly::Available)
+          .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (range, trend_since);
+        match never {}
+      }
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    /// Nothing in this crate's unit tests selects a native database through
+    /// the process-wide boundary, so SQLite answers - in both builds - and
+    /// the family stays out of it: the write and the cleanup succeed without
+    /// touching anything.
+    #[tokio::test]
+    async fn while_sqlite_answers_the_family_writes_nothing() {
+      assert!(!available().await.unwrap());
+      let row = VolumeCapacitySampleRow {
+        volume_id: "volume:hmac-sha256:v1:00".to_owned(),
+        mount_point: "C:\\".to_owned(),
+        total_bytes: 1_000,
+        used_bytes: 400,
+      };
+
+      record_samples(
+        vec![row],
+        "2026-12-05T00:00:00Z".parse().unwrap(),
+        "2026-12-05".parse().unwrap(),
+      )
+      .await
+      .unwrap();
+      delete_old_data(1_095).await.unwrap();
+      assert_eq!(
+        history(
+          crate::volume_capacity::VolumeCapacityHistoryRange::RecordsSince(
+            "2026-12-01".parse().unwrap(),
+          ),
+          "2026-12-01".parse().unwrap(),
+        )
+        .await
+        .unwrap(),
+        NativeOnly::NeedsNativeDatabase
+      );
+    }
+  }
+}
+
+/// Hardware Change records (#2543), native-only (ADR 0030):
+/// `super::native_database::hardware_change` is its only engine. While SQLite
+/// answers, and in builds without `duckdb-archive`, every call answers
+/// [`NativeOnly::NeedsNativeDatabase`]; SQLite is never touched.
+///
+/// The rules live in [`crate::hardware_change`], which also holds the
+/// [`acquire_write_permit`] across each write.
+pub mod hardware_change {
+  use super::*;
+  use crate::hardware_change::{HardwareChange, HardwareChangeWrite};
+
+  pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::list(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn record(
+    change: HardwareChange,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::record(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = change;
+        match never {}
+      }
+    }
+  }
+
+  pub async fn update(
+    original_date: NaiveDate,
+    change: HardwareChange,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::update(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          original_date,
+          change,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (original_date, change);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn delete(
+    date: NaiveDate,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::delete(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          date,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = date;
+        match never {}
+      }
     }
   }
 }

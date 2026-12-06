@@ -8,6 +8,8 @@ import type {
   StorageHealthRecord,
   StorageInfo,
   SysInfo,
+  VolumeCapacityHistory,
+  VolumeCapacityRecord,
 } from "@/rspc/bindings";
 
 /**
@@ -522,7 +524,9 @@ const historyDevices: HistoryDevice[] = [
       hours: 6 + Math.round(historyNoise(4, daysAgo) * 6),
     }),
     record: ({ daysAgo }, totals) => ({
-      percentageUsed: daysAgo > 140 ? 3 : 4,
+      // Wear moved from 3% to 4% three weeks ago, inside the 30-day window
+      // the projected line is fitted to.
+      percentageUsed: daysAgo > 20 ? 3 : 4,
       temperatureCelsius: 32 + Math.round(historyNoise(5, daysAgo) * 6),
       powerOnHours: totals.powerOnHours,
       reallocatedSectorCount: 0,
@@ -626,3 +630,186 @@ export const buildStorageHealthHistoryFixture = (
       },
     ];
   });
+
+type CapacityFixtureVolume = {
+  volumeId: string;
+  mountPoint: string;
+  totalBytes: number;
+  /** Days before today the volume was last mounted; 0 is mounted now. */
+  lastDaysAgo: number;
+  /** Used bytes at the start of the local date `daysAgo` days before today. */
+  usedAtDayStart: (daysAgo: number) => number;
+};
+
+const capacityFixtureVolumes: CapacityFixtureVolume[] = [
+  {
+    volumeId: "volume:hmac-sha256:v1:fixture-system",
+    mountPoint: "C:\\",
+    totalBytes: 1 * TB,
+    lastDaysAgo: 0,
+    // Steady growth with a cleanup 40 days ago. It stays above zero over the
+    // whole 1,095-day retention that All records reads.
+    usedAtDayStart: (daysAgo) =>
+      640 * GB -
+      daysAgo * 0.4 * GB -
+      (daysAgo < 40 ? 70 * GB : 0) +
+      historyNoise(11, daysAgo) * 2 * GB,
+  },
+  {
+    volumeId: "volume:hmac-sha256:v1:fixture-games",
+    mountPoint: "D:\\",
+    totalBytes: 2 * TB,
+    lastDaysAgo: 0,
+    // Large installs land in steps.
+    usedAtDayStart: (daysAgo) =>
+      1_420 * GB -
+      daysAgo * 0.4 * GB -
+      (daysAgo >= 3 ? 95 * GB : 0) -
+      (daysAgo >= 120 ? 150 * GB : 0),
+  },
+  {
+    volumeId: "volume:hmac-sha256:v1:fixture-backup",
+    mountPoint: "E:\\",
+    totalBytes: 500 * GB,
+    lastDaysAgo: 12,
+    usedAtDayStart: (daysAgo) => 310 * GB - daysAgo * 0.2 * GB,
+  },
+];
+
+const CAPACITY_SAMPLE_INTERVAL_MS = 10 * 60 * 1000;
+const CAPACITY_DAY_MS = 24 * 60 * 60 * 1000;
+const CAPACITY_SAMPLE_RETENTION_DAYS = 30;
+/** The local dates, today included, the projected line is fitted to. */
+const CAPACITY_TREND_RECORD_DAYS = 30;
+
+const localDaysAgo = (time: Date, now: Date) => {
+  const midnight = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  return Math.round((midnight(now) - midnight(time)) / CAPACITY_DAY_MS);
+};
+
+/** The PC sleeps from 01:00 to 08:00 and stays off on `pcWasOff` days. */
+const capacitySampled = (
+  volume: CapacityFixtureVolume,
+  time: Date,
+  now: Date,
+) => {
+  const daysAgo = localDaysAgo(time, now);
+  const hour = time.getHours();
+  return (
+    daysAgo >= volume.lastDaysAgo &&
+    !pcWasOff(daysAgo) &&
+    (hour < 1 || hour >= 8)
+  );
+};
+
+const capacityUsedAt = (
+  volume: CapacityFixtureVolume,
+  time: Date,
+  now: Date,
+) => {
+  const daysAgo = localDaysAgo(time, now);
+  const start = volume.usedAtDayStart(daysAgo);
+  const end = volume.usedAtDayStart(daysAgo - 1);
+  const dayFraction = (time.getHours() * 60 + time.getMinutes()) / (24 * 60);
+  return Math.round(start + (end - start) * dayFraction);
+};
+
+/** Every sample instant from `from` to `now`, on the sampler's 10-minute grid. */
+const capacitySampleTimes = (from: number, now: Date) => {
+  const times: Date[] = [];
+  const first =
+    Math.ceil(from / CAPACITY_SAMPLE_INTERVAL_MS) * CAPACITY_SAMPLE_INTERVAL_MS;
+  for (
+    let time = first;
+    time <= now.getTime();
+    time += CAPACITY_SAMPLE_INTERVAL_MS
+  ) {
+    times.push(new Date(time));
+  }
+  return times;
+};
+
+const sampledAtText = (time: Date) => `${time.toISOString().slice(0, 19)}Z`;
+
+/**
+ * Storage Insight's capacity history for `periodDays`, read the way the
+ * backend reads it: samples for periods up to 30 days, daily records for
+ * longer ones. Two volumes are mounted now; the backup volume was last
+ * mounted 12 days ago, so it is not current and keeps its history.
+ */
+export const buildVolumeCapacityHistoryFixture = (
+  periodDays: number,
+  now: Date = new Date(),
+): VolumeCapacityHistory => {
+  const retainedSamples = capacitySampleTimes(
+    now.getTime() - CAPACITY_SAMPLE_RETENTION_DAYS * CAPACITY_DAY_MS,
+    now,
+  );
+  const lastSampledAt = (volume: CapacityFixtureVolume) => {
+    const last = retainedSamples.findLast((time) =>
+      capacitySampled(volume, time, now),
+    );
+    return last ? sampledAtText(last) : null;
+  };
+  const volumeFields = (volume: CapacityFixtureVolume) => ({
+    volumeId: volume.volumeId,
+    mountPoint: volume.mountPoint,
+    totalBytes: volume.totalBytes,
+    isCurrent: volume.lastDaysAgo === 0,
+    lastSampledAt: lastSampledAt(volume),
+  });
+
+  // The daily records of the last `days` local dates, today's up to now.
+  const recordSeries = (days: number) =>
+    capacityFixtureVolumes
+      .map((volume) => {
+        const records: VolumeCapacityRecord[] = [];
+        for (let daysAgo = days - 1; daysAgo >= volume.lastDaysAgo; daysAgo--) {
+          if (pcWasOff(daysAgo)) continue;
+          const day = new Date(now);
+          day.setDate(day.getDate() - daysAgo);
+          const start = volume.usedAtDayStart(daysAgo);
+          const end =
+            daysAgo === 0
+              ? capacityUsedAt(volume, now, now)
+              : volume.usedAtDayStart(daysAgo - 1);
+          records.push({
+            date: historyDateKey(day),
+            startUsedBytes: Math.round(start),
+            endUsedBytes: Math.round(end),
+            minUsedBytes: Math.round(Math.min(start, end)),
+            maxUsedBytes: Math.round(Math.max(start, end)),
+            sampleCount: 102,
+          });
+        }
+        return { ...volumeFields(volume), records };
+      })
+      .filter((volume) => volume.records.length > 0);
+  const trendRecords = recordSeries(CAPACITY_TREND_RECORD_DAYS);
+
+  if (periodDays <= CAPACITY_SAMPLE_RETENTION_DAYS) {
+    const times = capacitySampleTimes(
+      now.getTime() - periodDays * CAPACITY_DAY_MS,
+      now,
+    );
+    return {
+      kind: "samples",
+      sampleIntervalSeconds: CAPACITY_SAMPLE_INTERVAL_MS / 1000,
+      volumes: capacityFixtureVolumes
+        .map((volume) => ({
+          ...volumeFields(volume),
+          samples: times
+            .filter((time) => capacitySampled(volume, time, now))
+            .map((time) => ({
+              sampledAt: sampledAtText(time),
+              usedBytes: capacityUsedAt(volume, time, now),
+            })),
+        }))
+        .filter((volume) => volume.samples.length > 0),
+      trendRecords,
+    };
+  }
+
+  return { kind: "records", volumes: recordSeries(periodDays), trendRecords };
+};

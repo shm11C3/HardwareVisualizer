@@ -3,7 +3,7 @@ import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAt
 import {
   getArchivedRecord,
   getProcessStatsInPeriod,
-} from "@/features/hardware/insights/snapshot/funcs/getArchivedRecord";
+} from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 import type {
   SnapshotPeriod,
   UsageRange,

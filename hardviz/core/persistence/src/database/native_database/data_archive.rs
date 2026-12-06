@@ -17,7 +17,7 @@ use super::cell::quote_identifier;
 use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
-use super::write_stamp::stamp_for_write;
+use super::write_stamp::write_stamp;
 use crate::archive_data::HardwareArchiveRow;
 use crate::database::archive_queries::{
   ArchiveSeriesPoint, DataArchiveColumn, format_datetime,
@@ -169,12 +169,9 @@ pub async fn insert(
     columns.join(", "),
     placeholders.join(", ")
   );
+  let (stamp, epoch_milliseconds) = write_stamp(timestamp).await?;
   database
     .request_write(cancellation, move |context| {
-      // Once per write cycle, on the lane that is already blocking: the stored
-      // text and the key finalization would derive from it come out of the same
-      // SQLite oracle, never out of a Rust reading of the instant.
-      let (stamp, epoch_milliseconds) = stamp_for_write(&timestamp)?;
       context.with_transaction(|transaction| {
         let id = transaction.next_id(TABLE)?;
         let mut bound = Vec::with_capacity(parameters.len() + 3);

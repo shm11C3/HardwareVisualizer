@@ -11,7 +11,7 @@ import { useSensorServiceSettings } from "@/hooks/navigation/useSensorServiceSet
 import {
   externalComponentGuidanceCopyKey,
   type PerformanceGuidanceContext,
-} from "@/lib/externalComponentGuidance";
+} from "@/model/externalComponentGuidance";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 import type { SelectedDisplayType } from "@/types/ui";

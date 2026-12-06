@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRetryCoolingDailyTrend } from "@/features/hardware/insights/cooling/hooks/useCoolingReadRetry";
-import { buildCoverageCells } from "@/features/hardware/insights/cooling/utils/coverageStrip";
+import { buildCoverageCells } from "@/features/hardware/insights/cooling/model/coverageStrip";
 import { coolingDailyTrendDaysAtom } from "@/features/hardware/store/coolingPeriod";
 import { coolingDailyTrendAtom } from "@/features/hardware/store/coolingReads";
 

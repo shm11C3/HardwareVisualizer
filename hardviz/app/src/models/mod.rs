@@ -9,5 +9,7 @@ pub mod external_component_setup;
 pub mod external_sensor_device;
 pub mod hardware;
 pub mod hardware_archive;
+pub mod hardware_change;
 pub mod settings;
 pub mod storage_health;
+pub mod volume_capacity;

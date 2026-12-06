@@ -5,12 +5,27 @@ use std::time::Duration;
 use sqlx::sqlite::{
   SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqliteSynchronous,
 };
+use tokio::sync::Mutex;
 
 /// Process-wide database location. Set once at App startup via [`init`]
 /// (typically `<AppData>/<bundle-id>/hv-database.db`). Core has no way
 /// to resolve the bundle identifier on its own — that lives in Tauri
 /// configuration — so the path must be threaded in from App.
 static DB_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Cached process-wide SQLite pool, tagged with the Tokio runtime that created
+/// it so a pool created on a short-lived startup or test runtime is never
+/// reused after that runtime shuts down.
+struct CachedPool {
+  runtime_id: tokio::runtime::Id,
+  pool: SqlitePool,
+}
+
+static POOLED: OnceLock<Mutex<Option<CachedPool>>> = OnceLock::new();
+
+fn cached_pool() -> &'static Mutex<Option<CachedPool>> {
+  POOLED.get_or_init(|| Mutex::new(None))
+}
 
 /// Configure the SQLite file used by every persistence writer. Should
 /// be called once at startup, before any archive worker runs.
@@ -35,14 +50,53 @@ fn db_path() -> &'static Path {
     .as_path()
 }
 
-/// Open a fresh `SqlitePool` against the configured database file.
-///
-/// Each writer call gets its own pool today (matching the pre-Phase-4
-/// behavior in `hardviz/app/src/infrastructure/database`). Pool caching
-/// is intentionally out of scope for #1407 — see "Out of Scope" in the
-/// issue ("Schema redesigns or migrations.").
+/// Return the process-wide cached `SqlitePool` for the current Tokio runtime,
+/// opening and caching one on first use (or after [`close_pool`]).
 pub async fn get_pool() -> Result<SqlitePool, sqlx::Error> {
-  open_pool(db_path()).await
+  let current_runtime = tokio::runtime::Handle::current().id();
+  let mut guard = cached_pool().lock().await;
+  if let Some(cached) = guard.as_ref()
+    && cached.runtime_id == current_runtime
+    && !cached.pool.is_closed()
+  {
+    return Ok(cached.pool.clone());
+  }
+
+  let pool = open_pool(db_path()).await?;
+  *guard = Some(CachedPool {
+    runtime_id: current_runtime,
+    pool: pool.clone(),
+  });
+  Ok(pool)
+}
+
+/// Explicitly close and evict the cached process-wide `SqlitePool`, if any.
+///
+/// Use only at quiescent lifecycle boundaries with no concurrent readers (such
+/// as after startup migrations or during App shutdown). For transitions where
+/// an already-admitted reader may still hold a cloned handle before acquiring
+/// its connection, prefer [`evict_pool`] so in-flight reads cannot fail with
+/// `PoolClosed`.
+pub async fn close_pool() {
+  let current_runtime = tokio::runtime::Handle::current().id();
+  let previous = cached_pool().lock().await.take();
+  if let Some(cached) = previous
+    && cached.runtime_id == current_runtime
+    && !cached.pool.is_closed()
+  {
+    cached.pool.close().await;
+  }
+}
+
+/// Evict the cached process-wide `SqlitePool` without forcing `Pool::close` on
+/// clones already held by in-flight readers.
+///
+/// Any reader that already obtained a handle from [`get_pool`] completes its
+/// query normally; once the last clone drops, `sqlx`'s `PoolInner` drop closes
+/// the idle SQLite connections and releases their file handles. A subsequent
+/// [`get_pool`] call transparently opens a fresh pool.
+pub async fn evict_pool() {
+  let _ = cached_pool().lock().await.take();
 }
 
 async fn open_pool(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -111,6 +165,24 @@ mod tests {
     assert_eq!(busy_timeout, 5_000);
     // SQLite represents NORMAL as the integer value 1.
     assert_eq!(synchronous, 1);
+  }
+
+  #[tokio::test]
+  async fn evict_pool_allows_already_handed_out_pool_to_finish_query() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("evict.db");
+    let pool = open_pool(&path).await.unwrap();
+    let cloned = pool.clone();
+    // Simulate evicting the cache's copy while a reader already holds a clone.
+    drop(pool);
+
+    assert!(!cloned.is_closed());
+    let value: i64 = sqlx::query_scalar("SELECT 1")
+      .fetch_one(&cloned)
+      .await
+      .unwrap();
+    assert_eq!(value, 1);
+    cloned.close().await;
   }
 
   #[tokio::test]

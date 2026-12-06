@@ -50,6 +50,7 @@ pub enum Insight {
   Gpu,
   Process,
   Snapshot,
+  Storage,
 }
 
 impl ProductEvent {
@@ -76,6 +77,7 @@ impl ProductEvent {
           Insight::Gpu => "capability.insight_opened.gpu",
           Insight::Process => "capability.insight_opened.process",
           Insight::Snapshot => "capability.insight_opened.snapshot",
+          Insight::Storage => "capability.insight_opened.storage",
         },
       },
     }
@@ -246,12 +248,13 @@ mod tests {
     Screen::Insights,
     Screen::Settings,
   ];
-  const INSIGHTS: [Insight; 5] = [
+  const INSIGHTS: [Insight; 6] = [
     Insight::Hardware,
     Insight::Cooling,
     Insight::Gpu,
     Insight::Process,
     Insight::Snapshot,
+    Insight::Storage,
   ];
 
   fn all_events() -> Vec<ProductEvent> {
@@ -342,6 +345,7 @@ mod tests {
         "capability.insight_opened.gpu",
         "capability.insight_opened.process",
         "capability.insight_opened.snapshot",
+        "capability.insight_opened.storage",
       ]
     );
   }

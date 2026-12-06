@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCoolingLoadTemperatureExplorer } from "@/features/hardware/insights/cooling/hooks/useCoolingLoadTemperatureExplorer";
-import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/utils/baselineLifecycle";
+import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
   buildExplorerBandDeltaRows,
   buildExplorerMedianTrend,
@@ -26,8 +26,8 @@ import {
   type ExplorerRecentDays,
   explorerRecentDayPresets,
   isExplorerRecentDays,
-} from "@/features/hardware/insights/cooling/utils/loadTemperatureExplorer";
-import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/utils/temperatureUnit";
+} from "@/features/hardware/insights/cooling/model/loadTemperatureExplorer";
+import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/model/temperatureUnit";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type { CoolingLoadTemperatureExplorer } from "@/rspc/bindings";
 import { ExplorerWindowMinimap } from "./ExplorerWindowMinimap";

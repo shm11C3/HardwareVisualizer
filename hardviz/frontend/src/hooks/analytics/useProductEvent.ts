@@ -1,6 +1,6 @@
 import { useStore } from "jotai";
 import { useCallback } from "react";
-import { isEffectivelyGranted } from "@/lib/productAnalytics";
+import { isEffectivelyGranted } from "@/model/productAnalytics";
 import { commands, type ProductEvent } from "@/rspc/bindings";
 import { settingsAtom } from "@/store/settings";
 

@@ -12,8 +12,8 @@ import {
   type FitLineChart,
   fitLineColors,
   temperatureUnitSuffix,
-} from "@/features/hardware/insights/cooling/utils/covariateComparison";
-import { computeSignedTemperatureDomain } from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/covariateComparison";
+import { computeSignedTemperatureDomain } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import type { TemperatureUnit } from "@/rspc/bindings";
 
 /**

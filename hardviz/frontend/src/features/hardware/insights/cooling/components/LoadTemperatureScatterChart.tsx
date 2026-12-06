@@ -16,8 +16,8 @@ import {
   type ExplorerMedianPoint,
   type ExplorerScatterPoint,
   explorerWindowColors,
-} from "@/features/hardware/insights/cooling/utils/loadTemperatureExplorer";
-import { computeAdaptiveTemperatureDomain } from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/loadTemperatureExplorer";
+import { computeAdaptiveTemperatureDomain } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import type { TemperatureUnit } from "@/rspc/bindings";
 
 /**

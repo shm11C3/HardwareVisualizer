@@ -118,7 +118,8 @@ fn merge_service_and_acpi(
   acpi: Vec<SensorTemperature>,
 ) -> TemperatureSample {
   if sample.cpu_temperature.is_none() {
-    sample.cpu_temperature = crate::utils::thermal::select_cpu_temperature(&acpi);
+    sample.cpu_temperature =
+      crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(&acpi);
     if sample.cpu_temperature.is_some() {
       sample.availability = SensorAvailability::Available;
       sample.guidance_candidates.clear();
@@ -218,7 +219,9 @@ pub(crate) fn build_temperature_sample(
       let unsupported =
         matches!(&pawnio_error, CpuPackageTemperatureError::Unsupported(_));
       let cpu_temperature =
-        crate::utils::thermal::select_cpu_temperature(&sensor_temperatures);
+        crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(
+          &sensor_temperatures,
+        );
       let availability = if cpu_temperature.is_none() {
         let reason = match &pawnio_error {
           CpuPackageTemperatureError::Unsupported(_) => format!(

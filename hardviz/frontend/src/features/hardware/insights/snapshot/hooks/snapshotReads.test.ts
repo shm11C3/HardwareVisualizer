@@ -33,7 +33,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getArchivedRecord } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
       const result = await getArchivedRecord("cpu", start, end, 60_000);
 
@@ -55,7 +55,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getArchivedRecord } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
       await getArchivedRecord(
         "ram",
@@ -81,7 +81,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getArchivedRecord } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
 
       await expect(
@@ -117,7 +117,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getProcessStatsInPeriod } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
       const result = await getProcessStatsInPeriod(start, end);
 
@@ -135,7 +135,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getProcessStatsInPeriod } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
       const result = await getProcessStatsInPeriod(new Date(), new Date());
 
@@ -150,7 +150,7 @@ describe("getArchivedRecord functions", () => {
       });
 
       const { getProcessStatsInPeriod } = await import(
-        "@/features/hardware/insights/snapshot/funcs/getArchivedRecord"
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
 
       await expect(

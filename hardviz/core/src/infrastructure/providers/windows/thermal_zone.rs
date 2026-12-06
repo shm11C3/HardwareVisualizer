@@ -24,8 +24,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use wmi::WMIConnection;
 
+use crate::infrastructure::providers::acpi_thermal_zone as thermal;
 use crate::models::SensorTemperature;
-use crate::utils::thermal;
 use crate::{log_debug, log_error};
 
 /// Cadence of the sampler thread. Thermal zones change slowly compared to

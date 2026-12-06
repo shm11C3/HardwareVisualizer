@@ -9,14 +9,14 @@ import {
 } from "@/components/ui/accordion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRetryCoolingBaselineDelta } from "@/features/hardware/insights/cooling/hooks/useCoolingReadRetry";
-import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/utils/baselineLifecycle";
+import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
   daysInclusive,
   type ObservationDisplay,
   resolveAmbientAdjustedDisplay,
   resolveObservationDisplay,
-} from "@/features/hardware/insights/cooling/utils/observationDisplay";
-import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/utils/temperatureUnit";
+} from "@/features/hardware/insights/cooling/model/observationDisplay";
+import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/model/temperatureUnit";
 import { coolingBaselineDeltaAtom } from "@/features/hardware/store/coolingReads";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type {

@@ -1,19 +1,14 @@
 use std::fmt;
 
-use crate::enums;
-
-#[cfg(all(target_os = "windows", feature = "full"))]
-use nvapi::Kibibytes;
-
 const KILOBYTE: u64 = 1024;
 const MEGABYTE: u64 = KILOBYTE * 1024;
 const GIGABYTE: u64 = MEGABYTE * 1024;
 
-/// POJO mirror of `hardviz/app/src/utils/formatter.rs::SizeUnit`.
+/// POJO mirror of `hardviz/app/src/enums/hardware.rs::SizeUnit`.
 ///
 /// The wire type with `specta::Type` lives in `hardviz/app` because it is
 /// embedded in `StorageInfo` (a Tauri command return). Convert with the
-/// `From` impls in `hardviz/app/src/utils/formatter.rs`.
+/// `From` impls in `hardviz/app/src/enums/hardware.rs`.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum SizeUnit {
   Bytes,
@@ -30,41 +25,6 @@ impl fmt::Display for SizeUnit {
       SizeUnit::MBytes => "MB",
       SizeUnit::GBytes => "GB",
     })
-  }
-}
-
-#[cfg(all(target_os = "windows", feature = "full"))]
-pub struct RoundedKibibytes {
-  pub kibibytes: Kibibytes,
-  pub precision: u32,
-}
-
-///
-/// ## Format `Kibibytes`
-///
-#[cfg(all(target_os = "windows", feature = "full"))]
-impl fmt::Display for RoundedKibibytes {
-  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-    let value = self.kibibytes.0;
-    if value < 1000 {
-      write!(f, "{value} KB")
-    } else if value < 1000000 {
-      let value_in_mib = value as f32 / 1024.0;
-      write!(
-        f,
-        "{:.precision$} MB",
-        value_in_mib,
-        precision = self.precision as usize
-      )
-    } else {
-      let value_in_gib = value as f32 / 1048576.0;
-      write!(
-        f,
-        "{:.precision$} GB",
-        value_in_gib,
-        precision = self.precision as usize
-      )
-    }
   }
 }
 
@@ -169,43 +129,9 @@ pub fn format_size_with_unit(
   }
 }
 
-///
-/// ## Format vendor name
-///
-pub fn format_vendor_name(vendor_id: &str) -> String {
-  match vendor_id {
-    "GenuineIntel" => "Intel".to_string(),
-    "AuthenticAMD" => "AMD".to_string(),
-    _ => vendor_id.to_string(),
-  }
-}
-
-#[allow(dead_code)]
-pub fn format_temperature(
-  current_unit: enums::settings::TemperatureUnit,
-  unit: enums::settings::TemperatureUnit,
-  value: i32,
-) -> i32 {
-  match (current_unit, unit) {
-    (
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-    ) => (value * 9 / 5) + 32,
-    (
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-    ) => (value - 32) * 5 / 9,
-    _ => value,
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::enums;
-
-  #[cfg(all(target_os = "windows", feature = "full"))]
-  use nvapi::Kibibytes;
 
   #[test]
   fn test_round() {
@@ -255,94 +181,10 @@ mod tests {
   }
 
   #[test]
-  fn test_format_vendor_name() {
-    assert_eq!(format_vendor_name("GenuineIntel"), "Intel");
-    assert_eq!(format_vendor_name("AuthenticAMD"), "AMD");
-    assert_eq!(format_vendor_name("UnknownVendor"), "UnknownVendor");
-  }
-
-  #[test]
   fn test_size_unit_display() {
     assert_eq!(SizeUnit::Bytes.to_string(), "B");
     assert_eq!(SizeUnit::KBytes.to_string(), "KB");
     assert_eq!(SizeUnit::MBytes.to_string(), "MB");
     assert_eq!(SizeUnit::GBytes.to_string(), "GB");
-  }
-
-  #[test]
-  #[cfg(all(target_os = "windows", feature = "full"))]
-  fn test_rounded_kibibytes_display() {
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(500),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "500 KB");
-
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(2048),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "2.00 MB");
-
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(2 * 1024 * 1024),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "2.00 GB");
-  }
-
-  #[test]
-  fn test_celsius_to_fahrenheit() {
-    let value = 100;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-      value,
-    );
-    assert_eq!(result, 212);
-  }
-
-  #[test]
-  fn test_fahrenheit_to_celsius() {
-    let value = 212;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, 100);
-  }
-
-  #[test]
-  fn test_celsius_to_fahrenheit_negative() {
-    let value = -40;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-      value,
-    );
-    assert_eq!(result, -40);
-  }
-
-  #[test]
-  fn test_fahrenheit_to_celsius_negative() {
-    let value = -40;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, -40);
-  }
-
-  #[test]
-  fn test_no_conversion() {
-    let value = 25;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, 25);
   }
 }

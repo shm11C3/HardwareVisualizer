@@ -1,4 +1,4 @@
-//! Storage Health device identity and SMART attribute values.
+//! Storage Health device and volume identity, and SMART attribute values.
 //!
 //! Shared by Live Storage Health collection and the daily Storage Health
 //! Record worker, so both key a device by the same identity and read a
@@ -7,7 +7,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::models::hardware::{SmartAttribute, SmartDiskInfo};
+use crate::models::hardware::{SmartAttribute, SmartDiskInfo, VolumeCapacity};
 use crate::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 
 /// The Storage Health device identity: `storage:hmac-sha256:v1:<64 hex>`,
@@ -38,6 +38,27 @@ pub fn storage_device_id(
   };
 
   format!("storage:{}", hash_identifier(&identity, identity_hash_key))
+}
+
+/// The Volume Capacity identity: `volume:hmac-sha256:v1:<64 hex>`, keyed
+/// like `storage_device_id` so a mount point never reaches the database as an
+/// id.
+///
+/// The mount point, filesystem and total bytes make the identity. Total bytes
+/// separates volumes of different sizes mounted at the same place, so a
+/// resized volume starts a new history. Used space is not part of it. The
+/// parts are quoted before hashing, so a separator inside a mount point cannot
+/// make two different volumes hash alike.
+pub fn volume_id(
+  volume: &VolumeCapacity,
+  identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> String {
+  let identity = format!(
+    "{:?}:{:?}:{}",
+    volume.mount_point, volume.file_system, volume.total_bytes
+  );
+
+  format!("volume:{}", hash_identifier(&identity, identity_hash_key))
 }
 
 /// The keyed hash of the device's serial number, or `None` when the device
@@ -166,6 +187,65 @@ mod tests {
       raw_value: Some(raw.to_string()),
       when_failed: None,
     }
+  }
+
+  fn volume(mount_point: &str, file_system: &str, total_bytes: u64) -> VolumeCapacity {
+    VolumeCapacity {
+      mount_point: mount_point.to_string(),
+      file_system: file_system.to_string(),
+      total_bytes,
+      used_bytes: 1_000,
+    }
+  }
+
+  #[test]
+  fn volume_id_is_a_prefixed_keyed_hash() {
+    let id = volume_id(
+      &volume("C:\\", "NTFS", 1_000_204_886_016),
+      &TEST_IDENTITY_HASH_KEY,
+    );
+
+    let hex = id
+      .strip_prefix("volume:hmac-sha256:v1:")
+      .expect("volume id prefix");
+    assert_eq!(hex.len(), 64);
+    assert!(!id.contains("C:"));
+  }
+
+  #[test]
+  fn volume_id_ignores_used_space() {
+    let mut fuller = volume("/", "ext4", 500_000_000_000);
+    fuller.used_bytes = 400_000_000_000;
+
+    assert_eq!(
+      volume_id(
+        &volume("/", "ext4", 500_000_000_000),
+        &TEST_IDENTITY_HASH_KEY
+      ),
+      volume_id(&fuller, &TEST_IDENTITY_HASH_KEY)
+    );
+  }
+
+  #[test]
+  fn swapped_volumes_of_different_sizes_stay_apart() {
+    assert_ne!(
+      volume_id(
+        &volume("D:\\", "NTFS", 1_000_204_886_016),
+        &TEST_IDENTITY_HASH_KEY
+      ),
+      volume_id(
+        &volume("D:\\", "NTFS", 2_000_398_934_016),
+        &TEST_IDENTITY_HASH_KEY
+      )
+    );
+  }
+
+  #[test]
+  fn volume_id_keeps_mount_point_and_filesystem_apart() {
+    assert_ne!(
+      volume_id(&volume("/a", "b:c", 100), &TEST_IDENTITY_HASH_KEY),
+      volume_id(&volume("/a:b", "c", 100), &TEST_IDENTITY_HASH_KEY)
+    );
   }
 
   #[test]

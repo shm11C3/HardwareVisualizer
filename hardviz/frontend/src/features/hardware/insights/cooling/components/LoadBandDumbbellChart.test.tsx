@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoadBandDumbbellRow } from "../utils/loadBandDumbbell";
+import type { LoadBandDumbbellRow } from "../model/loadBandDumbbell";
 import { LoadBandDumbbellChart } from "./LoadBandDumbbellChart";
 
 vi.mock("react-i18next", () => ({
@@ -11,6 +11,8 @@ const BASELINE_TITLE =
   "pages.insights.cooling.loadBandComparison.legend.baseline";
 const RECENT_TITLE = "pages.insights.cooling.loadBandComparison.legend.recent";
 
+// jsdom serializes inline percentages to four decimals, so positions are
+// compared to three: still far below one pixel of the track.
 const dotLeft = (title: string): number => {
   const dot = screen.getByTitle(title);
   return Number.parseFloat(dot.style.left);
@@ -32,8 +34,8 @@ describe("LoadBandDumbbellChart", () => {
     render(<LoadBandDumbbellChart rows={rows} temperatureUnit="C" />);
 
     // Domain [-4, 5]: the baseline sits 2 of 9 degrees along the track.
-    expect(dotLeft(`${BASELINE_TITLE}: -2.0°C`)).toBeCloseTo(200 / 9, 5);
-    expect(dotLeft(`${RECENT_TITLE}: 3.0°C`)).toBeCloseTo(700 / 9, 5);
+    expect(dotLeft(`${BASELINE_TITLE}: -2.0°C`)).toBeCloseTo(200 / 9, 3);
+    expect(dotLeft(`${RECENT_TITLE}: 3.0°C`)).toBeCloseTo(700 / 9, 3);
   });
 
   it("keeps an all-positive comparison positioned exactly as before", () => {
@@ -52,8 +54,8 @@ describe("LoadBandDumbbellChart", () => {
     render(<LoadBandDumbbellChart rows={rows} temperatureUnit="C" />);
 
     // Domain [30, 36] on both the clamped and the signed derivation.
-    expect(dotLeft(`${BASELINE_TITLE}: 32.0°C`)).toBeCloseTo(200 / 6, 5);
-    expect(dotLeft(`${RECENT_TITLE}: 33.5°C`)).toBeCloseTo(350 / 6, 5);
+    expect(dotLeft(`${BASELINE_TITLE}: 32.0°C`)).toBeCloseTo(200 / 6, 3);
+    expect(dotLeft(`${RECENT_TITLE}: 33.5°C`)).toBeCloseTo(350 / 6, 3);
   });
 
   it("reports a thin band with the minutes each short side still needs", () => {

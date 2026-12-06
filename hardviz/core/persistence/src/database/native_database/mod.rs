@@ -24,6 +24,7 @@ mod error;
 pub mod fan_archive;
 mod finalize;
 pub mod gpu_archive;
+pub mod hardware_change;
 mod paging;
 mod preflight;
 pub mod process_gpu_stats;
@@ -37,6 +38,7 @@ mod series;
 pub mod storage_health;
 mod stored_text;
 mod upgrade;
+pub mod volume_capacity;
 mod write_stamp;
 
 use std::path::Path;
@@ -78,6 +80,7 @@ pub use selection::{
 pub use series::NativeSeriesWindow;
 pub use upgrade::{
   NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, upgrade_selected_native_database,
+  upgrade_selected_native_database_and_observe,
 };
 
 /// Point one DuckDB instance at its own spill directory and close it to the

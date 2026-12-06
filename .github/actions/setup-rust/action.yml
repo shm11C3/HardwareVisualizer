@@ -42,19 +42,35 @@ runs:
       with:
         targets: ${{ inputs.targets }}
 
-    # .cargo/config.toml moves intermediate artifacts to
-    # $CARGO_HOME/build/shared/{workspace-path-hash} for local multi-worktree
-    # hygiene (docs/development/local-build-cache.md). rust-cache only saves
-    # and prunes the workspace `target/` it is told about, so with that setting
-    # a restored entry held the registry but no compiled crates and every job
-    # rebuilt from scratch. CI is a single checkout, so put the build dir back
-    # under target/ here instead of listing the hashed path as an extra cache
-    # directory: an extra directory is saved wholesale (workspace crates and
-    # test binaries included) and never pruned. Must run before rust-cache so
-    # the variable is part of its environment hash and its cargo metadata call.
+    # rust-cache only saves and prunes the workspace `target/` it is told
+    # about. Pin Cargo's build dir there so no Cargo configuration can move
+    # intermediate artifacts out of its reach: when the repository's
+    # .cargo/config.toml still set a shared `build-dir`, a restored entry held
+    # the registry but no compiled crates and every job rebuilt from scratch
+    # (docs/development/local-build-cache.md). Listing another directory as an
+    # extra cache directory is not the fix: it is saved wholesale (workspace
+    # crates and test binaries included) and never pruned. Must run before
+    # rust-cache so the variable is part of its environment hash and its cargo
+    # metadata call.
     - name: Keep Cargo build artifacts under target/ for rust-cache
       run: echo 'CARGO_BUILD_BUILD_DIR={workspace-root}/target' >> "$GITHUB_ENV"
       shell: bash
+
+    # rust-cache hashes the member manifests, Cargo.lock and .cargo/config.toml
+    # into its key, but not the virtual workspace's root Cargo.toml, which holds
+    # the [profile.*] tables. A profile change therefore kept the old key:
+    # develop restored an exact match, never saved the rebuilt target/, and
+    # every later job recompiled what the change touched (#2957 rebuilt the
+    # bundled DuckDB for 9 minutes in test-tauri). rust-cache folds variables
+    # whose names start with RUST into its environment hash, so export a hash of
+    # the profile tables there. An edit elsewhere in that file leaves the hash
+    # alone and keeps the partial restore. Must run before rust-cache.
+    - name: Hash Cargo profiles for the rust-cache key
+      shell: bash
+      run: |
+        [ -f Cargo.toml ] || exit 0
+        hash=$(awk '/^\[/{p = ($0 ~ /^\[profile\./)} p' Cargo.toml | git hash-object --stdin)
+        echo "RUST_CACHE_CARGO_PROFILES=${hash:0:12}" >> "$GITHUB_ENV"
 
     - name: Start Rust cache restore timer
       id: cache-timer

@@ -72,7 +72,7 @@ every six hours while the app runs, and once right after you turn analytics on.
 - `capability.hardware_report_exported`, `capability.tray_widget_opened`,
   `capability.external_component_setup_started`
 - `capability.insight_opened.hardware`, `.cooling`, `.gpu`, `.process`,
-  `.snapshot`
+  `.snapshot`, `.storage`
 
 A counter is a number per UTC day. It does not say when during the day
 something happened.

@@ -1,6 +1,6 @@
 import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
-import { groupSensorNotices } from "@/features/hardware/insights/cooling/utils/sensorNotice";
+import { groupSensorNotices } from "@/features/hardware/insights/cooling/model/sensorNotice";
 import {
   coolingFanNoticeAtom,
   coolingPowerNoticeAtom,

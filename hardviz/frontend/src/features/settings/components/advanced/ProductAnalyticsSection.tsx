@@ -12,7 +12,7 @@ import {
   isEffectivelyGranted,
   productAnalyticsLinkKeys,
   productAnalyticsLinks,
-} from "@/lib/productAnalytics";
+} from "@/model/productAnalytics";
 
 /**
  * The Settings entry for Analytics Consent (ADR 0028): a switch bound to

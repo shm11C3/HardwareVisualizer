@@ -13,11 +13,19 @@
 mod native_support;
 
 use chrono::{DateTime, Utc};
-use hardviz_persistence::archive_data::{ProcessGpuStatData, ProcessStatData};
+use hardviz_persistence::archive_data::{
+  ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
+};
 use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
+};
+use hardviz_persistence::hardware_change::{
+  self, HardwareChange, HardwareChangePart, HardwareChangeParts,
+};
+use hardviz_persistence::volume_capacity::{
+  VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
 use native_support::{NativeFixture, app_native_schema};
 
@@ -80,6 +88,20 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     .unwrap();
   assert_eq!(
     select_gpu().await,
+    dispatch::NativeOnly::NeedsNativeDatabase
+  );
+  dispatch::volume_capacity::record_samples(
+    vec![volume(400)],
+    at("2026-09-01T00:00:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  dispatch::volume_capacity::delete_old_data(1_095)
+    .await
+    .unwrap();
+  assert_eq!(
+    hardware_change::list().await.unwrap(),
     dispatch::NativeOnly::NeedsNativeDatabase
   );
 
@@ -159,6 +181,120 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(stats.records.len(), 1);
   assert_eq!(stats.records[0].process_name, "native-proc");
   assert_eq!(stats.records[0].avg_gpu_usage, 40.0);
+
+  // The volume capacity family writes to the production tables once native
+  // answers. The sample written while SQLite answered was dropped.
+  dispatch::volume_capacity::record_samples(
+    vec![volume(500)],
+    at("2026-09-01T00:10:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  dispatch::volume_capacity::record_samples(
+    vec![volume(600)],
+    at("2026-09-01T00:20:00Z"),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap();
+  // Storage Insight reads both tiers back through the same boundary.
+  // Both tiers carry the daily records of the trend window as well.
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Samples {
+    volumes: samples,
+    trend_records,
+  }) = dispatch::volume_capacity::history(
+    VolumeCapacityHistoryRange::SamplesSince(at("2026-09-01T00:15:00Z")),
+    "2026-09-01".parse().unwrap(),
+  )
+  .await
+  .unwrap()
+  else {
+    panic!("the selected native database answers the sample tier");
+  };
+  assert_eq!(samples.len(), 1);
+  assert!(samples[0].is_current);
+  assert_eq!(samples[0].points.len(), 1);
+  assert_eq!(samples[0].points[0].used_bytes, 600);
+  assert_eq!(trend_records.len(), 1);
+  assert_eq!(trend_records[0].points[0].end_used_bytes, 600);
+  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Records {
+    volumes: records,
+    trend_records,
+  }) = dispatch::volume_capacity::history(
+    VolumeCapacityHistoryRange::RecordsSince("2026-09-01".parse().unwrap()),
+    "2026-09-02".parse().unwrap(),
+  )
+  .await
+  .unwrap()
+  else {
+    panic!("the selected native database answers the record tier");
+  };
+  assert_eq!(records[0].points[0].end_used_bytes, 600);
+  assert!(
+    trend_records.is_empty(),
+    "the trend window reads its own dates, not the period's"
+  );
+
+  // Hardware Change records are written and read through the same boundary,
+  // under the write permit, into the production table.
+  let today = chrono::Local::now().date_naive();
+  let cooler = HardwareChange::new(
+    today,
+    HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap(),
+    Some("new AIO".to_owned()),
+  );
+  assert_eq!(
+    hardware_change::record(cooler.clone()).await.unwrap(),
+    dispatch::NativeOnly::Available(())
+  );
+  assert_eq!(
+    hardware_change::list().await.unwrap(),
+    dispatch::NativeOnly::Available(vec![cooler])
+  );
+  dispatch::shutdown().await.unwrap();
+  let native = native_support::read_only(&fixture.finalized);
+  assert_eq!(
+    native
+      .query_row("SELECT count(*) FROM volume_capacity_samples", [], |row| {
+        row.get::<_, i64>(0)
+      })
+      .unwrap(),
+    2
+  );
+  assert_eq!(
+    native
+      .query_row(
+        "SELECT start_used_bytes, end_used_bytes, sample_count \
+         FROM volume_capacity_daily_records",
+        [],
+        |row| Ok((
+          row.get::<_, u64>(0)?,
+          row.get::<_, u64>(1)?,
+          row.get::<_, i64>(2)?
+        )),
+      )
+      .unwrap(),
+    (500, 600, 2)
+  );
+  assert_eq!(
+    native
+      .query_row("SELECT parts, note FROM hardware_changes", [], |row| Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?
+      )))
+      .unwrap(),
+    ("cooler".to_owned(), "new AIO".to_owned())
+  );
+}
+
+fn volume(used_bytes: u64) -> VolumeCapacitySampleRow {
+  VolumeCapacitySampleRow {
+    volume_id: "volume:hmac-sha256:v1:0000".to_owned(),
+    mount_point: "/".to_owned(),
+    total_bytes: 1_000,
+    used_bytes,
+  }
 }
 
 fn gpu(pid: i32, name: &str, usage: f64) -> ProcessGpuStatData {

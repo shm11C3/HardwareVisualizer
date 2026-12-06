@@ -115,22 +115,41 @@ pub async fn max_summarized_date(
     .await
 }
 
+const UPSERT_SQL: &str = "INSERT INTO cooling_hourly_summary
+     (hour_start, cpu_usage_avg, cpu_temperature_avg, sample_minutes)
+   VALUES (?, ?, ?, ?)
+   ON CONFLICT (hour_start) DO UPDATE SET
+     cpu_usage_avg = excluded.cpu_usage_avg,
+     cpu_temperature_avg = excluded.cpu_temperature_avg,
+     sample_minutes = excluded.sample_minutes";
+
 /// Upsert one summarized hour inside a caller's transaction.
 pub(super) fn upsert_in(
   transaction: &NativeTransactionContext<'_, '_>,
   summary: &HourlyCoolingSummary,
 ) -> Result<(), NativeDatabaseError> {
-  transaction
+  upsert_all_in(transaction, std::slice::from_ref(summary))
+}
+
+/// Upsert a batch of summarized hours inside a caller's transaction with one
+/// prepared statement.
+pub(super) fn upsert_all_in(
+  transaction: &NativeTransactionContext<'_, '_>,
+  summaries: &[HourlyCoolingSummary],
+) -> Result<(), NativeDatabaseError> {
+  if summaries.is_empty() {
+    return Ok(());
+  }
+  let mut statement = transaction
     .connection()
-    .execute(
-      "INSERT INTO cooling_hourly_summary
-         (hour_start, cpu_usage_avg, cpu_temperature_avg, sample_minutes)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT (hour_start) DO UPDATE SET
-         cpu_usage_avg = excluded.cpu_usage_avg,
-         cpu_temperature_avg = excluded.cpu_temperature_avg,
-         sample_minutes = excluded.sample_minutes",
-      params![
+    .prepare(UPSERT_SQL)
+    .map_err(|error| {
+      NativeDatabaseError::duckdb("prepare an hourly cooling summary upsert", error)
+    })?;
+  for summary in summaries {
+    transaction.check_cancelled()?;
+    statement
+      .execute(params![
         format_hour_start(summary.hour_start),
         summary
           .cpu_usage_avg
@@ -139,11 +158,11 @@ pub(super) fn upsert_in(
           .cpu_temperature_avg
           .and_then(|reading| sqlite_real_binding(f64::from(reading))),
         i64::from(summary.sample_minutes),
-      ],
-    )
-    .map_err(|error| {
-      NativeDatabaseError::duckdb("upsert an hourly cooling summary", error)
-    })?;
+      ])
+      .map_err(|error| {
+        NativeDatabaseError::duckdb("upsert an hourly cooling summary", error)
+      })?;
+  }
   Ok(())
 }
 

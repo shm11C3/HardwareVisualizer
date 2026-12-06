@@ -1,4 +1,4 @@
-use crate::{enums::hardware::DiskKind, utils::formatter::SizeUnit};
+use crate::enums::hardware::{DiskKind, SizeUnit};
 use specta::Type;
 
 mod generated {

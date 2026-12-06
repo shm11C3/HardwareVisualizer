@@ -671,6 +671,49 @@
               "notCollected": "この期間は未収集"
             }
           }
+        },
+        "hardwareChange": {
+          "recordButton": "ハードウェア変更を記録",
+          "needsNativeDatabase": "ハードウェア変更の記録にはネイティブデータベースが必要です。",
+          "openSettings": "設定で変換する",
+          "loadFailed": "ハードウェア変更の記録を読み込めませんでした。",
+          "parts": {
+            "cpu": "CPU",
+            "motherboard": "マザーボード",
+            "cooler": "CPUクーラー",
+            "thermalPaste": "グリス",
+            "fan": "ファン",
+            "case": "ケース",
+            "other": "その他"
+          },
+          "marker": {
+            "partCount": "{{count}}パーツ",
+            "describe": "{{date}}のハードウェア変更：{{parts}}。選ぶと編集できます。",
+            "describeWithNote": "{{date}}のハードウェア変更：{{parts}}（{{note}}）。選ぶと編集できます。"
+          },
+          "dialog": {
+            "recordTitle": "ハードウェア変更を記録",
+            "editTitle": "ハードウェア変更を編集",
+            "consequence": "タイムラインのこの日付に印が付きます。これまでの記録はそのまま残ります。",
+            "date": "日付",
+            "dateOutOfRange": "{{earliest}}から{{latest}}までの日付を選んでください。",
+            "dateTaken": "{{date}}にはすでに記録があります（{{parts}}）。その記録を編集するか、別の日付を選んでください。",
+            "addsToExisting": "{{date}}にはすでに記録があります（{{parts}}）。同じ日の変更は1件にまとめるので、選んだパーツはその記録に追加されます。",
+            "editExisting": "代わりにこの記録を編集・削除する",
+            "parts": "交換・変更したパーツ",
+            "partsHint": "1つ以上選んでください。組み直したときは、変えたパーツをすべて選びます。",
+            "note": "メモ（任意）",
+            "notePlaceholder": "例：純正クーラーを240mmの簡易水冷に交換",
+            "save": "保存",
+            "cancel": "キャンセル",
+            "delete": "この記録を削除",
+            "deleteConfirm": "{{date}}の記録を削除しますか？元に戻すことはできません。",
+            "deleteConfirmButton": "削除する",
+            "saveFailed": "ハードウェア変更を保存できませんでした。もう一度お試しください。",
+            "deleteFailed": "ハードウェア変更を削除できませんでした。もう一度お試しください。",
+            "notFound": "この記録はすでにありません。",
+            "needsNativeDatabase": "ハードウェア変更の記録にはネイティブデータベースが必要です。"
+          }
         }
       },
       "storage": {
@@ -687,11 +730,32 @@
         "noRecord": "記録なし",
         "since": "{{date}} 以降",
         "dailyWrites": "1日あたりの書き込み量",
+        "wearReachesLimit": "100% に到達",
         "averagePerDay": "平均 {{value}}/日",
         "counters": "カウンタ",
         "counterRose": "カウンタが増えた日",
         "notReported": "このデバイスが報告しない項目: {{signals}}",
         "noHistory": "この期間のストレージヘルス記録はありません。",
+        "capacity": {
+          "title": "ボリューム容量",
+          "description": "固定ボリュームごとの使用量です。10 分ごとに記録し、日ごとの記録として保持します。",
+          "periods": {
+            "24h": "24時間",
+            "7d": "7日間",
+            "30d": "30日間",
+            "90d": "90日間",
+            "1y": "1年間",
+            "all": "すべての記録"
+          },
+          "used": "使用量",
+          "usedOfTotal": "{{total}} 中 {{used}} 使用 ({{percent}}%)",
+          "projected": "最近の傾向の延長",
+          "reachesTotal": "全容量に到達",
+          "lastRecorded": "最終記録 {{date}}",
+          "noHistory": "この期間のボリューム容量の履歴はありません。",
+          "needsNativeDatabase": "ボリューム容量の履歴はネイティブデータベースにのみ記録されます。",
+          "openSettings": "設定で変換する"
+        },
         "signals": {
           "percentageUsed": "ストレージ摩耗",
           "hostWritesBytes": "総書き込み量",

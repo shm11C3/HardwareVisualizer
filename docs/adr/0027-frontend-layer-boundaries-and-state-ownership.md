@@ -2,6 +2,11 @@
 
 Status: accepted
 
+Amended 2026-12-06: the foundation layer gains `model` for domain logic that
+several features, shared hooks or components, or the app layer share. `lib`
+stays for helpers any frontend could use. Domain logic of one feature lives in
+that feature's `model/`.
+
 Tracking issue: [#2325](https://github.com/shm11c3/HardwareVisualizer/issues/2325).
 
 The migration landed in five slices: #2374, #2375, #2376, #2377, and #2380.
@@ -44,7 +49,7 @@ Two placements cause most of the cross-layer imports:
 ## Decision
 
 1. **The frontend has ordered layers, and imports point only downward:**
-   foundation (`rspc`, `types`, `consts`, `lib`) → store → shared hooks →
+   foundation (`rspc`, `types`, `consts`, `lib`, `model`) → store → shared hooks →
    UI primitives → shared components → features → app.
    - A feature never imports another feature.
    - Code that composes features belongs in the app layer.

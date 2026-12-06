@@ -4,7 +4,7 @@ import {
   joinProcessGpuUsage,
   processGpuCoverage,
   processStatsWindowStart,
-} from "@/features/hardware/insights/process/funcs/processGpuUsage";
+} from "@/features/hardware/insights/process/model/processGpuUsage";
 import type {
   ProcessGpuRead,
   ProcessStat,

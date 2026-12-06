@@ -74,6 +74,10 @@ _Avoid_: Hardware Insight, Storage Health Display, dashboard
 A historical view for archived cooling-related metrics. Its initial display is CPU temperature; later displays remain capability-dependent as supported temperature, power, or fan data becomes available.
 _Avoid_: CPU/Memory Insight, live sensor panel, cooling dashboard
 
+**Hardware Change**:
+A user-entered record that parts of the PC changed on a local calendar date, such as the CPU cooler, thermal paste, or fans, with an optional note. Cooling Insight marks it on the timeline. One date holds at most one Hardware Change; parts recorded later for the same date are added to it.
+_Avoid_: Maintenance log, configuration change, hardware event, upgrade
+
 **Process Insight**:
 A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager

@@ -254,6 +254,35 @@ test("each Core crate lint-core checks is tested by exactly one job", () => {
   assert.deepEqual(tested.sort(), packages("lint-core", "clippy").sort());
 });
 
+test("test-persistence runs every shard of each platform's partition", () => {
+  const job = block("test-persistence");
+  assert.match(
+    job,
+    /run: cargo nextest run -p hardviz-persistence --profile ci --partition count:\$\{\{ matrix\.partition \}\}\n/,
+  );
+  const shards = new Map();
+  for (const [, platform, shard, total] of job.matchAll(
+    /- platform: ([\w.-]+)\n {12}partition: "(\d+)\/(\d+)"/g,
+  )) {
+    const entry = shards.get(platform) ?? { total, seen: [] };
+    assert.equal(entry.total, total, `${platform} mixes partition totals`);
+    entry.seen.push(Number(shard));
+    shards.set(platform, entry);
+  }
+  assert.deepEqual([...shards.keys()].sort(), [
+    "macos-latest",
+    "ubuntu-22.04",
+    "windows-latest",
+  ]);
+  for (const [platform, { total, seen }] of shards) {
+    assert.deepEqual(
+      seen.sort((a, b) => a - b),
+      Array.from({ length: Number(total) }, (_, i) => i + 1),
+      `${platform} does not run every shard`,
+    );
+  }
+});
+
 test("native acceleration keeps the existing driver cache and credential trust guard", () => {
   const native = block("test-e2e-native");
   assert.match(native, /cache-key: tauri-driver\n {10}cache-targets: "false"/);

@@ -1,10 +1,44 @@
 use crate::models;
-use crate::utils::{self};
 use crate::{log_debug, log_error, log_warn};
 use nvapi;
-use nvapi::UtilizationDomain;
+use nvapi::{Kibibytes, UtilizationDomain};
+use std::fmt;
 use tokio::task::JoinError;
 use tokio::task::spawn_blocking;
+
+/// NVAPI memory size in `Kibibytes`, displayed with a KB / MB / GB unit.
+struct RoundedKibibytes {
+  kibibytes: Kibibytes,
+  precision: u32,
+}
+
+///
+/// ## Format `Kibibytes`
+///
+impl fmt::Display for RoundedKibibytes {
+  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+    let value = self.kibibytes.0;
+    if value < 1000 {
+      write!(f, "{value} KB")
+    } else if value < 1000000 {
+      let value_in_mib = value as f32 / 1024.0;
+      write!(
+        f,
+        "{:.precision$} MB",
+        value_in_mib,
+        precision = self.precision as usize
+      )
+    } else {
+      let value_in_gib = value as f32 / 1048576.0;
+      write!(
+        f,
+        "{:.precision$} GB",
+        value_in_gib,
+        precision = self.precision as usize
+      )
+    }
+  }
+}
 
 ///
 /// Get GPU usage (using NVAPI)
@@ -161,7 +195,7 @@ pub async fn get_nvidia_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>,
         .map_or(0, |nvapi::Kilohertz(khz)| khz);
       let memory = gpu.memory_info().ok();
       let format_memory = |kibibytes| {
-        utils::formatter::RoundedKibibytes {
+        RoundedKibibytes {
           kibibytes,
           precision: 1,
         }
@@ -276,4 +310,30 @@ pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(gpu: &nvapi::PhysicalGpu
     .dedicated
     .0
     .saturating_sub(memory.dedicated_available_current.0)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_rounded_kibibytes_display() {
+    let kibibytes = RoundedKibibytes {
+      kibibytes: Kibibytes(500),
+      precision: 2,
+    };
+    assert_eq!(kibibytes.to_string(), "500 KB");
+
+    let kibibytes = RoundedKibibytes {
+      kibibytes: Kibibytes(2048),
+      precision: 2,
+    };
+    assert_eq!(kibibytes.to_string(), "2.00 MB");
+
+    let kibibytes = RoundedKibibytes {
+      kibibytes: Kibibytes(2 * 1024 * 1024),
+      precision: 2,
+    };
+    assert_eq!(kibibytes.to_string(), "2.00 GB");
+  }
 }

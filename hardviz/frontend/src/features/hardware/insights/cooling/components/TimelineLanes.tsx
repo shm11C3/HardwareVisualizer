@@ -16,19 +16,25 @@ import {
   ChartContainer,
   ChartTooltip,
 } from "@/components/ui/chart";
-import type { AmbientLaneRow } from "@/features/hardware/insights/cooling/utils/ambientTimeline";
+import type { AmbientLaneRow } from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
   type FanLaneRow,
   type FanSeries,
   fanColor,
   fanDataKey,
-} from "@/features/hardware/insights/cooling/utils/fanTimeline";
+} from "@/features/hardware/insights/cooling/model/fanTimeline";
+import type { HardwareChangeMarker } from "@/features/hardware/insights/cooling/model/hardwareChanges";
 import {
   type BaselineBand,
   hasRecordedLoad,
   type ThermalTimelineRow,
-} from "@/features/hardware/insights/cooling/utils/thermalTimeline";
-import type { TemperatureUnit } from "@/rspc/bindings";
+} from "@/features/hardware/insights/cooling/model/thermalTimeline";
+import type { HardwareChange, TemperatureUnit } from "@/rspc/bindings";
+import {
+  hardwareChangeMarkerLines,
+  MARKER_LABEL_SPACE,
+  type MarkerCopy,
+} from "./HardwareChangeMarkers";
 
 /**
  * What the lower lane shows, which differs by period because the two data
@@ -41,6 +47,18 @@ import type { TemperatureUnit } from "@/rspc/bindings";
  */
 export type LoadLaneMode = "usage" | "composition";
 
+/**
+ * What the top lane needs to label the Hardware Change markers. The rows'
+ * keys are the shared axis, so a marker's line is drawn at its row's key in
+ * every lane.
+ */
+type MarkerLabelling = {
+  rowCount: number;
+  rowIndex: ReadonlyMap<string, number>;
+  copy: MarkerCopy;
+  onSelect: (change: HardwareChange) => void;
+};
+
 /** Every lane shares this id so Recharts keeps their cursors in step. */
 const TIMELINE_SYNC_ID = "cooling-thermal-timeline";
 
@@ -49,6 +67,11 @@ const SHARED_TOOLTIP_WRAPPER_STYLE = { zIndex: 10 };
 
 /** Identical on both charts so the two plot areas line up horizontally. */
 const LANE_MARGIN = { top: 8, right: 8, bottom: 0, left: 0 } as const;
+/** The top lane's margin while it carries Hardware Change labels. */
+const LABELLED_LANE_MARGIN = {
+  ...LANE_MARGIN,
+  top: LANE_MARGIN.top + MARKER_LABEL_SPACE,
+} as const;
 const AXIS_WIDTH = 44;
 
 const LOAD_LANE_DOMAIN: [number, number] = [0, 100];
@@ -354,7 +377,11 @@ const TemperatureLaneChart = ({
   fanSeries,
   fanValuesByRowKey,
   ambientByRowKey,
+  markers,
+  markerLabelling,
 }: {
+  markers: readonly HardwareChangeMarker[];
+  markerLabelling: MarkerLabelling;
   rows: ThermalTimelineRow[];
   domain: [number, number];
   baseline: BaselineBand | null;
@@ -373,9 +400,13 @@ const TemperatureLaneChart = ({
       config={chartConfig}
       data-testid="cooling-temperature-lane"
     >
-      <ComposedChart data={rows} syncId={TIMELINE_SYNC_ID} margin={LANE_MARGIN}>
+      <ComposedChart
+        data={rows}
+        syncId={TIMELINE_SYNC_ID}
+        margin={markers.length > 0 ? LABELLED_LANE_MARGIN : LANE_MARGIN}
+      >
         <CartesianGrid horizontal vertical={false} />
-        <XAxis dataKey="label" hide />
+        <XAxis dataKey="key" hide />
         <YAxis
           domain={domain}
           width={AXIS_WIDTH}
@@ -402,6 +433,7 @@ const TemperatureLaneChart = ({
             ifOverflow="hidden"
           />
         )}
+        {hardwareChangeMarkerLines(markers, markerLabelling)}
         <ChartTooltip
           filterNull={false}
           wrapperStyle={SHARED_TOOLTIP_WRAPPER_STYLE}
@@ -466,10 +498,14 @@ const PowerLaneChart = ({
   rows,
   domain,
   showsSharedAxis,
+  markers,
+  formatTick,
 }: {
   rows: ThermalTimelineRow[];
   domain: [number, number];
   showsSharedAxis: boolean;
+  markers: readonly HardwareChangeMarker[];
+  formatTick: (key: string) => string;
 }) => {
   const hasRangeSeries = rows.some((row) => row.powerRange != null);
 
@@ -485,14 +521,15 @@ const PowerLaneChart = ({
             two lanes. */}
         {showsSharedAxis ? (
           <XAxis
-            dataKey="label"
+            dataKey="key"
+            tickFormatter={formatTick}
             tickLine={false}
             axisLine={false}
             minTickGap={32}
             height={18}
           />
         ) : (
-          <XAxis dataKey="label" hide />
+          <XAxis dataKey="key" hide />
         )}
         <YAxis
           domain={domain}
@@ -503,6 +540,7 @@ const PowerLaneChart = ({
           allowDecimals={false}
           unit="W"
         />
+        {hardwareChangeMarkerLines(markers)}
         {/* Cursor only - the shared tooltip is rendered by the temperature lane. */}
         <ChartTooltip filterNull={false} content={() => null} />
         {hasRangeSeries && (
@@ -550,11 +588,15 @@ const FanLaneChart = ({
   domain,
   series,
   showsSharedAxis,
+  markers,
+  formatTick,
 }: {
   rows: FanLaneRow[];
   domain: [number, number];
   series: readonly FanSeries[];
   showsSharedAxis: boolean;
+  markers: readonly HardwareChangeMarker[];
+  formatTick: (key: string) => string;
 }) => (
   <ChartContainer
     className="aspect-auto h-24 w-full"
@@ -564,14 +606,15 @@ const FanLaneChart = ({
     <ComposedChart data={rows} syncId={TIMELINE_SYNC_ID} margin={LANE_MARGIN}>
       {showsSharedAxis ? (
         <XAxis
-          dataKey="label"
+          dataKey="key"
+          tickFormatter={formatTick}
           tickLine={false}
           axisLine={false}
           minTickGap={32}
           height={18}
         />
       ) : (
-        <XAxis dataKey="label" hide />
+        <XAxis dataKey="key" hide />
       )}
       <YAxis
         domain={domain}
@@ -581,6 +624,7 @@ const FanLaneChart = ({
         tickCount={3}
         allowDecimals={false}
       />
+      {hardwareChangeMarkerLines(markers)}
       {/* Cursor only - the shared tooltip is rendered by the lane above. */}
       <ChartTooltip filterNull={false} content={() => null} />
       {series.map((fan, index) => (
@@ -619,10 +663,14 @@ const AmbientLaneChart = ({
   rows,
   domain,
   unitSuffix,
+  markers,
+  formatTick,
 }: {
   rows: AmbientLaneRow[];
   domain: [number, number];
   unitSuffix: string;
+  markers: readonly HardwareChangeMarker[];
+  formatTick: (key: string) => string;
 }) => (
   <ChartContainer
     className="aspect-auto h-24 w-full"
@@ -631,7 +679,8 @@ const AmbientLaneChart = ({
   >
     <ComposedChart data={rows} syncId={TIMELINE_SYNC_ID} margin={LANE_MARGIN}>
       <XAxis
-        dataKey="label"
+        dataKey="key"
+        tickFormatter={formatTick}
         tickLine={false}
         axisLine={false}
         minTickGap={32}
@@ -646,6 +695,7 @@ const AmbientLaneChart = ({
         allowDecimals={false}
         unit={unitSuffix}
       />
+      {hardwareChangeMarkerLines(markers)}
       {/* Cursor only - the shared tooltip is rendered by a lane above. */}
       <ChartTooltip filterNull={false} content={() => null} />
       <Line
@@ -672,8 +722,17 @@ export const TimelineLanes = ({
   baseline,
   loadMode,
   temperatureUnit,
+  markers,
+  onSelectMarker,
 }: {
   rows: ThermalTimelineRow[];
+  /**
+   * The Hardware Changes inside this window, each on the row that holds its
+   * date. Drawn across every lane; the top lane labels them.
+   */
+  markers: readonly HardwareChangeMarker[];
+  /** Opens a marker's record. */
+  onSelectMarker: (change: HardwareChange) => void;
   /**
    * `null` when the period recorded no temperature at all: the
    * temperature lane then degrades to an honest notice while the load
@@ -746,6 +805,41 @@ export const TimelineLanes = ({
   // the load lane is always mounted, so it is the fallback owner.
   const ownsSharedTooltip = domain == null;
 
+  // The axis is the rows' keys, which are unique where labels repeat (a
+  // 7-day window labels every hourly bucket of a day alike), so a marker
+  // lands on exactly its row. The ticks still read as the labels.
+  const labelByKey = useMemo(
+    () => new Map(rows.map((row) => [row.key, row.label])),
+    [rows],
+  );
+  const formatTick = (key: string) => labelByKey.get(key) ?? "";
+  const markerLabelling = useMemo<MarkerLabelling>(
+    () => ({
+      rowCount: rows.length,
+      rowIndex: new Map(rows.map((row, index) => [row.key, index])),
+      copy: {
+        partName: (part) =>
+          t(`pages.insights.cooling.hardwareChange.parts.${part}`),
+        partCount: (count) =>
+          t("pages.insights.cooling.hardwareChange.marker.partCount", {
+            count,
+          }),
+        describe: (change, date, parts) =>
+          change.note == null
+            ? t("pages.insights.cooling.hardwareChange.marker.describe", {
+                date,
+                parts,
+              })
+            : t(
+                "pages.insights.cooling.hardwareChange.marker.describeWithNote",
+                { date, parts, note: change.note },
+              ),
+      },
+      onSelect: onSelectMarker,
+    }),
+    [rows, t, onSelectMarker],
+  );
+
   return (
     <div className="space-y-2" data-testid="cooling-timeline-lanes">
       {domain == null ? (
@@ -804,6 +898,8 @@ export const TimelineLanes = ({
             fanSeries={fanSeries}
             fanValuesByRowKey={fanValuesByRowKey}
             ambientByRowKey={ambientByRowKey}
+            markers={markers}
+            markerLabelling={markerLabelling}
           />
         </>
       )}
@@ -835,13 +931,18 @@ export const TimelineLanes = ({
         <ComposedChart
           data={rows}
           syncId={TIMELINE_SYNC_ID}
-          margin={LANE_MARGIN}
+          margin={
+            ownsSharedTooltip && markers.length > 0
+              ? LABELLED_LANE_MARGIN
+              : LANE_MARGIN
+          }
         >
           {lastLane !== "load" ? (
-            <XAxis dataKey="label" hide />
+            <XAxis dataKey="key" hide />
           ) : (
             <XAxis
-              dataKey="label"
+              dataKey="key"
+              tickFormatter={formatTick}
               tickLine={false}
               axisLine={false}
               minTickGap={32}
@@ -855,6 +956,12 @@ export const TimelineLanes = ({
             tickLine={false}
             axisLine={false}
           />
+          {/* Labelled here only when the temperature lane is not shown,
+              the same rule as the shared tooltip. */}
+          {hardwareChangeMarkerLines(
+            markers,
+            ownsSharedTooltip ? markerLabelling : undefined,
+          )}
           {/* The shared tooltip belongs to the topmost lane that is
               actually mounted. Normally that is the temperature lane
               above; when the period recorded no temperature at all it is
@@ -924,6 +1031,8 @@ export const TimelineLanes = ({
             rows={rows}
             domain={powerDomain}
             showsSharedAxis={lastLane === "power"}
+            markers={markers}
+            formatTick={formatTick}
           />
         </>
       )}
@@ -947,6 +1056,8 @@ export const TimelineLanes = ({
             domain={fanDomain}
             series={fanSeries}
             showsSharedAxis={lastLane === "fan"}
+            markers={markers}
+            formatTick={formatTick}
           />
         </>
       )}
@@ -968,6 +1079,8 @@ export const TimelineLanes = ({
             rows={ambientRows}
             domain={ambientDomain}
             unitSuffix={unitSuffix}
+            markers={markers}
+            formatTick={formatTick}
           />
         </>
       )}

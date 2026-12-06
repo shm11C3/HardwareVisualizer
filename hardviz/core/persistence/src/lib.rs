@@ -30,8 +30,10 @@ pub mod cooling_load_temperature_explorer;
 pub mod cooling_rollup;
 pub mod cooling_thermal_delta_rollup;
 pub mod cooling_trend;
+pub mod hardware_change;
 pub mod preflight;
 pub mod storage_health;
+pub mod volume_capacity;
 
 pub use archive::{
   ArchiveController, HARDWARE_ARCHIVE_INTERVAL_SECONDS, cleanup_old_data,
@@ -41,3 +43,4 @@ pub use storage_health::{
   ExternalComponentGuidanceSink, StorageHealthController,
   local_storage_health_date_string, refresh_storage_health_for_date,
 };
+pub use volume_capacity::record_volume_capacity;

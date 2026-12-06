@@ -1,10 +1,8 @@
 # Storage Insight Design
 
-Status: proposal, partly reviewed. Not implemented, no tracking issue yet.
-The maintainer's answers so far are recorded in
-[Review Decisions](#review-decisions); the questions still open are listed in
-[Open Questions](#open-questions), and the rest of this document states the
-proposed answer for each of them.
+Status: reviewed. Slices 1 to 3 are implemented; slice 4, the projected
+lines, is in progress. The maintainer's answers are recorded in
+[Review Decisions](#review-decisions), and no question is open.
 
 Storage Insight is a historical view on the Insights Screen that shows how a
 storage device wears over time and how full each volume has become. Half of
@@ -119,16 +117,16 @@ the cooling daily rollup:
 | Tier | Row | Kept for |
 | --- | --- | --- |
 | Volume Capacity Sample | One volume's total and used bytes at one instant | 30 days |
-| Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | Long-term (Q4) |
+| Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | `storageHealth.retentionDays` (three years by default) |
 
 **Sampling.** `StorageHealthController` already wakes every 60 seconds. It
-also reads `sysinfo::Disks` once every 10 minutes (Q7) and writes one
-sample per volume. Storage Device Refresh writes a sample as well. The read is
-a filesystem statistics call per volume, with no SMART access or external
-process, so it can run while the window is hidden: the history is its
-background value (DP-04). It is not added to the metrics stream. Core needs to
-expose raw byte counts for this, because `StorageInfo` carries rounded GB
-values for display.
+also reads `sysinfo::Disks` once every 10 minutes and writes one sample per
+fixed local volume; removable and network volumes are left out. Storage
+Device Refresh writes a sample as well. The read is a filesystem statistics
+call per volume, with no SMART access or external process, so it can run
+while the window is hidden: the history is its background value (DP-04). It
+is not added to the metrics stream. Core needs to expose raw byte counts for
+this, because `StorageInfo` carries rounded GB values for display.
 
 **Rollup.** The daily record for a completed local date is derived from that
 date's samples, like the cooling daily rollup, and is written before those
@@ -148,30 +146,41 @@ choosing one sample for it.
   (decisions 4 and 6). The health section still works there, so the tab
   degrades to its existing part rather than becoming unavailable as a whole.
 
-**Identity.** Volume identity and naming are open (Q2, Q11). The proposal
-is a keyed id derived with the existing Storage Health identity key from the
-mount point, filesystem and total bytes, plus the mount point stored as the
-display name, because the view has to show which volume a line is and the
-data stays local. Mount point and filesystem alone would merge two volumes
-mounted at the same path one after the other, such as two USB drives at the
-same drive letter, and the chart would read the swap as growth or shrinkage.
-Total bytes separates volumes of different sizes; a resized volume therefore
-starts a new history instead of joining the old one. Two same-sized volumes
-with the same filesystem at the same path still share one key, and only a
-platform volume id would separate them (Q11).
+**Identity.** A volume is a keyed id derived with the existing Storage Health
+identity key from the mount point, filesystem and total bytes, plus the mount
+point stored as the display name, because the view has to show which volume a
+line is and the data stays local. Mount point and filesystem alone would merge
+two volumes mounted at the same path one after the other, such as two USB
+drives at the same drive letter, and the chart would read the swap as growth
+or shrinkage. Total bytes separates volumes of different sizes; a resized
+volume therefore starts a new history instead of joining the old one. Two
+same-sized volumes with the same filesystem at the same path still share one
+key, and only a platform volume id would separate them. With removable volumes
+left out, that swap is not a realistic case, so no platform volume id is read.
 
 ### Projected line
 
-The capacity chart extends the used-space line past today as a dashed
-projected line, in the same chart and visibly distinct from recorded data.
+The capacity chart extends the used-space line past today as a grey dotted
+projected line, in the same chart and visibly distinct from recorded data: the
+recorded line already breaks into dashes wherever the PC slept, so a dashed
+line in the same colour would read as more of it.
+Only a volume that is still mounted draws one: a past volume's trend does not
+continue from today.
 
 - It is fitted to daily records only, so one busy day of samples does not
   outweigh a month of ordinary days. The fit window is the 30 calendar days
-  ending today by default (Q8), so a volume whose newest records are old
-  draws no line instead of extending a past trend from today.
+  ending today, whatever period is on screen (Q8), so switching periods does
+  not change the line. Records older than the window are never used, so a
+  past trend is not extended from today. There is no separate age limit on
+  the newest record: the line starts from the volume's newest point, and a
+  mounted volume is sampled whenever the app runs, so that point is from
+  today. The capacity answer carries the window's records on every period.
 - It is drawn only when there are at least 14 daily records in that window
   and used space grew over it. A flat or shrinking trend draws no line rather
   than a line that never ends (DP-02).
+- A chart that draws a projected line reaches past now by a quarter of the
+  period on screen: six hours on 24 hours, a week and a half on 30 days,
+  about three months on a year. A chart without one ends at now.
 - It ends at the right edge of the chart or where it reaches the volume's
   total size, whichever comes first. Reaching the total is marked on the
   chart, but no "full on" date appears outside it, because the fit only covers
@@ -179,7 +188,20 @@ projected line, in the same chart and visibly distinct from recorded data.
 - The tooltip and legend call it a projection of the recent trend, never a
   prediction.
 
-Whether Storage Wear gets the same projected line is Q9.
+The Storage Wear chart draws the same kind of line (Q9), by the same rules:
+fitted to the daily wear values of the 30 calendar days ending today,
+drawn only with at least 14 of them and when wear grew, and ending at the
+right edge or at 100%, which is marked. Only a device that is still present
+draws one, and a record that does not report wear does not count toward the
+14, since health signals are nullable per day. A drive past its rated
+endurance reports more than 100%, so when the newest wear value is already at
+or past 100% the line has no end left to reach and none is drawn, even if
+wear is still growing; the recorded line already shows it. The wear axis,
+which follows the recorded range so that small changes stay visible, also
+covers the projected values, so the line's end stays on the chart. Storage
+Wear is reported in whole percent, so most windows see no step and draw no
+line. The health periods are 30 days and longer, so the window's records are
+always part of the read.
 
 ### Ownership
 
@@ -226,7 +248,7 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 - **Volume Capacity Record**: one volume's total space and the range of its
   used space on one local date, derived from that date's samples. _Avoid_:
   Storage Wear, Storage Health Record.
-- **Capacity Projection**: the dashed line that extends a volume's recent
+- **Capacity Projection**: the dotted line that extends a volume's recent
   used-space trend on the chart. _Avoid_: prediction, forecast, time to full.
 
 ## Alternatives Considered
@@ -270,7 +292,8 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
   upgrade with both tables, sampling, rollup and cleanup.
 3. Capacity display: range queries, the capacity section, the unavailable
   state on SQLite.
-4. Projected line on the capacity chart.
+4. Projected lines on the capacity and Storage Wear charts, with the trend
+   window's daily records added to the capacity answer.
 
 Slice 1 is independent of 2 to 4.
 
@@ -294,29 +317,32 @@ Maintainer answers of 2026-12-04 (JST):
    and an unavailable state.
 7. Health is not offered on 24 hours and 7 days (Q10).
 8. The `storage` Product Analytics event is a later change: the analytics
-   service rejects event names it does not know.
+   service rejects event names it does not know. The service accepts
+   `capability.insight_opened.storage` first
+   ([shm11C3/hardviz-product-analytics#21](https://github.com/shm11C3/hardviz-product-analytics/pull/21)),
+   and the app starts recording the Storage tab only after that is deployed.
 
-## Open Questions
+Maintainer answers of 2026-12-05 (JST):
 
-- **Q1. Name.** "Storage Insight", matching Cooling Insight and Process Insight,
-  or "Storage Insights"?
-- **Q2. Volume identity and what is stored.** Mount points can carry personal
-  names (a volume label, a user folder). Store the mount point as the display
-  name, store only a keyed id and show the live name when the volume is
-  mounted, or let the user name volumes?
-- **Q3. Which volumes.** All volumes `sysinfo` lists, or only fixed local ones,
-  leaving out removable and network volumes?
-- **Q4. Retention of daily records.** Share `storageHealth.retentionDays` (three
-  years by default) with the Storage Health Record, or a fixed Core constant?
-- **Q5. Projected line.** Confirm the shape in [Projected line](#projected-line).
-- **Q6. Switch.** Does turning off Storage Health (`storageHealth.enabled`) also
-  stop capacity history, which runs on the same worker, or does capacity get
-  its own switch?
-- **Q7. Sampling interval.** 10 minutes, or another interval?
-- **Q8. Projection fit window.** The 30 calendar days ending today, or the
-  period on screen?
-- **Q9. Wear projection.** Should Storage Wear get a projected line too?
-- **Q11. Platform volume id.** Read a platform volume id (the Windows volume
-  GUID, the filesystem UUID on Linux, the volume UUID on macOS) so that
-  same-sized volumes swapped at one mount point stay apart, or accept the
-  limit described under Identity?
+1. Only fixed local volumes are recorded; removable and network volumes are
+   left out (Q3).
+2. The mount point is stored as the volume's display name (Q2).
+3. Turning off Storage Health (`storageHealth.enabled`) also stops capacity
+   history. There is no separate switch (Q6).
+4. The sampling interval is 10 minutes (Q7).
+5. No platform volume id is read (Q11). With removable volumes left out, two
+   same-sized volumes swapped at one mount point is not a realistic case.
+6. Daily capacity records share `storageHealth.retentionDays` (three years by
+   default) with the Storage Health Record (Q4).
+
+Maintainer answers of 2026-12-06 (JST):
+
+1. The name is "Storage Insight", matching Cooling Insight and Process Insight
+   (Q1).
+2. The projected line takes the shape in [Projected line](#projected-line)
+   (Q5).
+3. The fit window is the 30 calendar days ending today, not the period on
+   screen (Q8).
+4. Storage Wear gets a projected line too, by the same rules (Q9).
+5. A chart with a projected line reaches past now by a quarter of the period
+   on screen.

@@ -13,6 +13,9 @@ use crate::models::cooling_insight::{
   CoolingDailyTrendPoint, CoolingFanTrend, CoolingLoadBand,
   CoolingLoadTemperatureExplorer,
 };
+use crate::models::hardware_change::{
+  HardwareChange, HardwareChangeWriteOutcome, HardwareChanges,
+};
 use tauri::command;
 
 ///
@@ -120,4 +123,81 @@ pub async fn get_cooling_covariate_comparison(
   cooling_insight_service::fetch_cooling_covariate_comparison(band.into())
     .await
     .map(Into::into)
+}
+
+/// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
+#[command]
+#[specta::specta]
+pub async fn get_hardware_changes(
+  app: tauri::AppHandle,
+) -> Result<HardwareChanges, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::cooling_insight_service;
+
+  ensure_database_available(&app)?;
+  cooling_insight_service::fetch_hardware_changes().await
+}
+
+/// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
+#[command]
+#[specta::specta]
+pub async fn record_hardware_change(
+  app: tauri::AppHandle,
+  change: HardwareChange,
+) -> Result<HardwareChangeWriteOutcome, String> {
+  use crate::app::database_availability::ensure_database_writable;
+  use crate::services::cooling_insight_service;
+  use hardviz_persistence::hardware_change;
+
+  ensure_database_writable(&app)?;
+  let change = change.try_into()?;
+  cooling_insight_service::write_hardware_change(
+    "record_hardware_change",
+    hardware_change::record(change),
+  )
+  .await
+}
+
+/// Replace the Hardware Change recorded on `originalDate` with `change`, which may move it to a date that has no record.
+#[command]
+#[specta::specta]
+pub async fn update_hardware_change(
+  app: tauri::AppHandle,
+  original_date: String,
+  change: HardwareChange,
+) -> Result<HardwareChangeWriteOutcome, String> {
+  use crate::app::database_availability::ensure_database_writable;
+  use crate::models::hardware_change::parse_date;
+  use crate::services::cooling_insight_service;
+  use hardviz_persistence::hardware_change;
+
+  ensure_database_writable(&app)?;
+  let original_date = parse_date(&original_date)?;
+  let change = change.try_into()?;
+  cooling_insight_service::write_hardware_change(
+    "update_hardware_change",
+    hardware_change::update(original_date, change),
+  )
+  .await
+}
+
+/// Delete the Hardware Change recorded on `date`.
+#[command]
+#[specta::specta]
+pub async fn delete_hardware_change(
+  app: tauri::AppHandle,
+  date: String,
+) -> Result<HardwareChangeWriteOutcome, String> {
+  use crate::app::database_availability::ensure_database_writable;
+  use crate::models::hardware_change::parse_date;
+  use crate::services::cooling_insight_service;
+  use hardviz_persistence::hardware_change;
+
+  ensure_database_writable(&app)?;
+  let date = parse_date(&date)?;
+  cooling_insight_service::write_hardware_change(
+    "delete_hardware_change",
+    hardware_change::delete(date),
+  )
+  .await
 }

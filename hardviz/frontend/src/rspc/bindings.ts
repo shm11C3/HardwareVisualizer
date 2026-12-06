@@ -104,6 +104,8 @@ export const commands = {
 	 *  local dates including today, one history per device, inactive devices included.
 	 */
 	getStorageHealthHistory: (periodDays: number) => typedError<StorageHealthDeviceHistory[], string>(__TAURI_INVOKE("get_storage_health_history", { periodDays })),
+	// Storage Insight's volume capacity history for the last `period_days`: samples up to 30 days, daily records beyond. Native-only (ADR 0030), so the answer may be `needsNativeDatabase`.
+	getVolumeCapacityHistory: (periodDays: number) => typedError<VolumeCapacityHistory, string>(__TAURI_INVOKE("get_volume_capacity_history", { periodDays })),
 	/**
 	 *  ## Get Live Storage Health signals (on demand, never persisted — ADR 0006)
 	 * 
@@ -172,6 +174,14 @@ export const commands = {
 	getCoolingLoadTemperatureExplorer: (recentDays: number) => typedError<CoolingLoadTemperatureExplorer, string>(__TAURI_INVOKE("get_cooling_load_temperature_explorer", { recentDays })),
 	// Get the co-variate comparison of the Thermal Delta windows for `band` - which archived factors moved with the Thermal Delta and which stayed within range, with each window's ΔT-per-watt fit (#2068). `band` is the CPU-load band the observation strip compares under; the windows, the comparability gate, and every judgement are Core's.
 	getCoolingCovariateComparison: (band: CoolingLoadBand) => typedError<CoolingCovariateComparison, string>(__TAURI_INVOKE("get_cooling_covariate_comparison", { band })),
+	// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
+	getHardwareChanges: () => typedError<HardwareChanges, string>(__TAURI_INVOKE("get_hardware_changes")),
+	// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
+	recordHardwareChange: (change: HardwareChange) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("record_hardware_change", { change })),
+	// Replace the Hardware Change recorded on `originalDate` with `change`, which may move it to a date that has no record.
+	updateHardwareChange: (originalDate: string, change: HardwareChange) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("update_hardware_change", { originalDate, change })),
+	// Delete the Hardware Change recorded on `date`.
+	deleteHardwareChange: (date: string) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("delete_hardware_change", { date })),
 	getDatabaseConversionState: () => __TAURI_INVOKE<DatabaseConversionState>("get_database_conversion_state"),
 	/**
 	 *  Start a conversion attempt if one is not already running. Returns
@@ -1190,6 +1200,22 @@ export type HardwareArchiveSettings = {
 	retentionDays?: number,
 };
 
+// One Hardware Change: the local date as `YYYY-MM-DD`, the changed parts in display order (at least one), and the user's note, or null when they wrote none.
+export type HardwareChange = {
+	date: string,
+	parts: HardwareChangePart[],
+	note: string | null,
+};
+
+// A part of the machine a Hardware Change can name.
+export type HardwareChangePart = "cpu" | "motherboard" | "cooler" | "thermalPaste" | "fan" | "case" | "other";
+
+// What a Hardware Change write did. Every answer but `saved` is a rule the user can act on: `dateOutOfRange` (before the oldest kept cooling day or after today), `dateTaken` (an edit onto another record's date), `notFound` (the record is gone), or `needsNativeDatabase`.
+export type HardwareChangeWriteOutcome = "saved" | "dateOutOfRange" | "dateTaken" | "notFound" | "needsNativeDatabase";
+
+// Cooling Insight's Hardware Changes. `earliestDate` and `latestDate` bound the dates a change can be recorded for (today is the latest). Hardware Changes exist only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from having no records and from a read failure.
+export type HardwareChanges = { kind: "available"; earliestDate: string; latestDate: string; changes: HardwareChange[] } | { kind: "needsNativeDatabase" };
+
 export type HardwareMonitorUpdate = {
 	cpuUsage: number,
 	memoryUsage: number,
@@ -1216,7 +1242,7 @@ export type HardwareMonitorUpdate = {
 export type HardwareType = "cpu" | "memory" | "gpu";
 
 // Mirrors the frontend `InsightType`; its `main` tab is `Hardware`.
-export type Insight = "hardware" | "cooling" | "gpu" | "process" | "snapshot";
+export type Insight = "hardware" | "cooling" | "gpu" | "process" | "snapshot" | "storage";
 
 // Structure of settings to send to client
 export type LineGraphColorStringSettings = {
@@ -1507,6 +1533,45 @@ export type UpdateMetadata = {
 };
 
 export type UpdaterError = "NoPendingUpdate" | ({ Updater: string }) & { RestartRequired?: never } | ({ RestartRequired: string }) & { Updater?: never };
+
+// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Both carry `trendRecords`, the daily records of the 30 local dates ending today, which the projected used-space line is fitted to whatever the period. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
+export type VolumeCapacityHistory = { kind: "samples"; sampleIntervalSeconds: number; volumes: VolumeCapacitySampleSeries[]; trendRecords: VolumeCapacityRecordSeries[] } | { kind: "records"; volumes: VolumeCapacityRecordSeries[]; trendRecords: VolumeCapacityRecordSeries[] } | { kind: "needsNativeDatabase" };
+
+// One Volume Capacity Record: the used bytes at the start and end of one local date, its minimum and maximum, and the number of samples behind them.
+export type VolumeCapacityRecord = {
+	date: string,
+	startUsedBytes: number,
+	endUsedBytes: number,
+	minUsedBytes: number,
+	maxUsedBytes: number,
+	sampleCount: number,
+};
+
+// One volume's daily records over the period, oldest first, with the same volume fields as `VolumeCapacitySampleSeries`. A date the app did not run has no record.
+export type VolumeCapacityRecordSeries = {
+	volumeId: string,
+	mountPoint: string,
+	totalBytes: number,
+	isCurrent: boolean,
+	lastSampledAt: string | null,
+	records: VolumeCapacityRecord[],
+};
+
+// One Volume Capacity Sample: the used bytes at `sampledAt`, a UTC instant to the second.
+export type VolumeCapacitySample = {
+	sampledAt: string,
+	usedBytes: number,
+};
+
+// One volume's samples over the period, oldest first. `isCurrent` is whether the volume was in the newest sampling pass; a volume that is no longer mounted keeps its history, and `lastSampledAt` is its newest sample, or null once all of them have expired.
+export type VolumeCapacitySampleSeries = {
+	volumeId: string,
+	mountPoint: string,
+	totalBytes: number,
+	isCurrent: boolean,
+	lastSampledAt: string | null,
+	samples: VolumeCapacitySample[],
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

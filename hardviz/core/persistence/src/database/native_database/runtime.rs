@@ -226,7 +226,27 @@ impl NativeTransactionContext<'_, '_> {
   /// concurrent writers cannot be handed the same id: the write lane is the
   /// only lane that commits.
   pub fn next_id(&self, table: &str) -> Result<i64, NativeDatabaseError> {
+    self.next_id_range(table, 1)
+  }
+
+  /// Allocate `count` contiguous ids for `table` in a single metadata read
+  /// (and at most one `high_water` update for `autoincrement` tables),
+  /// returning the first allocated id.
+  pub fn next_id_range(
+    &self,
+    table: &str,
+    count: usize,
+  ) -> Result<i64, NativeDatabaseError> {
     self.check_cancelled()?;
+    if count == 0 {
+      return Ok(0);
+    }
+    let count_i64 = i64::try_from(count).map_err(|_| {
+      NativeDatabaseError::finalization(
+        "allocate a native id range",
+        format!("native identity request for {table} exceeded signed 64-bit range"),
+      )
+    })?;
     let metadata: Option<(String, String, i64)> = self
       .transaction
       .query_row(
@@ -246,30 +266,35 @@ impl NativeTransactionContext<'_, '_> {
         format!("table {table} has no native identity definition"),
       ));
     };
-    let next = match mode.as_str() {
+    let base = match mode.as_str() {
       "rowid" => {
         let sql = format!(
           "SELECT COALESCE(MAX({}), 0) FROM {}",
           quote_identifier(&column),
           quote_identifier(table)
         );
-        let maximum: i64 = self
+        self
           .transaction
-          .query_row(&sql, [], |row| row.get(0))
+          .query_row(&sql, [], |row| row.get::<_, i64>(0))
           .map_err(|error| {
             NativeDatabaseError::duckdb("read native rowid maximum", error)
-          })?;
-        maximum.checked_add(1)
+          })?
       }
-      "autoincrement" => high_water.checked_add(1),
+      "autoincrement" => high_water,
       other => {
         return Err(NativeDatabaseError::finalization(
           "allocate a native id",
           format!("table {table} has unsupported identity mode {other}"),
         ));
       }
-    }
-    .ok_or_else(|| {
+    };
+    let first = base.checked_add(1).ok_or_else(|| {
+      NativeDatabaseError::finalization(
+        "allocate a native id",
+        format!("native identity for {table} exhausted signed 64-bit ids"),
+      )
+    })?;
+    let last = base.checked_add(count_i64).ok_or_else(|| {
       NativeDatabaseError::finalization(
         "allocate a native id",
         format!("native identity for {table} exhausted signed 64-bit ids"),
@@ -282,11 +307,11 @@ impl NativeTransactionContext<'_, '_> {
           &format!(
             "UPDATE {NATIVE_IDENTITY_TABLE} SET high_water = ? WHERE table_name = ?"
           ),
-          params![next, table],
+          params![last, table],
         )
         .map_err(|error| NativeDatabaseError::duckdb("advance native identity", error))?;
     }
-    Ok(next)
+    Ok(first)
   }
 }
 

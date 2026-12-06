@@ -11,8 +11,8 @@ put a file here.
    MSI table check lives in `hardviz/app/windows/wix/`, next to the WiX fragment
    it verifies.
 2. A developer or diagnostic tool with no single owning area lives under
-   `scripts/<area>/` (for example `scripts/diagnostics/`,
-   `scripts/build-cache/`, or `scripts/licenses/`).
+   `scripts/<area>/` (for example `scripts/diagnostics/` or
+   `scripts/licenses/`).
 3. Agent guidance and hook tooling (the guidance checker, the Claude and Codex
    hooks, and their tests) lives in `.agents/tooling/`; `agent-guidance.yml`
    runs it from there.

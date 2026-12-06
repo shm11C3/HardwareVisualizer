@@ -1,17 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getArchivedRecord } from "@/features/hardware/insights/snapshot/funcs/getArchivedRecord";
+import { getArchivedRecord } from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 import { useSnapshot } from "@/features/hardware/insights/snapshot/hooks/useSnapshot";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
 
-vi.mock("@/features/hardware/insights/snapshot/funcs/getArchivedRecord");
+vi.mock("@/features/hardware/insights/snapshot/hooks/snapshotReads");
 
 const mockGetArchivedRecord = vi.mocked(getArchivedRecord);
 
-import { getProcessStatsInPeriod } from "@/features/hardware/insights/snapshot/funcs/getArchivedRecord";
+import { getProcessStatsInPeriod } from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 
 const mockGetProcessStatsInPeriod = vi.mocked(getProcessStatsInPeriod);
 

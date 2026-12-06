@@ -14,17 +14,18 @@ import { useSelectedStorageDevice } from "@/features/hardware/hooks/useSelectedS
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import { DeviceOverviewList } from "./components/DeviceOverviewList";
+import { VolumeCapacitySection } from "./components/VolumeCapacitySection";
 import { useStorageHealthHistory } from "./hooks/useStorageHealthHistory";
+import {
+  chooseSubjectDeviceId,
+  orderDeviceHistories,
+} from "./model/storageHistory";
 import {
   isStorageInsightPeriod,
   type StorageInsightPeriod,
   storageInsightPeriodDays,
   storageInsightPeriods,
 } from "./types";
-import {
-  chooseSubjectDeviceId,
-  orderDeviceHistories,
-} from "./utils/storageHistory";
 
 /** The Storage Health retention default, used until settings have loaded. */
 const DEFAULT_RETENTION_DAYS = 365 * 3;
@@ -38,6 +39,9 @@ const DEFAULT_RETENTION_DAYS = 365 * 3;
  * choice. Opening another row selects it. Closing the open row only hides
  * it here and keeps the selection, since closing is not a choice of a
  * different device (DP-06).
+ *
+ * Below the device rows, the capacity section charts each volume's used
+ * space with its own period.
  */
 export const StorageInsightView = () => {
   const { t } = useTranslation();
@@ -138,6 +142,8 @@ export const StorageInsightView = () => {
           until={state.until}
         />
       )}
+
+      <VolumeCapacitySection retentionDays={retentionDays} />
     </div>
   );
 };
