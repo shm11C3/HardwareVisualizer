@@ -830,8 +830,8 @@ The governance slice is documentation only and lands first:
   and the T0 + 30 day release gate. Status `accepted` on merge; its merge date
   is T0. It landed in
   [#2501](https://github.com/shm11C3/HardwareVisualizer/pull/2501) on
-  2026-11-03, so no release carrying the client is published before
-  2026-12-03.
+  2026-11-03, so no release that can send product analytics is published
+  before 2026-12-03.
 - DP-01 keeps "local ownership by default" and adds that Product Analytics is
   an opt-in exception governed by the ADR, with hardware data, settings,
   history, and identity still never leaving the machine.
@@ -1027,8 +1027,9 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
    language files, E2E mocks and tests, screenshots.
 7. **Website** (`hardviz-webpage`): aggregate display from the public
    endpoint.
-8. **Release**: first stable tag no earlier than T0 + 30 days (2026-12-03);
-   record the version in ADR 0028. The opt-in first ships in v1.13.0.
+8. **Release**: the first stable tag that can send product analytics, no
+   earlier than T0 + 30 days (2026-12-03); record the version in ADR 0028. The
+   opt-in first ships in v1.13.0.
 
 Slices 3, 5, and 6 are stacked and each is independently reviewable; slice 4
 can proceed beside slice 3, and slice 2 beside all of them once the contract
