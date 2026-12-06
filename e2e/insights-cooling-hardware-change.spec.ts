@@ -28,6 +28,20 @@ const marker = (page: Page, date: string) =>
     .getByTestId("cooling-temperature-lane")
     .locator(`[data-testid="hardware-change-marker"][data-date="${date}"]`);
 
+/** Where a lane draws its Hardware Change lines on screen, left to right. */
+const markerLineXs = (page: Page, lane: string) =>
+  page
+    .getByTestId(lane)
+    .locator(".recharts-reference-line-line")
+    .evaluateAll((lines) =>
+      lines
+        // The temperature lane's baseline is a reference line too, but a
+        // horizontal one.
+        .filter((line) => line.getAttribute("x1") === line.getAttribute("x2"))
+        .map((line) => line.getBoundingClientRect().left)
+        .sort((a, b) => a - b),
+    );
+
 const dialog = (page: Page) => page.getByTestId("hardware-change-dialog");
 
 test.describe("cooling hardware changes", () => {
@@ -90,6 +104,32 @@ test.describe("cooling hardware changes", () => {
 
     await choosePeriod(page, "90 Days");
     await expect(marker(page, "2025-12-06")).toBeVisible();
+  });
+
+  test("a change is marked at the same place in every lane", async ({
+    page,
+  }) => {
+    await openCoolingTab(page, "/?hardwareChanges=recorded");
+    // Both routes: daily rows with the load lane's stacked bars, then archive
+    // rows where every lane draws lines.
+    for (const period of ["90 Days", "30 Days"]) {
+      await choosePeriod(page, period);
+      await expect(marker(page, "2026-01-15")).toBeVisible();
+
+      const temperature = await markerLineXs(page, "cooling-temperature-lane");
+      expect(temperature.length, period).toBeGreaterThan(1);
+      for (const lane of [
+        "cooling-load-lane",
+        "cooling-power-lane",
+        "cooling-fan-lane",
+      ]) {
+        const xs = await markerLineXs(page, lane);
+        expect(xs.length, `${period} ${lane}`).toBe(temperature.length);
+        for (const [index, x] of xs.entries()) {
+          expect(x, `${period} ${lane}`).toBeCloseTo(temperature[index], 0);
+        }
+      }
+    }
   });
 
   test("a second record on the same day adds to the first", async ({

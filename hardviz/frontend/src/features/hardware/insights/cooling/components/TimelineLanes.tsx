@@ -76,6 +76,17 @@ const AXIS_WIDTH = 44;
 
 const LOAD_LANE_DOMAIN: [number, number] = [0, 100];
 
+/**
+ * The X scale every lane shares. The composition lane draws one stacked bar
+ * per day, which needs a band scale, and a line lane on a band scale draws at
+ * the center of the band, where the bar is. Left to choose for itself,
+ * Recharts gives only the lane with bars a band scale, and the same day then
+ * sits up to half a band apart between lanes (#2970).
+ */
+type LaneXScale = "band" | "point";
+const laneXScale = (loadMode: LoadLaneMode): LaneXScale =>
+  loadMode === "composition" ? "band" : "point";
+
 const chartConfig = {
   temperatureRange: {
     label: "range",
@@ -363,10 +374,10 @@ const TimelineTooltipContent = ({
  * The synchronized thermal timeline: a tall temperature lane over a short
  * CPU-load lane on one shared category axis.
  *
- * Both charts read the same `rows`, carry the same `syncId`, and reserve the
- * same axis width, so the cursor, the x positions, and the gaps line up. No
- * series uses `connectNulls`, so an unrecorded period is a gap in both lanes
- * instead of a line drawn straight through it.
+ * Both charts read the same `rows`, carry the same `syncId` and X scale, and
+ * reserve the same axis width, so the cursor, the x positions, and the gaps
+ * line up. No series uses `connectNulls`, so an unrecorded period is a gap in
+ * both lanes instead of a line drawn straight through it.
  */
 const TemperatureLaneChart = ({
   rows,
@@ -391,6 +402,7 @@ const TemperatureLaneChart = ({
   fanValuesByRowKey: ReadonlyMap<string, Record<string, number | null>>;
   ambientByRowKey: ReadonlyMap<string, AmbientLaneRow>;
 }) => {
+  const xScale = laneXScale(loadMode);
   const unitSuffix = temperatureUnit === "C" ? "°C" : "°F";
   const hasIdleSeries = rows.some((row) => row.idleTemperature != null);
 
@@ -406,7 +418,7 @@ const TemperatureLaneChart = ({
         margin={markers.length > 0 ? LABELLED_LANE_MARGIN : LANE_MARGIN}
       >
         <CartesianGrid horizontal vertical={false} />
-        <XAxis dataKey="key" hide />
+        <XAxis dataKey="key" scale={xScale} hide />
         <YAxis
           domain={domain}
           width={AXIS_WIDTH}
@@ -497,12 +509,14 @@ const TemperatureLaneChart = ({
 const PowerLaneChart = ({
   rows,
   domain,
+  xScale,
   showsSharedAxis,
   markers,
   formatTick,
 }: {
   rows: ThermalTimelineRow[];
   domain: [number, number];
+  xScale: LaneXScale;
   showsSharedAxis: boolean;
   markers: readonly HardwareChangeMarker[];
   formatTick: (key: string) => string;
@@ -522,6 +536,7 @@ const PowerLaneChart = ({
         {showsSharedAxis ? (
           <XAxis
             dataKey="key"
+            scale={xScale}
             tickFormatter={formatTick}
             tickLine={false}
             axisLine={false}
@@ -529,7 +544,7 @@ const PowerLaneChart = ({
             height={18}
           />
         ) : (
-          <XAxis dataKey="key" hide />
+          <XAxis dataKey="key" scale={xScale} hide />
         )}
         <YAxis
           domain={domain}
@@ -586,6 +601,7 @@ const PowerLaneChart = ({
 const FanLaneChart = ({
   rows,
   domain,
+  xScale,
   series,
   showsSharedAxis,
   markers,
@@ -593,6 +609,7 @@ const FanLaneChart = ({
 }: {
   rows: FanLaneRow[];
   domain: [number, number];
+  xScale: LaneXScale;
   series: readonly FanSeries[];
   showsSharedAxis: boolean;
   markers: readonly HardwareChangeMarker[];
@@ -607,6 +624,7 @@ const FanLaneChart = ({
       {showsSharedAxis ? (
         <XAxis
           dataKey="key"
+          scale={xScale}
           tickFormatter={formatTick}
           tickLine={false}
           axisLine={false}
@@ -614,7 +632,7 @@ const FanLaneChart = ({
           height={18}
         />
       ) : (
-        <XAxis dataKey="key" hide />
+        <XAxis dataKey="key" scale={xScale} hide />
       )}
       <YAxis
         domain={domain}
@@ -662,12 +680,14 @@ const FanLaneChart = ({
 const AmbientLaneChart = ({
   rows,
   domain,
+  xScale,
   unitSuffix,
   markers,
   formatTick,
 }: {
   rows: AmbientLaneRow[];
   domain: [number, number];
+  xScale: LaneXScale;
   unitSuffix: string;
   markers: readonly HardwareChangeMarker[];
   formatTick: (key: string) => string;
@@ -680,6 +700,7 @@ const AmbientLaneChart = ({
     <ComposedChart data={rows} syncId={TIMELINE_SYNC_ID} margin={LANE_MARGIN}>
       <XAxis
         dataKey="key"
+        scale={xScale}
         tickFormatter={formatTick}
         tickLine={false}
         axisLine={false}
@@ -784,6 +805,7 @@ export const TimelineLanes = ({
   const showsPowerLane = powerDomain != null;
   const showsFanLane = fanDomain != null;
   const showsAmbientLane = ambientDomain != null;
+  const xScale = laneXScale(loadMode);
   // The shared time axis is labeled on whichever lane is last, so it reads
   // as the stack's axis rather than as a divider between two lanes.
   const lastLane = showsAmbientLane
@@ -938,10 +960,11 @@ export const TimelineLanes = ({
           }
         >
           {lastLane !== "load" ? (
-            <XAxis dataKey="key" hide />
+            <XAxis dataKey="key" scale={xScale} hide />
           ) : (
             <XAxis
               dataKey="key"
+              scale={xScale}
               tickFormatter={formatTick}
               tickLine={false}
               axisLine={false}
@@ -1030,6 +1053,7 @@ export const TimelineLanes = ({
           <PowerLaneChart
             rows={rows}
             domain={powerDomain}
+            xScale={xScale}
             showsSharedAxis={lastLane === "power"}
             markers={markers}
             formatTick={formatTick}
@@ -1054,6 +1078,7 @@ export const TimelineLanes = ({
           <FanLaneChart
             rows={fanRows}
             domain={fanDomain}
+            xScale={xScale}
             series={fanSeries}
             showsSharedAxis={lastLane === "fan"}
             markers={markers}
@@ -1078,6 +1103,7 @@ export const TimelineLanes = ({
           <AmbientLaneChart
             rows={ambientRows}
             domain={ambientDomain}
+            xScale={xScale}
             unitSuffix={unitSuffix}
             markers={markers}
             formatTick={formatTick}
