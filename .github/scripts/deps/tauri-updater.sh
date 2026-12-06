@@ -17,7 +17,11 @@ echo "[2/4] update npm packages (@tauri-apps/*)"
 # =========================================================
 OUTDATED_JSON="$(npm outdated --json 2>/dev/null | sed -n '/^{/,/^}/p' || true)"
 if [ -n "${OUTDATED_JSON}" ] && [ "${OUTDATED_JSON}" != "null" ]; then
-  mapfile -t PKGS < <(echo "$OUTDATED_JSON" | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{for(const k of Object.keys(JSON.parse(s)))console.log(k)})' | grep '^@tauri-apps/' || true)
+  # @tauri-apps/cli stays pinned in package.json. CLI 2.13 bundles the NSIS
+  # plugin nsis_tauri_utils 0.6.1, which the release's Windows code signing
+  # rejects; CLI 2.12.x still bundles 0.5.3, which signs. Unpin it only after
+  # a prerelease tag shows the newer plugin passes the Publish workflow.
+  mapfile -t PKGS < <(echo "$OUTDATED_JSON" | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{for(const k of Object.keys(JSON.parse(s)))console.log(k)})' | grep '^@tauri-apps/' | grep -vx '@tauri-apps/cli' || true)
 
   if [ ${#PKGS[@]} -gt 0 ]; then
     npm install "${PKGS[@]/%/@latest}"
