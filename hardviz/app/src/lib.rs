@@ -135,6 +135,65 @@ pub fn resolve_native_authority(
   resolve_native_authority_from_inspected(paths, expected_schema_version, inspected)
 }
 
+/// The Core-owned settings and the database authority startup settles for a
+/// profile before Tauri starts. See [`prepare_startup_profile`].
+#[cfg(feature = "duckdb-archive")]
+pub struct StartupProfile {
+  pub core_settings: hardviz_core::settings::CoreSettings,
+  pub native_lifecycle_state: app::native_lifecycle::DatabaseLifecycleState,
+}
+
+/// Load the Core-owned settings at `settings_path` and resolve the database
+/// authority at `authority_paths`, in the order startup depends on.
+///
+/// Which Hardware Archive Retention Period default applies to a never-saved
+/// value (#2136) - 30 days while SQLite is authoritative, 365 while the
+/// native database is (or will be) - is decided first, from a read-only,
+/// point-in-time peek at the same on-disk authority facts
+/// [`resolve_native_authority`] reads again afterwards; see its own
+/// documentation for why re-observing is safe and expected. The default has
+/// to be known before `settings.json` is loaded, because it only matters for
+/// values that load resolves at that moment.
+///
+/// An empty profile is special-cased to the native default even though
+/// `inspect_startup_authority` alone would still report
+/// `SqliteAuthoritative` for it: a fresh install creates and selects a
+/// native database directly moments later in this same call (#2203).
+///
+/// A selected native database at an older schema version is upgraded first:
+/// read before the upgrade, it would look like a version mismatch and take
+/// the SQLite default (ADR 0030 decision 7). See
+/// [`app::native_lifecycle::prepare_native_startup`].
+///
+/// `pub` (not `pub(crate)`) only so `hardviz/app/tests/*.rs` can drive the
+/// sequence `run()` uses on a profile of its own: a developer profile always
+/// holds earlier state, so the empty-profile path only runs on a user's
+/// first launch.
+#[cfg(feature = "duckdb-archive")]
+pub fn prepare_startup_profile(
+  settings_path: &std::path::Path,
+  authority_paths: &hardviz_persistence::database::native_database::AuthorityPaths,
+) -> StartupProfile {
+  let native_startup = app::native_lifecycle::prepare_native_startup(
+    authority_paths,
+    infrastructure::database::native_schema::get_native_schema(),
+  );
+  let core_settings =
+    settings::load_core_settings(settings_path, native_startup.default_retention_days);
+  let native_lifecycle_state = app::native_lifecycle::with_schema_upgrade_outcome(
+    native_startup.schema_upgrade,
+    resolve_native_authority_from_inspected(
+      authority_paths,
+      infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      native_startup.inspected_state,
+    ),
+  );
+  StartupProfile {
+    core_settings,
+    native_lifecycle_state,
+  }
+}
+
 #[cfg(feature = "duckdb-archive")]
 fn resolve_native_authority_from_inspected(
   paths: &hardviz_persistence::database::native_database::AuthorityPaths,
@@ -641,49 +700,6 @@ pub fn run() {
   #[cfg(debug_assertions)]
   export_typescript_bindings(&builder);
 
-  // Which Hardware Archive Retention Period default applies to a
-  // never-saved value (#2136): 30 days while SQLite is authoritative, 365
-  // while the native database is (or will be). This is a read-only,
-  // point-in-time peek at the same on-disk authority facts
-  // `resolve_native_authority` reads again below - see its own
-  // documentation for why re-observing is safe and expected. It must run
-  // before `AppState::new` loads `settings.json`, because the default only
-  // matters for values that load resolves at that moment.
-  //
-  // An empty profile is special-cased to the native default even though
-  // `inspect_startup_authority` alone would still report
-  // `SqliteAuthoritative` for it: a fresh install creates and selects a
-  // native database directly moments later in this same startup (#2203),
-  // and `default_hardware_archive_retention_days` accounts for that -
-  // see its own documentation.
-  //
-  // A selected native database at an older schema version is upgraded first,
-  // in the same call: read before the upgrade, it would look like a version
-  // mismatch and take the SQLite default (ADR 0030 decision 7). See
-  // `prepare_native_startup`.
-  #[cfg(feature = "duckdb-archive")]
-  let native_startup = app::native_lifecycle::prepare_native_startup(
-    &infrastructure::database::native_paths::authority_paths(),
-    infrastructure::database::native_schema::get_native_schema(),
-  );
-  #[cfg(feature = "duckdb-archive")]
-  let default_retention_days = native_startup.default_retention_days;
-  #[cfg(not(feature = "duckdb-archive"))]
-  let default_retention_days =
-    hardviz_core::settings::HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS;
-
-  let app_state = settings::AppState::new(default_retention_days);
-  let elevated_startup_mode = app_state.settings.lock().unwrap().elevated_startup_mode;
-
-  // Core-owned shared sensor history. App-side commands and the collector
-  // loop read/write through this store. Persistence no longer shares it; the
-  // archive worker subscribes to the EventBus instead (#1407).
-  let history_store = Arc::new(HistoryStore::new());
-  let external_component_guidance_state =
-    Arc::new(ExternalComponentGuidanceState::default());
-
-  let core_settings = app_state.core_settings.lock().unwrap().clone();
-
   let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
@@ -693,6 +709,10 @@ pub fn run() {
   // App startup. This alone performs no I/O — it only records the path —
   // so it is safe before authority inspection below.
   let _ = hardviz_persistence::database::db::init(db_path.clone());
+
+  let settings_path = infrastructure::app_data_dir::get_app_data_dir(
+    services::settings_service::SETTINGS_FILENAME,
+  );
 
   // App resolves the native database, marker and spill paths beside the
   // SQLite file (Core cannot see the app-data directory) and is the single
@@ -714,14 +734,30 @@ pub fn run() {
   // Dispatch - not this App's own `NativeLifecycleOwner` - is the one live
   // `NativeDatabase` owner from here on; see the function's own doc.
   #[cfg(feature = "duckdb-archive")]
-  let native_lifecycle_state = app::native_lifecycle::with_schema_upgrade_outcome(
-    native_startup.schema_upgrade,
-    resolve_native_authority_from_inspected(
-      &infrastructure::database::native_paths::authority_paths(),
-      infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
-      native_startup.inspected_state,
-    ),
+  let StartupProfile {
+    core_settings: loaded_core_settings,
+    native_lifecycle_state,
+  } = prepare_startup_profile(
+    &settings_path,
+    &infrastructure::database::native_paths::authority_paths(),
   );
+  #[cfg(not(feature = "duckdb-archive"))]
+  let loaded_core_settings = settings::load_core_settings(
+    &settings_path,
+    hardviz_core::settings::HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS,
+  );
+
+  let app_state = settings::AppState::new(loaded_core_settings);
+  let elevated_startup_mode = app_state.settings.lock().unwrap().elevated_startup_mode;
+
+  // Core-owned shared sensor history. App-side commands and the collector
+  // loop read/write through this store. Persistence no longer shares it; the
+  // archive worker subscribes to the EventBus instead (#1407).
+  let history_store = Arc::new(HistoryStore::new());
+  let external_component_guidance_state =
+    Arc::new(ExternalComponentGuidanceState::default());
+
+  let core_settings = app_state.core_settings.lock().unwrap().clone();
 
   // An unresolved native authority disagreement — including a selected
   // database that failed to open — blocks every SQLite operation below
