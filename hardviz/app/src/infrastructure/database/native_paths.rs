@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use hardviz_persistence::database::native_database::AuthorityPaths;
 
-use crate::utils::file::get_app_data_dir;
+use crate::infrastructure::app_data_dir::get_app_data_dir;
 
 /// The SQLite database file name, unchanged since before native conversion
 /// existed.

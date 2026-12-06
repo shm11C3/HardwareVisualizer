@@ -1,8 +1,8 @@
 use crate::enums;
+use crate::infrastructure;
 use crate::log_error;
 use crate::models;
 use crate::services;
-use crate::utils;
 use hardviz_core::settings::CoreSettings;
 use tauri_plugin_opener::OpenerExt;
 
@@ -24,8 +24,9 @@ impl AppState {
   /// [`hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS`]
   /// instead (#2136).
   pub fn new(default_retention_days: u32) -> Self {
-    let settings_path =
-      utils::file::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
+    let settings_path = infrastructure::app_data_dir::get_app_data_dir(
+      services::settings_service::SETTINGS_FILENAME,
+    );
     let mut core_settings = CoreSettings::load_from_path_with_retention_default(
       &settings_path,
       default_retention_days,
@@ -91,8 +92,9 @@ pub mod commands {
   /// ## Emit error event to notify frontend
   ///
   fn emit_error(window: &Window) -> Result<(), String> {
-    let settings_json_path =
-      utils::file::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
+    let settings_json_path = infrastructure::app_data_dir::get_app_data_dir(
+      services::settings_service::SETTINGS_FILENAME,
+    );
 
     log_error!(
       "Failed to update settings file",
@@ -613,8 +615,9 @@ pub mod commands {
     let mut core_settings = state.core_settings.lock().unwrap();
     let mut next = core_settings.clone();
     mutate(&mut next);
-    let path =
-      utils::file::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
+    let path = infrastructure::app_data_dir::get_app_data_dir(
+      services::settings_service::SETTINGS_FILENAME,
+    );
     next.save_to_path(&path)?;
     *core_settings = next;
     Ok(())

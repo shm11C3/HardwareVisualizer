@@ -1,3 +1,6 @@
+//! Resolves the app data directory for the current app identity, and a
+//! per-test-thread directory in unit tests.
+
 use std::path::PathBuf;
 
 #[cfg(test)]

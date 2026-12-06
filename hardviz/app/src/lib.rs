@@ -679,7 +679,7 @@ pub fn run() {
 
   let core_settings = app_state.core_settings.lock().unwrap().clone();
 
-  let db_path = utils::file::get_app_data_dir("hv-database.db");
+  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
