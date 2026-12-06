@@ -1,9 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { cloneElement, isValidElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AmbientLaneRow } from "../utils/ambientTimeline";
-import { type FanSeries, resolveFanSeries } from "../utils/fanTimeline";
-import type { ThermalTimelineRow } from "../utils/thermalTimeline";
+import type { AmbientLaneRow } from "../model/ambientTimeline";
+import { type FanSeries, resolveFanSeries } from "../model/fanTimeline";
+import type { ThermalTimelineRow } from "../model/thermalTimeline";
 import { TimelineLanes } from "./TimelineLanes";
 
 const mocks = vi.hoisted(() => ({

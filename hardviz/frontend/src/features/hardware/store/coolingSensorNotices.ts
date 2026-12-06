@@ -2,13 +2,13 @@ import { atom, type Getter } from "jotai";
 import {
   namedAmbientSources,
   resolveRoutedAmbientCapability,
-} from "@/features/hardware/insights/cooling/utils/ambientTimeline";
-import { resolveRoutedFanCapability } from "@/features/hardware/insights/cooling/utils/fanTimeline";
-import { resolveSensorNotice } from "@/features/hardware/insights/cooling/utils/sensorNotice";
+} from "@/features/hardware/insights/cooling/model/ambientTimeline";
+import { resolveRoutedFanCapability } from "@/features/hardware/insights/cooling/model/fanTimeline";
+import { resolveSensorNotice } from "@/features/hardware/insights/cooling/model/sensorNotice";
 import {
   EMPTY_ARCHIVE_TIMELINE_SERIES,
   resolveRoutedPowerCapability,
-} from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import { coolingPeriodRouteAtom } from "@/features/hardware/store/coolingPeriod";
 import {
   coolingArchiveAtom,

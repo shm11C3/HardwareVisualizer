@@ -16,18 +16,18 @@ import {
   ChartContainer,
   ChartTooltip,
 } from "@/components/ui/chart";
-import type { AmbientLaneRow } from "@/features/hardware/insights/cooling/utils/ambientTimeline";
+import type { AmbientLaneRow } from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
   type FanLaneRow,
   type FanSeries,
   fanColor,
   fanDataKey,
-} from "@/features/hardware/insights/cooling/utils/fanTimeline";
+} from "@/features/hardware/insights/cooling/model/fanTimeline";
 import {
   type BaselineBand,
   hasRecordedLoad,
   type ThermalTimelineRow,
-} from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import type { TemperatureUnit } from "@/rspc/bindings";
 
 /**

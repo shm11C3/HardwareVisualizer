@@ -4,9 +4,9 @@ import {
   type LoadBandDumbbellRow,
   type LoadBandWithheldReason,
   positionPercent,
-} from "@/features/hardware/insights/cooling/utils/loadBandDumbbell";
-import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/utils/temperatureUnit";
-import { computeSignedTemperatureDomain } from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/loadBandDumbbell";
+import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/model/temperatureUnit";
+import { computeSignedTemperatureDomain } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import type { TemperatureUnit } from "@/rspc/bindings";
 
 const NOT_COMPARABLE_KEY =

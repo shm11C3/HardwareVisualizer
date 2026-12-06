@@ -17,15 +17,15 @@ import { DeviceOverviewList } from "./components/DeviceOverviewList";
 import { VolumeCapacitySection } from "./components/VolumeCapacitySection";
 import { useStorageHealthHistory } from "./hooks/useStorageHealthHistory";
 import {
+  chooseSubjectDeviceId,
+  orderDeviceHistories,
+} from "./model/storageHistory";
+import {
   isStorageInsightPeriod,
   type StorageInsightPeriod,
   storageInsightPeriodDays,
   storageInsightPeriods,
 } from "./types";
-import {
-  chooseSubjectDeviceId,
-  orderDeviceHistories,
-} from "./utils/storageHistory";
 
 /** The Storage Health retention default, used until settings have loaded. */
 const DEFAULT_RETENTION_DAYS = 365 * 3;

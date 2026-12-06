@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { ArchivePeriod } from "@/features/hardware/insights/utils/archivePeriod";
-import { describeArchivePeriod } from "@/features/hardware/insights/utils/archivePeriodLabel";
+import type { ArchivePeriod } from "@/features/hardware/insights/model/archivePeriod";
+import { describeArchivePeriod } from "@/features/hardware/insights/model/archivePeriodLabel";
 
 export type ArchivePeriodOption<P extends ArchivePeriod = ArchivePeriod> = {
   label: string;

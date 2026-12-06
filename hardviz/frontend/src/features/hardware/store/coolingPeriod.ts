@@ -1,9 +1,9 @@
 import { atom } from "jotai";
-import type { CoolingInsightPeriod } from "@/features/hardware/insights/cooling/types";
 import {
   type CoolingPeriodRoute,
   resolveCoolingPeriodRoute,
-} from "@/features/hardware/insights/cooling/utils/coolingPeriodRoute";
+} from "@/features/hardware/insights/cooling/model/coolingPeriodRoute";
+import type { CoolingInsightPeriod } from "@/features/hardware/insights/cooling/types";
 
 /**
  * The Cooling tab's single period selector. Hydrated from Tauri Store by

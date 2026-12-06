@@ -33,14 +33,16 @@ top-level directories, so the path scopes above stay fixed.
 Within a feature, `store/` and `hooks/` import their own feature through a
 closed allow-list rather than an open exemption:
 
-- `store/` may import the feature's `store`, `types`, `consts`, `utils`,
-  `funcs`, and `model` modules.
+- `store/` may import the feature's `store`, `types`, `consts`, `utils`, and
+  `model` modules.
 - `hooks/` may import the same modules plus the feature's `hooks`.
 - Feature root modules such as `hardware/gpuIdentity` are allowed by name.
 
 A feature's `model/` holds its domain logic: pure functions that know the
-feature's data, such as turning a command's answer into chart series. Its
-`utils/` is only for helpers that would read the same in any feature.
+feature's data, such as turning a command's answer into chart series. A
+function that only calls a command for a hook is part of that hook's read
+path and lives in `hooks/`. Its `utils/` is only for helpers that would read
+the same in any feature.
 
 An allow-list is used because specifiers carry no file extension, so a deny
 pattern cannot tell a screen component from a logic module.

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import {
   processGpuCoverage,
   processStatsWindowStart,
-} from "@/features/hardware/insights/process/funcs/processGpuUsage";
+} from "@/features/hardware/insights/process/model/processGpuUsage";
 import type { ProcessGpuRead } from "@/features/hardware/insights/types/processStats";
 import {
   useDatabaseConversionSettings,

@@ -11,7 +11,7 @@ import type {
   CoolingCovariateComparison,
   TemperatureUnit,
 } from "@/rspc/bindings";
-import type { EstablishedCovariateComparison } from "../utils/covariateComparison";
+import type { EstablishedCovariateComparison } from "../model/covariateComparison";
 import { CovariateComparisonPanel } from "./CovariateComparisonPanel";
 
 const mocks = vi.hoisted(() => ({

@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoadBandDumbbellRow } from "../utils/loadBandDumbbell";
+import type { LoadBandDumbbellRow } from "../model/loadBandDumbbell";
 import { LoadBandDumbbellChart } from "./LoadBandDumbbellChart";
 
 vi.mock("react-i18next", () => ({

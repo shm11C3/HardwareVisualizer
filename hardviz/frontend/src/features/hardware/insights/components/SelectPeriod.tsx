@@ -6,7 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { ArchivePeriod } from "@/features/hardware/insights/utils/archivePeriod";
+import type { ArchivePeriod } from "@/features/hardware/insights/model/archivePeriod";
 
 /**
  * A period picker over exactly the options it is given. The chosen value is

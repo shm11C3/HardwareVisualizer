@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getArchivedRecord } from "@/features/hardware/insights/snapshot/funcs/getArchivedRecord";
+import { getArchivedRecord } from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 import { useSnapshot } from "@/features/hardware/insights/snapshot/hooks/useSnapshot";
 
 // Mock Tauri dependencies to prevent runtime errors
@@ -9,12 +9,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 // Mock the actual function we're testing
-vi.mock("@/features/hardware/insights/snapshot/funcs/getArchivedRecord");
+vi.mock("@/features/hardware/insights/snapshot/hooks/snapshotReads");
 
 const mockGetArchivedRecord = vi.mocked(getArchivedRecord);
 
 // Import getProcessStatsInPeriod to mock it
-import { getProcessStatsInPeriod } from "@/features/hardware/insights/snapshot/funcs/getArchivedRecord";
+import { getProcessStatsInPeriod } from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 
 const mockGetProcessStatsInPeriod = vi.mocked(getProcessStatsInPeriod);
 

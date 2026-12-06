@@ -1,8 +1,8 @@
-import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
 import {
   type ArchivePeriod,
   coercePeriodMinutes,
-} from "@/features/hardware/insights/utils/archivePeriod";
+} from "@/features/hardware/insights/model/archivePeriod";
+import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
 import { commands, type ProcessGpuStats } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

@@ -32,7 +32,7 @@ import {
   type StorageHealthDeviceViewModel,
   type StorageHealthMetric,
   type StorageHealthSummaryViewModel,
-} from "@/features/hardware/dashboard/utils/storageHealthSummary";
+} from "@/features/hardware/dashboard/model/storageHealthSummary";
 import {
   findInventoryGpu,
   findLiveGpuId,
