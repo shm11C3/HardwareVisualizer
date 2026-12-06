@@ -12,6 +12,7 @@ use crate::{log_debug, log_error};
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::task::spawn_blocking;
+use windows::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
 
 // ---------------------------------------------------------------------------
 // ADL constants
@@ -281,17 +282,32 @@ impl Drop for AdlLibrary {
 
 static ADL_INSTANCE: OnceLock<Option<Mutex<AdlLibrary>>> = OnceLock::new();
 
+const ADL_DLL_NAME: &str = "atiadlxx.dll";
+/// Restrict runtime DLL resolution to `%SystemRoot%\System32` so an untrusted
+/// `atiadlxx.dll` planted in the application directory, current working
+/// directory, or `PATH` cannot be loaded into an elevated process.
+const ADL_LOAD_FLAGS: u32 = LOAD_LIBRARY_SEARCH_SYSTEM32.0;
+
+unsafe fn load_system_dll(
+  dll_name: &str,
+) -> Result<libloading::Library, libloading::Error> {
+  unsafe {
+    libloading::os::windows::Library::load_with_flags(dll_name, ADL_LOAD_FLAGS)
+      .map(Into::into)
+  }
+}
+
 /// Try to load the ADL library and initialise the context.
 /// Returns `None` when the DLL is absent (no AMD driver installed).
 fn try_load_adl() -> Option<AdlLibrary> {
   unsafe {
-    let lib = match libloading::Library::new("atiadlxx.dll") {
+    let lib = match load_system_dll(ADL_DLL_NAME) {
       Ok(l) => l,
       Err(_) => {
         log_debug!(
           "dll_not_found",
           "adl_provider::try_load_adl",
-          Some("atiadlxx.dll not found – AMD ADL not available")
+          Some("atiadlxx.dll not found in System32 – AMD ADL not available")
         );
         return None;
       }
@@ -1088,5 +1104,20 @@ mod tests {
     assert_eq!(clamp_usage_percent(0), 0.0);
     assert_eq!(clamp_usage_percent(42), 42.0);
     assert_eq!(clamp_usage_percent(135), 100.0);
+  }
+
+  #[test]
+  fn adl_dll_loader_restricts_search_to_system32() {
+    assert_eq!(ADL_LOAD_FLAGS, LOAD_LIBRARY_SEARCH_SYSTEM32.0);
+    unsafe {
+      assert!(
+        load_system_dll("kernel32.dll").is_ok(),
+        "System32 DLL must load with LOAD_LIBRARY_SEARCH_SYSTEM32"
+      );
+      assert!(
+        load_system_dll("hardviz_nonexistent_adl_test.dll").is_err(),
+        "missing DLL must fail cleanly"
+      );
+    }
   }
 }
