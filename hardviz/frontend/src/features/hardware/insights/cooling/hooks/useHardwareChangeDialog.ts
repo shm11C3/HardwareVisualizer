@@ -6,13 +6,21 @@ import {
   hardwareChangesAtom,
 } from "@/features/hardware/store/hardwareChanges";
 
-/** Opens the Hardware Change dialog: a new record, or the record a marker
- * stands for. */
+/**
+ * Opens the Hardware Change dialog: a new record, or an existing record.
+ * Every open re-reads the records, because the recordable dates come from
+ * Core with them: a view left open past local midnight would otherwise
+ * offer yesterday as the latest date and refuse today.
+ */
 export const useOpenHardwareChangeDialog = () => {
   const setTarget = useSetAtom(hardwareChangeDialogAtom);
+  const refresh = useSetAtom(hardwareChangesAtom);
   return useCallback(
-    (target: HardwareChangeDialogTarget) => setTarget(target),
-    [setTarget],
+    (target: HardwareChangeDialogTarget) => {
+      setTarget(target);
+      refresh("refresh");
+    },
+    [setTarget, refresh],
   );
 };
 

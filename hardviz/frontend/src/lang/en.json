@@ -699,6 +699,7 @@
             "dateOutOfRange": "Choose a date from {{earliest}} to {{latest}}.",
             "dateTaken": "{{date}} already has a record ({{parts}}). Edit that record instead, or choose another date.",
             "addsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it.",
+            "editExisting": "Edit or delete this record instead",
             "parts": "Changed parts",
             "partsHint": "Select at least one. For a rebuild, select every part you changed.",
             "note": "Note (optional)",

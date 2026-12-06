@@ -120,7 +120,29 @@ describe("HardwareChangeDialog", () => {
       note: null,
     });
     expect(screen.queryByTestId("hardware-change-dialog")).toBeNull();
-    expect(mocks.getHardwareChanges).toHaveBeenCalledTimes(2);
+    // The first read, the re-read on open, and the re-read after the save.
+    expect(mocks.getHardwareChanges).toHaveBeenCalledTimes(3);
+  });
+
+  it("defaults to today's date after the day changed with the view open", async () => {
+    // The view was read on the 15th; the re-read on open lands on the 16th.
+    mocks.getHardwareChanges
+      .mockResolvedValueOnce(ok(available([fans, cooler])))
+      .mockResolvedValueOnce(
+        ok({
+          ...available([fans, cooler]),
+          earliestDate: "2024-12-12",
+          latestDate: "2026-01-16",
+        }),
+      );
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+
+    expect(screen.getByTestId("hardware-change-date")).toHaveValue(
+      "2026-01-16",
+    );
+    expect(screen.queryByTestId("hardware-change-date-error")).toBeNull();
   });
 
   it("adds to the record already on the chosen date", async () => {
@@ -147,6 +169,30 @@ describe("HardwareChangeDialog", () => {
       parts: ["fan", "case"],
       note: "Added two intake fans",
     });
+  });
+
+  it("opens the record on the chosen date for editing or deleting", async () => {
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+
+    changeDate("2026-01-03");
+    fireEvent.click(screen.getByTestId("hardware-change-edit-existing"));
+    await flush();
+
+    expect(
+      within(dialog()).getByText(`${PREFIX}.dialog.editTitle`),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("hardware-change-date")).toHaveValue(
+      "2026-01-03",
+    );
+    expect(screen.getByTestId("hardware-change-part-fan")).toBeEnabled();
+    fireEvent.click(
+      within(dialog()).getByRole("button", { name: `${PREFIX}.dialog.delete` }),
+    );
+    expect(
+      screen.getByTestId("hardware-change-delete-confirm"),
+    ).toBeInTheDocument();
   });
 
   it("refuses an edit onto another record's date before saving", async () => {

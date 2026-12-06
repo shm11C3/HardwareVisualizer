@@ -70,7 +70,7 @@ test.describe("cooling hardware changes", () => {
     await expect(marker(page, "2026-01-10")).toBeVisible();
     await expect(marker(page, "2026-01-10")).toHaveAttribute(
       "aria-label",
-      /CPU cooler \+ Thermal paste/,
+      /CPU cooler, Thermal paste/,
     );
   });
 
@@ -118,7 +118,7 @@ test.describe("cooling hardware changes", () => {
     await choosePeriod(page, "30 Days");
     await expect(marker(page, "2026-01-03")).toHaveAttribute(
       "aria-label",
-      /Case \+ Fans|Fans \+ Case/,
+      /Fans, Case/,
     );
   });
 
@@ -176,7 +176,12 @@ test.describe("cooling hardware changes", () => {
   });
 
   test("recording needs the native database", async ({ page }) => {
-    await openCoolingTab(page, "/?databaseConversion=sqliteAuthoritative");
+    // The conversion prompt would cover the shell; this capture is about
+    // the Cooling view behind it.
+    await openCoolingTab(
+      page,
+      "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
+    );
 
     await expect(
       page.getByTestId("hardware-change-needs-native-database"),

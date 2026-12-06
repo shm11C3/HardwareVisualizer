@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   useCloseHardwareChangeDialog,
+  useOpenHardwareChangeDialog,
   useRefreshHardwareChanges,
 } from "@/features/hardware/insights/cooling/hooks/useHardwareChangeDialog";
 import {
@@ -54,8 +55,10 @@ const PREFIX = "pages.insights.cooling.hardwareChange";
 
 /**
  * The record and edit dialog for a Hardware Change (#2543). Opened by the
- * toolbar button (a new record) or by a timeline marker (that record). The
- * rules are Core's; the dialog only shows them before saving:
+ * toolbar button (a new record) or by a timeline marker (that record). A
+ * record whose marker no timeline window shows is reached by choosing its
+ * date in a new record and opening it from there. The rules are Core's; the
+ * dialog only shows them before saving:
  *
  * - at least one part;
  * - a date from the oldest kept cooling day to today;
@@ -83,7 +86,14 @@ export const HardwareChangeDialog = () => {
       {target != null && available != null && (
         <HardwareChangeForm
           // A fresh form per opened record, so no field outlives its dialog.
-          key={target.mode === "edit" ? target.change.date : "record"}
+          // A new record also restarts when the recordable dates move (the
+          // re-read on open lands after local midnight), so it defaults to
+          // the new today.
+          key={
+            target.mode === "edit"
+              ? `edit:${target.change.date}`
+              : `record:${available.latestDate}`
+          }
           target={target}
           available={available}
           onClose={close}
@@ -104,6 +114,7 @@ const HardwareChangeForm = ({
 }) => {
   const { t } = useTranslation();
   const refresh = useRefreshHardwareChanges();
+  const open = useOpenHardwareChangeDialog();
   const ids = {
     date: useId(),
     dateMessage: useId(),
@@ -332,6 +343,18 @@ const HardwareChangeForm = ({
             >
               {dateMessage.text}
             </p>
+          )}
+          {dateState.kind === "adds" && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto justify-self-start p-0"
+              onClick={() => open({ mode: "edit", change: dateState.existing })}
+              data-testid="hardware-change-edit-existing"
+            >
+              {t(`${PREFIX}.dialog.editExisting`)}
+            </Button>
           )}
         </div>
 
