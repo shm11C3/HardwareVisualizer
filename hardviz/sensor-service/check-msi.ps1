@@ -43,6 +43,13 @@ $control = Get-MsiRow 'SELECT `Name`, `Event`, `Wait` FROM `ServiceControl` WHER
 Assert ($control.Count -eq 1 -and $control[0][0] -eq 'HardwareVisualizerSensors') "Service lifecycle missing"
 Assert (([int]$control[0][1] -band 163) -eq 163 -and $control[0][2] -eq '1') "Service must start on install, stop for replacement/removal and be deleted on full uninstall"
 
+$recovery = Get-MsiRow "SELECT ``FirstFailureActionType``, ``SecondFailureActionType``, ``ThirdFailureActionType``, ``ResetPeriodInDays``, ``RestartServiceDelayInSeconds``, ``Component_`` FROM ``ServiceConfig`` WHERE ``ServiceName`` = '$($service[0][0])'" 6
+Assert ($recovery.Count -eq 1 -and $recovery[0][5] -eq $component) "Service recovery policy missing"
+Assert (($recovery[0][0..2] -join ',') -eq 'restart,restart,none') "SCM must restart a crashed service twice and then leave it stopped"
+$resetPeriodSeconds = [int]$recovery[0][3] * 24 * 60 * 60
+$restartDelayMilliseconds = [int]$recovery[0][4] * 1000
+Assert ($resetPeriodSeconds -gt 0 -and $restartDelayMilliseconds -gt 0) "A crash loop must not reset its own failure count, and a restart must wait"
+
 $conditionTable = Get-MsiRow 'SELECT `Name` FROM `_Tables` WHERE `Name` = ''Condition''' 1
 if ($conditionTable.Count -gt 0) {
   $conditions = Get-MsiRow 'SELECT `Level`, `Condition` FROM `Condition` WHERE `Feature_` = ''WindowsSensorService''' 2
@@ -129,11 +136,39 @@ function Assert-TestServiceRunning {
   Assert ($registration.ImagePath.Trim('"') -eq $serviceExe -and $registration.ObjectName -eq 'LocalSystem') "Unexpected recovery test service registration"
   Assert (Test-Path -LiteralPath $serviceExe -PathType Leaf) "Service executable is absent"
   (Get-Service -Name $serviceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
+
+  # SCM stores SERVICE_FAILURE_ACTIONS as five DWORDs (reset period, two
+  # unused pointers, action count, array offset) followed by one
+  # (type, delay) pair per action. Type 1 is SC_ACTION_RESTART, 0 is none.
+  $stored = $registration.FailureActions
+  Assert ($null -ne $stored -and $stored.Length -eq 44) "Service recovery policy is not registered"
+  $words = 0..10 | ForEach-Object { [BitConverter]::ToUInt32($stored, $_ * 4) }
+  $expected = "1,$restartDelayMilliseconds,1,$restartDelayMilliseconds,0"
+  Assert ($words[0] -eq $resetPeriodSeconds -and $words[3] -eq 3 -and ($words[5..9] -join ',') -eq $expected) "Registered recovery policy differs from the MSI: $([BitConverter]::ToString($stored))"
+}
+
+# SCM counts a process that ends without reporting a stop as a failure, and
+# acts on it once the restart delay has passed. The margin lets a restart that
+# should not happen show up before the service is checked.
+$recoveryMarginMilliseconds = 3000
+function Stop-TestServiceProcess {
+  $processId = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").ProcessId
+  taskkill.exe /F /PID $processId | Out-Null
+  Assert ($LASTEXITCODE -eq 0) "Could not terminate the sensor service process"
+  Start-Sleep -Milliseconds ($restartDelayMilliseconds + $recoveryMarginMilliseconds)
 }
 
 try {
   Invoke-TestMsi ('/i "{0}" INSTALLDIR="{1}"' -f $package, $installDir) 'install'
   Assert-TestServiceRunning
+  sc.exe qfailure $serviceName
+
+  1..2 | ForEach-Object {
+    Stop-TestServiceProcess
+    Assert-TestServiceRunning
+  }
+  Stop-TestServiceProcess
+  Assert ((Get-Service -Name $serviceName).Status -eq 'Stopped') "SCM restarted the service beyond the bounded recovery policy"
 
   Stop-Service -Name $serviceName
   Invoke-TestMsi $repair 'stopped-service'
@@ -157,4 +192,4 @@ finally {
 }
 
 Assert (-not (Test-Path -LiteralPath $serviceKey)) "Uninstall left the test service registered"
-Write-Output 'Standard MSI repair restored stopped, missing-executable and missing-registration cases.'
+Write-Output 'SCM recovery restarted a crashed service twice and then left it stopped; standard MSI repair restored stopped, missing-executable and missing-registration cases with the recovery policy.'
