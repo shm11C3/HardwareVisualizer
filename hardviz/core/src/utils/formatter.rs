@@ -2,9 +2,6 @@ use std::fmt;
 
 use crate::enums;
 
-#[cfg(all(target_os = "windows", feature = "full"))]
-use nvapi::Kibibytes;
-
 const KILOBYTE: u64 = 1024;
 const MEGABYTE: u64 = KILOBYTE * 1024;
 const GIGABYTE: u64 = MEGABYTE * 1024;
@@ -30,41 +27,6 @@ impl fmt::Display for SizeUnit {
       SizeUnit::MBytes => "MB",
       SizeUnit::GBytes => "GB",
     })
-  }
-}
-
-#[cfg(all(target_os = "windows", feature = "full"))]
-pub struct RoundedKibibytes {
-  pub kibibytes: Kibibytes,
-  pub precision: u32,
-}
-
-///
-/// ## Format `Kibibytes`
-///
-#[cfg(all(target_os = "windows", feature = "full"))]
-impl fmt::Display for RoundedKibibytes {
-  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-    let value = self.kibibytes.0;
-    if value < 1000 {
-      write!(f, "{value} KB")
-    } else if value < 1000000 {
-      let value_in_mib = value as f32 / 1024.0;
-      write!(
-        f,
-        "{:.precision$} MB",
-        value_in_mib,
-        precision = self.precision as usize
-      )
-    } else {
-      let value_in_gib = value as f32 / 1048576.0;
-      write!(
-        f,
-        "{:.precision$} GB",
-        value_in_gib,
-        precision = self.precision as usize
-      )
-    }
   }
 }
 
@@ -193,9 +155,6 @@ mod tests {
   use super::*;
   use crate::enums;
 
-  #[cfg(all(target_os = "windows", feature = "full"))]
-  use nvapi::Kibibytes;
-
   #[test]
   fn test_round() {
     assert_eq!(round(123.456, 2), 123.46);
@@ -249,28 +208,6 @@ mod tests {
     assert_eq!(SizeUnit::KBytes.to_string(), "KB");
     assert_eq!(SizeUnit::MBytes.to_string(), "MB");
     assert_eq!(SizeUnit::GBytes.to_string(), "GB");
-  }
-
-  #[test]
-  #[cfg(all(target_os = "windows", feature = "full"))]
-  fn test_rounded_kibibytes_display() {
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(500),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "500 KB");
-
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(2048),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "2.00 MB");
-
-    let kibibytes = RoundedKibibytes {
-      kibibytes: Kibibytes(2 * 1024 * 1024),
-      precision: 2,
-    };
-    assert_eq!(kibibytes.to_string(), "2.00 GB");
   }
 
   #[test]
