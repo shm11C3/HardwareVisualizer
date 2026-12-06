@@ -113,6 +113,10 @@ struct AppIdentity {
 #[derive(Debug, Clone)]
 struct ProcessSnapshot {
   parent: Option<Pid>,
+  /// Seconds since the Unix epoch. Windows reuses PIDs, so a parent PID alone
+  /// can point at an unrelated process that took over a dead parent's PID.
+  start_time: u64,
+  name: String,
   memory_bytes: u64,
   cpu_usage: f32,
   search_text: String,
@@ -416,6 +420,9 @@ impl Session<'_> {
         eprintln!(
           "[{phase}] Process tree stabilized after {elapsed} seconds ({STABILITY_WINDOW_SAMPLES} consecutive samples)."
         );
+        for line in self.tracker.describe_other_processes(&self.system) {
+          eprintln!("[{phase}] Other tracked process: {line}");
+        }
         return Ok(elapsed);
       }
     }
@@ -559,6 +566,40 @@ impl ProcessTracker {
   ) -> Option<(ProcessMetrics, HashSet<Pid>)> {
     let processes = snapshot_processes(system);
     self.sample_with_process_ids_from_snapshots(&processes, num_cpus)
+  }
+
+  /// One line per tracked process that is neither the app nor a WebView, so
+  /// a log shows what the `other` memory bucket holds.
+  fn describe_other_processes(&self, system: &System) -> Vec<String> {
+    self.describe_other_processes_from_snapshots(&snapshot_processes(system))
+  }
+
+  fn describe_other_processes_from_snapshots(
+    &self,
+    processes: &HashMap<Pid, ProcessSnapshot>,
+  ) -> Vec<String> {
+    let mut others: Vec<(Pid, &ProcessSnapshot)> = self
+      .tracked_pids_from_snapshots(processes)
+      .into_iter()
+      .filter(|pid| *pid != self.root_pid)
+      .filter_map(|pid| processes.get(&pid).map(|process| (pid, process)))
+      .filter(|(_, process)| !is_webview_process_text(&process.search_text))
+      .collect();
+    others.sort_by_key(|(pid, _)| *pid);
+
+    others
+      .into_iter()
+      .map(|(pid, process)| {
+        let parent = process
+          .parent
+          .map_or_else(|| "none".to_string(), |parent| parent.to_string());
+        format!(
+          "{} (pid {pid}, parent {parent}, {:.1} MB)",
+          process.name,
+          bytes_to_mib(process.memory_bytes)
+        )
+      })
+      .collect()
   }
 
   #[cfg(test)]
@@ -809,6 +850,8 @@ fn snapshot_processes(system: &System) -> HashMap<Pid, ProcessSnapshot> {
         *pid,
         ProcessSnapshot {
           parent: process.parent(),
+          start_time: process.start_time(),
+          name: process.name().to_string_lossy().into_owned(),
           memory_bytes: process.memory(),
           cpu_usage: process.cpu_usage(),
           search_text: process_search_text(process),
@@ -830,6 +873,18 @@ fn is_descendant_snapshot(
     let Some(parent_pid) = process.parent else {
       return false;
     };
+
+    // A child cannot start before its parent. When it did, the recorded
+    // parent PID belonged to an earlier process that exited and Windows gave
+    // the PID to this one, so the link is stale. sysinfo reports 0 when it
+    // cannot open a process handle, so only compare known start times.
+    if let Some(parent) = processes.get(&parent_pid)
+      && process.start_time != 0
+      && parent.start_time != 0
+      && parent.start_time > process.start_time
+    {
+      return false;
+    }
 
     if parent_pid == root_pid {
       return true;
@@ -1205,6 +1260,79 @@ mod tests {
   }
 
   #[test]
+  fn descendant_detection_ignores_processes_older_than_their_recorded_parent() {
+    let started_at = |mut process: ProcessSnapshot, start_time: u64| {
+      process.start_time = start_time;
+      process
+    };
+    // pid 11 is a real child. pid 12 recorded pid 10 as its parent, but it
+    // started before the app did: its own parent exited and Windows handed
+    // the PID to the app. pid 13 descends from that stale link.
+    let processes = HashMap::from([
+      (
+        pid(10),
+        started_at(snapshot(None, 50, 20.0, "hardware-visualizer.exe"), 100),
+      ),
+      (
+        pid(11),
+        started_at(snapshot(Some(pid(10)), 10, 0.0, "child.exe"), 105),
+      ),
+      (
+        pid(12),
+        started_at(snapshot(Some(pid(10)), 30, 0.0, "leftover.exe"), 40),
+      ),
+      (
+        pid(13),
+        started_at(snapshot(Some(pid(12)), 30, 0.0, "leftover-child.exe"), 41),
+      ),
+    ]);
+
+    let tracked = tracker().tracked_pids_from_snapshots(&processes);
+
+    assert_eq!(tracked, HashSet::from([pid(10), pid(11)]));
+  }
+
+  #[test]
+  fn descendant_detection_keeps_children_with_an_unknown_start_time() {
+    let started_at = |mut process: ProcessSnapshot, start_time: u64| {
+      process.start_time = start_time;
+      process
+    };
+    // sysinfo reports a start time of 0 when it cannot open the process.
+    let processes = HashMap::from([
+      (
+        pid(10),
+        started_at(snapshot(None, 50, 20.0, "hardware-visualizer.exe"), 100),
+      ),
+      (
+        pid(11),
+        started_at(snapshot(Some(pid(10)), 10, 0.0, "protected-child.exe"), 0),
+      ),
+    ]);
+
+    let tracked = tracker().tracked_pids_from_snapshots(&processes);
+
+    assert_eq!(tracked, HashSet::from([pid(10), pid(11)]));
+  }
+
+  #[test]
+  fn other_process_description_lists_only_non_webview_children() {
+    let processes = HashMap::from([
+      (pid(10), snapshot(None, 50, 20.0, "hardware-visualizer.exe")),
+      (
+        pid(11),
+        snapshot(Some(pid(10)), 200, 0.0, "msedgewebview2.exe"),
+      ),
+      (pid(12), snapshot(Some(pid(10)), 25, 0.0, "helper.exe")),
+    ]);
+
+    assert_eq!(
+      tracker().describe_other_processes_from_snapshots(&processes),
+      vec!["helper.exe (pid 12, parent 10, 25.0 MB)".to_string()]
+    );
+  }
+
+  #[test]
   fn descendant_detection_stops_on_missing_parent_and_cycles() {
     let processes = HashMap::from([
       (pid(10), snapshot(None, 50, 20.0, "hardware-visualizer.exe")),
@@ -1462,6 +1590,8 @@ mod tests {
   ) -> ProcessSnapshot {
     ProcessSnapshot {
       parent,
+      start_time: 0,
+      name: search_text.to_string(),
       memory_bytes: memory_mb * 1024 * 1024,
       cpu_usage,
       search_text: search_text.to_ascii_lowercase(),
