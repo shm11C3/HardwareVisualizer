@@ -12,8 +12,14 @@ merge date of the pull request that added this file is **T0**: 2026-11-03,
 [#2501](https://github.com/shm11C3/HardwareVisualizer/pull/2501). No
 HardwareVisualizer release that can send product analytics is published
 before T0 + 30 days, 2026-12-03; the project
-publishes no pre-releases, so the rule has no second case. The first version
-that carries the client is recorded here when it ships.
+publishes no pre-releases, so the rule has no second case.
+
+The first version that offers the opt-in is v1.13.0. v1.12.0, published on
+2026-11-22, already contained the analytics runtime, but not the consent
+surface: the command that records consent was registered, and no control in
+the app called it. Consent defaults to not granted, so that version uploads
+nothing as installed. Its runtime would still have uploaded for a valid
+granted `productAnalytics` section in `settings.json`.
 
 ## Context
 

@@ -4,17 +4,19 @@
 
 This page is the public data contract and privacy notice for HardwareVisualizer
 product analytics. The in-app consent dialog and the Settings screen link to
-it. It is published in advance of any release that can send analytics; see
+it. It was published before any release offered the opt-in; see
 [Status](#status).
 
 ## Status
 
-**Planned, not yet in any release.** No released version of HardwareVisualizer
-sends product analytics today. This notice was published first, on purpose, so
-that the decision is public before the code ships
-([ADR 0028](../adr/0028-opt-in-product-analytics.md)). The first version that
-includes the opt-in is named here when it is released, and no stable release
-includes it earlier than 30 days after this notice was merged.
+**Available from v1.13.0, and off unless you opt in.** v1.13.0 is the first
+version that includes the opt-in: the consent dialog and the Settings entry
+described under [Your choice](#your-choice). Earlier versions have neither, so
+no control in the app turns product analytics on. This notice was published
+first, on purpose, so that the decision was public before the opt-in shipped
+([ADR 0028](../adr/0028-opt-in-product-analytics.md)): it was merged on
+2026-11-03, and no stable release included the opt-in earlier than 30 days
+after that.
 
 ## What product analytics is
 
@@ -55,7 +57,7 @@ every six hours while the app runs, and once right after you turn analytics on.
 | Field | Example | Purpose |
 | --- | --- | --- |
 | Schema and consent version | `1`, `1` | So the service and this page can say exactly which contract a batch follows |
-| App version | `1.12.0` | Adoption of new versions |
+| App version | `1.13.0` | Adoption of new versions |
 | OS family | `windows`, `macos`, `linux` | Platform split |
 | CPU architecture | `x86_64`, `aarch64` | Platform split |
 | Consent month | `2026-11` | The month you turned analytics on; used to compute how many installations from that month are still active later |
@@ -175,7 +177,8 @@ never as a count of its users.
 ## How the service handles data
 
 - The service is a Cloudflare Worker with a D1 database, in a separate public
-  repository. Its link is added to this page before the first release.
+  repository:
+  [shm11C3/hardviz-product-analytics](https://github.com/shm11C3/hardviz-product-analytics).
 - Cloudflare delivers the HTTPS request. In doing so it processes connection
   metadata, including your source IP address, under Cloudflare's own terms.
   The analytics dataset does not store IP addresses, request headers, or raw
@@ -191,12 +194,18 @@ never as a count of its users.
   kept as time series and contain no tokens.
 - Published results: the project website shows aggregate tables only. Any
   breakdown with fewer than 20 installations is suppressed.
-- The D1 processing location and the service's source are documented in the
-  service repository, and this page links to both before release.
+- The D1 database runs in Cloudflare's Asia-Pacific region. No D1
+  jurisdiction is set, so this is where the database runs and stores its
+  data, not a data-locality guarantee. Read replication is disabled, so the
+  database has no copies in other regions. The service repository documents
+  the
+  [processing location](https://github.com/shm11C3/hardviz-product-analytics#processing-location)
+  and holds the service's
+  [source](https://github.com/shm11C3/hardviz-product-analytics/tree/main/src).
 
 ## Where to look
 
-- Client source (after implementation): `hardviz/app/src/analytics/` in the
+- Client source: `hardviz/app/src/analytics/` in the
   HardwareVisualizer repository.
 - Decision record: [ADR 0028](../adr/0028-opt-in-product-analytics.md).
 - Design: [`docs/design/product-analytics.md`](../design/product-analytics.md).
@@ -205,5 +214,5 @@ never as a count of its users.
 
 ## Changelog
 
-- **Contract version 1** (notice published; not yet in a release): initial
-  contract as listed on this page.
+- **Contract version 1** (notice published on 2026-11-03; first offered in
+  v1.13.0): initial contract as listed on this page.
