@@ -170,9 +170,11 @@ continue from today.
 - It is fitted to daily records only, so one busy day of samples does not
   outweigh a month of ordinary days. The fit window is the 30 calendar days
   ending today, whatever period is on screen (Q8), so switching periods does
-  not change the line, and a volume whose newest records are old draws no
-  line instead of extending a past trend from today. The capacity answer
-  carries these records on every period.
+  not change the line. Records older than the window are never used, so a
+  past trend is not extended from today. There is no separate age limit on
+  the newest record: the line starts from the volume's newest point, and a
+  mounted volume is sampled whenever the app runs, so that point is from
+  today. The capacity answer carries the window's records on every period.
 - It is drawn only when there are at least 14 daily records in that window
   and used space grew over it. A flat or shrinking trend draws no line rather
   than a line that never ends (DP-02).
@@ -187,11 +189,16 @@ continue from today.
   prediction.
 
 The Storage Wear chart draws the same kind of line (Q9), by the same rules:
-fitted to the daily Storage Health Records of the 30 calendar days ending
-today, drawn only with at least 14 of them and when wear grew, and ending at
-the right edge or at 100%, which is marked. Storage Wear is reported in whole
-percent, so most windows see no step and draw no line. The health periods
-are 30 days and longer, so the window's records are always part of the read.
+fitted to the daily wear values of the 30 calendar days ending today,
+drawn only with at least 14 of them and when wear grew, and ending at the
+right edge or at 100%, which is marked. Only a device that is still present
+draws one, and a record that does not report wear does not count toward the
+14, since health signals are nullable per day. The wear axis, which follows
+the recorded range so that small changes stay visible, also covers the
+projected values, so the line's end stays on the chart. Storage Wear is
+reported in whole percent, so most windows see no step and draw no line. The
+health periods are 30 days and longer, so the window's records are always
+part of the read.
 
 ### Ownership
 
