@@ -17,10 +17,11 @@
         <CreateFolder />
         <File Id="WindowsSensorServiceExe" Source="$(sys.SOURCEFILEDIR)generated\hardware-visualizer-sensors.exe" KeyPath="yes" />
         <ServiceInstall Id="InstallWindowsSensorService" Name="HardwareVisualizerSensors" DisplayName="HardwareVisualizer Sensors" Description="Provides local read-only hardware sensor readings to HardwareVisualizer." Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal" Vital="yes">
-          <!-- SCM restarts a crashed service twice, then leaves it stopped
-               until a day passes without a failure, so a crash that repeats
-               cannot loop. A stop that reports an error is not a crash and
-               is never restarted. -->
+          <!-- SCM restarts a crashed service after its first and second
+               failure and takes no action after that, so a crash that
+               repeats cannot loop. A day without a failure resets the
+               failure count; it does not start a stopped service. A stop
+               that reports an error is not a crash and is never restarted. -->
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="none" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
         </ServiceInstall>
         <ServiceControl Id="ControlWindowsSensorService" Name="HardwareVisualizerSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes" />

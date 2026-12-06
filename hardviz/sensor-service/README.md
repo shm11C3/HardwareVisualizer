@@ -34,8 +34,11 @@ Windows Installer owns service setup and repair. Runtime IPC accepts only
 sensor requests and fixed read-only diagnostics.
 
 The MSI also registers a bounded SCM recovery policy. SCM restarts a crashed
-service twice, then leaves it stopped until a day passes without a failure.
-A stop that reports an error is not a crash and is not restarted.
+service after its first and second failure and takes no action after that:
+the service then stays stopped until it is started again, for example by a
+reboot or an MSI repair. A day without a failure resets the failure count; it
+does not start a stopped service. A stop that reports an error is not a crash
+and is not restarted.
 
 New and upgraded protected MSI installations include it without an opt-in or
 prior-selection registry marker. Its feature follows the required application
