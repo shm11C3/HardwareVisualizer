@@ -11,14 +11,11 @@ import type {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** How often the app samples volume capacity. */
-const SAMPLE_INTERVAL_MS = 10 * 60 * 1000;
-
 /**
  * Two samples further apart than two sampling intervals have a missed pass
  * between them: the app was not running, or the machine slept.
  */
-const SAMPLE_GAP_MS = 2 * SAMPLE_INTERVAL_MS;
+const MISSED_PASS_INTERVALS = 2;
 
 /** One chart point: an instant in milliseconds, or null where there is a gap. */
 export type CapacityPoint = { time: number; used: number | null };
@@ -30,12 +27,14 @@ export type CapacityPoint = { time: number; used: number | null };
  */
 export const samplePoints = (
   samples: VolumeCapacitySample[],
+  sampleIntervalSeconds: number,
 ): CapacityPoint[] => {
+  const gapMs = MISSED_PASS_INTERVALS * sampleIntervalSeconds * 1000;
   const points: CapacityPoint[] = [];
   let previous: number | null = null;
   for (const sample of samples) {
     const time = Date.parse(sample.sampledAt);
-    if (previous != null && time - previous > SAMPLE_GAP_MS) {
+    if (previous != null && time - previous > gapMs) {
       points.push({ time: (previous + time) / 2, used: null });
     }
     points.push({ time, used: sample.usedBytes });
@@ -134,7 +133,7 @@ export const capacityVolumes = (
         totalBytes: volume.totalBytes,
         isCurrent: volume.isCurrent,
         lastRecorded: lastRecorded(volume.lastSampledAt, undefined),
-        points: samplePoints(volume.samples),
+        points: samplePoints(volume.samples, history.sampleIntervalSeconds),
       }))
     : history.volumes.map((volume) => ({
         volumeId: volume.volumeId,

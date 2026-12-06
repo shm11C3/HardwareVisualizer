@@ -34,23 +34,42 @@ const volumeFields = {
 describe("samplePoints", () => {
   it("joins samples one interval apart", () => {
     expect(
-      samplePoints([
-        { sampledAt: "2026-12-05T10:00:00Z", usedBytes: 100 },
-        { sampledAt: "2026-12-05T10:10:00Z", usedBytes: 110 },
-        { sampledAt: "2026-12-05T10:30:00Z", usedBytes: 120 },
-      ]).map((point) => point.used),
+      samplePoints(
+        [
+          { sampledAt: "2026-12-05T10:00:00Z", usedBytes: 100 },
+          { sampledAt: "2026-12-05T10:10:00Z", usedBytes: 110 },
+          { sampledAt: "2026-12-05T10:30:00Z", usedBytes: 120 },
+        ],
+        600,
+      ).map((point) => point.used),
     ).toEqual([100, 110, 120]);
   });
 
   it("breaks the line where a sampling pass was missed", () => {
-    const points = samplePoints([
-      { sampledAt: "2026-12-05T10:00:00Z", usedBytes: 100 },
-      { sampledAt: "2026-12-05T10:30:01Z", usedBytes: 120 },
-    ]);
+    const points = samplePoints(
+      [
+        { sampledAt: "2026-12-05T10:00:00Z", usedBytes: 100 },
+        { sampledAt: "2026-12-05T10:30:01Z", usedBytes: 120 },
+      ],
+      600,
+    );
 
     expect(points.map((point) => point.used)).toEqual([100, null, 120]);
     expect(points[1].time).toBeGreaterThan(points[0].time);
     expect(points[1].time).toBeLessThan(points[2].time);
+  });
+});
+
+describe("samplePoints with another interval", () => {
+  it("reads a gap against the interval the backend samples on", () => {
+    const samples = [
+      { sampledAt: "2026-12-05T10:00:00Z", usedBytes: 100 },
+      { sampledAt: "2026-12-05T10:30:01Z", usedBytes: 120 },
+    ];
+
+    expect(samplePoints(samples, 3_600).map((point) => point.used)).toEqual([
+      100, 120,
+    ]);
   });
 });
 
