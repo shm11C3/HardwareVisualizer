@@ -35,7 +35,7 @@ pub async fn fetch_gpu_temperature(
       .into_iter()
       .map(|t| NameValue {
         name: t.name,
-        value: hardviz_core::utils::formatter::format_temperature(
+        value: format_temperature(
           hardviz_core::enums::settings::TemperatureUnit::Celsius,
           unit.clone(),
           t.value,
@@ -68,4 +68,63 @@ pub async fn fetch_gpu_memory_usage() -> Result<Option<GpuMemoryUsage>, Platform
 
   let core_mem = platform.get_gpu_memory_usage().await?;
   Ok(core_mem.map(GpuMemoryUsage::from))
+}
+
+///
+/// Convert a whole-degree temperature from `current_unit` to the user's
+/// preferred `unit`.
+///
+fn format_temperature(
+  current_unit: hardviz_core::enums::settings::TemperatureUnit,
+  unit: hardviz_core::enums::settings::TemperatureUnit,
+  value: i32,
+) -> i32 {
+  use hardviz_core::enums::settings::TemperatureUnit;
+
+  match (current_unit, unit) {
+    (TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit) => (value * 9 / 5) + 32,
+    (TemperatureUnit::Fahrenheit, TemperatureUnit::Celsius) => (value - 32) * 5 / 9,
+    _ => value,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use hardviz_core::enums::settings::TemperatureUnit;
+
+  #[test]
+  fn test_celsius_to_fahrenheit() {
+    let result =
+      format_temperature(TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit, 100);
+    assert_eq!(result, 212);
+  }
+
+  #[test]
+  fn test_fahrenheit_to_celsius() {
+    let result =
+      format_temperature(TemperatureUnit::Fahrenheit, TemperatureUnit::Celsius, 212);
+    assert_eq!(result, 100);
+  }
+
+  #[test]
+  fn test_celsius_to_fahrenheit_negative() {
+    let result =
+      format_temperature(TemperatureUnit::Celsius, TemperatureUnit::Fahrenheit, -40);
+    assert_eq!(result, -40);
+  }
+
+  #[test]
+  fn test_fahrenheit_to_celsius_negative() {
+    let result =
+      format_temperature(TemperatureUnit::Fahrenheit, TemperatureUnit::Celsius, -40);
+    assert_eq!(result, -40);
+  }
+
+  #[test]
+  fn test_no_conversion() {
+    let result =
+      format_temperature(TemperatureUnit::Celsius, TemperatureUnit::Celsius, 25);
+    assert_eq!(result, 25);
+  }
 }

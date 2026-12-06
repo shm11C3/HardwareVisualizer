@@ -1,7 +1,5 @@
 use std::fmt;
 
-use crate::enums;
-
 const KILOBYTE: u64 = 1024;
 const MEGABYTE: u64 = KILOBYTE * 1024;
 const GIGABYTE: u64 = MEGABYTE * 1024;
@@ -131,29 +129,9 @@ pub fn format_size_with_unit(
   }
 }
 
-#[allow(dead_code)]
-pub fn format_temperature(
-  current_unit: enums::settings::TemperatureUnit,
-  unit: enums::settings::TemperatureUnit,
-  value: i32,
-) -> i32 {
-  match (current_unit, unit) {
-    (
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-    ) => (value * 9 / 5) + 32,
-    (
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-    ) => (value - 32) * 5 / 9,
-    _ => value,
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::enums;
 
   #[test]
   fn test_round() {
@@ -208,60 +186,5 @@ mod tests {
     assert_eq!(SizeUnit::KBytes.to_string(), "KB");
     assert_eq!(SizeUnit::MBytes.to_string(), "MB");
     assert_eq!(SizeUnit::GBytes.to_string(), "GB");
-  }
-
-  #[test]
-  fn test_celsius_to_fahrenheit() {
-    let value = 100;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-      value,
-    );
-    assert_eq!(result, 212);
-  }
-
-  #[test]
-  fn test_fahrenheit_to_celsius() {
-    let value = 212;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, 100);
-  }
-
-  #[test]
-  fn test_celsius_to_fahrenheit_negative() {
-    let value = -40;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Fahrenheit,
-      value,
-    );
-    assert_eq!(result, -40);
-  }
-
-  #[test]
-  fn test_fahrenheit_to_celsius_negative() {
-    let value = -40;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Fahrenheit,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, -40);
-  }
-
-  #[test]
-  fn test_no_conversion() {
-    let value = 25;
-    let result = format_temperature(
-      enums::settings::TemperatureUnit::Celsius,
-      enums::settings::TemperatureUnit::Celsius,
-      value,
-    );
-    assert_eq!(result, 25);
   }
 }
