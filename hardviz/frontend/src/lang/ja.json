@@ -748,6 +748,8 @@
           },
           "used": "使用量",
           "usedOfTotal": "{{total}} 中 {{used}} 使用 ({{percent}}%)",
+          "projected": "最近の傾向の延長",
+          "reachesTotal": "全容量に到達",
           "lastRecorded": "最終記録 {{date}}",
           "noHistory": "この期間のボリューム容量の履歴はありません。",
           "needsNativeDatabase": "ボリューム容量の履歴はネイティブデータベースにのみ記録されます。",

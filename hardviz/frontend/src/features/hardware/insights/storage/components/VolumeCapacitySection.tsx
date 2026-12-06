@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceDot,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { ActionFailure } from "@/components/ActionFailure";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Button } from "@/components/ui/button";
@@ -22,8 +29,11 @@ import { useVolumeCapacityHistory } from "@/features/hardware/insights/storage/h
 import {
   type CapacityChartRange,
   type CapacityVolume,
+  chartPoints,
   isIsolatedPoint,
   latestUsedBytes,
+  projectionEnd,
+  rangeBounds,
   usedPercent,
 } from "@/features/hardware/insights/storage/model/volumeCapacity";
 import {
@@ -42,6 +52,12 @@ import { formatDecimalBytes } from "@/lib/formatter";
 const DEFAULT_PERIOD: CapacityPeriod = "30d";
 const CHART_HEIGHT = 140;
 const CHART_MARGIN = { top: 4, right: 8, bottom: 0, left: 0 };
+/**
+ * The projected line is grey and dotted, so it does not read as recorded
+ * data: the recorded line is broken into dashes wherever the PC slept.
+ */
+const PROJECTION_COLOR = "var(--muted-foreground)";
+const PROJECTION_DASH = "0.5 5";
 
 type DotProps = { cx?: number; cy?: number; index: number };
 
@@ -74,10 +90,14 @@ const axisFormatter = (range: CapacityChartRange) => {
 const tooltipFormatter = (range: CapacityChartRange) =>
   range.kind === "records" ? formatDateKey : formatInstant;
 
-const axisDomain = (range: CapacityChartRange): [number, number] =>
-  range.kind === "samples"
-    ? [range.from, range.to]
-    : [Date.parse(range.since), Date.parse(range.until)];
+/** The shown period, reaching past now when the volume draws a projection. */
+const axisDomain = (
+  range: CapacityChartRange,
+  projected: boolean,
+): [number, number] => {
+  const [start, end] = rangeBounds(range);
+  return [start, projected ? projectionEnd(range) : end];
+};
 
 const VolumeCapacityChart = ({
   volume,
@@ -92,8 +112,13 @@ const VolumeCapacityChart = ({
       label: t("pages.insights.storage.capacity.used"),
       color: "hsl(var(--chart-2))",
     },
+    projected: {
+      label: t("pages.insights.storage.capacity.projected"),
+      color: PROJECTION_COLOR,
+    },
   } satisfies ChartConfig;
-  const data = volume.points;
+  const { projection } = volume;
+  const data = chartPoints(volume);
 
   return (
     <ChartContainer
@@ -107,7 +132,7 @@ const VolumeCapacityChart = ({
           dataKey="time"
           type="number"
           scale="time"
-          domain={axisDomain(range)}
+          domain={axisDomain(range, projection != null)}
           tickFormatter={axisFormatter(range)}
           tickLine={false}
           minTickGap={48}
@@ -129,7 +154,18 @@ const VolumeCapacityChart = ({
                   ? tooltipFormatter(range)(time)
                   : "";
               }}
-              formatter={(value) => formatDecimalBytes(Number(value))}
+              formatter={(value, name) => (
+                <div className="flex w-full items-center justify-between gap-3">
+                  <span className="text-muted-foreground">
+                    {name === "projected"
+                      ? config.projected.label
+                      : config.used.label}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatDecimalBytes(Number(value))}
+                  </span>
+                </div>
+              )}
             />
           }
         />
@@ -154,8 +190,69 @@ const VolumeCapacityChart = ({
           connectNulls={false}
           isAnimationActive={false}
         />
+        {projection != null && (
+          <Line
+            type="linear"
+            dataKey="projected"
+            stroke="var(--color-projected)"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeDasharray={PROJECTION_DASH}
+            dot={false}
+            connectNulls
+            isAnimationActive={false}
+          />
+        )}
+        {projection?.reachesTotal && (
+          <ReferenceDot
+            x={projection.to.time}
+            y={projection.to.used}
+            r={3}
+            fill="var(--color-projected)"
+            stroke="none"
+            ifOverflow="visible"
+          />
+        )}
       </LineChart>
     </ChartContainer>
+  );
+};
+
+/**
+ * Names the dashed line a projection of the recent trend, never a
+ * prediction, and the dot where it reaches the total size.
+ */
+const ProjectionLegend = ({ reachesTotal }: { reachesTotal: boolean }) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="mt-1 flex flex-wrap gap-x-4 text-xs text-muted-foreground"
+      data-testid="volume-capacity-projection-legend"
+    >
+      <span className="inline-flex items-center gap-1.5">
+        <svg width="16" height="2" aria-hidden="true">
+          <line
+            x1="0"
+            y1="1"
+            x2="16"
+            y2="1"
+            stroke={PROJECTION_COLOR}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={PROJECTION_DASH}
+          />
+        </svg>
+        {t("pages.insights.storage.capacity.projected")}
+      </span>
+      {reachesTotal && (
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="6" height="6" aria-hidden="true">
+            <circle cx="3" cy="3" r="3" fill={PROJECTION_COLOR} />
+          </svg>
+          {t("pages.insights.storage.capacity.reachesTotal")}
+        </span>
+      )}
+    </div>
   );
 };
 
@@ -201,6 +298,9 @@ const VolumeCapacityCard = ({
         )}
       </div>
       <VolumeCapacityChart volume={volume} range={range} />
+      {volume.projection != null && (
+        <ProjectionLegend reachesTotal={volume.projection.reachesTotal} />
+      )}
     </div>
   );
 };

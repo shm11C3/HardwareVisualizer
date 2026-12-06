@@ -748,6 +748,8 @@
           },
           "used": "Used",
           "usedOfTotal": "{{used}} of {{total}} used ({{percent}}%)",
+          "projected": "Projection of the recent trend",
+          "reachesTotal": "Reaches the total size",
           "lastRecorded": "Last recorded {{date}}",
           "noHistory": "No volume capacity history in this period.",
           "needsNativeDatabase": "Volume capacity history is recorded only in the native database.",
