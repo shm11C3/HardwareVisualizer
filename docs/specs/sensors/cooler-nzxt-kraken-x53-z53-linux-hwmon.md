@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only coolant temperature, pump RPM and, where the cooler has a fan header, fan RPM for the NZXT Kraken X53, X63, X73 (USB `1E71:2007`, `1E71:2014`), Z53, Z63, Z73 (`1E71:3008`), Kraken 2023 (`1E71:300E`), Kraken 2023 Elite (`1E71:300C`) and Kraken 2024 Elite (`1E71:3012`) through an already bound Linux `nzxt-kraken3` hwmon endpoint. Records, per identity, whether the driver serves values from reports the cooler sends on its own or asks the cooler for each refresh, the commands the driver sends at bind and reset-resume, coexistence and kernel availability. PWM, duty curves, lighting, LCD, firmware version, Linux `hidraw` access and Windows direct HID access are out of scope or Unsupported. The NZXT Smart Device V2 and RGB & Fan Controller (`nzxt-smart2`) are recorded with blockers and stay Unsupported. No pump, fan, lighting, LCD or firmware command is in scope. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
@@ -37,6 +37,7 @@ request to the cooler.
 | S11 | [Corsair HXi/RMi specification](psu-corsair-hxi-rmi-linux-hwmon.md) revision 1 (commit `7769e99a`), Read procedure step 5, Sources S5 and S6, and Per-read transactions | Repository specification. The stop rule below follows the same product policy. Reused for the lead-only fact that the hwmon core serializes attribute reads of one hwmon device from v6.19 (S5, S6 there). |
 | S12 | Linux [`drivers/hwmon/hwmon.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c), Git blob `10d2df3efdfaeedf269a9535d007a15324d3659a`, attribute and label show paths | **lead-only (copyleft)**: the hwmon core holds one per-device lock across every attribute read, including label reads, and waits for it without interruption. |
 | S13 | Linux [`drivers/hid/usbhid/hid-core.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hid/usbhid/hid-core.c) (blob `96b0181cf8194fd6a90a2af3edc434d92b7ca5ea`, output report path), [`drivers/usb/core/message.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/usb/core/message.c) (blob `0cd6dd2b6334bc6025d89f6ed199639393cf229c`, synchronous interrupt transfer) and [`include/linux/usb.h` at v7.3](https://github.com/torvalds/linux/blob/v7.3/include/linux/usb.h) (blob `49ab8dbb885f65d262259a1cae938b7ab20998a0`, control set timeout) | **lead-only (copyleft)**: a HID output report on a USB device with an interrupt OUT endpoint is sent as a synchronous interrupt transfer that waits up to 5000 ms for completion, without interruption; a device without an interrupt OUT endpoint fails the send at once. |
+| S14 | Maintainer-collected local hardware evidence, 2026-12-06: [`2026-12-06-nzxt-kraken-elite-windows-hid.md`](../../development/sensor-handoff/evidence/2026-12-06-nzxt-kraken-elite-windows-hid.md) and its raw reports (PR [#2994](https://github.com/shm11C3/HardwareVisualizer/pull/2994), commit `e4a05e6e`), and the [NZXT Kraken 2023 Elite Windows HID specification](cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, section Status report (facts) | Primary hardware observation on Windows: 60 status reports (report ID `0x75`) from a Kraken 2023 Elite (`1E71:300C`) answering NZXT CAM 4.76.9, whose coolant, pump and fan bytes decode with the offsets below to values CAM displayed. Not an observation of the Linux driver. |
 
 ## Evidence
 
@@ -98,10 +99,10 @@ gates; Open question 7 records what that admits.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Linux, already bound `nzxt-kraken3` endpoint, stream group (`1E71:2007`, `1E71:2014`): `temp1`, `fan1` | Public ABI: S1, S10 (S2 there). Lead-only S2: USB match, driver name `nzxt_kraken3`, hwmon name `x53`, labels and visibility, status report decode, two-second staleness in jiffies and its errors, the first-report wait at bind, initialization commands sent by the kernel at bind and reset-resume, no command at read or unbind, `hidraw` retention. Lead-only S3: availability since v6.9 and an unchanged read path through v7.3. Lead-only S4: driver directory name, report delivery to the driver and `hidraw`. Lead-only S5: the interval byte encoding and the hwmon-first behavior of liquidctl. Lead-only S10 (S14 there): jiffies exclude suspended time, which the resume rule depends on. Independent observations S9 `9a96e1449e`, `a2f9603dff`, `fcb2f540af`, `89df77f290`, `dd80673855` (kernels 6.9.5 to 6.17.7, five boards) corroborate identity `1E71:2014`, the chip name, the HID adapter, both labels, the absent fan channel and plausible values; none is maintainer-accepted. No observation of `1E71:2007`. No maintainer-accepted hardware dump exists. | Experimental |
-| Linux, same driver, query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`): `temp1`, `fan1`, `fan2` | Everything in the row above that is not stream-group specific, with hwmon names `z53`, `kraken2023`, `kraken2023elite`, `kraken2024elite`. Lead-only S2: a read that finds the cached values older than two seconds makes the driver send one status request, a synchronous USB transfer of up to 5 s, and then wait up to two seconds for the status report; readers queued behind a successful request share it, while a failed request leaves the cache old for the next reader; a fault report makes every later read send a request. Lead-only S12, S13 (and S11 for v6.19): the 5 s uninterruptible send and the hwmon core lock that serializes all reads of the endpoint. Lead-only S5: that request is the cooler's "get cooling info" operation, the response is the status report, and liquidctl uses the same request for its own monitoring. Lead-only S3: availability v6.9 (`3008`), v6.10 (`300E`, `300C`), v7.3 (`3012`). Independent observation S9 `61ee943f7d` (kernel 6.14.2) corroborates identity `1E71:300C`, the chip name `kraken2023elite`, all three labels and plausible values; it is not maintainer-accepted. No observation of `3008`, `300E` or `3012`. See Open question 1 for the request's side effects. | Experimental |
+| Linux, same driver, query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`): `temp1`, `fan1`, `fan2` | Everything in the row above that is not stream-group specific, with hwmon names `z53`, `kraken2023`, `kraken2023elite`, `kraken2024elite`. Lead-only S2: a read that finds the cached values older than two seconds makes the driver send one status request, a synchronous USB transfer of up to 5 s, and then wait up to two seconds for the status report; readers queued behind a successful request share it, while a failed request leaves the cache old for the next reader; a fault report makes every later read send a request. Lead-only S12, S13 (and S11 for v6.19): the 5 s uninterruptible send and the hwmon core lock that serializes all reads of the endpoint. Lead-only S5: that request is the cooler's "get cooling info" operation, the response is the status report, and liquidctl uses the same request for its own monitoring. Lead-only S3: availability v6.9 (`3008`), v6.10 (`300E`, `300C`), v7.3 (`3012`). Independent observation S9 `61ee943f7d` (kernel 6.14.2) corroborates identity `1E71:300C`, the chip name `kraken2023elite`, all three labels and plausible values; it is not maintainer-accepted. No observation of `3008`, `300E` or `3012`. S14 (Windows, `1E71:300C`) corroborates the coolant, pump and fan byte offsets of the status report by value; it does not observe the Linux driver. See Open question 1 for the request's side effects. | Experimental |
 | `pwm1`, `pwm2`, `pwmN_enable`, `tempN_auto_pointM_pwm`, debugfs | Writable control attributes and the firmware version (S1, S2). | Not read and never written. |
 | Linux `hidraw` access to these identities | The bound driver owns initialization and the status exchange; a second host shares the report stream (S4). | Unsupported |
-| Windows direct HID access to these identities | Stream group needs host initialization writes, query group needs a host status request for every reading (S2, S5), and CAM needs exclusive access (S10). | Unsupported |
+| Windows direct HID access to these identities | Stream group needs host initialization writes, query group needs a host status request for every reading (S2, S5), and CAM needs exclusive access (S10). Exception for `1E71:300C`: a passive read that sends nothing and decodes the status responses to CAM's requests is specified in the Kraken 2023 Elite Windows HID specification (S14). | Unsupported, except as stated in S14 for `1E71:300C` |
 | Kraken 2024 Plus, Smart Device V2 family, other NZXT identities | See Generation inventory. | Unsupported |
 
 ## Status report (facts)
@@ -112,7 +113,7 @@ ID at byte 0.
 | Byte offset | Meaning | Encoding | Source |
 | --- | --- | --- | --- |
 | 0 | Report ID | `0x75` | S2, S5 |
-| 1 | Operation echo | `0x01` | S5 |
+| 1 | Operation echo | `0x01` per S5; S14 shows `0x02` in reports answering CAM (Open question 14). Neither the driver nor this scope uses it | S5, S14 |
 | 15 | Coolant temperature, whole degrees Celsius | unsigned 8-bit | S2, S5 |
 | 16 | Coolant temperature, tenths of a degree | unsigned 8-bit | S2, S5 |
 | 17–18 | Pump speed | unsigned 16-bit, little-endian, RPM | S2, S5 |
@@ -380,6 +381,14 @@ exclusive access and loses its connection when another program grabs
 the device (S10, source S10 there); the Windows HID facts and the open CAM
 questions of S10 apply unchanged.
 
+For `1E71:300C` only, local evidence (S14) shows that a standard user
+can hold a shared read-only handle on the cooler's HID collection while
+CAM 4.76.9 runs, receives the status responses to CAM's requests
+without sending anything, and does not disturb CAM. The Kraken 2023
+Elite Windows HID specification (S14) builds an Experimental passive
+scope on that. It covers no other identity, and it is not a Linux
+`hidraw` path.
+
 ## Safety notes
 
 - The Linux path reads sysfs attributes only. It writes no sysfs
@@ -392,7 +401,7 @@ questions of S10 apply unchanged.
   duty, curve, lighting, LCD or firmware command.
 - Never read or write `pwm1`, `pwm2`, `pwmN_enable` or a curve
   attribute in this revision.
-- Windows: do not open the device.
+- Windows: this scope opens no device. The `1E71:300C` passive read of S14 is governed by that specification.
 
 ## Synthetic fixture acceptance
 
@@ -527,9 +536,17 @@ endpoint's first-observation hold of the resume rule has ended.
     The roles are coolant temperature, pump speed and fan speed, as for
     S10. How a query-group fan header with an empty reading is shown is
     decided in the implementation design review.
+14. Non-blocking for #2527 Linux hwmon scope: neither the driver nor
+    this scope reads byte 1 of the status report.
+    S5 gives byte 1 as `0x01`. In S14 every status report answering
+    NZXT CAM on `1E71:300C` has `0x02` there, with the coolant, pump and
+    fan bytes at the offsets above. Whether byte 1 echoes a byte of the
+    request, and whether reports answering the driver's request carry
+    `0x01`, is not observed.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-29 | Initial version. Propose Implementation-ready for two Experimental Linux `nzxt-kraken3` hwmon scopes: the stream group (`1E71:2007`, `1E71:2014`; coolant and pump, no device traffic on read) and the query group (`1E71:3008`, `1E71:300E`, `1E71:300C`, `1E71:3012`; coolant, pump and fan, at most one driver status request per sample without other readers and at most two with them). Record the status report layout, the commands the kernel sends at bind, reset-resume and on query-group reads, kernel availability per identity, coexistence with liquidctl, CoolerControl and CAM, the stop rules on any read error and on any read longer than 1 s, the 10 s per-sample deadline and the off-UI sampling design with one outstanding sample per endpoint, the separate 5 s USB send and 2 s response timeouts and the unbounded wait behind other readers, and reuse of the Kraken X42–X72 rev 2 resume rule. Keep `nzxt-smart2` Unsupported with two blockers, and give the Kraken 2024 Plus and every other #2527 generation a disposition. |
+| 2 | 2026-12-06 | Add S14, local Windows evidence for the Kraken 2023 Elite (`1E71:300C`) with NZXT CAM 4.76.9, and the Windows passive-read specification built on it. The query-group row records that S14 corroborates the coolant, pump and fan offsets by value. Status-report byte 1 is `0x02` in S14 against `0x01` in S5, recorded as Open question 14; nothing reads that byte. The Windows row and Windows notes point to the new scope for `1E71:300C`. The Linux scopes, gates and read procedure are unchanged. |
