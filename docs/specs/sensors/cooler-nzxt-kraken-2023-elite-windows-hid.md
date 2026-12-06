@@ -184,11 +184,13 @@ Why these bounds:
 - The HID class driver buffers reports for a reader that has no read
   pending and drops them when its buffer overflows (S2, S3). Keeping a
   read pending and closing the handle when readings are not requested
-  keeps buffered, older reports from being decoded later. The 50 ms
+  limits how long older reports can wait in the handle's queue. The 50 ms
   floor in step 5 discards a report that completes at once, which is
   what a report already queued for the handle does, and the 3 s ceiling
   discards a report whose completion was observed too late to bound its
-  age. A discarded `0x75` report counts as a lost response.
+  age. A discarded `0x75` report counts as a lost response. A queued
+  older report can still be accepted when the reader observes its
+  completion 50 ms or more after issuing the read (Open question 13).
 
 Cadence and cost: the application causes no device traffic. The values
 change as often as the polling program asks, once a second with CAM
