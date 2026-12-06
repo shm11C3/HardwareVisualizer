@@ -876,10 +876,14 @@ fn is_descendant_snapshot(
 
     // A child cannot start before its parent. When it did, the recorded
     // parent PID belonged to an earlier process that exited and Windows gave
-    // the PID to this one, so the link is stale.
-    match processes.get(&parent_pid) {
-      Some(parent) if parent.start_time > process.start_time => return false,
-      _ => {}
+    // the PID to this one, so the link is stale. sysinfo reports 0 when it
+    // cannot open a process handle, so only compare known start times.
+    if let Some(parent) = processes.get(&parent_pid)
+      && process.start_time != 0
+      && parent.start_time != 0
+      && parent.start_time > process.start_time
+    {
+      return false;
     }
 
     if parent_pid == root_pid {
@@ -1280,6 +1284,29 @@ mod tests {
       (
         pid(13),
         started_at(snapshot(Some(pid(12)), 30, 0.0, "leftover-child.exe"), 41),
+      ),
+    ]);
+
+    let tracked = tracker().tracked_pids_from_snapshots(&processes);
+
+    assert_eq!(tracked, HashSet::from([pid(10), pid(11)]));
+  }
+
+  #[test]
+  fn descendant_detection_keeps_children_with_an_unknown_start_time() {
+    let started_at = |mut process: ProcessSnapshot, start_time: u64| {
+      process.start_time = start_time;
+      process
+    };
+    // sysinfo reports a start time of 0 when it cannot open the process.
+    let processes = HashMap::from([
+      (
+        pid(10),
+        started_at(snapshot(None, 50, 20.0, "hardware-visualizer.exe"), 100),
+      ),
+      (
+        pid(11),
+        started_at(snapshot(Some(pid(10)), 10, 0.0, "protected-child.exe"), 0),
       ),
     ]);
 
