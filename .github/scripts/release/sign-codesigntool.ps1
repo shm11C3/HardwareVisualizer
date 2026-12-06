@@ -67,21 +67,24 @@ try {
   Write-Host "Signing with CodeSignTool: $absInput"
 
   # CodeSignTool.bat can only run from inside its own directory.
+  # Keep its output: CodeSignTool reports errors on standard output, and Tauri
+  # shows only this script's error stream when a signing command fails.
   Push-Location $toolDir
   try {
-    & ".\CodeSignTool.bat" @signArgs
+    $toolOutput = @(& ".\CodeSignTool.bat" @signArgs 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
   }
   finally {
     Pop-Location
   }
+  $toolOutput | ForEach-Object { Write-Host $_ }
 
   $signedFile = Join-Path $outDir ([System.IO.Path]::GetFileName($signInput))
 
   # CodeSignTool sometimes exits 0 while printing an error and producing no output,
   # so verify the signed artifact actually exists before trusting the result.
   if ($code -ne 0 -or -not (Test-Path -LiteralPath $signedFile -PathType Leaf)) {
-    throw "CodeSignTool failed (exit code $code) for: $absInput"
+    throw "CodeSignTool failed (exit code $code) for: $absInput`n$($toolOutput -join "`n")"
   }
 
   Move-Item -LiteralPath $signedFile -Destination $absInput -Force
