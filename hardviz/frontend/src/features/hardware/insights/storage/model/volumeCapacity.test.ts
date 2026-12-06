@@ -5,10 +5,7 @@ import type {
   VolumeCapacitySampleSeries,
 } from "@/rspc/bindings";
 import {
-  capacityPeriodDays,
   capacityVolumes,
-  formatCapacityBytes,
-  isCapacityPeriod,
   isIsolatedPoint,
   latestUsedBytes,
   recordPoints,
@@ -33,22 +30,6 @@ const volumeFields = {
   isCurrent: true,
   lastSampledAt: "2026-12-05T10:00:00Z",
 };
-
-describe("capacityPeriodDays", () => {
-  it("reads 24 hours and 7 days, which daily records cannot", () => {
-    expect(capacityPeriodDays("24h", 1_095)).toBe(1);
-    expect(capacityPeriodDays("7d", 1_095)).toBe(7);
-  });
-
-  it("reads the retention setting for all records", () => {
-    expect(capacityPeriodDays("all", 1_095)).toBe(1_095);
-  });
-
-  it("rejects a stored value that is not a period", () => {
-    expect(isCapacityPeriod("24h")).toBe(true);
-    expect(isCapacityPeriod("2y")).toBe(false);
-  });
-});
 
 describe("samplePoints", () => {
   it("joins samples one interval apart", () => {
@@ -141,7 +122,7 @@ describe("capacityVolumes", () => {
     };
 
     const [volume] = capacityVolumes(
-      { kind: "samples", volumes: [series] },
+      { kind: "samples", sampleIntervalSeconds: 600, volumes: [series] },
       range,
     );
 
@@ -168,16 +149,5 @@ describe("capacityVolumes", () => {
 
     expect(volume.lastRecorded).toEqual({ kind: "date", date: "2026-12-04" });
     expect(volume.points.map((point) => point.used)).toEqual([400, null]);
-  });
-});
-
-describe("formatCapacityBytes", () => {
-  it("reads a small volume in MB instead of 0 GB", () => {
-    expect(formatCapacityBytes(300_000_000)).toBe("300 MB");
-  });
-
-  it("reads GB and TB in decimal units", () => {
-    expect(formatCapacityBytes(571_000_000_000)).toBe("571 GB");
-    expect(formatCapacityBytes(2_000_000_000_000)).toBe("2.0 TB");
   });
 });

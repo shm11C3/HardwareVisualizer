@@ -51,3 +51,20 @@ export function formatBytesBigint(bytes?: bigint) {
 
   return `${intPart.toString()}.${frac.toString()} ${units[Number(unit)]}`;
 }
+
+const BYTES_PER_MB = 1_000_000;
+const BYTES_PER_GB = 1_000_000_000;
+const BYTES_PER_TB = 1_000_000_000_000;
+
+/**
+ * A byte count in decimal units (1 GB = 10^9 bytes), the ones drive makers
+ * state sizes in: TB to one decimal, GB and MB whole. Below 1 GB it reads in
+ * MB, so a small size does not read as 0 GB.
+ */
+export const formatDecimalBytes = (bytes: number) => {
+  if (bytes >= BYTES_PER_TB) return `${(bytes / BYTES_PER_TB).toFixed(1)} TB`;
+  if (bytes >= BYTES_PER_GB) {
+    return `${Math.round(bytes / BYTES_PER_GB).toLocaleString()} GB`;
+  }
+  return `${Math.round(bytes / BYTES_PER_MB).toLocaleString()} MB`;
+};

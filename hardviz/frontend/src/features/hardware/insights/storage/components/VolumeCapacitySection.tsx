@@ -21,21 +21,23 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useVolumeCapacityHistory } from "@/features/hardware/insights/storage/hooks/useVolumeCapacityHistory";
 import {
   type CapacityChartRange,
-  type CapacityPeriod,
   type CapacityVolume,
-  capacityPeriodDays,
-  capacityPeriods,
-  formatCapacityBytes,
-  isCapacityPeriod,
   isIsolatedPoint,
   latestUsedBytes,
   usedPercent,
-} from "@/features/hardware/insights/storage/utils/volumeCapacity";
+} from "@/features/hardware/insights/storage/model/volumeCapacity";
+import {
+  type CapacityPeriod,
+  capacityPeriodDays,
+  capacityPeriods,
+  isCapacityPeriod,
+} from "@/features/hardware/insights/storage/types";
 import {
   useDatabaseConversionSettings,
   useOffersDatabaseConversionSettings,
 } from "@/hooks/navigation/useDatabaseConversionSettings";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
+import { formatDecimalBytes } from "@/lib/formatter";
 
 const DEFAULT_PERIOD: CapacityPeriod = "30d";
 const CHART_HEIGHT = 140;
@@ -116,7 +118,7 @@ const VolumeCapacityChart = ({
           tickLine={false}
           fontSize={11}
           domain={[0, volume.totalBytes]}
-          tickFormatter={(value: number) => formatCapacityBytes(value)}
+          tickFormatter={(value: number) => formatDecimalBytes(value)}
         />
         <ChartTooltip
           content={
@@ -127,7 +129,7 @@ const VolumeCapacityChart = ({
                   ? tooltipFormatter(range)(time)
                   : "";
               }}
-              formatter={(value) => formatCapacityBytes(Number(value))}
+              formatter={(value) => formatDecimalBytes(Number(value))}
             />
           }
         />
@@ -191,8 +193,8 @@ const VolumeCapacityCard = ({
         {used != null && (
           <span className="text-sm text-muted-foreground tabular-nums">
             {t("pages.insights.storage.capacity.usedOfTotal", {
-              used: formatCapacityBytes(used),
-              total: formatCapacityBytes(volume.totalBytes),
+              used: formatDecimalBytes(used),
+              total: formatDecimalBytes(volume.totalBytes),
               percent: usedPercent(used, volume.totalBytes),
             })}
           </span>

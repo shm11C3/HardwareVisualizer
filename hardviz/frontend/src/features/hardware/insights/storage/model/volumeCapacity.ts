@@ -1,48 +1,13 @@
+/**
+ * Storage Insight's volume capacity model: turns a capacity history read
+ * into one chart series per volume, with gaps where a sampling pass or a day
+ * is missing.
+ */
 import type {
   VolumeCapacityHistory,
   VolumeCapacityRecord,
   VolumeCapacitySample,
 } from "@/rspc/bindings";
-
-/**
- * The capacity section's periods. Periods up to 30 days read the
- * 10-minute samples, so unlike Storage Health they include 24 hours and
- * 7 days; longer ones read the daily records.
- */
-export const capacityPeriods = [
-  "24h",
-  "7d",
-  "30d",
-  "90d",
-  "1y",
-  "all",
-] as const;
-
-export type CapacityPeriod = (typeof capacityPeriods)[number];
-
-export const isCapacityPeriod = (value: unknown): value is CapacityPeriod =>
-  capacityPeriods.includes(value as CapacityPeriod);
-
-const fixedCapacityPeriodDays: Record<
-  Exclude<CapacityPeriod, "all">,
-  number
-> = {
-  "24h": 1,
-  "7d": 7,
-  "30d": 30,
-  "90d": 90,
-  "1y": 365,
-};
-
-/**
- * `all` reads the whole retained range. Daily capacity records share the
- * Storage Health retention setting.
- */
-export const capacityPeriodDays = (
-  period: CapacityPeriod,
-  retentionDays: number,
-): number =>
-  period === "all" ? retentionDays : fixedCapacityPeriodDays[period];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -186,23 +151,6 @@ export const capacityVolumes = (
 /** The share of the volume in use, in whole percent. */
 export const usedPercent = (used: number, total: number) =>
   total > 0 ? Math.round((used / total) * 100) : 0;
-
-const BYTES_PER_MB = 1_000_000;
-const BYTES_PER_GB = 1_000_000_000;
-const BYTES_PER_TB = 1_000_000_000_000;
-
-/**
- * Volume sizes in decimal units, as drive makers and the dashboard state
- * them. Below 1 GB it reads in MB, so a small fixed volume such as an EFI
- * partition does not read as 0 GB.
- */
-export const formatCapacityBytes = (bytes: number) => {
-  if (bytes >= BYTES_PER_TB) return `${(bytes / BYTES_PER_TB).toFixed(1)} TB`;
-  if (bytes >= BYTES_PER_GB) {
-    return `${Math.round(bytes / BYTES_PER_GB).toLocaleString()} GB`;
-  }
-  return `${Math.round(bytes / BYTES_PER_MB).toLocaleString()} MB`;
-};
 
 /** The instants a samples read covers: the same window the backend reads. */
 export const sampleWindow = (periodDays: number, now: number) => ({

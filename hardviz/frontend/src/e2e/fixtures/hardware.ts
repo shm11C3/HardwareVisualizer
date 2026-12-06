@@ -763,6 +763,7 @@ export const buildVolumeCapacityHistoryFixture = (
     );
     return {
       kind: "samples",
+      sampleIntervalSeconds: CAPACITY_SAMPLE_INTERVAL_MS / 1000,
       volumes: capacityFixtureVolumes
         .map((volume) => ({
           ...volumeFields(volume),

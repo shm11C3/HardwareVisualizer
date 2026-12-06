@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { periodRange } from "@/features/hardware/insights/storage/utils/storageHistory";
 import {
   type CapacityChartRange,
   type CapacityVolume,
   capacityVolumes,
   sampleWindow,
-} from "@/features/hardware/insights/storage/utils/volumeCapacity";
+} from "@/features/hardware/insights/storage/model/volumeCapacity";
+import { periodRange } from "@/features/hardware/insights/storage/utils/storageHistory";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
