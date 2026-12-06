@@ -169,17 +169,6 @@ pub fn format_size_with_unit(
   }
 }
 
-///
-/// ## Format vendor name
-///
-pub fn format_vendor_name(vendor_id: &str) -> String {
-  match vendor_id {
-    "GenuineIntel" => "Intel".to_string(),
-    "AuthenticAMD" => "AMD".to_string(),
-    _ => vendor_id.to_string(),
-  }
-}
-
 #[allow(dead_code)]
 pub fn format_temperature(
   current_unit: enums::settings::TemperatureUnit,
@@ -252,13 +241,6 @@ mod tests {
         unit: SizeUnit::Bytes
       }
     );
-  }
-
-  #[test]
-  fn test_format_vendor_name() {
-    assert_eq!(format_vendor_name("GenuineIntel"), "Intel");
-    assert_eq!(format_vendor_name("AuthenticAMD"), "AMD");
-    assert_eq!(format_vendor_name("UnknownVendor"), "UnknownVendor");
   }
 
   #[test]

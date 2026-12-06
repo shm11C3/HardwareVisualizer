@@ -27,7 +27,7 @@ pub fn get_cpu_info(
   // Collect CPU information
   let cpu_info = models::hardware::CpuInfo {
     name: cpus[0].brand().to_string(),
-    vendor: utils::formatter::format_vendor_name(cpus[0].vendor_id()),
+    vendor: format_vendor_name(cpus[0].vendor_id()),
     core_count: sysinfo::System::physical_core_count().unwrap_or(0) as u32,
     clock: cpus[0].frequency() as u32,
     clock_unit: "MHz".to_string(),
@@ -35,6 +35,19 @@ pub fn get_cpu_info(
   };
 
   Ok(cpu_info)
+}
+
+///
+/// ## Format vendor name
+///
+/// Maps a CPUID vendor identification string to the short vendor name.
+///
+fn format_vendor_name(vendor_id: &str) -> String {
+  match vendor_id {
+    "GenuineIntel" => "Intel".to_string(),
+    "AuthenticAMD" => "AMD".to_string(),
+    _ => vendor_id.to_string(),
+  }
 }
 
 pub fn get_storage_info() -> Result<Vec<models::hardware::StorageInfo>, String> {
@@ -173,6 +186,13 @@ pub fn read_interface_link_rates() -> Vec<crate::platform::link_speed::Interface
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn test_format_vendor_name() {
+    assert_eq!(format_vendor_name("GenuineIntel"), "Intel");
+    assert_eq!(format_vendor_name("AuthenticAMD"), "AMD");
+    assert_eq!(format_vendor_name("UnknownVendor"), "UnknownVendor");
+  }
 
   fn capacity(
     total_bytes: u64,
