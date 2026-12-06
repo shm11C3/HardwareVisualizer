@@ -194,8 +194,14 @@ never as a count of its users.
   kept as time series and contain no tokens.
 - Published results: the project website shows aggregate tables only. Any
   breakdown with fewer than 20 installations is suppressed.
-- The D1 processing location and the service's source are documented in the
-  service repository, and this page links to both before release.
+- The D1 database runs in Cloudflare's Asia-Pacific region. No D1
+  jurisdiction is set, so this is where the database runs and stores its
+  data, not a data-locality guarantee. Read replication is disabled, so the
+  database has no copies in other regions. The service repository documents
+  the
+  [processing location](https://github.com/shm11C3/hardviz-product-analytics#processing-location)
+  and holds the service's
+  [source](https://github.com/shm11C3/hardviz-product-analytics/tree/main/src).
 
 ## Where to look
 
