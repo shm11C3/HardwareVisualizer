@@ -158,6 +158,16 @@ function Stop-TestServiceProcess {
   Start-Sleep -Milliseconds ($restartDelayMilliseconds + $recoveryMarginMilliseconds)
 }
 
+# Stop-Service returns once the service reports SERVICE_STOPPED, but the process
+# keeps its executable open until it has finished exiting after that report.
+$processExitTimeoutSeconds = 30
+function Stop-TestService {
+  $processId = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").ProcessId
+  Stop-Service -Name $serviceName
+  Wait-Process -Id $processId -Timeout $processExitTimeoutSeconds -ErrorAction SilentlyContinue
+  Assert (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "The stopped sensor service process did not exit"
+}
+
 try {
   Invoke-TestMsi ('/i "{0}" INSTALLDIR="{1}"' -f $package, $installDir) 'install'
   Assert-TestServiceRunning
@@ -174,12 +184,12 @@ try {
   Invoke-TestMsi $repair 'stopped-service'
   Assert-TestServiceRunning
 
-  Stop-Service -Name $serviceName
+  Stop-TestService
   Remove-Item -LiteralPath $serviceExe
   Invoke-TestMsi $repair 'missing-executable'
   Assert-TestServiceRunning
 
-  Stop-Service -Name $serviceName
+  Stop-TestService
   sc.exe delete $serviceName
   Assert ($LASTEXITCODE -eq 0) "Could not simulate a missing service registration"
   Invoke-TestMsi $repair 'missing-registration'
