@@ -1,6 +1,6 @@
 use hardviz_persistence::database::dispatch::NativeOnly;
 use hardviz_persistence::volume_capacity::{
-  VolumeCapacityHistory as CoreVolumeCapacityHistory,
+  VOLUME_CAPACITY_SAMPLE_INTERVAL, VolumeCapacityHistory as CoreVolumeCapacityHistory,
   VolumeCapacityRecordPoint as CoreVolumeCapacityRecordPoint,
   VolumeCapacitySamplePoint as CoreVolumeCapacitySamplePoint,
   VolumeCapacitySeries as CoreVolumeCapacitySeries,
@@ -60,11 +60,14 @@ pub struct VolumeCapacityRecordSeries {
   pub records: Vec<VolumeCapacityRecord>,
 }
 
-/// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, daily records for longer ones. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
+/// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum VolumeCapacityHistory {
+  #[serde(rename_all = "camelCase")]
   Samples {
+    #[specta(type = f64)]
+    sample_interval_seconds: u64,
     volumes: Vec<VolumeCapacitySampleSeries>,
   },
   Records {
@@ -78,6 +81,7 @@ impl From<NativeOnly<CoreVolumeCapacityHistory>> for VolumeCapacityHistory {
     match history {
       NativeOnly::Available(CoreVolumeCapacityHistory::Samples(volumes)) => {
         Self::Samples {
+          sample_interval_seconds: VOLUME_CAPACITY_SAMPLE_INTERVAL.as_secs(),
           volumes: volumes.into_iter().map(sample_series).collect(),
         }
       }
@@ -174,6 +178,7 @@ mod tests {
       serde_json::to_value(history).unwrap(),
       serde_json::json!({
         "kind": "samples",
+        "sampleIntervalSeconds": 600,
         "volumes": [{
           "volumeId": "volume:hmac-sha256:v1:00",
           "mountPoint": "C:\\",
