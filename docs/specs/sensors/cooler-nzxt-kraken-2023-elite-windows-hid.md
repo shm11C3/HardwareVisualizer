@@ -144,7 +144,8 @@ CAM screenshot.
    empty when the read was issued. A shorter wait means the report may
    already have been waiting in the handle's queue, so its age is
    unknown; a longer one means its age can exceed 3 s. Either report is
-   ignored and changes nothing.
+   ignored and changes nothing. The window does not exclude every
+   queued report; Open question 13 records the remaining case.
 6. Decode an accepted report into one set of values that replaces the
    previous set:
    - Coolant: byte 15 + byte 16 / 10 °C. If byte 16 is above 9, the
@@ -362,4 +363,4 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-12-06 | Initial version. Propose Implementation-ready for one Experimental Windows scope: a passive, shared read-only open of the `1E71:300C` vendor-defined HID collection that decodes the `0x75` variant `0x02` status responses produced by another program's requests, in practice NZXT CAM, and sends nothing. Record the Windows device inventory, the observed report variant, the decode with a value cross-check against CAM (E1), the 3 s freshness and release bounds measured from the time each read was issued, the 50 ms to 3 s read-wait window that rejects reports of unknown age, per-channel plausibility, the 30 s retry delay, the open-order argument and every remaining unknown as a non-blocking Open question. Duty is decoded but not published. |
+| 1 | 2026-12-06 | Initial version. Propose Implementation-ready for one Experimental Windows scope: a passive, shared read-only open of the `1E71:300C` vendor-defined HID collection that decodes the `0x75` variant `0x02` status responses produced by another program's requests, in practice NZXT CAM, and sends nothing. Record the Windows device inventory, the observed report variant, the decode with a value cross-check against CAM (E1), the 3 s freshness and release bounds measured from the time each read was issued, the 50 ms to 3 s read-wait window that rejects reports completing at once or observed late (a queued report observed 50 ms or later can still pass, Open question 13), per-channel plausibility, the 30 s retry delay, the open-order argument and every remaining unknown as a non-blocking Open question. Duty is decoded but not published. |
