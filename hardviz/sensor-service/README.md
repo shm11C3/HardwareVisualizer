@@ -33,11 +33,16 @@ the executable is started only by the Windows Service Control Manager.
 Windows Installer owns service setup and repair. Runtime IPC accepts only
 sensor requests and fixed read-only diagnostics.
 
+The MSI also registers a bounded SCM recovery policy. SCM restarts a crashed
+service twice, then leaves it stopped until a day passes without a failure.
+A stop that reports an error is not a crash and is not restarted.
+
 New and upgraded protected MSI installations include it without an opt-in or
 prior-selection registry marker. Its feature follows the required application
 parent and exists as a repair boundary. `check-msi.ps1` verifies the compiled
 tables and costs fresh/full-UI, silent, upgrade-property and unprotected plans
 without executing installation. On a disposable GitHub-hosted Windows runner,
-the installer job also uses `-VerifyRepair` to exercise the real install,
-standard MSI repair, and uninstall. PawnIO driver setup remains a separate
+the installer job also uses `-VerifyRepair` to exercise the real install, SCM
+recovery after the service process is terminated, standard MSI repair, and
+uninstall. PawnIO driver setup remains a separate
 choice.

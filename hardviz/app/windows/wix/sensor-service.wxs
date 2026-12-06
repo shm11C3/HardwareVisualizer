@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <?define ProtectedSensorDir = ((INSTALLDIR ~<< ProgramFiles64Folder OR INSTALLDIR ~<< ProgramFilesFolder) AND NOT (INSTALLDIR >< "..")) ?>
   <Fragment>
     <!-- Validate from the trusted embedded copy before INSTALLDIR can supply
@@ -16,7 +16,13 @@
         <Condition>$(var.ProtectedSensorDir)</Condition>
         <CreateFolder />
         <File Id="WindowsSensorServiceExe" Source="$(sys.SOURCEFILEDIR)generated\hardware-visualizer-sensors.exe" KeyPath="yes" />
-        <ServiceInstall Id="InstallWindowsSensorService" Name="HardwareVisualizerSensors" DisplayName="HardwareVisualizer Sensors" Description="Provides local read-only hardware sensor readings to HardwareVisualizer." Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal" Vital="yes" />
+        <ServiceInstall Id="InstallWindowsSensorService" Name="HardwareVisualizerSensors" DisplayName="HardwareVisualizer Sensors" Description="Provides local read-only hardware sensor readings to HardwareVisualizer." Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal" Vital="yes">
+          <!-- SCM restarts a crashed service twice, then leaves it stopped
+               until a day passes without a failure, so a crash that repeats
+               cannot loop. A stop that reports an error is not a crash and
+               is never restarted. -->
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="none" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
+        </ServiceInstall>
         <ServiceControl Id="ControlWindowsSensorService" Name="HardwareVisualizerSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>
     </DirectoryRef>
