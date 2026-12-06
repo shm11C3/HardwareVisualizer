@@ -3,6 +3,7 @@ import type {
   StorageHealthRecord,
   StorageHealthStatus,
 } from "@/rspc/bindings";
+import { PROJECTION_HORIZON_SHARE, TREND_DAYS, trendPerDay } from "./trend";
 
 /** Signals shown as their latest value rather than as a line. */
 export const currentValueSignals = [
@@ -203,6 +204,83 @@ export const wearDomain = (points: DailyPoint[]): [number, number] => {
     Math.ceil(Math.max(...values)) + WEAR_AXIS_PADDING,
   ];
 };
+
+/** Where a projected Storage Wear line stops: the rated endurance used up. */
+export const WEAR_LIMIT_PERCENT = 100;
+
+/** A Storage Wear chart point that may also carry the projected line. */
+export type WearChartPoint = DailyPoint & { projected?: number };
+
+export type WearChart = {
+  points: WearChartPoint[];
+  /** Whether a projected line is drawn. */
+  projected: boolean;
+  /**
+   * The date the projected line reaches 100% and stops, or null when it does
+   * not. Recorded dates may follow it, so it is not always the last point.
+   */
+  limitDate: string | null;
+};
+
+/**
+ * The Storage Wear chart with its projected line: fitted to the daily wear
+ * of the last {@link TREND_DAYS} dates, from the newest recorded day on, one
+ * point per future date until a quarter of the period past `until` or until
+ * it reaches {@link WEAR_LIMIT_PERCENT}. A device that is no longer present,
+ * a flat trend, or a device already at its limit projects nothing.
+ */
+export const wearChart = (wear: DailyPoint[], isActive: boolean): WearChart => {
+  const none = { points: wear, projected: false, limitDate: null };
+  if (!isActive) return none;
+  const perDay = trendPerDay(
+    wear
+      .slice(-TREND_DAYS)
+      .flatMap(({ date, value }) => (value == null ? [] : [{ date, value }])),
+  );
+  const anchorIndex = wear.findLastIndex(({ value }) => value != null);
+  const anchor = wear[anchorIndex]?.value;
+  if (perDay == null || anchor == null || anchor >= WEAR_LIMIT_PERCENT) {
+    return none;
+  }
+
+  const until = wear[wear.length - 1].date;
+  const horizonDays = Math.ceil(wear.length * PROJECTION_HORIZON_SHARE);
+  const future: DailyPoint[] = Array.from(
+    { length: horizonDays },
+    (_, index) => ({
+      date: utcToDateKey(dateKeyToUtc(until) + (index + 1) * DAY_MS),
+      value: null,
+    }),
+  );
+  const points: WearChartPoint[] = [];
+  let limitDate: string | null = null;
+  for (const [index, point] of [...wear, ...future].entries()) {
+    if (index < anchorIndex) {
+      points.push(point);
+      continue;
+    }
+    const projected = anchor + perDay * (index - anchorIndex);
+    if (projected >= WEAR_LIMIT_PERCENT) {
+      points.push({ ...point, projected: WEAR_LIMIT_PERCENT });
+      limitDate = point.date;
+      break;
+    }
+    points.push({ ...point, projected });
+  }
+  // Recorded dates the line stopped before still belong on the axis.
+  for (const point of wear.slice(points.length)) points.push(point);
+  return { points, projected: true, limitDate };
+};
+
+/** The Storage Wear axis over the recorded and the projected values. */
+export const wearChartDomain = (points: WearChartPoint[]) =>
+  wearDomain([
+    ...points,
+    ...points.map(({ date, projected }) => ({
+      date,
+      value: projected ?? null,
+    })),
+  ]);
 
 export type CounterChange = {
   first: number;

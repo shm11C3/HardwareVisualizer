@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceDot,
   XAxis,
   YAxis,
 } from "recharts";
@@ -26,8 +27,11 @@ import {
   reportedSignals,
   type StorageSignal,
   signalValue,
+  WEAR_LIMIT_PERCENT,
+  type WearChart as WearChartModel,
   warningSince,
-  wearDomain,
+  wearChart,
+  wearChartDomain,
 } from "@/features/hardware/insights/storage/model/storageHistory";
 import { cn } from "@/lib/utils";
 import type {
@@ -35,6 +39,11 @@ import type {
   StorageHealthRecord,
   StorageWarningLevel,
 } from "@/rspc/bindings";
+import {
+  PROJECTION_COLOR,
+  PROJECTION_DASH,
+  ProjectionLegend,
+} from "./ProjectionLegend";
 
 type Range = { since: string; until: string };
 
@@ -148,16 +157,22 @@ const isIsolated = (data: DailyPoint[], index: number) =>
 
 /**
  * Storage Wear is reported in whole percent, so the line steps rather than
- * slopes between the days it moved.
+ * slopes between the days it moved. The projected line is a straight fit, so
+ * its values are shown to one decimal.
  */
-const WearChart = ({ data }: { data: DailyPoint[] }) => {
+const WearChart = ({ chart }: { chart: WearChartModel }) => {
   const { t } = useTranslation();
   const config = {
     value: {
       label: t("pages.insights.storage.signals.percentageUsed"),
       color: "hsl(var(--chart-1))",
     },
+    projected: {
+      label: t("pages.insights.storage.capacity.projected"),
+      color: PROJECTION_COLOR,
+    },
   } satisfies ChartConfig;
+  const data = chart.points;
   return (
     <ChartContainer
       config={config}
@@ -171,13 +186,28 @@ const WearChart = ({ data }: { data: DailyPoint[] }) => {
           width={44}
           tickLine={false}
           fontSize={11}
-          domain={wearDomain(data)}
+          domain={wearChartDomain(data)}
           allowDecimals={false}
           tickFormatter={(value: number) => `${value}%`}
         />
         <ChartTooltip
           content={
-            <ChartTooltipContent formatter={(value) => `${String(value)}%`} />
+            <ChartTooltipContent
+              formatter={(value, name) => (
+                <div className="flex w-full items-center justify-between gap-3">
+                  <span className="text-muted-foreground">
+                    {name === "projected"
+                      ? config.projected.label
+                      : config.value.label}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {name === "projected"
+                      ? `${Number(value).toFixed(1)}%`
+                      : `${String(value)}%`}
+                  </span>
+                </div>
+              )}
+            />
           }
         />
         <Line
@@ -201,6 +231,29 @@ const WearChart = ({ data }: { data: DailyPoint[] }) => {
           connectNulls={false}
           isAnimationActive={false}
         />
+        {chart.projected && (
+          <Line
+            type="linear"
+            dataKey="projected"
+            stroke="var(--color-projected)"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeDasharray={PROJECTION_DASH}
+            dot={false}
+            connectNulls
+            isAnimationActive={false}
+          />
+        )}
+        {chart.limitDate != null && (
+          <ReferenceDot
+            x={chart.limitDate}
+            y={WEAR_LIMIT_PERCENT}
+            r={3}
+            fill="var(--color-projected)"
+            stroke="none"
+            ifOverflow="visible"
+          />
+        )}
       </LineChart>
     </ChartContainer>
   );
@@ -333,7 +386,10 @@ export const DeviceHistoryDetail = ({
       .find((value) => value != null) ?? null;
   const firstWarning = warningSince(records);
   const wear = reported.includes("percentageUsed")
-    ? dailySeries(records, "percentageUsed", since, until)
+    ? wearChart(
+        dailySeries(records, "percentageUsed", since, until),
+        history.isActive,
+      )
     : null;
   const writes = reported.includes("hostWritesBytes")
     ? dailyWrites(records, since, until)
@@ -364,7 +420,17 @@ export const DeviceHistoryDetail = ({
               title={t("pages.insights.storage.signals.percentageUsed")}
               value={latestWear != null ? `${Math.round(latestWear)}%` : "—"}
             >
-              <WearChart data={wear} />
+              <WearChart chart={wear} />
+              {wear.projected && (
+                <ProjectionLegend
+                  limitLabel={
+                    wear.limitDate != null
+                      ? t("pages.insights.storage.wearReachesLimit")
+                      : null
+                  }
+                  testId="storage-wear-projection-legend"
+                />
+              )}
             </ChartCard>
           )}
           {writes && (

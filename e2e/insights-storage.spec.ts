@@ -52,6 +52,10 @@ test.describe("storage insight captures", () => {
       page.getByRole("heading", { name: "Daily writes" }),
     ).toBeVisible();
     await expect(page.getByText("Total written")).toBeVisible();
+    // The NVMe drive's wear did not move over the last 30 days: no line.
+    await expect(
+      page.getByTestId("storage-wear-projection-legend"),
+    ).toHaveCount(0);
 
     await saveCapture(page, "insights-storage");
   });
@@ -67,6 +71,10 @@ test.describe("storage insight captures", () => {
     );
     await expect(page.getByRole("button", { expanded: true })).toHaveCount(1);
     await expect(page.getByText("Media errors are present")).toBeHidden();
+    // Its wear rose three weeks ago, so the trend continues past today.
+    await expect(
+      page.getByTestId("storage-wear-projection-legend"),
+    ).toBeVisible();
 
     await saveCapture(page, "insights-storage-other-device");
   });
