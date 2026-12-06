@@ -12,9 +12,16 @@
 //! Elevation-boundary rules this file keeps:
 //!
 //! - The verified installer is staged in an administrator-only directory
-//!   under `%SystemRoot%\Temp`, not in the user's temp directory, and is held
-//!   open with an exclusive share mode while it runs, so a same-user
-//!   medium-integrity process cannot swap it between verification and start.
+//!   under the system Windows `Temp` folder (resolved via
+//!   `GetSystemWindowsDirectoryW`, not inherited environment variables), not
+//!   in the user's temp directory, and is held open with an exclusive share
+//!   mode while it runs, so a same-user medium-integrity process cannot swap
+//!   it between verification and start.
+//! - Program Files roots are resolved via `SHGetKnownFolderPath` rather than
+//!   inherited environment variables, so a medium-integrity caller cannot
+//!   redirect elevated discovery or placement.
+//! - Artifact downloads require HTTPS (`https_only`) and cap response body
+//!   reads to the pinned artifact size before hashing.
 //! - Missing module files are published atomically with no-clobber
 //!   semantics, so a partial file never counts as present and a concurrent
 //!   writer is never truncated. An outdated file is replaced by renaming a
@@ -43,6 +50,7 @@ use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
   CreateDirectoryW, FILE_SHARE_DELETE, FILE_SHARE_READ,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Diagnostics::ToolHelp::{
   CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
   TH32CS_SNAPPROCESS,
@@ -51,11 +59,17 @@ use windows::Win32::System::Registry::{
   HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_SZ, REG_VALUE_TYPE,
   RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{
   OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
   QueryFullProcessImageNameW, WaitForSingleObject,
 };
-use windows::core::{PCWSTR, PWSTR};
+#[cfg(target_pointer_width = "64")]
+use windows::Win32::UI::Shell::FOLDERID_ProgramFilesX64;
+use windows::Win32::UI::Shell::{
+  FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+use windows::core::{GUID, PCWSTR, PWSTR};
 
 use hardviz_core::external_component_setup::{
   ExternalComponentSetupOutcome, ExternalComponentSetupPlan,
@@ -114,8 +128,17 @@ fn scan(
   plan: &ExternalComponentSetupPlan,
 ) -> (ExternalComponentSetupStatus, Vec<LocatedModuleFile>) {
   let runtime = runtime_install_state(plan.component);
-  let roots = install_roots(&runtime);
-  let (located, enumeration_error) = locate_module_files(plan.file_bundle.files, &roots);
+  scan_with(plan, runtime, known_folder_path)
+}
+
+fn scan_with(
+  plan: &ExternalComponentSetupPlan,
+  runtime: RuntimeInstallState,
+  resolve_folder: impl FnMut(&GUID) -> Result<PathBuf, String>,
+) -> (ExternalComponentSetupStatus, Vec<LocatedModuleFile>) {
+  let (roots, root_resolution_error) = install_roots_with(&runtime, resolve_folder);
+  let (located, locate_error) = locate_module_files(plan.file_bundle.files, &roots);
+  let enumeration_error = root_resolution_error.or(locate_error);
 
   let status = ExternalComponentSetupStatus {
     component: plan.component,
@@ -266,8 +289,26 @@ pub fn run(plan: &ExternalComponentSetupPlan) -> ExternalComponentSetupResult {
   let missing = after.missing_module_files();
   let outdated = outdated_files(&located);
   if !missing.is_empty() || !outdated.is_empty() {
-    let destination = module_destination(&after.runtime);
-    match update_module_files(&plan.file_bundle, &missing, &outdated, &destination) {
+    let destination = if missing.is_empty() {
+      None
+    } else {
+      match module_destination(&after.runtime) {
+        Ok(path) => Some(path),
+        Err(detail) => {
+          result.outcome = ExternalComponentSetupOutcome::failed(
+            SetupFailureStage::PlaceModules,
+            detail,
+          );
+          return result;
+        }
+      }
+    };
+    match update_module_files(
+      &plan.file_bundle,
+      &missing,
+      &outdated,
+      destination.as_deref(),
+    ) {
       Ok(changes) => {
         result.module_files_placed = changes.placed;
         result.module_files_replaced = changes.replaced;
@@ -332,8 +373,7 @@ pub fn refresh(plan: &ExternalComponentSetupPlan) -> ExternalComponentSetupResul
     return result;
   }
 
-  let destination = module_destination(&before.runtime);
-  match update_module_files(&plan.file_bundle, &[], &outdated, &destination) {
+  match update_module_files(&plan.file_bundle, &[], &outdated, None) {
     Ok(changes) => result.module_files_replaced = changes.replaced,
     Err((stage, detail)) => {
       result.outcome = ExternalComponentSetupOutcome::failed(stage, detail);
@@ -452,42 +492,87 @@ fn read_registry_string(key: HKEY, value_name: &str) -> Option<String> {
 }
 
 /// Every directory where module files count as present, mirroring the
-/// provider's candidate order.
-fn install_roots(runtime: &RuntimeInstallState) -> Vec<PathBuf> {
+/// provider's candidate order while resolving Program Files roots via
+/// `SHGetKnownFolderPath` rather than inherited environment variables.
+///
+/// Any applicable Program Files folder that fails to resolve is returned as an
+/// enumeration error so callers treat the state as unknown rather than absence.
+#[cfg(test)]
+fn install_roots(runtime: &RuntimeInstallState) -> (Vec<PathBuf>, Option<String>) {
+  install_roots_with(runtime, known_folder_path)
+}
+
+fn install_roots_with(
+  runtime: &RuntimeInstallState,
+  mut resolve_folder: impl FnMut(&GUID) -> Result<PathBuf, String>,
+) -> (Vec<PathBuf>, Option<String>) {
   let mut roots = Vec::new();
+  let mut resolution_error = None;
   if let RuntimeInstallState::Installed {
     install_location: Some(location),
     ..
   } = runtime
   {
-    roots.push(location.clone());
+    push_unique_path(&mut roots, location.clone());
   }
-  for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
-    if let Some(value) = std::env::var_os(var) {
-      let path = PathBuf::from(value).join(PAWNIO_DIRECTORY_NAME);
-      if !roots.iter().any(|root| root == &path) {
-        roots.push(path);
+  let folders: &[(&str, &GUID)] = &[
+    ("ProgramFiles", &FOLDERID_ProgramFiles),
+    #[cfg(target_pointer_width = "64")]
+    ("ProgramFilesX64", &FOLDERID_ProgramFilesX64),
+    ("ProgramFilesX86", &FOLDERID_ProgramFilesX86),
+  ];
+  for (name, folder) in folders {
+    match resolve_folder(folder) {
+      Ok(root) => push_unique_path(&mut roots, root.join(PAWNIO_DIRECTORY_NAME)),
+      Err(detail) => {
+        let message = format!("failed to resolve {name} known folder: {detail}");
+        log_warn!(
+          message.clone(),
+          "external_component_setup::install_roots",
+          None::<&str>
+        );
+        resolution_error.get_or_insert(message);
       }
     }
   }
-  roots
+  (roots, resolution_error)
+}
+
+fn push_unique_path(paths: &mut Vec<PathBuf>, candidate: PathBuf) {
+  let candidate_lower = candidate.to_string_lossy().to_lowercase();
+  if !paths
+    .iter()
+    .any(|existing| existing.to_string_lossy().to_lowercase() == candidate_lower)
+  {
+    paths.push(candidate);
+  }
 }
 
 /// Where new module files go: the registered install location, otherwise the
-/// documented `%ProgramFiles%\PawnIO` fallback.
-fn module_destination(runtime: &RuntimeInstallState) -> PathBuf {
+/// documented `Program Files\PawnIO` fallback resolved via
+/// `SHGetKnownFolderPath`.
+fn module_destination(runtime: &RuntimeInstallState) -> Result<PathBuf, String> {
   if let RuntimeInstallState::Installed {
     install_location: Some(location),
     ..
   } = runtime
   {
-    return location.clone();
+    return Ok(location.clone());
   }
 
-  std::env::var_os("ProgramFiles")
+  known_folder_path(&FOLDERID_ProgramFiles).map(|root| root.join(PAWNIO_DIRECTORY_NAME))
+}
+
+/// Resolve a Windows known folder via `SHGetKnownFolderPath` so elevated setup
+/// does not trust inherited environment variables such as `ProgramFiles`.
+fn known_folder_path(folder: &GUID) -> Result<PathBuf, String> {
+  let path = unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) }
+    .map_err(|e| format!("SHGetKnownFolderPath failed: {e}"))?;
+  let result = unsafe { path.to_string() }
     .map(PathBuf::from)
-    .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
-    .join(PAWNIO_DIRECTORY_NAME)
+    .map_err(|e| format!("known folder path is not valid UTF-16: {e}"));
+  unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
+  result
 }
 
 /// An administrator-only directory under `%SystemRoot%\Temp`, removed on
@@ -550,11 +635,30 @@ impl StagingDirectory {
   }
 }
 
-/// `%SystemRoot%\Temp`, the parent of every staging directory.
+/// System Windows `Temp` directory (`<SystemWindowsDirectory>\Temp`), the
+/// parent of every staging directory. Resolved via `GetSystemWindowsDirectoryW`
+/// rather than the inherited `SystemRoot` environment variable.
 fn staging_root() -> Result<PathBuf, String> {
-  let system_root =
-    std::env::var_os("SystemRoot").ok_or_else(|| "SystemRoot is not set".to_string())?;
-  Ok(PathBuf::from(system_root).join("Temp"))
+  Ok(system_windows_directory()?.join("Temp"))
+}
+
+/// Resolve the shared Windows directory from Win32 (`GetSystemWindowsDirectoryW`)
+/// so a medium-integrity caller cannot redirect staging via `SystemRoot`.
+fn system_windows_directory() -> Result<PathBuf, String> {
+  let mut buffer = vec![0u16; 260];
+  loop {
+    let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    if length == 0 {
+      return Err(format!(
+        "GetSystemWindowsDirectoryW failed: {}",
+        windows::core::Error::from_thread()
+      ));
+    }
+    if length < buffer.len() {
+      return Ok(PathBuf::from(OsString::from_wide(&buffer[..length])));
+    }
+    buffer.resize(length + 1, 0);
+  }
 }
 
 /// A detail naming the first process still executing from one of this
@@ -841,7 +945,7 @@ fn update_module_files(
   bundle: &FileBundleStep,
   missing: &[&str],
   outdated: &[(&'static ModuleFile, &Path)],
-  destination: &Path,
+  destination: Option<&Path>,
 ) -> Result<ModuleFileChanges, (SetupFailureStage, String)> {
   let bytes = download_verified(&bundle.artifact).map_err(|(stage, detail)| {
     (
@@ -936,18 +1040,24 @@ fn update_module_files(
     replaced: Vec::new(),
   };
   if !missing.is_empty() {
+    let destination = destination.ok_or_else(|| {
+      (
+        SetupFailureStage::PlaceModules,
+        "module destination directory is required to place missing files".to_string(),
+      )
+    })?;
     fs::create_dir_all(destination).map_err(|e| {
       (
         SetupFailureStage::PlaceModules,
         format!("failed to create {}: {e}", destination.display()),
       )
     })?;
-  }
-  for file_name in missing {
-    if publish_file_no_clobber(destination, file_name, contents_of(file_name))
-      .map_err(|detail| (SetupFailureStage::PlaceModules, detail))?
-    {
-      changes.placed.push((*file_name).to_string());
+    for file_name in missing {
+      if publish_file_no_clobber(destination, file_name, contents_of(file_name))
+        .map_err(|detail| (SetupFailureStage::PlaceModules, detail))?
+      {
+        changes.placed.push((*file_name).to_string());
+      }
     }
   }
   for (file, path) in outdated {
@@ -1109,14 +1219,77 @@ fn publish_file_no_clobber(
 fn download_client() -> Result<reqwest::blocking::Client, reqwest::Error> {
   let _ = rustls::crypto::ring::default_provider().install_default();
   reqwest::blocking::Client::builder()
+    .https_only(true)
     .timeout(DOWNLOAD_TIMEOUT)
     .user_agent(concat!("HardwareVisualizer/", env!("CARGO_PKG_VERSION")))
     .build()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DownloadFailure {
   Transfer,
   Verification,
+}
+
+fn validate_content_length(
+  content_length: Option<u64>,
+  artifact: &PinnedArtifact,
+) -> Result<(), (DownloadFailure, String)> {
+  if let Some(len) = content_length
+    && len > artifact.size
+  {
+    return Err((
+      DownloadFailure::Verification,
+      format!(
+        "{} size mismatch: expected {} bytes, server advertised {} bytes",
+        artifact.file_name, artifact.size, len
+      ),
+    ));
+  }
+  Ok(())
+}
+
+/// Read the artifact body up to `artifact.size` bytes, stopping at
+/// `artifact.size + 1` bytes so a hostile or misconfigured server cannot
+/// force an unbounded allocation in the elevated setup process.
+fn read_bounded_body(
+  reader: impl Read,
+  artifact: &PinnedArtifact,
+) -> Result<Vec<u8>, (DownloadFailure, String)> {
+  let limit = artifact
+    .size
+    .checked_add(1)
+    .and_then(|n| usize::try_from(n).ok())
+    .ok_or_else(|| {
+      (
+        DownloadFailure::Verification,
+        format!(
+          "{} pinned size {} exceeds addressable memory",
+          artifact.file_name, artifact.size
+        ),
+      )
+    })?;
+  let max_bytes = limit - 1;
+  let mut bytes = Vec::new();
+  reader
+    .take(limit as u64)
+    .read_to_end(&mut bytes)
+    .map_err(|e| {
+      (
+        DownloadFailure::Transfer,
+        format!("failed to read {}: {e}", artifact.file_name),
+      )
+    })?;
+  if bytes.len() > max_bytes {
+    return Err((
+      DownloadFailure::Verification,
+      format!(
+        "{} size mismatch: expected {} bytes, response exceeded {} bytes",
+        artifact.file_name, artifact.size, artifact.size
+      ),
+    ));
+  }
+  Ok(bytes)
 }
 
 fn download_verified(
@@ -1143,11 +1316,24 @@ fn download_verified(
         format!("failed to download {}: {e}", artifact.file_name),
       )
     })?;
-  let bytes = response.bytes().map_err(|e| {
-    (
-      DownloadFailure::Transfer,
-      format!("failed to read {}: {e}", artifact.file_name),
-    )
+  if let Err((stage, detail)) =
+    validate_content_length(response.content_length(), artifact)
+  {
+    log_warn!(
+      detail.clone(),
+      "external_component_setup::download_verified",
+      None::<&str>
+    );
+    return Err((stage, detail));
+  }
+  let bytes = read_bounded_body(response, artifact).inspect_err(|(stage, detail)| {
+    if *stage == DownloadFailure::Verification {
+      log_warn!(
+        detail.clone(),
+        "external_component_setup::download_verified",
+        None::<&str>
+      );
+    }
   })?;
 
   if let Err(detail) = verify_artifact(&bytes, artifact) {
@@ -1159,7 +1345,7 @@ fn download_verified(
     return Err((DownloadFailure::Verification, detail));
   }
 
-  Ok(bytes.to_vec())
+  Ok(bytes)
 }
 
 /// Search `root` for `file_name` up to `max_depth` levels. A missing root is
@@ -1346,8 +1532,8 @@ mod tests {
     for directory in [&inside, &outside] {
       fs::create_dir_all(directory).expect("test directory is created");
     }
-    let system_root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
-    let cmd = PathBuf::from(system_root).join("System32").join("cmd.exe");
+    let system_root = system_windows_directory().expect("Windows directory is resolved");
+    let cmd = system_root.join("System32").join("cmd.exe");
     let inside_exe = inside.join("staged.exe");
     let outside_exe = outside.join("staged.exe");
     fs::copy(&cmd, &inside_exe).expect("cmd.exe is copied");
@@ -1543,6 +1729,208 @@ mod tests {
     assert_eq!(error, None);
     assert_eq!(located[0].state.condition, ModuleFileCondition::Missing);
     assert_eq!(located[0].path, None);
+  }
+
+  #[test]
+  fn download_client_rejects_plaintext_http_urls() {
+    let client = download_client().expect("download client must build");
+    let err = client
+      .get("http://127.0.0.1:1/artifact.bin")
+      .send()
+      .expect_err("https_only client must reject plaintext http URLs");
+    assert!(
+      err.is_builder(),
+      "expected scheme rejection before any connection attempt, got: {err}"
+    );
+  }
+
+  #[test]
+  fn validate_content_length_rejects_sizes_above_pinned_limit() {
+    let artifact = PinnedArtifact {
+      version: "1",
+      file_name: "artifact.bin",
+      url: "https://example.invalid/artifact.bin",
+      size: 64,
+      sha256_hex: "0000000000000000000000000000000000000000000000000000000000000000",
+    };
+
+    assert_eq!(validate_content_length(None, &artifact), Ok(()));
+    assert_eq!(validate_content_length(Some(32), &artifact), Ok(()));
+    assert_eq!(validate_content_length(Some(64), &artifact), Ok(()));
+
+    let (stage, detail) =
+      validate_content_length(Some(65), &artifact).expect_err("oversized header fails");
+    assert_eq!(stage, DownloadFailure::Verification);
+    assert!(detail.contains("size mismatch"), "{detail}");
+    assert!(detail.contains("65"), "{detail}");
+  }
+
+  #[test]
+  fn read_bounded_body_stops_on_oversized_streams_and_preserves_short_or_exact_bodies() {
+    let artifact = PinnedArtifact {
+      version: "1",
+      file_name: "artifact.bin",
+      url: "https://example.invalid/artifact.bin",
+      size: 16,
+      sha256_hex: "0000000000000000000000000000000000000000000000000000000000000000",
+    };
+
+    let exact = read_bounded_body(Cursor::new(vec![b'x'; 16]), &artifact)
+      .expect("exact-size body is accepted");
+    assert_eq!(exact.len(), 16);
+
+    let short = read_bounded_body(Cursor::new(vec![b'x'; 4]), &artifact)
+      .expect("shorter body passes through to verify_artifact");
+    assert_eq!(short.len(), 4);
+
+    // An infinite stream must terminate at size + 1 bytes instead of exhausting memory.
+    let (stage, detail) = read_bounded_body(std::io::repeat(b'a'), &artifact)
+      .expect_err("oversized body must be rejected");
+    assert_eq!(stage, DownloadFailure::Verification);
+    assert!(detail.contains("size mismatch"), "{detail}");
+  }
+
+  #[test]
+  fn read_bounded_body_reports_io_errors_as_transfer_failures() {
+    struct FailingReader;
+    impl Read for FailingReader {
+      fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(
+          std::io::ErrorKind::ConnectionReset,
+          "reset by peer",
+        ))
+      }
+    }
+
+    let artifact = PinnedArtifact {
+      version: "1",
+      file_name: "artifact.bin",
+      url: "https://example.invalid/artifact.bin",
+      size: 16,
+      sha256_hex: "0000000000000000000000000000000000000000000000000000000000000000",
+    };
+
+    let (stage, detail) =
+      read_bounded_body(FailingReader, &artifact).expect_err("I/O error must fail");
+    assert_eq!(stage, DownloadFailure::Transfer);
+    assert!(detail.contains("reset by peer"), "{detail}");
+  }
+
+  #[test]
+  fn system_windows_directory_and_staging_root_resolve_via_win32() {
+    let windows_dir = system_windows_directory().expect("Windows directory resolves");
+    assert!(windows_dir.is_absolute(), "{windows_dir:?}");
+    assert!(
+      windows_dir.join("System32").is_dir(),
+      "expected System32 under {windows_dir:?}"
+    );
+    assert_eq!(
+      staging_root().expect("staging root resolves"),
+      windows_dir.join("Temp")
+    );
+  }
+
+  #[test]
+  fn install_roots_and_module_destination_use_known_folders_and_deduplicate() {
+    let program_files =
+      known_folder_path(&FOLDERID_ProgramFiles).expect("Program Files known folder");
+    let expected_default = program_files.join(PAWNIO_DIRECTORY_NAME);
+
+    assert_eq!(
+      module_destination(&RuntimeInstallState::NotInstalled),
+      Ok(expected_default.clone())
+    );
+
+    let (default_roots, default_error) =
+      install_roots(&RuntimeInstallState::NotInstalled);
+    assert_eq!(default_error, None);
+    assert!(!default_roots.is_empty());
+    assert!(
+      default_roots.iter().any(|root| {
+        root.to_string_lossy().to_lowercase()
+          == expected_default.to_string_lossy().to_lowercase()
+      }),
+      "expected {expected_default:?} in {default_roots:?}"
+    );
+    // Deduplication is case-insensitive on Windows.
+    let upper = PathBuf::from(expected_default.to_string_lossy().to_uppercase());
+    let installed_with_default = RuntimeInstallState::Installed {
+      version: Some("2.2.0".to_string()),
+      install_location: Some(upper.clone()),
+    };
+    let (deduped, deduped_error) = install_roots(&installed_with_default);
+    assert_eq!(deduped_error, None);
+    assert_eq!(deduped.first(), Some(&upper));
+    assert_eq!(
+      deduped
+        .iter()
+        .filter(|root| {
+          root.to_string_lossy().to_lowercase()
+            == expected_default.to_string_lossy().to_lowercase()
+        })
+        .count(),
+      1
+    );
+
+    let custom = PathBuf::from(r"C:\Custom\PawnIO");
+    let installed_custom = RuntimeInstallState::Installed {
+      version: Some("2.2.0".to_string()),
+      install_location: Some(custom.clone()),
+    };
+    assert_eq!(module_destination(&installed_custom), Ok(custom.clone()));
+    let (custom_roots, custom_error) = install_roots(&installed_custom);
+    assert_eq!(custom_error, None);
+    assert_eq!(custom_roots.first(), Some(&custom));
+  }
+
+  #[test]
+  fn failed_known_folder_lookups_surface_as_enumeration_errors_in_scan() {
+    use hardviz_core::external_component_setup::setup_plan;
+
+    let plan = setup_plan(ExternalComponent::Pawnio).expect("PawnIO plan exists");
+
+    // Partial failure: resolved roots stay in order, and the failed lookup
+    // still blocks setup via `enumeration_error`.
+    let (roots, partial_error) = install_roots_with(
+      &RuntimeInstallState::Installed {
+        version: Some("2.2.0".to_string()),
+        install_location: Some(PathBuf::from(r"C:\Registered\PawnIO")),
+      },
+      |folder| {
+        if *folder == FOLDERID_ProgramFilesX86 {
+          Err("simulated shell failure".to_string())
+        } else {
+          Ok(PathBuf::from(r"C:\Program Files"))
+        }
+      },
+    );
+    assert_eq!(
+      roots,
+      vec![
+        PathBuf::from(r"C:\Registered\PawnIO"),
+        PathBuf::from(r"C:\Program Files\PawnIO"),
+      ]
+    );
+    let partial_detail = partial_error.expect("partial lookup failure must be reported");
+    assert!(
+      partial_detail.contains("ProgramFilesX86"),
+      "{partial_detail}"
+    );
+
+    // Total failure: even when no roots are resolved, `scan_with` reports
+    // unknown state instead of classifying all modules as absent.
+    let (status, _) = scan_with(plan, RuntimeInstallState::NotInstalled, |_| {
+      Err("simulated shell failure".to_string())
+    });
+    let error = status
+      .enumeration_error
+      .as_deref()
+      .expect("failed Program Files lookup must populate enumeration_error");
+    assert!(error.contains("ProgramFiles"), "{error}");
+    assert!(
+      status.setup_blocker().is_some(),
+      "unknown enumeration state must block setup/refresh"
+    );
   }
 
   #[test]
