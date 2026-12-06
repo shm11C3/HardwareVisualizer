@@ -51,13 +51,14 @@ export const useVolumeCapacityHistory = (periodDays: number) => {
         setState({ status: "needsNativeDatabase" });
         return;
       }
+      const range: CapacityChartRange =
+        history.kind === "samples"
+          ? { kind: "samples", ...window }
+          : { kind: "records", ...dates };
       setState({
         status: "loaded",
-        volumes: capacityVolumes(history, dates),
-        range:
-          history.kind === "samples"
-            ? { kind: "samples", ...window }
-            : { kind: "records", ...dates },
+        volumes: capacityVolumes(history, dates, range),
+        range,
       });
     });
     return () => {

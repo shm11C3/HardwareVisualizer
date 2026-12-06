@@ -5,12 +5,18 @@ import type {
   VolumeCapacitySampleSeries,
 } from "@/rspc/bindings";
 import {
+  type CapacityVolume,
   capacityVolumes,
+  chartPoints,
   isIsolatedPoint,
   latestUsedBytes,
+  MIN_TREND_RECORDS,
+  projectCapacity,
+  projectionEnd,
   recordPoints,
   samplePoints,
   sampleWindow,
+  trendBytesPerDay,
   usedPercent,
 } from "./volumeCapacity";
 
@@ -131,7 +137,8 @@ describe("sampleWindow", () => {
 });
 
 describe("capacityVolumes", () => {
-  const range = { since: "2026-12-04", until: "2026-12-05" };
+  const dates = { since: "2026-12-04", until: "2026-12-05" };
+  const range = { kind: "records" as const, ...dates };
 
   it("keeps a volume's newest sample as when it was last recorded", () => {
     const series: VolumeCapacitySampleSeries = {
@@ -147,6 +154,7 @@ describe("capacityVolumes", () => {
         volumes: [series],
         trendRecords: [],
       },
+      dates,
       range,
     );
 
@@ -168,10 +176,181 @@ describe("capacityVolumes", () => {
 
     const [volume] = capacityVolumes(
       { kind: "records", volumes: [series], trendRecords: [] },
+      dates,
       range,
     );
 
     expect(volume.lastRecorded).toEqual({ kind: "date", date: "2026-12-04" });
     expect(volume.points.map((point) => point.used)).toEqual([400, null]);
+  });
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Daily records ending on 2026-12-05, growing `perDay` bytes a day. */
+const growingRecords = (count: number, perDay: number, last = 500) =>
+  Array.from({ length: count }, (_, index) => {
+    const daysBefore = count - 1 - index;
+    const date = new Date(Date.UTC(2026, 11, 5) - daysBefore * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    return record(date, last - daysBefore * perDay);
+  });
+
+describe("trendBytesPerDay", () => {
+  it("fits the growth per day of the daily end values", () => {
+    expect(trendBytesPerDay(growingRecords(MIN_TREND_RECORDS, 4))).toBe(4);
+  });
+
+  it("needs the minimum number of daily records", () => {
+    expect(trendBytesPerDay(growingRecords(MIN_TREND_RECORDS - 1, 4))).toBe(
+      null,
+    );
+  });
+
+  it("fits across days the app did not run", () => {
+    const records = growingRecords(30, 2).filter((_, index) => index % 2 === 0);
+
+    expect(records).toHaveLength(15);
+    expect(trendBytesPerDay(records)).toBeCloseTo(2);
+  });
+
+  it("projects nothing from a flat or shrinking trend", () => {
+    expect(trendBytesPerDay(growingRecords(20, 0))).toBe(null);
+    expect(trendBytesPerDay(growingRecords(20, -3))).toBe(null);
+  });
+});
+
+describe("projectionEnd", () => {
+  it("reaches a quarter of the shown period past its end", () => {
+    expect(projectionEnd({ kind: "samples", from: 0, to: 4 * DAY_MS })).toBe(
+      5 * DAY_MS,
+    );
+    expect(
+      projectionEnd({
+        kind: "records",
+        since: "2026-11-07",
+        until: "2026-12-05",
+      }),
+    ).toBe(Date.UTC(2026, 11, 5) + 7 * DAY_MS);
+  });
+});
+
+describe("projectCapacity", () => {
+  const now = Date.UTC(2026, 11, 5, 12);
+  const volume = {
+    isCurrent: true,
+    totalBytes: 1_000,
+    points: [
+      { time: now - DAY_MS, used: 496 },
+      { time: now, used: 500 },
+      { time: now + 1, used: null },
+    ],
+  };
+
+  it("continues the trend from the newest point to the chart's end", () => {
+    expect(
+      projectCapacity(volume, growingRecords(20, 4), now + 10 * DAY_MS),
+    ).toEqual({
+      from: { time: now, used: 500 },
+      to: { time: now + 10 * DAY_MS, used: 540 },
+      reachesTotal: false,
+    });
+  });
+
+  it("stops where the line reaches the total size", () => {
+    expect(
+      projectCapacity(volume, growingRecords(20, 100), now + 10 * DAY_MS),
+    ).toEqual({
+      from: { time: now, used: 500 },
+      to: { time: now + 5 * DAY_MS, used: 1_000 },
+      reachesTotal: true,
+    });
+  });
+
+  it("projects nothing for a volume that is no longer mounted", () => {
+    expect(
+      projectCapacity(
+        { ...volume, isCurrent: false },
+        growingRecords(20, 4),
+        now + DAY_MS,
+      ),
+    ).toBe(null);
+  });
+
+  it("projects nothing for a full volume or without enough records", () => {
+    expect(
+      projectCapacity(
+        { ...volume, points: [{ time: now, used: 1_000 }] },
+        growingRecords(20, 4),
+        now + DAY_MS,
+      ),
+    ).toBe(null);
+    expect(projectCapacity(volume, growingRecords(5, 4), now + DAY_MS)).toBe(
+      null,
+    );
+  });
+});
+
+describe("chartPoints", () => {
+  const base: CapacityVolume = {
+    volumeId: "volume:hmac-sha256:v1:00",
+    mountPoint: "C:\\",
+    totalBytes: 1_000,
+    isCurrent: true,
+    lastRecorded: null,
+    points: [
+      { time: 1, used: 400 },
+      { time: 2, used: 500 },
+      { time: 3, used: null },
+    ],
+    projection: null,
+  };
+
+  it("leaves the points alone without a projection", () => {
+    expect(chartPoints(base)).toBe(base.points);
+  });
+
+  it("starts the projected line on the newest point and adds its end", () => {
+    expect(
+      chartPoints({
+        ...base,
+        projection: {
+          from: { time: 2, used: 500 },
+          to: { time: 10, used: 600 },
+          reachesTotal: false,
+        },
+      }),
+    ).toEqual([
+      { time: 1, used: 400 },
+      { time: 2, used: 500, projected: 500 },
+      { time: 3, used: null },
+      { time: 10, used: null, projected: 600 },
+    ]);
+  });
+});
+
+describe("capacityVolumes projection", () => {
+  it("fits each volume to its own trend records", () => {
+    const series: VolumeCapacityRecordSeries = {
+      ...volumeFields,
+      records: [record("2026-12-05", 500)],
+    };
+
+    const [volume] = capacityVolumes(
+      {
+        kind: "records",
+        volumes: [series],
+        trendRecords: [{ ...series, records: growingRecords(20, 4) }],
+      },
+      { since: "2026-12-05", until: "2026-12-05" },
+      { kind: "records", since: "2026-11-06", until: "2026-12-05" },
+    );
+
+    expect(volume.projection?.from).toEqual({
+      time: Date.UTC(2026, 11, 5),
+      used: 500,
+    });
+    expect(volume.projection?.reachesTotal).toBe(false);
   });
 });

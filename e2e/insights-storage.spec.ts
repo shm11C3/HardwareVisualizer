@@ -108,6 +108,10 @@ test.describe("storage insight volume capacity", () => {
     await section.getByTestId("volume-capacity-period-select").click();
     await page.getByRole("option", { name: "1 Year" }).click();
     await expect(section.getByTestId("volume-capacity-card")).toHaveCount(3);
+    // The trend window is the same on every period.
+    await expect(
+      section.getByTestId("volume-capacity-projection-legend"),
+    ).toHaveCount(2);
     await page.waitForTimeout(600);
     await section.screenshot({
       path: capturePath("insights-storage-capacity-1y"),
