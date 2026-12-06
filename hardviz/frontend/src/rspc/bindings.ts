@@ -174,6 +174,14 @@ export const commands = {
 	getCoolingLoadTemperatureExplorer: (recentDays: number) => typedError<CoolingLoadTemperatureExplorer, string>(__TAURI_INVOKE("get_cooling_load_temperature_explorer", { recentDays })),
 	// Get the co-variate comparison of the Thermal Delta windows for `band` - which archived factors moved with the Thermal Delta and which stayed within range, with each window's ΔT-per-watt fit (#2068). `band` is the CPU-load band the observation strip compares under; the windows, the comparability gate, and every judgement are Core's.
 	getCoolingCovariateComparison: (band: CoolingLoadBand) => typedError<CoolingCovariateComparison, string>(__TAURI_INVOKE("get_cooling_covariate_comparison", { band })),
+	// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
+	getHardwareChanges: () => typedError<HardwareChanges, string>(__TAURI_INVOKE("get_hardware_changes")),
+	// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
+	recordHardwareChange: (change: HardwareChange) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("record_hardware_change", { change })),
+	// Replace the Hardware Change recorded on `originalDate` with `change`, which may move it to a date that has no record.
+	updateHardwareChange: (originalDate: string, change: HardwareChange) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("update_hardware_change", { originalDate, change })),
+	// Delete the Hardware Change recorded on `date`.
+	deleteHardwareChange: (date: string) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("delete_hardware_change", { date })),
 	getDatabaseConversionState: () => __TAURI_INVOKE<DatabaseConversionState>("get_database_conversion_state"),
 	/**
 	 *  Start a conversion attempt if one is not already running. Returns
@@ -1191,6 +1199,22 @@ export type HardwareArchiveSettings = {
 	scheduledDataDeletion?: boolean,
 	retentionDays?: number,
 };
+
+// One Hardware Change: the local date as `YYYY-MM-DD`, the changed parts in display order (at least one), and the user's note, or null when they wrote none.
+export type HardwareChange = {
+	date: string,
+	parts: HardwareChangePart[],
+	note: string | null,
+};
+
+// A part of the machine a Hardware Change can name.
+export type HardwareChangePart = "cpu" | "motherboard" | "cooler" | "thermalPaste" | "fan" | "case" | "other";
+
+// What a Hardware Change write did. Every answer but `saved` is a rule the user can act on: `dateOutOfRange` (before the oldest kept cooling day or after today), `dateTaken` (an edit onto another record's date), `notFound` (the record is gone), or `needsNativeDatabase`.
+export type HardwareChangeWriteOutcome = "saved" | "dateOutOfRange" | "dateTaken" | "notFound" | "needsNativeDatabase";
+
+// Cooling Insight's Hardware Changes. `earliestDate` and `latestDate` bound the dates a change can be recorded for (today is the latest). Hardware Changes exist only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from having no records and from a read failure.
+export type HardwareChanges = { kind: "available"; earliestDate: string; latestDate: string; changes: HardwareChange[] } | { kind: "needsNativeDatabase" };
 
 export type HardwareMonitorUpdate = {
 	cpuUsage: number,

@@ -671,6 +671,48 @@
               "notCollected": "Not collected for this period"
             }
           }
+        },
+        "hardwareChange": {
+          "recordButton": "Record hardware change",
+          "needsNativeDatabase": "Recording hardware changes needs the native database.",
+          "openSettings": "Convert in Settings",
+          "loadFailed": "Could not load your hardware changes.",
+          "parts": {
+            "cpu": "CPU",
+            "motherboard": "Motherboard",
+            "cooler": "CPU cooler",
+            "thermalPaste": "Thermal paste",
+            "fan": "Fans",
+            "case": "Case",
+            "other": "Other"
+          },
+          "marker": {
+            "partCount": "{{count}} parts",
+            "describe": "Hardware change on {{date}}: {{parts}}. Select to edit.",
+            "describeWithNote": "Hardware change on {{date}}: {{parts}} ({{note}}). Select to edit."
+          },
+          "dialog": {
+            "recordTitle": "Record a hardware change",
+            "editTitle": "Edit hardware change",
+            "consequence": "The change is marked on the timeline at this date. Your recorded history is kept as it is.",
+            "date": "Date",
+            "dateOutOfRange": "Choose a date from {{earliest}} to {{latest}}.",
+            "dateTaken": "{{date}} already has a record ({{parts}}). Edit that record instead, or choose another date.",
+            "addsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it.",
+            "parts": "Changed parts",
+            "partsHint": "Select at least one. For a rebuild, select every part you changed.",
+            "note": "Note (optional)",
+            "notePlaceholder": "For example: replaced the stock cooler with a 240 mm AIO",
+            "save": "Save",
+            "cancel": "Cancel",
+            "delete": "Delete this record",
+            "deleteConfirm": "Delete the record for {{date}}? This cannot be undone.",
+            "deleteConfirmButton": "Delete",
+            "saveFailed": "Could not save the hardware change. Try again.",
+            "deleteFailed": "Could not delete the hardware change. Try again.",
+            "notFound": "This record no longer exists.",
+            "needsNativeDatabase": "Recording hardware changes needs the native database."
+          }
         }
       },
       "storage": {

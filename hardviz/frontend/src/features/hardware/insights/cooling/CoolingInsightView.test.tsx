@@ -20,6 +20,9 @@ const panels = [
   "LoadBandComparisonPanel",
   "CovariateComparisonPanel",
   "LoadTemperatureExplorerPanel",
+  "HardwareChangeButton",
+  "HardwareChangeNotice",
+  "HardwareChangeDialog",
 ] as const;
 
 // Every panel is a stub that records the props it was given.
@@ -71,6 +74,25 @@ vi.mock("./components/LoadTemperatureExplorerPanel", () => ({
   LoadTemperatureExplorerPanel: (props: object) => {
     received.set("LoadTemperatureExplorerPanel", props);
     return <div data-testid="LoadTemperatureExplorerPanel" />;
+  },
+}));
+
+vi.mock("./components/HardwareChangeButton", () => ({
+  HardwareChangeButton: (props: object) => {
+    received.set("HardwareChangeButton", props);
+    return <div data-testid="HardwareChangeButton" />;
+  },
+}));
+vi.mock("./components/HardwareChangeNotice", () => ({
+  HardwareChangeNotice: (props: object) => {
+    received.set("HardwareChangeNotice", props);
+    return <div data-testid="HardwareChangeNotice" />;
+  },
+}));
+vi.mock("./components/HardwareChangeDialog", () => ({
+  HardwareChangeDialog: (props: object) => {
+    received.set("HardwareChangeDialog", props);
+    return <div data-testid="HardwareChangeDialog" />;
   },
 }));
 

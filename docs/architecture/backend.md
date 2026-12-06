@@ -539,6 +539,21 @@ Period and the same byte-wise timestamp rule. While SQLite is authoritative,
 the dispatch family's writes are no-ops, `available()` is false, and its read
 answers `NativeOnly::NeedsNativeDatabase`.
 
+Hardware Change records (#2543) are native-only too, added by native schema
+version 5. `hardware_changes` holds at most one row per local calendar date:
+the changed parts as comma-joined keys and an optional note. The date is the
+key because one marker per day is what Cooling Insight can draw, so a second
+record on a recorded date adds its parts to that row and replaces its note
+(`hardware_change::record`), and an edit cannot move a row onto another
+row's date (`HardwareChangeRejection::DateTaken`). Moving a row to a free date
+deletes and re-inserts it in one transaction. A date is recordable from the
+oldest day `cooling_daily_summary` keeps (`COOLING_DAILY_SUMMARY_RETENTION_DAYS`)
+to today, so a record never points at a day no Cooling Insight period can
+show. The rows are user-entered, so no retention cleanup removes them, and
+writes take the write permit like every other write: during a conversion they
+answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
+`NativeOnly::NeedsNativeDatabase`.
+
 Storage Health Records are intentionally retained separately from the
 Hardware Archive. Dashboard display can use the latest record and recent
 changes, while future historical views can keep following long-term storage

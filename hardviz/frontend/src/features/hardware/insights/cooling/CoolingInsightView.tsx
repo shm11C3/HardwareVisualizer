@@ -3,6 +3,9 @@ import { coolingInsightPeriodHydratedAtom } from "@/features/hardware/store/cool
 import { CoolingPeriodSelect } from "./components/CoolingPeriodSelect";
 import { CovariateComparisonPanel } from "./components/CovariateComparisonPanel";
 import { CoverageStrip } from "./components/CoverageStrip";
+import { HardwareChangeButton } from "./components/HardwareChangeButton";
+import { HardwareChangeDialog } from "./components/HardwareChangeDialog";
+import { HardwareChangeNotice } from "./components/HardwareChangeNotice";
 import { LoadBandComparisonPanel } from "./components/LoadBandComparisonPanel";
 import { LoadTemperatureExplorerPanel } from "./components/LoadTemperatureExplorerPanel";
 import { ObservationStrip } from "./components/ObservationStrip";
@@ -16,7 +19,8 @@ import { useCoolingInsightPeriodPersistence } from "./hooks/useCoolingInsightPer
  * (#2019); zone (1) is the idle-drift observation strip and zone (5) is the
  * load-band comparison (#2020) - see each component's doc comment for its
  * own responsibilities. The load-vs-temperature Explorer (#2023) closes the
- * view as a collapsed secondary analysis below the comparison.
+ * view as a collapsed secondary analysis below the comparison. Hardware
+ * Changes (#2543) are recorded from the toolbar and marked on the timeline.
  *
  * The view only lays the panels out. Each panel reads what it renders: a
  * read that several panels share is an atom in `store/` (the period, the
@@ -35,7 +39,8 @@ export const CoolingInsightView = () => {
 
   return (
     <div className="space-y-4 pb-6">
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-end gap-2">
+        <HardwareChangeButton />
         <CoolingPeriodSelect />
       </div>
 
@@ -43,9 +48,11 @@ export const CoolingInsightView = () => {
       <ThermalTimelineLane />
       <SensorStatusNote />
       <CoverageStrip />
+      <HardwareChangeNotice />
       <LoadBandComparisonPanel />
       <CovariateComparisonPanel />
       <LoadTemperatureExplorerPanel />
+      <HardwareChangeDialog />
     </div>
   );
 };

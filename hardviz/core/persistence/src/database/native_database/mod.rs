@@ -24,6 +24,7 @@ mod error;
 pub mod fan_archive;
 mod finalize;
 pub mod gpu_archive;
+pub mod hardware_change;
 mod paging;
 mod preflight;
 pub mod process_gpu_stats;

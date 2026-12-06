@@ -1481,6 +1481,110 @@ pub mod volume_capacity {
   }
 }
 
+/// Hardware Change records (#2543), native-only (ADR 0030):
+/// `super::native_database::hardware_change` is its only engine. While SQLite
+/// answers, and in builds without `duckdb-archive`, every call answers
+/// [`NativeOnly::NeedsNativeDatabase`]; SQLite is never touched.
+///
+/// The rules live in [`crate::hardware_change`], which also holds the
+/// [`acquire_write_permit`] across each write.
+pub mod hardware_change {
+  use super::*;
+  use crate::hardware_change::{HardwareChange, HardwareChangeWrite};
+
+  pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::list(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn record(
+    change: HardwareChange,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::record(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = change;
+        match never {}
+      }
+    }
+  }
+
+  pub async fn update(
+    original_date: NaiveDate,
+    change: HardwareChange,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::update(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          original_date,
+          change,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (original_date, change);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn delete(
+    date: NaiveDate,
+  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::hardware_change::delete(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          date,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = date;
+        match never {}
+      }
+    }
+  }
+}
+
 /// The Process Stats family: [`super::process_stats`] (SQLite) and
 /// [`super::native_database::process_stats`] (native).
 pub mod process_stats {

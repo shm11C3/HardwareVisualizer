@@ -37,6 +37,14 @@ import {
   storageHealthFixture,
   sysInfoFixture,
 } from "@/e2e/fixtures/hardware";
+import {
+  createHardwareChangeMockState,
+  deleteHardwareChange,
+  type HardwareChangeMockState,
+  hardwareChangesAnswer,
+  recordHardwareChange,
+  updateHardwareChange,
+} from "@/e2e/fixtures/hardwareChanges";
 import { settingsFixture } from "@/e2e/fixtures/settings";
 import { storeFixture } from "@/e2e/fixtures/store";
 import type {
@@ -44,6 +52,7 @@ import type {
   CpuDetailTemperatures,
   DatabaseConversionState,
   ExternalComponentGuidanceCandidate,
+  HardwareChange,
   HardwareMonitorUpdate,
   MemoryDetails,
   ProductAnalyticsClientSettings,
@@ -108,6 +117,9 @@ type EventEmitArgs = { event: string; payload?: unknown };
 type EventUnlistenArgs = { event: string; eventId?: number; id?: number };
 type FixtureOverrides = {
   storageDeviceCount: number | null;
+  /** `?hardwareChanges=recorded` seeds three Hardware Changes (#2543) so the
+   * timeline markers and the edit dialog can be captured. */
+  hardwareChangesRecorded: boolean;
   showNavigationNotice: boolean;
   processElevated: boolean;
   sensorServiceMissing: boolean;
@@ -274,6 +286,7 @@ const ARCHIVE_READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_cooling_load_temperature_explorer",
   "get_cooling_baseline_delta",
   "get_volume_capacity_history",
+  "get_hardware_changes",
 ]);
 
 const STORE_RID = 1;
@@ -291,6 +304,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
       : Number.parseInt(rawStorageDeviceCount, 10);
 
   return {
+    hardwareChangesRecorded:
+      new URLSearchParams(window.location.search).get("hardwareChanges") ===
+      "recorded",
     storageDeviceCount: Number.isFinite(parsedStorageDeviceCount)
       ? Math.max(
           0,
@@ -500,6 +516,7 @@ const buildInvokeHandlers = (
   databaseConversion: DatabaseConversionMockState,
   guidance: GuidanceMockState,
   productAnalytics: ProductAnalyticsMockState,
+  hardwareChanges: HardwareChangeMockState,
 ): Record<string, InvokeHandler> => ({
   // --- @tauri-apps/plugin-event ---
   "plugin:event|listen": (args) => {
@@ -981,6 +998,27 @@ const buildInvokeHandlers = (
       ? coolingCovariateComparisonEstablishingFixture
       : coolingCovariateComparisonFixture;
   },
+  // Hardware Changes are native-only (ADR 0030), answered like GPU history.
+  get_hardware_changes: () =>
+    hardwareChangesAnswer(
+      hardwareChanges,
+      databaseConversion.scenario != null &&
+        databaseConversion.current.kind !== "nativeAuthoritative",
+    ),
+  record_hardware_change: (args) =>
+    recordHardwareChange(
+      hardwareChanges,
+      (args as { change: HardwareChange }).change,
+    ),
+  update_hardware_change: (args) => {
+    const { originalDate, change } = args as {
+      originalDate: string;
+      change: HardwareChange;
+    };
+    return updateHardwareChange(hardwareChanges, originalDate, change);
+  },
+  delete_hardware_change: (args) =>
+    deleteHardwareChange(hardwareChanges, (args as { date: string }).date),
   // The Explorer (#2023) only invokes this once expanded, so a capture
   // that never opens it must never reach this handler.
   get_cooling_load_temperature_explorer: () =>
@@ -1126,6 +1164,9 @@ export const installTauriMocks = () => {
     databaseConversion,
     guidance,
     productAnalytics,
+    createHardwareChangeMockState(
+      fixtureOverrides.hardwareChangesRecorded ? "recorded" : null,
+    ),
   );
   const invokeCounts = new Map<string, number>();
   let streamTimer: number | undefined;

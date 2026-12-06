@@ -114,3 +114,51 @@ pub async fn fetch_cooling_covariate_comparison(
       )
     })
 }
+
+/// Every Hardware Change, with the dates a new one can be recorded for.
+pub async fn fetch_hardware_changes()
+-> Result<crate::models::hardware_change::HardwareChanges, String> {
+  use crate::models::hardware_change::HardwareChanges;
+  use hardviz_persistence::hardware_change;
+
+  let recordable = hardware_change::current_recordable_dates();
+  hardware_change::list()
+    .await
+    .map(|changes| HardwareChanges::new(changes, recordable))
+    .map_err(|e| {
+      cooling_read_failure(
+        "fetch_hardware_changes",
+        "hardware changes",
+        e,
+        "Failed to load hardware changes",
+      )
+    })
+}
+
+/// The outcome of one Hardware Change write: a rule that refused it is an
+/// outcome the frontend shows next to the field, not an error. A write that
+/// failed for any other reason is logged and returned as an error string.
+pub async fn write_hardware_change(
+  function: &str,
+  write: impl Future<
+    Output = Result<
+      hardviz_persistence::database::dispatch::NativeOnly<()>,
+      hardviz_persistence::hardware_change::HardwareChangeWriteError,
+    >,
+  >,
+) -> Result<crate::models::hardware_change::HardwareChangeWriteOutcome, String> {
+  use hardviz_persistence::hardware_change::HardwareChangeWriteError;
+
+  match write.await {
+    Ok(write) => Ok(write.into()),
+    Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(rejection.into()),
+    Err(error) => {
+      log_warn!(
+        format!("hardware change write failed: error={error}"),
+        function,
+        None::<&str>
+      );
+      Err(format!("Failed to save the hardware change: {error}"))
+    }
+  }
+}

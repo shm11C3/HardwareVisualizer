@@ -21,6 +21,9 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
+use hardviz_persistence::hardware_change::{
+  self, HardwareChange, HardwareChangePart, HardwareChangeParts,
+};
 use hardviz_persistence::volume_capacity::{
   VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
@@ -97,6 +100,10 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   dispatch::volume_capacity::delete_old_data(1_095)
     .await
     .unwrap();
+  assert_eq!(
+    hardware_change::list().await.unwrap(),
+    dispatch::NativeOnly::NeedsNativeDatabase
+  );
 
   // Build a verified, reconciled native database from the same source, but
   // do not yet tell the dispatch boundary anything about it.
@@ -215,6 +222,23 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     panic!("the selected native database answers the record tier");
   };
   assert_eq!(records[0].points[0].end_used_bytes, 600);
+
+  // Hardware Change records are written and read through the same boundary,
+  // under the write permit, into the production table.
+  let today = chrono::Local::now().date_naive();
+  let cooler = HardwareChange::new(
+    today,
+    HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap(),
+    Some("new AIO".to_owned()),
+  );
+  assert_eq!(
+    hardware_change::record(cooler.clone()).await.unwrap(),
+    dispatch::NativeOnly::Available(())
+  );
+  assert_eq!(
+    hardware_change::list().await.unwrap(),
+    dispatch::NativeOnly::Available(vec![cooler])
+  );
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
   assert_eq!(
@@ -239,6 +263,15 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
       )
       .unwrap(),
     (500, 600, 2)
+  );
+  assert_eq!(
+    native
+      .query_row("SELECT parts, note FROM hardware_changes", [], |row| Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?
+      )))
+      .unwrap(),
+    ("cooler".to_owned(), "new AIO".to_owned())
   );
 }
 
