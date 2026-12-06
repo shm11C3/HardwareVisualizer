@@ -129,7 +129,8 @@ Commands → Services → (Core API)         ─ App-owned
 
 The `platform/` and `infrastructure/providers/` directories that the
 architecture document references now live in [`hardviz/core/src/`](../core); the
-App crate retains only the App-specific `infrastructure/database/`
+App crate's `infrastructure/` keeps only App-specific code: the App's identity
+and data directory (`app_identity.rs`, `app_data_dir.rs`) and `database/`
 (the ordered schema migration definitions, executed at startup by Core's
 migrator in `hardviz_persistence::database::migrate`). The native
 database's own dispatch boundary, schema, and single-owner runtime live in
