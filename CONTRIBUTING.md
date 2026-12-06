@@ -64,6 +64,9 @@ Development requires the following tools:
 
 - [Node.js (LTS recommended)](https://nodejs.org/)
 - [Rust Stable](https://www.rust-lang.org/)
+- On Windows, [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+  for `npm run tauri build`, which bundles the sensor service with
+  `hardviz/sensor-service/build-bundle.ps1`. Windows PowerShell 5.1 cannot run it.
 
 In addition, you will need the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/#system-dependencies).
 Please make sure to install these as well.
