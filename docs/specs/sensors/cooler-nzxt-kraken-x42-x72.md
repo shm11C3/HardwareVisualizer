@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 2 |
-| Status | Implementation-ready (rev 2) |
+| Revision | 3 |
+| Status | Implementation-ready (rev 3) |
 | Scope | Experimental, read-only coolant temperature, fan RPM and pump RPM for the NZXT Kraken X42, X52, X62 and X72 (USB vendor `0x1E71`, product `0x170E`) through an already bound Linux `nzxt-kraken2` hwmon endpoint. Records the device's unsolicited status report and the Windows HID transport facts. Windows direct HID access, Linux `hidraw` access and every other NZXT generation are Unsupported by this revision; the Generation inventory gives each one a disposition. No fan, pump, lighting or firmware command is in scope. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
@@ -34,6 +34,7 @@ statement are the primary sources.
 | S13 | linux-hardware.org, [hardware probe `78c54897a1`](https://linux-hardware.org/?probe=78c54897a1), device list and [`sensors` log](https://linux-hardware.org/?log=sensors&probe=78c54897a1) | Independent observation, not maintainer-accepted. Nobara 37, kernel `6.5.3-200.fsync.fc37.x86_64`, ASUS ROG Maximus XI HERO. USB device `1e71:170e` with interface class `03-00-00` (HID, no subclass, no protocol) on `usbhid`. A `kraken2-hid-3-b` chip on a HID adapter reports `Fan` 1473 RPM, `Pump` 2196 RPM and `Coolant` +32.3 °C. The cooler model and firmware are not recorded. |
 | S14 | Linux kernel documentation [`Documentation/core-api/timekeeping.rst` at v6.18](https://github.com/torvalds/linux/blob/v6.18/Documentation/core-api/timekeeping.rst), Git blob `22ec68f244210681d89ab36445ecf3f67f7a597d`, section Basic ktime_t based interfaces; Linux [`kernel/time/tick-sched.c` at v6.18](https://github.com/torvalds/linux/blob/v6.18/kernel/time/tick-sched.c), jiffies update from the monotonic time | Documentation is primary: `CLOCK_MONOTONIC` stops during suspend, `CLOCK_BOOTTIME` does not. The source is **lead-only (copyleft)** for jiffies advancing from the monotonic time. |
 | S15 | Linux man-pages 6.19, [`clock_gettime(2)`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html), 2026-03-07, `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` | Primary for the user-space clocks: `CLOCK_MONOTONIC` does not count suspended time; `CLOCK_BOOTTIME` is identical except that it includes it. |
+| S16 | Maintainer-collected local hardware evidence, 2026-12-06: [`2026-12-06-nzxt-kraken-elite-windows-hid.md`](../../development/sensor-handoff/evidence/2026-12-06-nzxt-kraken-elite-windows-hid.md) and its raw reports (PR [#2994](https://github.com/shm11C3/HardwareVisualizer/pull/2994), commit `e4a05e6e`), sections Devices, HID capabilities, Handles held by CAM, Momentary shared read open and Held shared read handle; and the [NZXT Kraken 2023 Elite Windows HID specification](cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, which builds on it | Primary hardware observation of a Kraken 2023 Elite (`1E71:300C`) with NZXT CAM 4.76.9 on Windows 11. It is not evidence for `1E71:170E`; it is cited only in the Generation inventory and in Open questions 1–3. |
 
 ## Generation inventory
 
@@ -46,7 +47,7 @@ mechanism. Product names are evidence; they never select a path.
 | Kraken M22 | `1E71:1715` | Same product family as `1E71:170E`; the device has no pump or fan control and reports no liquid temperature. (S6) | Nothing to read. Unsupported. The `nzxt-kraken2` driver does not bind it. (S3) |
 | Kraken X53, X63, X73 | `1E71:2007`, `1E71:2014` | The device must be initialized by the host before it is monitored; the Linux driver sends initialization output reports at bind. A later hwmon read on this kind sends no output report. (S7, S9) | Unsupported. Follow-up: a separate specification for the already bound Linux `nzxt-kraken3` endpoint of this kind. Windows needs the initialization writes and is also subject to the CAM finding (S10). |
 | Kraken Z53, Z63, Z73 | `1E71:3008` | Initialization at bind, and a host status request for each status report; a stale Linux hwmon read makes the driver send that request. (S7, S9) | Unsupported. Follow-up: requires evidence that the status request leaves pump, fan, lighting and LCD state unchanged. |
-| Kraken 2023 and Kraken 2023 Elite | `1E71:300E`, `1E71:300C` | Same mechanism as the Z-series row. (S7, S9) | Unsupported. Same follow-up as the Z-series row. |
+| Kraken 2023 and Kraken 2023 Elite | `1E71:300E`, `1E71:300C` | Same mechanism as the Z-series row. (S7, S9) | Linux bound hwmon: see the X53–Z53 Linux hwmon specification. Windows, `1E71:300C` only: a passive read that sends nothing and decodes the status responses to CAM's requests is specified in the Kraken 2023 Elite Windows HID specification (S16). Windows direct HID otherwise Unsupported. |
 | Kraken 2024 Elite RGB | `1E71:3012` | Same mechanism as the Z-series row; bound by `nzxt-kraken3` on `master`, not at v6.18. (S7, S9) | Unsupported. Same follow-up as the Z-series row. |
 | Kraken 2024 Plus | `1E71:3014` | Listed by liquidctl with the 2023 channel layout; not in the Linux driver. (S7, S9) | Unsupported. Same follow-up as the Z-series row. |
 | GRID+ V3 and Smart Device (V1) | `1E71:1711`, `1E71:1714` | No status reports until a host initialization request. That request makes the device detect connected fans and select each channel's DC or PWM control mode. Reports then arrive five times a second. The Linux driver is out of tree. (S8) | Unsupported: the only evidenced way to start reports changes fan control state. Follow-up under #2527 for GRID V3. |
@@ -334,17 +335,32 @@ the S13 observation.
    keeps after CAM loses its connection. Enabling Windows needs
    evidence that answers these, such as a handle listing of a running
    CAM and a controlled test, and a maintainer decision.
+   Evidence for another identity only: on a Kraken 2023 Elite
+   (`1E71:300C`) with CAM 4.76.9, CAM opens the HID collection with one
+   read and one write handle whose share modes both admit another
+   reader, and a standard user's shared read-only handle, held for 30 s
+   with continuous reads, did not disturb CAM (S16). The duty kept after
+   CAM loses its connection is still unknown. Nothing was captured for
+   `1E71:170E`, so this question stays open for this identity.
 2. Non-blocking for #2527 Linux hwmon scope: Windows only.
    The Windows top-level collection layout is unknown: usage page and
    usage, the number of HID interfaces or collections, input report
    lengths, and whether a standard user can open the collection for
    reading. A report descriptor dump or `HidP_GetCaps` capture is
    needed.
+   S16 answers this for `1E71:300C` only: one vendor-defined collection
+   (usage page `0xFF00`, usage `0x0001`) with 64-byte reports on the HID
+   interface `MI_01`, openable for reading by a standard user while CAM
+   runs. The `1E71:170E` layout is still uncaptured.
 3. Non-blocking for #2527 Linux hwmon scope: Windows only.
    S11 states that the HID class driver's input queues support more
    than one open file on a collection, but it does not state that each
    open handle receives every input report. If readers shared one
    queue, a second reader would take reports from CAM.
+   On `1E71:300C` with CAM 4.76.9, a second reader received the status
+   responses to CAM's requests once a second while CAM's display kept
+   updating, so both readers received them (S16). Not observed for
+   `1E71:170E`, whose status report is unsolicited.
 4. Non-blocking for #2527 Linux hwmon scope: the driver already
    presents the value in millidegrees and the application displays it
    as given.
@@ -429,3 +445,4 @@ the S13 observation.
 | --- | --- | --- |
 | 1 | 2026-11-28 | Initial version. Propose Implementation-ready for the Experimental Linux `nzxt-kraken2` hwmon scope on USB `1E71:170E` only. Record the status report framing and Windows HID transport facts, keep Windows and `hidraw` access Unsupported because of the CAM exclusive-access finding, and give every NZXT generation named in #2527 a disposition. |
 | 2 | 2026-11-28 | Record that the driver's two-second staleness window excludes suspended time (S3, S14) and add the resume rule based on `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` (S15), with fixtures. The rule reads `CLOCK_BOOTTIME`, `CLOCK_MONOTONIC`, `CLOCK_BOOTTIME` after the input reads, so a suspend before or during a sample, including inside the clock reads, withholds that sample, and a pair spanning more than 50 ms is untrusted; and holds every newly observed endpoint for 3 s because no sourced fact shows a fresh driver binding. The Linux scope row names the lead-only jiffies fact (S14). Make the class-link fixture match the ownership gate: the hwmon `device` link resolves to the HID device and the class link to the hwmon child. Open questions 10 and 11 record the remaining exposure without changing the rule: a suspend after a sample's last clock read, single suspends up to just under 150 ms that the thresholds miss, and the sum of several such suspends, with a stated age bound. |
+| 3 | 2026-12-06 | Add S16, local Windows evidence for the Kraken 2023 Elite (`1E71:300C`) with CAM 4.76.9, and the specification built on it. Open questions 1–3 record what S16 answers for that identity and that they stay open for `1E71:170E`. The Kraken 2023 Elite inventory row points to the new Windows passive-read scope. No fact or scope of this document changes; Windows direct HID access to `1E71:170E` stays Unsupported. |
