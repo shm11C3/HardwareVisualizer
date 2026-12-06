@@ -162,7 +162,8 @@ CAM screenshot.
    Sampling reads the in-memory set and causes no I/O.
 8. Release rule (product policy). Cancel the pending read and close the
    handle when no report has been accepted for 3 s, counted from the
-   open or from the last accepted report. Channels are then Unavailable,
+   open or from the receive time (I) of the last accepted report, so
+   the handle closes when that report stops being publishable (step 7). Channels are then Unavailable,
    and step 3's 30 s retry delay applies. Close the handle also when
    the readings are no longer requested (not visible and no background
    consumer), and when a read fails; a failed read makes the channels
@@ -260,6 +261,7 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
 | `0x75` report whose read completed 10 ms after it was issued | Report ignored; the previous set is kept and ages from its own receive time. |
 | `0x75` report whose completion is observed 3.4 s after its read was issued | Report ignored. |
 | Accepted report whose read was issued at I = 10.0 s; samples at 12.9 s and 13.0 s | Published at 12.9 s; Unavailable at 13.0 s unless a later report was accepted. |
+| Accepted report whose read was issued at I = 10.0 s and accepted at 11.9 s; no later report accepted | Handle closed at 13.0 s, not at 14.9 s; channels Unavailable from 13.0 s; next open no sooner than 43.0 s. |
 | Two qualifying collections | Two independent coolers; never merged. |
 
 ## Open questions
