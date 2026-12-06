@@ -89,7 +89,7 @@ true のフラグだけを、完全な 1 組として、インストールごと
 
 ## サービスでのデータの扱い
 
-- サービスは別の公開リポジトリにある Cloudflare Worker と D1 データベースです。リポジトリへのリンクは最初のリリース前にこのページへ追加します。
+- サービスは別の公開リポジトリ [shm11C3/hardviz-product-analytics](https://github.com/shm11C3/hardviz-product-analytics) にある Cloudflare Worker と D1 データベースです。
 - HTTPS リクエストは Cloudflare が配送します。その過程で Cloudflare は、送信元 IP アドレスを含む接続メタデータを Cloudflare 自身の規約のもとで処理します。アナリティクスのデータセットには IP アドレス、リクエストヘッダー、リクエスト本文は保存されず、サービスはそれらをログにも記録しません。エッジでのレート制限は接続に基づいて行われ、保存されたデータは使いません。
 - ローテーションするトークンは、有効な日または月の間はオンライン識別子にあたります。したがってこの通知は「個人関連情報を一切処理しない」とは述べません。述べているのは、保存されるもののいずれもあなたを識別できず、期間をまたいでインストールを追跡できない、ということです。
 - 保持期間：日次トークンの行はその日から 3 日後、月次トークンの行はその月から 3 日後に削除します。バッチ ID は重複排除のために 7 日間保持します。集計値（期間ごと、フラグごと、イベントごとの件数）は時系列として保持し、トークンは含みません。
@@ -98,7 +98,7 @@ true のフラグだけを、完全な 1 組として、インストールごと
 
 ## 参照先
 
-- クライアントのソース（実装後）：HardwareVisualizer リポジトリの `hardviz/app/src/analytics/`。
+- クライアントのソース：HardwareVisualizer リポジトリの `hardviz/app/src/analytics/`。
 - 決定記録：[ADR 0028](../adr/0028-opt-in-product-analytics.md)。
 - 設計：[`docs/design/product-analytics.md`](../design/product-analytics.md)。
 - 公開 RFC と議論：[#2014](https://github.com/shm11C3/HardwareVisualizer/issues/2014)。

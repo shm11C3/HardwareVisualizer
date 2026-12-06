@@ -849,11 +849,11 @@ The governance slice is documentation only and lands first:
   #2014; ADR 0028 records the amended contract.
 
 There is no build-time feature flag. The shipped binary is the reviewed binary;
-the gate is a release checklist line in the ADR: no release tag that contains
-the client slices before T0 + 30 days. The project publishes no pre-releases,
-so the rule has no second case. The ADR records the first version that
-offers the opt-in: v1.13.0. v1.12.0 carried slices 3 to 5 without the consent
-surface of slice 6, so it had no way to grant consent.
+the gate is a release checklist line in the ADR: no release that can send
+product analytics before T0 + 30 days. The project publishes no pre-releases,
+so the rule has no second case. v1.12.0 carried slices 3 to 5 before that
+date, without the consent surface of slice 6, so it offered no way to grant
+consent. The ADR records the first version that offers the opt-in: v1.13.0.
 
 ## Relationship to the compatibility report
 

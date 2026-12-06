@@ -177,7 +177,8 @@ never as a count of its users.
 ## How the service handles data
 
 - The service is a Cloudflare Worker with a D1 database, in a separate public
-  repository. Its link is added to this page before the first release.
+  repository:
+  [shm11C3/hardviz-product-analytics](https://github.com/shm11C3/hardviz-product-analytics).
 - Cloudflare delivers the HTTPS request. In doing so it processes connection
   metadata, including your source IP address, under Cloudflare's own terms.
   The analytics dataset does not store IP addresses, request headers, or raw
@@ -198,7 +199,7 @@ never as a count of its users.
 
 ## Where to look
 
-- Client source (after implementation): `hardviz/app/src/analytics/` in the
+- Client source: `hardviz/app/src/analytics/` in the
   HardwareVisualizer repository.
 - Decision record: [ADR 0028](../adr/0028-opt-in-product-analytics.md).
 - Design: [`docs/design/product-analytics.md`](../design/product-analytics.md).
