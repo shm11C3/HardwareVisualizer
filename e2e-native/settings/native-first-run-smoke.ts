@@ -18,6 +18,7 @@ import {
   assertSafeE2eDataDir,
   defaultE2eAppDataDir,
 } from "../support/app-data.ts";
+import { assertFirstRunProfile } from "../support/first-run-profile.ts";
 
 const DRIVER_HOST = "127.0.0.1";
 const DRIVER_PORT = 4444;
@@ -429,6 +430,9 @@ const runSmoke = async (driver: WebDriver) => {
       `Expected non-empty native app version, got: ${versionText}`,
     );
   }
+
+  log("checking what the first run left in the app data directory");
+  await assertFirstRunProfile(defaultE2eAppDataDir());
 
   await saveCapture(driver, SUCCESS_CAPTURE);
   log(`saved capture: ${path.relative(REPO_ROOT, SUCCESS_CAPTURE)}`);
