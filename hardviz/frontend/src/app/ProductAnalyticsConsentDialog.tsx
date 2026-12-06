@@ -17,7 +17,7 @@ import {
   needsConsent,
   productAnalyticsLinkKeys,
   productAnalyticsLinks,
-} from "@/lib/productAnalytics";
+} from "@/model/productAnalytics";
 import {
   commands,
   type ProductAnalyticsClientSettings,

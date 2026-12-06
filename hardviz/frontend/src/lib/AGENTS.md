@@ -17,7 +17,9 @@ Before you add or change a file here, answer these questions about the code:
 4. Would a reader look for it under its domain name rather than under `lib`?
    If yes, put it there.
 
-If any answer says it is not a util, put it with its owner. In a feature,
+If any answer says it is not a util, put it with its owner. Domain logic that
+several features, shared hooks or components, or the app layer share goes in
+`src/model/`. In a feature,
 domain logic goes in `model/`, a function that only calls a command for a
 hook goes in `hooks/`, and a feature's `utils/` is only for helpers that pass
 these questions too (see
