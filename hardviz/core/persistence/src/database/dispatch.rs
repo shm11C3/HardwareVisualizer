@@ -1405,6 +1405,42 @@ pub mod volume_capacity {
     }
   }
 
+  /// Storage Insight's capacity history over `range`, or
+  /// [`NativeOnly::NeedsNativeDatabase`] while SQLite answers.
+  pub async fn history(
+    range: crate::volume_capacity::VolumeCapacityHistoryRange,
+  ) -> Result<NativeOnly<crate::volume_capacity::VolumeCapacityHistory>, DispatchError>
+  {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        use super::super::native_database::{NativeCancellation, volume_capacity};
+        use crate::volume_capacity::{VolumeCapacityHistory, VolumeCapacityHistoryRange};
+        let history = match range {
+          VolumeCapacityHistoryRange::SamplesSince(since) => {
+            volume_capacity::samples_since(&database, NativeCancellation::new(), since)
+              .await
+              .map(VolumeCapacityHistory::Samples)
+          }
+          VolumeCapacityHistoryRange::RecordsSince(since) => {
+            volume_capacity::records_since(&database, NativeCancellation::new(), since)
+              .await
+              .map(VolumeCapacityHistory::Records)
+          }
+        };
+        history
+          .map(NativeOnly::Available)
+          .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = range;
+        match never {}
+      }
+    }
+  }
+
   #[cfg(test)]
   mod tests {
     use super::*;
@@ -1431,6 +1467,16 @@ pub mod volume_capacity {
       .await
       .unwrap();
       delete_old_data(1_095).await.unwrap();
+      assert_eq!(
+        history(
+          crate::volume_capacity::VolumeCapacityHistoryRange::RecordsSince(
+            "2026-12-01".parse().unwrap(),
+          )
+        )
+        .await
+        .unwrap(),
+        NativeOnly::NeedsNativeDatabase
+      );
     }
   }
 }

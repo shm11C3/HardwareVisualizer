@@ -336,6 +336,7 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_gpu_memory_usage,
       hardware::get_storage_health_latest_records,
       hardware::get_storage_health_history,
+      hardware::get_volume_capacity_history,
       hardware::get_live_storage_health,
       hardware::refresh_storage_devices,
       hardware::get_external_sensor_devices,
