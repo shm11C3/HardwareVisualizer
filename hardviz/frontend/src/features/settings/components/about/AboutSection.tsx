@@ -10,8 +10,8 @@ import { useTranslation } from "react-i18next";
 import { ActionFailure } from "@/components/ActionFailure";
 import { HardwareCompatibilityReport } from "@/components/HardwareCompatibilityReport";
 import { Button } from "@/components/ui/button";
+import { surveyUrl } from "@/features/settings/model/survey";
 import { openURL } from "@/lib/openUrl";
-import { surveyUrl } from "@/lib/survey";
 
 export const AboutSection = ({
   onShowLicense,
