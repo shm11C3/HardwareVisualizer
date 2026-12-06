@@ -27,6 +27,7 @@ import {
   reportedSignals,
   type StorageSignal,
   signalValue,
+  WEAR_LIMIT_PERCENT,
   type WearChart as WearChartModel,
   warningSince,
   wearChart,
@@ -172,7 +173,6 @@ const WearChart = ({ chart }: { chart: WearChartModel }) => {
     },
   } satisfies ChartConfig;
   const data = chart.points;
-  const last = data[data.length - 1];
   return (
     <ChartContainer
       config={config}
@@ -244,10 +244,10 @@ const WearChart = ({ chart }: { chart: WearChartModel }) => {
             isAnimationActive={false}
           />
         )}
-        {chart.reachesLimit && last?.projected != null && (
+        {chart.limitDate != null && (
           <ReferenceDot
-            x={last.date}
-            y={last.projected}
+            x={chart.limitDate}
+            y={WEAR_LIMIT_PERCENT}
             r={3}
             fill="var(--color-projected)"
             stroke="none"
@@ -424,7 +424,7 @@ export const DeviceHistoryDetail = ({
               {wear.projected && (
                 <ProjectionLegend
                   limitLabel={
-                    wear.reachesLimit
+                    wear.limitDate != null
                       ? t("pages.insights.storage.wearReachesLimit")
                       : null
                   }

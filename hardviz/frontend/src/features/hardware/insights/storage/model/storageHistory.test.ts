@@ -341,7 +341,7 @@ describe("wearChart", () => {
     const chart = wearChart(wearPoints(40, 0.1, 10), true);
 
     expect(chart.projected).toBe(true);
-    expect(chart.reachesLimit).toBe(false);
+    expect(chart.limitDate).toBeNull();
     // 40 recorded dates and 10 future ones.
     expect(chart.points).toHaveLength(50);
     expect(chart.points[39].projected).toBeCloseTo(10);
@@ -353,11 +353,25 @@ describe("wearChart", () => {
   it("stops at 100% and says it reached the limit", () => {
     const chart = wearChart(wearPoints(40, 1, 97), true);
 
-    expect(chart.reachesLimit).toBe(true);
+    expect(chart.limitDate).toBe("2026-12-08");
     expect(chart.points.at(-1)).toMatchObject({
       date: "2026-12-08",
       projected: WEAR_LIMIT_PERCENT,
     });
+  });
+
+  it("marks the limit on its own date when recorded gaps follow it", () => {
+    // 25 readings from 75% to 99%, then five dates without one.
+    const wear = [
+      ...wearPoints(30, 1, 104).slice(0, 25),
+      ...wearPoints(5, 0, 0).map(({ date }) => ({ date, value: null })),
+    ];
+    const chart = wearChart(wear, true);
+
+    expect(chart.limitDate).toBe(wear[25].date);
+    expect(chart.points).toHaveLength(30);
+    expect(chart.points[25].projected).toBe(WEAR_LIMIT_PERCENT);
+    expect(chart.points.at(-1)?.projected).toBeUndefined();
   });
 
   it("fits only the last 30 dates", () => {

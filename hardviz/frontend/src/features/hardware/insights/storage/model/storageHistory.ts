@@ -215,8 +215,11 @@ export type WearChart = {
   points: WearChartPoint[];
   /** Whether a projected line is drawn. */
   projected: boolean;
-  /** Whether the projected line stops because it reached 100%. */
-  reachesLimit: boolean;
+  /**
+   * The date the projected line reaches 100% and stops, or null when it does
+   * not. Recorded dates may follow it, so it is not always the last point.
+   */
+  limitDate: string | null;
 };
 
 /**
@@ -227,7 +230,7 @@ export type WearChart = {
  * a flat trend, or a device already at its limit projects nothing.
  */
 export const wearChart = (wear: DailyPoint[], isActive: boolean): WearChart => {
-  const none = { points: wear, projected: false, reachesLimit: false };
+  const none = { points: wear, projected: false, limitDate: null };
   if (!isActive) return none;
   const perDay = trendPerDay(
     wear
@@ -250,7 +253,7 @@ export const wearChart = (wear: DailyPoint[], isActive: boolean): WearChart => {
     }),
   );
   const points: WearChartPoint[] = [];
-  let reachesLimit = false;
+  let limitDate: string | null = null;
   for (const [index, point] of [...wear, ...future].entries()) {
     if (index < anchorIndex) {
       points.push(point);
@@ -259,14 +262,14 @@ export const wearChart = (wear: DailyPoint[], isActive: boolean): WearChart => {
     const projected = anchor + perDay * (index - anchorIndex);
     if (projected >= WEAR_LIMIT_PERCENT) {
       points.push({ ...point, projected: WEAR_LIMIT_PERCENT });
-      reachesLimit = true;
+      limitDate = point.date;
       break;
     }
     points.push({ ...point, projected });
   }
   // Recorded dates the line stopped before still belong on the axis.
   for (const point of wear.slice(points.length)) points.push(point);
-  return { points, projected: true, reachesLimit };
+  return { points, projected: true, limitDate };
 };
 
 /** The Storage Wear axis over the recorded and the projected values. */
