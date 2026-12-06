@@ -28,9 +28,9 @@ listed below it.
 The root directories (`types`, `consts`, `lib`, `model`, `store`, `hooks`,
 `components`) are the shared layer, organized by kind. `lib` holds helpers any
 frontend could use; `model` holds domain logic that several features, shared
-hooks or components, or the app layer share, such as the Product Analytics consent predicates, and that
-therefore has no single feature to live in. Grouping by concern happens in
-sub-folders inside them (for example `hardviz/frontend/src/hooks/window`), never as new
+hooks or components, or the app layer share, such as the Product Analytics
+consent predicates, and that therefore has no single feature to live in. Grouping by
+concern happens in sub-folders inside them (for example `hardviz/frontend/src/hooks/window`), never as new
 top-level directories, so the path scopes above stay fixed.
 
 Within a feature, `store/` and `hooks/` import their own feature through a
