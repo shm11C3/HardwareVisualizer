@@ -171,6 +171,131 @@ describe("HardwareChangeDialog", () => {
     });
   });
 
+  it("keeps a date the user chose when the re-read on open lands", async () => {
+    mocks.getHardwareChanges
+      .mockResolvedValueOnce(ok(available([fans, cooler])))
+      .mockResolvedValueOnce(
+        ok({
+          ...available([fans, cooler]),
+          earliestDate: "2024-12-12",
+          latestDate: "2026-01-16",
+        }),
+      );
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    changeDate("2026-01-10");
+    fireEvent.click(screen.getByTestId("hardware-change-part-cpu"));
+    await flush();
+
+    expect(screen.getByTestId("hardware-change-date")).toHaveValue(
+      "2026-01-10",
+    );
+    expect(screen.getByTestId("hardware-change-part-cpu")).toBeChecked();
+  });
+
+  it("shows the note of a record the re-read on open brings", async () => {
+    const pasted: HardwareChange = {
+      date: "2026-01-15",
+      parts: ["thermalPaste"],
+      note: "Repasted",
+    };
+    mocks.getHardwareChanges
+      .mockResolvedValueOnce(ok(available([])))
+      .mockResolvedValueOnce(ok(available([pasted])));
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+
+    expect(screen.getByTestId("hardware-change-note")).toHaveValue("Repasted");
+    expect(
+      screen.getByTestId("hardware-change-part-thermalPaste"),
+    ).toBeChecked();
+  });
+
+  it("keeps the draft when the re-read on open fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.getHardwareChanges
+      .mockResolvedValueOnce(ok(available([fans, cooler])))
+      .mockResolvedValueOnce({ status: "error", error: "database is locked" });
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    fireEvent.click(screen.getByTestId("hardware-change-part-case"));
+    await flush();
+
+    expect(dialog()).toBeInTheDocument();
+    expect(screen.getByTestId("hardware-change-part-case")).toBeChecked();
+  });
+
+  it("does not let a late save close a newer draft", async () => {
+    let finishSave: (value: unknown) => void = () => {};
+    mocks.recordHardwareChange.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+    fireEvent.click(screen.getByTestId("hardware-change-part-cpu"));
+    fireEvent.click(saveButton());
+
+    fireEvent.click(
+      within(dialog()).getByRole("button", { name: `${PREFIX}.dialog.cancel` }),
+    );
+    await flush();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+    fireEvent.click(screen.getByTestId("hardware-change-part-fan"));
+
+    await act(async () => {
+      finishSave(ok("saved"));
+    });
+    await flush();
+
+    expect(dialog()).toBeInTheDocument();
+    expect(screen.getByTestId("hardware-change-part-fan")).toBeChecked();
+  });
+
+  it("opens a record that aged out of the recordable dates", async () => {
+    const old: HardwareChange = {
+      date: "2024-12-01",
+      parts: ["case"],
+      note: null,
+    };
+    mocks.getHardwareChanges.mockResolvedValue(ok(available([old, fans])));
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+    await flush();
+
+    expect(screen.getByTestId("hardware-change-date")).toHaveAttribute(
+      "min",
+      "2024-12-01",
+    );
+    changeDate("2024-12-01");
+    expect(screen.getByTestId("hardware-change-date-error")).toHaveTextContent(
+      `${PREFIX}.dialog.dateOutOfRange`,
+    );
+    fireEvent.click(screen.getByTestId("hardware-change-edit-existing"));
+    await flush();
+
+    expect(
+      within(dialog()).getByText(`${PREFIX}.dialog.editTitle`),
+    ).toBeInTheDocument();
+    // It cannot be saved on its old date, but it can be deleted.
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(
+      within(dialog()).getByRole("button", { name: `${PREFIX}.dialog.delete` }),
+    );
+    fireEvent.click(
+      within(screen.getByTestId("hardware-change-delete-confirm")).getByRole(
+        "button",
+        { name: `${PREFIX}.dialog.deleteConfirmButton` },
+      ),
+    );
+    await flush();
+    expect(mocks.deleteHardwareChange).toHaveBeenCalledWith("2024-12-01");
+  });
+
   it("opens the record on the chosen date for editing or deleting", async () => {
     await renderDialog();
     fireEvent.click(screen.getByTestId("hardware-change-record-button"));
@@ -197,7 +322,10 @@ describe("HardwareChangeDialog", () => {
 
   it("refuses an edit onto another record's date before saving", async () => {
     const store = createStore();
-    store.set(hardwareChangeDialogAtom, { mode: "edit", change: fans });
+    store.set(hardwareChangeDialogAtom, {
+      target: { mode: "edit", change: fans },
+      opening: 1,
+    });
     await renderDialog(store);
 
     expect(screen.getByTestId("hardware-change-date")).toHaveValue(
@@ -259,7 +387,10 @@ describe("HardwareChangeDialog", () => {
 
   it("deletes only after the confirmation", async () => {
     const store = createStore();
-    store.set(hardwareChangeDialogAtom, { mode: "edit", change: fans });
+    store.set(hardwareChangeDialogAtom, {
+      target: { mode: "edit", change: fans },
+      opening: 1,
+    });
     await renderDialog(store);
 
     fireEvent.click(

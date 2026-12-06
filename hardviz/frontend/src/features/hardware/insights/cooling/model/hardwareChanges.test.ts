@@ -103,6 +103,7 @@ describe("hardwareChangeDateState", () => {
     for (const date of ["", "2025-10-30", "2026-12-07"]) {
       expect(hardwareChangeDateState(date, range, changes, null)).toEqual({
         kind: "outOfRange",
+        existing: null,
       });
     }
     expect(hardwareChangeDateState("2025-10-31", range, [], null)).toEqual({
@@ -111,6 +112,17 @@ describe("hardwareChangeDateState", () => {
     expect(hardwareChangeDateState("2026-12-06", range, [], null)).toEqual({
       kind: "free",
     });
+  });
+
+  it("still finds a record that aged out of the range", () => {
+    const old = change("2025-10-20", ["case"]);
+    expect(
+      hardwareChangeDateState("2025-10-20", range, [old, ...changes], null),
+    ).toEqual({ kind: "outOfRange", existing: old });
+    // Its own date, while it is the record being edited, is no other record.
+    expect(
+      hardwareChangeDateState("2025-10-20", range, [old], "2025-10-20"),
+    ).toEqual({ kind: "outOfRange", existing: null });
   });
 
   it("turns a new record on a taken date into adding parts to that record", () => {

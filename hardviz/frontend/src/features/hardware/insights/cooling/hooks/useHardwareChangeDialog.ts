@@ -4,6 +4,7 @@ import {
   type HardwareChangeDialogTarget,
   hardwareChangeDialogAtom,
   hardwareChangesAtom,
+  nextHardwareChangeOpening,
 } from "@/features/hardware/store/hardwareChanges";
 
 /**
@@ -13,21 +14,35 @@ import {
  * offer yesterday as the latest date and refuse today.
  */
 export const useOpenHardwareChangeDialog = () => {
-  const setTarget = useSetAtom(hardwareChangeDialogAtom);
+  const setOpening = useSetAtom(hardwareChangeDialogAtom);
   const refresh = useSetAtom(hardwareChangesAtom);
   return useCallback(
     (target: HardwareChangeDialogTarget) => {
-      setTarget(target);
+      setOpening({ target, opening: nextHardwareChangeOpening() });
       refresh("refresh");
     },
-    [setTarget, refresh],
+    [setOpening, refresh],
   );
 };
 
-/** Closes the Hardware Change dialog. */
+/** Closes the Hardware Change dialog, whichever opening it shows. */
 export const useCloseHardwareChangeDialog = () => {
-  const setTarget = useSetAtom(hardwareChangeDialogAtom);
-  return useCallback(() => setTarget(null), [setTarget]);
+  const setOpening = useSetAtom(hardwareChangeDialogAtom);
+  return useCallback(() => setOpening(null), [setOpening]);
+};
+
+/**
+ * Closes the dialog only while it still shows `opening`: a write that
+ * finishes after the user cancelled and opened another draft leaves that
+ * draft alone.
+ */
+export const useCloseHardwareChangeOpening = () => {
+  const setOpening = useSetAtom(hardwareChangeDialogAtom);
+  return useCallback(
+    (opening: number) =>
+      setOpening((current) => (current?.opening === opening ? null : current)),
+    [setOpening],
+  );
 };
 
 /** Re-reads the Hardware Changes: after a write, or as the retry of a failed

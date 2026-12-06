@@ -80,7 +80,9 @@ export const placeHardwareChangeMarkers = (
 /**
  * What the dialog's date field says about `date`, before anything is saved:
  *
- * - `outOfRange`: outside the dates Core accepts (the field's own min/max).
+ * - `outOfRange`: outside the dates Core accepts. `existing` is another
+ *   record already on that date: one that aged out of the range can still
+ *   be opened, to correct or delete it.
  * - `taken`: an edit would move the record onto another record's date.
  *   Core rejects that rather than merging, so Save stays disabled.
  * - `adds`: a new record on a date that already has one. Saving adds the
@@ -88,7 +90,7 @@ export const placeHardwareChangeMarkers = (
  * - `free`: nothing to say.
  */
 export type HardwareChangeDateState =
-  | { kind: "outOfRange" }
+  | { kind: "outOfRange"; existing: HardwareChange | null }
   | { kind: "taken"; existing: HardwareChange }
   | { kind: "adds"; existing: HardwareChange }
   | { kind: "free" };
@@ -100,11 +102,14 @@ export const hardwareChangeDateState = (
   /** The date of the record being edited, or `null` for a new record. */
   originalDate: string | null,
 ): HardwareChangeDateState => {
+  const existing = changes.find((change) => change.date === date);
   // "YYYY-MM-DD" sorts lexicographically as chronologically.
   if (date === "" || date < range.earliestDate || date > range.latestDate) {
-    return { kind: "outOfRange" };
+    return {
+      kind: "outOfRange",
+      existing: existing == null || date === originalDate ? null : existing,
+    };
   }
-  const existing = changes.find((change) => change.date === date);
   if (existing == null || date === originalDate) {
     return { kind: "free" };
   }

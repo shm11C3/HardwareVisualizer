@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   useCloseHardwareChangeDialog,
+  useCloseHardwareChangeOpening,
   useOpenHardwareChangeDialog,
   useRefreshHardwareChanges,
 } from "@/features/hardware/insights/cooling/hooks/useHardwareChangeDialog";
@@ -56,9 +57,10 @@ const PREFIX = "pages.insights.cooling.hardwareChange";
 /**
  * The record and edit dialog for a Hardware Change (#2543). Opened by the
  * toolbar button (a new record) or by a timeline marker (that record). A
- * record whose marker no timeline window shows is reached by choosing its
- * date in a new record and opening it from there. The rules are Core's; the
- * dialog only shows them before saving:
+ * record whose marker no timeline window shows, including one that aged out
+ * of the recordable dates, is reached by choosing its date in a new record
+ * and opening it from there. The rules are Core's; the dialog only shows
+ * them before saving:
  *
  * - at least one part;
  * - a date from the oldest kept cooling day to today;
@@ -66,37 +68,44 @@ const PREFIX = "pages.insights.cooling.hardwareChange";
  *   record, with the existing parts shown checked;
  * - an edit onto another record's date is a field error and Save stays
  *   disabled, because merging would delete a record nobody asked to delete.
+ *
+ * Fields the user has not touched follow the latest read (the default date,
+ * the note of the record a new one adds to); touched fields keep the user's
+ * value across re-reads.
  */
 export const HardwareChangeDialog = () => {
-  const target = useAtomValue(hardwareChangeDialogAtom);
+  const opening = useAtomValue(hardwareChangeDialogAtom);
   const close = useCloseHardwareChangeDialog();
+  const closeOpening = useCloseHardwareChangeOpening();
   const state = useAtomValue(hardwareChangesAtom);
   const available =
     state.kind === "ready" && state.data.kind === "available"
       ? state.data
       : null;
+  // A re-read that fails, or is retried, keeps the open draft on the last
+  // records read. Records that answer they need the native database close
+  // it, because no write could land.
+  const [lastAvailable, setLastAvailable] = useState(available);
+  if (available != null && available !== lastAvailable) {
+    setLastAvailable(available);
+  }
+  const shown = state.kind === "ready" ? available : lastAvailable;
 
   return (
     <Dialog
-      open={target != null && available != null}
+      open={opening != null && shown != null}
       onOpenChange={(open) => {
         if (!open) close();
       }}
     >
-      {target != null && available != null && (
+      {opening != null && shown != null && (
         <HardwareChangeForm
-          // A fresh form per opened record, so no field outlives its dialog.
-          // A new record also restarts when the recordable dates move (the
-          // re-read on open lands after local midnight), so it defaults to
-          // the new today.
-          key={
-            target.mode === "edit"
-              ? `edit:${target.change.date}`
-              : `record:${available.latestDate}`
-          }
-          target={target}
-          available={available}
-          onClose={close}
+          // A fresh form per opening, so no field outlives its dialog.
+          key={opening.opening}
+          target={opening.target}
+          available={shown}
+          onCancel={close}
+          onSaved={() => closeOpening(opening.opening)}
         />
       )}
     </Dialog>
@@ -106,11 +115,13 @@ export const HardwareChangeDialog = () => {
 const HardwareChangeForm = ({
   target,
   available,
-  onClose,
+  onCancel,
+  onSaved,
 }: {
   target: HardwareChangeDialogTarget;
   available: Available;
-  onClose: () => void;
+  onCancel: () => void;
+  onSaved: () => void;
 }) => {
   const { t } = useTranslation();
   const refresh = useRefreshHardwareChanges();
@@ -122,23 +133,14 @@ const HardwareChangeForm = ({
   };
 
   const original = target.mode === "edit" ? target.change : null;
-  const initialDate = original?.date ?? available.latestDate;
-  const initialState = hardwareChangeDateState(
-    initialDate,
-    available,
-    available.changes,
-    original?.date ?? null,
-  );
 
-  const [date, setDate] = useState(initialDate);
+  // `null` until the user picks a date or writes a note: until then the
+  // field shows what the latest read says.
+  const [chosenDate, setChosenDate] = useState<string | null>(null);
+  const [writtenNote, setWrittenNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<HardwareChangePart>>(
     () => new Set(original?.parts ?? []),
   );
-  const [note, setNote] = useState(
-    original?.note ??
-      (initialState.kind === "adds" ? (initialState.existing.note ?? "") : ""),
-  );
-  const [noteEdited, setNoteEdited] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [failure, setFailure] = useState<WriteFailure | null>(null);
@@ -149,12 +151,32 @@ const HardwareChangeForm = ({
     outcome: "dateTaken" | "dateOutOfRange";
   } | null>(null);
 
+  const date = chosenDate ?? original?.date ?? available.latestDate;
   const dateState = hardwareChangeDateState(
     date,
     available,
     available.changes,
     original?.date ?? null,
   );
+  // Adding to an existing record keeps its note unless the user wrote one:
+  // the note the dialog saves replaces the record's note.
+  const note =
+    writtenNote ??
+    original?.note ??
+    (dateState.kind === "adds" ? (dateState.existing.note ?? "") : "");
+  // Another record on the chosen date, which a new record can open instead.
+  const openable =
+    original == null &&
+    (dateState.kind === "adds" || dateState.kind === "outOfRange")
+      ? dateState.existing
+      : null;
+  // Records Core still lists can be older than the recordable dates; the
+  // field reaches back to them so they can be opened.
+  const earliestSelectable =
+    available.changes[0] != null &&
+    available.changes[0].date < available.earliestDate
+      ? available.changes[0].date
+      : available.earliestDate;
   const existingParts =
     dateState.kind === "adds" ? new Set(dateState.existing.parts) : null;
   const parts = HARDWARE_CHANGE_PARTS.filter(
@@ -172,19 +194,8 @@ const HardwareChangeForm = ({
     change.parts.map((part) => t(`${PREFIX}.parts.${part}`)).join(", ");
 
   const changeDate = (next: string) => {
-    setDate(next);
+    setChosenDate(next);
     setFailure(null);
-    const nextState = hardwareChangeDateState(
-      next,
-      available,
-      available.changes,
-      original?.date ?? null,
-    );
-    // Adding to an existing record keeps its note unless the user already
-    // wrote one: the note the dialog saves replaces the record's note.
-    if (!noteEdited && original == null) {
-      setNote(nextState.kind === "adds" ? (nextState.existing.note ?? "") : "");
-    }
   };
 
   const togglePart = (part: HardwareChangePart, checked: boolean) => {
@@ -204,7 +215,7 @@ const HardwareChangeForm = ({
     switch (outcome) {
       case "saved":
         refresh();
-        onClose();
+        onSaved();
         return;
       case "dateTaken":
       case "dateOutOfRange":
@@ -322,7 +333,7 @@ const HardwareChangeForm = ({
             id={ids.date}
             type="date"
             value={date}
-            min={available.earliestDate}
+            min={earliestSelectable}
             max={available.latestDate}
             required
             aria-invalid={dateMessage?.tone === "error" ? true : undefined}
@@ -344,13 +355,13 @@ const HardwareChangeForm = ({
               {dateMessage.text}
             </p>
           )}
-          {dateState.kind === "adds" && (
+          {openable != null && (
             <Button
               type="button"
               variant="link"
               size="sm"
               className="h-auto justify-self-start p-0"
-              onClick={() => open({ mode: "edit", change: dateState.existing })}
+              onClick={() => open({ mode: "edit", change: openable })}
               data-testid="hardware-change-edit-existing"
             >
               {t(`${PREFIX}.dialog.editExisting`)}
@@ -395,10 +406,7 @@ const HardwareChangeForm = ({
             rows={2}
             value={note}
             placeholder={t(`${PREFIX}.dialog.notePlaceholder`)}
-            onChange={(event) => {
-              setNote(event.target.value);
-              setNoteEdited(true);
-            }}
+            onChange={(event) => setWrittenNote(event.target.value)}
             className="w-full min-w-0 resize-none rounded-md border border-muted-foreground/50 bg-background px-3 py-2 text-sm shadow-xs outline-none placeholder:text-muted-foreground hover:border-foreground/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:border-input dark:bg-input/30"
             data-testid="hardware-change-note"
           />
@@ -455,7 +463,7 @@ const HardwareChangeForm = ({
               <span />
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={onCancel}>
                 {t(`${PREFIX}.dialog.cancel`)}
               </Button>
               <Button type="submit" disabled={!canSave}>

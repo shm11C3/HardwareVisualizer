@@ -153,7 +153,7 @@ export const hardwareChangeMarkerLines = (
             viewBox={props.viewBox}
             marker={marker}
             side={
-              (label.rowIndex.get(marker.rowKey) ?? 0) > label.rowCount / 2
+              (label.rowIndex.get(marker.rowKey) ?? 0) >= label.rowCount / 2
                 ? "left"
                 : "right"
             }

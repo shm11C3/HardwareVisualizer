@@ -30,13 +30,29 @@ export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
 
 /**
  * Which Hardware Change dialog is open: a new record from the toolbar, or
- * an existing record opened from its timeline marker. `null` while closed.
- * UI-local state, never a preference.
+ * an existing record. UI-local state, never a preference.
  */
 export type HardwareChangeDialogTarget =
   | { mode: "record" }
   | { mode: "edit"; change: HardwareChange };
 
-export const hardwareChangeDialogAtom = atom<HardwareChangeDialogTarget | null>(
-  null,
-);
+/**
+ * An open dialog: its target, and which opening it is. A save that lands
+ * after its dialog was closed or replaced by another opening closes nothing,
+ * so it cannot discard a newer draft. `null` while closed.
+ */
+export type HardwareChangeDialogOpening = {
+  target: HardwareChangeDialogTarget;
+  opening: number;
+};
+
+export const hardwareChangeDialogAtom =
+  atom<HardwareChangeDialogOpening | null>(null);
+
+let lastOpening = 0;
+
+/** A number no earlier opening of the dialog had. */
+export const nextHardwareChangeOpening = (): number => {
+  lastOpening += 1;
+  return lastOpening;
+};

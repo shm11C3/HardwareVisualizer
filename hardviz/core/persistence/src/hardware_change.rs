@@ -326,6 +326,10 @@ mod tests {
   /// database.
   #[tokio::test]
   async fn while_sqlite_answers_records_need_the_native_database() {
+    // The writes take a permit, so a parallel test that closes the
+    // process-wide write gate would answer `WritesPaused` instead.
+    #[cfg(feature = "duckdb-archive")]
+    let _guard = dispatch::test_support::lock_write_gate().await;
     let change =
       HardwareChange::new(today(), HardwareChangeParts::new([Cooler]).unwrap(), None);
 
