@@ -73,11 +73,13 @@ hardviz/app/src/
 ├── webview_memory.rs     ← Windows hidden-WebView suspend and resume lifecycle
 ├── workers/              ← WorkersState — holds Core controller / adapter handles
 ├── tray/                 ← tray widget windows, surface helpers, and UI policy
-├── infrastructure/       ← App-only DB code
+├── infrastructure/       ← App identity, app data directory, and App-only DB code
+│   ├── app_identity.rs     bundle identifier, product name, and version per build flavor
+│   ├── app_data_dir.rs     app data directory for the current identity
 │   └── database/migration.rs   SQL migration definitions (run by Core's migrator)
 ├── models/               ← App-side DTOs (HardwareMonitorUpdate, settings, storage health, …)
 ├── enums/                ← App-side enums (TemperatureUnit, hardware, settings, …)
-├── utils/                ← App-side helpers (file paths, color, Tauri-aware logger)
+├── utils/                ← Domain-neutral helpers (color, logger setup)
 └── _tests/               ← Unit and command-level tests
 ```
 
