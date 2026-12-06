@@ -1,10 +1,8 @@
 # Storage Insight Design
 
-Status: proposal, partly reviewed. Not implemented, no tracking issue yet.
-The maintainer's answers so far are recorded in
-[Review Decisions](#review-decisions); the questions still open are listed in
-[Open Questions](#open-questions), and the rest of this document states the
-proposed answer for each of them.
+Status: reviewed. Slices 1 to 3 are implemented; slice 4, the projected
+lines, is in progress. The maintainer's answers are recorded in
+[Review Decisions](#review-decisions), and no question is open.
 
 Storage Insight is a historical view on the Insights Screen that shows how a
 storage device wears over time and how full each volume has become. Half of
@@ -164,14 +162,21 @@ left out, that swap is not a realistic case, so no platform volume id is read.
 
 The capacity chart extends the used-space line past today as a dashed
 projected line, in the same chart and visibly distinct from recorded data.
+Only a volume that is still mounted draws one: a past volume's trend does not
+continue from today.
 
 - It is fitted to daily records only, so one busy day of samples does not
   outweigh a month of ordinary days. The fit window is the 30 calendar days
-  ending today by default (Q8), so a volume whose newest records are old
-  draws no line instead of extending a past trend from today.
+  ending today, whatever period is on screen (Q8), so switching periods does
+  not change the line, and a volume whose newest records are old draws no
+  line instead of extending a past trend from today. The capacity answer
+  carries these records on every period.
 - It is drawn only when there are at least 14 daily records in that window
   and used space grew over it. A flat or shrinking trend draws no line rather
   than a line that never ends (DP-02).
+- A chart that draws a projected line reaches past now by a quarter of the
+  period on screen: six hours on 24 hours, a week and a half on 30 days,
+  about three months on a year. A chart without one ends at now.
 - It ends at the right edge of the chart or where it reaches the volume's
   total size, whichever comes first. Reaching the total is marked on the
   chart, but no "full on" date appears outside it, because the fit only covers
@@ -179,7 +184,12 @@ projected line, in the same chart and visibly distinct from recorded data.
 - The tooltip and legend call it a projection of the recent trend, never a
   prediction.
 
-Whether Storage Wear gets the same projected line is Q9.
+The Storage Wear chart draws the same kind of line (Q9), by the same rules:
+fitted to the daily Storage Health Records of the 30 calendar days ending
+today, drawn only with at least 14 of them and when wear grew, and ending at
+the right edge or at 100%, which is marked. Storage Wear is reported in whole
+percent, so most windows see no step and draw no line. The health periods
+are 30 days and longer, so the window's records are always part of the read.
 
 ### Ownership
 
@@ -270,7 +280,8 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
   upgrade with both tables, sampling, rollup and cleanup.
 3. Capacity display: range queries, the capacity section, the unavailable
   state on SQLite.
-4. Projected line on the capacity chart.
+4. Projected lines on the capacity and Storage Wear charts, with the trend
+   window's daily records added to the capacity answer.
 
 Slice 1 is independent of 2 to 4.
 
@@ -309,11 +320,14 @@ Maintainer answers of 2026-12-05 (JST):
 6. Daily capacity records share `storageHealth.retentionDays` (three years by
    default) with the Storage Health Record (Q4).
 
-## Open Questions
+Maintainer answers of 2026-12-06 (JST):
 
-- **Q1. Name.** "Storage Insight", matching Cooling Insight and Process Insight,
-  or "Storage Insights"?
-- **Q5. Projected line.** Confirm the shape in [Projected line](#projected-line).
-- **Q8. Projection fit window.** The 30 calendar days ending today, or the
-  period on screen?
-- **Q9. Wear projection.** Should Storage Wear get a projected line too?
+1. The name is "Storage Insight", matching Cooling Insight and Process Insight
+   (Q1).
+2. The projected line takes the shape in [Projected line](#projected-line)
+   (Q5).
+3. The fit window is the 30 calendar days ending today, not the period on
+   screen (Q8).
+4. Storage Wear gets a projected line too, by the same rules (Q9).
+5. A chart with a projected line reaches past now by a quarter of the period
+   on screen.
