@@ -14,6 +14,12 @@ set of canonical sources:
 - The nearest scoped `AGENTS.md` and owner README for the files being changed.
 - [`.agents/rules/README.md`](.agents/rules/README.md): shared path-scoped
   rules. Read the matching rule before editing files in its scope.
+- Before adding code to a helpers folder, the `AGENTS.md` that asks whether
+  the code is really a util:
+  [`hardviz/core/src/utils/`](hardviz/core/src/utils/AGENTS.md),
+  [`hardviz/app/src/utils/`](hardviz/app/src/utils/AGENTS.md), and
+  [`hardviz/frontend/src/lib/`](hardviz/frontend/src/lib/AGENTS.md), which
+  also covers a frontend feature's `utils/`.
 - For design-changing work, use the
   [`hardwarevisualizer-design-review`](.agents/skills/hardwarevisualizer-design-review/SKILL.md)
   skill before or alongside implementation.
