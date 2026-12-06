@@ -104,6 +104,15 @@ describe("HardwareChangeDialog", () => {
     vi.restoreAllMocks();
   });
 
+  it("draws its text in the theme's foreground color", async () => {
+    await renderDialog();
+    fireEvent.click(screen.getByTestId("hardware-change-record-button"));
+
+    // The dialog renders in a portal outside the themed app root, so it
+    // inherits no text color unless its content sets one.
+    expect(dialog()).toHaveClass("text-foreground");
+  });
+
   it("records the selected parts and re-reads the records", async () => {
     await renderDialog();
     fireEvent.click(screen.getByTestId("hardware-change-record-button"));
