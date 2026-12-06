@@ -1534,8 +1534,8 @@ export type UpdateMetadata = {
 
 export type UpdaterError = "NoPendingUpdate" | ({ Updater: string }) & { RestartRequired?: never } | ({ RestartRequired: string }) & { Updater?: never };
 
-// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
-export type VolumeCapacityHistory = { kind: "samples"; sampleIntervalSeconds: number; volumes: VolumeCapacitySampleSeries[] } | { kind: "records"; volumes: VolumeCapacityRecordSeries[] } | { kind: "needsNativeDatabase" };
+// Storage Insight's volume capacity history for a period: samples for periods up to 30 days, with the interval the app samples on so a chart can tell a missed pass, and daily records for longer ones. Both carry `trendRecords`, the daily records of the 30 local dates ending today, which the projected used-space line is fitted to whatever the period. Capacity history exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from a period without data and from a read failure.
+export type VolumeCapacityHistory = { kind: "samples"; sampleIntervalSeconds: number; volumes: VolumeCapacitySampleSeries[]; trendRecords: VolumeCapacityRecordSeries[] } | { kind: "records"; volumes: VolumeCapacityRecordSeries[]; trendRecords: VolumeCapacityRecordSeries[] } | { kind: "needsNativeDatabase" };
 
 // One Volume Capacity Record: the used bytes at the start and end of one local date, its minimum and maximum, and the number of samples behind them.
 export type VolumeCapacityRecord = {

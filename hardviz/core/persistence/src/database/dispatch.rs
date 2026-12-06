@@ -1409,6 +1409,7 @@ pub mod volume_capacity {
   /// [`NativeOnly::NeedsNativeDatabase`] while SQLite answers.
   pub async fn history(
     range: crate::volume_capacity::VolumeCapacityHistoryRange,
+    trend_since: NaiveDate,
   ) -> Result<NativeOnly<crate::volume_capacity::VolumeCapacityHistory>, DispatchError>
   {
     match super::native_only_backend().await? {
@@ -1417,25 +1418,46 @@ pub mod volume_capacity {
       NativeOnly::Available(database) => {
         use super::super::native_database::{NativeCancellation, volume_capacity};
         use crate::volume_capacity::{VolumeCapacityHistory, VolumeCapacityHistoryRange};
-        let history = match range {
-          VolumeCapacityHistoryRange::SamplesSince(since) => {
-            volume_capacity::samples_since(&database, NativeCancellation::new(), since)
-              .await
-              .map(VolumeCapacityHistory::Samples)
-          }
-          VolumeCapacityHistoryRange::RecordsSince(since) => {
-            volume_capacity::records_since(&database, NativeCancellation::new(), since)
-              .await
-              .map(VolumeCapacityHistory::Records)
-          }
+        let read = async {
+          let trend_records = volume_capacity::records_since(
+            &database,
+            NativeCancellation::new(),
+            trend_since,
+          )
+          .await?;
+          Ok::<_, super::super::native_database::NativeDatabaseError>(match range {
+            VolumeCapacityHistoryRange::SamplesSince(since) => {
+              VolumeCapacityHistory::Samples {
+                volumes: volume_capacity::samples_since(
+                  &database,
+                  NativeCancellation::new(),
+                  since,
+                )
+                .await?,
+                trend_records,
+              }
+            }
+            VolumeCapacityHistoryRange::RecordsSince(since) => {
+              VolumeCapacityHistory::Records {
+                volumes: volume_capacity::records_since(
+                  &database,
+                  NativeCancellation::new(),
+                  since,
+                )
+                .await?,
+                trend_records,
+              }
+            }
+          })
         };
-        history
+        read
+          .await
           .map(NativeOnly::Available)
           .map_err(DispatchError::from)
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = range;
+        let _ = (range, trend_since);
         match never {}
       }
     }
@@ -1471,7 +1493,8 @@ pub mod volume_capacity {
         history(
           crate::volume_capacity::VolumeCapacityHistoryRange::RecordsSince(
             "2026-12-01".parse().unwrap(),
-          )
+          ),
+          "2026-12-01".parse().unwrap(),
         )
         .await
         .unwrap(),

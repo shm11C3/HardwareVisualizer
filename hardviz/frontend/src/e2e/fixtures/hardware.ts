@@ -677,6 +677,8 @@ const capacityFixtureVolumes: CapacityFixtureVolume[] = [
 const CAPACITY_SAMPLE_INTERVAL_MS = 10 * 60 * 1000;
 const CAPACITY_DAY_MS = 24 * 60 * 60 * 1000;
 const CAPACITY_SAMPLE_RETENTION_DAYS = 30;
+/** The local dates, today included, the projected line is fitted to. */
+const CAPACITY_TREND_RECORD_DAYS = 30;
 
 const localDaysAgo = (time: Date, now: Date) => {
   const midnight = (date: Date) =>
@@ -756,38 +758,12 @@ export const buildVolumeCapacityHistoryFixture = (
     lastSampledAt: lastSampledAt(volume),
   });
 
-  if (periodDays <= CAPACITY_SAMPLE_RETENTION_DAYS) {
-    const times = capacitySampleTimes(
-      now.getTime() - periodDays * CAPACITY_DAY_MS,
-      now,
-    );
-    return {
-      kind: "samples",
-      sampleIntervalSeconds: CAPACITY_SAMPLE_INTERVAL_MS / 1000,
-      volumes: capacityFixtureVolumes
-        .map((volume) => ({
-          ...volumeFields(volume),
-          samples: times
-            .filter((time) => capacitySampled(volume, time, now))
-            .map((time) => ({
-              sampledAt: sampledAtText(time),
-              usedBytes: capacityUsedAt(volume, time, now),
-            })),
-        }))
-        .filter((volume) => volume.samples.length > 0),
-    };
-  }
-
-  return {
-    kind: "records",
-    volumes: capacityFixtureVolumes
+  // The daily records of the last `days` local dates, today's up to now.
+  const recordSeries = (days: number) =>
+    capacityFixtureVolumes
       .map((volume) => {
         const records: VolumeCapacityRecord[] = [];
-        for (
-          let daysAgo = periodDays - 1;
-          daysAgo >= volume.lastDaysAgo;
-          daysAgo--
-        ) {
+        for (let daysAgo = days - 1; daysAgo >= volume.lastDaysAgo; daysAgo--) {
           if (pcWasOff(daysAgo)) continue;
           const day = new Date(now);
           day.setDate(day.getDate() - daysAgo);
@@ -807,6 +783,31 @@ export const buildVolumeCapacityHistoryFixture = (
         }
         return { ...volumeFields(volume), records };
       })
-      .filter((volume) => volume.records.length > 0),
-  };
+      .filter((volume) => volume.records.length > 0);
+  const trendRecords = recordSeries(CAPACITY_TREND_RECORD_DAYS);
+
+  if (periodDays <= CAPACITY_SAMPLE_RETENTION_DAYS) {
+    const times = capacitySampleTimes(
+      now.getTime() - periodDays * CAPACITY_DAY_MS,
+      now,
+    );
+    return {
+      kind: "samples",
+      sampleIntervalSeconds: CAPACITY_SAMPLE_INTERVAL_MS / 1000,
+      volumes: capacityFixtureVolumes
+        .map((volume) => ({
+          ...volumeFields(volume),
+          samples: times
+            .filter((time) => capacitySampled(volume, time, now))
+            .map((time) => ({
+              sampledAt: sampledAtText(time),
+              usedBytes: capacityUsedAt(volume, time, now),
+            })),
+        }))
+        .filter((volume) => volume.samples.length > 0),
+      trendRecords,
+    };
+  }
+
+  return { kind: "records", volumes: recordSeries(periodDays), trendRecords };
 };

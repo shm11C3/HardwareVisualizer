@@ -141,7 +141,12 @@ describe("capacityVolumes", () => {
     };
 
     const [volume] = capacityVolumes(
-      { kind: "samples", sampleIntervalSeconds: 600, volumes: [series] },
+      {
+        kind: "samples",
+        sampleIntervalSeconds: 600,
+        volumes: [series],
+        trendRecords: [],
+      },
       range,
     );
 
@@ -162,7 +167,7 @@ describe("capacityVolumes", () => {
     };
 
     const [volume] = capacityVolumes(
-      { kind: "records", volumes: [series] },
+      { kind: "records", volumes: [series], trendRecords: [] },
       range,
     );
 
