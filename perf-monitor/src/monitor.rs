@@ -232,14 +232,14 @@ pub fn run_monitor(
   binary_path: &Path,
   timing: &Timing,
 ) -> Result<MonitorRun, Box<dyn std::error::Error>> {
-  let preexisting_webview_pids = collect_preexisting_webview_pids();
+  let preexisting_webview_pids = collect_preexisting_webview_pids()?;
 
   let guard = launch_process(binary_path)?;
   let pid = Pid::from_u32(guard.child.id());
   let mut session = Session {
     guard,
     tracker: ProcessTracker::new(pid, binary_path, preexisting_webview_pids),
-    system: System::new(),
+    system: System::new()?,
     num_cpus: thread::available_parallelism()
       .map(|n| n.get() as f32)
       .unwrap_or(1.0),
@@ -816,17 +816,17 @@ fn format_exit_message(
   msg
 }
 
-fn collect_preexisting_webview_pids() -> HashSet<Pid> {
+fn collect_preexisting_webview_pids() -> Result<HashSet<Pid>, sysinfo::Error> {
   #[cfg(any(target_os = "windows", target_os = "macos"))]
   {
-    let mut system = System::new();
+    let mut system = System::new()?;
     system.refresh_processes(ProcessesToUpdate::All, true);
-    collect_webview_pids(&system)
+    Ok(collect_webview_pids(&system))
   }
 
   #[cfg(not(any(target_os = "windows", target_os = "macos")))]
   {
-    HashSet::new()
+    Ok(HashSet::new())
   }
 }
 
