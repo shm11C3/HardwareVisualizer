@@ -40,10 +40,16 @@ if ([IO.Path]::GetExtension($inputPath) -notin @('.exe', '.dll', '.msi')) {
   Write-Host "Error: Unsupported file format for signing: $inputPath"
   exit 0
 }
-if ($env:SIGN_TEST_MODE -eq 'missing-output') { exit 0 }
+if ($env:SIGN_TEST_MODE -eq 'missing-output') {
+  Write-Host 'Error: mock signer produced no file'
+  exit 0
+}
 $signedPath = Join-Path $outputDir ([IO.Path]::GetFileName($inputPath))
 [IO.File]::WriteAllText($signedPath, [IO.File]::ReadAllText($inputPath) + ':signed')
-if ($env:SIGN_TEST_MODE -eq 'nonzero-with-output') { exit 23 }
+if ($env:SIGN_TEST_MODE -eq 'nonzero-with-output') {
+  Write-Host 'Error: mock signer failed after writing'
+  exit 23
+}
 exit 0
 '@ | Set-Content -LiteralPath (Join-Path $toolDir 'mock-codesign.ps1') -Encoding utf8
 
@@ -60,19 +66,28 @@ exit 0
     @{ file = 'setup.msi'; mode = 'success'; extension = '.msi'; succeeds = $true },
     @{ file = 'nst82B9.tmp'; mode = 'success'; extension = '.exe'; succeeds = $true },
     @{ file = 'nst82B9.TMP'; mode = 'success'; extension = '.exe'; succeeds = $true },
-    @{ file = 'missing.tmp'; mode = 'missing-output'; extension = '.exe'; succeeds = $false },
-    @{ file = 'failed.tmp'; mode = 'nonzero-with-output'; extension = '.exe'; succeeds = $false }
+    @{ file = 'missing.tmp'; mode = 'missing-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer produced no file' },
+    @{ file = 'failed.tmp'; mode = 'nonzero-with-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer failed after writing' }
   )
   foreach ($case in $cases) {
     $inputPath = Join-Path $testRoot $case.file
     $logPath = Join-Path $testRoot 'wrapper.log'
+    $errorPath = Join-Path $testRoot 'wrapper.err'
     $env:SIGN_TEST_TRACE = Join-Path $testRoot 'trace.json'
     $env:SIGN_TEST_MODE = $case.mode
     [IO.File]::WriteAllText($inputPath, 'fixture')
-    & pwsh -NoProfile -File $wrapper -FilePath $inputPath *> $logPath
+    # Keep the error stream apart: it is all Tauri shows when a signing command fails.
+    & pwsh -NoProfile -File $wrapper -FilePath $inputPath > $logPath 2> $errorPath
     $code = $LASTEXITCODE
+    $errorText = Get-Content -LiteralPath $errorPath -Raw
     if (($code -eq 0) -ne $case.succeeds) {
-      throw "Unexpected wrapper exit $code for $($case.file): $(Get-Content -LiteralPath $logPath -Raw)"
+      throw "Unexpected wrapper exit $code for $($case.file): $(Get-Content -LiteralPath $logPath -Raw)$errorText"
+    }
+    # PowerShell wraps the error view and prefixes continuation lines with "|",
+    # so compare without whitespace and those markers.
+    $flatError = "$errorText" -replace '[\s|]', ''
+    if (-not $case.succeeds -and -not $flatError.Contains(($case.diagnostic -replace '[\s|]', ''))) {
+      throw "The failure for $($case.file) does not carry CodeSignTool's output on the error stream: $errorText"
     }
     $trace = Get-Content -LiteralPath $env:SIGN_TEST_TRACE -Raw | ConvertFrom-Json
     if ([IO.Path]::GetExtension($trace.inputPath) -ne $case.extension -or $trace.cwd -ne $toolDir) {
