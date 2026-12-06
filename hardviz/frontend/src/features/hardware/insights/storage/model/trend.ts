@@ -12,6 +12,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export const PROJECTION_HORIZON_SHARE = 0.25;
 
+/**
+ * How many local dates, today included, a projection is fitted to: the
+ * backend's `TREND_RECORD_DAYS`, which the capacity answer already applies.
+ */
+export const TREND_DAYS = 30;
+
 /** The fewest daily values in the trend window a projection is fitted to. */
 export const MIN_TREND_RECORDS = 14;
 

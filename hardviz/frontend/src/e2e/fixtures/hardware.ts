@@ -524,7 +524,9 @@ const historyDevices: HistoryDevice[] = [
       hours: 6 + Math.round(historyNoise(4, daysAgo) * 6),
     }),
     record: ({ daysAgo }, totals) => ({
-      percentageUsed: daysAgo > 140 ? 3 : 4,
+      // Wear moved from 3% to 4% three weeks ago, inside the 30-day window
+      // the projected line is fitted to.
+      percentageUsed: daysAgo > 20 ? 3 : 4,
       temperatureCelsius: 32 + Math.round(historyNoise(5, daysAgo) * 6),
       powerOnHours: totals.powerOnHours,
       reallocatedSectorCount: 0,

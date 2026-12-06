@@ -730,6 +730,7 @@
         "noRecord": "No record",
         "since": "Since {{date}}",
         "dailyWrites": "Daily writes",
+        "wearReachesLimit": "Reaches 100%",
         "averagePerDay": "avg {{value}}/day",
         "counters": "Counters",
         "counterRose": "Day the counter rose",

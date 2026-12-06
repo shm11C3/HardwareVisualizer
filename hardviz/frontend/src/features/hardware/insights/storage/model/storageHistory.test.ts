@@ -12,7 +12,10 @@ import {
   orderDeviceHistories,
   periodRange,
   reportedSignals,
+  WEAR_LIMIT_PERCENT,
   warningSince,
+  wearChart,
+  wearChartDomain,
   wearDomain,
 } from "./storageHistory";
 
@@ -315,5 +318,85 @@ describe("periodRange", () => {
       since: "2026-12-04",
       until: "2026-12-04",
     });
+  });
+});
+
+describe("wearChart", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const dateKey = (daysBefore: number) =>
+    new Date(Date.UTC(2026, 11, 5) - daysBefore * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+  /**
+   * `days` daily points ending on 2026-12-05, where wear grows by `perDay`
+   * and ends at `last`.
+   */
+  const wearPoints = (days: number, perDay: number, last: number) =>
+    Array.from({ length: days }, (_, index) => {
+      const daysBefore = days - 1 - index;
+      return { date: dateKey(daysBefore), value: last - daysBefore * perDay };
+    });
+
+  it("continues the trend a quarter of the period past the last date", () => {
+    const chart = wearChart(wearPoints(40, 0.1, 10), true);
+
+    expect(chart.projected).toBe(true);
+    expect(chart.reachesLimit).toBe(false);
+    // 40 recorded dates and 10 future ones.
+    expect(chart.points).toHaveLength(50);
+    expect(chart.points[39].projected).toBeCloseTo(10);
+    expect(chart.points[49]).toMatchObject({ date: "2026-12-15", value: null });
+    expect(chart.points[49].projected).toBeCloseTo(11);
+    expect(chart.points[38].projected).toBeUndefined();
+  });
+
+  it("stops at 100% and says it reached the limit", () => {
+    const chart = wearChart(wearPoints(40, 1, 97), true);
+
+    expect(chart.reachesLimit).toBe(true);
+    expect(chart.points.at(-1)).toMatchObject({
+      date: "2026-12-08",
+      projected: WEAR_LIMIT_PERCENT,
+    });
+  });
+
+  it("fits only the last 30 dates", () => {
+    // Fast wear long ago, flat over the last 30 dates.
+    const wear = [
+      ...wearPoints(60, 1, 70).slice(0, 30),
+      ...wearPoints(30, 0, 70),
+    ];
+
+    expect(wearChart(wear, true).projected).toBe(false);
+  });
+
+  it("projects nothing for a device that is no longer present", () => {
+    expect(wearChart(wearPoints(40, 0.1, 10), false).projected).toBe(false);
+  });
+
+  it("projects nothing at or past the limit, or without enough days", () => {
+    expect(wearChart(wearPoints(40, 1, 100), true).projected).toBe(false);
+    expect(wearChart(wearPoints(13, 1, 10), true).projected).toBe(false);
+  });
+
+  it("starts from the newest recorded day when the last dates are gaps", () => {
+    const wear = wearPoints(40, 0.1, 10).map((point, index) =>
+      index >= 38 ? { ...point, value: null } : point,
+    );
+    const chart = wearChart(wear, true);
+
+    expect(chart.points[37].projected).toBeCloseTo(9.8);
+    expect(chart.points[39].projected).toBeCloseTo(10);
+  });
+});
+
+describe("wearChartDomain", () => {
+  it("covers the projected values as well", () => {
+    expect(
+      wearChartDomain([
+        { date: "2026-12-04", value: 10, projected: 10 },
+        { date: "2026-12-05", value: null, projected: 20 },
+      ]),
+    ).toEqual([8, 22]);
   });
 });

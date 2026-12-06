@@ -677,6 +677,7 @@
         "noRecord": "Нет записи",
         "since": "С {{date}}",
         "dailyWrites": "Запись за день",
+        "wearReachesLimit": "Достигает 100%",
         "averagePerDay": "в среднем {{value}}/день",
         "counters": "Счётчики",
         "counterRose": "День роста счётчика",
