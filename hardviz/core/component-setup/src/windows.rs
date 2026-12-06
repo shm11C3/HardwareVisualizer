@@ -64,9 +64,10 @@ use windows::Win32::System::Threading::{
   OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
   QueryFullProcessImageNameW, WaitForSingleObject,
 };
+#[cfg(target_pointer_width = "64")]
+use windows::Win32::UI::Shell::FOLDERID_ProgramFilesX64;
 use windows::Win32::UI::Shell::{
-  FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86,
-  KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+  FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
 use windows::core::{GUID, PCWSTR, PWSTR};
 
@@ -127,8 +128,17 @@ fn scan(
   plan: &ExternalComponentSetupPlan,
 ) -> (ExternalComponentSetupStatus, Vec<LocatedModuleFile>) {
   let runtime = runtime_install_state(plan.component);
-  let roots = install_roots(&runtime);
-  let (located, enumeration_error) = locate_module_files(plan.file_bundle.files, &roots);
+  scan_with(plan, runtime, known_folder_path)
+}
+
+fn scan_with(
+  plan: &ExternalComponentSetupPlan,
+  runtime: RuntimeInstallState,
+  resolve_folder: impl FnMut(&GUID) -> Result<PathBuf, String>,
+) -> (ExternalComponentSetupStatus, Vec<LocatedModuleFile>) {
+  let (roots, root_resolution_error) = install_roots_with(&runtime, resolve_folder);
+  let (located, locate_error) = locate_module_files(plan.file_bundle.files, &roots);
+  let enumeration_error = root_resolution_error.or(locate_error);
 
   let status = ExternalComponentSetupStatus {
     component: plan.component,
@@ -484,8 +494,20 @@ fn read_registry_string(key: HKEY, value_name: &str) -> Option<String> {
 /// Every directory where module files count as present, mirroring the
 /// provider's candidate order while resolving Program Files roots via
 /// `SHGetKnownFolderPath` rather than inherited environment variables.
-fn install_roots(runtime: &RuntimeInstallState) -> Vec<PathBuf> {
+///
+/// Any applicable Program Files folder that fails to resolve is returned as an
+/// enumeration error so callers treat the state as unknown rather than absence.
+#[cfg(test)]
+fn install_roots(runtime: &RuntimeInstallState) -> (Vec<PathBuf>, Option<String>) {
+  install_roots_with(runtime, known_folder_path)
+}
+
+fn install_roots_with(
+  runtime: &RuntimeInstallState,
+  mut resolve_folder: impl FnMut(&GUID) -> Result<PathBuf, String>,
+) -> (Vec<PathBuf>, Option<String>) {
   let mut roots = Vec::new();
+  let mut resolution_error = None;
   if let RuntimeInstallState::Installed {
     install_location: Some(location),
     ..
@@ -493,23 +515,27 @@ fn install_roots(runtime: &RuntimeInstallState) -> Vec<PathBuf> {
   {
     push_unique_path(&mut roots, location.clone());
   }
-  for folder in [
-    &FOLDERID_ProgramFiles,
-    &FOLDERID_ProgramFilesX64,
-    &FOLDERID_ProgramFilesX86,
-  ] {
-    match known_folder_path(folder) {
+  let folders: &[(&str, &GUID)] = &[
+    ("ProgramFiles", &FOLDERID_ProgramFiles),
+    #[cfg(target_pointer_width = "64")]
+    ("ProgramFilesX64", &FOLDERID_ProgramFilesX64),
+    ("ProgramFilesX86", &FOLDERID_ProgramFilesX86),
+  ];
+  for (name, folder) in folders {
+    match resolve_folder(folder) {
       Ok(root) => push_unique_path(&mut roots, root.join(PAWNIO_DIRECTORY_NAME)),
       Err(detail) => {
+        let message = format!("failed to resolve {name} known folder: {detail}");
         log_warn!(
-          format!("Ignoring a Program Files folder that could not be resolved: {detail}"),
+          message.clone(),
           "external_component_setup::install_roots",
           None::<&str>
         );
+        resolution_error.get_or_insert(message);
       }
     }
   }
-  roots
+  (roots, resolution_error)
 }
 
 fn push_unique_path(paths: &mut Vec<PathBuf>, candidate: PathBuf) {
@@ -1815,7 +1841,9 @@ mod tests {
       Ok(expected_default.clone())
     );
 
-    let default_roots = install_roots(&RuntimeInstallState::NotInstalled);
+    let (default_roots, default_error) =
+      install_roots(&RuntimeInstallState::NotInstalled);
+    assert_eq!(default_error, None);
     assert!(!default_roots.is_empty());
     assert!(
       default_roots.iter().any(|root| {
@@ -1830,7 +1858,8 @@ mod tests {
       version: Some("2.2.0".to_string()),
       install_location: Some(upper.clone()),
     };
-    let deduped = install_roots(&installed_with_default);
+    let (deduped, deduped_error) = install_roots(&installed_with_default);
+    assert_eq!(deduped_error, None);
     assert_eq!(deduped.first(), Some(&upper));
     assert_eq!(
       deduped
@@ -1849,7 +1878,59 @@ mod tests {
       install_location: Some(custom.clone()),
     };
     assert_eq!(module_destination(&installed_custom), Ok(custom.clone()));
-    assert_eq!(install_roots(&installed_custom).first(), Some(&custom));
+    let (custom_roots, custom_error) = install_roots(&installed_custom);
+    assert_eq!(custom_error, None);
+    assert_eq!(custom_roots.first(), Some(&custom));
+  }
+
+  #[test]
+  fn failed_known_folder_lookups_surface_as_enumeration_errors_in_scan() {
+    use hardviz_core::external_component_setup::setup_plan;
+
+    let plan = setup_plan(ExternalComponent::Pawnio).expect("PawnIO plan exists");
+
+    // Partial failure: resolved roots stay in order, and the failed lookup
+    // still blocks setup via `enumeration_error`.
+    let (roots, partial_error) = install_roots_with(
+      &RuntimeInstallState::Installed {
+        version: Some("2.2.0".to_string()),
+        install_location: Some(PathBuf::from(r"C:\Registered\PawnIO")),
+      },
+      |folder| {
+        if *folder == FOLDERID_ProgramFilesX86 {
+          Err("simulated shell failure".to_string())
+        } else {
+          Ok(PathBuf::from(r"C:\Program Files"))
+        }
+      },
+    );
+    assert_eq!(
+      roots,
+      vec![
+        PathBuf::from(r"C:\Registered\PawnIO"),
+        PathBuf::from(r"C:\Program Files\PawnIO"),
+      ]
+    );
+    let partial_detail = partial_error.expect("partial lookup failure must be reported");
+    assert!(
+      partial_detail.contains("ProgramFilesX86"),
+      "{partial_detail}"
+    );
+
+    // Total failure: even when no roots are resolved, `scan_with` reports
+    // unknown state instead of classifying all modules as absent.
+    let (status, _) = scan_with(plan, RuntimeInstallState::NotInstalled, |_| {
+      Err("simulated shell failure".to_string())
+    });
+    let error = status
+      .enumeration_error
+      .as_deref()
+      .expect("failed Program Files lookup must populate enumeration_error");
+    assert!(error.contains("ProgramFiles"), "{error}");
+    assert!(
+      status.setup_blocker().is_some(),
+      "unknown enumeration state must block setup/refresh"
+    );
   }
 
   #[test]
