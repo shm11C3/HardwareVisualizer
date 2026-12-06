@@ -193,12 +193,15 @@ fitted to the daily wear values of the 30 calendar days ending today,
 drawn only with at least 14 of them and when wear grew, and ending at the
 right edge or at 100%, which is marked. Only a device that is still present
 draws one, and a record that does not report wear does not count toward the
-14, since health signals are nullable per day. The wear axis, which follows
-the recorded range so that small changes stay visible, also covers the
-projected values, so the line's end stays on the chart. Storage Wear is
-reported in whole percent, so most windows see no step and draw no line. The
-health periods are 30 days and longer, so the window's records are always
-part of the read.
+14, since health signals are nullable per day. A drive past its rated
+endurance reports more than 100%, so when the newest wear value is already at
+or past 100% the line has no end left to reach and none is drawn, even if
+wear is still growing; the recorded line already shows it. The wear axis,
+which follows the recorded range so that small changes stay visible, also
+covers the projected values, so the line's end stays on the chart. Storage
+Wear is reported in whole percent, so most windows see no step and draw no
+line. The health periods are 30 days and longer, so the window's records are
+always part of the read.
 
 ### Ownership
 
