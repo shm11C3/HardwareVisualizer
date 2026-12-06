@@ -1,12 +1,12 @@
 # Opt-in Product Analytics Design
 
 Status: decided under
-[ADR 0028](../adr/0028-opt-in-product-analytics.md); not yet implemented.
+[ADR 0028](../adr/0028-opt-in-product-analytics.md). The client (slices 3 to 6)
+is implemented, and the opt-in first ships in v1.13.0.
 Design for the RFC in
 [#2014](https://github.com/shm11C3/HardwareVisualizer/issues/2014). The
-governance slice (ADR, DP-01, READMEs, vocabulary, public contract) is the
-advance notice; the client and service slices follow, and no stable release
-carries the client before T0 + 30 days.
+governance slice (ADR, DP-01, READMEs, vocabulary, public contract) was the
+advance notice, and no stable release offers the opt-in before T0 + 30 days.
 
 This document turns the RFC's requirements into HardwareVisualizer ownership,
 runtime shape, data contract, and verification. It does not restate the RFC's
@@ -852,7 +852,8 @@ There is no build-time feature flag. The shipped binary is the reviewed binary;
 the gate is a release checklist line in the ADR: no release tag that contains
 the client slices before T0 + 30 days. The project publishes no pre-releases,
 so the rule has no second case. The ADR records the first version that
-carries analytics once it ships.
+offers the opt-in: v1.13.0. v1.12.0 carried slices 3 to 5 without the consent
+surface of slice 6, so it had no way to grant consent.
 
 ## Relationship to the compatibility report
 
@@ -1027,7 +1028,7 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
 7. **Website** (`hardviz-webpage`): aggregate display from the public
    endpoint.
 8. **Release**: first stable tag no earlier than T0 + 30 days (2026-12-03);
-   record the version in ADR 0028.
+   record the version in ADR 0028. The opt-in first ships in v1.13.0.
 
 Slices 3, 5, and 6 are stacked and each is independently reviewable; slice 4
 can proceed beside slice 3, and slice 2 beside all of them once the contract
