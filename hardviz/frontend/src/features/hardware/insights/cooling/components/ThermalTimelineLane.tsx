@@ -11,14 +11,14 @@ import {
 import {
   buildAmbientLaneRows,
   computeAmbientDomain,
-} from "@/features/hardware/insights/cooling/utils/ambientTimeline";
+} from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
   buildFanLaneRows,
   computeFanDomain,
   resolveFanSeries,
   toArchiveFanSeries,
   toDailyFanSeries,
-} from "@/features/hardware/insights/cooling/utils/fanTimeline";
+} from "@/features/hardware/insights/cooling/model/fanTimeline";
 import {
   buildArchiveTimelineRows,
   buildDailyTimelineRows,
@@ -30,7 +30,7 @@ import {
   hasRecordedLoad,
   resolveBaselineBand,
   type ThermalTimelineRow,
-} from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+} from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import { coolingPeriodRouteAtom } from "@/features/hardware/store/coolingPeriod";
 import {
   coolingArchiveAtom,

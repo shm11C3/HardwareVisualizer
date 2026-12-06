@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { periodRange } from "@/features/hardware/insights/storage/utils/storageHistory";
+import { periodRange } from "@/features/hardware/insights/storage/model/storageHistory";
 import { commands, type StorageHealthDeviceHistory } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

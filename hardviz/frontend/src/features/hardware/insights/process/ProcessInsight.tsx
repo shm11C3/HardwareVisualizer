@@ -4,13 +4,13 @@ import { LoadFailure } from "@/components/LoadFailure";
 import { processStatsPeriods } from "@/features/hardware/consts/chart";
 import { SelectPeriod } from "@/features/hardware/insights/components/SelectPeriod";
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
-import type { ProcessStatsPeriod } from "@/features/hardware/insights/utils/archivePeriod";
+import type { ProcessStatsPeriod } from "@/features/hardware/insights/model/archivePeriod";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import { ProcessBubbleChart } from "./chart/Bubble";
 import { ProcessGpuNotice } from "./components/ProcessGpuNotice";
-import { gpuReadForWindow, joinProcessGpuUsage } from "./funcs/processGpuUsage";
 import { useProcessGpuStats } from "./hooks/useProcessGpuStats";
 import { useProcessStats } from "./hooks/useProcessStats";
+import { gpuReadForWindow, joinProcessGpuUsage } from "./model/processGpuUsage";
 import { ProcessTable } from "./table/ProcessTable";
 
 export const ProcessInsight = () => {

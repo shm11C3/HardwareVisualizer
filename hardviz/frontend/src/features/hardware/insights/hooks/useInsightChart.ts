@@ -4,7 +4,7 @@ import {
   type ArchivePeriod,
   insightBucketWidthMs,
   insightRefreshIntervalMs,
-} from "@/features/hardware/insights/utils/archivePeriod";
+} from "@/features/hardware/insights/model/archivePeriod";
 import type { DataStats } from "@/features/hardware/types/hardwareDataType";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import {

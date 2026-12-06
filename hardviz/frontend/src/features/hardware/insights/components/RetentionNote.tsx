@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
-import type { ArchivePeriod } from "@/features/hardware/insights/utils/archivePeriod";
-import { periodExceedsRetention } from "@/features/hardware/insights/utils/retention";
+import type { ArchivePeriod } from "@/features/hardware/insights/model/archivePeriod";
+import { periodExceedsRetention } from "@/features/hardware/insights/model/retention";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 
 /**

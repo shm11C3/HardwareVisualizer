@@ -28,7 +28,7 @@ import {
   signalValue,
   warningSince,
   wearDomain,
-} from "@/features/hardware/insights/storage/utils/storageHistory";
+} from "@/features/hardware/insights/storage/model/storageHistory";
 import { cn } from "@/lib/utils";
 import type {
   StorageHealthDeviceHistory,

@@ -4,17 +4,17 @@ import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCoolingBandComparison } from "@/features/hardware/insights/cooling/hooks/useCoolingBandComparison";
-import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/utils/baselineLifecycle";
+import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
   buildAmbientAdjustedDumbbellRows,
   buildLoadBandDumbbellRows,
   extendedBaselineWindow,
   type LoadBandDumbbellRow,
-} from "@/features/hardware/insights/cooling/utils/loadBandDumbbell";
+} from "@/features/hardware/insights/cooling/model/loadBandDumbbell";
 import {
   groupSensorNotices,
   type SensorNotice,
-} from "@/features/hardware/insights/cooling/utils/sensorNotice";
+} from "@/features/hardware/insights/cooling/model/sensorNotice";
 import {
   coolingAmbientSourcesAtom,
   coolingFanNoticeAtom,

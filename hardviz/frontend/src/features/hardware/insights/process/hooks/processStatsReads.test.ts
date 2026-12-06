@@ -10,7 +10,7 @@ vi.mock("@/rspc/bindings", () => ({
   },
 }));
 
-describe("getProcessStats (getProcessStatsRecord)", () => {
+describe("getProcessStats", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -34,7 +34,7 @@ describe("getProcessStats (getProcessStatsRecord)", () => {
     });
 
     const { getProcessStats } = await import(
-      "@/features/hardware/insights/process/funcs/getProcessStatsRecord"
+      "@/features/hardware/insights/process/hooks/processStatsReads"
     );
 
     const result = await getProcessStats(period, endAt);
@@ -54,7 +54,7 @@ describe("getProcessStats (getProcessStatsRecord)", () => {
     });
 
     const { getProcessStats } = await import(
-      "@/features/hardware/insights/process/funcs/getProcessStatsRecord"
+      "@/features/hardware/insights/process/hooks/processStatsReads"
     );
 
     await getProcessStats("180", endAt);
@@ -72,7 +72,7 @@ describe("getProcessStats (getProcessStatsRecord)", () => {
     });
 
     const { getProcessStats } = await import(
-      "@/features/hardware/insights/process/funcs/getProcessStatsRecord"
+      "@/features/hardware/insights/process/hooks/processStatsReads"
     );
 
     const result = await getProcessStats(5, new Date());
@@ -86,7 +86,7 @@ describe("getProcessStats (getProcessStatsRecord)", () => {
     });
 
     const { getProcessStats } = await import(
-      "@/features/hardware/insights/process/funcs/getProcessStatsRecord"
+      "@/features/hardware/insights/process/hooks/processStatsReads"
     );
 
     await expect(getProcessStats(5, new Date())).rejects.toThrow(

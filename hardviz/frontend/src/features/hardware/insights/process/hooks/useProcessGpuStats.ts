@@ -1,7 +1,7 @@
 import { useAtom } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
-import { getProcessGpuStats } from "@/features/hardware/insights/process/funcs/getProcessStatsRecord";
-import type { ProcessStatsPeriod } from "@/features/hardware/insights/utils/archivePeriod";
+import type { ProcessStatsPeriod } from "@/features/hardware/insights/model/archivePeriod";
+import { getProcessGpuStats } from "@/features/hardware/insights/process/hooks/processStatsReads";
 import { processGpuReadAtom } from "@/features/hardware/store/processStats";
 
 /**

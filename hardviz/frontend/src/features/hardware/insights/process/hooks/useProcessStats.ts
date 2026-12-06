@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chartConfig } from "@/consts/chart";
-import { getProcessStats } from "@/features/hardware/insights/process/funcs/getProcessStatsRecord";
+import type { ProcessStatsPeriod } from "@/features/hardware/insights/model/archivePeriod";
+import { getProcessStats } from "@/features/hardware/insights/process/hooks/processStatsReads";
 import type {
   ProcessStat,
   ProcessStatsWindow,
 } from "@/features/hardware/insights/types/processStats";
-import type { ProcessStatsPeriod } from "@/features/hardware/insights/utils/archivePeriod";
 import { useProcessStatsAtom } from "./useProcessStatsAtom";
 
 export const useProcessStats = ({

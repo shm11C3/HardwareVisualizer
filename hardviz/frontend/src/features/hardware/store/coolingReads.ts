@@ -1,7 +1,7 @@
 import { atom } from "jotai";
 import { chartConfig } from "@/consts/chart";
-import type { CoolingArchivePeriod } from "@/features/hardware/insights/cooling/utils/coolingPeriodRoute";
-import type { ArchiveTimelineSeries } from "@/features/hardware/insights/cooling/utils/thermalTimeline";
+import type { CoolingArchivePeriod } from "@/features/hardware/insights/cooling/model/coolingPeriodRoute";
+import type { ArchiveTimelineSeries } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import {
   coolingArchiveMinutesAtom,
   coolingDailyTrendDaysAtom,

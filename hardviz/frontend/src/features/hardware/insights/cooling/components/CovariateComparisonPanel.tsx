@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCoolingCovariateComparison } from "@/features/hardware/insights/cooling/hooks/useCoolingCovariateComparison";
-import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/utils/baselineLifecycle";
+import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
   buildCovariateLead,
   buildCovariateRows,
@@ -12,7 +12,7 @@ import {
   type CovariateTag,
   type EstablishedCovariateComparison,
   temperatureUnitSuffix,
-} from "@/features/hardware/insights/cooling/utils/covariateComparison";
+} from "@/features/hardware/insights/cooling/model/covariateComparison";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type {
   CoolingCovariateComparability,

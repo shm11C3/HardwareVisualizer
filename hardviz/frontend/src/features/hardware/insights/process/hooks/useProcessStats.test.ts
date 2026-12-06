@@ -25,12 +25,9 @@ vi.mock("@/consts/chart", () => ({
   chartConfig: { archiveUpdateIntervalMilSec: 60000 },
 }));
 
-vi.mock(
-  "@/features/hardware/insights/process/funcs/getProcessStatsRecord",
-  () => ({
-    getProcessStats: hoisted.getProcessStatsMock,
-  }),
-);
+vi.mock("@/features/hardware/insights/process/hooks/processStatsReads", () => ({
+  getProcessStats: hoisted.getProcessStatsMock,
+}));
 
 // Mock the atom hook to control and observe state changes
 vi.mock(
