@@ -461,6 +461,8 @@
                       "!@/features/hardware/**/utils/**",
                       "!@/features/hardware/**/funcs",
                       "!@/features/hardware/**/funcs/**",
+                      "!@/features/hardware/**/model",
+                      "!@/features/hardware/**/model/**",
                       "!@/features/hardware/**/hooks/**",
                       "!@/features/hardware/gpuIdentity"
                     ]
@@ -526,6 +528,8 @@
                       "!@/features/hardware/**/utils/**",
                       "!@/features/hardware/**/funcs",
                       "!@/features/hardware/**/funcs/**",
+                      "!@/features/hardware/**/model",
+                      "!@/features/hardware/**/model/**",
                       "!@/features/hardware/gpuIdentity"
                     ]
                   }
@@ -644,6 +648,8 @@
                       "!@/features/settings/**/utils/**",
                       "!@/features/settings/**/funcs",
                       "!@/features/settings/**/funcs/**",
+                      "!@/features/settings/**/model",
+                      "!@/features/settings/**/model/**",
                       "!@/features/settings/**/hooks/**"
                     ]
                   }
@@ -707,7 +713,9 @@
                       "!@/features/settings/**/utils",
                       "!@/features/settings/**/utils/**",
                       "!@/features/settings/**/funcs",
-                      "!@/features/settings/**/funcs/**"
+                      "!@/features/settings/**/funcs/**",
+                      "!@/features/settings/**/model",
+                      "!@/features/settings/**/model/**"
                     ]
                   }
                 ],
@@ -825,6 +833,8 @@
                       "!@/features/menu/**/utils/**",
                       "!@/features/menu/**/funcs",
                       "!@/features/menu/**/funcs/**",
+                      "!@/features/menu/**/model",
+                      "!@/features/menu/**/model/**",
                       "!@/features/menu/**/hooks/**"
                     ]
                   }
@@ -888,7 +898,9 @@
                       "!@/features/menu/**/utils",
                       "!@/features/menu/**/utils/**",
                       "!@/features/menu/**/funcs",
-                      "!@/features/menu/**/funcs/**"
+                      "!@/features/menu/**/funcs/**",
+                      "!@/features/menu/**/model",
+                      "!@/features/menu/**/model/**"
                     ]
                   }
                 ],
@@ -1006,6 +1018,8 @@
                       "!@/features/tray/**/utils/**",
                       "!@/features/tray/**/funcs",
                       "!@/features/tray/**/funcs/**",
+                      "!@/features/tray/**/model",
+                      "!@/features/tray/**/model/**",
                       "!@/features/tray/**/hooks/**"
                     ]
                   }
@@ -1069,7 +1083,9 @@
                       "!@/features/tray/**/utils",
                       "!@/features/tray/**/utils/**",
                       "!@/features/tray/**/funcs",
-                      "!@/features/tray/**/funcs/**"
+                      "!@/features/tray/**/funcs/**",
+                      "!@/features/tray/**/model",
+                      "!@/features/tray/**/model/**"
                     ]
                   }
                 ],
@@ -1187,6 +1203,8 @@
                       "!@/features/updater/**/utils/**",
                       "!@/features/updater/**/funcs",
                       "!@/features/updater/**/funcs/**",
+                      "!@/features/updater/**/model",
+                      "!@/features/updater/**/model/**",
                       "!@/features/updater/**/hooks/**"
                     ]
                   }
@@ -1250,7 +1268,9 @@
                       "!@/features/updater/**/utils",
                       "!@/features/updater/**/utils/**",
                       "!@/features/updater/**/funcs",
-                      "!@/features/updater/**/funcs/**"
+                      "!@/features/updater/**/funcs/**",
+                      "!@/features/updater/**/model",
+                      "!@/features/updater/**/model/**"
                     ]
                   }
                 ],

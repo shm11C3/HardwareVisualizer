@@ -692,6 +692,24 @@
         "counterRose": "カウンタが増えた日",
         "notReported": "このデバイスが報告しない項目: {{signals}}",
         "noHistory": "この期間のストレージヘルス記録はありません。",
+        "capacity": {
+          "title": "ボリューム容量",
+          "description": "固定ボリュームごとの使用量です。10 分ごとに記録し、日ごとの記録として保持します。",
+          "periods": {
+            "24h": "24時間",
+            "7d": "7日間",
+            "30d": "30日間",
+            "90d": "90日間",
+            "1y": "1年間",
+            "all": "すべての記録"
+          },
+          "used": "使用量",
+          "usedOfTotal": "{{total}} 中 {{used}} 使用 ({{percent}}%)",
+          "lastRecorded": "最終記録 {{date}}",
+          "noHistory": "この期間のボリューム容量の履歴はありません。",
+          "needsNativeDatabase": "ボリューム容量の履歴はネイティブデータベースにのみ記録されます。",
+          "openSettings": "設定で変換する"
+        },
         "signals": {
           "percentageUsed": "ストレージ摩耗",
           "hostWritesBytes": "総書き込み量",
