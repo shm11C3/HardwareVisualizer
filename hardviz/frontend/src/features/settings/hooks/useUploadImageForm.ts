@@ -1,9 +1,19 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { type Resolver, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 import { useBackgroundImage } from "@/hooks/appearance/useBgImage";
+
+type UploadImageFormValues = { picture: File };
+
+const ACCEPTED_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png"];
+
+type PictureProblem = "notSelected" | "format";
+
+/** Names the rule the chosen value breaks, or `null` when it can be uploaded. */
+const findPictureProblem = (picture: unknown): PictureProblem | null => {
+  if (!(picture instanceof File)) return "notSelected";
+  return ACCEPTED_IMAGE_TYPES.includes(picture.type) ? null : "format";
+};
 
 // Custom hook for image upload
 export const useUploadImage = () => {
@@ -12,22 +22,30 @@ export const useUploadImage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { saveBackgroundImage, failures } = useBackgroundImage();
 
-  const formSchema = z.object({
-    picture: z
-      .instanceof(File, {
-        message: t("pages.settings.backgroundImage.upload.errors.notSelected"),
-      })
-      .refine((file) => ["image/jpeg", "image/png"].includes(file.type), {
-        message: t("pages.settings.backgroundImage.upload.errors.format"),
-      }),
-  });
+  const problemMessages: Record<PictureProblem, string> = {
+    notSelected: t("pages.settings.backgroundImage.upload.errors.notSelected"),
+    format: t("pages.settings.backgroundImage.upload.errors.format"),
+  };
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  // Hand-written rather than a schema library resolver: one field with two
+  // rules does not justify carrying a validation dependency.
+  const resolver: Resolver<UploadImageFormValues> = (values) => {
+    const problem = findPictureProblem(values.picture);
+    if (problem === null) return { values, errors: {} };
+    return {
+      values: {},
+      errors: {
+        picture: { type: problem, message: problemMessages[problem] },
+      },
+    };
+  };
+
+  const form = useForm<UploadImageFormValues>({
+    resolver,
     defaultValues: {},
   });
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
+  const onSubmit = async (values: UploadImageFormValues) => {
     if (isSubmitting) return;
     setIsSubmitting(true);
 

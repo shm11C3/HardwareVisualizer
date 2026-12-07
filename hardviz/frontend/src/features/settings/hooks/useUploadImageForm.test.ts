@@ -210,7 +210,50 @@ describe("useUploadImage", () => {
 
     expect(submitCallback).not.toHaveBeenCalled();
     expect(saveBackgroundImageMock).not.toHaveBeenCalled();
+    expect(result.current.form.getFieldState("picture").error?.message).toBe(
+      "pages.settings.backgroundImage.upload.errors.format",
+    );
   });
+
+  it("form validation reports a missing file when no picture is chosen", async () => {
+    const { result } = renderHook(() => useUploadImage());
+    const submitCallback = vi.fn();
+
+    await act(async () => {
+      await result.current.form.handleSubmit(submitCallback)();
+    });
+
+    expect(submitCallback).not.toHaveBeenCalled();
+    expect(result.current.form.getFieldState("picture").error?.message).toBe(
+      "pages.settings.backgroundImage.upload.errors.notSelected",
+    );
+  });
+
+  it.each([
+    ["image/png", "ok.png"],
+    ["image/jpeg", "ok.jpg"],
+  ])(
+    "form validation passes a %s file to the submit handler",
+    async (type, name) => {
+      const file = new File(["dummy content"], name, { type });
+      const { result } = renderHook(() => useUploadImage());
+      const submitCallback = vi.fn();
+
+      act(() => {
+        result.current.form.setValue("picture", file);
+      });
+
+      await act(async () => {
+        await result.current.form.handleSubmit(submitCallback)();
+      });
+
+      expect(submitCallback).toHaveBeenCalledOnce();
+      expect(submitCallback.mock.calls[0][0]).toEqual({ picture: file });
+      expect(
+        result.current.form.getFieldState("picture").error,
+      ).toBeUndefined();
+    },
+  );
 
   it("onSubmit returns early (no-op) when a submission is already in progress", async () => {
     const fakeFile = new File(["dummy content"], "test.png", {
