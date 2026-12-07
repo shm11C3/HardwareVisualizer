@@ -507,7 +507,11 @@ describes `installation.day` only; a sealed batch that is retried on a later
 day still carries the day it was sealed for, so its flags land on that day.
 `cohortMonth` is never later than `installation.month`.
 
-`appVersion` is `CARGO_PKG_VERSION` as built; `osFamily` is
+`appVersion` is the version the app reports everywhere else, read from
+`tauri.conf.json` as the release workflow stamps it from the tag (not
+`CARGO_PKG_VERSION`, which is never bumped and made v1.13.0 send `1.0.0`); a
+prerelease build sends its `MAJOR.MINOR.PATCH` core and anything else that does
+not fit the contract pattern sends `0.0.0`. `osFamily` is
 `windows | macos | linux` and `cpuArch` is `x86_64 | aarch64`, both from
 `std::env::consts` mapped through an App enum so an unexpected target fails at
 compile time rather than leaking a new string. No field is free-form; the

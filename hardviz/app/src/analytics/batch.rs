@@ -6,6 +6,7 @@
 //! failed batch would need a new id and double count the stored one.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
@@ -17,6 +18,42 @@ use super::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 /// Unsent batches kept in memory; the oldest is dropped beyond this.
 pub(crate) const MAX_QUEUED_BATCHES: usize = 8;
+/// Sent when the app's own version does not fit the contract's
+/// `MAJOR.MINOR.PATCH` pattern, so the batch is still accepted.
+const FALLBACK_APP_VERSION: &str = "0.0.0";
+
+/// The release version as the contract's `appVersion`: the version the app
+/// reports everywhere else (`tauri.conf.json`, which the release workflow
+/// stamps from the tag), not `CARGO_PKG_VERSION`, which is never bumped.
+fn app_version() -> &'static str {
+  static VERSION: OnceLock<String> = OnceLock::new();
+  VERSION.get_or_init(|| {
+    contract_app_version(&crate::infrastructure::app_identity::get_app_version())
+  })
+}
+
+/// Maps an app version onto the contract's
+/// `^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`.
+///
+/// A prerelease build (`1.14.0-30001`, see `update-tauri-config.ts`) reports
+/// its release core, because the service rejects any suffix and would drop
+/// every batch from it. Anything else that does not fit becomes `0.0.0`.
+fn contract_app_version(version: &str) -> String {
+  let core = version.split_once('-').map_or(version, |(core, _)| core);
+  let mut parts = core.split('.');
+  let fits = (0..3).all(|_| {
+    parts.next().is_some_and(|part| {
+      (1..=4).contains(&part.len())
+        && part.bytes().all(|b| b.is_ascii_digit())
+        && (part == "0" || !part.starts_with('0'))
+    })
+  }) && parts.next().is_none();
+  if fits {
+    core.to_string()
+  } else {
+    FALLBACK_APP_VERSION.to_string()
+  }
+}
 
 /// One contract v1 batch, serialized exactly as it is sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -164,7 +201,7 @@ impl LocalAggregate {
       schema_version: SCHEMA_VERSION,
       consent_version: consent.consent_version,
       batch_id: uuid::Uuid::new_v4(),
-      app_version: env!("CARGO_PKG_VERSION"),
+      app_version: app_version(),
       os_family: OsFamily::CURRENT,
       cpu_arch: CpuArch::CURRENT,
       cohort_month: consent.cohort_month,
@@ -324,7 +361,7 @@ mod tests {
         "schemaVersion": 1,
         "consentVersion": 1,
         "batchId": batch.id().to_string(),
-        "appVersion": env!("CARGO_PKG_VERSION"),
+        "appVersion": contract_app_version(&crate::infrastructure::app_identity::get_app_version()),
         "osFamily": std::env::consts::OS,
         "cpuArch": std::env::consts::ARCH,
         "cohortMonth": "2026-11",
@@ -345,6 +382,42 @@ mod tests {
       })
     );
     assert_eq!(batch.id().get_version_num(), 4);
+  }
+
+  /// Release builds stamp only `tauri.conf.json`; `CARGO_PKG_VERSION` stays
+  /// `1.0.0`, which v1.13.0 sent for every installation.
+  #[test]
+  fn app_version_is_the_version_the_app_reports_not_the_crate_version() {
+    let mut aggregate = LocalAggregate::default();
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
+    let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
+
+    let reported = crate::infrastructure::app_identity::get_app_version();
+    assert_eq!(json["appVersion"], contract_app_version(&reported));
+  }
+
+  #[test]
+  fn app_version_fits_the_contract_pattern() {
+    assert_eq!(contract_app_version("1.13.0"), "1.13.0");
+    assert_eq!(contract_app_version("0.0.0"), "0.0.0");
+    assert_eq!(contract_app_version("9999.0.10"), "9999.0.10");
+    // Prerelease builds carry an MSI-safe numeric suffix.
+    assert_eq!(contract_app_version("1.14.0-30001"), "1.14.0");
+    for invalid in [
+      "",
+      "1.13",
+      "1.13.0.1",
+      "01.13.0",
+      "10000.0.0",
+      "1.x.0",
+      "1..0",
+    ] {
+      assert_eq!(
+        contract_app_version(invalid),
+        FALLBACK_APP_VERSION,
+        "{invalid}"
+      );
+    }
   }
 
   #[test]
