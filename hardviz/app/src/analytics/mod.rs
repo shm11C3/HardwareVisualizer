@@ -15,6 +15,7 @@ mod tokens;
 mod transport;
 mod vocabulary;
 
+pub(crate) use batch::upload_app_version;
 pub(crate) use runtime::{AppConsentStore, AppFlagSources, spawn_flush_loop};
 pub(crate) use service::{AnalyticsService, Ports, SystemClock};
 pub(crate) use transport::{LoggingTransport, build_transport};

@@ -60,6 +60,10 @@ pub(crate) struct Ports {
   pub(crate) flag_sources: Arc<dyn FlagSourceReader>,
   pub(crate) transport: Arc<dyn Transport>,
   pub(crate) clock: Arc<dyn Clock>,
+  /// The `appVersion` batches carry, or `None` when this build never
+  /// uploads (a prerelease or unstamped release build): consent is still
+  /// answered and persisted, but nothing is counted, sealed or sent.
+  pub(crate) app_version: Option<&'static str>,
 }
 
 #[derive(Debug, Default)]
@@ -115,7 +119,7 @@ impl AnalyticsService {
   /// It never fails and never tells the caller whether analytics is on.
   pub(crate) fn record(&self, event: ProductEvent) {
     let mut state = self.state.lock().unwrap();
-    if state.consent.is_some() {
+    if state.consent.is_some() && self.ports.app_version.is_some() {
       let now = self.ports.clock.now();
       state.aggregate.record(event, now);
     }
@@ -196,7 +200,8 @@ impl AnalyticsService {
 
   /// Seals a batch from everything counted since the previous one, then
   /// sends queued batches from the head until the queue is empty or a send
-  /// is deferred. Does nothing while consent is not effective.
+  /// is deferred. Does nothing while consent is not effective or the build
+  /// does not upload.
   pub(crate) async fn flush(&self) {
     let Some(generation) = self.seal().await else {
       return;
@@ -243,6 +248,7 @@ impl AnalyticsService {
 
   /// Seals one batch and returns the generation it belongs to.
   async fn seal(&self) -> Option<u64> {
+    let app_version = self.ports.app_version?;
     let (generation, wants_flags) = {
       let state = self.state.lock().unwrap();
       let consent = state.consent.as_ref()?;
@@ -269,7 +275,7 @@ impl AnalyticsService {
     } = &mut *state;
     let consent = consent.as_mut()?;
     let now = self.ports.clock.now();
-    aggregate.seal(consent, now, flags, |periods| {
+    aggregate.seal(consent, app_version, now, flags, |periods| {
       self.ports.store.persist_reported_periods(periods)
     });
     Some(generation)
@@ -550,6 +556,13 @@ pub(crate) mod test_support {
 
   impl Harness {
     pub(crate) fn new(section: ProductAnalyticsSettings) -> Self {
+      Self::with_app_version(section, Some("1.13.0"))
+    }
+
+    pub(crate) fn with_app_version(
+      section: ProductAnalyticsSettings,
+      app_version: Option<&'static str>,
+    ) -> Self {
       let store = Arc::new(MemoryStore::with(section));
       let transport = Arc::new(RecordingTransport::default());
       let clock = Arc::new(ManualClock::at("2026-11-03T12:00:00Z"));
@@ -558,6 +571,7 @@ pub(crate) mod test_support {
         flag_sources: Arc::new(FixedFlagSources::default()),
         transport: transport.clone(),
         clock: clock.clone(),
+        app_version,
       }));
       Self {
         service,
@@ -619,6 +633,27 @@ mod tests {
       assert_eq!(harness.transport.calls(), 0);
       assert!(harness.service.queued().is_empty());
     }
+  }
+
+  /// A prerelease or unstamped release build answers and persists consent
+  /// like any other build, but counts, seals and sends nothing.
+  #[tokio::test]
+  async fn a_build_that_does_not_upload_keeps_consent_and_sends_nothing() {
+    let harness = Harness::with_app_version(ProductAnalyticsSettings::default(), None);
+    harness
+      .service
+      .set_consent(ProductAnalyticsDecision::Granted)
+      .await
+      .unwrap();
+    assert!(harness.service.is_admitting());
+
+    harness.service.record(PERFORMANCE);
+    harness.service.flush().await;
+
+    assert_eq!(harness.transport.calls(), 0);
+    assert!(harness.service.queued().is_empty());
+    assert_eq!(harness.store.section().reported_day, None);
+    assert_eq!(harness.store.section().reported_month, None);
   }
 
   #[tokio::test]
@@ -1077,6 +1112,7 @@ mod tests {
       flag_sources: Arc::new(flag_sources),
       transport: transport.clone(),
       clock: Arc::new(test_support::ManualClock::at("2026-11-03T12:00:00Z")),
+      app_version: Some("1.13.0"),
     });
 
     service.flush().await;
