@@ -39,6 +39,9 @@ capability. It never contains your hardware readings.
   counts as "Don't share".
 - You can turn it on or off at any time in **Settings → Advanced → Product
   analytics**.
+- Test releases (alpha, beta, and release candidate builds) never send product
+  analytics, even when it is on. They still ask and keep your choice, which
+  applies once you run a stable release.
 - Turning it off cancels any upload in progress, sends nothing further,
   discards anything queued, and deletes the local random seed described
   below. A batch that was already delivered stays in that day's and month's

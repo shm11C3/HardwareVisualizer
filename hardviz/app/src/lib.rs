@@ -550,6 +550,7 @@ fn setup_product_analytics(
   runtime: &tokio::runtime::Handle,
 ) {
   let latest_providers = Arc::new(Mutex::new(None));
+  let app_version = analytics::upload_app_version();
   let transport = analytics::build_transport();
   let service = Arc::new(analytics::AnalyticsService::new(analytics::Ports {
     store: Arc::new(analytics::AppConsentStore {
@@ -565,6 +566,7 @@ fn setup_product_analytics(
       .clone()
       .unwrap_or_else(|_| Arc::new(analytics::LoggingTransport)),
     clock: Arc::new(analytics::SystemClock),
+    app_version,
   }));
   app.manage(Arc::clone(&service));
 
@@ -573,6 +575,17 @@ fn setup_product_analytics(
       "Product analytics uploads are unavailable this session",
       "lib::setup_product_analytics",
       Some(e)
+    );
+    return;
+  }
+
+  // A prerelease or unstamped release build never uploads: consent is still
+  // answered and kept for the next release, and no flush is ever scheduled.
+  if app_version.is_none() {
+    log_info!(
+      "Product analytics uploads are off for this build's version",
+      "lib::setup_product_analytics",
+      Some(infrastructure::app_identity::get_app_version())
     );
     return;
   }

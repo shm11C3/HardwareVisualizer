@@ -267,7 +267,7 @@ mod tests {
       &crate::analytics::consent::test_support::granted_section(),
     )
     .unwrap();
-    aggregate.seal(&mut consent, chrono::Utc::now(), None, |_| Ok(()));
+    aggregate.seal(&mut consent, "1.13.0", chrono::Utc::now(), None, |_| Ok(()));
     let batch = aggregate.head().unwrap();
 
     let transport = HttpTransport::loopback(endpoint).unwrap();
