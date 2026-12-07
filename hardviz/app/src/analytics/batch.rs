@@ -361,7 +361,7 @@ mod tests {
         "schemaVersion": 1,
         "consentVersion": 1,
         "batchId": batch.id().to_string(),
-        "appVersion": crate::infrastructure::app_identity::get_app_version(),
+        "appVersion": contract_app_version(&crate::infrastructure::app_identity::get_app_version()),
         "osFamily": std::env::consts::OS,
         "cpuArch": std::env::consts::ARCH,
         "cohortMonth": "2026-11",
