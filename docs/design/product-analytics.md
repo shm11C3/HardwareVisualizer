@@ -509,8 +509,9 @@ day still carries the day it was sealed for, so its flags land on that day.
 
 `appVersion` is the version the app reports everywhere else, read from
 `tauri.conf.json` as the release workflow stamps it from the tag (not
-`CARGO_PKG_VERSION`, which is never bumped and made v1.13.0 send `1.0.0`).
-`osFamily` is
+`CARGO_PKG_VERSION`, which is never bumped and made v1.13.0 send `1.0.0`); a
+prerelease build sends its `MAJOR.MINOR.PATCH` core and anything else that does
+not fit the contract pattern sends `0.0.0`. `osFamily` is
 `windows | macos | linux` and `cpuArch` is `x86_64 | aarch64`, both from
 `std::env::consts` mapped through an App enum so an unexpected target fails at
 compile time rather than leaking a new string. No field is free-form; the
@@ -535,17 +536,6 @@ Worker validates every one against the same enums and rejects unknown keys.
   outside the Worker's two-day window when a flush starts is dropped without
   being sent, for the same reason; this is what happens after a long suspend
   or outage.
-- Only a stamped release uploads. A release build whose version is a
-  prerelease (`1.14.0-30001`, the MSI-safe form `update-tauri-config.ts`
-  stamps for `-alpha|beta|rc.N` tags), the unstamped `0.0.0` of a local
-  `tauri build`, or anything else outside the `appVersion` pattern starts no
-  flush loop, and the service records, seals, and sends nothing. Consent is
-  still asked, answered, and persisted as in any other build, so the choice
-  carries over to the next stable release. The gate sits where flushes are
-  scheduled (`setup_product_analytics`) and again in the service, so nothing
-  is queued or retried. A debug build is not gated, since it never reaches
-  the production service (below); its version is sent as is, or as `0.0.0`
-  when it does not fit the pattern.
 - Debug builds never upload: the transport is a no-op that logs the sealed
   batch, mirroring `fetch_update`, which skips the updater in debug builds.
   Development data would otherwise pollute the dataset, and the contract

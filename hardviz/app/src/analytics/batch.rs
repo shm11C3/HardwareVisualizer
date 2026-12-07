@@ -18,54 +18,41 @@ use super::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 /// Unsent batches kept in memory; the oldest is dropped beyond this.
 pub(crate) const MAX_QUEUED_BATCHES: usize = 8;
-/// The version in the repository's `tauri.conf.json` before the release
-/// workflow stamps it: a dev build, or a local `tauri build`.
-const UNSTAMPED_APP_VERSION: &str = "0.0.0";
+/// Sent when the app's own version does not fit the contract's
+/// `MAJOR.MINOR.PATCH` pattern, so the batch is still accepted.
+const FALLBACK_APP_VERSION: &str = "0.0.0";
 
-/// The `appVersion` this build sends, or `None` when it must not upload.
-///
-/// The version is the one the app reports everywhere else (`tauri.conf.json`,
-/// which the release workflow stamps from the tag), not `CARGO_PKG_VERSION`,
-/// which is never bumped and made v1.13.0 report `1.0.0` for everyone.
-pub(crate) fn upload_app_version() -> Option<&'static str> {
-  static VERSION: OnceLock<Option<String>> = OnceLock::new();
-  VERSION
-    .get_or_init(|| {
-      upload_app_version_for(
-        &crate::infrastructure::app_identity::get_app_version(),
-        cfg!(debug_assertions),
-      )
-    })
-    .as_deref()
+/// The release version as the contract's `appVersion`: the version the app
+/// reports everywhere else (`tauri.conf.json`, which the release workflow
+/// stamps from the tag), not `CARGO_PKG_VERSION`, which is never bumped.
+fn app_version() -> &'static str {
+  static VERSION: OnceLock<String> = OnceLock::new();
+  VERSION.get_or_init(|| {
+    contract_app_version(&crate::infrastructure::app_identity::get_app_version())
+  })
 }
 
-/// A release build uploads only as a stamped release: `MAJOR.MINOR.PATCH` in
-/// the contract's
-/// `^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$` and not
-/// the unstamped `0.0.0` of a local `tauri build`. A prerelease
-/// (`1.14.0-30001`, see `update-tauri-config.ts`) never uploads.
+/// Maps an app version onto the contract's
+/// `^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`.
 ///
-/// A debug build keeps uploading so the contract can be exercised against a
-/// local Worker; a version outside the pattern becomes `0.0.0` there.
-fn upload_app_version_for(version: &str, debug_build: bool) -> Option<String> {
-  if fits_contract(version) && (debug_build || version != UNSTAMPED_APP_VERSION) {
-    Some(version.to_string())
-  } else if debug_build {
-    Some(UNSTAMPED_APP_VERSION.to_string())
-  } else {
-    None
-  }
-}
-
-fn fits_contract(version: &str) -> bool {
-  let mut parts = version.split('.');
-  (0..3).all(|_| {
+/// A prerelease build (`1.14.0-30001`, see `update-tauri-config.ts`) reports
+/// its release core, because the service rejects any suffix and would drop
+/// every batch from it. Anything else that does not fit becomes `0.0.0`.
+fn contract_app_version(version: &str) -> String {
+  let core = version.split_once('-').map_or(version, |(core, _)| core);
+  let mut parts = core.split('.');
+  let fits = (0..3).all(|_| {
     parts.next().is_some_and(|part| {
       (1..=4).contains(&part.len())
         && part.bytes().all(|b| b.is_ascii_digit())
         && (part == "0" || !part.starts_with('0'))
     })
-  }) && parts.next().is_none()
+  }) && parts.next().is_none();
+  if fits {
+    core.to_string()
+  } else {
+    FALLBACK_APP_VERSION.to_string()
+  }
 }
 
 /// One contract v1 batch, serialized exactly as it is sent.
@@ -173,7 +160,6 @@ impl LocalAggregate {
   pub(crate) fn seal<P>(
     &mut self,
     consent: &mut GrantedConsent,
-    app_version: &'static str,
     now: DateTime<Utc>,
     flags: Option<Vec<StateFlag>>,
     persist: P,
@@ -215,7 +201,7 @@ impl LocalAggregate {
       schema_version: SCHEMA_VERSION,
       consent_version: consent.consent_version,
       batch_id: uuid::Uuid::new_v4(),
-      app_version,
+      app_version: app_version(),
       os_family: OsFamily::CURRENT,
       cpu_arch: CpuArch::CURRENT,
       cohort_month: consent.cohort_month,
@@ -280,8 +266,6 @@ mod tests {
   };
   use chrono::TimeZone;
 
-  const VERSION: &str = "1.13.0";
-
   fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)
       .unwrap()
@@ -323,13 +307,7 @@ mod tests {
       Utc.with_ymd_and_hms(2026, 11, 4, 0, 0, 1).unwrap(),
     );
 
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-04T01:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-04T01:00:00Z"), None, ok);
     let batch = aggregate.head().unwrap();
     assert_eq!(
       batch.counters(),
@@ -356,13 +334,7 @@ mod tests {
   #[test]
   fn a_batch_without_counters_is_still_a_heartbeat() {
     let mut aggregate = LocalAggregate::default();
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T12:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
     assert_eq!(json["counters"], serde_json::json!([]));
     assert_eq!(json["installation"]["day"], "2026-11-03");
@@ -376,7 +348,6 @@ mod tests {
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(
       &mut consent(),
-      VERSION,
       at("2026-11-03T12:00:00Z"),
       Some(flags()),
       ok,
@@ -390,7 +361,7 @@ mod tests {
         "schemaVersion": 1,
         "consentVersion": 1,
         "batchId": batch.id().to_string(),
-        "appVersion": VERSION,
+        "appVersion": crate::infrastructure::app_identity::get_app_version(),
         "osFamily": std::env::consts::OS,
         "cpuArch": std::env::consts::ARCH,
         "cohortMonth": "2026-11",
@@ -416,30 +387,23 @@ mod tests {
   /// Release builds stamp only `tauri.conf.json`; `CARGO_PKG_VERSION` stays
   /// `1.0.0`, which v1.13.0 sent for every installation.
   #[test]
-  fn the_upload_version_is_the_version_the_app_reports_not_the_crate_version() {
+  fn app_version_is_the_version_the_app_reports_not_the_crate_version() {
+    let mut aggregate = LocalAggregate::default();
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
+    let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
+
     let reported = crate::infrastructure::app_identity::get_app_version();
-    assert_eq!(
-      upload_app_version_for(&reported, cfg!(debug_assertions)).as_deref(),
-      upload_app_version()
-    );
-    // The repository's unstamped `0.0.0` uploads only from a debug build.
-    assert_eq!(upload_app_version_for(&reported, true), Some(reported));
+    assert_eq!(json["appVersion"], contract_app_version(&reported));
   }
 
   #[test]
-  fn a_release_build_uploads_only_as_a_stamped_release() {
-    assert_eq!(
-      upload_app_version_for("1.13.0", false).as_deref(),
-      Some("1.13.0")
-    );
-    assert_eq!(
-      upload_app_version_for("9999.0.10", false).as_deref(),
-      Some("9999.0.10")
-    );
+  fn app_version_fits_the_contract_pattern() {
+    assert_eq!(contract_app_version("1.13.0"), "1.13.0");
+    assert_eq!(contract_app_version("0.0.0"), "0.0.0");
+    assert_eq!(contract_app_version("9999.0.10"), "9999.0.10");
     // Prerelease builds carry an MSI-safe numeric suffix.
-    for not_a_release in [
-      "1.14.0-30001",
-      "0.0.0",
+    assert_eq!(contract_app_version("1.14.0-30001"), "1.14.0");
+    for invalid in [
       "",
       "1.13",
       "1.13.0.1",
@@ -449,51 +413,23 @@ mod tests {
       "1..0",
     ] {
       assert_eq!(
-        upload_app_version_for(not_a_release, false),
-        None,
-        "{not_a_release}"
+        contract_app_version(invalid),
+        FALLBACK_APP_VERSION,
+        "{invalid}"
       );
     }
-  }
-
-  #[test]
-  fn a_debug_build_always_uploads_a_contract_version() {
-    assert_eq!(
-      upload_app_version_for("0.0.0", true).as_deref(),
-      Some("0.0.0")
-    );
-    assert_eq!(
-      upload_app_version_for("1.13.0", true).as_deref(),
-      Some("1.13.0")
-    );
-    assert_eq!(
-      upload_app_version_for("1.14.0-30001", true).as_deref(),
-      Some("0.0.0")
-    );
   }
 
   #[test]
   fn a_sealed_batch_keeps_its_id_and_counters_while_new_events_go_to_the_next() {
     let mut aggregate = LocalAggregate::default();
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T12:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let first = aggregate.head().unwrap().clone();
 
     aggregate.record(PERFORMANCE, at("2026-11-03T13:00:00Z"));
     aggregate.record(PERFORMANCE, at("2026-11-03T13:00:01Z"));
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T18:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T18:00:00Z"), None, ok);
 
     let queued = aggregate.queued();
     assert_eq!(queued[0], first, "a failed head is retried unchanged");
@@ -507,7 +443,7 @@ mod tests {
     let mut consent = consent();
     let mut ids = Vec::new();
     for _ in 0..MAX_QUEUED_BATCHES + 2 {
-      aggregate.seal(&mut consent, VERSION, at("2026-11-03T12:00:00Z"), None, ok);
+      aggregate.seal(&mut consent, at("2026-11-03T12:00:00Z"), None, ok);
       ids.push(aggregate.queued().last().unwrap().id());
     }
     let queued: Vec<_> = aggregate.queued().iter().map(SealedBatch::id).collect();
@@ -517,22 +453,10 @@ mod tests {
   #[test]
   fn remove_head_ignores_a_batch_that_is_no_longer_the_head() {
     let mut aggregate = LocalAggregate::default();
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T12:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let id = aggregate.head().unwrap().id();
     aggregate.clear();
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T13:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T13:00:00Z"), None, ok);
     aggregate.remove_head(id);
     assert_eq!(aggregate.queued().len(), 1);
     aggregate.remove_head(aggregate.head().unwrap().id());
@@ -545,7 +469,7 @@ mod tests {
     let mut consent = consent();
     let mut writes = Vec::new();
     let mut seal = |aggregate: &mut LocalAggregate, now: &str| {
-      aggregate.seal(&mut consent, VERSION, at(now), None, |periods| {
+      aggregate.seal(&mut consent, at(now), None, |periods| {
         writes.push(periods);
         Ok(())
       });
@@ -579,13 +503,9 @@ mod tests {
     section.reported_month = Some("2026-11".to_string());
     let mut restarted = GrantedConsent::from_settings(&section).unwrap();
     let mut aggregate = LocalAggregate::default();
-    aggregate.seal(
-      &mut restarted,
-      VERSION,
-      at("2026-11-20T12:00:00Z"),
-      None,
-      |_| panic!("nothing to record"),
-    );
+    aggregate.seal(&mut restarted, at("2026-11-20T12:00:00Z"), None, |_| {
+      panic!("nothing to record")
+    });
     assert!(!aggregate.head().unwrap().has_month_token());
   }
 
@@ -599,7 +519,7 @@ mod tests {
     let mut aggregate = LocalAggregate::default();
     let mut writes = Vec::new();
     let mut seal = |aggregate: &mut LocalAggregate, now: &str| {
-      aggregate.seal(&mut consent, VERSION, at(now), Some(flags()), |periods| {
+      aggregate.seal(&mut consent, at(now), Some(flags()), |periods| {
         writes.push(periods);
         Ok(())
       });
@@ -624,17 +544,11 @@ mod tests {
   fn an_unsettled_flag_set_leaves_the_reported_day_for_a_later_batch() {
     let mut consent = consent();
     let mut aggregate = LocalAggregate::default();
-    aggregate.seal(&mut consent, VERSION, at("2026-11-03T12:00:00Z"), None, ok);
+    aggregate.seal(&mut consent, at("2026-11-03T12:00:00Z"), None, ok);
     assert!(aggregate.head().unwrap().flags().is_none());
     assert_eq!(consent.reported_day, None);
 
-    aggregate.seal(
-      &mut consent,
-      VERSION,
-      at("2026-11-03T18:00:00Z"),
-      Some(flags()),
-      ok,
-    );
+    aggregate.seal(&mut consent, at("2026-11-03T18:00:00Z"), Some(flags()), ok);
     assert!(aggregate.queued()[1].flags().is_some());
     assert_eq!(consent.reported_day, parse_day("2026-11-03"));
   }
@@ -645,7 +559,6 @@ mod tests {
     let mut aggregate = LocalAggregate::default();
     aggregate.seal(
       &mut consent,
-      VERSION,
       at("2026-11-03T12:00:00Z"),
       Some(flags()),
       failing,
@@ -658,13 +571,7 @@ mod tests {
     assert_eq!(consent.reported_month, None);
 
     // The next seal that day tries again.
-    aggregate.seal(
-      &mut consent,
-      VERSION,
-      at("2026-11-03T18:00:00Z"),
-      Some(flags()),
-      ok,
-    );
+    aggregate.seal(&mut consent, at("2026-11-03T18:00:00Z"), Some(flags()), ok);
     assert!(aggregate.queued()[1].flags().is_some());
     assert!(aggregate.queued()[1].has_month_token());
   }
@@ -673,13 +580,7 @@ mod tests {
   fn clear_discards_counters_and_the_queue() {
     let mut aggregate = LocalAggregate::default();
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
-    aggregate.seal(
-      &mut consent(),
-      VERSION,
-      at("2026-11-03T12:00:00Z"),
-      None,
-      ok,
-    );
+    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     aggregate.record(PERFORMANCE, at("2026-11-03T13:00:00Z"));
     aggregate.clear();
     assert!(aggregate.head().is_none());
