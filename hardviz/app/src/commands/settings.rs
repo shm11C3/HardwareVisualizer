@@ -16,7 +16,8 @@ pub struct AppState {
 }
 
 impl AppState {
-  /// `core_settings` is what [`load_core_settings`] returned for this
+  /// `core_settings` is what
+  /// [`services::settings_service::load_core_settings`] returned for this
   /// startup.
   pub fn new(core_settings: CoreSettings) -> Self {
     Self {
@@ -24,62 +25,6 @@ impl AppState {
       core_settings: std::sync::Mutex::from(core_settings),
     }
   }
-}
-
-/// Load the Core-owned settings from `settings_path` at startup, generating
-/// the Storage Health identity key on the first startup that has none.
-///
-/// `default_retention_days` picks the Hardware Archive Retention Period
-/// used when no value has ever been saved. Pass the SQLite-era default
-/// ([`hardviz_core::settings::HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS`])
-/// unless the caller already knows the database backend is native, in
-/// which case pass
-/// [`hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS`]
-/// instead (#2136).
-pub(crate) fn load_core_settings(
-  settings_path: &std::path::Path,
-  default_retention_days: u32,
-) -> CoreSettings {
-  let mut core_settings = CoreSettings::load_from_path_with_retention_default(
-    settings_path,
-    default_retention_days,
-  )
-  .unwrap_or_else(|e| {
-    log_error!(
-      "Failed to load core settings",
-      "load_core_settings",
-      Some(e.to_string())
-    );
-    let mut defaults = CoreSettings::default();
-    defaults.hardware_archive.retention_days =
-      hardviz_core::settings::RetentionDays::Default(default_retention_days);
-    defaults
-  });
-  match core_settings.ensure_storage_health_identity_key() {
-    Ok(true) => {
-      // Save only the identity section here, not the whole
-      // `CoreSettings` object: `save_to_path` would also materialize
-      // the other sections and fields this startup never touched. A
-      // never-saved retention default is not written either way.
-      if let Err(e) = core_settings.save_identity_only_to_path(settings_path) {
-        log_error!(
-          "Failed to save storage health identity key",
-          "load_core_settings",
-          Some(e.to_string())
-        );
-        core_settings.storage_health_identity.hash_key.clear();
-      }
-    }
-    Ok(false) => {}
-    Err(e) => {
-      log_error!(
-        "Invalid storage health identity key",
-        "load_core_settings",
-        Some(e.to_string())
-      );
-    }
-  }
-  core_settings
 }
 
 pub mod commands {

@@ -178,8 +178,10 @@ pub fn prepare_startup_profile(
     authority_paths,
     infrastructure::database::native_schema::get_native_schema(),
   );
-  let core_settings =
-    settings::load_core_settings(settings_path, native_startup.default_retention_days);
+  let core_settings = services::settings_service::load_core_settings(
+    settings_path,
+    native_startup.default_retention_days,
+  );
   let native_lifecycle_state = app::native_lifecycle::with_schema_upgrade_outcome(
     native_startup.schema_upgrade,
     resolve_native_authority_from_inspected(
@@ -742,7 +744,7 @@ pub fn run() {
     &infrastructure::database::native_paths::authority_paths(),
   );
   #[cfg(not(feature = "duckdb-archive"))]
-  let loaded_core_settings = settings::load_core_settings(
+  let loaded_core_settings = services::settings_service::load_core_settings(
     &settings_path,
     hardviz_core::settings::HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS,
   );
