@@ -24,8 +24,9 @@ impl EnvProvider for RealEnvProvider {
 ///
 /// Get the path of `sub_item` under the platform app data directory:
 /// `AppData/Roaming/<identifier>` on Windows,
-/// `~/Library/Application Support/<identifier>` on macOS, and
-/// `~/.config/<identifier>` on Linux.
+/// `~/Library/Application Support/<identifier>` on macOS,
+/// and `$XDG_CONFIG_HOME/<identifier>` (by default `~/.config/<identifier>`)
+/// on Linux, where an existing `~/.config/<identifier>` is kept.
 ///
 /// Unit tests resolve it under a temporary directory owned by the test's
 /// thread instead, so no test reads or overwrites the developer's real
@@ -85,9 +86,20 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
   let identifier = crate::infrastructure::app_identity::get_identifier();
 
   let home = env.get_var("HOME").unwrap_or_else(|_| ".".to_string());
-  Path::new(&home)
-    .join(".config")
-    .join(identifier)
+  let legacy = Path::new(&home).join(".config").join(&identifier);
+  // Earlier versions ignored XDG_CONFIG_HOME. A directory they created keeps
+  // its settings and database, so it stays in use instead of being left
+  // behind for an empty one.
+  if legacy.exists() {
+    return legacy.join(sub_item);
+  }
+  // The XDG Base Directory specification ignores a relative value.
+  env
+    .get_var("XDG_CONFIG_HOME")
+    .ok()
+    .map(PathBuf::from)
+    .filter(|config_home| config_home.is_absolute())
+    .map_or(legacy, |config_home| config_home.join(identifier))
     .join(sub_item)
 }
 
@@ -140,6 +152,11 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/Users/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       let result = get_app_data_dir_with_env(&mock_env, "test_subdirectory");
       let path_str = result.to_string_lossy();
@@ -184,11 +201,22 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/Users/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env1
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       mock_env2
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/Users/test".to_string()));
+
+      #[cfg(target_os = "linux")]
+      mock_env2
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       let result1 = get_app_data_dir_with_env(&mock_env1, "logs");
       let result2 = get_app_data_dir_with_env(&mock_env2, "cache");
@@ -221,6 +249,11 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       let result = get_app_data_dir_with_env(&mock_env, "");
       let path_str = result.to_string_lossy();
@@ -250,6 +283,11 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       let result = get_app_data_dir_with_env(&mock_env, "test_dir-with.special_chars");
       let path_str = result.to_string_lossy();
@@ -291,6 +329,65 @@ mod tests {
     assert!(result.is_err());
   }
 
+  #[cfg(target_os = "linux")]
+  fn linux_env(home: &std::path::Path, config_home: Option<&str>) -> MockEnvProvider {
+    let mut env = MockEnvProvider::new();
+    env
+      .expect_get_var()
+      .with(eq("HOME"))
+      .return_const(Ok(home.to_string_lossy().into_owned()));
+    env
+      .expect_get_var()
+      .with(eq("XDG_CONFIG_HOME"))
+      .return_const(
+        config_home
+          .map(str::to_owned)
+          .ok_or(std::env::VarError::NotPresent),
+      );
+    env
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_app_data_follows_xdg_config_home() {
+    let home = tempfile::tempdir().unwrap();
+    let config_home = home.path().join("xdg-config");
+    let identifier = crate::infrastructure::app_identity::get_identifier();
+
+    let env = linux_env(home.path(), config_home.to_str());
+    assert_eq!(
+      get_app_data_dir_with_env(&env, "settings.json"),
+      config_home.join(&identifier).join("settings.json")
+    );
+
+    // A relative value is ignored, as the XDG specification requires.
+    let env = linux_env(home.path(), Some("relative/config"));
+    assert_eq!(
+      get_app_data_dir_with_env(&env, "settings.json"),
+      home
+        .path()
+        .join(".config")
+        .join(identifier)
+        .join("settings.json")
+    );
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_app_data_keeps_the_directory_earlier_versions_created() {
+    let home = tempfile::tempdir().unwrap();
+    let identifier = crate::infrastructure::app_identity::get_identifier();
+    let legacy = home.path().join(".config").join(identifier);
+    std::fs::create_dir_all(&legacy).unwrap();
+    let config_home = home.path().join("xdg-config");
+
+    let env = linux_env(home.path(), config_home.to_str());
+    assert_eq!(
+      get_app_data_dir_with_env(&env, "hv-database.db"),
+      legacy.join("hv-database.db")
+    );
+  }
+
   #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
   #[test]
   fn test_get_app_data_dir_unix_with_home() {
@@ -300,6 +397,12 @@ mod tests {
       .expect_get_var()
       .with(eq("HOME"))
       .return_const(Ok("/home/testuser".to_string()));
+
+    #[cfg(target_os = "linux")]
+    mock_env
+      .expect_get_var()
+      .with(eq("XDG_CONFIG_HOME"))
+      .return_const(Err(std::env::VarError::NotPresent));
 
     let result = get_app_data_dir_with_env(&mock_env, "test");
     let path_str = result.to_string_lossy();
@@ -320,6 +423,12 @@ mod tests {
       .with(eq("HOME"))
       .return_const(Err(std::env::VarError::NotPresent));
 
+    #[cfg(target_os = "linux")]
+    mock_env
+      .expect_get_var()
+      .with(eq("XDG_CONFIG_HOME"))
+      .return_const(Err(std::env::VarError::NotPresent));
+
     let result = get_app_data_dir_with_env(&mock_env, "test");
     let path_str = result.to_string_lossy();
 
@@ -338,6 +447,12 @@ mod tests {
       .with(eq("HOME"))
       .return_const(Ok("/Users/testuser".to_string()));
 
+    #[cfg(target_os = "linux")]
+    mock_env
+      .expect_get_var()
+      .with(eq("XDG_CONFIG_HOME"))
+      .return_const(Err(std::env::VarError::NotPresent));
+
     let result = get_app_data_dir_with_env(&mock_env, "test");
     let path_str = result.to_string_lossy();
 
@@ -355,6 +470,12 @@ mod tests {
     mock_env
       .expect_get_var()
       .with(eq("HOME"))
+      .return_const(Err(std::env::VarError::NotPresent));
+
+    #[cfg(target_os = "linux")]
+    mock_env
+      .expect_get_var()
+      .with(eq("XDG_CONFIG_HOME"))
       .return_const(Err(std::env::VarError::NotPresent));
 
     let result = get_app_data_dir_with_env(&mock_env, "test");
@@ -382,6 +503,11 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
     }
 
     let result = get_app_data_dir_with_env(&mock_env, "type_test");
@@ -407,6 +533,11 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
     }
 
     let result = get_app_data_dir_with_env(&mock_env, "components_test");
@@ -443,11 +574,22 @@ mod tests {
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+      #[cfg(target_os = "linux")]
+      mock_env1
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
 
       mock_env2
         .expect_get_var()
         .with(eq("HOME"))
         .return_const(Ok("/home/test".to_string()));
+
+      #[cfg(target_os = "linux")]
+      mock_env2
+        .expect_get_var()
+        .with(eq("XDG_CONFIG_HOME"))
+        .return_const(Err(std::env::VarError::NotPresent));
     }
 
     let result1 = get_app_data_dir_with_env(&mock_env1, "consistency_test");

@@ -59,6 +59,24 @@ describe("native E2E app data paths", () => {
     );
   });
 
+  it("resolves Linux app data under an absolute XDG_CONFIG_HOME", () => {
+    const home = path.join(os.tmpdir(), "test-home-without-config");
+    const configHome = path.join(os.tmpdir(), "test-xdg-config");
+
+    expect(
+      resolveE2eAppDataDir("linux", {
+        HOME: home,
+        XDG_CONFIG_HOME: configHome,
+      }),
+    ).toBe(path.resolve(configHome, E2E_APP_IDENTIFIER));
+    expect(
+      resolveE2eAppDataDir("linux", {
+        HOME: home,
+        XDG_CONFIG_HOME: "relative/config",
+      }),
+    ).toBe(path.resolve(home, ".config", E2E_APP_IDENTIFIER));
+  });
+
   it("resolves macOS app data under Application Support", () => {
     const result = resolveE2eAppDataDir("darwin", {
       HOME: path.join(os.tmpdir(), "test-home"),
