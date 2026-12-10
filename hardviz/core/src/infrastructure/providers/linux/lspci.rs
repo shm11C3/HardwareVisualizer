@@ -1,8 +1,9 @@
-/// Run `lspci -D -nn` and return the raw stdout with every PCI domain shown.
-pub fn get_lspci_nn_output() -> Option<String> {
+/// Run `lspci -vmm -D` and return its machine-readable stdout, one record per
+/// device with every PCI domain shown.
+pub fn get_lspci_vmm_output() -> Option<String> {
   use std::process::Command;
 
-  let output = Command::new("lspci").args(["-D", "-nn"]).output().ok()?;
+  let output = Command::new("lspci").args(["-vmm", "-D"]).output().ok()?;
 
   if !output.status.success() {
     return None;
@@ -11,81 +12,106 @@ pub fn get_lspci_nn_output() -> Option<String> {
   Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Look up a GPU name by its full PCI address.
+/// Look up a GPU model name by its full PCI address.
 ///
-/// Returns the full lspci line for the VGA/Display controller at the given slot.
 /// Note: forks `lspci` on each call. For hot loops, prefer calling
-/// [`get_lspci_nn_output`] once and then [`parse_gpu_name_by_bdf`] per card.
-pub fn get_gpu_name_from_lspci_by_bdf(bdf: &str) -> Option<String> {
-  let stdout = get_lspci_nn_output()?;
-  parse_gpu_name_by_bdf(&stdout, bdf)
+/// [`get_lspci_vmm_output`] once and then [`parse_gpu_model_by_bdf`] per card.
+pub fn get_gpu_model_from_lspci_by_bdf(bdf: &str) -> Option<String> {
+  let stdout = get_lspci_vmm_output()?;
+  parse_gpu_model_by_bdf(&stdout, bdf)
 }
 
-/// Extract the GPU name line matching the given PCI domain, bus, device and function.
+/// Extract the model name of the display controller at the given full PCI
+/// address from `lspci -vmm -D` output.
+///
+/// The `Device` field names the chip, then the products in brackets, as in
+/// `AD107 [GeForce RTX 4060]`. The bracketed product name is the model; a
+/// device without one keeps the chip name.
 #[cfg(any(target_os = "linux", test))]
-pub fn parse_gpu_name_by_bdf(lspci_output: &str, bdf: &str) -> Option<String> {
-  for line in lspci_output.lines() {
-    // The address must be followed by a space (e.g. "0000:06:00.0 VGA ...").
-    if !line.starts_with(bdf) || line.as_bytes().get(bdf.len()) != Some(&b' ') {
-      continue;
+pub fn parse_gpu_model_by_bdf(lspci_output: &str, bdf: &str) -> Option<String> {
+  lspci_output.split("\n\n").find_map(|record| {
+    let field = |name: &str| {
+      record.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key == name).then(|| value.trim())
+      })
+    };
+    if field("Slot")? != bdf {
+      return None;
     }
-    if line.contains("VGA")
-      || line.contains("Display controller")
-      || line.contains("3D controller")
-    {
-      let name = line.trim_end();
-      // Preserve the display name used when lspci omits the default domain.
-      return Some(name.trim_prefix("0000:").to_owned());
+    let class = field("Class")?;
+    if !matches!(
+      class,
+      "VGA compatible controller" | "Display controller" | "3D controller"
+    ) {
+      return None;
     }
-  }
-  None
+    let device = field("Device")?;
+    Some(bracketed_product(device).unwrap_or(device).to_owned())
+  })
+}
+
+fn bracketed_product(device: &str) -> Option<&str> {
+  let inner = device.strip_suffix(']')?;
+  let (_, product) = inner.rsplit_once('[')?;
+  let product = product.trim();
+  (!product.is_empty()).then_some(product)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  // ── parse_gpu_name_by_bdf ──
+  const OUTPUT: &str = "\
+Slot:\t0000:03:00.0
+Class:\tVGA compatible controller
+Vendor:\tAdvanced Micro Devices, Inc. [AMD/ATI]
+Device:\tRenoir [Radeon Vega Series / Radeon Vega Mobile Series]
+SVendor:\tDell
+SDevice:\tDevice 0a1d
+Rev:\tc3
+
+Slot:\t0000:03:00.1
+Class:\tAudio device
+Vendor:\tAdvanced Micro Devices, Inc. [AMD/ATI]
+Device:\tRenoir Radeon High Definition Audio Controller
+
+Slot:\t0001:01:00.0
+Class:\t3D controller
+Vendor:\tNVIDIA Corporation
+Device:\tAD107 [GeForce RTX 4060]
+
+Slot:\t0000:06:00.0
+Class:\tDisplay controller
+Vendor:\tAdvanced Micro Devices, Inc. [AMD/ATI]
+Device:\tDevice 744c
+";
 
   #[test]
-  fn parse_gpu_name_by_bdf_matches_exact_slot() {
-    let output = "\
-0000:06:00.0 VGA compatible controller [0300]: AMD/ATI Navi 31 [1002:744c]
-0001:06:00.0 3D controller [0302]: NVIDIA AD107 [10de:2882]";
+  fn the_bracketed_product_is_the_model() {
     assert_eq!(
-      parse_gpu_name_by_bdf(output, "0000:06:00.0").as_deref(),
-      Some("06:00.0 VGA compatible controller [0300]: AMD/ATI Navi 31 [1002:744c]")
+      parse_gpu_model_by_bdf(OUTPUT, "0000:03:00.0").as_deref(),
+      Some("Radeon Vega Series / Radeon Vega Mobile Series")
     );
     assert_eq!(
-      parse_gpu_name_by_bdf(output, "0001:06:00.0").as_deref(),
-      Some("0001:06:00.0 3D controller [0302]: NVIDIA AD107 [10de:2882]")
+      parse_gpu_model_by_bdf(OUTPUT, "0001:01:00.0").as_deref(),
+      Some("GeForce RTX 4060")
     );
-    assert!(parse_gpu_name_by_bdf(output, "06:00.0").is_none());
   }
 
   #[test]
-  fn parse_gpu_name_by_bdf_no_match() {
-    let output =
-      "0000:06:00.0 VGA compatible controller [0300]: AMD/ATI Navi 31 [1002:744c]";
-    assert!(parse_gpu_name_by_bdf(output, "0001:06:00.0").is_none());
+  fn a_device_without_a_product_keeps_its_name() {
+    assert_eq!(
+      parse_gpu_model_by_bdf(OUTPUT, "0000:06:00.0").as_deref(),
+      Some("Device 744c")
+    );
   }
 
   #[test]
-  fn parse_gpu_name_by_bdf_ignores_non_vga() {
-    let output =
-      "0000:06:00.1 Audio device [0403]: AMD/ATI Navi 31 HDMI Audio [1002:ab30]";
-    assert!(parse_gpu_name_by_bdf(output, "0000:06:00.1").is_none());
-  }
-
-  #[test]
-  fn parse_gpu_name_by_bdf_display_controller() {
-    let output = "0000:06:00.0 Display controller [0380]: Advanced Micro Devices, Inc. [AMD/ATI] Renoir [1002:1636]";
-    assert!(parse_gpu_name_by_bdf(output, "0000:06:00.0").is_some());
-  }
-
-  #[test]
-  fn parse_gpu_name_by_bdf_no_prefix_false_positive() {
-    let output = "0000:06:00.00 VGA compatible controller [0300]: Fake GPU [ffff:0000]";
-    assert!(parse_gpu_name_by_bdf(output, "0000:06:00.0").is_none());
+  fn only_a_display_controller_at_the_exact_full_address_matches() {
+    assert!(parse_gpu_model_by_bdf(OUTPUT, "0000:03:00.1").is_none());
+    assert!(parse_gpu_model_by_bdf(OUTPUT, "03:00.0").is_none());
+    assert!(parse_gpu_model_by_bdf(OUTPUT, "0000:03:00.00").is_none());
+    assert!(parse_gpu_model_by_bdf(OUTPUT, "0002:01:00.0").is_none());
   }
 }
