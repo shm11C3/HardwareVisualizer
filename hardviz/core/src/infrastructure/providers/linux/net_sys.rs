@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::log_warn;
 use crate::models::hardware::NetworkInfo;
 
 static IFACE_LINE_RE: LazyLock<Regex> =
@@ -13,17 +14,38 @@ static IFACE_LINE_RE: LazyLock<Regex> =
 ///
 /// ## Get network information
 ///
+/// The interface list and MAC addresses come from sysfs. Addresses and
+/// gateways come from the `ip` command of iproute2, which a minimal or
+/// sandboxed system may lack; without it the interfaces are still listed,
+/// without addresses or gateways.
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, String> {
-  let mut interfaces = collect_interfaces_with_mac()?;
-  populate_ip_addresses(&mut interfaces)?;
-  let (ipv4_gw, ipv6_gw) = get_default_gateways()?;
+  Ok(get_network_info_with(
+    collect_interfaces_with_mac()?,
+    run_ip,
+  ))
+}
+
+fn get_network_info_with(
+  mut interfaces: HashMap<String, NetworkInfo>,
+  run_ip: impl Fn(&[&str]) -> Result<String, String>,
+) -> Vec<NetworkInfo> {
+  match run_ip(&["addr"]) {
+    Ok(stdout) => parse_ip_addr_output(&stdout, &mut interfaces),
+    Err(error) => log_warn!(
+      "Failed to read interface addresses",
+      "net_sys::get_network_info",
+      Some(error)
+    ),
+  }
+  let ipv4_gw = get_default_gateway(&run_ip, &["route"]);
+  let ipv6_gw = get_default_gateway(&run_ip, &["-6", "route"]);
 
   for net in interfaces.values_mut() {
     net.default_ipv4_gateway = ipv4_gw.clone();
     net.default_ipv6_gateway = ipv6_gw.clone();
   }
 
-  Ok(interfaces.into_values().collect())
+  interfaces.into_values().collect()
 }
 
 ///
@@ -61,18 +83,12 @@ fn collect_interfaces_with_mac() -> Result<HashMap<String, NetworkInfo>, String>
   Ok(map)
 }
 
-///
-/// ## Collect IP addresses, subnets, and link-local IPv6
-///
-fn populate_ip_addresses(map: &mut HashMap<String, NetworkInfo>) -> Result<(), String> {
+fn run_ip(args: &[&str]) -> Result<String, String> {
   let output = Command::new("ip")
-    .arg("addr")
+    .args(args)
     .output()
-    .map_err(|e| format!("Failed to run ip addr: {e}"))?;
-
-  let stdout = String::from_utf8_lossy(&output.stdout);
-  parse_ip_addr_output(&stdout, map);
-  Ok(())
+    .map_err(|e| format!("Failed to run ip {}: {e}", args.join(" ")))?;
+  Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
@@ -110,30 +126,29 @@ fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
 }
 
 ///
-/// ## Get default gateways (IPv4 & IPv6)
+/// ## Get default gateways
 ///
-fn get_default_gateways() -> Result<(Vec<String>, Vec<String>), String> {
-  let ipv4_gw = get_default_gateway("ip route", 2)?;
-  let ipv6_gw = get_default_gateway("ip -6 route", 2)?;
-  Ok((ipv4_gw, ipv6_gw))
-}
-
-fn get_default_gateway(cmd: &str, ip_pos: usize) -> Result<Vec<String>, String> {
-  let parts: Vec<&str> = cmd.split_whitespace().collect();
-  let output = Command::new(parts[0])
-    .args(&parts[1..])
-    .output()
-    .map_err(|e| e.to_string())?;
-
-  let text = String::from_utf8_lossy(&output.stdout);
-  Ok(
-    text
-      .lines()
-      .filter(|l| l.starts_with("default via "))
-      .filter_map(|line| line.split_whitespace().nth(ip_pos))
-      .map(|s| s.to_string())
-      .collect(),
-  )
+fn get_default_gateway(
+  run_ip: &impl Fn(&[&str]) -> Result<String, String>,
+  args: &[&str],
+) -> Vec<String> {
+  let text = match run_ip(args) {
+    Ok(text) => text,
+    Err(error) => {
+      log_warn!(
+        "Failed to read default gateways",
+        "net_sys::get_default_gateway",
+        Some(error)
+      );
+      return Vec::new();
+    }
+  };
+  text
+    .lines()
+    .filter(|l| l.starts_with("default via "))
+    .filter_map(|line| line.split_whitespace().nth(2))
+    .map(|s| s.to_string())
+    .collect()
 }
 
 #[cfg(test)]
@@ -175,5 +190,33 @@ mod tests {
     assert_eq!(eth0.ip_subnet, vec!["192.168.1.42/24"]);
     assert_eq!(eth0.ipv6, vec!["2001:db8::42"]);
     assert_eq!(eth0.link_local_ipv6, vec!["fe80::a8bb:ccff:fedd:eeff"]);
+  }
+
+  #[test]
+  fn interfaces_are_listed_without_the_ip_command() {
+    let interfaces = HashMap::from([(
+      "eth0".to_string(),
+      NetworkInfo {
+        description: Some("eth0".to_string()),
+        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
+        ipv4: vec![],
+        ipv6: vec![],
+        link_local_ipv6: vec![],
+        ip_subnet: vec![],
+        default_ipv4_gateway: vec![],
+        default_ipv6_gateway: vec![],
+        receive_link_speed_bps: None,
+        transmit_link_speed_bps: None,
+      },
+    )]);
+
+    let result = get_network_info_with(interfaces, |_| {
+      Err("Failed to run ip: No such file or directory".to_string())
+    });
+
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
+    assert!(result[0].ipv4.is_empty());
+    assert!(result[0].default_ipv4_gateway.is_empty());
   }
 }
