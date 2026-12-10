@@ -100,7 +100,6 @@ async fn get_amd_graphic_info(
     lspci_name.as_deref(),
   );
 
-  let clock = infrastructure::providers::kernel::read_pm_info_sclk(card_id).unwrap_or(0);
   let memory_total =
     infrastructure::providers::drm_sys::read_vram_total_bytes(card_id).unwrap_or(0);
 
@@ -108,7 +107,9 @@ async fn get_amd_graphic_info(
     id: format!("card{card_id}"),
     name: identity.name,
     vendor_name: identity.vendor_label.into(),
-    clock,
+    // `amdgpu_pm_info` is in debugfs, readable only by root, and its
+    // `<n> MHz (SCLK)` line was never matched; 0 marks it unsupported.
+    clock: 0,
     memory_size: crate::utils::formatter::format_size(memory_total, 1),
     memory_size_dedicated: crate::utils::formatter::format_size(memory_total, 1),
     core_count: None,
