@@ -767,7 +767,7 @@ jobs:
         background: true
         uses: $/.github/actions/setup-linux-deps
         with:
-          extra-packages: "libfuse2 libappindicator3-dev patchelf"
+          extra-packages: "libfuse2 libayatana-appindicator3-dev patchelf"
 
       - name: Cache AppRun binary
         if: ${{ (github.event_name != 'pull_request' || needs.change-detection.outputs.tauri-deps-changed == 'true') && runner.os == 'Linux' }}
