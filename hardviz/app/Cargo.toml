@@ -162,6 +162,12 @@ sqlx = { version = "0.8.6", features = [
     "chrono",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Probes for the appindicator library before the tray is built, because
+# libappindicator-sys panics instead of returning an error when it is missing.
+# Same version as libappindicator-sys's own dependency, so no second copy.
+libloading = "0.9.1"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-updater = "2.14.1"

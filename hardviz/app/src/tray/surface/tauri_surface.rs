@@ -18,6 +18,18 @@ pub struct TauriTraySurface {
 
 impl TauriTraySurface {
   pub fn new(app: &tauri::App) -> tauri::Result<Self> {
+    if !appindicator_library_available(|name| {
+      // SAFETY: loading the appindicator library runs only its ELF
+      // initializers, which the tray would run anyway when it loads the
+      // same library a moment later.
+      unsafe { libloading::Library::new(name) }.is_ok()
+    }) {
+      return Err(tauri::Error::Io(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no appindicator library (libayatana-appindicator3 or libappindicator3) is installed",
+      )));
+    }
+
     let open_item = MenuItem::with_id(app, MENU_OPEN_ID, "Open", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
@@ -39,6 +51,21 @@ impl TauriTraySurface {
 
     Ok(Self { _tray: tray })
   }
+}
+
+/// The libraries libappindicator-sys loads, in its order. It loads them
+/// lazily on first use and panics when none is present, so the tray would
+/// abort startup instead of returning the error `TrayAdapter::setup`
+/// handles by continuing without a tray.
+const APPINDICATOR_LIBRARIES: [&str; 4] = [
+  "libayatana-appindicator3.so.1",
+  "libappindicator3.so.1",
+  "libayatana-appindicator3.so",
+  "libappindicator3.so",
+];
+
+fn appindicator_library_available(loads: impl Fn(&str) -> bool) -> bool {
+  APPINDICATOR_LIBRARIES.into_iter().any(loads)
 }
 
 impl TraySurface for TauriTraySurface {
@@ -93,5 +120,18 @@ fn handle_tray_event(tray: &TrayIcon, event: TrayIconEvent) {
   } = event
   {
     crate::lifecycle::restore_main_window(tray.app_handle());
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn any_library_libappindicator_sys_would_load_makes_the_tray_available() {
+    assert!(!appindicator_library_available(|_| false));
+    for library in APPINDICATOR_LIBRARIES {
+      assert!(appindicator_library_available(|name| name == library));
+    }
   }
 }
