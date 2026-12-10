@@ -90,6 +90,17 @@ inputs:
       explicit Windows MSVC wrapper and missing-C++ cache diagnostics.
     required: false
     default: "false"
+  wrap-rustc:
+    description: >-
+      Whether to export RUSTC_WRAPPER=sccache. Pass "false" on Windows in
+      jobs that compile the App library (hardware_monitor_lib): its rustc
+      command line carries one `-L dependency=` per dependency and exceeds
+      Windows' 32,767-character limit, so Cargo hands it to the wrapper as an
+      argfile, and sccache spawns rustc with the expanded arguments and fails
+      with os error 206 (mozilla/sccache#3053, open). The C/C++ wrapper that
+      expect-cpp sets on Windows is unaffected.
+    required: false
+    default: "true"
   bucket-name:
     description: >-
       R2 bucket name. Callers pass the CLOUDFLARE_R2_BUCKET repository
@@ -151,7 +162,9 @@ runs:
         echo "SCCACHE_ENDPOINT=${{ inputs.endpoint }}" >> "$GITHUB_ENV"
         echo "SCCACHE_REGION=auto" >> "$GITHUB_ENV"
         echo "SCCACHE_S3_USE_SSL=true" >> "$GITHUB_ENV"
-        echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+        if [ "${{ inputs.wrap-rustc }}" = "true" ]; then
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+        fi
         if [ "$RUNNER_OS" = "Windows" ] && [ "${{ inputs.expect-cpp }}" = "true" ]; then
           echo "CC=sccache cl.exe" >> "$GITHUB_ENV"
           echo "CXX=sccache cl.exe" >> "$GITHUB_ENV"
