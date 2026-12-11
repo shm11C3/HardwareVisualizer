@@ -170,6 +170,8 @@ mod tests {
         ("temp2_label", "junction\n"),
         ("temp3_input", "not a number\n"),
         ("temp4_input", "300000\n"),
+        // An idle GPU below 40 °C is in range.
+        ("temp5_input", "35000\n"),
       ],
     );
 
@@ -178,7 +180,7 @@ mod tests {
       .into_iter()
       .map(|temp| temp.name)
       .collect();
-    assert_eq!(names, ["card1 Junction", "card1 temp10"]);
+    assert_eq!(names, ["card1 Junction", "card1 temp5", "card1 temp10"]);
   }
 
   #[test]
