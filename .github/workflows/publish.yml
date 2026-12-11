@@ -99,7 +99,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         uses: $/.github/actions/setup-linux-deps
         with:
-          extra-packages: "libfuse2 libappindicator3-dev patchelf"
+          extra-packages: "libfuse2 libayatana-appindicator3-dev patchelf"
 
       - name: Fix linuxdeploy permissions
         if: matrix.platform == 'ubuntu-22.04'

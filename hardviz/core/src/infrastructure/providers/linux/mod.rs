@@ -5,7 +5,6 @@ pub mod dmidecode;
 pub mod drm_sys;
 pub(crate) mod gigabyte_wmi_hwmon;
 pub mod hwmon;
-pub mod kernel;
 pub mod lspci;
 pub(crate) mod nct6687_hwmon;
 pub mod net_sys;

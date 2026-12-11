@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::log_warn;
 use crate::models::hardware::NetworkInfo;
 
 // `ip addr` writes a stacked link as `name@parent` (`eth0.100@eth0`,
@@ -15,17 +16,38 @@ static IFACE_LINE_RE: LazyLock<Regex> =
 ///
 /// ## Get network information
 ///
+/// The interface list and MAC addresses come from sysfs. Addresses and
+/// gateways come from the `ip` command of iproute2, which a minimal or
+/// sandboxed system may lack; without it the interfaces are still listed,
+/// without addresses or gateways.
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, String> {
-  let mut interfaces = collect_interfaces_with_mac()?;
-  populate_ip_addresses(&mut interfaces)?;
-  let (mut ipv4_gw, mut ipv6_gw) = get_default_gateways()?;
+  Ok(get_network_info_with(
+    collect_interfaces_with_mac()?,
+    run_ip,
+  ))
+}
+
+fn get_network_info_with(
+  mut interfaces: HashMap<String, NetworkInfo>,
+  run_ip: impl Fn(&[&str]) -> Result<String, String>,
+) -> Vec<NetworkInfo> {
+  match run_ip(&["addr"]) {
+    Ok(stdout) => parse_ip_addr_output(&stdout, &mut interfaces),
+    Err(error) => log_warn!(
+      "Failed to read interface addresses",
+      "net_sys::get_network_info",
+      Some(error)
+    ),
+  }
+  let mut ipv4_gw = get_default_gateways(&run_ip, &["route"]);
+  let mut ipv6_gw = get_default_gateways(&run_ip, &["-6", "route"]);
 
   for (name, net) in &mut interfaces {
     net.default_ipv4_gateway = ipv4_gw.remove(name).unwrap_or_default();
     net.default_ipv6_gateway = ipv6_gw.remove(name).unwrap_or_default();
   }
 
-  Ok(interfaces.into_values().collect())
+  interfaces.into_values().collect()
 }
 
 ///
@@ -63,18 +85,12 @@ fn collect_interfaces_with_mac() -> Result<HashMap<String, NetworkInfo>, String>
   Ok(map)
 }
 
-///
-/// ## Collect IP addresses, subnets, and link-local IPv6
-///
-fn populate_ip_addresses(map: &mut HashMap<String, NetworkInfo>) -> Result<(), String> {
+fn run_ip(args: &[&str]) -> Result<String, String> {
   let output = Command::new("ip")
-    .arg("addr")
+    .args(args)
     .output()
-    .map_err(|e| format!("Failed to run ip addr: {e}"))?;
-
-  let stdout = String::from_utf8_lossy(&output.stdout);
-  parse_ip_addr_output(&stdout, map);
-  Ok(())
+    .map_err(|e| format!("Failed to run ip {}: {e}", args.join(" ")))?;
+  Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The interface an `ip addr` header names. A stacked link is printed as
@@ -127,28 +143,27 @@ fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
 }
 
 ///
-/// ## Get default gateways (IPv4 & IPv6), keyed by outgoing interface name
+/// ## Get default gateways, keyed by outgoing interface name
 ///
-fn get_default_gateways() -> Result<(GatewaysByInterface, GatewaysByInterface), String> {
-  let ipv4_gw = get_default_gateways_by_interface(&["route"])?;
-  let ipv6_gw = get_default_gateways_by_interface(&["-6", "route"])?;
-  Ok((ipv4_gw, ipv6_gw))
+/// A failure to run `ip` leaves every interface without a gateway.
+fn get_default_gateways(
+  run_ip: &impl Fn(&[&str]) -> Result<String, String>,
+  args: &[&str],
+) -> GatewaysByInterface {
+  match run_ip(args) {
+    Ok(text) => parse_default_gateways(&text),
+    Err(error) => {
+      log_warn!(
+        "Failed to read default gateways",
+        "net_sys::get_default_gateways",
+        Some(error)
+      );
+      GatewaysByInterface::new()
+    }
+  }
 }
 
 type GatewaysByInterface = HashMap<String, Vec<String>>;
-
-fn get_default_gateways_by_interface(
-  args: &[&str],
-) -> Result<GatewaysByInterface, String> {
-  let output = Command::new("ip")
-    .args(args)
-    .output()
-    .map_err(|e| e.to_string())?;
-
-  Ok(parse_default_gateways(&String::from_utf8_lossy(
-    &output.stdout,
-  )))
-}
 
 /// Read `default via <gateway> ... dev <interface> ...` routes. A default
 /// route belongs to the interface it leaves through, not to every interface.
@@ -256,6 +271,34 @@ mod tests {
     assert_eq!(map["veth1a2b"].ipv4, vec!["172.17.0.1"]);
     // A plain link whose own name contains `@`.
     assert_eq!(map["lab@one"].ipv4, vec!["10.9.0.1"]);
+  }
+
+  #[test]
+  fn interfaces_are_listed_without_the_ip_command() {
+    let interfaces = HashMap::from([(
+      "eth0".to_string(),
+      NetworkInfo {
+        description: Some("eth0".to_string()),
+        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
+        ipv4: vec![],
+        ipv6: vec![],
+        link_local_ipv6: vec![],
+        ip_subnet: vec![],
+        default_ipv4_gateway: vec![],
+        default_ipv6_gateway: vec![],
+        receive_link_speed_bps: None,
+        transmit_link_speed_bps: None,
+      },
+    )]);
+
+    let result = get_network_info_with(interfaces, |_| {
+      Err("Failed to run ip: No such file or directory".to_string())
+    });
+
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
+    assert!(result[0].ipv4.is_empty());
+    assert!(result[0].default_ipv4_gateway.is_empty());
   }
 
   #[test]
