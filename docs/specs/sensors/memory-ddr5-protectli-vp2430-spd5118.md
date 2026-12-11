@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental read-only temperature for the single physical DIMM1 socket on Protectli VP2430 through an already-bound Linux SPD5118 endpoint and complete one-slot inventory. |
 | Issue phase | [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526) |
 
@@ -19,18 +19,19 @@
 | S6 | [DMTF SMBIOS DSP0134 3.9.0](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.9.0.pdf), §§5.2, 6.1, 7.17–7.18 and 7.49 (p. 152, Table 141), and dmidecode 3.5 [manual](https://github.com/mirror/dmidecode/blob/484f8935b0fc768841f43fa388b191196b5e12fd/man/dmidecode.8), [filtered traversal and SMBIOS 3 stop](https://github.com/mirror/dmidecode/blob/484f8935b0fc768841f43fa388b191196b5e12fd/dmidecode.c#L5525-L5622), [SMBIOS 3 entry point](https://github.com/mirror/dmidecode/blob/484f8935b0fc768841f43fa388b191196b5e12fd/dmidecode.c#L5731-L5776), [record header](https://github.com/mirror/dmidecode/blob/484f8935b0fc768841f43fa388b191196b5e12fd/dmioutput.c#L47-L51) and [Type 127 heading](https://github.com/mirror/dmidecode/blob/484f8935b0fc768841f43fa388b191196b5e12fd/dmidecode.c#L5338-L5340) | Primary SMBIOS and CLI contracts. The decoder implementation is **lead-only (copyleft)** for its terminal record rendering and traversal. The [existing ODROID-H4 rev 3 inventory contract](https://github.com/shm11C3/HardwareVisualizer/blob/6a59d721/docs/specs/sensors/memory-ddr5-odroid-h4-spd5118.md#inventory-completion) documents the same command and diagnostics. |
 | S7 | Linux [SPD5118 ABI](https://docs.kernel.org/hwmon/spd5118.html), and Linux v6.18 [register and thermal callback](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/spd5118.c#L34-L199), [paged regmap](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/spd5118.c#L438-L483), [thermal registration](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/spd5118.c#L526-L570), [probe](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/spd5118.c#L630-L745) and [regmap](https://github.com/torvalds/linux/blob/v6.18/drivers/base/regmap/regmap.c) | Primary public ABI. Source **lead-only (copyleft)** for the probe checks, per-call register set, page selection and serialization. |
 | S8 | Linux v6.18 [I801 driver](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/busses/i2c-i801.c), [I²C sysfs ABI](https://github.com/torvalds/linux/blob/v6.18/Documentation/i2c/i2c-sysfs.rst#L35-L43), [I²C device registration](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-core-base.c) and [hwmon registration](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/hwmon.c#L973-L984) | Public I²C sysfs namespace and **lead-only (copyleft)** facts for the I801 adapter, native adapter/client and hwmon parent links, and driver ownership. |
+| S9 | dmidecode upstream Git (`https://git.savannah.nongnu.org/git/dmidecode.git`), tag `dmidecode-3-5`, commit `484f8935b0fc768841f43fa388b191196b5e12fd`: [newer-SMBIOS notice, table-size lines and separator](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5626-L5652), [version and source lines](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L6024-L6170) and [stdout comment and info printers](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L26-L45). The full release range, 3.0 to development head `8821dc27f9f9033aee7e3c8e64283946cb807b09`, is pinned as S13 of the [ODROID-H4 specification at rev 4](memory-ddr5-odroid-h4-spd5118.md#sources). | **lead-only (copyleft)** for the accepted preamble lines the decoder prints on stdout before the first record, including the two-line newer-SMBIOS notice and its emission conditions. |
 
 ## Detection and scoped enablement
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| Physical DIMM1 on the `VP2430` one-slot board topology with a direct kernel-owned SPD5118 endpoint and complete one-slot inventory | S1 pins the sole connector and identifies the onboard I801 PCI function at `0000:00:1f.4` (`8086:54a3`). The observed firmware is 3mdeb Dasharo UEFI v0.9.0 (S5). Lead-only S2–S4 pin the board identity, separate physical I²C buses, DIMM1's fixed SPD address `0x50`, FSP handoff, and complete inventory producer. S6 defines inventory completion. S7–S8 pin the public thermal and sysfs ABI, with lead-only facts for the thermal callbacks, page selection, and ownership links. | Experimental when the mechanism and safety gates below pass. |
+| Physical DIMM1 on the `VP2430` one-slot board topology with a direct kernel-owned SPD5118 endpoint and complete one-slot inventory | S1 pins the sole connector and identifies the onboard I801 PCI function at `0000:00:1f.4` (`8086:54a3`). The observed firmware is 3mdeb Dasharo UEFI v0.9.0 (S5). Lead-only S2–S4 pin the board identity, separate physical I²C buses, DIMM1's fixed SPD address `0x50`, FSP handoff, and complete inventory producer. S6 defines inventory completion. Lead-only S9 pins the accepted decoder preamble lines, including the newer-SMBIOS notice. S7–S8 pin the public thermal and sysfs ABI, with lead-only facts for the thermal callbacks, page selection, and ownership links. | Experimental when the mechanism and safety gates below pass. |
 | Different board topology, incomplete or ambiguous inventory, or a nonqualifying endpoint | Unqualified for physical attribution by this specification. | Unsupported. |
 
 | Gate kind | Runtime condition |
 | --- | --- |
 | mechanism | DMI board vendor `Protectli` and product `VP2430` select the only physical memory connector, DIMM1, and its documented SPD route. The matched board's separate auxiliary I²C0 bus is outside this route (S1–S3). |
-| safety | Require complete diagnostic-free same-request SMBIOS inventory with exactly one Type 16 physical memory array declaring one device and exactly one complete associated, populated Type 17 DDR5 SO-DIMM record with a usable locator and nonzero capacity. Corroborate the count, array handle and unique record handles. Reject incomplete or conflicting records and extra arrays or slots (S4, S6). |
+| safety | Require complete diagnostic-free same-request SMBIOS inventory with exactly one Type 16 physical memory array declaring one device and exactly one complete associated, populated Type 17 DDR5 SO-DIMM record with a usable locator and nonzero capacity. Corroborate the count, array handle and unique record handles. Reject incomplete or conflicting records and extra arrays or slots. Before the first record allow only the accepted decoder preamble lines (S4, S6, S9 lead-only). |
 | mechanism | Require the board profile's fixed native I801 SMBus function and direct SPD slot address (S1, S3, S8). Match the PCI vendor and device, function location and `i801_smbus` driver. Require one direct bound client under that function's native adapter and one hwmon child of that client (S7–S8). |
 | safety | The native I²C adapter and client subsystem links resolve to `/sys/bus/i2c`. The client driver resolves to `/sys/bus/i2c/drivers/spd5118`. The class hwmon link resolves to the canonical child and the child's device association resolves to that same client. Require the hwmon name `spd5118`. Reject missing, changed, duplicate or ambiguous links, sibling buses, mux adapters and the I²C character-device class (S7–S8). |
 | safety | Require `temp1_enable` to report 1 before reading `temp1_input` through that node. An absent binding, a write-disabled controller that does not expose the endpoint, a disabled sensor, or an inaccessible attribute leaves temperature unavailable (S7–S8). |
@@ -59,9 +60,12 @@ are transient.
    before reading sensor attributes. Require successful exit, empty stderr,
    no top-level decoder diagnostics, the linked Type 16/17 records and exactly
    one top-level Type 127 header with length 4 and decoded `End Of Table`
-   heading. Allow ordinary decoder version and source notices before the marker
-   and only whitespace after it in stdout. Reject a header alone, a substring
-   in a firmware field, an invalid formatted length, or a later emitted record.
+   heading. Before the first record allow only the
+   [accepted preamble lines](memory-ddr5-odroid-h4-spd5118.md#accepted-preamble-lines)
+   of the ODROID-H4 specification at rev 4, including its newer-SMBIOS notice
+   pair (S9, lead-only), and allow only whitespace after the marker in stdout. Reject a header
+   alone, a substring in a firmware field, an invalid formatted length, or a
+   later emitted record.
    The filtered output corroborates the emitted memory inventory through the
    decoded end-of-table marker. The decoder omits unselected types and stops at
    Type 127 for SMBIOS 3. Checking raw bytes beyond the marker or validating
@@ -99,3 +103,4 @@ are transient.
 | Rev | Date | Changes |
 | --- | --- | --- |
 | 1 | 2026-11-13 | Proposed transition to Implementation-ready for the exact physical DIMM1 route, with pinned producer and OS ownership evidence and fail-closed inventory requirements. Maintainer sign-off is pending in the proposing PR. |
+| 2 | 2026-12-11 | Replace "ordinary decoder version and source notices" with the closed list of accepted preamble lines in the ODROID-H4 specification at rev 4, which adds dmidecode's two-line newer-SMBIOS notice. Adds S9 (dmidecode preamble lines, lead-only) and names it in the scope status and inventory gate ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). No other change. Maintainer sign-off is pending in the proposing PR. |
