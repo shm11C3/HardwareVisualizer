@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
 
@@ -21,16 +22,16 @@ static IFACE_LINE_RE: LazyLock<Regex> =
 /// sandboxed system may lack; without it the interfaces are still listed,
 /// without addresses or gateways.
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, String> {
-  Ok(get_network_info_with(
-    collect_interfaces_with_mac()?,
-    run_ip,
-  ))
+  get_network_info_at(Path::new("/sys"), run_ip)
 }
 
-fn get_network_info_with(
-  mut interfaces: HashMap<String, NetworkInfo>,
+/// Lists the interfaces under `{sysfs}/class/net` and attributes the
+/// addresses and default gateways that `run_ip` prints for `ip <args>`.
+fn get_network_info_at(
+  sysfs: &Path,
   run_ip: impl Fn(&[&str]) -> Result<String, String>,
-) -> Vec<NetworkInfo> {
+) -> Result<Vec<NetworkInfo>, String> {
+  let mut interfaces = collect_interfaces_with_mac(sysfs)?;
   match run_ip(&["addr"]) {
     Ok(stdout) => parse_ip_addr_output(&stdout, &mut interfaces),
     Err(error) => log_warn!(
@@ -47,20 +48,23 @@ fn get_network_info_with(
     net.default_ipv6_gateway = ipv6_gw.remove(name).unwrap_or_default();
   }
 
-  interfaces.into_values().collect()
+  Ok(interfaces.into_values().collect())
 }
 
 ///
 /// ## Collect MAC addresses and interface names
 ///
-fn collect_interfaces_with_mac() -> Result<HashMap<String, NetworkInfo>, String> {
+fn collect_interfaces_with_mac(
+  sysfs: &Path,
+) -> Result<HashMap<String, NetworkInfo>, String> {
   let mut map = HashMap::new();
+  let class_net = sysfs.join("class/net");
 
-  for entry in std::fs::read_dir("/sys/class/net").map_err(|e| e.to_string())? {
+  for entry in std::fs::read_dir(&class_net).map_err(|e| e.to_string())? {
     let entry = entry.map_err(|e| e.to_string())?;
     let iface = entry.file_name().into_string().unwrap_or_default();
 
-    let mac_path = format!("/sys/class/net/{iface}/address");
+    let mac_path = class_net.join(&iface).join("address");
     let mac_address = std::fs::read_to_string(mac_path)
       .ok()
       .map(|s| s.trim().to_string());
@@ -275,25 +279,15 @@ mod tests {
 
   #[test]
   fn interfaces_are_listed_without_the_ip_command() {
-    let interfaces = HashMap::from([(
-      "eth0".to_string(),
-      NetworkInfo {
-        description: Some("eth0".to_string()),
-        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
-        ipv4: vec![],
-        ipv6: vec![],
-        link_local_ipv6: vec![],
-        ip_subnet: vec![],
-        default_ipv4_gateway: vec![],
-        default_ipv6_gateway: vec![],
-        receive_link_speed_bps: None,
-        transmit_link_speed_bps: None,
-      },
-    )]);
+    let sysfs = tempfile::tempdir().unwrap();
+    let eth0 = sysfs.path().join("class/net/eth0");
+    std::fs::create_dir_all(&eth0).unwrap();
+    std::fs::write(eth0.join("address"), "aa:bb:cc:dd:ee:ff\n").unwrap();
 
-    let result = get_network_info_with(interfaces, |_| {
+    let result = get_network_info_at(sysfs.path(), |_| {
       Err("Failed to run ip: No such file or directory".to_string())
-    });
+    })
+    .unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
