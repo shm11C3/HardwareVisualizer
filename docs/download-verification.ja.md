@@ -123,6 +123,21 @@ AppImage、`.deb`、`.rpm` などの Linux パッケージは、現時点では 
 Linux 向けダウンロードは、利用可能な場合 `SHA256SUMS.txt` と GitHub Artifact Attestations
 で検証してください。
 
+## Linux インストールスクリプト
+
+GitHub Release には、Linux のワンコマンドインストールで使う `install.sh`
+が含まれます。ほかの release assets と同じく `SHA256SUMS.txt` に記載され、
+GitHub Artifact Attestations の対象です。実行前に検証する場合は次のとおりです。
+
+```bash
+curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh &&
+  gh attestation verify install.sh -R shm11C3/HardwareVisualizer &&
+  sh install.sh
+```
+
+スクリプトは同じリリースから `SHA256SUMS.txt` とパッケージをダウンロードし、
+パッケージの SHA-256 値が一致しない場合は何もインストールせずに終了します。
+
 ## Tauri updater の `.sig` assets
 
 Release assets に含まれる `.sig` ファイルは、アプリ内アップデート経路で使用する

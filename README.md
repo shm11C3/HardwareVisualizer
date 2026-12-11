@@ -117,6 +117,21 @@ Winget installs do not set up PawnIO; use **Settings → Advanced** after instal
 
 ### Linux Installation
 
+Install with one command:
+
+```bash
+curl -fsSL https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh | sh
+```
+
+The script downloads the latest release for your distribution, checks it
+against `SHA256SUMS.txt`, and installs it with `apt`, `dnf` or `zypper`. Other
+distributions, including Arch Linux, get the AppImage in `~/.local/bin`. To
+read the script before running it, download it first and run `sh install.sh`.
+See [Linux install script](docs/download-verification.md#linux-install-script)
+for how to verify it.
+
+To install manually instead:
+
 1. Download one of the following packages from the download page:
    - Debian / Ubuntu: `HardwareVisualizer_x.x.x_amd64.deb`
    - Fedora / RHEL / openSUSE: `HardwareVisualizer-x.x.x-1.x86_64.rpm`

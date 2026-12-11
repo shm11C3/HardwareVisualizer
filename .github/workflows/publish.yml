@@ -267,6 +267,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
+      # Attach the Linux installer before the assets are downloaded, so
+      # SHA256SUMS.txt and the provenance attestation below cover it.
+      - name: Upload install.sh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: gh release upload "${{ github.ref_name }}" scripts/install/install.sh --clobber
+
       - name: Download release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

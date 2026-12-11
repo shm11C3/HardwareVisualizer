@@ -129,6 +129,23 @@ signed with a Linux package-signing mechanism such as GPG, Sigstore/cosign, or
 repository metadata signing. Verify Linux downloads with `SHA256SUMS.txt` and
 GitHub Artifact Attestations when available.
 
+## Linux install script
+
+Each GitHub Release includes `install.sh`, the script
+behind the one-command Linux install. It is listed in `SHA256SUMS.txt` and
+covered by GitHub Artifact Attestations, like the other release assets. To
+verify it before running it:
+
+```bash
+curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh &&
+  gh attestation verify install.sh -R shm11C3/HardwareVisualizer &&
+  sh install.sh
+```
+
+The script downloads `SHA256SUMS.txt` and the package from the same release
+and stops without installing anything when the package's SHA-256 value does
+not match.
+
 ## Tauri updater `.sig` assets
 
 Release assets ending in `.sig` are Tauri updater signatures for the in-app
