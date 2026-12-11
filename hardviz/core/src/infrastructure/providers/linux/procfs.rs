@@ -1,8 +1,11 @@
-pub fn get_mem_total_kb() -> std::io::Result<u64> {
-  use std::fs;
-  use std::io;
+use std::io;
 
-  let content = fs::read_to_string("/proc/meminfo")?;
+pub fn get_mem_total_kb() -> io::Result<u64> {
+  parse_mem_total_kb(&std::fs::read_to_string("/proc/meminfo")?)
+}
+
+/// The `MemTotal` value of `/proc/meminfo` content, in kB.
+fn parse_mem_total_kb(content: &str) -> io::Result<u64> {
   for line in content.lines() {
     if let Some(mem_kb_str) = line.strip_prefix("MemTotal:") {
       let kb = mem_kb_str
@@ -22,25 +25,15 @@ pub fn get_mem_total_kb() -> std::io::Result<u64> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+  use super::parse_mem_total_kb;
   use std::io;
 
-  // Helper function to test meminfo parsing with mock content
-  fn parse_mem_total_from_content(content: &str) -> std::io::Result<u64> {
-    for line in content.lines() {
-      if let Some(mem_kb_str) = line.strip_prefix("MemTotal:") {
-        let kb = mem_kb_str
-          .split_whitespace()
-          .next()
-          .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "No value found"))?;
-        return kb
-          .parse::<u64>()
-          .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
-      }
-    }
-    Err(io::Error::new(
-      io::ErrorKind::NotFound,
-      "MemTotal entry not found",
-    ))
+  /// The first lines of `/proc/meminfo` on a Dell Inspiron 5405 (AMD Renoir,
+  /// 16 GB), Linux 7.3.8-arch1-1.
+  #[test]
+  fn parses_captured_meminfo() {
+    let content = "MemTotal:       15713140 kB\nMemFree:          367384 kB\nMemAvailable:   10412492 kB\n";
+    assert_eq!(parse_mem_total_kb(content).unwrap(), 15713140);
   }
 
   #[test]
@@ -54,7 +47,7 @@ SwapCached:            0 kB
 Active:          4096000 kB
 Inactive:        1024000 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 16384000);
   }
 
@@ -63,7 +56,7 @@ Inactive:        1024000 kB"#;
     let content = r#"MemTotal:    16777216     kB
 MemFree:      8388608 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 16777216);
   }
 
@@ -71,7 +64,7 @@ MemFree:      8388608 kB"#;
   fn test_parse_memtotal_with_tabs() {
     let content = "MemTotal:\t\t33554432\tkB\nMemFree:\t\t16777216\tkB";
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 33554432);
   }
 
@@ -81,7 +74,7 @@ MemFree:      8388608 kB"#;
 MemFree:         4194304 kB
 MemAvailable:    6291456 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 8388608);
   }
 
@@ -92,7 +85,7 @@ AnotherEntry:    2000 kB
 MemTotal:        4194304 kB
 MemFree:         2097152 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 4194304);
   }
 
@@ -101,7 +94,7 @@ MemFree:         2097152 kB"#;
     let content = r#"MemTotal:       67108864 kB
 MemFree:        33554432 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 67108864);
   }
 
@@ -110,7 +103,7 @@ MemFree:        33554432 kB"#;
     let content = r#"MemTotal:       1048576 kB
 MemFree:         524288 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 1048576);
   }
 
@@ -119,7 +112,7 @@ MemFree:         524288 kB"#;
     let content = r#"MemTotal:       0 kB
 MemFree:        0 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 0);
   }
 
@@ -129,7 +122,7 @@ MemFree:        0 kB"#;
 MemAvailable:    6291456 kB
 Buffers:          262144 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
   }
@@ -138,7 +131,7 @@ Buffers:          262144 kB"#;
   fn test_parse_empty_content() {
     let content = "";
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
   }
@@ -148,7 +141,7 @@ Buffers:          262144 kB"#;
     let content = r#"MemTotal:
 MemFree:         4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
   }
@@ -158,7 +151,7 @@ MemFree:         4194304 kB"#;
     let content = r#"MemTotal:       invalid kB
 MemFree:         4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
   }
@@ -168,7 +161,7 @@ MemFree:         4194304 kB"#;
     let content = r#"MemTotal:       -1000 kB
 MemFree:         4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
   }
@@ -178,7 +171,7 @@ MemFree:         4194304 kB"#;
     let content = r#"MemTotal:       1000.5 kB
 MemFree:         4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
   }
@@ -188,7 +181,7 @@ MemFree:         4194304 kB"#;
     let content = r#"MemTotal:       8388608 kB (some comment)
 MemFree:         4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 8388608);
   }
 
@@ -199,7 +192,7 @@ MemFree:         4194304 kB"#;
 MEMTOTAL:       8388608 kB
 MemTotal:       4194304 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 4194304); // Should match the correct case
   }
 
@@ -209,7 +202,7 @@ MemTotal:       4194304 kB"#;
 MemTotal:       4194304 kB
 MemFree:        2097152 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 8388608); // Should return first match
   }
 
@@ -225,7 +218,7 @@ MemFree:        2097152 kB"#;
     ];
 
     for content in test_cases {
-      let result = parse_mem_total_from_content(content);
+      let result = parse_mem_total_kb(content);
       assert_eq!(
         result.unwrap(),
         8388608,
@@ -289,7 +282,7 @@ DirectMap4k:      567890 kB
 DirectMap2M:    32212992 kB
 DirectMap1G:     2097152 kB"#;
 
-    let result = parse_mem_total_from_content(content);
+    let result = parse_mem_total_kb(content);
     assert_eq!(result.unwrap(), 32768000);
   }
 }

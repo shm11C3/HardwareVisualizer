@@ -18,7 +18,14 @@ use std::path::Path;
 /// Returns one `NameValue` per sensor where `name` is
 /// `"card{id} {label}"` and `value` is in °C (integer).
 pub fn read_hwmon_temperatures(card_id: u8) -> Result<Vec<NameValue>, String> {
-  let hwmon_dir = find_hwmon_dir(card_id)?;
+  read_hwmon_temperatures_at(Path::new("/sys/class/drm"), card_id)
+}
+
+fn read_hwmon_temperatures_at(
+  drm_class: &Path,
+  card_id: u8,
+) -> Result<Vec<NameValue>, String> {
+  let hwmon_dir = find_hwmon_dir(drm_class, card_id)?;
   let mut temps = Vec::new();
 
   // Scan for temp*_input files (temp1_input, temp2_input, …) and sort by
@@ -81,17 +88,17 @@ fn parse_temp_input_index(file_name: &str) -> Option<u32> {
 }
 
 /// Find the first `hwmon*` subdirectory under
-/// `/sys/class/drm/card{id}/device/hwmon/`, ordered deterministically.
-fn find_hwmon_dir(card_id: u8) -> Result<String, String> {
-  let base = format!("/sys/class/drm/card{card_id}/device/hwmon");
-  let base_path = Path::new(&base);
+/// `<drm_class>/card{id}/device/hwmon/`, ordered deterministically.
+fn find_hwmon_dir(drm_class: &Path, card_id: u8) -> Result<String, String> {
+  let base_path = drm_class.join(format!("card{card_id}/device/hwmon"));
+  let base = base_path.display();
 
   if !base_path.exists() {
     return Err(format!("hwmon base path does not exist: {base}"));
   }
 
   let entries =
-    fs::read_dir(base_path).map_err(|e| format!("Failed to read {base}: {e}"))?;
+    fs::read_dir(&base_path).map_err(|e| format!("Failed to read {base}: {e}"))?;
 
   let mut hwmon_dirs: Vec<String> = entries
     .flatten()
@@ -123,6 +130,62 @@ fn capitalise_label(s: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn card(drm_class: &Path, files: &[(&str, &str)]) {
+    let hwmon = drm_class.join("card1/device/hwmon/hwmon7");
+    fs::create_dir_all(&hwmon).unwrap();
+    for (name, value) in files {
+      fs::write(hwmon.join(name), value).unwrap();
+    }
+  }
+
+  /// `card1/device/hwmon/hwmon7` of an AMD Renoir APU (amdgpu), Linux
+  /// 7.3.8-arch1-1: `name` amdgpu, one `edge` channel.
+  #[test]
+  fn reads_a_captured_amdgpu_channel() {
+    let drm = tempfile::tempdir().unwrap();
+    card(
+      drm.path(),
+      &[
+        ("name", "amdgpu\n"),
+        ("temp1_input", "59000\n"),
+        ("temp1_label", "edge\n"),
+      ],
+    );
+
+    let temps = read_hwmon_temperatures_at(drm.path(), 1).unwrap();
+    assert_eq!(temps.len(), 1);
+    assert_eq!(temps[0].name, "card1 Edge");
+    assert_eq!(temps[0].value, 59);
+  }
+
+  #[test]
+  fn channels_follow_their_index_and_skip_unusable_values() {
+    let drm = tempfile::tempdir().unwrap();
+    card(
+      drm.path(),
+      &[
+        ("temp10_input", "40000\n"),
+        ("temp2_input", "61000\n"),
+        ("temp2_label", "junction\n"),
+        ("temp3_input", "not a number\n"),
+        ("temp4_input", "300000\n"),
+      ],
+    );
+
+    let names: Vec<_> = read_hwmon_temperatures_at(drm.path(), 1)
+      .unwrap()
+      .into_iter()
+      .map(|temp| temp.name)
+      .collect();
+    assert_eq!(names, ["card1 Junction", "card1 temp10"]);
+  }
+
+  #[test]
+  fn a_card_without_hwmon_has_no_temperatures() {
+    let drm = tempfile::tempdir().unwrap();
+    assert!(read_hwmon_temperatures_at(drm.path(), 0).is_err());
+  }
 
   #[test]
   fn test_capitalise_label() {
