@@ -113,14 +113,20 @@ Winget でのインストールでは PawnIO はセットアップされませ�
 
 1. ダウンロードページから、以下のいずれかのパッケージをダウンロードします。
    - Debian / Ubuntu: `HardwareVisualizer_x.x.x_amd64.deb`
-   - Fedora / RHEL: `HardwareVisualizer-x.x.x-1.x86_64.rpm`
+   - Fedora / RHEL / openSUSE: `HardwareVisualizer-x.x.x-1.x86_64.rpm`
    - その他のディストリビューション: `HardwareVisualizer_x.x.x_amd64.AppImage`
 2. パッケージをインストールします。
 
    ```bash
    sudo apt install ./HardwareVisualizer_*.deb   # Debian / Ubuntu
    sudo dnf install ./HardwareVisualizer-*.rpm   # Fedora / RHEL
+   sudo zypper install ./HardwareVisualizer-*.rpm   # openSUSE
    ```
+
+   deb と rpm のパッケージは、`smartmontools`（ストレージの健康状態）、
+   `pciutils`（GPU 名）、`intel-gpu-tools`（Intel GPU の使用率）を推奨パッケージとして指定しています。
+   推奨パッケージのインストールを無効にしていなければ、パッケージマネージャーが自動でインストールします。
+   AppImage を使う場合、これらのデータが必要なら各自でインストールしてください。
 
    AppImage を使う場合は、実行権限を付けて直接起動します。
 
