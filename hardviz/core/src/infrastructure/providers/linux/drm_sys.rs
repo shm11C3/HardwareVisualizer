@@ -143,32 +143,67 @@ const INTEL_GPU_TOP_STALE_AFTER: Duration = Duration::from_secs(3);
 /// `intel_gpu_top` is stopped once nothing has asked for a reading for this
 /// long, such as when no Intel GPU is being sampled any more.
 const INTEL_GPU_TOP_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
-/// After `intel_gpu_top` fails to start or exits by itself (not installed,
-/// no access to the perf counters), it is not started again for this long.
+/// `intel_gpu_top` is stopped, and treated as failed, when it has produced
+/// no reading for this long since it started or since its last reading.
+const INTEL_GPU_TOP_STALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// After `intel_gpu_top` fails to start, exits by itself or stalls (not
+/// installed, no access to the perf counters), it is not started again for
+/// this long.
 const INTEL_GPU_TOP_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+/// How often the running process is checked against the timeouts.
+const INTEL_GPU_TOP_SUPERVISE_INTERVAL: Duration = Duration::from_millis(250);
 
-static INTEL_GPU_TOP: StreamingUsageMonitor = StreamingUsageMonitor::new();
+static INTEL_GPU_TOP: StreamingUsageMonitor =
+  StreamingUsageMonitor::new(MonitorTimeouts {
+    stale_after: INTEL_GPU_TOP_STALE_AFTER,
+    idle: INTEL_GPU_TOP_IDLE_TIMEOUT,
+    stall: INTEL_GPU_TOP_STALL_TIMEOUT,
+    retry: INTEL_GPU_TOP_RETRY_INTERVAL,
+    supervise: INTEL_GPU_TOP_SUPERVISE_INTERVAL,
+  });
+
+struct MonitorTimeouts {
+  stale_after: Duration,
+  idle: Duration,
+  stall: Duration,
+  retry: Duration,
+  supervise: Duration,
+}
 
 struct StreamingUsageMonitor {
   state: Mutex<MonitorState>,
+  timeouts: MonitorTimeouts,
 }
 
 struct MonitorState {
   running: bool,
+  /// Incremented for each process, so a reader still draining the output
+  /// of a stopped process cannot record into a later one's state.
+  generation: u64,
   retry_after: Option<Instant>,
   last_request: Option<Instant>,
   latest: Option<(f64, Instant)>,
 }
 
+/// Why the supervisor stopped the process.
+enum Stop {
+  /// Nothing asked for a reading for [`MonitorTimeouts::idle`].
+  Idle,
+  /// The process exited, could not be polled, or stalled.
+  Failed,
+}
+
 impl StreamingUsageMonitor {
-  const fn new() -> Self {
+  const fn new(timeouts: MonitorTimeouts) -> Self {
     Self {
       state: Mutex::new(MonitorState {
         running: false,
+        generation: 0,
         retry_after: None,
         last_request: None,
         latest: None,
       }),
+      timeouts,
     }
   }
 
@@ -185,65 +220,92 @@ impl StreamingUsageMonitor {
     state.last_request = Some(now);
     if !state.running && state.retry_after.is_none_or(|retry| now >= retry) {
       state.running = true;
+      state.generation += 1;
       state.latest = None;
+      let generation = state.generation;
       std::thread::Builder::new()
         .name("intel-gpu-top".into())
-        .spawn(move || self.run(spawn))
+        .spawn(move || self.run(generation, spawn))
         .map_err(|e| {
           state.running = false;
           format!("Failed to start the intel_gpu_top reader: {e}")
         })?;
     }
     match state.latest {
-      Some((usage, at)) if now.duration_since(at) <= INTEL_GPU_TOP_STALE_AFTER => {
+      Some((usage, at)) if now.duration_since(at) <= self.timeouts.stale_after => {
         Ok(usage)
       }
       _ => Err("No current intel_gpu_top reading".to_string()),
     }
   }
 
-  fn run(&self, spawn: impl FnOnce() -> std::io::Result<Child>) {
-    let stopped_when_idle = match spawn() {
+  fn run(&'static self, generation: u64, spawn: impl FnOnce() -> std::io::Result<Child>) {
+    let stop = match spawn() {
       Ok(mut child) => {
-        let stopped_when_idle = child
-          .stdout
-          .take()
-          .is_some_and(|stdout| self.stream(stdout));
+        // The reader blocks on the pipe, so it runs apart from the
+        // timeouts; killing the process ends its output and the reader.
+        let reader = child.stdout.take().map(|stdout| {
+          std::thread::Builder::new()
+            .name("intel-gpu-top-reader".into())
+            .spawn(move || self.stream(generation, stdout))
+        });
+        let stop = match reader {
+          Some(Ok(_)) => self.supervise(&mut child),
+          _ => Stop::Failed,
+        };
         let _ = child.kill();
         let _ = child.wait();
-        stopped_when_idle
+        stop
       }
-      Err(_) => false,
+      Err(_) => Stop::Failed,
     };
     let mut state = self.lock();
     state.running = false;
     state.latest = None;
-    if !stopped_when_idle {
-      state.retry_after = Some(Instant::now() + INTEL_GPU_TOP_RETRY_INTERVAL);
+    if matches!(stop, Stop::Failed) {
+      state.retry_after = Some(Instant::now() + self.timeouts.retry);
     }
   }
 
-  /// Record each sample until the output ends, or until nothing has asked
-  /// for a reading for [`INTEL_GPU_TOP_IDLE_TIMEOUT`]. Returns whether it
-  /// stopped because of the idle timeout.
-  fn stream(&self, stdout: impl std::io::Read) -> bool {
+  /// Wait until the process exits, nothing has asked for a reading for
+  /// [`MonitorTimeouts::idle`], or no reading has arrived for
+  /// [`MonitorTimeouts::stall`].
+  fn supervise(&self, child: &mut Child) -> Stop {
+    let started = Instant::now();
+    loop {
+      std::thread::sleep(self.timeouts.supervise);
+      if !matches!(child.try_wait(), Ok(None)) {
+        return Stop::Failed;
+      }
+      let now = Instant::now();
+      let state = self.lock();
+      if state
+        .last_request
+        .is_none_or(|request| now.duration_since(request) > self.timeouts.idle)
+      {
+        return Stop::Idle;
+      }
+      let last_reading = state.latest.map_or(started, |(_, at)| at);
+      if now.duration_since(last_reading) > self.timeouts.stall {
+        return Stop::Failed;
+      }
+    }
+  }
+
+  /// Record each reading until the output ends.
+  fn stream(&self, generation: u64, stdout: impl std::io::Read) {
     let mut parser = IntelGpuTopParser::default();
     for line in BufReader::new(stdout).lines() {
-      let Ok(line) = line else { return false };
+      let Ok(line) = line else { return };
       let Some(usage) = parser.feed_line(&line) else {
         continue;
       };
-      let now = Instant::now();
       let mut state = self.lock();
-      state.latest = Some((usage, now));
-      if state
-        .last_request
-        .is_none_or(|request| now.duration_since(request) > INTEL_GPU_TOP_IDLE_TIMEOUT)
-      {
-        return true;
+      if state.generation != generation || !state.running {
+        return;
       }
+      state.latest = Some((usage, Instant::now()));
     }
-    false
   }
 }
 
@@ -461,6 +523,16 @@ mod tests {
       .spawn()
   }
 
+  const fn test_monitor() -> StreamingUsageMonitor {
+    StreamingUsageMonitor::new(MonitorTimeouts {
+      stale_after: Duration::from_secs(3),
+      idle: Duration::from_millis(500),
+      stall: Duration::from_millis(500),
+      retry: Duration::from_secs(30),
+      supervise: Duration::from_millis(20),
+    })
+  }
+
   fn wait_for(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() {
@@ -471,11 +543,11 @@ mod tests {
 
   #[test]
   fn streaming_intel_gpu_top_answers_from_its_latest_sample_without_waiting() {
-    static MONITOR: StreamingUsageMonitor = StreamingUsageMonitor::new();
+    static MONITOR: StreamingUsageMonitor = test_monitor();
     static SPAWNS: AtomicUsize = AtomicUsize::new(0);
     let spawn = || {
       SPAWNS.fetch_add(1, Ordering::SeqCst);
-      fake_intel_gpu_top(r#"echo '"render busy": 42.5,'; sleep 5"#)
+      fake_intel_gpu_top(r#"while :; do echo '"render busy": 42.5,'; sleep 0.1; done"#)
     };
 
     let started = Instant::now();
@@ -493,8 +565,38 @@ mod tests {
   }
 
   #[test]
+  fn a_silent_intel_gpu_top_is_stopped_and_not_restarted_at_once() {
+    static MONITOR: StreamingUsageMonitor = test_monitor();
+    static SPAWNS: AtomicUsize = AtomicUsize::new(0);
+    let spawn = || {
+      SPAWNS.fetch_add(1, Ordering::SeqCst);
+      fake_intel_gpu_top("echo 'no reading here'; exec sleep 30")
+    };
+
+    assert!(MONITOR.reading(spawn).is_err());
+    wait_for(|| {
+      // Requests keep arriving, so only the stall timeout can stop it.
+      let _ = MONITOR.reading(spawn);
+      !MONITOR.lock().running
+    });
+    assert!(MONITOR.lock().retry_after.is_some());
+    assert!(MONITOR.reading(spawn).is_err());
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 1);
+  }
+
+  #[test]
+  fn an_unrequested_intel_gpu_top_is_stopped_without_a_retry_delay() {
+    static MONITOR: StreamingUsageMonitor = test_monitor();
+    let spawn = || fake_intel_gpu_top("exec sleep 30");
+
+    assert!(MONITOR.reading(spawn).is_err());
+    wait_for(|| !MONITOR.lock().running);
+    assert!(MONITOR.lock().retry_after.is_none());
+  }
+
+  #[test]
   fn a_failed_intel_gpu_top_is_not_restarted_on_every_request() {
-    static MONITOR: StreamingUsageMonitor = StreamingUsageMonitor::new();
+    static MONITOR: StreamingUsageMonitor = test_monitor();
     static SPAWNS: AtomicUsize = AtomicUsize::new(0);
     let spawn = || {
       SPAWNS.fetch_add(1, Ordering::SeqCst);
