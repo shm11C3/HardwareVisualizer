@@ -16,11 +16,11 @@ static IFACE_LINE_RE: LazyLock<Regex> =
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, String> {
   let mut interfaces = collect_interfaces_with_mac()?;
   populate_ip_addresses(&mut interfaces)?;
-  let (ipv4_gw, ipv6_gw) = get_default_gateways()?;
+  let (mut ipv4_gw, mut ipv6_gw) = get_default_gateways()?;
 
-  for net in interfaces.values_mut() {
-    net.default_ipv4_gateway = ipv4_gw.clone();
-    net.default_ipv6_gateway = ipv6_gw.clone();
+  for (name, net) in &mut interfaces {
+    net.default_ipv4_gateway = ipv4_gw.remove(name).unwrap_or_default();
+    net.default_ipv6_gateway = ipv6_gw.remove(name).unwrap_or_default();
   }
 
   Ok(interfaces.into_values().collect())
@@ -110,30 +110,54 @@ fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
 }
 
 ///
-/// ## Get default gateways (IPv4 & IPv6)
+/// ## Get default gateways (IPv4 & IPv6), keyed by outgoing interface name
 ///
-fn get_default_gateways() -> Result<(Vec<String>, Vec<String>), String> {
-  let ipv4_gw = get_default_gateway("ip route", 2)?;
-  let ipv6_gw = get_default_gateway("ip -6 route", 2)?;
+fn get_default_gateways() -> Result<(GatewaysByInterface, GatewaysByInterface), String> {
+  let ipv4_gw = get_default_gateways_by_interface(&["route"])?;
+  let ipv6_gw = get_default_gateways_by_interface(&["-6", "route"])?;
   Ok((ipv4_gw, ipv6_gw))
 }
 
-fn get_default_gateway(cmd: &str, ip_pos: usize) -> Result<Vec<String>, String> {
-  let parts: Vec<&str> = cmd.split_whitespace().collect();
-  let output = Command::new(parts[0])
-    .args(&parts[1..])
+type GatewaysByInterface = HashMap<String, Vec<String>>;
+
+fn get_default_gateways_by_interface(
+  args: &[&str],
+) -> Result<GatewaysByInterface, String> {
+  let output = Command::new("ip")
+    .args(args)
     .output()
     .map_err(|e| e.to_string())?;
 
-  let text = String::from_utf8_lossy(&output.stdout);
-  Ok(
-    text
-      .lines()
-      .filter(|l| l.starts_with("default via "))
-      .filter_map(|line| line.split_whitespace().nth(ip_pos))
-      .map(|s| s.to_string())
-      .collect(),
-  )
+  Ok(parse_default_gateways(&String::from_utf8_lossy(
+    &output.stdout,
+  )))
+}
+
+/// Read `default via <gateway> ... dev <interface> ...` routes. A default
+/// route belongs to the interface it leaves through, not to every interface.
+fn parse_default_gateways(text: &str) -> GatewaysByInterface {
+  let mut gateways = GatewaysByInterface::new();
+  for line in text.lines() {
+    let mut tokens = line.split_whitespace();
+    if tokens.next() != Some("default") {
+      continue;
+    }
+    let (mut via, mut dev) = (None, None);
+    while let Some(token) = tokens.next() {
+      match token {
+        "via" => via = tokens.next(),
+        "dev" => dev = tokens.next(),
+        _ => {}
+      }
+    }
+    if let (Some(via), Some(dev)) = (via, dev) {
+      gateways
+        .entry(dev.to_string())
+        .or_default()
+        .push(via.to_string());
+    }
+  }
+  gateways
 }
 
 #[cfg(test)]
@@ -175,5 +199,25 @@ mod tests {
     assert_eq!(eth0.ip_subnet, vec!["192.168.1.42/24"]);
     assert_eq!(eth0.ipv6, vec!["2001:db8::42"]);
     assert_eq!(eth0.link_local_ipv6, vec!["fe80::a8bb:ccff:fedd:eeff"]);
+  }
+
+  #[test]
+  fn default_gateways_belong_to_their_outgoing_interface() {
+    let ipv4 = "\
+default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.35 metric 600
+default via 10.0.0.1 dev eth0 proto static metric 100
+default dev wg0 scope link
+192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.35 metric 600
+";
+    let gateways = parse_default_gateways(ipv4);
+    assert_eq!(gateways.len(), 2);
+    assert_eq!(gateways["wlan0"], vec!["192.168.1.1"]);
+    assert_eq!(gateways["eth0"], vec!["10.0.0.1"]);
+
+    let ipv6 = "default via fe80::5651:deff:fe65:4cce dev wlan0 proto ra metric 20600 pref medium\n";
+    assert_eq!(
+      parse_default_gateways(ipv6)["wlan0"],
+      vec!["fe80::5651:deff:fe65:4cce"]
+    );
   }
 }
