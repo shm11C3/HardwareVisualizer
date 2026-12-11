@@ -1,0 +1,116 @@
+name: Install script
+
+# Runs scripts/install/install.sh in clean containers against the latest
+# published release, which is what `curl -fsSL https://hardviz.com/install.sh | sh`
+# installs. It runs when the script changes, after each release, and weekly so
+# a distribution update that breaks installation is noticed.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/install/**"
+      - ".github/workflows/install-script.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "scripts/install/**"
+      - ".github/workflows/install-script.yml"
+  release:
+    types: [published]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-script-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run shellcheck
+        run: shellcheck --shell=sh scripts/install/install.sh
+
+  install:
+    name: install (${{ matrix.image }})
+    if: github.event_name != 'release' || github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:12
+            kind: deb
+            prepare: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+          - image: debian:13
+            kind: deb
+            prepare: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+          - image: ubuntu:22.04
+            kind: deb
+            prepare: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+          - image: ubuntu:24.04
+            kind: deb
+            prepare: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+          - image: fedora:latest
+            kind: rpm
+            prepare: "true"
+          - image: opensuse/tumbleweed
+            kind: rpm
+            prepare: zypper --non-interactive install curl
+          - image: archlinux:latest
+            kind: appimage
+            prepare: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install prerequisites
+        env:
+          PREPARE: ${{ matrix.prepare }}
+        run: sh -c "$PREPARE"
+
+      - name: Run install.sh
+        run: sh scripts/install/install.sh
+
+      # The container cannot start the GUI, so check that the package is
+      # registered and that the binary's shared libraries all resolve.
+      - name: Check the installed app
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -eu
+          case "$KIND" in
+            deb)
+              dpkg -s hardware-visualizer >/dev/null
+              bin=/usr/bin/hardware-visualizer
+              ;;
+            rpm)
+              rpm -q hardware-visualizer
+              bin=/usr/bin/hardware-visualizer
+              ;;
+            appimage)
+              bin="$HOME/.local/bin/hardware-visualizer"
+              test -f "$HOME/.local/share/applications/hardware-visualizer.desktop"
+              ;;
+          esac
+          test -x "$bin"
+          if [ "$KIND" != appimage ]; then
+            missing=$(ldd "$bin" | grep 'not found' || true)
+            if [ -n "$missing" ]; then
+              echo "$missing"
+              exit 1
+            fi
+          fi
+          echo "Installed: $bin"

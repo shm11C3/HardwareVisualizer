@@ -111,6 +111,20 @@ Winget でのインストールでは PawnIO はセットアップされませ�
 
 ### Linux へのインストール
 
+次のコマンド 1 つでインストールできます。
+
+```bash
+curl -fsSL https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh | sh
+```
+
+スクリプトは、お使いのディストリビューション向けの最新リリースをダウンロードし、
+`SHA256SUMS.txt` で検証してから `apt`、`dnf`、`zypper` でインストールします。
+Arch Linux などそれ以外のディストリビューションでは、AppImage を `~/.local/bin` に配置します。
+実行前にスクリプトの内容を確認したい場合は、先にダウンロードしてから `sh install.sh` で実行してください。
+スクリプトの検証方法は [Linux インストールスクリプト](docs/download-verification.ja.md#linux-インストールスクリプト) を参照してください。
+
+手動でインストールする場合:
+
 1. ダウンロードページから、以下のいずれかのパッケージをダウンロードします。
    - Debian / Ubuntu: `HardwareVisualizer_x.x.x_amd64.deb`
    - Fedora / RHEL: `HardwareVisualizer-x.x.x-1.x86_64.rpm`
