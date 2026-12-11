@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only sampling of EC-only board readings through the already bound in-tree Linux `asus-ec-sensors` hwmon endpoint on ROG CROSSHAIR VIII HERO, ROG CROSSHAIR VIII HERO (WI-FI) and ROG CROSSHAIR VIII FORMULA. The scoped readings are the Chipset and VRM temperatures, the T_SENSOR, W_IN and W_OUT header temperatures, and the CPU_OPT and PCH_FAN fan speeds. Board identity selects the EC register map and firmware lock stated below. Excludes the EC CPU, Motherboard, CPU current and CPU core voltage readings, the W_FLOW flow meter, every other board, Windows access (see [`ec-asus-windows-transport.md`](ec-asus-windows-transport.md)) and fan control. |
-| Issue phase | [#2524](https://github.com/shm11C3/HardwareVisualizer/issues/2524) |
+| Issue phase | [#2524](https://github.com/shm11C3/HardwareVisualizer/issues/2524), [#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028) |
 
 This document follows the pattern of
 [`superio-nuvoton-nct6687-linux-hwmon.md`](superio-nuvoton-nct6687-linux-hwmon.md).
@@ -26,7 +26,7 @@ obtain.
 | S3 | Linux Hardware Database, [probe `1608711aa0`](https://linux-hardware.org/?probe=1608711aa0), collected 2023-01-06 06:47 UTC: [dmidecode](https://linux-hardware.org/?log=dmidecode&probe=1608711aa0), [dmesg](https://linux-hardware.org/?log=dmesg&probe=1608711aa0), [lsmod](https://linux-hardware.org/?log=lsmod&probe=1608711aa0), [sensors](https://linux-hardware.org/?log=sensors&probe=1608711aa0) | Independent first-hand observation on the exact board. Base board manufacturer `ASUSTeK COMPUTER INC.`, product `ROG CROSSHAIR VIII HERO`, BIOS 4201 (04/26/2022). Debian kernel 6.0.12-1 (`6.0.0-6-amd64`) with the native `asus_ec_sensors` module loaded. Kernel log line from device `asus-ec-sensors asus-ec-sensors` reporting 12 EC sensors spanning 16 registers. ACPI EC at command/status `0x66` and data `0x62`. No concurrent-access or lock-failure warning in the roughly 18-minute log. Readings are listed under Published attributes. |
 | S4 | Linux [hwmon sysfs interface, v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/hwmon/sysfs-interface.rst) and [sysfs module ABI, v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/ABI/testing/sysfs-module), `/sys/module/*/taint` entry | Primary for the public Linux ABI. Temperatures are in millidegrees Celsius, fan inputs are in RPM, and `tempN_label` and `fanN_label` carry channel labels. Taint flag `O` marks an out-of-tree module. |
 | S5 | Linux [`asus-ec-sensors` driver, v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c), Git blob `e43645e884fdb6cc86c6f79869b1e396ba20c82f`: [bank register and lock timeout](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L41-L63), [blank values](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L188-L200), [AMD 500-series register map](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L252-L287), [CROSSHAIR VIII HERO sensor set and lock](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L461-L470), [exact DMI match](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L872-L920), [lock setup](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1173-L1203), [bank switching and block read](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1205-L1258), [decode, refresh and cache](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1260-L1347), [input, label and visibility callbacks](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1349-L1417), [probe and hwmon name](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1456-L1589), [platform device and module parameter](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/asus-ec-sensors.c#L1602-L1625). The read path is unchanged at v7.4-rc4 (blob `a3cb595e713b74c6a55d6667a34a2720c443aedf`; the diff only adds two other boards and changes allocation helpers). | **lead-only (copyleft)** for the board-to-map association, register addresses, sizes, signedness and byte order, lock selection and timeout, bank-switch writes, refresh read set, cache interval, blank values, label strings, channel visibility, device, driver and hwmon names, and parameter visibility. |
-| S6 | Linux [driver block read at v7.1](https://github.com/torvalds/linux/blob/v7.1/drivers/hwmon/asus-ec-sensors.c#L1126-L1167), before the bank loop fix, and commits to S5: [`e741d13cc2ab`](https://github.com/torvalds/linux/commit/e741d13cc2ab) (bank loop fix, first in v7.2), [`60710b2af13b`](https://github.com/torvalds/linux/commit/60710b2af13b) (refresh interval fix, first in v7.2), [`71a6c1950fa5`](https://github.com/torvalds/linux/commit/71a6c1950fa5) (blank-value detection, first in v7.3), [`584d55be66ef`](https://github.com/torvalds/linux/commit/584d55be66ef) (lock timeout 500 to 800 ms, first in v6.18), [`2f66cb5bf352`](https://github.com/torvalds/linux/commit/2f66cb5bf352) (HERO (WI-FI), same sensors), [`5b4285c57b6f`](https://github.com/torvalds/linux/commit/5b4285c57b6f) (FORMULA joined to the HERO definition), [`d0ddfd241e57`](https://github.com/torvalds/linux/commit/d0ddfd241e57) (initial driver, first in v5.18: same data and source as the firmware WMI method, same mutex as the WMI code) | **lead-only (copyleft)** for version-dependent behavior and the member associations. First-release placement was determined with the GitHub compare API against tags v5.17, v5.18, v6.17, v6.18, v7.1, v7.2 and v7.3. |
+| S6 | Linux [driver block read at v7.1](https://github.com/torvalds/linux/blob/v7.1/drivers/hwmon/asus-ec-sensors.c#L1126-L1167), before the bank loop fix, and commits to S5: [`e741d13cc2ab`](https://github.com/torvalds/linux/commit/e741d13cc2ab) (bank loop fix, first in v7.2), [`60710b2af13b`](https://github.com/torvalds/linux/commit/60710b2af13b) (refresh interval fix, first in v7.2), [`71a6c1950fa5`](https://github.com/torvalds/linux/commit/71a6c1950fa5) (blank-value detection, first in v7.3), [`584d55be66ef`](https://github.com/torvalds/linux/commit/584d55be66ef) (lock timeout 500 to 800 ms, first in v6.18), [`2f66cb5bf352`](https://github.com/torvalds/linux/commit/2f66cb5bf352) (HERO (WI-FI), same sensors), [`5b4285c57b6f`](https://github.com/torvalds/linux/commit/5b4285c57b6f) (FORMULA joined to the HERO definition), [`d0ddfd241e57`](https://github.com/torvalds/linux/commit/d0ddfd241e57) (initial driver, first in v5.18: same data and source as the firmware WMI method, same mutex as the WMI code). Cache check before the refresh interval fix: [v5.18](https://github.com/torvalds/linux/blob/v5.18/drivers/hwmon/asus-ec-sensors.c#L508-L522) and [v7.1](https://github.com/torvalds/linux/blob/v7.1/drivers/hwmon/asus-ec-sensors.c#L1242-L1256) | **lead-only (copyleft)** for version-dependent behavior, the member associations and the unchanged one-second refresh interval across versions. First-release placement was determined with the GitHub compare API against tags v5.17, v5.18, v6.17, v6.18, v7.1, v7.2 and v7.3. |
 | S7 | Linux [ACPI EC driver, v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/acpi/ec.c), Git blob `a89f10256dbb85768b86a2a970c75a7d8e3814fa`: [transaction serialization](https://github.com/torvalds/linux/blob/v7.3/drivers/acpi/ec.c#L818-L840), [exported byte read and write](https://github.com/torvalds/linux/blob/v7.3/drivers/acpi/ec.c#L910-L935), [AML operation-region handler](https://github.com/torvalds/linux/blob/v7.3/drivers/acpi/ec.c#L1358-L1385), [`_GLK` evaluation](https://github.com/torvalds/linux/blob/v7.3/drivers/acpi/ec.c#L1485-L1486) | **lead-only (copyleft)** for the fact that the driver's byte transactions and AML EC operation-region accesses share one kernel EC lock and take the ACPI Global Lock when firmware declares `_GLK`. |
 | S8 | Linux v7.3 [platform device naming](https://github.com/torvalds/linux/blob/v7.3/drivers/base/platform.c#L787-L790) and [bundle registration without instance number](https://github.com/torvalds/linux/blob/v7.3/drivers/base/platform.c#L1117), [hwmon `name` attribute](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c#L74), [attribute read serialization](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c#L431-L470) and [hwmon parent assignment](https://github.com/torvalds/linux/blob/v7.3/drivers/hwmon/hwmon.c#L985). Commit [`3ad2a7b9b15d`](https://github.com/torvalds/linux/commit/3ad2a7b9b15d), first in v6.18, adds the core attribute lock. | **lead-only (copyleft)** for the kernel-owned sysfs topology and the per-device read serialization. |
 | S9 | UEFI Forum, [ACPI Specification 6.5](https://uefi.org/specs/ACPI/6.5/12_Embedded_Controller_Interface_Specification.html), Chapter 12: §12 introduction, §12.1, §12.2.1–§12.2.3, §12.3 Table 12.2, §12.3.1, §12.3.2, §12.7, §12.8 | Primary for the EC interface: 256-byte EC address space, read command `0x80` and write command `0x81` reserved for OSPM, interface ownership by OSPM or through the Global Lock, and the `_GLK` requirement for firmware that accesses the EC. |
@@ -36,6 +36,7 @@ obtain.
 | S13 | Linux [`asus_wmi_sensors` documentation, v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/hwmon/asus_wmi_sensors.rst), Supported boards and Known Issues | **lead-only (copyleft)** for the firmware WMI polling hazard on older boards. Used only for a deferral. |
 | S14 | `zeule/asus-ec-sensors` out-of-tree DKMS repository at commit [`db37d3a1141778aaedf1b4230f736f308c9047b8`](https://github.com/zeule/asus-ec-sensors/tree/db37d3a1141778aaedf1b4230f736f308c9047b8): `Kbuild` module object and the driver's platform driver and hwmon names | **lead-only (copyleft)** for the fact that an out-of-tree build loads as module `asus_ec_sensors` with the same platform driver name `asus-ec-sensors` and hwmon name `asusec` as the in-tree driver. |
 | S15 | Linux v7.3 module sysfs: [loadable-module attribute list](https://github.com/torvalds/linux/blob/v7.3/kernel/module/main.c#L1085-L1101) and [its creation at load](https://github.com/torvalds/linux/blob/v7.3/kernel/module/sysfs.c#L364-L392), [built-in module directory creation](https://github.com/torvalds/linux/blob/v7.3/kernel/params.c#L751-L781), [parameter visibility for loadable](https://github.com/torvalds/linux/blob/v7.3/kernel/params.c#L700-L715) and [built-in](https://github.com/torvalds/linux/blob/v7.3/kernel/params.c#L817-L840) modules, [driver `module` link and built-in directory lookup](https://github.com/torvalds/linux/blob/v7.3/drivers/base/module.c#L33-L58), [module name passed by the platform bundle helper](https://github.com/torvalds/linux/blob/v7.3/include/linux/platform_device.h#L379-L380) and [stored on the driver](https://github.com/torvalds/linux/blob/v7.3/drivers/base/platform.c#L988-L993). Commit [`a7a7dc5c46a0`](https://github.com/torvalds/linux/commit/a7a7dc5c46a0) ("driver core: platform: set mod_name in driver registration") introduces that module-name pass-through so built-in drivers get the `module` link. It is first in v7.2 (GitHub compare against v7.1 and v7.2). | **lead-only (copyleft)** for how a loadable and a built-in `asus-ec-sensors` driver differ under `/sys/module`. |
+| S16 | Linux [`asus_ec_sensors` documentation, v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/hwmon/asus_ec_sensors.rst), Description | **lead-only (copyleft)**. States that the driver acquires the ACPI mutex that the firmware WMI methods use when they access the EC. It states no refresh interval and no caching, so it does not support the cache facts below. |
 
 ## Detection
 
@@ -53,7 +54,7 @@ S3 observation came from.
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| AMD 500-series ASUS EC map with firmware mutex `\AMW0.ASMX`, selected by DMI board names `ROG CROSSHAIR VIII HERO`, `ROG CROSSHAIR VIII HERO (WI-FI)` and `ROG CROSSHAIR VIII FORMULA`, read through the already bound in-tree `asus-ec-sensors` endpoint | Best-evidenced member: ROG CROSSHAIR VIII HERO. S3 is an independent same-board observation with BIOS 4201, the stock Debian 6.0.12-1 module, the device name, the 12-sensor/16-register map size and positive Chipset (58 °C), VRM (28 °C) and chipset fan (1829 RPM) readings. T_SENSOR, W_IN and W_OUT read −40 °C with nothing connected, matching the lead-only blank value. S10 corroborates the chipset readings on the driver author's own board. HERO (WI-FI) and FORMULA share the map by lead-only S6 commits. S1/S2 are primary for the physical header names. Lead-only facts this row depends on: board-to-map association, register addresses, sizes and encodings, lock path and timeout, bank-switch writes and refresh read set, blank values, labels and names (S5, S6); EC transaction serialization (S7); sysfs topology and read serialization (S8); out-of-tree builds sharing the names (S14); loadable versus built-in module sysfs (S15). No primary EC register documentation exists for this board. Accepted residual: on kernels before v7.2 a failed bank 1 switch can publish bank 0 bytes as `W_IN` and `W_OUT` (Quirks). Known limitation: a built-in driver on kernels before v7.2 has no module directory or `module` link, so the module-form gate makes its readings unavailable (fails closed, S15). | Experimental for the scoped readings on matching Linux endpoints. |
+| AMD 500-series ASUS EC map with firmware mutex `\AMW0.ASMX`, selected by DMI board names `ROG CROSSHAIR VIII HERO`, `ROG CROSSHAIR VIII HERO (WI-FI)` and `ROG CROSSHAIR VIII FORMULA`, read through the already bound in-tree `asus-ec-sensors` endpoint | Best-evidenced member: ROG CROSSHAIR VIII HERO. S3 is an independent same-board observation with BIOS 4201, the stock Debian 6.0.12-1 module, the device name, the 12-sensor/16-register map size and positive Chipset (58 °C), VRM (28 °C) and chipset fan (1829 RPM) readings. T_SENSOR, W_IN and W_OUT read −40 °C with nothing connected, matching the lead-only blank value. S10 corroborates the chipset readings on the driver author's own board. HERO (WI-FI) and FORMULA share the map by lead-only S6 commits. S1/S2 are primary for the physical header names. Lead-only facts this row depends on: board-to-map association, register addresses, sizes and encodings, lock path and timeout, bank-switch writes and refresh read set, refresh interval and cache (S5, S6), blank values, labels and names (S5, S6); EC transaction serialization (S7); sysfs topology and read serialization (S8); out-of-tree builds sharing the names (S14); loadable versus built-in module sysfs (S15). No primary EC register documentation exists for this board. Accepted residual: on kernels before v7.2 a failed bank 1 switch can publish bank 0 bytes as `W_IN` and `W_OUT` (Quirks). Known limitation: a built-in driver on kernels before v7.2 has no module directory or `module` link, so the module-form gate makes its readings unavailable (fails closed, S15). | Experimental for the scoped readings on matching Linux endpoints. |
 | Matching board with a missing, ambiguous, out-of-tree or replaced endpoint | The board matches, but the endpoint conditions cannot be established. | Unavailable. |
 | The same `asusec` endpoint on any other DMI board | The kernel selects a different map, sensor set or lock. Deferred boards are listed below. | Unsupported by this revision. |
 | The EC readings on Windows | See [`ec-asus-windows-transport.md`](ec-asus-windows-transport.md). | Unsupported by this revision. |
@@ -208,9 +209,23 @@ in fixtures are synthetic.
 A read of any input attribute can trigger one refresh of the whole
 board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
 
-- The refresh runs at most once per second per device. Within that
-  interval inputs come from the driver's cache. From v6.18 the hwmon
-  core serializes attribute reads on the device (S8).
+- An input read triggers a refresh only when the kernel tick time is
+  strictly later than one second after the end of the last successful
+  refresh of the device. Otherwise the read returns the value stored by
+  that refresh. It then acquires no mutex and issues no EC transaction.
+  A label read never triggers a refresh (S5).
+- So successful refreshes of one device start at least one second plus
+  the duration of the previous refresh apart, whatever the readers'
+  timing. A read that starts less than one second after the start of a
+  read that refreshed returns that refresh's values at no EC cost.
+- A failed refresh (mutex timeout) does not advance the interval. Every
+  later input read, including the next one in the same pass, attempts a
+  new refresh, and each attempt can wait up to the lock timeout (S5).
+- The one-second interval is the same from the initial driver through
+  v7.3. Commit `60710b2af13b`, first in v7.2, changed how the start of
+  the interval is recorded at probe, not its length (S6).
+- From v6.18 the hwmon core serializes attribute reads on the device
+  (S8).
 - Before touching the EC, the driver acquires the AML mutex
   `\AMW0.ASMX` with an 800 ms timeout (500 ms before v6.18). The initial
   driver states that the firmware's WMI methods use this mutex when
@@ -283,10 +298,32 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   `/sys/kernel/debug/ec`, ACPI tables or any raw device. Do not load,
   bind or parameterize the module. The application performs no EC
   access and no fan control.
-- Sample at intervals of at least one second. The first input read in
-  a pass can wait up to the 800 ms lock timeout plus the EC
-  transactions, so keep the read off latency-sensitive paths
-  ([#1937](https://github.com/shm11C3/HardwareVisualizer/issues/1937)).
+- A pass is one read of the scoped label and input files (Read
+  procedure steps 1 to 6). Pass spacing rule: start a pass only when no
+  earlier pass is still running and at least 900 ms have elapsed, on a
+  monotonic clock, since the start of the previously started pass. An
+  elapsed time of exactly 900 ms admits the pass; 899 ms refuses it.
+  The first pass has no predecessor and is admitted. A refused pass
+  does not move the start time of the previously started pass. Start
+  at most one pass per motherboard collection tick.
+- Why 900 ms is safe: the driver refreshes at most once per second
+  after its last successful refresh and serves earlier reads from its
+  cache (Kernel read path). A pass that starts between 900 and 1,000 ms
+  after a pass that refreshed therefore causes no EC transaction and no
+  mutex acquisition. After a failed refresh, the next pass retries the
+  refresh, so this case can reach one attempt every 900 ms instead of
+  one every second. Each attempt stays bounded by the driver's lock
+  timeout.
+- Freshness: the driver interval is counted from the end of a refresh,
+  so passes about one second apart often get cached values on
+  alternate passes. The readings then change about every two seconds.
+  The 900 ms tolerance removes only the extra refusal that a slightly
+  early tick would add. It cannot make the driver refresh more often.
+- A pass can take longer than one lock timeout. When the firmware holds
+  the mutex, each scoped input read in the pass can wait up to the
+  800 ms lock timeout (500 ms before v6.18), because a failed refresh
+  does not advance the interval. Keep the pass off latency-sensitive
+  paths ([#1937](https://github.com/shm11C3/HardwareVisualizer/issues/1937)).
 - Preserve successful sibling readings and other provider results. A
   missing or denied endpoint on an admitted board is unavailable. A
   known different board is unsupported. Reuse the motherboard
@@ -317,6 +354,10 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
 | `Chipset` or `VRM` at −40000 | Reported as −40 °C. The blank-value rule applies only to the three header channels. |
 | Fan −1, 0, 65535, malformed or overflowing; fan 1 and 65534 | Boundary values 1 and 65534 accepted; the rest unavailable and never reported as 0 RPM. |
 | Read returns an I/O error (lock timeout) | That reading unavailable; other providers unaffected. |
+| Previous pass started 899 ms ago and has finished | No new pass starts. |
+| Previous pass started 900 ms or 1,000 ms ago and has finished | A new pass starts. |
+| Previous pass still running, any elapsed time | No new pass starts. |
+| No pass has started yet | A pass starts. |
 | Endpoint replaced or `hwmonN` renumbered during collection | Discard affected readings until the endpoint qualifies again. A renumbering alone does not change identity. |
 
 ## Deferred boards and sensors
@@ -377,9 +418,16 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   lead-only fact of the row is required. A Hardware Compatibility
   Report ([#2500](https://github.com/shm11C3/HardwareVisualizer/issues/2500))
   corroborates a member but does not graduate it.
+- Non-blocking for the Experimental Linux slice: the facts back only this Experimental row, and a wrong interval would change freshness, not raise EC load above the driver's own bound.
+  The refresh interval, the cache and the retry after a failed refresh
+  rest only on the driver source (S5, S6). The in-tree driver
+  documentation states neither (S16). A same-board timing trace of
+  repeated input reads, or a maintainer-accepted kernel log with
+  refresh timestamps, would graduate these facts.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-28 | Initial version. Propose Implementation-ready status for Experimental Chipset and VRM temperatures, `T_SENSOR`, `W_IN` and `W_OUT` temperatures, and `CPU_OPT` and `PCH_FAN` RPM on ROG CROSSHAIR VIII HERO, HERO (WI-FI) and FORMULA through the bound in-tree Linux `asus-ec-sensors` endpoint, pending maintainer sign-off. Review amendments before merge (#2792): document that kernels before v7.2 can publish bank 0 bytes as `W_IN` and `W_OUT` after a failed bank switch, and keep the two headers in scope as an accepted Experimental residual; replace the module gate with a sourced loadable-versus-built-in check (S15), so a built-in in-tree driver is admitted and an out-of-tree module is still rejected; record that a built-in driver on kernels before v7.2 (before commit `a7a7dc5c46a0`) has no module directory or `module` link and therefore fails closed, as a known limitation and non-blocking open question. |
+| 2 | 2026-12-11 | Replace "sample at intervals of at least one second" with the pass spacing rule ([#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028)): start a pass only when none is running and at least 900 ms have elapsed since the previous pass start. Restate the lead-only refresh facts: a refresh happens only when more than one second has passed since the end of the last successful refresh, earlier reads come from the cache with no EC transaction or mutex, and a failed refresh does not advance the interval, so each input read in a failing pass can wait for the lock timeout. Record the resulting freshness limit and retry rate. Add S16 (driver documentation, no cache statement), pin the v5.18 and v7.1 cache check in S6, and add pass spacing fixtures and a non-blocking open question. Pending maintainer sign-off. |
