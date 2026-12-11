@@ -68,6 +68,7 @@ pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, Platfo
 
   // Sort by original card_id in ascending order
   infos.sort_by_key(|(id, _)| *id);
+  disambiguate_duplicate_names(infos.iter_mut().map(|(id, info)| (*id, &mut info.name)));
 
   let mut inventory: Vec<_> = infos.into_iter().map(|(_, info)| info).collect();
   inventory.extend(
@@ -90,14 +91,13 @@ async fn get_amd_graphic_info(
   card: &DrmCard,
 ) -> Result<models::hardware::GraphicInfo, PlatformError> {
   let card_id = card.id;
-  let lspci_name = card
-    .pci_address
-    .as_deref()
-    .and_then(infrastructure::providers::lspci::get_gpu_name_from_lspci_by_bdf);
+  let lspci_model = card.pci_address.as_deref().and_then(|address| {
+    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(address, false)
+  });
   let identity = resolve_card_identity(
     infrastructure::providers::drm_sys::GpuVendor::Amd,
     card_id,
-    lspci_name.as_deref(),
+    lspci_model.as_deref(),
   );
 
   let memory_total =
@@ -134,11 +134,13 @@ pub async fn get_intel_graphic_info(
 /// clock and memory reported as unsupported rather than invented.
 fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
   let card_id = card.id;
-  let lspci_name = card
-    .pci_address
-    .as_deref()
-    .and_then(infrastructure::providers::lspci::get_gpu_name_from_lspci_by_bdf);
-  let identity = resolve_card_identity(card.vendor, card_id, lspci_name.as_deref());
+  let lspci_model = card.pci_address.as_deref().and_then(|address| {
+    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(
+      address,
+      lspci_names_vendor(card.vendor),
+    )
+  });
+  let identity = resolve_card_identity(card.vendor, card_id, lspci_model.as_deref());
 
   models::hardware::GraphicInfo {
     id: format!("card{card_id}"),
@@ -190,7 +192,7 @@ pub async fn get_gpu_temperature()
 pub async fn sample_gpus() -> Vec<models::GpuSample> {
   use infrastructure::providers::{drm_sys, hwmon, lspci, nvml_provider};
 
-  let mut metrics: Vec<models::GpuSample> = Vec::new();
+  let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
   let cards = drm_cards();
   let nvml_addresses = nvml_pci_addresses(&cards, drm_sys::pci_runtime_suspended);
   let pci_only =
@@ -209,10 +211,12 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
     let card_id = card.id;
     let vendor = card.vendor;
     let pci_address = unique_pci_address(card, &cards);
-    let lspci_name = pci_address.and_then(|address| {
-      lspci_output.and_then(|out| lspci::parse_gpu_name_by_bdf(out, address))
+    let lspci_model = pci_address.and_then(|address| {
+      lspci_output.and_then(|out| {
+        lspci::parse_gpu_model_by_bdf(out, address, lspci_names_vendor(vendor))
+      })
     });
-    let identity = resolve_card_identity(vendor, card_id, lspci_name.as_deref());
+    let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
     let mut dedicated_memory_kb = None;
 
@@ -248,16 +252,25 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
       GpuVendor::Unknown => (None, None),
     };
 
-    metrics.push(models::GpuSample {
-      gpu_id: linux_gpu_id(card_id, pci_address),
-      name: identity.name,
-      usage,
-      temperature,
-      dedicated_memory_kb,
-      cooler_level: None,
-      source: source.to_string(),
-    });
+    metrics.push((
+      card_id,
+      models::GpuSample {
+        gpu_id: linux_gpu_id(card_id, pci_address),
+        name: identity.name,
+        usage,
+        temperature,
+        dedicated_memory_kb,
+        cooler_level: None,
+        source: source.to_string(),
+      },
+    ));
   }
+  disambiguate_duplicate_names(
+    metrics
+      .iter_mut()
+      .map(|(card_id, sample)| (*card_id, &mut sample.name)),
+  );
+  let mut metrics: Vec<_> = metrics.into_iter().map(|(_, sample)| sample).collect();
   metrics.extend(pci_only.into_iter().map(|address| {
     let readings = nvidia_samples.remove(&address);
     pci_only_nvidia_sample(&address, readings)
@@ -383,7 +396,7 @@ fn nvml_pci_addresses(
     .collect()
 }
 
-/// The `lspci -D -nn` output, fetched once and cached for the process
+/// The `lspci -vmm -D` output, fetched once and cached for the process
 /// lifetime.
 ///
 /// `sample_gpus` runs at the monitor cadence, and forking `lspci` every
@@ -398,7 +411,7 @@ async fn lspci_output_cached() -> Option<&'static str> {
 
   OUTPUT
     .get_or_try_init(|| async {
-      tokio::task::spawn_blocking(infrastructure::providers::lspci::get_lspci_nn_output)
+      tokio::task::spawn_blocking(infrastructure::providers::lspci::get_lspci_vmm_output)
         .await
         .ok()
         .flatten()
@@ -409,12 +422,39 @@ async fn lspci_output_cached() -> Option<&'static str> {
     .map(String::as_str)
 }
 
+/// Append ` (card{id})` to every DRM card name that more than one card
+/// shares, such as two cards of the same model. The frontend joins the
+/// inventory to live adapters by name and rejects an ambiguous name, so
+/// the inventory and the live samples apply the same rule.
+#[cfg(any(target_os = "linux", test))]
+fn disambiguate_duplicate_names<'a>(
+  cards: impl IntoIterator<Item = (u8, &'a mut String)>,
+) {
+  let mut cards: Vec<_> = cards.into_iter().collect();
+  let mut counts = std::collections::HashMap::<String, usize>::new();
+  for (_, name) in &cards {
+    *counts.entry(name.to_string()).or_default() += 1;
+  }
+  for (card_id, name) in &mut cards {
+    if counts.get(name.as_str()).is_some_and(|&count| count > 1) {
+      name.push_str(&format!(" (card{card_id})"));
+    }
+  }
+}
+
+/// Whether the `lspci` name must carry the vendor: only for a vendor this
+/// module cannot name itself.
+#[cfg(any(target_os = "linux", test))]
+fn lspci_names_vendor(vendor: infrastructure::providers::drm_sys::GpuVendor) -> bool {
+  vendor == infrastructure::providers::drm_sys::GpuVendor::Unknown
+}
+
 /// How one DRM card presents itself, resolved from the vendor alone so a
 /// card is named even when no provider can read values for it.
 #[cfg(any(target_os = "linux", test))]
 struct CardIdentity {
-  /// Display name: the `lspci` line for the card's PCI slot when
-  /// available, otherwise a vendor placeholder carrying the card index.
+  /// Display name: the vendor and the `lspci` model for the card's PCI slot
+  /// when available, otherwise a vendor placeholder carrying the card index.
   name: String,
   /// Vendor label for the inventory (`GraphicInfo.vendor_name`).
   vendor_label: &'static str,
@@ -423,7 +463,7 @@ struct CardIdentity {
 }
 
 /// Decide how one DRM card is presented, from its vendor and the optional
-/// `lspci` line for its PCI slot.
+/// `lspci` model for its PCI slot.
 ///
 /// The match is exhaustive on purpose: adding a `GpuVendor` variant must
 /// be a compile error here instead of a silently dropped card. Ending the
@@ -434,20 +474,21 @@ struct CardIdentity {
 fn resolve_card_identity(
   vendor: infrastructure::providers::drm_sys::GpuVendor,
   card_id: u8,
-  lspci_name: Option<&str>,
+  lspci_model: Option<&str>,
 ) -> CardIdentity {
   use crate::infrastructure::providers::drm_sys::GpuVendor;
 
   match vendor {
     GpuVendor::Amd => CardIdentity {
-      name: lspci_name
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("AMD GPU (card{card_id})")),
+      name: lspci_model.map_or_else(
+        || format!("AMD GPU (card{card_id})"),
+        |model| format!("AMD {model}"),
+      ),
       vendor_label: "AMD",
       live_source: "DRM (AMD)",
     },
     GpuVendor::Intel => CardIdentity {
-      // Intel keeps its fixed live name rather than the lspci line: the
+      // Intel keeps its fixed live name rather than the lspci model: the
       // lspci prefetch is skipped on Intel-only machines, so an
       // lspci-based name would change with which other vendors happen to
       // be installed.
@@ -456,14 +497,16 @@ fn resolve_card_identity(
       live_source: "DRM (Intel)",
     },
     GpuVendor::Nvidia => CardIdentity {
-      name: lspci_name
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("NVIDIA GPU (card{card_id})")),
+      name: lspci_model.map_or_else(
+        || format!("NVIDIA GPU (card{card_id})"),
+        |model| format!("NVIDIA {model}"),
+      ),
       vendor_label: "NVIDIA",
       live_source: "DRM",
     },
     GpuVendor::Unknown => CardIdentity {
-      name: lspci_name
+      // The lspci name already carries the vendor (`lspci_names_vendor`).
+      name: lspci_model
         .map(str::to_string)
         .unwrap_or_else(|| format!("GPU (card{card_id})")),
       vendor_label: "Unknown",
@@ -479,8 +522,8 @@ mod tests {
 
   // ── resolve_card_identity ──
 
-  const AMD_LSPCI_LINE: &str = "06:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] [1002:744c]";
-  const NVIDIA_LSPCI_LINE: &str = "01:00.0 VGA compatible controller [0300]: NVIDIA Corporation AD107 [GeForce RTX 4060] [10de:2882]";
+  const AMD_LSPCI_MODEL: &str = "Radeon RX 7900 XTX";
+  const NVIDIA_LSPCI_MODEL: &str = "GeForce RTX 4060";
 
   #[test]
   fn full_pci_identity_preserves_nvidia_domains_and_declines_duplicate_addresses() {
@@ -575,17 +618,36 @@ mod tests {
   }
 
   #[test]
+  fn cards_of_the_same_model_get_distinct_names() {
+    let mut names = [
+      "AMD Radeon RX 7900 XTX".to_string(),
+      "NVIDIA GeForce RTX 4060".to_string(),
+      "AMD Radeon RX 7900 XTX".to_string(),
+    ];
+    let ids = [0, 1, 2];
+    disambiguate_duplicate_names(ids.into_iter().zip(names.iter_mut()));
+    assert_eq!(
+      names,
+      [
+        "AMD Radeon RX 7900 XTX (card0)",
+        "NVIDIA GeForce RTX 4060",
+        "AMD Radeon RX 7900 XTX (card2)",
+      ]
+    );
+  }
+
+  #[test]
   fn amd_card_is_named_from_lspci() {
-    let identity = resolve_card_identity(GpuVendor::Amd, 0, Some(AMD_LSPCI_LINE));
-    assert_eq!(identity.name, AMD_LSPCI_LINE);
+    let identity = resolve_card_identity(GpuVendor::Amd, 0, Some(AMD_LSPCI_MODEL));
+    assert_eq!(identity.name, "AMD Radeon RX 7900 XTX");
     assert_eq!(identity.vendor_label, "AMD");
     assert_eq!(identity.live_source, "DRM (AMD)");
   }
 
   #[test]
   fn nvidia_card_is_named_from_lspci() {
-    let identity = resolve_card_identity(GpuVendor::Nvidia, 0, Some(NVIDIA_LSPCI_LINE));
-    assert_eq!(identity.name, NVIDIA_LSPCI_LINE);
+    let identity = resolve_card_identity(GpuVendor::Nvidia, 0, Some(NVIDIA_LSPCI_MODEL));
+    assert_eq!(identity.name, "NVIDIA GeForce RTX 4060");
     assert_eq!(identity.vendor_label, "NVIDIA");
     assert_eq!(identity.live_source, "DRM");
   }
@@ -606,7 +668,7 @@ mod tests {
 
   #[test]
   fn intel_card_keeps_its_fixed_live_name() {
-    let identity = resolve_card_identity(GpuVendor::Intel, 0, Some(AMD_LSPCI_LINE));
+    let identity = resolve_card_identity(GpuVendor::Intel, 0, Some(AMD_LSPCI_MODEL));
     assert_eq!(identity.name, "Intel GPU (card0)");
     assert_eq!(identity.live_source, "DRM (Intel)");
   }
@@ -615,15 +677,15 @@ mod tests {
   fn every_vendor_resolves_to_an_emitted_identity() {
     // The regression this module carried: a wildcard vendor arm dropped
     // the card instead of emitting it. Every vendor must resolve to a
-    // named identity, with or without an lspci line.
+    // named identity, with or without an lspci model.
     for vendor in [
       GpuVendor::Nvidia,
       GpuVendor::Amd,
       GpuVendor::Intel,
       GpuVendor::Unknown,
     ] {
-      for lspci_name in [None, Some(NVIDIA_LSPCI_LINE)] {
-        let identity = resolve_card_identity(vendor, 3, lspci_name);
+      for lspci_model in [None, Some(NVIDIA_LSPCI_MODEL)] {
+        let identity = resolve_card_identity(vendor, 3, lspci_model);
         assert!(!identity.name.is_empty(), "{vendor:?} must be named");
         assert!(!identity.vendor_label.is_empty());
         assert!(identity.live_source.starts_with("DRM"));
