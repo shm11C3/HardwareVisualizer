@@ -8,8 +8,10 @@ use regex::Regex;
 use crate::log_warn;
 use crate::models::hardware::NetworkInfo;
 
+// `ip addr` writes a stacked link as `name@parent` (`eth0.100@eth0`,
+// `veth1a2b@if4`); only `name` is the `/sys/class/net` entry.
 static IFACE_LINE_RE: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^\d+:\s+([\w\-\.@]+):").expect("valid ip addr regex"));
+  LazyLock::new(|| Regex::new(r"^\d+:\s+([^\s:]+):").expect("valid ip addr regex"));
 
 ///
 /// ## Get network information
@@ -91,13 +93,28 @@ fn run_ip(args: &[&str]) -> Result<String, String> {
   Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// The interface an `ip addr` header names. A stacked link is printed as
+/// `<name>@<parent>` (`eth0.100@eth0`, `veth1a2b@if4`), but `@` is also
+/// legal inside a name, so the whole token is tried first.
+fn interface_name<'a>(
+  token: &'a str,
+  map: &HashMap<String, NetworkInfo>,
+) -> Option<&'a str> {
+  if map.contains_key(token) {
+    return Some(token);
+  }
+  token
+    .rsplit_once('@')
+    .map(|(name, _parent)| name)
+    .filter(|name| map.contains_key(*name))
+}
+
 fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
   let mut current_iface = None;
 
   for line in stdout.lines() {
     if let Some(caps) = IFACE_LINE_RE.captures(line) {
-      let iface = caps[1].to_string();
-      current_iface = map.contains_key(&iface).then_some(iface);
+      current_iface = interface_name(&caps[1], map).map(str::to_string);
       continue;
     }
 
@@ -214,6 +231,46 @@ mod tests {
     assert_eq!(eth0.ip_subnet, vec!["192.168.1.42/24"]);
     assert_eq!(eth0.ipv6, vec!["2001:db8::42"]);
     assert_eq!(eth0.link_local_ipv6, vec!["fe80::a8bb:ccff:fedd:eeff"]);
+  }
+
+  #[test]
+  fn parse_ip_addr_output_attributes_stacked_links_to_their_own_name() {
+    let mut map: HashMap<String, NetworkInfo> = ["eth0.100", "veth1a2b", "lab@one"]
+      .into_iter()
+      .map(|name| {
+        (
+          name.to_string(),
+          NetworkInfo {
+            description: Some(name.to_string()),
+            mac_address: None,
+            ipv4: vec![],
+            ipv6: vec![],
+            link_local_ipv6: vec![],
+            ip_subnet: vec![],
+            default_ipv4_gateway: vec![],
+            default_ipv6_gateway: vec![],
+            receive_link_speed_bps: None,
+            transmit_link_speed_bps: None,
+          },
+        )
+      })
+      .collect();
+
+    let sample = "\
+3: eth0.100@eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.0.100.2/24 brd 10.0.100.255 scope global eth0.100
+5: veth1a2b@if4: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 172.17.0.1/16 brd 172.17.255.255 scope global veth1a2b
+6: lab@one: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.9.0.1/24 brd 10.9.0.255 scope global lab@one
+";
+
+    parse_ip_addr_output(sample, &mut map);
+
+    assert_eq!(map["eth0.100"].ipv4, vec!["10.0.100.2"]);
+    assert_eq!(map["veth1a2b"].ipv4, vec!["172.17.0.1"]);
+    // A plain link whose own name contains `@`.
+    assert_eq!(map["lab@one"].ipv4, vec!["10.9.0.1"]);
   }
 
   #[test]
