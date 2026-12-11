@@ -3,20 +3,44 @@ use crate::workers::WorkersState;
 use hardviz_core::enums::error::PlatformError;
 use hardviz_core::platform::factory::PlatformFactory;
 use hardviz_core::platform::traits::{ElevationAvailability, ProcessElevationPlatform};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
 
 pub async fn restart_app(app_handle: &tauri::AppHandle) -> Result<(), String> {
+  let exe_path = restart_executable(app_handle)
+    .map_err(|e| format!("Failed to obtain executable file path: {e}"))?;
   let state = app_handle.state::<WorkersState>();
-  hand_off_to_restarted_process(&state, spawn_restarted_child).await?;
+  hand_off_to_restarted_process(&state, || spawn_restarted_child(exe_path)).await?;
   app_handle.exit(0);
   Ok(())
 }
 
-fn spawn_restarted_child() -> Result<(), String> {
-  let exe_path = std::env::current_exe()
-    .map_err(|e| format!("Failed to obtain executable file path: {e}"))?;
+/// The executable the restarted process runs.
+///
+/// On Linux an update replaces the installed file while this process runs:
+/// `/proc/self/exe` then names the old, deleted inode (`... (deleted)`), and
+/// in an AppImage it names the binary inside the old image's mount, which
+/// goes away when this process exits. Tauri's `current_binary` returns the
+/// `$APPIMAGE` file, or else the path recorded when this process started.
+/// Other platforms keep `std::env::current_exe`, whose behaviour they rely on
+/// (Tauri's resolution refuses a symlinked path on macOS).
+#[cfg(target_os = "linux")]
+fn restart_executable(app_handle: &tauri::AppHandle) -> std::io::Result<PathBuf> {
+  linux_restart_executable(&app_handle.env())
+}
 
+#[cfg(target_os = "linux")]
+fn linux_restart_executable(env: &tauri::Env) -> std::io::Result<PathBuf> {
+  tauri::process::current_binary(env)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn restart_executable(_app_handle: &tauri::AppHandle) -> std::io::Result<PathBuf> {
+  std::env::current_exe()
+}
+
+fn spawn_restarted_child(exe_path: PathBuf) -> Result<(), String> {
   // Spawn new process. It waits for this one to exit (`cli::restart_args`)
   // so it neither opens the database beside this process's live owner nor
   // exits as a second instance while this process is still draining.
@@ -215,5 +239,31 @@ mod tests {
 
     assert_eq!(result, Err("spawn failed".to_owned()));
     assert!(!workers.shutting_down.load(Ordering::SeqCst));
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_restart_runs_the_appimage_file_not_the_mounted_binary() {
+    let mut env = tauri::Env::default();
+    env.appimage = Some("/home/user/Apps/HardwareVisualizer.AppImage".into());
+
+    assert_eq!(
+      linux_restart_executable(&env).unwrap(),
+      PathBuf::from("/home/user/Apps/HardwareVisualizer.AppImage")
+    );
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_restart_runs_the_path_this_process_started_from() {
+    let mut env = tauri::Env::default();
+    env.appimage = None;
+
+    let path = linux_restart_executable(&env).unwrap();
+    assert!(!path.to_string_lossy().ends_with(" (deleted)"));
+    assert_eq!(
+      path,
+      std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
   }
 }

@@ -87,15 +87,17 @@ fn linux_smartctl_device_type(device_name: &str) -> Option<Option<&'static str>>
   }
 }
 
+/// A whole SCSI/SATA disk (`sda`, `sdz`, `sdaa`), legacy IDE disk (`hda`)
+/// or MMC device (`mmcblk0`, `mmcblk12`), never one of its partitions.
 fn is_ata_block_device(device_name: &str) -> bool {
-  let bytes = device_name.as_bytes();
-  (bytes.len() == 3 && device_name.starts_with("sd") && bytes[2].is_ascii_lowercase())
-    || (bytes.len() == 3
-      && device_name.starts_with("hd")
-      && bytes[2].is_ascii_lowercase())
-    || (bytes.len() == 7
-      && device_name.starts_with("mmcblk")
-      && bytes[6].is_ascii_digit())
+  let suffix_is = |prefix: &str, valid: fn(&u8) -> bool| {
+    device_name
+      .strip_prefix(prefix)
+      .is_some_and(|suffix| !suffix.is_empty() && suffix.as_bytes().iter().all(valid))
+  };
+  suffix_is("sd", u8::is_ascii_lowercase)
+    || (device_name.len() == 3 && suffix_is("hd", u8::is_ascii_lowercase))
+    || suffix_is("mmcblk", u8::is_ascii_digit)
 }
 
 fn is_nvme_namespace(device_name: &str) -> bool {
@@ -123,6 +125,12 @@ mod tests {
     assert!(is_ata_block_device("mmcblk0"));
     assert!(!is_ata_block_device("sda1"));
     assert!(!is_ata_block_device("loop0"));
+    assert!(is_ata_block_device("sdaa"));
+    assert!(is_ata_block_device("mmcblk10"));
+    assert!(!is_ata_block_device("sdaa1"));
+    assert!(!is_ata_block_device("mmcblk0p1"));
+    assert!(!is_ata_block_device("mmcblk0boot0"));
+    assert!(!is_ata_block_device("sd"));
   }
 
   #[test]

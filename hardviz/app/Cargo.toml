@@ -148,7 +148,13 @@ objc2-foundation = { version = "0.3.2", features = [
 
 [lib]
 name = "hardware_monitor_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Only the desktop binaries, tests and export_bindings link this library, and
+# they all use the rlib. The staticlib and cdylib from Tauri's mobile template
+# were never shipped, yet every build wrote them: a 1.7 GB static archive and a
+# DLL linked from the whole dependency graph. On Windows (2026-12-09), dropping
+# them cut an incremental dev build after a Core edit from 39 s to 12 s and a
+# release build from 275 s to 202 s. Add them back only with a mobile target.
+crate-type = ["rlib"]
 
 [dev-dependencies]
 # Paused-clock tests for the Product Analytics flush cadence.

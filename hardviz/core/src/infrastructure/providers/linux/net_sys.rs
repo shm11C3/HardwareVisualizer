@@ -37,12 +37,12 @@ fn get_network_info_with(
       Some(error)
     ),
   }
-  let ipv4_gw = get_default_gateway(&run_ip, &["route"]);
-  let ipv6_gw = get_default_gateway(&run_ip, &["-6", "route"]);
+  let mut ipv4_gw = get_default_gateways(&run_ip, &["route"]);
+  let mut ipv6_gw = get_default_gateways(&run_ip, &["-6", "route"]);
 
-  for net in interfaces.values_mut() {
-    net.default_ipv4_gateway = ipv4_gw.clone();
-    net.default_ipv6_gateway = ipv6_gw.clone();
+  for (name, net) in &mut interfaces {
+    net.default_ipv4_gateway = ipv4_gw.remove(name).unwrap_or_default();
+    net.default_ipv6_gateway = ipv6_gw.remove(name).unwrap_or_default();
   }
 
   interfaces.into_values().collect()
@@ -126,29 +126,53 @@ fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
 }
 
 ///
-/// ## Get default gateways
+/// ## Get default gateways, keyed by outgoing interface name
 ///
-fn get_default_gateway(
+/// A failure to run `ip` leaves every interface without a gateway.
+fn get_default_gateways(
   run_ip: &impl Fn(&[&str]) -> Result<String, String>,
   args: &[&str],
-) -> Vec<String> {
-  let text = match run_ip(args) {
-    Ok(text) => text,
+) -> GatewaysByInterface {
+  match run_ip(args) {
+    Ok(text) => parse_default_gateways(&text),
     Err(error) => {
       log_warn!(
         "Failed to read default gateways",
-        "net_sys::get_default_gateway",
+        "net_sys::get_default_gateways",
         Some(error)
       );
-      return Vec::new();
+      GatewaysByInterface::new()
     }
-  };
-  text
-    .lines()
-    .filter(|l| l.starts_with("default via "))
-    .filter_map(|line| line.split_whitespace().nth(2))
-    .map(|s| s.to_string())
-    .collect()
+  }
+}
+
+type GatewaysByInterface = HashMap<String, Vec<String>>;
+
+/// Read `default via <gateway> ... dev <interface> ...` routes. A default
+/// route belongs to the interface it leaves through, not to every interface.
+fn parse_default_gateways(text: &str) -> GatewaysByInterface {
+  let mut gateways = GatewaysByInterface::new();
+  for line in text.lines() {
+    let mut tokens = line.split_whitespace();
+    if tokens.next() != Some("default") {
+      continue;
+    }
+    let (mut via, mut dev) = (None, None);
+    while let Some(token) = tokens.next() {
+      match token {
+        "via" => via = tokens.next(),
+        "dev" => dev = tokens.next(),
+        _ => {}
+      }
+    }
+    if let (Some(via), Some(dev)) = (via, dev) {
+      gateways
+        .entry(dev.to_string())
+        .or_default()
+        .push(via.to_string());
+    }
+  }
+  gateways
 }
 
 #[cfg(test)]
@@ -218,5 +242,25 @@ mod tests {
     assert_eq!(result[0].mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
     assert!(result[0].ipv4.is_empty());
     assert!(result[0].default_ipv4_gateway.is_empty());
+  }
+
+  #[test]
+  fn default_gateways_belong_to_their_outgoing_interface() {
+    let ipv4 = "\
+default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.35 metric 600
+default via 10.0.0.1 dev eth0 proto static metric 100
+default dev wg0 scope link
+192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.35 metric 600
+";
+    let gateways = parse_default_gateways(ipv4);
+    assert_eq!(gateways.len(), 2);
+    assert_eq!(gateways["wlan0"], vec!["192.168.1.1"]);
+    assert_eq!(gateways["eth0"], vec!["10.0.0.1"]);
+
+    let ipv6 = "default via fe80::5651:deff:fe65:4cce dev wlan0 proto ra metric 20600 pref medium\n";
+    assert_eq!(
+      parse_default_gateways(ipv6)["wlan0"],
+      vec!["fe80::5651:deff:fe65:4cce"]
+    );
   }
 }
