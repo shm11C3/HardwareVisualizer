@@ -1,8 +1,20 @@
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+/// The sysfs mount the public entries read. Each passes it to an `_at`
+/// function that takes the sysfs root, so tests and captured trees can
+/// stand in for it.
+const SYSFS: &str = "/sys";
+
+/// `class/drm/card{N}/device` under the sysfs root `sys`: the card's link to
+/// its PCI device directory.
+fn card_device(sys: &Path, card_id: impl std::fmt::Display) -> PathBuf {
+  sys.join(format!("class/drm/card{card_id}/device"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuVendor {
@@ -21,13 +33,17 @@ pub struct CardInfo {
 /// Enumerate all `card*` in `/sys/class/drm/` and return card IDs
 ///
 pub async fn get_card_ids() -> Result<Vec<CardInfo>, String> {
+  get_card_ids_at(Path::new(SYSFS)).await
+}
+
+async fn get_card_ids_at(sys: &Path) -> Result<Vec<CardInfo>, String> {
   use tokio::task::JoinSet;
 
   let mut join_set = JoinSet::new();
 
   for card_id in 0..=9 {
-    let vendor_path = format!("/sys/class/drm/card{card_id}/device/vendor");
-    if std::path::Path::new(&vendor_path).exists() {
+    let vendor_path = card_device(sys, card_id).join("vendor");
+    if vendor_path.exists() {
       join_set.spawn(async move {
         match tokio::fs::read_to_string(&vendor_path).await {
           Ok(content) => Ok(CardInfo {
@@ -54,7 +70,11 @@ pub async fn get_card_ids() -> Result<Vec<CardInfo>, String> {
 }
 
 pub async fn get_amd_gpu_usage(card_id: u32) -> Result<f64, String> {
-  let path = format!("/sys/class/drm/card{card_id}/device/gpu_busy_percent");
+  get_amd_gpu_usage_at(Path::new(SYSFS), card_id).await
+}
+
+async fn get_amd_gpu_usage_at(sys: &Path, card_id: u32) -> Result<f64, String> {
+  let path = card_device(sys, card_id).join("gpu_busy_percent");
   let content = tokio::fs::read_to_string(&path)
     .await
     .map_err(|e| format!("Failed to read AMD gpu_busy_percent: {e}"))?;
@@ -319,12 +339,13 @@ fn parse_drm_card_id(name: &str) -> Option<u8> {
 
 /// Enumerate all `card*` in `/sys/class/drm/` and return card IDs
 pub fn get_all_card_ids() -> Vec<u8> {
-  use std::path::Path;
+  get_all_card_ids_at(Path::new(SYSFS))
+}
 
-  let path = Path::new("/sys/class/drm");
+fn get_all_card_ids_at(sys: &Path) -> Vec<u8> {
   let mut ids = vec![];
 
-  if let Ok(entries) = fs::read_dir(path) {
+  if let Ok(entries) = fs::read_dir(sys.join("class/drm")) {
     for entry in entries.flatten() {
       if let Some(name) = entry.file_name().to_str()
         && let Some(id) = parse_drm_card_id(name)
@@ -339,14 +360,20 @@ pub fn get_all_card_ids() -> Vec<u8> {
 }
 
 pub fn read_vram_total_bytes(card_id: u8) -> Option<u64> {
-  let path = format!("/sys/class/drm/card{card_id}/device/mem_info_vram_total");
+  read_vram_total_bytes_at(Path::new(SYSFS), card_id)
+}
+
+fn read_vram_total_bytes_at(sys: &Path, card_id: u8) -> Option<u64> {
+  let path = card_device(sys, card_id).join("mem_info_vram_total");
   fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
 }
 
 pub fn detect_gpu_vendor(card_id: u8) -> GpuVendor {
-  let path = format!("/sys/class/drm/card{card_id}/device/vendor");
+  detect_gpu_vendor_at(Path::new(SYSFS), card_id)
+}
 
-  match fs::read_to_string(&path) {
+fn detect_gpu_vendor_at(sys: &Path, card_id: u8) -> GpuVendor {
+  match fs::read_to_string(card_device(sys, card_id).join("vendor")) {
     Ok(vendor_id) => match vendor_id.trim() {
       "0x10de" => GpuVendor::Nvidia, // NVIDIA
       "0x1002" => GpuVendor::Amd,    // AMD
@@ -359,16 +386,25 @@ pub fn detect_gpu_vendor(card_id: u8) -> GpuVendor {
 
 /// Read a DRM card's full PCI address, including its domain, from its device link.
 pub(crate) fn get_card_pci_address(card_id: u8) -> Option<String> {
-  let link = fs::read_link(format!("/sys/class/drm/card{card_id}/device")).ok()?;
+  get_card_pci_address_at(Path::new(SYSFS), card_id)
+}
+
+fn get_card_pci_address_at(sys: &Path, card_id: u8) -> Option<String> {
+  let link = fs::read_link(card_device(sys, card_id)).ok()?;
   parse_pci_address_from_device_link(link.to_str()?).map(str::to_ascii_lowercase)
 }
 
 /// Query the OS runtime state for a validated full PCI address.
 pub(crate) fn pci_runtime_suspended(address: &str) -> bool {
-  fs::read_to_string(format!(
-    "/sys/bus/pci/devices/{address}/power/runtime_status"
-  ))
-  .is_ok_and(|status| runtime_suspended(&status))
+  pci_runtime_suspended_at(Path::new(SYSFS), address)
+}
+
+fn pci_runtime_suspended_at(sys: &Path, address: &str) -> bool {
+  let status = sys
+    .join("bus/pci/devices")
+    .join(address)
+    .join("power/runtime_status");
+  fs::read_to_string(status).is_ok_and(|status| runtime_suspended(&status))
 }
 
 fn runtime_suspended(status: &str) -> bool {
