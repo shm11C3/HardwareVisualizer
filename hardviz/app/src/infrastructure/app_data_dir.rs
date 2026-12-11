@@ -89,8 +89,9 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
   let legacy = Path::new(&home).join(".config").join(&identifier);
   // Earlier versions ignored XDG_CONFIG_HOME. A directory they created keeps
   // its settings and database, so it stays in use instead of being left
-  // behind for an empty one.
-  if legacy.exists() {
+  // behind for an empty one. Only a confirmed absence moves to XDG: when the
+  // directory cannot be inspected, saving elsewhere would be lost once it can.
+  if !matches!(legacy.try_exists(), Ok(false)) {
     return legacy.join(sub_item);
   }
   // The XDG Base Directory specification ignores a relative value.
@@ -386,6 +387,28 @@ mod tests {
       get_app_data_dir_with_env(&env, "hv-database.db"),
       legacy.join("hv-database.db")
     );
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_app_data_keeps_a_legacy_directory_it_cannot_inspect() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let identifier = crate::infrastructure::app_identity::get_identifier();
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(config.join(&identifier)).unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root can search any directory, so the state under test cannot arise.
+    let inspectable = config.join(&identifier).try_exists().is_ok();
+    let env = linux_env(home.path(), home.path().join("xdg-config").to_str());
+    let resolved = get_app_data_dir_with_env(&env, "settings.json");
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if inspectable {
+      return;
+    }
+
+    assert_eq!(resolved, config.join(identifier).join("settings.json"));
   }
 
   #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
