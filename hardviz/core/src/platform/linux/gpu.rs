@@ -1,10 +1,69 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::Path;
+
 use crate::enums::error::PlatformError;
-use crate::infrastructure;
-use crate::infrastructure::providers::drm_sys::GpuVendor;
+use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
+use crate::infrastructure::providers::nvml_provider::{self, NvidiaReadings};
+use crate::infrastructure::providers::{hwmon, lspci};
 use crate::models;
 
+/// The sysfs mount the public entries read. Each passes it to an `_at`
+/// function that takes the sysfs root, so tests and captured trees can
+/// stand in for it.
+const SYSFS: &str = "/sys";
+
+/// The GPU sources other than sysfs: `lspci`, `intel_gpu_top` and NVML.
+/// The public entries use [`SystemGpuTools`]; tests stand in recorded output.
+trait GpuTools: Clone + Send + Sync + 'static {
+  /// Run `lspci -vmm -D` and return its output.
+  fn lspci_output(&self) -> Option<String>;
+  /// The `lspci -vmm -D` output, reused across samples.
+  fn cached_lspci_output(&self) -> impl Future<Output = Option<&str>> + Send;
+  /// The render-engine busy ratio from `intel_gpu_top`.
+  fn intel_gpu_usage(&self) -> impl Future<Output = Result<f64, String>> + Send;
+  /// NVML readings by PCI address, as [`nvml_provider::sample`] returns them.
+  fn nvidia_readings(
+    &self,
+    pci_addresses: Vec<String>,
+    pci_only_addresses: &[String],
+  ) -> impl Future<Output = HashMap<String, NvidiaReadings>> + Send;
+}
+
+#[derive(Clone, Copy)]
+struct SystemGpuTools;
+
+impl GpuTools for SystemGpuTools {
+  fn lspci_output(&self) -> Option<String> {
+    lspci::get_lspci_vmm_output()
+  }
+
+  async fn cached_lspci_output(&self) -> Option<&str> {
+    lspci_output_cached().await
+  }
+
+  async fn intel_gpu_usage(&self) -> Result<f64, String> {
+    drm_sys::get_intel_gpu_usage().await
+  }
+
+  async fn nvidia_readings(
+    &self,
+    pci_addresses: Vec<String>,
+    pci_only_addresses: &[String],
+  ) -> HashMap<String, NvidiaReadings> {
+    nvml_provider::sample(pci_addresses, pci_only_addresses).await
+  }
+}
+
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
-  let cards = infrastructure::providers::drm_sys::get_card_ids()
+  get_gpu_usage_at(Path::new(SYSFS), &SystemGpuTools).await
+}
+
+async fn get_gpu_usage_at(
+  sys: &Path,
+  tools: &impl GpuTools,
+) -> Result<(f32, String), PlatformError> {
+  let cards = drm_sys::get_card_ids_at(sys)
     .await
     .map_err(PlatformError::fault)?;
 
@@ -12,15 +71,12 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
     // TODO Also handle Vendor ID detection in infrastructure layer
     match card.vendor_id.as_str() {
       "0x1002" => {
-        if let Ok(usage) =
-          infrastructure::providers::drm_sys::get_amd_gpu_usage(card.id).await
-        {
+        if let Ok(usage) = drm_sys::get_amd_gpu_usage_at(sys, card.id).await {
           return Ok(((usage * 100.0) as f32, "DRM (AMD)".to_string()));
         }
       }
       "0x8086" => {
-        if let Ok(usage) = infrastructure::providers::drm_sys::get_intel_gpu_usage().await
-        {
+        if let Ok(usage) = tools.intel_gpu_usage().await {
           return Ok(((usage * 100.0) as f32, "DRM (Intel)".to_string()));
         }
       }
@@ -39,21 +95,33 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
 /// every detected adapter. A device still gets a named row when readings
 /// are unavailable.
 pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, PlatformError> {
-  use infrastructure::providers::nvml_provider;
+  get_gpu_info_at(Path::new(SYSFS), &SystemGpuTools).await
+}
+
+async fn get_gpu_info_at(
+  sys: &Path,
+  tools: &impl GpuTools,
+) -> Result<Vec<models::hardware::GraphicInfo>, PlatformError> {
   use tokio::task::JoinSet;
 
-  let cards = drm_cards();
-  let pci_only =
-    pci_only_nvidia_addresses(&cards, nvml_provider::pci_display_addresses());
+  let cards = drm_cards(sys);
+  let pci_only = pci_only_nvidia_addresses(
+    &cards,
+    nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
+  );
   let mut join_set = JoinSet::new();
 
   for card in cards {
+    let sys = sys.to_path_buf();
+    let tools = tools.clone();
     join_set.spawn(async move {
       match card.vendor {
-        GpuVendor::Amd => get_amd_graphic_info(&card).await.ok(),
+        GpuVendor::Amd => get_amd_graphic_info(&sys, &card, &tools).await.ok(),
         GpuVendor::Intel => get_intel_graphic_info(card.id).await.ok(),
         // A named row with unsupported values, not a missing row.
-        GpuVendor::Nvidia | GpuVendor::Unknown => Some(get_generic_graphic_info(&card)),
+        GpuVendor::Nvidia | GpuVendor::Unknown => {
+          Some(get_generic_graphic_info(&card, &tools))
+        }
       }
       .map(|info| (card.id, info)) // Attach card_id for sorting
     });
@@ -87,21 +155,29 @@ pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, Platfo
   Ok(inventory)
 }
 
+/// The model `lspci` reports for the display function at `address`. Runs
+/// `lspci` for every call.
+fn lspci_model(
+  tools: &impl GpuTools,
+  address: &str,
+  with_vendor: bool,
+) -> Option<String> {
+  lspci::parse_gpu_model_by_bdf(&tools.lspci_output()?, address, with_vendor)
+}
+
 async fn get_amd_graphic_info(
+  sys: &Path,
   card: &DrmCard,
+  tools: &impl GpuTools,
 ) -> Result<models::hardware::GraphicInfo, PlatformError> {
   let card_id = card.id;
-  let lspci_model = card.pci_address.as_deref().and_then(|address| {
-    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(address, false)
-  });
-  let identity = resolve_card_identity(
-    infrastructure::providers::drm_sys::GpuVendor::Amd,
-    card_id,
-    lspci_model.as_deref(),
-  );
+  let lspci_model = card
+    .pci_address
+    .as_deref()
+    .and_then(|address| lspci_model(tools, address, false));
+  let identity = resolve_card_identity(GpuVendor::Amd, card_id, lspci_model.as_deref());
 
-  let memory_total =
-    infrastructure::providers::drm_sys::read_vram_total_bytes(card_id).unwrap_or(0);
+  let memory_total = drm_sys::read_vram_total_bytes_at(sys, card_id).unwrap_or(0);
 
   Ok(models::hardware::GraphicInfo {
     id: format!("card{card_id}"),
@@ -132,14 +208,15 @@ pub async fn get_intel_graphic_info(
 
 /// Inventory entry for a generic DRM card, named through `lspci` like the AMD path, with
 /// clock and memory reported as unsupported rather than invented.
-fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
+fn get_generic_graphic_info(
+  card: &DrmCard,
+  tools: &impl GpuTools,
+) -> models::hardware::GraphicInfo {
   let card_id = card.id;
-  let lspci_model = card.pci_address.as_deref().and_then(|address| {
-    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(
-      address,
-      lspci_names_vendor(card.vendor),
-    )
-  });
+  let lspci_model = card
+    .pci_address
+    .as_deref()
+    .and_then(|address| lspci_model(tools, address, lspci_names_vendor(card.vendor)));
   let identity = resolve_card_identity(card.vendor, card_id, lspci_model.as_deref());
 
   models::hardware::GraphicInfo {
@@ -157,19 +234,23 @@ fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
 /// the App-side boundary.
 pub async fn get_gpu_temperature()
 -> Result<Vec<models::hardware::NameValue>, PlatformError> {
-  let cards = infrastructure::providers::drm_sys::get_all_card_ids();
+  get_gpu_temperature_at(Path::new(SYSFS))
+}
+
+fn get_gpu_temperature_at(
+  sys: &Path,
+) -> Result<Vec<models::hardware::NameValue>, PlatformError> {
+  let drm_class = sys.join("class/drm");
+  let cards = drm_sys::get_all_card_ids_at(sys);
   let mut all_temps: Vec<models::hardware::NameValue> = Vec::new();
 
   for card_id in cards {
     // Only read hwmon for AMD GPUs (vendor 0x1002)
-    if infrastructure::providers::drm_sys::detect_gpu_vendor(card_id)
-      != infrastructure::providers::drm_sys::GpuVendor::Amd
-    {
+    if drm_sys::detect_gpu_vendor_at(sys, card_id) != GpuVendor::Amd {
       continue;
     }
 
-    if let Ok(temps) = infrastructure::providers::hwmon::read_hwmon_temperatures(card_id)
-    {
+    if let Ok(temps) = hwmon::read_hwmon_temperatures_at(&drm_class, card_id) {
       for temp in temps {
         all_temps.push(models::hardware::NameValue {
           name: temp.name,
@@ -190,22 +271,29 @@ pub async fn get_gpu_temperature()
 
 /// Collect GPU metrics for DRM cards and PCI-only NVIDIA display functions.
 pub async fn sample_gpus() -> Vec<models::GpuSample> {
-  use infrastructure::providers::{drm_sys, hwmon, lspci, nvml_provider};
+  sample_gpus_at(Path::new(SYSFS), &SystemGpuTools).await
+}
 
+async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSample> {
   let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
-  let cards = drm_cards();
-  let nvml_addresses = nvml_pci_addresses(&cards, drm_sys::pci_runtime_suspended);
-  let pci_only =
-    pci_only_nvidia_addresses(&cards, nvml_provider::pci_display_addresses());
+  let drm_class = sys.join("class/drm");
+  let cards = drm_cards(sys);
+  let nvml_addresses = nvml_pci_addresses(&cards, |address| {
+    drm_sys::pci_runtime_suspended_at(sys, address)
+  });
+  let pci_only = pci_only_nvidia_addresses(
+    &cards,
+    nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
+  );
 
   // Keep lspci on the existing DRM paths. PCI-only inventory is based on
   // cached kernel attributes and does not need a PCI configuration scan.
   let lspci_output = if cards.iter().any(|card| card.vendor != GpuVendor::Intel) {
-    lspci_output_cached().await
+    tools.cached_lspci_output().await
   } else {
     None
   };
-  let mut nvidia_samples = nvml_provider::sample(nvml_addresses, &pci_only).await;
+  let mut nvidia_samples = tools.nvidia_readings(nvml_addresses, &pci_only).await;
 
   for card in &cards {
     let card_id = card.id;
@@ -222,17 +310,18 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
 
     let (usage, temperature) = match vendor {
       GpuVendor::Amd => {
-        let usage = drm_sys::get_amd_gpu_usage(u32::from(card_id))
+        let usage = drm_sys::get_amd_gpu_usage_at(sys, u32::from(card_id))
           .await
           .map(|u| (u * 100.0) as f32)
           .ok();
-        let temperature = hwmon::read_hwmon_temperatures(card_id)
+        let temperature = hwmon::read_hwmon_temperatures_at(&drm_class, card_id)
           .ok()
           .and_then(|temps| select_headline_hwmon_temperature(&temps));
         (usage, temperature)
       }
       GpuVendor::Intel => {
-        let usage = drm_sys::get_intel_gpu_usage()
+        let usage = tools
+          .intel_gpu_usage()
           .await
           .map(|u| (u * 100.0) as f32)
           .ok();
@@ -308,15 +397,13 @@ struct DrmCard {
   pci_address: Option<String>,
 }
 
-fn drm_cards() -> Vec<DrmCard> {
-  use infrastructure::providers::drm_sys;
-
-  drm_sys::get_all_card_ids()
+fn drm_cards(sys: &Path) -> Vec<DrmCard> {
+  drm_sys::get_all_card_ids_at(sys)
     .into_iter()
     .map(|id| DrmCard {
       id,
-      vendor: drm_sys::detect_gpu_vendor(id),
-      pci_address: drm_sys::get_card_pci_address(id),
+      vendor: drm_sys::detect_gpu_vendor_at(sys, id),
+      pci_address: drm_sys::get_card_pci_address_at(sys, id),
     })
     .collect()
 }
@@ -366,7 +453,7 @@ fn pci_only_nvidia_name(address: &str) -> String {
 
 fn pci_only_nvidia_sample(
   address: &str,
-  readings: Option<infrastructure::providers::nvml_provider::NvidiaReadings>,
+  readings: Option<NvidiaReadings>,
 ) -> models::GpuSample {
   let source = if readings.is_some() { "NVML" } else { "PCI" };
   let readings = readings.unwrap_or_default();
@@ -411,7 +498,7 @@ async fn lspci_output_cached() -> Option<&'static str> {
 
   OUTPUT
     .get_or_try_init(|| async {
-      tokio::task::spawn_blocking(infrastructure::providers::lspci::get_lspci_vmm_output)
+      tokio::task::spawn_blocking(lspci::get_lspci_vmm_output)
         .await
         .ok()
         .flatten()
@@ -445,8 +532,8 @@ fn disambiguate_duplicate_names<'a>(
 /// Whether the `lspci` name must carry the vendor: only for a vendor this
 /// module cannot name itself.
 #[cfg(any(target_os = "linux", test))]
-fn lspci_names_vendor(vendor: infrastructure::providers::drm_sys::GpuVendor) -> bool {
-  vendor == infrastructure::providers::drm_sys::GpuVendor::Unknown
+fn lspci_names_vendor(vendor: GpuVendor) -> bool {
+  vendor == GpuVendor::Unknown
 }
 
 /// How one DRM card presents itself, resolved from the vendor alone so a
@@ -472,12 +559,10 @@ struct CardIdentity {
 /// inventory.
 #[cfg(any(target_os = "linux", test))]
 fn resolve_card_identity(
-  vendor: infrastructure::providers::drm_sys::GpuVendor,
+  vendor: GpuVendor,
   card_id: u8,
   lspci_model: Option<&str>,
 ) -> CardIdentity {
-  use crate::infrastructure::providers::drm_sys::GpuVendor;
-
   match vendor {
     GpuVendor::Amd => CardIdentity {
       name: lspci_model.map_or_else(

@@ -5,9 +5,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// The sysfs mount the public entries read. Each passes it to an `_at`
-/// function that takes the sysfs root, so tests and captured trees can
-/// stand in for it.
+/// The sysfs mount [`pci_runtime_suspended`] reads. The other entries take
+/// the sysfs root, so tests and captured trees can stand in for it.
 const SYSFS: &str = "/sys";
 
 /// `class/drm/card{N}/device` under the sysfs root `sys`: the card's link to
@@ -29,14 +28,9 @@ pub struct CardInfo {
   pub vendor_id: String,
 }
 
-///
-/// Enumerate all `card*` in `/sys/class/drm/` and return card IDs
-///
-pub async fn get_card_ids() -> Result<Vec<CardInfo>, String> {
-  get_card_ids_at(Path::new(SYSFS)).await
-}
-
-async fn get_card_ids_at(sys: &Path) -> Result<Vec<CardInfo>, String> {
+/// Read the vendor id of `card0` to `card9` in `class/drm/` under the sysfs
+/// root `sys`.
+pub(crate) async fn get_card_ids_at(sys: &Path) -> Result<Vec<CardInfo>, String> {
   use tokio::task::JoinSet;
 
   let mut join_set = JoinSet::new();
@@ -69,11 +63,10 @@ async fn get_card_ids_at(sys: &Path) -> Result<Vec<CardInfo>, String> {
   Ok(cards)
 }
 
-pub async fn get_amd_gpu_usage(card_id: u32) -> Result<f64, String> {
-  get_amd_gpu_usage_at(Path::new(SYSFS), card_id).await
-}
-
-async fn get_amd_gpu_usage_at(sys: &Path, card_id: u32) -> Result<f64, String> {
+pub(crate) async fn get_amd_gpu_usage_at(
+  sys: &Path,
+  card_id: u32,
+) -> Result<f64, String> {
   let path = card_device(sys, card_id).join("gpu_busy_percent");
   let content = tokio::fs::read_to_string(&path)
     .await
@@ -337,12 +330,9 @@ fn parse_drm_card_id(name: &str) -> Option<u8> {
   suffix.parse::<u8>().ok()
 }
 
-/// Enumerate all `card*` in `/sys/class/drm/` and return card IDs
-pub fn get_all_card_ids() -> Vec<u8> {
-  get_all_card_ids_at(Path::new(SYSFS))
-}
-
-fn get_all_card_ids_at(sys: &Path) -> Vec<u8> {
+/// Enumerate all `card*` in `class/drm/` under the sysfs root `sys` and
+/// return card IDs
+pub(crate) fn get_all_card_ids_at(sys: &Path) -> Vec<u8> {
   let mut ids = vec![];
 
   if let Ok(entries) = fs::read_dir(sys.join("class/drm")) {
@@ -359,20 +349,12 @@ fn get_all_card_ids_at(sys: &Path) -> Vec<u8> {
   ids
 }
 
-pub fn read_vram_total_bytes(card_id: u8) -> Option<u64> {
-  read_vram_total_bytes_at(Path::new(SYSFS), card_id)
-}
-
-fn read_vram_total_bytes_at(sys: &Path, card_id: u8) -> Option<u64> {
+pub(crate) fn read_vram_total_bytes_at(sys: &Path, card_id: u8) -> Option<u64> {
   let path = card_device(sys, card_id).join("mem_info_vram_total");
   fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
 }
 
-pub fn detect_gpu_vendor(card_id: u8) -> GpuVendor {
-  detect_gpu_vendor_at(Path::new(SYSFS), card_id)
-}
-
-fn detect_gpu_vendor_at(sys: &Path, card_id: u8) -> GpuVendor {
+pub(crate) fn detect_gpu_vendor_at(sys: &Path, card_id: u8) -> GpuVendor {
   match fs::read_to_string(card_device(sys, card_id).join("vendor")) {
     Ok(vendor_id) => match vendor_id.trim() {
       "0x10de" => GpuVendor::Nvidia, // NVIDIA
@@ -385,11 +367,7 @@ fn detect_gpu_vendor_at(sys: &Path, card_id: u8) -> GpuVendor {
 }
 
 /// Read a DRM card's full PCI address, including its domain, from its device link.
-pub(crate) fn get_card_pci_address(card_id: u8) -> Option<String> {
-  get_card_pci_address_at(Path::new(SYSFS), card_id)
-}
-
-fn get_card_pci_address_at(sys: &Path, card_id: u8) -> Option<String> {
+pub(crate) fn get_card_pci_address_at(sys: &Path, card_id: u8) -> Option<String> {
   let link = fs::read_link(card_device(sys, card_id)).ok()?;
   parse_pci_address_from_device_link(link.to_str()?).map(str::to_ascii_lowercase)
 }
@@ -399,7 +377,7 @@ pub(crate) fn pci_runtime_suspended(address: &str) -> bool {
   pci_runtime_suspended_at(Path::new(SYSFS), address)
 }
 
-fn pci_runtime_suspended_at(sys: &Path, address: &str) -> bool {
+pub(crate) fn pci_runtime_suspended_at(sys: &Path, address: &str) -> bool {
   let status = sys
     .join("bus/pci/devices")
     .join(address)

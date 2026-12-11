@@ -12,15 +12,6 @@ pub fn get_lspci_vmm_output() -> Option<String> {
   Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Look up a GPU model name by its full PCI address.
-///
-/// Note: forks `lspci` on each call. For hot loops, prefer calling
-/// [`get_lspci_vmm_output`] once and then [`parse_gpu_model_by_bdf`] per card.
-pub fn get_gpu_model_from_lspci_by_bdf(bdf: &str, with_vendor: bool) -> Option<String> {
-  let stdout = get_lspci_vmm_output()?;
-  parse_gpu_model_by_bdf(&stdout, bdf, with_vendor)
-}
-
 /// Extract the model name of the display controller at the given full PCI
 /// address from `lspci -vmm -D` output.
 ///

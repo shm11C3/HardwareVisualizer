@@ -23,12 +23,9 @@ const DEVICE_WORKER_LIMIT: usize = 2;
 static DEVICE_WORKERS: DeviceWorkers = DeviceWorkers::new();
 
 /// List display functions already bound to the NVIDIA driver, including
-/// compute GPUs whose NVIDIA DRM module is absent.
-pub(crate) fn pci_display_addresses() -> Vec<String> {
-  pci_display_addresses_at(Path::new(PCI_SYSFS))
-}
-
-fn pci_display_addresses_at(pci: &Path) -> Vec<String> {
+/// compute GPUs whose NVIDIA DRM module is absent, from `pci`, which is
+/// `/sys/bus/pci` on a running system.
+pub(crate) fn pci_display_addresses_at(pci: &Path) -> Vec<String> {
   let Ok(entries) = fs::read_dir(pci.join("drivers/nvidia")) else {
     return Vec::new();
   };
