@@ -584,6 +584,9 @@ jobs:
           # duckdb-archive is a default feature, so this job now compiles the
           # bundled DuckDB C++ build like the other feature jobs.
           expect-cpp: "true"
+          # The App library's rustc command line is too long for sccache on
+          # Windows; see the wrap-rustc input of cache-sccache.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
           bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
           endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -852,6 +855,9 @@ jobs:
           # bundled DuckDB; route the MSVC C/C++ invocations through sccache
           # like the other feature jobs.
           expect-cpp: "true"
+          # The App library's rustc command line is too long for sccache on
+          # Windows; see the wrap-rustc input of cache-sccache.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
 
       - name: Prepare frontendDist placeholder
         if: ${{ github.event_name == 'pull_request' && needs.change-detection.outputs.tauri-deps-changed != 'true' }}
@@ -931,6 +937,9 @@ jobs:
           # bundled DuckDB; route the MSVC C/C++ invocations through sccache
           # like the other feature jobs.
           expect-cpp: "true"
+          # The App library's rustc command line is too long for sccache on
+          # Windows; see the wrap-rustc input of cache-sccache.
+          wrap-rustc: "false"
 
       # pwsh, not bash: cache-sccache's expect-cpp initialises the MSVC
       # environment (VCINSTALLDIR), after which rustc takes `link.exe` from PATH,

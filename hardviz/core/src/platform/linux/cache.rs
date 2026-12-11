@@ -24,11 +24,19 @@ where
 
   let cache_time = wrapper.timestamp / 1000;
 
-  if now - cache_time <= MAX_AGE_SECS {
+  if is_fresh(now, cache_time) {
     Ok(wrapper.data)
   } else {
     Err(std::io::Error::other("Cache expired"))
   }
+}
+
+/// A cache written in the future (the clock moved back since) has no
+/// known age, so it is treated as expired.
+fn is_fresh(now_secs: u64, cache_secs: u64) -> bool {
+  now_secs
+    .checked_sub(cache_secs)
+    .is_some_and(|age| age <= MAX_AGE_SECS)
 }
 
 /// Save data to cache
@@ -60,4 +68,17 @@ pub fn get_memory_cache_path() -> std::path::PathBuf {
     .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
     .join("hardware_visualizer")
     .join("memory_info.json")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cache_age_is_checked_without_overflow() {
+    assert!(is_fresh(1_000, 1_000));
+    assert!(is_fresh(1_000 + MAX_AGE_SECS, 1_000));
+    assert!(!is_fresh(1_001 + MAX_AGE_SECS, 1_000));
+    assert!(!is_fresh(1_000, 1_001));
+  }
 }
