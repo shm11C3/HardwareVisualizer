@@ -3,19 +3,30 @@ use crate::models::external_component_guidance::all_storage_health_signal_names;
 use crate::models::hardware::SmartDiskInfo;
 use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome};
 use std::fs;
+use std::path::Path;
+use std::process::Output;
 
 pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
   get_smart_info_with_guidance().disks
 }
 
 pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  match smartctl::collect_smart_info_from_scan() {
+  get_smart_info_with_guidance_at(Path::new("/dev"), &smartctl::run_smartctl)
+}
+
+/// Asks `run_smartctl` (`smartctl <args>`) to scan for disks and, when the
+/// scan finds none it can read, tries the whole disks named under `dev`.
+fn get_smart_info_with_guidance_at(
+  dev: &Path,
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> SmartInfoCollectionOutcome {
+  match smartctl::collect_smart_info_from_scan_with(run_smartctl) {
     Ok(disks) => SmartInfoCollectionOutcome {
       disks: Ok(disks),
       guidance_candidates: Vec::new(),
     },
     Err(scan_error) => {
-      let devices = linux_device_candidates();
+      let devices = linux_device_candidates(dev);
       if devices.is_empty() {
         return SmartInfoCollectionOutcome {
           disks: Err(scan_error.clone()),
@@ -29,7 +40,7 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
         };
       }
 
-      match smartctl::collect_smart_info_from_devices(&devices) {
+      match smartctl::collect_smart_info_from_devices_with(&devices, run_smartctl) {
         Ok(disks) => SmartInfoCollectionOutcome {
           disks: Ok(disks),
           guidance_candidates: Vec::new(),
@@ -54,8 +65,8 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
   }
 }
 
-fn linux_device_candidates() -> Vec<SmartctlDevice> {
-  let mut devices = fs::read_dir("/dev")
+fn linux_device_candidates(dev: &Path) -> Vec<SmartctlDevice> {
+  let mut devices = fs::read_dir(dev)
     .map(|entries| {
       entries
         .flatten()
@@ -64,7 +75,7 @@ fn linux_device_candidates() -> Vec<SmartctlDevice> {
           let name = name.to_string_lossy();
           let device_type = linux_smartctl_device_type(&name)?;
           Some(SmartctlDevice::new(
-            format!("/dev/{name}"),
+            dev.join(name.as_ref()).to_string_lossy(),
             device_type.map(ToOwned::to_owned),
           ))
         })
