@@ -95,14 +95,17 @@ install_appimage() {
 
   mkdir -p "$bin_dir" "$apps_dir"
   install -m 755 "$appimage" "$target"
+  # Desktop Entry Exec value: quote the path, backslash-escape \ " ` $ inside
+  # the quotes, double every backslash for the string escape, and write % as %%.
+  exec_path=$(printf '%s' "$target" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')
   cat >"${apps_dir}/hardware-visualizer.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=HardwareVisualizer
 Comment=Hardware monitor with local history
-Exec=${target}
+Exec="${exec_path}"
 Icon=utilities-system-monitor
-Categories=Utility;System;Monitor;
+Categories=Utility;
 Terminal=false
 EOF
   say "Installed ${target}"

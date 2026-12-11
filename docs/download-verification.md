@@ -137,9 +137,9 @@ covered by GitHub Artifact Attestations, like the other release assets. To
 verify it before running it:
 
 ```bash
-curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh
-gh attestation verify install.sh -R shm11C3/HardwareVisualizer
-sh install.sh
+curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh &&
+  gh attestation verify install.sh -R shm11C3/HardwareVisualizer &&
+  sh install.sh
 ```
 
 The script downloads `SHA256SUMS.txt` and the package from the same release

@@ -130,9 +130,9 @@ GitHub Release には、Linux のワンコマンドインストールで使う `
 GitHub Artifact Attestations の対象です。実行前に検証する場合は次のとおりです。
 
 ```bash
-curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh
-gh attestation verify install.sh -R shm11C3/HardwareVisualizer
-sh install.sh
+curl -fsSLO https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/install.sh &&
+  gh attestation verify install.sh -R shm11C3/HardwareVisualizer &&
+  sh install.sh
 ```
 
 スクリプトは同じリリースから `SHA256SUMS.txt` とパッケージをダウンロードし、
