@@ -1,7 +1,10 @@
 reviews:
+  # Review is optional. CodeRabbit reviews a pull request only when asked with
+  # `@coderabbitai review`; review-orchestrator (.review-policy.yaml) decides which
+  # pull requests need one. `@coderabbitai approve` still records approval.
   auto_review:
-    enabled: true
-    auto_incremental_review: true
+    enabled: false
+    auto_incremental_review: false
     drafts: false
     base_branches:
       - "develop"
