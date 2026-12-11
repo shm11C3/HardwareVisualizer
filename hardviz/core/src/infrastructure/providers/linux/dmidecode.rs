@@ -8,10 +8,16 @@ pub(crate) struct DmidecodeOutput {
 }
 
 pub(crate) async fn get_raw_dmidecode() -> Result<DmidecodeOutput, String> {
-  let output = std::process::Command::new("pkexec")
-    .args(["dmidecode", "--type", "memory", "--type", "127"])
-    .output()
-    .map_err(|e| format!("Failed to execute pkexec dmidecode: {e}"))?;
+  // pkexec waits for the user to answer the polkit authentication dialog,
+  // so the wait runs on the blocking pool, not on a runtime worker.
+  let output = tokio::task::spawn_blocking(|| {
+    std::process::Command::new("pkexec")
+      .args(["dmidecode", "--type", "memory", "--type", "127"])
+      .output()
+  })
+  .await
+  .map_err(|e| format!("pkexec dmidecode worker failed: {e}"))?
+  .map_err(|e| format!("Failed to execute pkexec dmidecode: {e}"))?;
 
   if output.status.success() {
     Ok(DmidecodeOutput {

@@ -94,5 +94,21 @@ decision lens.
   Shared App test setup may remain under `hardviz/app/src/_tests/`; integration
   tests should cover cross-module contracts rather than duplicating unit tests.
 - Prefer testing pure functions. Extract platform-dependent logic into pure helpers where practical.
+- A Linux provider that reads `/sys`, `/proc` or `/dev`, or runs a command
+  (`ip`, `lspci`, `dmidecode`, ...), takes the root path or a command runner
+  as an argument, as `nct6687_hwmon::sample_at(sysfs: &Path)` does, and its
+  tests call that production function on a fixture directory or a fake
+  runner. A wrapper that passes the real `/sys` or the real command holds no
+  logic of its own.
+- Never re-implement the code under test inside a test module. A test that
+  calls its own copy of a parser passes whatever the production parser does.
+- A fixture that stands for kernel, firmware or tool output is copied from a
+  real capture, not written from memory, and names its source (machine,
+  kernel or tool version) beside it. Where no capture exists, such as an
+  Experimental sensor scope on hardware the project cannot access
+  ([ADR 0011](../../docs/adr/0011-experimental-sensor-enablement.md)), a
+  synthetic fixture is allowed; it says it is synthetic and names the
+  specification or published source it follows. Lesson:
+  [LRN-20261211](../../docs/agents/lessons/test-linux-providers-through-their-real-entry.md).
 - To find Core logic a change leaves untested, run cargo-mutants on the diff as
   described in `docs/development/mutation-testing.md`.

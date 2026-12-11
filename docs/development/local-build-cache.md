@@ -147,7 +147,15 @@ units, about 9 minutes of the 13 to 14 minute cold build in run
 34850128330) is keyed on preprocessed source, flags and compiler in the
 three `duckdb-archive` jobs. Non-incremental Rust dependency crates are
 cached the same way in every job that wires this action in, DuckDB feature
-or not; workspace crates are passed through. The action resets sccache's
+or not; workspace crates are passed through. The exception is the Windows
+legs of `test-tauri`, `test-build` and `test-windows-installer`, which set
+the action's `wrap-rustc: false`: the App library's rustc command line
+carries one `-L dependency=` per dependency, exceeds Windows' 32,767-character
+limit, and sccache fails to spawn rustc from the argfile Cargo hands it
+(os error 206,
+[mozilla/sccache#3053](https://github.com/mozilla/sccache/issues/3053),
+open). Those legs keep the C/C++ wrapper, so DuckDB still comes from the
+cache. The action resets sccache's
 counters immediately before the caller compiles, then records backend, target
 cache status, Rust/C++ hits and misses, and cache errors as JSON plus a job
 summary in its post step. It warns when configured R2 credentials do not

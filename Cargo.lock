@@ -2228,6 +2228,7 @@ dependencies = [
  "hardviz-persistence",
  "hmac 0.13.0",
  "image",
+ "libloading 0.9.1",
  "mockall",
  "objc2",
  "objc2-app-kit",
