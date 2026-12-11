@@ -2,7 +2,7 @@
 //! by SPD identity confirmation.
 //!
 //! Implemented from docs/specs/sensors/memory-ddr5-sole-module-spd5118.md
-//! revision 2 (commit 6de8014f086381d6f1aabef0621be5780ede67a3).
+//! revision 3 (commit b7a27065).
 //!
 //! The route never opens a bus device, scans, binds, selects a page or reads
 //! alarm attributes. It reads the client's own read-only `eeprom` slice and the
@@ -74,22 +74,29 @@ enum Socket {
   Populated,
 }
 
-/// Size 0 is rendered as no installed module. Any other value must be a known
-/// nonzero size; an unknown size cannot be placed on either side.
+/// Unit spellings of a known nonzero `Size` value, matched with exact case.
+/// Up to dmidecode 3.6 the decoder prints the first four, from 3.7 the last
+/// four. Both name the same 1024-based steps and both are accepted on every
+/// decoder version (spec rev 3, "Size values").
+const SIZE_UNITS: [&str; 8] = ["kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"];
+
+/// Classifies the value of the line named exactly `Size`, byte for byte and
+/// without trimming. `No Module Installed` is an empty socket. A known nonzero
+/// size is a decimal integer from 1 to 2,147,483,647 without sign or leading
+/// zero, one space and one of [`SIZE_UNITS`]. `None` is an unknown size, which
+/// cannot be placed on either side: `Unknown`, any `0` size, a missing line
+/// and every other value.
 fn socket(dimm: &Dimm<'_>) -> Option<Socket> {
   let size = dimm.size?;
   if size == "No Module Installed" {
     return Some(Socket::Empty);
   }
   let (amount, unit) = size.split_once(' ')?;
-  if amount.is_empty()
-    || !amount.bytes().all(|byte| byte.is_ascii_digit())
-    || amount.parse::<u64>().ok()? == 0
-    || !matches!(unit, "kB" | "MB" | "GB" | "TB")
-  {
-    return None;
-  }
-  Some(Socket::Populated)
+  let known = !amount.starts_with('0')
+    && amount.bytes().all(|byte| byte.is_ascii_digit())
+    && amount.parse::<i32>().is_ok_and(|amount| amount > 0)
+    && SIZE_UNITS.contains(&unit);
+  known.then_some(Socket::Populated)
 }
 
 /// Across every array exactly one Type 17 is populated and the rest are empty.
@@ -590,6 +597,155 @@ mod tests {
       fixture.collect_sole(&with_locators(Some("<bad index>"), Some("Not Specified"))),
       labelled("<bad index>")
     );
+  }
+
+  // Size fixtures below are synthetic: the first fixture row's records with
+  // the decoder `Size` line rewritten, not dumps from a real system. They
+  // follow spec rev 3 "Size values" and "Synthetic fixture acceptance".
+
+  /// The first fixture row's records with the given `Size` value. `None`
+  /// omits the line.
+  fn with_size(size: Option<&str>) -> String {
+    let line = size.map_or_else(String::new, |value| format!("\tSize: {value}\n"));
+    INVENTORY.replace("\tSize: 8 GB\n", &line)
+  }
+
+  /// The first fixture row's array declaring two devices: the populated
+  /// record with Size `8 GiB` and a second Type 17 with the given Size.
+  fn with_second_socket(size: &str) -> String {
+    let two_slots =
+      with_size(Some("8 GiB")).replace("Number Of Devices: 1", "Number Of Devices: 2");
+    format!(
+      "{two_slots}\nHandle 0x0011, DMI type 17, 92 bytes\nMemory Device\n\tArray Handle: 0x000F\n\tSize: {size}\n"
+    )
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", row "Size `8 GiB` (dmidecode
+  // 3.7 rendering), with a `Volatile Size: 8 GiB` line in the same record".
+  #[test]
+  fn size_a_binary_prefix_size_beside_a_volatile_size_line_is_populated() {
+    let (fixture, _) = sole_client();
+    let records = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: 8 GiB\n\tVolatile Size: 8 GiB\n\tNon-Volatile Size: None\n",
+    );
+    assert_eq!(fixture.collect_sole(&records), labelled("DIMM 0"));
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", rows "Size `8 GB` (rendering
+  // before 3.7)" and "Size `512 KiB`, `1536 MiB`, `31 GiB`, `32767 MiB`,
+  // `1536 GiB`, `2 TiB`, `512 kB`, `8192 MB` or `2 TB`". The largest integer
+  // the decoder prints (spec "Size values", Extended Size) is also known.
+  #[test]
+  fn size_every_known_nonzero_rendering_in_either_unit_set_is_populated() {
+    let (fixture, _) = sole_client();
+    for size in [
+      "8 GB",
+      "8 GiB",
+      "512 KiB",
+      "1536 MiB",
+      "31 GiB",
+      "32767 MiB",
+      "1536 GiB",
+      "2 TiB",
+      "512 kB",
+      "8192 MB",
+      "2 TB",
+      "2147483647 MiB",
+    ] {
+      assert_eq!(
+        fixture.collect_sole(&with_size(Some(size))),
+        labelled("DIMM 0"),
+        "{size:?}"
+      );
+    }
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", row "Size `Unknown`, `0 KiB`,
+  // `0 kB`, `0 TiB` or `0 TB`". Unavailable, ordinary inventory preserved.
+  #[test]
+  fn size_unknown_and_zero_sizes_fail_the_gate() {
+    let (fixture, _) = sole_client();
+    for size in ["Unknown", "0 KiB", "0 kB", "0 TiB", "0 TB"] {
+      let records = with_size(Some(size));
+      assert_eq!(
+        fixture.collect_sole(&records),
+        DimmTemperature::Unavailable,
+        "{size:?}"
+      );
+      assert_eq!(parse_dmidecode_memory_info(&records).total_slots, 1);
+    }
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", rows "Size `8 gib`, `8 GIB`,
+  // `8 Gb`, `8.0 GiB`, `8GiB`, `8␠␠GiB`, `08 GiB`, `+8 GiB`, `8 GiB␠`,
+  // `␠8 GiB`, `8 PiB`, `8 bytes`, `2147483648 MiB` or empty" and "the
+  // populated record has no `Size` line". Spec rev 3 "Size values":
+  // leading zeros, a sign and values above 2,147,483,647 are unknown in
+  // either unit set.
+  #[test]
+  fn size_any_other_rendering_or_a_missing_size_line_fails_the_gate() {
+    let (fixture, _) = sole_client();
+    for size in [
+      Some("8 gib"),
+      Some("8 GIB"),
+      Some("8 Gb"),
+      Some("8.0 GiB"),
+      Some("8GiB"),
+      Some("8  GiB"),
+      Some("08 GiB"),
+      Some("+8 GiB"),
+      Some("8 GiB "),
+      Some(" 8 GiB"),
+      Some("8 PiB"),
+      Some("8 bytes"),
+      Some("2147483648 MiB"),
+      Some(""),
+      // The same integer rules hold for the spelling before 3.7.
+      Some("08 GB"),
+      Some("+8 GB"),
+      Some("2147483648 MB"),
+      None,
+    ] {
+      assert_eq!(
+        fixture.collect_sole(&with_size(size)),
+        DimmTemperature::Unavailable,
+        "{size:?}"
+      );
+    }
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", rows "the array declares two
+  // devices and has a second Type 17 with Size `No Module Installed`; the
+  // populated record has Size `8 GiB`" and "the second Type 17 has Size
+  // `Unknown`".
+  #[test]
+  fn size_a_second_socket_must_be_empty_rather_than_unknown() {
+    let (fixture, _) = sole_client();
+    assert_eq!(
+      fixture.collect_sole(&with_second_socket("No Module Installed")),
+      labelled("DIMM 0")
+    );
+    assert_eq!(
+      fixture.collect_sole(&with_second_socket("Unknown")),
+      DimmTemperature::Unavailable
+    );
+  }
+
+  // Spec rev 3 "Synthetic fixture acceptance", row "One array with one Type
+  // 17 whose `Size` is `No Module Installed` and whose `Volatile Size` is
+  // `8 GiB`": only the `Size` line counts, so no module is populated and no
+  // reading is published. A system without a populated module is outside the
+  // route's scope, reported as `Unsupported` like the existing empty-socket
+  // case in `requires_exactly_one_populated_ddr5_record_in_a_consistent_inventory`.
+  #[test]
+  fn size_a_volatile_size_line_never_populates_an_empty_socket() {
+    let (fixture, _) = sole_client();
+    let records = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: No Module Installed\n\tVolatile Size: 8 GiB\n",
+    );
+    assert_eq!(fixture.collect_sole(&records), DimmTemperature::Unsupported);
   }
 
   // Spec rev 2 "Locator values": every value other than the two exact
