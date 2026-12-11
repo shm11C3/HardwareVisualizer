@@ -68,7 +68,10 @@ Separate discovery from verification so review converges on approval.
 ### Primary Review
 
 1. Let the configured automatic reviewers perform one primary review of the
-   published change.
+   published change. CodeRabbit does not review automatically: when
+   review-orchestrator labels the PR `risk:L3` or `risk:L4`, request its
+   primary review once with `@coderabbitai review`. Lower levels need no
+   CodeRabbit review.
 2. Collect automatic and human feedback before editing and keep a working
    record of each claim, evidence, decision, and owning boundary.
 3. Triage all accepted findings together and make one focused correction batch.
@@ -104,10 +107,10 @@ For review feedback, read and use
 After the correction batch:
 
 1. Run focused checks, then commit and push the complete correction batch.
-2. Let CodeRabbit's automatic incremental review and relevant CI inspect that
-   push.
-3. Treat the incremental review as verification of the primary-review
-   decisions and the correction diff, not as a new broad review.
+2. Let relevant CI and any automatic reviewer inspect that push. CodeRabbit
+   does not re-review pushes.
+3. Treat any later review as verification of the primary-review decisions and
+   the correction diff, not as a new broad review.
 4. Accept a later finding in this PR when it proves that a primary finding
    remains unresolved, that the correction introduced a regression, or that a
    newly discovered merge-blocking problem belongs to the current requirement
@@ -122,9 +125,8 @@ After the correction batch:
    separate Issue with the evidence, impact, and owning boundary, then link it
    from the review reply. Do not expand this PR. For a vulnerability, follow
    `SECURITY.md` and do not create a public Issue.
-7. If another correction is required, batch it and let the next push receive
-   automatic incremental review. If automatic review was paused or skipped,
-   request one with `@coderabbitai review`. Never use
+7. If another correction is required, batch it and push it. Do not request
+   another CodeRabbit review for a correction, and never use
    `@coderabbitai full review`.
 8. Once threads are resolved and CI passes, use `@coderabbitai approve` when
    needed and confirm GitHub records approval.

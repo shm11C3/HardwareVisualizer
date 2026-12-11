@@ -73,9 +73,11 @@ reasonable it sounds. `SUFFICIENT`: end the iteration, state the rationale.
 
 ## Reviewer Commands
 
-- `@coderabbitai review` is not a routine step: it starts a full re-review
-  over unchanged code — fuel for the loop. Reserve it for a push that
-  genuinely changes direction or scope.
+- `@coderabbitai review` is not a routine step: it spends the review quota
+  and, after a first review, re-reviews unchanged code — fuel for the loop.
+  Use it for the one primary review that a `risk:L3` or `risk:L4` PR needs
+  (see deliver-pull-request), or for a push that genuinely changes direction
+  or scope.
 - After `SUFFICIENT`, clear a stale `CHANGES_REQUESTED` with
   `@coderabbitai approve` (explicit write authorization as always). Approval
   is the outcome of the judgment, never the goal; do not use it to bypass
