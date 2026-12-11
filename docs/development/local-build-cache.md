@@ -118,9 +118,22 @@ but runner disk, linking, and test execution can still make a hit slow.
 
 `publish.yml` runs on tag pushes and manual `workflow_dispatch`; save-if is
 false for a tag push (not a branch ref) but a manual dispatch on `develop`
-does satisfy it. Either way its rust-cache step reuses `tauri-build`
-(populated by `ci.yml`'s `test-build` job on `develop`) instead of a
-job-specific key that a tag-triggered run could never save to.
+does satisfy it. Either way its rust-cache step reuses `tauri-build-release`
+(populated by `ci.yml`'s `test-build` job on `develop`, which builds the same
+`release` profile) instead of a job-specific key that a tag-triggered run could
+never save to.
+
+A key also has to stay with one Cargo profile, because each profile compiles
+into its own `target/` subdirectory. `test-build` used to share `tauri-build`
+between pull requests (`ci` profile) and `develop` pushes (`release` profile),
+and `test-windows-installer` (`ci` profile) used it too. Whichever finished
+first decided the profile the entry held; later runs got an exact hit and never
+saved again. In CI run 48710403452 `develop`'s Windows release build restored
+an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s. Pull
+requests and `test-windows-installer` now use `tauri-build-ci` and `develop`
+pushes use `tauri-build-release`. Because only `develop` saves, the
+`warm-tauri-build-ci-cache` job repeats the pull-request build there on every
+push so that `tauri-build-ci` has an entry to restore.
 
 ## CI caches the DuckDB C++ build with sccache, backed by Cloudflare R2
 
