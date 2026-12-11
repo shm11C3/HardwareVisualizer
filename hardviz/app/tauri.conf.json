@@ -58,8 +58,7 @@
           "intel-gpu-tools",
           "dmidecode",
           "lm-sensors",
-          "pkexec",
-          "policykit-1"
+          "pkexec"
         ],
         "files": {
           "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/deb/com.HardwareVisualizer.app.policy"
