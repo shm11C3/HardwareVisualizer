@@ -1,0 +1,8 @@
+default dev wg0 scope link metric 50 
+default via 192.168.1.1 dev eth0 metric 100 
+default via 10.0.100.1 dev eth0.100 metric 600 
+10.0.100.0/24 dev eth0.100 proto kernel scope link src 10.0.100.2 
+10.9.0.0/24 dev lab@one proto kernel scope link src 10.9.0.1 
+10.66.0.0/24 dev wg0 proto kernel scope link src 10.66.0.2 
+172.17.0.0/16 dev veth0 proto kernel scope link src 172.17.0.1 
+192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.42 
