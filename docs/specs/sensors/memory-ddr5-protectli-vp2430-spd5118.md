@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental read-only temperature for the single physical DIMM1 socket on Protectli VP2430 through an already-bound Linux SPD5118 endpoint and complete one-slot inventory. |
 | Issue phase | [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526) |
 
@@ -59,9 +59,12 @@ are transient.
    before reading sensor attributes. Require successful exit, empty stderr,
    no top-level decoder diagnostics, the linked Type 16/17 records and exactly
    one top-level Type 127 header with length 4 and decoded `End Of Table`
-   heading. Allow ordinary decoder version and source notices before the marker
-   and only whitespace after it in stdout. Reject a header alone, a substring
-   in a firmware field, an invalid formatted length, or a later emitted record.
+   heading. Before the first record allow only the
+   [accepted preamble lines](memory-ddr5-odroid-h4-spd5118.md#accepted-preamble-lines)
+   of the ODROID-H4 specification at rev 4, including its newer-SMBIOS notice
+   pair, and allow only whitespace after the marker in stdout. Reject a header
+   alone, a substring in a firmware field, an invalid formatted length, or a
+   later emitted record.
    The filtered output corroborates the emitted memory inventory through the
    decoded end-of-table marker. The decoder omits unselected types and stops at
    Type 127 for SMBIOS 3. Checking raw bytes beyond the marker or validating
@@ -99,3 +102,4 @@ are transient.
 | Rev | Date | Changes |
 | --- | --- | --- |
 | 1 | 2026-11-13 | Proposed transition to Implementation-ready for the exact physical DIMM1 route, with pinned producer and OS ownership evidence and fail-closed inventory requirements. Maintainer sign-off is pending in the proposing PR. |
+| 2 | 2026-12-11 | Replace "ordinary decoder version and source notices" with the closed list of accepted preamble lines in the ODROID-H4 specification at rev 4, which adds dmidecode's two-line newer-SMBIOS notice ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). No other change. Maintainer sign-off is pending in the proposing PR. |

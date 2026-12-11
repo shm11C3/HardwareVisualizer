@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 5 |
+| Revision | 6 |
 | Status | Draft — not implementation-ready |
 | Scope | Read-only research for DDR4 DIMMs that advertise a TSE2004av sensor and have an already bound Linux `jc42` and `ee1004` pair. Slot attribution remains disabled until the active firmware identity mechanism is established. |
 | Issue phase | [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526), [#2701](https://github.com/shm11C3/HardwareVisualizer/issues/2701) |
@@ -232,6 +232,13 @@ bounded stdout, stderr and exit status. Require success, empty stderr,
 the pinned version, the `Getting SMBIOS data from sysfs.` and
 `SMBIOS 3.x.y present.` banners (numeric minor and document revisions),
 and no fallback or decode diagnostics (S10).
+When the firmware's SMBIOS version is newer than the decoder supports,
+the decoder also prints on stdout, after the `SMBIOS` banner, the
+two-line newer-SMBIOS notice defined in the ODROID-H4 specification's
+[accepted preamble lines](memory-ddr5-odroid-h4-spd5118.md#accepted-preamble-lines)
+at rev 4. The pinned 3.5 decoder prints it for any version above
+`3.5.0`. It is a decoder notice, not a diagnostic, and this candidate
+accepts it only as that exact consecutive pair.
 
 Require one terminal, unindented Type 127 header
 `Handle 0xHHHH, DMI type 127, 4 bytes`, where `HHHH` is its four
@@ -319,3 +326,4 @@ attribution requirements of this draft.
 | 3 | 2026-11-09 | Record the exact Shuttle firmware writer and matching OSADL inventory as research evidence. |
 | 4 | 2026-11-10 | Record Dasharo v1.1.7 DDR4 Type 17 attribution limits on the MSI PRO Z690-A DDR4 as research evidence. |
 | 5 | 2026-11-28 | Assess the Protectli VP2420 single-slot candidate for #2701: one connector, SPD `0x52` and TSOD `0x1A`, no default `ee1004` instantiation, and the evidence still missing. State the Type 17 record count as an upper bound on the EEPROM addresses Linux tries. |
+| 6 | 2026-12-11 | Accept dmidecode's two-line newer-SMBIOS notice in the privileged text path candidate, as defined in the ODROID-H4 specification at rev 4 ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). Status stays Draft. |

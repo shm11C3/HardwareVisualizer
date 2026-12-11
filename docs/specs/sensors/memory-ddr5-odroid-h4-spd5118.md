@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 3 |
-| Status | Implementation-ready (rev 3) |
+| Revision | 4 |
+| Status | Implementation-ready (rev 4) |
 | Scope | Experimental read-only temperature for Samsung M425R1GB4BB0-CWMOD on the single-slot HARDKERNEL ODROID-H4 memory profile with Dasharo UEFI v0.9.1 and an already bound Linux SPD5118 hub on Intel SMBus. |
 | Issue phase | [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526) |
 
@@ -23,12 +23,13 @@
 | S10 | Linux v6.18 [I²C bus](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-core-base.c#L699-L705), [adapter registration](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-core-base.c#L1557-L1565), [client registration](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-core-base.c#L999-L1004), [device core subsystem link](https://github.com/torvalds/linux/blob/v6.18/drivers/base/bus.c#L493-L510), [character-device class](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-dev.c#L611-L614), and [I²C sysfs documentation](https://github.com/torvalds/linux/blob/v6.18/Documentation/i2c/i2c-sysfs.rst#L35-L43) | **lead-only (copyleft)** for the canonical subsystem targets and the distinct character-device class. The public sysfs documentation identifies the adapter and client entries in the I²C bus namespace. |
 | S11 | dmidecode 3.5 [manual](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/man/dmidecode.8), OPTIONS and DMI TYPES | Public command interface for repeated `--type` options and the `memory` selection of Types 5, 6, 16 and 17. |
 | S12 | dmidecode 3.5, upstream `dmidecode-3-5` tag, [record traversal and diagnostics](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5525-L5622), [SMBIOS 3 traversal](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5731-L5776), [Type 127 rendering](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5338-L5340), [record headers and diagnostic rendering](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L46-L60) and [firmware string sanitization](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L116-L149) | **lead-only (copyleft)** for the decoded end marker, diagnostics, filtered record traversal and firmware string handling. |
+| S13 | dmidecode upstream Git, canonical repository `https://git.savannah.nongnu.org/git/dmidecode.git` (GitHub mirror links below). Release tags `dmidecode-3-0` (commit `decaeabf5f0c3e97c36afa8c536a44d622228baf`), `dmidecode-3-1` (`913b1f5f2faf5a52c5dc0977f058f8d2af2aec0a`), `dmidecode-3-2` (`a448baafcc273baedd51c85dbe4d865dfe1a5add`), `dmidecode-3-3` (`2ae62191236cf037f27668457de065d577cde265`), `dmidecode-3-4` (`7931f69f9367970f5920bf8239c77f6a5c1d57af`), `dmidecode-3-5` (`484f8935b0fc768841f43fa388b191196b5e12fd`, `dmidecode.c` blob `54f59c163dafb8bd0902bcaf3a1ba5f1a0efd7f1`, `dmioutput.c` blob `42f8d3218c433116b50e9856f86f8412c2dabf0e`), `dmidecode-3-6` (`51b1ecc262e4d0a45994f7a736ca1ab77b10480b`, `dmidecode.c` blob `45a6c069b58a99f2cc1d477d11f59d13e3fd5524`), `dmidecode-3-7` (`21a2ee3ff73e71875d171ed1b9b851afa27aa90b`, `dmidecode.c` blob `463f12b2748c7e37f0e4345d26e6e804b21b0a28`) and development head `8821dc27f9f9033aee7e3c8e64283946cb807b09` of 2026-12-03 (`dmidecode.c` blob `52918b4e161bba27134aa5c036c266876fa7e5e2`); `dmioutput.c` is unchanged from 3.5 through that head. At `dmidecode-3-5`: [supported SMBIOS version](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L91), [newer-version notice, table-size lines and separator](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5626-L5652), [SMBIOS 3 version line](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5740-L5743), [SMBIOS 2 version line and version fixups](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5778-L5838), [legacy DMI version line](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5870-L5878), [program version and source lines](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L6024-L6170) and [stdout comment, info and separator printers](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L26-L45). Same notice at [3.6](https://github.com/mirror/dmidecode/blob/dmidecode-3-6/dmidecode.c#L5815-L5841), [3.7](https://github.com/mirror/dmidecode/blob/dmidecode-3-7/dmidecode.c#L5917-L5943), [3.1](https://github.com/mirror/dmidecode/blob/dmidecode-3-1/dmidecode.c#L4709-L4721) and [3.0](https://github.com/mirror/dmidecode/blob/dmidecode-3-0/dmidecode.c#L4498-L4508), where 3.0 prints a two-component version. Supported-version values: [3.2](https://github.com/mirror/dmidecode/blob/dmidecode-3-2/dmidecode.c#L86), [3.3](https://github.com/mirror/dmidecode/blob/dmidecode-3-3/dmidecode.c#L88), [3.4](https://github.com/mirror/dmidecode/blob/dmidecode-3-4/dmidecode.c#L90), [3.6](https://github.com/mirror/dmidecode/blob/dmidecode-3-6/dmidecode.c#L93), [3.7](https://github.com/mirror/dmidecode/blob/dmidecode-3-7/dmidecode.c#L92) and [head](https://github.com/mirror/dmidecode/blob/8821dc27f9f9033aee7e3c8e64283946cb807b09/dmidecode.c#L92). | **lead-only (copyleft)** for the wording, order, output stream and emission conditions of the lines the decoder prints before the first record, including the newer-SMBIOS notice. |
 
 ## Detection and scoped enablement
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| DMI board `HARDKERNEL` / `ODROID-H4`, `Dasharo (coreboot+UEFI) v0.9.1`, Samsung `M425R1GB4BB0-CWMOD`, single populated DDR5 SO-DIMM, `spd5118` at `0x52` under `8086:54A3` | S1/S2 pin the DIMM and single-slot platform. Lead-only S3/S4 pin the exact firmware and identity encoding. S5/S6 provide the identity field and telemetry ABI. Lead-only S7/S9 pin the enabled sensor and page-select read details. Lead-only S10 pins the kernel-owned I²C subsystem links. S8 corroborates the PCI identity, with its device tree providing a lead-only binding fact. S5/S11 and lead-only S12 pin the inventory completion requirements, including decoded Type 127 and diagnostic handling. A one-to-one runtime match and successful temperature are required. | Experimental for the exact already bound endpoint with a unique live identity match. |
+| DMI board `HARDKERNEL` / `ODROID-H4`, `Dasharo (coreboot+UEFI) v0.9.1`, Samsung `M425R1GB4BB0-CWMOD`, single populated DDR5 SO-DIMM, `spd5118` at `0x52` under `8086:54A3` | S1/S2 pin the DIMM and single-slot platform. Lead-only S3/S4 pin the exact firmware and identity encoding. S5/S6 provide the identity field and telemetry ABI. Lead-only S7/S9 pin the enabled sensor and page-select read details. Lead-only S10 pins the kernel-owned I²C subsystem links. S8 corroborates the PCI identity, with its device tree providing a lead-only binding fact. S5/S11 and lead-only S12/S13 pin the inventory completion requirements, including decoded Type 127, diagnostic handling and the accepted preamble lines. A one-to-one runtime match and successful temperature are required. | Experimental for the exact already bound endpoint with a unique live identity match. |
 | DDR4 `jc42`, other modules, firmware, controllers and Windows routes | Separate scopes in [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526). | Unsupported by this revision. |
 
 - Require the exact DMI vendor, board and UEFI version strings in the
@@ -90,7 +91,8 @@ SPD EEPROM or hwmon attribute read. These gates apply only to the optional
 DIMM temperature. The ordinary inventory sources and fallbacks are the same.
 
 - Require a successful exit, empty stderr and stdout free of decoder
-  diagnostics. Allow ordinary version and source notices. Identify
+  diagnostics. Before the first record header, allow only the lines in
+  [Accepted preamble lines](#accepted-preamble-lines). Identify
   diagnostics by the decoder's output structure, including explicit
   truncation markers. Firmware strings in record fields are field values.
   Require complete Type 16/17 records with the array, count and device
@@ -118,6 +120,75 @@ DIMM temperature. The ordinary inventory sources and fallbacks are the same.
   later structure. Binary Type 17 requires at least `0x1B` formatted bytes
   and in-bounds string indices for the locator (`0x10`), serial (`0x18`)
   and part (`0x1A`) (S5).
+
+### Accepted preamble lines
+
+The preamble is every stdout line before the first line that starts
+with `Handle `. Compare each preamble line after removing its line
+terminator (LF, or CR LF). Ignore empty and whitespace-only lines.
+Every other preamble line must exactly match one of the forms below,
+case-sensitively, with nothing before or after the shown text. Any
+other preamble line is a decoder diagnostic and fails the gate.
+
+In the forms, `<V>` is one or more runs of ASCII decimal digits joined
+by single `.` characters, such as `3.5`, `3.5.0` or `3.10.0`. `<N>`
+is one run of ASCII decimal digits. `<H>` is one or more ASCII
+hexadecimal digits. A space in a form is one ASCII space.
+
+| Form | When the decoder prints it on stdout (S13, lead-only) |
+| --- | --- |
+| `# dmidecode <V>` | First line of every non-quiet run. `<V>` is the decoder's own release version. |
+| `Getting SMBIOS data from sysfs.` | The kernel's SMBIOS entry point file was readable. |
+| `Scanning /dev/mem for entry point.` | On x86 only, when sysfs yielded no table and EFI advertises no entry point, with the default memory device. |
+| `SMBIOS <V> present.` | A valid SMBIOS entry point was found. Three components for the SMBIOS 3 64-bit entry point, two for the 32-bit entry point. |
+| `Legacy DMI <V> present.` | A valid legacy DMI entry point was found. |
+| `<N> structures occupying <N> bytes.` | Only when no type is selected and the entry point announces a structure count. The fixed command selects types, so it does not occur there. |
+| `Table at 0x<H>.` | Only when no type is selected. The fixed command does not produce it. |
+| Newer-SMBIOS notice, the pair defined below | The entry point version is newer than the decoder build supports. |
+
+The newer-SMBIOS notice is exactly two consecutive lines, in this
+order:
+
+1. `# SMBIOS implementations newer than version <V> are not`
+2. `# fully supported by this version of dmidecode.`
+
+Accept the first line only when the next line is the second line,
+with no line between them, not even an empty one. Accept the second
+line only directly after the first. Either line alone, or the two in
+reverse order, fails the gate. Do not compare `<V>` in the notice
+with any other line. It is the newest SMBIOS version the decoder
+build fully supports, not the firmware's version.
+
+The decoder prints this pair on stdout, through the same comment
+printer as the `# dmidecode <V>` line, never on stderr. It prints the
+pair in non-quiet runs, whether or not types are selected, when the
+version taken from the entry point is greater than the newest version
+it supports. For an SMBIOS 3 64-bit entry point the compared version
+is major, minor and document revision. For an SMBIOS 2 32-bit entry
+point and a legacy DMI entry point it is major and minor, with
+document revision 0. The pair follows the `SMBIOS <V> present.` or
+`Legacy DMI <V> present.` line and precedes the empty separator line
+before the first record. It changes neither the table traversal, the
+SMBIOS 3 stop at Type 127, nor the exit status. All gates in this
+section still apply. (S13, lead-only)
+
+The newest supported version that each release prints in the notice
+is informative for fixtures only:
+
+| dmidecode | Printed `<V>` |
+| --- | --- |
+| 3.0 | `3.0` |
+| 3.1 | `3.1.1` |
+| 3.2 | `3.2.0` |
+| 3.3 | `3.3.0` |
+| 3.4 and 3.5 | `3.5.0` |
+| 3.6 | `3.7.0` |
+| 3.7 | `3.9.0` |
+| development head `8821dc27` | `3.10.0` |
+
+For example, dmidecode 3.5 reading an SMBIOS 3.6.0 table prints the
+pair with `3.5.0`. The same decoder reading an SMBIOS 3.5.0 table
+prints no notice. (S13, lead-only)
 
 ## Collection and safety
 
@@ -176,6 +247,8 @@ It does not change OS probing or override SPD-write protection. (S7)
 | Second populated Type 17 row, duplicate match, malformed binary table, incomplete inventory text, empty locator, reversed, absent or invalid serial, or a partial EEPROM read | No attributed reading. Do not substitute address or order. |
 | SMBIOS 3 text shows one complete-looking Type 16/17 pair, then ends at a structure boundary with success and no diagnostics but lacks Type 127 | Withhold the temperature and preserve ordinary inventory and utilization. |
 | Complete decoded Type 127 with a four-byte header and matching arrays, with ordinary informational stdout | The text completion gate passes. Other profile and identity gates still apply. |
+| Same complete output from dmidecode 3.5 on an SMBIOS 3.6.0 table: `# dmidecode 3.5`, `Getting SMBIOS data from sysfs.`, `SMBIOS 3.6.0 present.`, `# SMBIOS implementations newer than version 3.5.0 are not`, `# fully supported by this version of dmidecode.`, an empty line, then the records. The same with CR LF line ends, and with notice versions `3.0`, `3.9.0` and `3.10.0` | The text completion gate passes. Other profile and identity gates still apply. |
+| Preamble with only the first notice line, only the second, the two in reverse order, an empty line between them, a non-numeric or empty notice version such as `3.x.0` or `3..0`, a leading or trailing space, different case, or any other unlisted line such as `Failed to get SMBIOS data from sysfs.` | Withhold the temperature and preserve ordinary inventory and utilization. |
 | Type 127 header alone, decoded Type 127 with a length other than 4, duplicate marker, marker-like text within a field, later structure, unsuccessful exit or stderr or stdout diagnostic | Withhold the temperature and preserve ordinary inventory and utilization. |
 | Complete second array contains a second populated Type 17, or any array has an unresolved handle or disagrees with its declared device count | Withhold the temperature even with a terminal Type 127. |
 | Binary table with invalid entry point, missing Type 127, unterminated Type 127 or a later structure | Withhold the temperature even if the expected Type 16/17 pair is present. |
@@ -198,6 +271,8 @@ synthetic command-output observations.
   A published combined SPD, Type 17 and temperature trace is still
   needed to claim independently verified operation. Availability
   depends on the OS already binding the hub.
+- Non-blocking for the Experimental scope: the decoder's other source lines, `Failed to get SMBIOS data from sysfs.` and `Found SMBIOS entry point in EFI, reading table from /dev/mem.`, are on stdout but are not accepted preamble lines, so those runs fail closed. Accepting them needs a decision on whether a non-sysfs source qualifies the inventory (S13, lead-only).
+- Non-blocking for the Experimental scope: on some SMBIOS 2 tables the decoder corrects the announced version and reports the correction on stderr, and the empty-stderr gate then withholds the temperature. The routes that adopt this contract read SMBIOS 3 DDR5 platforms (S13, lead-only).
 
 ## Revision history
 
@@ -206,3 +281,4 @@ synthetic command-output observations.
 | 1 | 2026-11-08 | Propose Implementation-ready status for the exact Experimental Linux DIMM scope with a fail-closed runtime identity gate. |
 | 2 | 2026-11-08 | Pin the existing kernel-owned I²C subsystem identity check to Linux v6.18 and add wrong-subsystem fixture cases for the exact Experimental scope. |
 | 3 | 2026-11-09 | Require the decoded terminal SMBIOS marker for DIMM attribution and preserve the existing explicit memory inventory action. |
+| 4 | 2026-12-11 | Replace "ordinary version and source notices" with a closed list of accepted preamble lines, raised in [#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029). Adds S13 (dmidecode 3.0 to development head `8821dc27`, lead-only). The list keeps the program version, sysfs source, memory scan source, SMBIOS and legacy DMI version, structure count and table address lines, and adds the newer-SMBIOS notice: `# SMBIOS implementations newer than version <V> are not` directly followed by `# fully supported by this version of dmidecode.`, printed on stdout when the entry point version is newer than the decoder supports. Either notice line alone fails the gate. Adds the matching fixture rows and two non-blocking open questions on unaccepted stdout source lines and stderr version corrections. Maintainer sign-off is pending in the proposing PR. |

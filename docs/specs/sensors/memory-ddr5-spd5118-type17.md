@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 2 |
+| Revision | 3 |
 | Status | Draft — not implementation-ready |
 | Scope | Candidate Linux DDR5 DIMM temperatures through already bound SPD5118 I²C clients with a complete SMBIOS inventory and a proven producer-specific Type 17 identity, for systems with two or more populated DDR5 modules or two or more SPD5118 clients. |
 | Issue phase | [#2526](https://github.com/shm11C3/HardwareVisualizer/issues/2526), [#2701](https://github.com/shm11C3/HardwareVisualizer/issues/2701) |
@@ -118,12 +118,15 @@ dmidecode 3.5 may finish at a structure boundary in SMBIOS 3 with a
 successful exit and empty stderr, without showing that later arrays
 were omitted (S15, lead-only). The text path adopts the
 [inventory completion contract](memory-ddr5-odroid-h4-spd5118.md#inventory-completion)
-of the ODROID-H4 specification at rev 3, also used by the
+of the ODROID-H4 specification at rev 4, also used by the
 [Protectli VP2430 specification](memory-ddr5-protectli-vp2430-spd5118.md):
 the existing explicit action's fixed
 `pkexec dmidecode --type memory --type 127`, successful exit, empty
-stderr, no decoder diagnostics and exactly one terminal decoded Type 127
-record with length 4 and its `End Of Table` heading. That contract is
+stderr, no decoder diagnostics, only the
+[accepted preamble lines](memory-ddr5-odroid-h4-spd5118.md#accepted-preamble-lines)
+before the first record, including the newer-SMBIOS notice pair, and
+exactly one terminal decoded Type 127 record with length 4 and its
+`End Of Table` heading. That contract is
 implementation-ready. It qualifies the emitted inventory as complete. The
 direct binary path above remains an alternative where the kernel files are
 readable.
@@ -286,3 +289,4 @@ expanded collection is enabled by this draft.
 | --- | --- | --- |
 | 1 | 2026-11-09 | Separate the general SPD5118 and Type 17 attribution draft from the approved ODROID-H4 scope. Require independent producer-format evidence and affirmative SMBIOS table completion. |
 | 2 | 2026-11-28 | Hand the single-module case to the sole-module specification. Adopt the implementation-ready ODROID-H4 rev 3 inventory completion contract and close that open question. Record that the hub address strap gives no firmware-independent socket mapping. |
+| 3 | 2026-12-11 | Pin the adopted inventory completion contract to ODROID-H4 rev 4, which replaces the open "ordinary version and source notices" with a closed list of accepted preamble lines and accepts dmidecode's two-line newer-SMBIOS notice ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). No other change. Status stays Draft. |
