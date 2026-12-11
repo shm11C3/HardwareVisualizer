@@ -148,12 +148,9 @@ Winget installs do not set up PawnIO; use **Settings → Advanced** after instal
 > - Detailed memory information asks for authorization through polkit
 >   (`pkexec dmidecode`).
 > - Storage Health uses `smartctl` (smartmontools), and Intel GPU usage uses
->   `intel_gpu_top`. Both usually need root access. Restart with sudo to let
->   them run:
->
->   ```bash
->   sudo hardware-visualizer
->   ```
+>   `intel_gpu_top`. Both usually need root privileges, which the app does
+>   not request, so these readings are usually unavailable. Do not run the app
+>   itself as root.
 >
 > - Linux motherboard and DIMM readings require a
 >   [supported profile](docs/user/hardware-compatibility.md#compatibility-table)
@@ -198,9 +195,9 @@ After launching the app:
 | Cooling Insight                   | ✅ ⁴                              | —                   | —                                         |
 | Tray widget                       | ✅ Flyout                         | ✅ Tray title       | ✅ Menu bar                               |
 
-1. Linux NVIDIA GPU usage, temperature, and dedicated VRAM usage require a detected DRM adapter and the system NVIDIA driver's NVML library. Metrics depend on the GPU and driver. Intel GPU usage requires `intel_gpu_top`.
+1. Linux NVIDIA GPU usage, temperature, and dedicated VRAM usage require a detected DRM adapter and the system NVIDIA driver's NVML library. Metrics depend on the GPU and driver. Intel GPU usage requires `intel_gpu_top` and usually root privileges.
 2. PawnIO readings require PawnIO and the Windows sensor service bundled with the MSI installer. Setup requires administrator approval. See the [compatibility table](docs/user/hardware-compatibility.md#compatibility-table) for the CPU and motherboard profiles.
-3. Requires smartmontools.
+3. Requires smartmontools. On Linux, `smartctl` usually also needs root privileges.
 4. Requires CPU temperature. Power, fan, and ambient lanes appear when those sensors are available.
 5. Experimental Linux support requires the matching, already bound hwmon driver. The [compatibility table](docs/user/hardware-compatibility.md#compatibility-table) lists the boards and available readings.
 
@@ -248,7 +245,6 @@ To share which sensors work on your machine, review and export a
 | Windows sensor service (SYSTEM, included with protected MSI) | CPU temperature and power, motherboard temperatures and fans       |
 | Windows Bluetooth              | SwitchBot Meter readings, only when turned on in Settings          |
 | Linux polkit (`pkexec`)        | Detailed memory information through `dmidecode`                    |
-| Linux sudo                     | `smartctl` for Storage Health, `intel_gpu_top` for Intel GPU usage |
 
 Your hardware data stays on your computer. From v1.13.0 the app offers opt-in product analytics: aggregate counts of which screens and features are used, with no hardware readings, device model names, or persistent identifiers. It is off by default, and nothing is sent unless you turn it on; what it contains and how to turn it off are documented in [Product analytics and privacy](docs/user/product-analytics.md). Apart from that opt-in, the app connects to the internet only to check GitHub Releases for updates and, when you choose to set it up, to download PawnIO from its official GitHub releases.
 
