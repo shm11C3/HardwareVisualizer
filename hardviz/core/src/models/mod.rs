@@ -22,5 +22,5 @@ pub use metrics::{
   MotherboardSensorCollection, MotherboardSensorSample, MotherboardTemperature,
   MotherboardVoltage, OptionalSensorProviderOutcomes, PowerDraw, ProcessGpuUsageSpan,
   ProcessSample, ProviderAttemptOutcome, SensorAvailability, SensorEnablement,
-  SensorSupport, SensorTemperature, TemperatureSample,
+  SensorSupport, SensorTemperature, SuperIoIdentification, TemperatureSample,
 };

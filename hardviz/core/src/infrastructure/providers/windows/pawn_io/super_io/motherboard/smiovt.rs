@@ -346,6 +346,11 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
     }
   }
 
+  /// How far the detected row identifies its chip.
+  pub(super) fn identification(&self) -> crate::models::SuperIoIdentification {
+    self.detected.profile.identification()
+  }
+
   /// Fan capability of the detected row: NCT6776 reads fans, NCT6775 does not.
   pub(super) fn fan_support(&self) -> SensorSupport {
     if self.detected.profile.fan_inputs().is_empty() {
@@ -482,6 +487,7 @@ impl<C: LpcIoOps> ActiveNuvotonSmiovtSensors<C> {
         temperatures,
         fan_speeds,
         voltages: Vec::new(),
+        super_io_identification: None,
       },
       partial_failures,
     ))

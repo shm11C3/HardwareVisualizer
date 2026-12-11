@@ -228,6 +228,25 @@ pub struct MotherboardSensorSample {
   /// service that predates the field.
   #[serde(default)]
   pub voltages: Vec<MotherboardVoltage>,
+  /// The Super I/O chip whose profile produced this sample. `None` when no
+  /// Super I/O profile answered, and in replies from a sensor service that
+  /// predates the field.
+  #[serde(default)]
+  pub super_io_identification: Option<SuperIoIdentification>,
+}
+
+/// How far the Super I/O profile that answered identifies its chip.
+///
+/// The report names the chip from this value; the `source` text of a reading
+/// is display text and is never parsed for it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SuperIoIdentification {
+  /// The profile names the chip, for example `NCT6799D` or `IT8728F/EX`.
+  Chip(String),
+  /// The profile identifies only the Nuvoton family: its rows publish the
+  /// generic Nuvoton source label because the chip ID does not settle the
+  /// part name.
+  NuvotonFamily,
 }
 
 /// One round of CPU / sensor temperature readings, always in raw °C.
@@ -419,6 +438,8 @@ pub struct MetricsSnapshot {
   pub motherboard_fan_speeds: Vec<MotherboardFanSpeed>,
   /// Whether motherboard fan-speed collection is supported by this hardware.
   pub motherboard_fan_support: SensorSupport,
+  /// The Super I/O chip identified by the motherboard sample, if any.
+  pub super_io_identification: Option<SuperIoIdentification>,
   /// Diagnostic side data for optional runtime components that were
   /// attempted but unavailable while user-visible data remains missing.
   pub external_component_guidance_candidates: Vec<ExternalComponentGuidanceCandidate>,
@@ -477,6 +498,7 @@ mod tests {
           3296,
           source,
         )],
+        super_io_identification: None,
       },
       availability: SensorAvailability::Available,
       fan_support: SensorSupport::Supported,

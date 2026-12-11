@@ -5,7 +5,7 @@ use hardviz_core::models::{
   ExternalComponentReasonKind, ExternalComponentUsage, ExternalSensorDeviceCollection,
   ExternalSensorDeviceEnumeration, ExternalSensorDeviceKind,
   ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
-  FanSpeedStatus, MetricsSnapshot, ProviderAttemptOutcome,
+  FanSpeedStatus, MetricsSnapshot, ProviderAttemptOutcome, SuperIoIdentification,
 };
 use tauri_plugin_dialog::DialogExt as _;
 
@@ -361,23 +361,14 @@ fn render(
   report
 }
 
-fn super_io_identification(snapshot: &MetricsSnapshot) -> Option<&'static str> {
+fn super_io_identification(snapshot: &MetricsSnapshot) -> Option<&str> {
   // Report only the identification normal monitoring already publishes.
   snapshot
-    .motherboard_temperatures
-    .iter()
-    .map(|sample| sample.source.as_str())
-    .chain(
-      snapshot
-        .motherboard_fan_speeds
-        .iter()
-        .map(|sample| sample.source.as_str()),
-    )
-    .find_map(|source| match source {
-      "IT8728F/EX / Super I/O" => Some("IT8728F/EX"),
-      "NCT6799D / Super I/O" => Some("NCT6799D"),
-      "Nuvoton / Super I/O" => Some("Nuvoton (family only)"),
-      _ => None,
+    .super_io_identification
+    .as_ref()
+    .map(|identification| match identification {
+      SuperIoIdentification::Chip(chip) => chip.as_str(),
+      SuperIoIdentification::NuvotonFamily => "Nuvoton (family only)",
     })
 }
 
@@ -501,6 +492,7 @@ mod tests {
       }],
       motherboard_fan_speeds: vec![],
       motherboard_fan_support: Default::default(),
+      super_io_identification: Some(SuperIoIdentification::Chip("NCT6799D".into())),
       external_component_guidance_candidates: vec![
         ExternalComponentGuidanceCandidate::pawnio_cpu_package_temperature(
           r"Access denied on PRIVATE-HOST for PRIVATE-USER at C:\private\sensor.dll (00:11:22:33:44:55)".into(),
@@ -561,12 +553,13 @@ mod tests {
     ] {
       assert!(!report.contains(excluded), "{excluded}\n{report}");
     }
-    snapshot.motherboard_temperatures[0].source = "Nuvoton / Super I/O".into();
+    snapshot.super_io_identification = Some(SuperIoIdentification::NuvotonFamily);
     assert_eq!(
       super_io_identification(&snapshot),
       Some("Nuvoton (family only)")
     );
-    snapshot.motherboard_temperatures[0].source = "private provider description".into();
+    // The source text of a reading never decides the identification.
+    snapshot.super_io_identification = None;
     assert_eq!(super_io_identification(&snapshot), None);
   }
 
@@ -726,6 +719,7 @@ mod tests {
           source: "NCT6799D / Super I/O".into(),
         }],
         motherboard_fan_support: SensorSupport::Supported,
+        super_io_identification: Some(SuperIoIdentification::Chip("NCT6799D".into())),
         external_component_guidance_candidates: vec![],
         optional_sensor_providers: OptionalSensorProviderOutcomes {
           cpu_package_temperature: None,
