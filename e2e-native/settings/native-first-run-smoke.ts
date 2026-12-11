@@ -171,10 +171,19 @@ const waitForDriver = async (getStartupError: () => Error | null) => {
 };
 
 const cleanE2eAppData = async () => {
-  const e2eAppDataDir = assertSafeE2eDataDir(defaultE2eAppDataDir());
+  // On Linux, removing a legacy ~/.config directory can move the app to
+  // $XDG_CONFIG_HOME, so clean again until the directory it will use is gone.
+  const removed = new Set<string>();
+  for (;;) {
+    const e2eAppDataDir = assertSafeE2eDataDir(defaultE2eAppDataDir());
+    if (removed.has(e2eAppDataDir)) {
+      return;
+    }
+    removed.add(e2eAppDataDir);
 
-  log(`removing E2E app data: ${e2eAppDataDir}`);
-  await rm(e2eAppDataDir, { force: true, recursive: true });
+    log(`removing E2E app data: ${e2eAppDataDir}`);
+    await rm(e2eAppDataDir, { force: true, recursive: true });
+  }
 };
 
 const buildE2eApp = () => {
