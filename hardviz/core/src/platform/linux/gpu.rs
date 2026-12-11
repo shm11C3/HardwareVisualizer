@@ -91,10 +91,9 @@ async fn get_amd_graphic_info(
   card: &DrmCard,
 ) -> Result<models::hardware::GraphicInfo, PlatformError> {
   let card_id = card.id;
-  let lspci_model = card
-    .pci_address
-    .as_deref()
-    .and_then(infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf);
+  let lspci_model = card.pci_address.as_deref().and_then(|address| {
+    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(address, false)
+  });
   let identity = resolve_card_identity(
     infrastructure::providers::drm_sys::GpuVendor::Amd,
     card_id,
@@ -134,10 +133,12 @@ pub async fn get_intel_graphic_info(
 /// clock and memory reported as unsupported rather than invented.
 fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
   let card_id = card.id;
-  let lspci_model = card
-    .pci_address
-    .as_deref()
-    .and_then(infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf);
+  let lspci_model = card.pci_address.as_deref().and_then(|address| {
+    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(
+      address,
+      lspci_names_vendor(card.vendor),
+    )
+  });
   let identity = resolve_card_identity(card.vendor, card_id, lspci_model.as_deref());
 
   models::hardware::GraphicInfo {
@@ -210,7 +211,9 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
     let vendor = card.vendor;
     let pci_address = unique_pci_address(card, &cards);
     let lspci_model = pci_address.and_then(|address| {
-      lspci_output.and_then(|out| lspci::parse_gpu_model_by_bdf(out, address))
+      lspci_output.and_then(|out| {
+        lspci::parse_gpu_model_by_bdf(out, address, lspci_names_vendor(vendor))
+      })
     });
     let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
@@ -438,6 +441,13 @@ fn disambiguate_duplicate_names<'a>(
   }
 }
 
+/// Whether the `lspci` name must carry the vendor: only for a vendor this
+/// module cannot name itself.
+#[cfg(any(target_os = "linux", test))]
+fn lspci_names_vendor(vendor: infrastructure::providers::drm_sys::GpuVendor) -> bool {
+  vendor == infrastructure::providers::drm_sys::GpuVendor::Unknown
+}
+
 /// How one DRM card presents itself, resolved from the vendor alone so a
 /// card is named even when no provider can read values for it.
 #[cfg(any(target_os = "linux", test))]
@@ -494,6 +504,7 @@ fn resolve_card_identity(
       live_source: "DRM",
     },
     GpuVendor::Unknown => CardIdentity {
+      // The lspci name already carries the vendor (`lspci_names_vendor`).
       name: lspci_model
         .map(str::to_string)
         .unwrap_or_else(|| format!("GPU (card{card_id})")),
