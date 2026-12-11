@@ -68,6 +68,7 @@ pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, Platfo
 
   // Sort by original card_id in ascending order
   infos.sort_by_key(|(id, _)| *id);
+  disambiguate_duplicate_names(infos.iter_mut().map(|(id, info)| (*id, &mut info.name)));
 
   let mut inventory: Vec<_> = infos.into_iter().map(|(_, info)| info).collect();
   inventory.extend(
@@ -189,7 +190,7 @@ pub async fn get_gpu_temperature()
 pub async fn sample_gpus() -> Vec<models::GpuSample> {
   use infrastructure::providers::{drm_sys, hwmon, lspci, nvml_provider};
 
-  let mut metrics: Vec<models::GpuSample> = Vec::new();
+  let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
   let cards = drm_cards();
   let nvml_addresses = nvml_pci_addresses(&cards, drm_sys::pci_runtime_suspended);
   let pci_only =
@@ -247,16 +248,25 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
       GpuVendor::Unknown => (None, None),
     };
 
-    metrics.push(models::GpuSample {
-      gpu_id: linux_gpu_id(card_id, pci_address),
-      name: identity.name,
-      usage,
-      temperature,
-      dedicated_memory_kb,
-      cooler_level: None,
-      source: source.to_string(),
-    });
+    metrics.push((
+      card_id,
+      models::GpuSample {
+        gpu_id: linux_gpu_id(card_id, pci_address),
+        name: identity.name,
+        usage,
+        temperature,
+        dedicated_memory_kb,
+        cooler_level: None,
+        source: source.to_string(),
+      },
+    ));
   }
+  disambiguate_duplicate_names(
+    metrics
+      .iter_mut()
+      .map(|(card_id, sample)| (*card_id, &mut sample.name)),
+  );
+  let mut metrics: Vec<_> = metrics.into_iter().map(|(_, sample)| sample).collect();
   metrics.extend(pci_only.into_iter().map(|address| {
     let readings = nvidia_samples.remove(&address);
     pci_only_nvidia_sample(&address, readings)
@@ -406,6 +416,26 @@ async fn lspci_output_cached() -> Option<&'static str> {
     .await
     .ok()
     .map(String::as_str)
+}
+
+/// Append ` (card{id})` to every DRM card name that more than one card
+/// shares, such as two cards of the same model. The frontend joins the
+/// inventory to live adapters by name and rejects an ambiguous name, so
+/// the inventory and the live samples apply the same rule.
+#[cfg(any(target_os = "linux", test))]
+fn disambiguate_duplicate_names<'a>(
+  cards: impl IntoIterator<Item = (u8, &'a mut String)>,
+) {
+  let mut cards: Vec<_> = cards.into_iter().collect();
+  let mut counts = std::collections::HashMap::<String, usize>::new();
+  for (_, name) in &cards {
+    *counts.entry(name.to_string()).or_default() += 1;
+  }
+  for (card_id, name) in &mut cards {
+    if counts.get(name.as_str()).is_some_and(|&count| count > 1) {
+      name.push_str(&format!(" (card{card_id})"));
+    }
+  }
 }
 
 /// How one DRM card presents itself, resolved from the vendor alone so a
@@ -573,6 +603,25 @@ mod tests {
       pci_address: None,
     };
     assert!(pci_only_nvidia_addresses(&[nvidia_without_address], pci_only).is_empty());
+  }
+
+  #[test]
+  fn cards_of_the_same_model_get_distinct_names() {
+    let mut names = [
+      "AMD Radeon RX 7900 XTX".to_string(),
+      "NVIDIA GeForce RTX 4060".to_string(),
+      "AMD Radeon RX 7900 XTX".to_string(),
+    ];
+    let ids = [0, 1, 2];
+    disambiguate_duplicate_names(ids.into_iter().zip(names.iter_mut()));
+    assert_eq!(
+      names,
+      [
+        "AMD Radeon RX 7900 XTX (card0)",
+        "NVIDIA GeForce RTX 4060",
+        "AMD Radeon RX 7900 XTX (card2)",
+      ]
+    );
   }
 
   #[test]
