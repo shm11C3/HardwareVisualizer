@@ -838,7 +838,14 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          cache-key: tauri-build
+          # Pull requests build the `ci` profile and develop pushes the `release`
+          # profile, and each profile has its own target/ subdirectory. With one
+          # key, whichever job saved first decided which profile the entry held
+          # for every later run, so the other kind rebuilt everything: develop's
+          # Windows release build recompiled 324 crates on every push against an
+          # entry test-windows-installer had saved with the `ci` profile only.
+          # tauri-build-ci is saved by warm-tauri-build-ci-cache below.
+          cache-key: ${{ github.event_name == 'pull_request' && 'tauri-build-ci' || 'tauri-build-release' }}
 
       - name: Wait for toolchain setup
         wait-all: true
@@ -920,7 +927,8 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          cache-key: tauri-build
+          # Builds the `ci` profile like test-build does on pull requests.
+          cache-key: tauri-build-ci
 
       - name: Wait for toolchain setup
         wait-all: true
@@ -959,6 +967,64 @@ jobs:
           if (-not $msi) { throw "No MSI was produced" }
           ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
           ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
+
+  # Only develop saves rust-cache entries, and develop's test-build builds the
+  # `release` profile, so without this job nothing would save the `ci` profile
+  # that test-build and test-windows-installer compile on pull requests.
+  # test-windows-installer runs on develop only for some changes; this job runs
+  # on every push and repeats test-build's pull-request build. It is not a gate:
+  # a failure here also fails test-build on the pull request that caused it.
+  warm-tauri-build-ci-cache:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        background: true
+        uses: $/.github/actions/setup-linux-deps
+
+      - name: Setup Rust
+        background: true
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: tauri-build-ci
+
+      - name: Wait for toolchain setup
+        wait-all: true
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          expect-cpp: "true"
+          # The App library's rustc command line is too long for sccache on
+          # Windows; see the wrap-rustc input of cache-sccache.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+
+      - name: Prepare frontendDist placeholder
+        shell: bash
+        run: |
+          mkdir -p hardviz/frontend/dist
+          printf '<!doctype html><html><body></body></html>\n' > hardviz/frontend/dist/index.html
+
+      - name: Build Tauri Rust crate (ci profile)
+        run: cargo build -p hardware_visualizer --profile ci --features custom-protocol
 
   #
   # Frontend checks
