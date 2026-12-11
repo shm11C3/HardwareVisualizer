@@ -54,9 +54,17 @@
     "shortDescription": "",
     "linux": {
       "deb": {
-        "depends": ["intel-gpu-tools", "dmidecode", "lm-sensors", "pkexec"],
+        "depends": ["dmidecode", "pkexec"],
+        "recommends": ["smartmontools", "pciutils", "intel-gpu-tools"],
         "files": {
-          "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/deb/com.HardwareVisualizer.app.policy"
+          "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/linux/com.HardwareVisualizer.app.policy"
+        }
+      },
+      "rpm": {
+        "depends": ["dmidecode", "polkit"],
+        "recommends": ["smartmontools", "pciutils", "intel-gpu-tools"],
+        "files": {
+          "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/linux/com.HardwareVisualizer.app.policy"
         }
       }
     }
