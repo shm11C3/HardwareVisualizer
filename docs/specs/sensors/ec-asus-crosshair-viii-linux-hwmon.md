@@ -214,10 +214,21 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   refresh of the device. Otherwise the read returns the value stored by
   that refresh. It then acquires no mutex and issues no EC transaction.
   A label read never triggers a refresh (S5).
-- So successful refreshes of one device start at least one second plus
+- The cache decision is made at the time of each input read, not at
+  the start of the reader's pass. An input read issued no later than
+  one second after the end of the last successful refresh returns that
+  refresh's values at no EC cost.
+- From v6.18 the hwmon core holds a per-device lock across the whole
+  read callback, including the cache check and the refresh (S8). So
+  successful refreshes of one device start more than one second plus
   the duration of the previous refresh apart, whatever the readers'
-  timing. A read that starts less than one second after the start of a
-  read that refreshed returns that refresh's values at no EC cost.
+  timing.
+- Before v6.18 that bound holds only for one reader at a time. The
+  driver keeps no lock of its own around the cache check (S5; the same
+  at v6.17). Two concurrent readers can both find the interval expired
+  before either refresh completes. The firmware mutex then serializes
+  their EC access, but the second reader does not check the cache
+  again after acquiring it. Both refreshes run, back to back (S5, S8).
 - A failed refresh (mutex timeout) does not advance the interval. Every
   later input read, including the next one in the same pass, attempts a
   new refresh, and each attempt can wait up to the lock timeout (S5).
@@ -284,8 +295,10 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   without changing any other fact.
 - Before v6.18 the hwmon core did not serialize attribute reads, and
   the driver keeps no lock of its own around its cache. Concurrent
-  readers could then see a mix of two refreshes. The EC access itself
-  remains under the AML mutex (S5, S8, lead-only).
+  readers could then see a mix of two refreshes, and could run two
+  refreshes back to back instead of one per interval (Kernel read
+  path). The EC access itself remains under the AML mutex (S5, S8,
+  lead-only).
 - Before v7.3, blank environment headers report −40, −60 or −62 °C as
   values. From v7.3 they return a "no data" read error (S6, lead-only).
 - All channels of the board's sensor set are visible whether or not a
@@ -306,14 +319,26 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   The first pass has no predecessor and is admitted. A refused pass
   does not move the start time of the previously started pass. Start
   at most one pass per motherboard collection tick.
-- Why 900 ms is safe: the driver refreshes at most once per second
-  after its last successful refresh and serves earlier reads from its
-  cache (Kernel read path). A pass that starts between 900 and 1,000 ms
-  after a pass that refreshed therefore causes no EC transaction and no
-  mutex acquisition. After a failed refresh, the next pass retries the
-  refresh, so this case can reach one attempt every 900 ms instead of
-  one every second. Each attempt stays bounded by the driver's lock
-  timeout.
+- Why 900 ms is safe: the application does not set the EC refresh
+  limit. The driver does. Whatever the pass spacing, the driver
+  refreshes only when an input read arrives more than one second after
+  the end of its last successful refresh, and serves earlier reads from
+  its cache (Kernel read path). An early pass refreshes only if its
+  input read comes after that point. Example: a refresh ends at 10 ms,
+  and the next pass starts at 900 ms but issues its first input read at
+  1,110 ms; that read refreshes. Without that delay the read at 900 ms
+  is served from the cache.
+- Shorter spacing can raise the successful refresh rate somewhat. It
+  never raises it above the driver bound of one refresh per one second
+  plus the refresh duration. Example with refreshes ending 10 ms after
+  they start: passes at 0, 1,000 and 2,000 ms refresh at 0 and 2,000 ms;
+  passes at 0, 900 and 1,800 ms refresh at 0 and 1,800 ms. Because
+  passes never overlap, the application alone never starts two
+  concurrent reads, so the pre-v6.18 concurrent-reader case needs
+  another reader of the same endpoint.
+- After a failed refresh, the next pass retries the refresh, so that
+  case can reach one attempt every 900 ms instead of one every second.
+  Each attempt stays bounded by the driver's lock timeout.
 - Freshness: the driver interval is counted from the end of a refresh,
   so passes about one second apart often get cached values on
   alternate passes. The readings then change about every two seconds.
@@ -430,4 +455,4 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-28 | Initial version. Propose Implementation-ready status for Experimental Chipset and VRM temperatures, `T_SENSOR`, `W_IN` and `W_OUT` temperatures, and `CPU_OPT` and `PCH_FAN` RPM on ROG CROSSHAIR VIII HERO, HERO (WI-FI) and FORMULA through the bound in-tree Linux `asus-ec-sensors` endpoint, pending maintainer sign-off. Review amendments before merge (#2792): document that kernels before v7.2 can publish bank 0 bytes as `W_IN` and `W_OUT` after a failed bank switch, and keep the two headers in scope as an accepted Experimental residual; replace the module gate with a sourced loadable-versus-built-in check (S15), so a built-in in-tree driver is admitted and an out-of-tree module is still rejected; record that a built-in driver on kernels before v7.2 (before commit `a7a7dc5c46a0`) has no module directory or `module` link and therefore fails closed, as a known limitation and non-blocking open question. |
-| 2 | 2026-12-11 | Replace "sample at intervals of at least one second" with the pass spacing rule ([#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028)): start a pass only when none is running and at least 900 ms have elapsed since the previous pass start. Restate the lead-only refresh facts: a refresh happens only when more than one second has passed since the end of the last successful refresh, earlier reads come from the cache with no EC transaction or mutex, and a failed refresh does not advance the interval, so each input read in a failing pass can wait for the lock timeout. Record the resulting freshness limit and retry rate. Add S16 (driver documentation, no cache statement), pin the v5.18 and v7.1 cache check in S6, and add pass spacing fixtures and a non-blocking open question. Pending maintainer sign-off. |
+| 2 | 2026-12-11 | Replace "sample at intervals of at least one second" with the pass spacing rule ([#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028)): start a pass only when none is running and at least 900 ms have elapsed since the previous pass start. Restate the lead-only refresh facts: a refresh happens only when more than one second has passed since the end of the last successful refresh, earlier reads come from the cache with no EC transaction or mutex, and a failed refresh does not advance the interval, so each input read in a failing pass can wait for the lock timeout. State that the cache decision is made per input read, that from v6.18 the hwmon core lock makes the driver interval a bound for all readers, and that before v6.18 two concurrent readers can refresh back to back. State that shorter pass spacing can raise the refresh rate somewhat, never above the driver bound. Record the resulting freshness limit and retry rate. Add S16 (driver documentation, no cache statement), pin the v5.18 and v7.1 cache check in S6, and add pass spacing fixtures and a non-blocking open question. Pending maintainer sign-off. |
