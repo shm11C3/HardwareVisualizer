@@ -9,9 +9,8 @@ use crate::models::hardware::NetworkInfo;
 
 // `ip addr` writes a stacked link as `name@parent` (`eth0.100@eth0`,
 // `veth1a2b@if4`); only `name` is the `/sys/class/net` entry.
-static IFACE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"^\d+:\s+([^\s:@]+)(?:@[^\s:]+)?:").expect("valid ip addr regex")
-});
+static IFACE_LINE_RE: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"^\d+:\s+([^\s:]+):").expect("valid ip addr regex"));
 
 ///
 /// ## Get network information
@@ -78,13 +77,28 @@ fn populate_ip_addresses(map: &mut HashMap<String, NetworkInfo>) -> Result<(), S
   Ok(())
 }
 
+/// The interface an `ip addr` header names. A stacked link is printed as
+/// `<name>@<parent>` (`eth0.100@eth0`, `veth1a2b@if4`), but `@` is also
+/// legal inside a name, so the whole token is tried first.
+fn interface_name<'a>(
+  token: &'a str,
+  map: &HashMap<String, NetworkInfo>,
+) -> Option<&'a str> {
+  if map.contains_key(token) {
+    return Some(token);
+  }
+  token
+    .rsplit_once('@')
+    .map(|(name, _parent)| name)
+    .filter(|name| map.contains_key(*name))
+}
+
 fn parse_ip_addr_output(stdout: &str, map: &mut HashMap<String, NetworkInfo>) {
   let mut current_iface = None;
 
   for line in stdout.lines() {
     if let Some(caps) = IFACE_LINE_RE.captures(line) {
-      let iface = caps[1].to_string();
-      current_iface = map.contains_key(&iface).then_some(iface);
+      current_iface = interface_name(&caps[1], map).map(str::to_string);
       continue;
     }
 
@@ -206,7 +220,7 @@ mod tests {
 
   #[test]
   fn parse_ip_addr_output_attributes_stacked_links_to_their_own_name() {
-    let mut map: HashMap<String, NetworkInfo> = ["eth0.100", "veth1a2b"]
+    let mut map: HashMap<String, NetworkInfo> = ["eth0.100", "veth1a2b", "lab@one"]
       .into_iter()
       .map(|name| {
         (
@@ -232,12 +246,16 @@ mod tests {
     inet 10.0.100.2/24 brd 10.0.100.255 scope global eth0.100
 5: veth1a2b@if4: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
     inet 172.17.0.1/16 brd 172.17.255.255 scope global veth1a2b
+6: lab@one: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.9.0.1/24 brd 10.9.0.255 scope global lab@one
 ";
 
     parse_ip_addr_output(sample, &mut map);
 
     assert_eq!(map["eth0.100"].ipv4, vec!["10.0.100.2"]);
     assert_eq!(map["veth1a2b"].ipv4, vec!["172.17.0.1"]);
+    // A plain link whose own name contains `@`.
+    assert_eq!(map["lab@one"].ipv4, vec!["10.9.0.1"]);
   }
 
   #[test]
