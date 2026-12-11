@@ -39,7 +39,9 @@ pub fn parse_dmidecode_memory_info(raw: &str) -> models::hardware::MemoryInfo {
   let mut clock_mts = 0;
 
   let re_device = Regex::new(r"^\s*Memory Device").unwrap();
-  let re_size = Regex::new(r"^\s*Size:\s+(\d+)\s+(GB|MB)").unwrap();
+  // dmidecode 3.6+ prints binary prefixes (GiB, MiB); older versions print
+  // GB and MB for the same 1024-based sizes.
+  let re_size = Regex::new(r"^\s*Size:\s+(\d+)\s+(GiB|GB|MiB|MB)").unwrap();
   let re_type = Regex::new(r"^\s*Type:\s+([A-Za-z0-9]+)").unwrap();
   let re_clock = Regex::new(r"^\s*Configured Memory Speed:\s+(\d+)\s+MT/s").unwrap();
 
@@ -53,8 +55,8 @@ pub fn parse_dmidecode_memory_info(raw: &str) -> models::hardware::MemoryInfo {
       let unit = &cap[2];
 
       let bytes = match unit {
-        "GB" => value * 1024 * 1024 * 1024,
-        "MB" => value * 1024 * 1024,
+        "GiB" | "GB" => value * 1024 * 1024 * 1024,
+        "MiB" | "MB" => value * 1024 * 1024,
         _ => 0,
       };
 
@@ -215,6 +217,39 @@ mod tests {
     assert_eq!(result.size, "64.0 GB");
     assert_eq!(result.memory_type, "DDR5");
     assert_eq!(result.clock, 2400); // 4800 MT/s / 2
+    assert_eq!(result.memory_count, 2);
+    assert_eq!(result.total_slots, 2);
+  }
+
+  #[test]
+  fn test_parse_binary_prefix_sizes() {
+    // dmidecode 3.7 output shape, including the Volatile/Non-Volatile/Cache/
+    // Logical size lines that must not be counted as module sizes.
+    let raw = r#"
+    Handle 0x0010, DMI type 17, 92 bytes
+    Memory Device
+      Size: 8 GiB
+      Type: DDR4
+      Configured Memory Speed: 3200 MT/s
+      Non-Volatile Size: None
+      Volatile Size: 8 GiB
+      Cache Size: None
+      Logical Size: None
+
+    Handle 0x0011, DMI type 17, 92 bytes
+    Memory Device
+      Size: 512 MiB
+      Type: DDR4
+      Configured Memory Speed: 3200 MT/s
+      Non-Volatile Size: None
+      Volatile Size: 512 MiB
+      Cache Size: None
+      Logical Size: None
+    "#;
+
+    let result = parse_dmidecode_memory_info(raw);
+
+    assert_eq!(result.size, "8.5 GB");
     assert_eq!(result.memory_count, 2);
     assert_eq!(result.total_slots, 2);
   }
