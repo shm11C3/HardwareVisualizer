@@ -199,6 +199,18 @@
     @apply hidden;
   }
 
+  /*
+    Chromium (WebView2 on Windows) paints the date picker icon and its popup
+    calendar for a light page unless the field opts into the dark scheme.
+  */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+  }
+
+  .dark input[type="date"] {
+    color-scheme: dark;
+  }
+
   html:not(.user-select-none) ::selection {
     background-color: var(--primary);
     color: var(--primary-foreground);
