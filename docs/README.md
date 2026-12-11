@@ -47,6 +47,7 @@ documentation.
 - [Tauri app crate guide](../hardviz/app/README.md)
 - [Add a new language](development/add-language.md)
 - [E2E capture harness](development/e2e-captures.md)
+- [Linux hardware captures](development/linux-hardware-captures.md)
 - [Super I/O sensor work handoff](development/sensor-handoff/)
 - [GitHub label guide](development/labels.md)
 - [CI fast feedback](design/ci-fast-feedback.md)
