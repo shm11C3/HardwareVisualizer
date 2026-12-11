@@ -29,6 +29,7 @@
 | S16 | Protectli [VP2420 datasheet, 2025-01-15](https://eu.protectli.com/wp-content/uploads/2025/01/VP2420-Datasheet-20250115.pdf), p. 2 specification table (*Memory*) and p. 13 board item 15 (*Memory Slot DIMM1*), and [VP2400 series hardware overview](https://kb.protectli.com/kb/vp2400-series-hardware-overview/) | Primary for one DDR4 SO-DIMM connector, `DIMM1`, on the VP2420. |
 | S17 | Dasharo coreboot `e36a117d`, [VP2420 memory configuration](https://github.com/Dasharo/coreboot/blob/e36a117d/src/mainboard/protectli/vault_ehl/romstage.c#L23-L49), and the [v1.1.0 release](https://docs.dasharo.com/variants/protectli_vp2420/releases/#v110-2023-04-20) | **lead-only (copyleft)** for the sole slot routed to Channel 1 DIMM 0 with SPD address `0x52`, and the other DIMM positions disabled. |
 | S18 | Linux v6.18 [DMI-based SPD instantiation](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/i2c-smbus.c#L375-L488), [I801 adapter class](https://github.com/torvalds/linux/blob/v6.18/drivers/i2c/busses/i2c-i801.c#L1537), [jc42 address list and class](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/jc42.c#L26-L27) ([driver definition](https://github.com/torvalds/linux/blob/v6.18/drivers/hwmon/jc42.c#L603-L616)) | **lead-only (copyleft)** for Type 17 driven EEPROM instantiation. Addresses are tried from `0x50` upward, at most one per Type 17 record and at most eight. Trying stops once as many clients are instantiated as there are populated records. The record count is therefore an upper bound on the addresses tried. Also the jc42 driver's own detection at `0x18`–`0x1F` on hardware-monitoring-class adapters. |
+| S19 | dmidecode upstream Git (`https://git.savannah.nongnu.org/git/dmidecode.git`), tag `dmidecode-3-5`, commit `484f8935b0fc768841f43fa388b191196b5e12fd`: [newer-SMBIOS notice, table-size lines and separator](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L5626-L5652), [version and source lines](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmidecode.c#L6024-L6170) and [stdout comment and info printers](https://github.com/mirror/dmidecode/blob/dmidecode-3-5/dmioutput.c#L26-L45). The full release range, 3.0 to development head `8821dc27f9f9033aee7e3c8e64283946cb807b09`, is pinned as S13 of the [ODROID-H4 specification at rev 4](memory-ddr5-odroid-h4-spd5118.md#sources). | **lead-only (copyleft)** for the accepted preamble lines the decoder prints on stdout before the first record, including the two-line newer-SMBIOS notice and its emission conditions. |
 
 ## Detection and scoped enablement
 
@@ -41,7 +42,7 @@
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| DDR4 TSE2004av with bound Linux `ee1004` + `jc42` and unique Type 17 identity | S1/S2 establish the SPD capability and electrical mechanism. S3/S4 (lead-only) establish Linux addressing, paging and callback behavior. S5 (lead-only) pins sysfs ownership. S6 (lead-only) shows one firmware rendering, and S9 defines Type 16/17 without specifying a serial byte order. S7 corroborates Kingston KSM26ED8/16ME on ASUS Zenith II Extreme. S8 corroborates bound pairs on Gigabyte B550M AORUS ELITE and MSI Thin GF63 12VF. None establishes the active producer's serial encoding or a physical slot mapping on those systems. | Disabled pending a supported attribution mechanism and complete inventory. |
+| DDR4 TSE2004av with bound Linux `ee1004` + `jc42` and unique Type 17 identity | S1/S2 establish the SPD capability and electrical mechanism. S3/S4 (lead-only) establish Linux addressing, paging and callback behavior. S5 (lead-only) pins sysfs ownership. S6 (lead-only) shows one firmware rendering, and S9 defines Type 16/17 without specifying a serial byte order. S7 corroborates Kingston KSM26ED8/16ME on ASUS Zenith II Extreme. S8 corroborates bound pairs on Gigabyte B550M AORUS ELITE and MSI Thin GF63 12VF. None establishes the active producer's serial encoding or a physical slot mapping on those systems. S10/S19 (lead-only) bound only the research text path candidate, including the accepted newer-SMBIOS notice. | Disabled pending a supported attribution mechanism and complete inventory. |
 | Legacy SPD that does not declare the sensor, DDR4E, hybrid/NVDIMM, unmatched or unbound clients, alternative EEPROM drivers, and raw bus or non-Linux routes | No path specified here. | Unsupported by this revision. |
 
 ### Kernel ownership and same-module pairing
@@ -238,7 +239,7 @@ two-line newer-SMBIOS notice defined in the ODROID-H4 specification's
 [accepted preamble lines](memory-ddr5-odroid-h4-spd5118.md#accepted-preamble-lines)
 at rev 4. The pinned 3.5 decoder prints it for any version above
 `3.5.0`. It is a decoder notice, not a diagnostic, and this candidate
-accepts it only as that exact consecutive pair.
+accepts it only as that exact consecutive pair (S19, lead-only).
 
 Require one terminal, unindented Type 127 header
 `Handle 0xHHHH, DMI type 127, 4 bytes`, where `HHHH` is its four
@@ -326,4 +327,4 @@ attribution requirements of this draft.
 | 3 | 2026-11-09 | Record the exact Shuttle firmware writer and matching OSADL inventory as research evidence. |
 | 4 | 2026-11-10 | Record Dasharo v1.1.7 DDR4 Type 17 attribution limits on the MSI PRO Z690-A DDR4 as research evidence. |
 | 5 | 2026-11-28 | Assess the Protectli VP2420 single-slot candidate for #2701: one connector, SPD `0x52` and TSOD `0x1A`, no default `ee1004` instantiation, and the evidence still missing. State the Type 17 record count as an upper bound on the EEPROM addresses Linux tries. |
-| 6 | 2026-12-11 | Accept dmidecode's two-line newer-SMBIOS notice in the privileged text path candidate, as defined in the ODROID-H4 specification at rev 4 ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). Status stays Draft. |
+| 6 | 2026-12-11 | Accept dmidecode's two-line newer-SMBIOS notice in the privileged text path candidate, as defined in the ODROID-H4 specification at rev 4. Adds S19 (dmidecode preamble lines, lead-only) and names it in the scope status ([#3029](https://github.com/shm11c3/HardwareVisualizer/issues/3029)). Status stays Draft. |
