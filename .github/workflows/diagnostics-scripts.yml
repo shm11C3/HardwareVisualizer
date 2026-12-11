@@ -1,0 +1,34 @@
+name: Diagnostics scripts
+
+# Maintainers run scripts/diagnostics/*.sh with the system sh of whatever
+# Linux machine they are capturing, so the scripts must stay POSIX sh.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/diagnostics/**.sh"
+      - ".github/workflows/diagnostics-scripts.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "scripts/diagnostics/**.sh"
+      - ".github/workflows/diagnostics-scripts.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnostics-scripts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run shellcheck
+        run: shellcheck --shell=sh scripts/diagnostics/*.sh
