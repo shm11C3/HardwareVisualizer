@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -57,6 +58,29 @@ describe("native E2E app data paths", () => {
     expect(result).toBe(
       path.resolve(os.tmpdir(), "test-home", ".config", E2E_APP_IDENTIFIER),
     );
+  });
+
+  it("resolves Linux app data under an absolute XDG_CONFIG_HOME", () => {
+    // An empty HOME, so no legacy ~/.config directory can exist.
+    const home = mkdtempSync(path.join(os.tmpdir(), "hardviz-e2e-home-"));
+    const configHome = path.join(os.tmpdir(), "test-xdg-config");
+
+    try {
+      expect(
+        resolveE2eAppDataDir("linux", {
+          HOME: home,
+          XDG_CONFIG_HOME: configHome,
+        }),
+      ).toBe(path.resolve(configHome, E2E_APP_IDENTIFIER));
+      expect(
+        resolveE2eAppDataDir("linux", {
+          HOME: home,
+          XDG_CONFIG_HOME: "relative/config",
+        }),
+      ).toBe(path.resolve(home, ".config", E2E_APP_IDENTIFIER));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("resolves macOS app data under Application Support", () => {
