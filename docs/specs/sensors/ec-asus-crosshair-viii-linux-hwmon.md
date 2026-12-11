@@ -231,10 +231,11 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   before either refresh completes. The firmware mutex then serializes
   their EC access, but the second reader does not check the cache
   again after acquiring it. Both refreshes run, back to back (S5, S8).
-- A failed refresh (mutex timeout) does not advance the interval. Every
-  later input read, including the next one in the same pass, attempts a
-  new refresh, and each attempt can wait up to the firmware mutex
-  timeout (S5).
+- A failed refresh (mutex timeout) does not advance the interval. Until
+  the next successful refresh, every later input read, including the
+  next one in the same pass, attempts a new refresh, and each attempt
+  can wait up to the firmware mutex timeout. Once one succeeds, reads
+  within the new interval are served from the cache (S5).
 - The firmware mutex timeout bounds only that acquisition. From v6.18
   an input read first waits for the hwmon device lock, which another
   reader holds for its whole read callback, including its own firmware
@@ -345,8 +346,11 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
   passes never overlap, the application alone never starts two
   concurrent reads, so the pre-v6.18 concurrent-reader case needs
   another reader of the same endpoint.
-- After a failed refresh, the next pass retries the refresh, so that
-  case can reach one attempt every 900 ms instead of one every second.
+- If a pass ends with its last refresh attempt failed, the next pass
+  retries the refresh, so that case can reach one attempt every 900 ms
+  instead of one every second. If a later input read in the same pass
+  refreshed successfully, a pass 900 ms later can be served from the
+  cache instead.
   Each attempt's firmware mutex wait stays bounded by the driver's
   mutex timeout.
 - Freshness: the driver interval is counted from the end of a refresh,
@@ -357,7 +361,8 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
 - A pass can take longer than one firmware mutex timeout. When the
   firmware holds the mutex, each scoped input read in the pass can wait
   up to the 800 ms firmware mutex timeout (500 ms before v6.18), because
-  a failed refresh does not advance the interval. From v6.18 each input
+  a failed refresh does not advance the interval and each read retries
+  until one refresh succeeds. From v6.18 each input
   read can also first wait for another reader that holds the hwmon
   device lock during its own mutex wait and refresh, so one input read
   can take longer than 800 ms (Kernel read path). Keep the pass off
@@ -468,4 +473,4 @@ board map. The facts below are lead-only (S5, S6, S7, S8) unless noted.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-28 | Initial version. Propose Implementation-ready status for Experimental Chipset and VRM temperatures, `T_SENSOR`, `W_IN` and `W_OUT` temperatures, and `CPU_OPT` and `PCH_FAN` RPM on ROG CROSSHAIR VIII HERO, HERO (WI-FI) and FORMULA through the bound in-tree Linux `asus-ec-sensors` endpoint, pending maintainer sign-off. Review amendments before merge (#2792): document that kernels before v7.2 can publish bank 0 bytes as `W_IN` and `W_OUT` after a failed bank switch, and keep the two headers in scope as an accepted Experimental residual; replace the module gate with a sourced loadable-versus-built-in check (S15), so a built-in in-tree driver is admitted and an out-of-tree module is still rejected; record that a built-in driver on kernels before v7.2 (before commit `a7a7dc5c46a0`) has no module directory or `module` link and therefore fails closed, as a known limitation and non-blocking open question. |
-| 2 | 2026-12-11 | Replace "sample at intervals of at least one second" with the pass spacing rule ([#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028)): start a pass only when none is running and at least 900 ms have elapsed since the previous pass start. Restate the lead-only refresh facts: a refresh happens only when more than one second has passed since the end of the last successful refresh, earlier reads come from the cache with no EC transaction or mutex, and a failed refresh does not advance the interval, so each input read in a failing pass can wait for the lock timeout. State that the cache decision is made when the driver checks the cache inside each input read, that the firmware mutex timeout bounds only the mutex acquisition while a read on v6.18 or later can also wait for another reader holding the hwmon device lock, that from v6.18 the hwmon core lock makes the driver interval a bound for all readers, and that before v6.18 two concurrent readers can refresh back to back. State that shorter pass spacing can raise the refresh rate somewhat, never above the driver bound. Record the resulting freshness limit and retry rate. Add S16 (driver documentation, no cache statement), pin the v5.18 and v7.1 cache check in S6, and add pass spacing fixtures and a non-blocking open question. Pending maintainer sign-off. |
+| 2 | 2026-12-11 | Replace "sample at intervals of at least one second" with the pass spacing rule ([#3028](https://github.com/shm11C3/HardwareVisualizer/issues/3028)): start a pass only when none is running and at least 900 ms have elapsed since the previous pass start. Restate the lead-only refresh facts: a refresh happens only when more than one second has passed since the end of the last successful refresh, earlier reads come from the cache with no EC transaction or mutex, and a failed refresh does not advance the interval, so until a refresh succeeds each input read in a pass can wait for the firmware mutex timeout, after which reads within the interval are served from the cache. State that the cache decision is made when the driver checks the cache inside each input read, that the firmware mutex timeout bounds only the mutex acquisition while a read on v6.18 or later can also wait for another reader holding the hwmon device lock, that from v6.18 the hwmon core lock makes the driver interval a bound for all readers, and that before v6.18 two concurrent readers can refresh back to back. State that shorter pass spacing can raise the refresh rate somewhat, never above the driver bound. Record the resulting freshness limit and retry rate. Add S16 (driver documentation, no cache statement), pin the v5.18 and v7.1 cache check in S6, and add pass spacing fixtures and a non-blocking open question. Pending maintainer sign-off. |
