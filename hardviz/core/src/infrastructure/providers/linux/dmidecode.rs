@@ -222,36 +222,22 @@ mod tests {
   }
 
   #[test]
-  fn test_parse_binary_prefix_sizes() {
-    // dmidecode 3.7 output shape, including the Volatile/Non-Volatile/Cache/
-    // Logical size lines that must not be counted as module sizes.
-    let raw = r#"
-    Handle 0x0010, DMI type 17, 92 bytes
-    Memory Device
-      Size: 8 GiB
-      Type: DDR4
-      Configured Memory Speed: 3200 MT/s
-      Non-Volatile Size: None
-      Volatile Size: 8 GiB
-      Cache Size: None
-      Logical Size: None
-
-    Handle 0x0011, DMI type 17, 92 bytes
-    Memory Device
-      Size: 512 MiB
-      Type: DDR4
-      Configured Memory Speed: 3200 MT/s
-      Non-Volatile Size: None
-      Volatile Size: 512 MiB
-      Cache Size: None
-      Logical Size: None
-    "#;
+  fn test_parse_dmidecode_3_7_binary_prefix_sizes() {
+    // Real capture: `pkexec dmidecode --type memory --type 127`, dmidecode
+    // 3.7, Arch Linux 7.3.8, Dell Inspiron 5405 (AMD Renoir), 2 x 8 GiB DDR4
+    // SODIMM. Serial Number and Asset Tag are zeroed; nothing else is edited.
+    // dmidecode 3.6+ prints `Size: 8 GiB` and adds Volatile/Non-Volatile/
+    // Cache/Logical size lines, which are not module sizes.
+    let raw = include_str!("testdata/dmidecode-3.7-renoir-2x8gib-ddr4.txt");
 
     let result = parse_dmidecode_memory_info(raw);
 
-    assert_eq!(result.size, "8.5 GB");
+    assert_eq!(result.size, "16.0 GB");
+    assert_eq!(result.memory_type, "DDR4");
+    assert_eq!(result.clock, 1600); // 3200 MT/s / 2
     assert_eq!(result.memory_count, 2);
     assert_eq!(result.total_slots, 2);
+    assert!(result.is_detailed);
   }
 
   #[test]
