@@ -39,7 +39,7 @@ pub fn parse_dmidecode_memory_info(raw: &str) -> models::hardware::MemoryInfo {
   let mut clock_mts = 0;
 
   let re_device = Regex::new(r"^\s*Memory Device").unwrap();
-  // dmidecode 3.6+ prints binary prefixes (GiB, MiB); older versions print
+  // dmidecode 3.7+ prints binary prefixes (GiB, MiB); 3.6 and earlier print
   // GB and MB for the same 1024-based sizes.
   let re_size = Regex::new(r"^\s*Size:\s+(\d+)\s+(GiB|GB|MiB|MB)").unwrap();
   let re_type = Regex::new(r"^\s*Type:\s+([A-Za-z0-9]+)").unwrap();
@@ -226,8 +226,8 @@ mod tests {
     // Real capture: `pkexec dmidecode --type memory --type 127`, dmidecode
     // 3.7, Arch Linux 7.3.8, Dell Inspiron 5405 (AMD Renoir), 2 x 8 GiB DDR4
     // SODIMM. Serial Number and Asset Tag are zeroed; nothing else is edited.
-    // dmidecode 3.6+ prints `Size: 8 GiB` and adds Volatile/Non-Volatile/
-    // Cache/Logical size lines, which are not module sizes.
+    // dmidecode 3.7+ prints `Size: 8 GiB`. The Volatile/Non-Volatile/Cache/
+    // Logical size lines are not module sizes.
     let raw = include_str!("testdata/dmidecode-3.7-renoir-2x8gib-ddr4.txt");
 
     let result = parse_dmidecode_memory_info(raw);
