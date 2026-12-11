@@ -141,12 +141,9 @@ Winget でのインストールでは PawnIO はセットアップされませ�
 >
 > - メモリの詳細情報を取得するときは、polkit（`pkexec dmidecode`）による認証を求められます。
 > - ストレージの健康状態は `smartctl`（smartmontools）、Intel GPU の使用率は
->   `intel_gpu_top` を使って取得します。どちらも通常は root 権限が必要です。
->   取得するには sudo で再起動してください。
->
->   ```bash
->   sudo hardware-visualizer
->   ```
+>   `intel_gpu_top` を使って取得します。どちらも通常は root 権限が必要ですが、
+>   アプリは root 権限を要求しないため、通常は取得できません。アプリ自体を root で
+>   実行しないでください。
 >
 > - Linux でマザーボードや DIMM のセンサー値を取得するには、
 >   [対応する構成](docs/user/hardware-compatibility.md#compatibility-table)で
@@ -190,9 +187,9 @@ Winget でのインストールでは PawnIO はセットアップされませ�
 | Cooling Insight                    | ✅ ⁴                                   | —                    | —                                             |
 | トレイウィジェット                 | ✅ フライアウト                        | ✅ トレイのタイトル  | ✅ メニューバー                               |
 
-1. Linux で NVIDIA GPU の使用率、温度、専用 VRAM 使用量を取得するには、DRM が認識したアダプタと NVIDIA ドライバーの NVML ライブラリが必要です。取得できる項目は GPU とドライバーに依存します。Intel GPU の使用率の取得には `intel_gpu_top` が必要です。
+1. Linux で NVIDIA GPU の使用率、温度、専用 VRAM 使用量を取得するには、DRM が認識したアダプタと NVIDIA ドライバーの NVML ライブラリが必要です。取得できる項目は GPU とドライバーに依存します。Intel GPU の使用率の取得には `intel_gpu_top` と、通常は root 権限が必要です。
 2. PawnIO 経由の計測には PawnIO と、MSI インストーラーに同梱の Windows センサーサービスが必要です。導入時は管理者の承認が必要です。対象の CPU とマザーボードは[互換性表](docs/user/hardware-compatibility.md#compatibility-table)を参照してください。
-3. smartmontools が必要です。
+3. smartmontools が必要です。Linux では、`smartctl` に通常 root 権限も必要です。
 4. CPU 温度が必要です。電力、ファン、室温の各レーンは、対応するセンサーがある場合に表示されます。
 5. Linux の実験的対応には、対象デバイスに対応する hwmon ドライバーがバインド済みであることが必要です。対象の基板と取得項目は[互換性表](docs/user/hardware-compatibility.md#compatibility-table)を参照してください。
 
@@ -240,7 +237,6 @@ CPU、メモリ、GPU の状態を、使用率グラフ、プロセス、コア�
 | Windowsセンサーサービス（SYSTEM、保護されたMSIに同梱） | CPU 温度・消費電力、マザーボードの温度とファン                        |
 | Windows の Bluetooth           | SwitchBot 温湿度計の読み取り（設定で有効にした場合のみ）              |
 | Linux の polkit（`pkexec`）    | `dmidecode` によるメモリの詳細情報                                    |
-| Linux の sudo 権限             | ストレージの健康状態の `smartctl`、Intel GPU 使用率の `intel_gpu_top` |
 
 ハードウェアのデータは PC の外へ送信されません。v1.13.0 以降では、どの画面や機能が使われているかの集計値だけを送る opt-in のプロダクトアナリティクスを利用できます。ハードウェアの読み値、デバイスのモデル名、恒久的な識別子は含まれません。初期状態は無効で、有効にしない限り何も送信されません。送信内容と無効化の方法は [プロダクトアナリティクスとプライバシー](docs/user/product-analytics.ja.md) を参照してください。この opt-in を除くと、アプリがインターネットに接続するのは、GitHub Releases で更新を確認するときと、ユーザーがセットアップを選んだ場合に PawnIO を公式の GitHub リリースからダウンロードするときだけです。
 
