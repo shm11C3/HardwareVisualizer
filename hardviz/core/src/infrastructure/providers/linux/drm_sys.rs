@@ -432,10 +432,234 @@ pub(crate) fn parse_pci_address_from_device_link(symlink_target: &str) -> Option
   Some(segment)
 }
 
+/// A temporary sysfs root with DRM cards bound to PCI devices.
+///
+/// Synthetic, not a dump from a real system. The layout follows the
+/// kernel's sysfs ABI: `class/drm/card{N}` and `bus/pci/devices/{address}`
+/// are relative links into `devices/pci{domain}:{bus}/...`
+/// (Documentation/ABI/testing/sysfs-bus-pci), `card{N}/device` is a relative
+/// link to the parent PCI function, connectors and render nodes sit beside
+/// the cards in `class/drm`, and `power/runtime_status` follows
+/// Documentation/ABI/testing/sysfs-devices-power.
+#[cfg(test)]
+pub(crate) mod test_sysfs {
+  use std::fs;
+  use std::os::unix::fs::symlink;
+  use std::path::{Path, PathBuf};
+
+  use tempfile::TempDir;
+
+  pub(crate) const INTEL: &str = "0x8086";
+  pub(crate) const AMD: &str = "0x1002";
+  pub(crate) const NVIDIA: &str = "0x10de";
+  /// ASPEED, the BMC display controller on many server boards.
+  pub(crate) const ASPEED: &str = "0x1a03";
+
+  pub(crate) struct SysfsTree {
+    _directory: TempDir,
+    pub(crate) sys: PathBuf,
+  }
+
+  impl SysfsTree {
+    pub(crate) fn new() -> Self {
+      let directory = TempDir::new().unwrap();
+      let sys = directory.path().canonicalize().unwrap();
+      fs::create_dir_all(sys.join("class/drm")).unwrap();
+      fs::create_dir_all(sys.join("bus/pci/devices")).unwrap();
+      fs::write(sys.join("class/drm/version"), "drm 1.1.0 20060810\n").unwrap();
+      Self {
+        _directory: directory,
+        sys,
+      }
+    }
+
+    /// Add the PCI function at `devices/{path}` with its vendor id and
+    /// `power/runtime_status`, and link it from `bus/pci/devices`. The last
+    /// element of `path` is its full address; the ones before are the root
+    /// bus and any bridges above it.
+    pub(crate) fn add_pci_function(
+      &self,
+      path: &[&str],
+      vendor: &str,
+      runtime_status: &str,
+    ) -> PathBuf {
+      let relative = Path::new("devices").join(path.iter().collect::<PathBuf>());
+      let device = self.sys.join(&relative);
+      fs::create_dir_all(device.join("power")).unwrap();
+      write_attribute(&device, "vendor", vendor);
+      write_attribute(&device, "power/runtime_status", runtime_status);
+      let address = path.last().unwrap();
+      symlink(
+        Path::new("../../..").join(&relative),
+        self.sys.join("bus/pci/devices").join(address),
+      )
+      .unwrap();
+      device
+    }
+
+    /// Add DRM card `card_id` bound to the PCI function `device`, with a
+    /// connector and a render node beside it in `class/drm`.
+    pub(crate) fn add_card(&self, card_id: u8, device: &Path) {
+      let card_name = format!("card{card_id}");
+      let card = device.join("drm").join(&card_name);
+      let connector = card.join(format!("{card_name}-DP-1"));
+      let render = device
+        .join("drm")
+        .join(format!("renderD{}", 128 + u32::from(card_id)));
+      fs::create_dir_all(&connector).unwrap();
+      fs::create_dir_all(&render).unwrap();
+      let address = device.file_name().unwrap();
+      symlink(Path::new("../../..").join(address), card.join("device")).unwrap();
+      for node in [&card, &connector, &render] {
+        let relative = node.strip_prefix(&self.sys).unwrap();
+        symlink(
+          Path::new("../..").join(relative),
+          self.sys.join("class/drm").join(node.file_name().unwrap()),
+        )
+        .unwrap();
+      }
+    }
+  }
+
+  pub(crate) fn write_attribute(device: &Path, name: &str, value: &str) {
+    fs::write(device.join(name), format!("{value}\n")).unwrap();
+  }
+}
+
 #[cfg(test)]
 mod tests {
+  use super::test_sysfs::*;
   use super::*;
   use std::sync::atomic::{AtomicUsize, Ordering};
+
+  /// Intel iGPU, AMD dGPU behind a root port, NVIDIA dGPU in PCI domain
+  /// 0001 and runtime-suspended, and an ASPEED BMC display, created out of
+  /// card order.
+  fn mixed_vendor_tree() -> SysfsTree {
+    let tree = SysfsTree::new();
+    let nvidia = tree.add_pci_function(
+      &["pci0001:00", "0001:00:00.0", "0001:01:00.0"],
+      NVIDIA,
+      "suspended",
+    );
+    tree.add_card(2, &nvidia);
+    let intel = tree.add_pci_function(&["pci0000:00", "0000:00:02.0"], INTEL, "active");
+    tree.add_card(0, &intel);
+    let amd = tree.add_pci_function(
+      &["pci0000:00", "0000:00:01.1", "0000:03:00.0"],
+      AMD,
+      "active",
+    );
+    write_attribute(&amd, "gpu_busy_percent", "17");
+    write_attribute(&amd, "mem_info_vram_total", "25753026560");
+    tree.add_card(1, &amd);
+    let aspeed = tree.add_pci_function(
+      &["pci0000:00", "0000:00:1c.0", "0000:05:00.0", "0000:06:00.0"],
+      ASPEED,
+      "active",
+    );
+    tree.add_card(3, &aspeed);
+    tree
+  }
+
+  #[test]
+  fn every_card_is_listed_in_order_without_connectors_or_render_nodes() {
+    let tree = mixed_vendor_tree();
+    assert_eq!(get_all_card_ids_at(&tree.sys), [0, 1, 2, 3]);
+    assert!(get_all_card_ids_at(&tree.sys.join("missing")).is_empty());
+  }
+
+  #[tokio::test]
+  async fn card_ids_carry_each_cards_pci_vendor_id() {
+    let tree = mixed_vendor_tree();
+    let cards = get_card_ids_at(&tree.sys).await.unwrap();
+    let cards: Vec<_> = cards
+      .iter()
+      .map(|card| (card.id, card.vendor_id.as_str()))
+      .collect();
+    assert_eq!(cards, [(0, INTEL), (1, AMD), (2, NVIDIA), (3, ASPEED)]);
+    assert!(
+      get_card_ids_at(&SysfsTree::new().sys)
+        .await
+        .unwrap()
+        .is_empty()
+    );
+  }
+
+  #[test]
+  fn the_vendor_id_selects_the_gpu_vendor() {
+    let tree = mixed_vendor_tree();
+    let vendors: Vec<_> = (0..=4)
+      .map(|card_id| detect_gpu_vendor_at(&tree.sys, card_id))
+      .collect();
+    assert_eq!(
+      vendors,
+      [
+        GpuVendor::Intel,
+        GpuVendor::Amd,
+        GpuVendor::Nvidia,
+        GpuVendor::Unknown,
+        // card4 does not exist.
+        GpuVendor::Unknown,
+      ]
+    );
+  }
+
+  #[test]
+  fn each_card_resolves_its_full_pci_address_through_its_device_link() {
+    let tree = mixed_vendor_tree();
+    let addresses: Vec<_> = (0..=4)
+      .map(|card_id| get_card_pci_address_at(&tree.sys, card_id))
+      .collect();
+    assert_eq!(
+      addresses,
+      [
+        Some("0000:00:02.0".to_string()),
+        Some("0000:03:00.0".to_string()),
+        Some("0001:01:00.0".to_string()),
+        Some("0000:06:00.0".to_string()),
+        None,
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn amd_usage_and_vram_come_from_the_cards_amdgpu_attributes() {
+    let tree = mixed_vendor_tree();
+    let usage = get_amd_gpu_usage_at(&tree.sys, 1).await.unwrap();
+    assert!((usage - 0.17).abs() < 1e-6, "{usage}");
+    assert_eq!(read_vram_total_bytes_at(&tree.sys, 1), Some(25_753_026_560));
+  }
+
+  #[tokio::test]
+  async fn a_card_without_amdgpu_attributes_has_no_usage_or_vram() {
+    let tree = mixed_vendor_tree();
+    let amd_without_attributes = tree.add_pci_function(
+      &["pci0000:00", "0000:00:08.1", "0000:0a:00.0"],
+      AMD,
+      "active",
+    );
+    tree.add_card(4, &amd_without_attributes);
+    // card9 does not exist.
+    for card_id in [0u8, 2, 4, 9] {
+      assert!(
+        get_amd_gpu_usage_at(&tree.sys, u32::from(card_id))
+          .await
+          .is_err()
+      );
+      assert_eq!(read_vram_total_bytes_at(&tree.sys, card_id), None);
+    }
+  }
+
+  #[test]
+  fn only_a_suspended_pci_function_reports_runtime_suspension() {
+    let tree = mixed_vendor_tree();
+    assert!(pci_runtime_suspended_at(&tree.sys, "0001:01:00.0"));
+    assert!(!pci_runtime_suspended_at(&tree.sys, "0000:00:02.0"));
+    assert!(!pci_runtime_suspended_at(&tree.sys, "0000:03:00.0"));
+    // No such function.
+    assert!(!pci_runtime_suspended_at(&tree.sys, "0000:07:00.0"));
+  }
 
   #[test]
   fn runtime_status_only_skips_confirmed_suspend_states() {
