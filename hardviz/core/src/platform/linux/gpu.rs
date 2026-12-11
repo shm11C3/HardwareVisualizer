@@ -604,6 +604,436 @@ fn resolve_card_identity(
 mod tests {
   use super::*;
   use crate::infrastructure::providers::drm_sys::GpuVendor;
+  use crate::infrastructure::providers::drm_sys::test_sysfs::*;
+  use std::path::PathBuf;
+  use std::sync::{Arc, Mutex};
+
+  // ── entries on a sysfs tree and recorded tool output ──
+
+  /// `lspci -vmm -D` records for the display functions of [`mixed_gpu_tree`].
+  /// Synthetic: the layout follows the pciutils lspci(8) machine-readable
+  /// format, and the names are written for these tests.
+  const LSPCI: &str = "\
+Slot:\t0000:00:02.0
+Class:\tVGA compatible controller
+Vendor:\tIntel Corporation
+Device:\tRaptor Lake-S GT1 [UHD Graphics 770]
+
+Slot:\t0000:02:00.0
+Class:\tVGA compatible controller
+Vendor:\tNVIDIA Corporation
+Device:\tGA106 [GeForce RTX 3060]
+
+Slot:\t0000:03:00.0
+Class:\tVGA compatible controller
+Vendor:\tAdvanced Micro Devices, Inc. [AMD/ATI]
+Device:\tNavi 31 [Radeon RX 7900 XTX]
+
+Slot:\t0000:06:00.0
+Class:\tVGA compatible controller
+Vendor:\tASPEED Technology, Inc.
+Device:\tASPEED Graphics Family
+
+Slot:\t0000:41:00.0
+Class:\t3D controller
+Vendor:\tNVIDIA Corporation
+Device:\tGA100 [A100 PCIe 40GB]
+
+Slot:\t0001:01:00.0
+Class:\tVGA compatible controller
+Vendor:\tNVIDIA Corporation
+Device:\tAD107 [GeForce RTX 4060]
+";
+
+  /// The DRM and PCI-only addresses one NVML request named.
+  type NvidiaRequest = (Vec<String>, Vec<String>);
+
+  /// Recorded `lspci`, `intel_gpu_top` and NVML results.
+  #[derive(Clone)]
+  struct RecordedTools {
+    lspci: Option<&'static str>,
+    intel_usage: Option<f64>,
+    nvidia: fn(&str) -> Option<NvidiaReadings>,
+    nvidia_requests: Arc<Mutex<Vec<NvidiaRequest>>>,
+  }
+
+  impl RecordedTools {
+    fn new() -> Self {
+      Self {
+        lspci: Some(LSPCI),
+        intel_usage: Some(0.25),
+        nvidia: |address| match address {
+          "0000:02:00.0" => Some(NvidiaReadings {
+            usage: Some(40.0),
+            temperature: Some(55.0),
+            dedicated_memory_kb: Some(1024.0),
+          }),
+          "0000:41:00.0" => Some(NvidiaReadings {
+            temperature: Some(50.0),
+            ..NvidiaReadings::default()
+          }),
+          // Answers for a suspended card too; the entry must not ask.
+          "0001:01:00.0" => Some(NvidiaReadings {
+            usage: Some(99.0),
+            ..NvidiaReadings::default()
+          }),
+          _ => None,
+        },
+        nvidia_requests: Arc::default(),
+      }
+    }
+  }
+
+  impl GpuTools for RecordedTools {
+    fn lspci_output(&self) -> Option<String> {
+      self.lspci.map(str::to_string)
+    }
+
+    async fn cached_lspci_output(&self) -> Option<&str> {
+      self.lspci
+    }
+
+    async fn intel_gpu_usage(&self) -> Result<f64, String> {
+      self
+        .intel_usage
+        .ok_or_else(|| "No current intel_gpu_top reading".to_string())
+    }
+
+    async fn nvidia_readings(
+      &self,
+      pci_addresses: Vec<String>,
+      pci_only_addresses: &[String],
+    ) -> HashMap<String, NvidiaReadings> {
+      self
+        .nvidia_requests
+        .lock()
+        .unwrap()
+        .push((pci_addresses.clone(), pci_only_addresses.to_vec()));
+      pci_addresses
+        .iter()
+        .chain(pci_only_addresses)
+        .filter_map(|address| Some((address.clone(), (self.nvidia)(address)?)))
+        .collect()
+    }
+  }
+
+  /// An `amdgpu` hwmon directory under `device` with `tempN_input` in
+  /// millidegrees and `tempN_label`, as the kernel's amdgpu hwmon interface
+  /// names them.
+  fn add_amdgpu_hwmon(device: &Path, temperatures: &[(&str, i32)]) {
+    let hwmon = device.join("hwmon/hwmon4");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    write_attribute(&hwmon, "name", "amdgpu");
+    for (index, (label, celsius)) in temperatures.iter().enumerate() {
+      let channel = index + 1;
+      write_attribute(&hwmon, &format!("temp{channel}_label"), label);
+      write_attribute(
+        &hwmon,
+        &format!("temp{channel}_input"),
+        &(celsius * 1000).to_string(),
+      );
+    }
+  }
+
+  fn add_display_function(
+    tree: &SysfsTree,
+    path: &[&str],
+    vendor: &str,
+    class: &str,
+    runtime_status: &str,
+  ) -> PathBuf {
+    let device = tree.add_pci_function(path, vendor, runtime_status);
+    write_attribute(&device, "class", class);
+    device
+  }
+
+  /// card0 Intel iGPU; card1 AMD dGPU with usage, VRAM and hwmon
+  /// temperatures; card2 NVIDIA in PCI domain 0001, runtime-suspended;
+  /// card3 ASPEED BMC display; card4 active NVIDIA; and an NVIDIA compute
+  /// function bound to the driver without a DRM card.
+  fn mixed_gpu_tree() -> SysfsTree {
+    let tree = SysfsTree::new();
+    let intel = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:02.0"],
+      INTEL,
+      "0x030000",
+      "active",
+    );
+    tree.add_card(0, &intel);
+
+    let amd = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:01.1", "0000:03:00.0"],
+      AMD,
+      "0x030000",
+      "active",
+    );
+    write_attribute(&amd, "gpu_busy_percent", "17");
+    write_attribute(&amd, "mem_info_vram_total", "25753026560");
+    add_amdgpu_hwmon(&amd, &[("edge", 62), ("junction", 81), ("mem", 74)]);
+    tree.add_card(1, &amd);
+
+    let suspended_nvidia = add_display_function(
+      &tree,
+      &["pci0001:00", "0001:00:00.0", "0001:01:00.0"],
+      NVIDIA,
+      "0x030000",
+      "suspended",
+    );
+    tree.bind_driver(&suspended_nvidia, "nvidia");
+    tree.add_card(2, &suspended_nvidia);
+
+    let aspeed = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:1c.0", "0000:05:00.0", "0000:06:00.0"],
+      ASPEED,
+      "0x030000",
+      "active",
+    );
+    tree.add_card(3, &aspeed);
+
+    let nvidia = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:01.0", "0000:02:00.0"],
+      NVIDIA,
+      "0x030000",
+      "active",
+    );
+    tree.bind_driver(&nvidia, "nvidia");
+    tree.add_card(4, &nvidia);
+
+    let compute = add_display_function(
+      &tree,
+      &["pci0000:40", "0000:40:01.1", "0000:41:00.0"],
+      NVIDIA,
+      "0x030200",
+      "active",
+    );
+    tree.bind_driver(&compute, "nvidia");
+    tree
+  }
+
+  fn sample(
+    gpu_id: &str,
+    name: &str,
+    usage: Option<f32>,
+    temperature: Option<f32>,
+    dedicated_memory_kb: Option<f32>,
+    source: &str,
+  ) -> models::GpuSample {
+    models::GpuSample {
+      gpu_id: gpu_id.into(),
+      name: name.into(),
+      usage,
+      temperature,
+      dedicated_memory_kb,
+      cooler_level: None,
+      source: source.into(),
+    }
+  }
+
+  #[tokio::test]
+  async fn sample_gpus_reads_every_card_and_skips_nvml_for_a_suspended_one() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools::new();
+
+    let samples = sample_gpus_at(&tree.sys, &tools).await;
+
+    assert_eq!(
+      samples,
+      [
+        sample(
+          "pci:0000:00:02.0",
+          "Intel GPU (card0)",
+          Some(25.0),
+          None,
+          None,
+          "DRM (Intel)"
+        ),
+        sample(
+          "pci:0000:03:00.0",
+          "AMD Radeon RX 7900 XTX",
+          Some(17.0),
+          Some(62.0),
+          None,
+          "DRM (AMD)"
+        ),
+        sample(
+          "pci:0001:01:00.0",
+          "NVIDIA GeForce RTX 4060",
+          None,
+          None,
+          None,
+          "DRM"
+        ),
+        sample(
+          "pci:0000:06:00.0",
+          "ASPEED Technology, Inc. ASPEED Graphics Family",
+          None,
+          None,
+          None,
+          "DRM"
+        ),
+        sample(
+          "pci:0000:02:00.0",
+          "NVIDIA GeForce RTX 3060",
+          Some(40.0),
+          Some(55.0),
+          Some(1024.0),
+          "NVML"
+        ),
+        sample(
+          "pci:0000:41:00.0",
+          "NVIDIA GPU (0000:41:00.0)",
+          None,
+          Some(50.0),
+          None,
+          "NVML"
+        ),
+      ]
+    );
+    assert_eq!(
+      *tools.nvidia_requests.lock().unwrap(),
+      [(
+        vec!["0000:02:00.0".to_string()],
+        vec!["0000:41:00.0".to_string()]
+      )]
+    );
+  }
+
+  #[tokio::test]
+  async fn without_lspci_or_readings_every_card_keeps_a_placeholder_row() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools {
+      lspci: None,
+      intel_usage: None,
+      nvidia: |_| None,
+      ..RecordedTools::new()
+    };
+
+    let samples = sample_gpus_at(&tree.sys, &tools).await;
+
+    let rows: Vec<_> = samples
+      .iter()
+      .map(|sample| (sample.name.as_str(), sample.usage, sample.source.as_str()))
+      .collect();
+    assert_eq!(
+      rows,
+      [
+        ("Intel GPU (card0)", None, "DRM (Intel)"),
+        ("AMD GPU (card1)", Some(17.0), "DRM (AMD)"),
+        ("NVIDIA GPU (card2)", None, "DRM"),
+        ("GPU (card3)", None, "DRM"),
+        ("NVIDIA GPU (card4)", None, "DRM"),
+        ("NVIDIA GPU (0000:41:00.0)", None, "PCI"),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn gpu_info_lists_every_card_and_the_pci_only_nvidia_function() {
+    let tree = mixed_gpu_tree();
+
+    let inventory = get_gpu_info_at(&tree.sys, &RecordedTools::new())
+      .await
+      .unwrap();
+
+    let info = |id: &str, name: &str, vendor_name: &str, memory: &str| {
+      models::hardware::GraphicInfo {
+        id: id.into(),
+        name: name.into(),
+        vendor_name: vendor_name.into(),
+        clock: 0,
+        memory_size: memory.into(),
+        memory_size_dedicated: memory.into(),
+        core_count: None,
+      }
+    };
+    assert_eq!(
+      inventory,
+      [
+        info("card0", "Intel Integrated Graphics", "Intel", "N/A"),
+        info("card1", "AMD Radeon RX 7900 XTX", "AMD", "24.0 GB"),
+        info("card2", "NVIDIA GeForce RTX 4060", "NVIDIA", "N/A"),
+        info(
+          "card3",
+          "ASPEED Technology, Inc. ASPEED Graphics Family",
+          "Unknown",
+          "N/A"
+        ),
+        info("card4", "NVIDIA GeForce RTX 3060", "NVIDIA", "N/A"),
+        info(
+          "pci-device:0000:41:00.0",
+          "NVIDIA GPU (0000:41:00.0)",
+          "NVIDIA",
+          "N/A"
+        ),
+      ]
+    );
+  }
+
+  #[test]
+  fn gpu_temperature_reads_hwmon_of_amd_cards_only() {
+    let tree = mixed_gpu_tree();
+    let nvidia = tree
+      .sys
+      .join("devices/pci0000:00/0000:00:01.0/0000:02:00.0");
+    add_amdgpu_hwmon(&nvidia, &[("edge", 45)]);
+
+    let temperatures: Vec<_> = get_gpu_temperature_at(&tree.sys)
+      .unwrap()
+      .into_iter()
+      .map(|temperature| (temperature.name, temperature.value))
+      .collect();
+    assert_eq!(
+      temperatures,
+      [
+        ("card1 Edge".to_string(), 62),
+        ("card1 Junction".to_string(), 81),
+        ("card1 Mem".to_string(), 74),
+      ]
+    );
+
+    let without_amd = SysfsTree::new();
+    let intel =
+      without_amd.add_pci_function(&["pci0000:00", "0000:00:02.0"], INTEL, "active");
+    without_amd.add_card(0, &intel);
+    assert!(get_gpu_temperature_at(&without_amd.sys).is_err());
+  }
+
+  #[tokio::test]
+  async fn gpu_usage_takes_the_first_card_with_a_reading() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools::new();
+    assert_eq!(
+      get_gpu_usage_at(&tree.sys, &tools).await.unwrap(),
+      (25.0, "DRM (Intel)".to_string())
+    );
+
+    let without_intel_gpu_top = RecordedTools {
+      intel_usage: None,
+      ..tools
+    };
+    assert_eq!(
+      get_gpu_usage_at(&tree.sys, &without_intel_gpu_top)
+        .await
+        .unwrap(),
+      (17.0, "DRM (AMD)".to_string())
+    );
+
+    std::fs::remove_file(
+      tree
+        .sys
+        .join("devices/pci0000:00/0000:00:01.1/0000:03:00.0/gpu_busy_percent"),
+    )
+    .unwrap();
+    assert!(
+      get_gpu_usage_at(&tree.sys, &without_intel_gpu_top)
+        .await
+        .is_err()
+    );
+  }
 
   // ── resolve_card_identity ──
 

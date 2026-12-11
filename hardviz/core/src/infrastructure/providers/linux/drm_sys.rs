@@ -497,6 +497,22 @@ pub(crate) mod test_sysfs {
         .unwrap();
       }
     }
+
+    /// Bind the PCI function `device` to `driver`: the driver's link to the
+    /// function and the function's `driver` link, both relative.
+    pub(crate) fn bind_driver(&self, device: &Path, driver: &str) {
+      let driver_directory = self.sys.join("bus/pci/drivers").join(driver);
+      fs::create_dir_all(&driver_directory).unwrap();
+      self.relative_symlink(device, &driver_directory.join(device.file_name().unwrap()));
+      self.relative_symlink(&driver_directory, &device.join("driver"));
+    }
+
+    /// Link `link` to `target`, both under the root, through a relative path.
+    fn relative_symlink(&self, target: &Path, link: &Path) {
+      let link_directory = link.parent().unwrap().strip_prefix(&self.sys).unwrap();
+      let up: PathBuf = link_directory.components().map(|_| "..").collect();
+      symlink(up.join(target.strip_prefix(&self.sys).unwrap()), link).unwrap();
+    }
   }
 
   pub(crate) fn write_attribute(device: &Path, name: &str, value: &str) {
