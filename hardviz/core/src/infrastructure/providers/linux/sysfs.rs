@@ -94,6 +94,72 @@ pub(crate) fn resolves_to(link: &Path, expected: &Path) -> bool {
 mod tests {
   use super::*;
 
+  /// Board identity of S3 in
+  /// `docs/specs/sensors/ec-asus-crosshair-viii-linux-hwmon.md`
+  /// (linux-hardware.org probe `1608711aa0`), as one DMI attribute file each.
+  const S3_BOARD: [(&str, &str); 2] = [
+    ("board_vendor", "ASUSTeK COMPUTER INC.\n"),
+    ("board_name", "ROG CROSSHAIR VIII HERO\n"),
+  ];
+
+  fn dmi_directory(attributes: &[(&str, &str)]) -> tempfile::TempDir {
+    let dmi = tempfile::tempdir().unwrap();
+    for (name, value) in attributes {
+      fs::write(dmi.path().join(name), value).unwrap();
+    }
+    dmi
+  }
+
+  #[test]
+  fn dmi_identity_trims_values_and_confirms_a_missing_attribute_as_absent() {
+    // The kernel creates no file for a DMI field the firmware leaves out.
+    let dmi = dmi_directory(&S3_BOARD);
+
+    assert_eq!(
+      LinuxDmiBoardIdentity::try_read_from(dmi.path()),
+      Ok(LinuxDmiBoardIdentity {
+        sys_vendor: None,
+        board_vendor: Some("ASUSTeK COMPUTER INC.".into()),
+        board_name: Some("ROG CROSSHAIR VIII HERO".into()),
+      })
+    );
+  }
+
+  #[test]
+  fn dmi_identity_with_any_unreadable_attribute_is_partial() {
+    for unreadable in ["sys_vendor", "board_vendor", "board_name"] {
+      let readable: Vec<_> = S3_BOARD
+        .into_iter()
+        .filter(|(name, _)| *name != unreadable)
+        .collect();
+      let dmi = dmi_directory(&readable);
+      // A directory in place of the file fails to read with an error
+      // other than NotFound, as a transient sysfs read error does.
+      fs::create_dir(dmi.path().join(unreadable)).unwrap();
+
+      let partial =
+        LinuxDmiBoardIdentity::try_read_from(dmi.path()).expect_err(unreadable);
+      assert_eq!(
+        partial.board_vendor.is_some(),
+        unreadable != "board_vendor",
+        "{unreadable}"
+      );
+      assert_eq!(
+        partial.board_name.is_some(),
+        unreadable != "board_name",
+        "{unreadable}"
+      );
+    }
+  }
+
+  #[test]
+  fn hwmon_name_needs_an_index() {
+    assert!(is_hwmon_name("hwmon0"));
+    assert!(is_hwmon_name("hwmon12"));
+    // The `hwmon` directory that holds a device's `hwmonN` children.
+    assert!(!is_hwmon_name("hwmon"));
+  }
+
   #[test]
   fn dmi_cache_retries_after_transient_error_and_caches_confirmed_read() {
     let cache = OnceLock::new();

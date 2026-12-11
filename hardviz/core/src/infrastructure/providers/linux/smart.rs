@@ -131,6 +131,20 @@ mod tests {
     assert!(!is_ata_block_device("mmcblk0p1"));
     assert!(!is_ata_block_device("mmcblk0boot0"));
     assert!(!is_ata_block_device("sd"));
+    // Three-letter names that are not IDE disks: an optical drive and a
+    // software RAID array.
+    assert!(!is_ata_block_device("sr0"));
+    assert!(!is_ata_block_device("md0"));
+  }
+
+  #[test]
+  fn smartctl_device_type_follows_the_device_kind() {
+    // Without `-d`, smartctl detects the ATA or SCSI type itself; an NVMe
+    // namespace gets `-d nvme`.
+    assert_eq!(linux_smartctl_device_type("sda"), Some(None));
+    assert_eq!(linux_smartctl_device_type("nvme0n1"), Some(Some("nvme")));
+    assert_eq!(linux_smartctl_device_type("sda1"), None);
+    assert_eq!(linux_smartctl_device_type("nvme0"), None);
   }
 
   #[test]
