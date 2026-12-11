@@ -104,7 +104,11 @@ decision lens.
   calls its own copy of a parser passes whatever the production parser does.
 - A fixture that stands for kernel, firmware or tool output is copied from a
   real capture, not written from memory, and names its source (machine,
-  kernel or tool version) beside it. Lesson:
+  kernel or tool version) beside it. Where no capture exists, such as an
+  Experimental sensor scope on hardware the project cannot access
+  ([ADR 0011](../../docs/adr/0011-experimental-sensor-enablement.md)), a
+  synthetic fixture is allowed; it says it is synthetic and names the
+  specification or published source it follows. Lesson:
   [LRN-20261211](../../docs/agents/lessons/test-linux-providers-through-their-real-entry.md).
 - To find Core logic a change leaves untested, run cargo-mutants on the diff as
   described in `docs/development/mutation-testing.md`.

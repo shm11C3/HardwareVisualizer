@@ -18,10 +18,16 @@ revalidate_when: the Linux providers are rewritten onto a shared sysfs root abst
 ## Observation
 
 The Ubuntu CI job runs every `hardviz-core` test, yet one audit of the Linux
-providers found six user-visible bugs in code with tests beside it. Each sat
-in a step the tests never ran: the `ip addr` interface regex, the gateway
-attribution, the error path when `ip` is missing, the debugfs SCLK parse, the
-lspci name and the `/dev` disk filter.
+providers found six user-visible bugs in code with tests beside it. They fall
+in two groups:
+
+- No test ran the failing step: the gateway attribution, the error path when
+  `ip` is missing, and the debugfs SCLK parse (its test ran a copy of the
+  parser, not `read_pm_info_sclk`).
+- A test ran the production code, but on an input written from assumption
+  rather than captured: the `ip addr` fixture had no stacked link such as
+  `eth0.100@eth0`, the disk-filter cases stopped at `sdz` and `mmcblk9`, and
+  the lspci test expected the whole device line as the GPU name.
 
 ## Confirmed cause
 
@@ -32,10 +38,13 @@ lspci name and the `/dev` disk filter.
 - `kernel.rs` and `procfs.rs` test a parser redefined inside the test
   module. The production function is never called, and the SCLK fixture uses
   a `SCLK 1050 MHz` layout the kernel does not print.
-- The newer hwmon providers (`nct6687_hwmon`, `asus_ec_hwmon`,
-  `gigabyte_wmi_hwmon`, `nzxt_kraken2_hwmon`) take the sysfs root as an
-  argument (`sample_at(sysfs: &Path)`) and run against fixture directories.
-  They had no bug of this kind.
+- The fixtures beside the parsers that did run were written from the
+  author's expectation of the output, so they did not contain the shapes real
+  machines print.
+- The newer hwmon providers take the sysfs root as an argument and run
+  against fixture directories: `sample_at(sysfs: &Path)` in `nct6687_hwmon`,
+  `asus_ec_hwmon` and `gigabyte_wmi_hwmon`, and the `at(sysfs: PathBuf,
+  clock)` constructor in `nzxt_kraken2_hwmon`. They had no bug of this kind.
 
 ## Promotion
 
