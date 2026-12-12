@@ -192,6 +192,56 @@ async fn sync_process_gpu_demand(process_gpu: Option<&ProcessGpuCollector>) {
   process_gpu.set_background_demand(storable);
 }
 
+/// Move the archive rows of GPUs recorded under their legacy Linux name
+/// (the whole `lspci` line, up to v1.13.1) to the name the same GPU has
+/// now, so Insights shows one subject per GPU (#3060).
+/// [`hardviz_core::platform::linux::gpu_archive_name`] decides which names
+/// move; a failure leaves the rows for the next boot. Returns `false` when
+/// a move was deferred, so the next cycle asks again.
+#[cfg(target_os = "linux")]
+async fn move_legacy_gpu_names(
+  pci_devices: &std::path::Path,
+  live: &[(String, String)],
+) -> bool {
+  use crate::database::dispatch::gpu_archive;
+  use hardviz_core::log_error;
+  use hardviz_core::platform::linux::gpu_archive_name::legacy_name_renames;
+
+  let archived = match gpu_archive::select_gpu_names().await {
+    Ok(archived) => archived,
+    Err(e) => {
+      log_error!(
+        "Failed to read the archived GPU names",
+        "persistence::archive::move_legacy_gpu_names",
+        Some(e.to_string())
+      );
+      return true;
+    }
+  };
+  let outcome = legacy_name_renames(
+    pci_devices,
+    &archived,
+    live
+      .iter()
+      .map(|(gpu_id, name)| (gpu_id.as_str(), name.as_str())),
+  );
+  for rename in outcome.renames {
+    match gpu_archive::rename_gpu_name(&rename.from, &rename.to).await {
+      Ok(moved) => log_info!(
+        &format!("moved {moved} legacy GPU archive row(s) to {:?}", rename.to),
+        "persistence::archive::move_legacy_gpu_names",
+        None::<&str>
+      ),
+      Err(e) => log_error!(
+        "Failed to move legacy GPU archive rows",
+        "persistence::archive::move_legacy_gpu_names",
+        Some(e.to_string())
+      ),
+    }
+  }
+  !outcome.deferred
+}
+
 /// Delete archive rows older than `retention_days`. Errors are logged
 /// per-table so a partial failure (e.g. a table missing on an old
 /// schema) doesn't suppress cleanup of the remaining tables.
@@ -338,6 +388,35 @@ struct ArchiveTracker {
   /// Ambient sources polled on the archive tick. Empty on installs with
   /// no environmental sensor, which then write no ambient rows at all.
   environmental_sensors: Arc<EnvironmentalSensorRegistry>,
+  #[cfg(target_os = "linux")]
+  legacy_gpu_names: LegacyGpuNames,
+}
+
+/// Moving the archive's legacy Linux GPU names to the live names (#3060).
+/// Once per process, on the first write cycle that has live GPUs, unless a
+/// GPU is still under its placeholder name; then again on the next cycle.
+/// A GPU absent at this boot is handled at a later one.
+#[cfg(target_os = "linux")]
+struct LegacyGpuNames {
+  moved: bool,
+  /// `/sys/bus/pci/devices`, or a fixture tree in tests.
+  pci_devices: std::path::PathBuf,
+  /// `(gpu_id, name)` of the GPUs in the latest snapshot, kept while the
+  /// move is due. `gpu_name_map` is not enough: it keeps a GPU after it
+  /// leaves the snapshots, so a card that took its PCI address could have
+  /// its history moved to the departed card's name.
+  live: Vec<(String, String)>,
+}
+
+#[cfg(target_os = "linux")]
+impl Default for LegacyGpuNames {
+  fn default() -> Self {
+    Self {
+      moved: false,
+      pci_devices: hardviz_core::platform::linux::gpu_archive_name::PCI_DEVICES.into(),
+      live: Vec::new(),
+    }
+  }
 }
 
 impl ArchiveTracker {
@@ -375,6 +454,15 @@ impl ArchiveTracker {
 
     if !snapshot.processors_usage.is_empty() {
       self.cores = snapshot.processors_usage.len() as f32;
+    }
+
+    #[cfg(target_os = "linux")]
+    if !self.legacy_gpu_names.moved {
+      self.legacy_gpu_names.live = snapshot
+        .gpus
+        .iter()
+        .map(|gpu| (gpu.gpu_id.clone(), gpu.gpu_name.clone()))
+        .collect();
     }
 
     for gpu in &snapshot.gpus {
@@ -558,6 +646,18 @@ impl ArchiveTracker {
         "persistence::archive::write_archive",
         Some(e.to_string())
       );
+    }
+
+    #[cfg(target_os = "linux")]
+    if !self.legacy_gpu_names.moved && !self.legacy_gpu_names.live.is_empty() {
+      self.legacy_gpu_names.moved = move_legacy_gpu_names(
+        &self.legacy_gpu_names.pci_devices,
+        &self.legacy_gpu_names.live,
+      )
+      .await;
+      if self.legacy_gpu_names.moved {
+        self.legacy_gpu_names.live = Vec::new();
+      }
     }
 
     for gpu in self.collect_gpu_data() {
@@ -993,7 +1093,11 @@ mod tests {
   use super::*;
   use hardviz_core::models::GpuMetric;
 
-  fn make_snapshot(cpu: f32, memory: f32, processors: usize) -> MetricsSnapshot {
+  pub(super) fn make_snapshot(
+    cpu: f32,
+    memory: f32,
+    processors: usize,
+  ) -> MetricsSnapshot {
     MetricsSnapshot {
       cpu_usage: cpu,
       memory_usage: memory,
@@ -1994,5 +2098,171 @@ mod tests {
     let gpus = t.collect_gpu_data();
     assert_eq!(gpus.len(), 1);
     assert_eq!(gpus[0].gpu_name, "anon");
+  }
+}
+
+/// The archive worker's side of #3060, through `write_archive` against a
+/// SQLite archive and a fixture `/sys/bus/pci/devices`. Which names move
+/// is tested in `hardviz_core::platform::linux::gpu_archive_name`.
+#[cfg(all(test, target_os = "linux"))]
+mod legacy_gpu_name_tests {
+  use super::*;
+  use crate::database::{archive_queries, db, gpu_archive};
+  use hardviz_core::models::GpuMetric;
+
+  // The v1.13.1 name and the v1.13.2 name of an AMD Renoir laptop's GPU,
+  // with its live id and the ids sysfs reports for it.
+  const LEGACY: &str = "03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Renoir [Radeon Vega Series / Radeon Vega Mobile Series] [1002:1636] (rev c3)";
+  const CURRENT: &str = "AMD Radeon Vega Series / Radeon Vega Mobile Series";
+  const GPU_ID: &str = "pci:0000:03:00.0";
+
+  struct Fixture {
+    _database: tempfile::NamedTempFile,
+    pci_devices: tempfile::TempDir,
+  }
+
+  /// A SQLite archive holding one row under the legacy name, and a sysfs
+  /// tree with the GPU at 0000:03:00.0. Only `GPU_DATA_ARCHIVE` exists, so
+  /// the cycle's other inserts fail and are logged, as they would be on a
+  /// broken table.
+  async fn fixture() -> Fixture {
+    let database = tempfile::NamedTempFile::new().unwrap();
+    assert!(db::init(database.path().to_path_buf()));
+    sqlx::query(
+      "CREATE TABLE GPU_DATA_ARCHIVE (id INTEGER PRIMARY KEY, gpu_name TEXT, \
+       usage_avg INTEGER, usage_max INTEGER, usage_min INTEGER, \
+       temperature_avg INTEGER, temperature_max INTEGER, temperature_min INTEGER, \
+       timestamp DATETIME, dedicated_memory_avg INTEGER, \
+       dedicated_memory_max INTEGER, dedicated_memory_min INTEGER, gpu_id TEXT)",
+    )
+    .execute(&db::get_pool().await.unwrap())
+    .await
+    .unwrap();
+    insert_legacy_row().await;
+
+    let pci_devices = tempfile::tempdir().unwrap();
+    let function = pci_devices.path().join("0000:03:00.0");
+    std::fs::create_dir(&function).unwrap();
+    std::fs::write(function.join("vendor"), "0x1002\n").unwrap();
+    std::fs::write(function.join("device"), "0x1636\n").unwrap();
+
+    Fixture {
+      _database: database,
+      pci_devices,
+    }
+  }
+
+  async fn insert_legacy_row() {
+    gpu_archive::insert(
+      GpuData {
+        gpu_id: Some("drm:card1".to_owned()),
+        gpu_name: LEGACY.to_owned(),
+        usage_avg: Some(12.0),
+        usage_max: Some(30.0),
+        usage_min: Some(1.0),
+        temperature_avg: None,
+        temperature_max: None,
+        temperature_min: None,
+        dedicated_memory_avg: None,
+        dedicated_memory_max: None,
+        dedicated_memory_min: None,
+      },
+      chrono::Utc::now() - chrono::Duration::days(1),
+    )
+    .await
+    .unwrap();
+  }
+
+  fn tracker(fixture: &Fixture) -> ArchiveTracker {
+    ArchiveTracker {
+      legacy_gpu_names: LegacyGpuNames {
+        pci_devices: fixture.pci_devices.path().to_path_buf(),
+        ..LegacyGpuNames::default()
+      },
+      ..ArchiveTracker::new()
+    }
+  }
+
+  fn snapshot_with_the_gpu() -> MetricsSnapshot {
+    snapshot_with_the_gpu_named(CURRENT)
+  }
+
+  fn snapshot_with_the_gpu_named(name: &str) -> MetricsSnapshot {
+    MetricsSnapshot {
+      gpus: vec![GpuMetric {
+        gpu_id: GPU_ID.into(),
+        gpu_name: name.into(),
+        gpu_usage: Some(20.0),
+        gpu_temperature: None,
+        gpu_source: "DRM (AMD)".into(),
+        gpu_dedicated_memory_usage_kb: None,
+        gpu_cooler_level: None,
+      }],
+      ..super::tests::make_snapshot(0.0, 0.0, 1)
+    }
+  }
+
+  async fn archived_names() -> Vec<String> {
+    archive_queries::select_gpu_names().await.unwrap()
+  }
+
+  #[tokio::test]
+  async fn the_first_cycle_with_live_gpus_moves_the_legacy_rows_once() {
+    let fixture = fixture().await;
+    let mut tracker = tracker(&fixture);
+
+    // No live GPU yet: nothing can be matched, and the move is still due.
+    tracker.ingest(super::tests::make_snapshot(0.0, 0.0, 1));
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY]);
+
+    // The GPU's row of this cycle lands under the current name, and the
+    // legacy rows join it.
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [CURRENT]);
+
+    // Later cycles of the same process do not look again.
+    insert_legacy_row().await;
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY, CURRENT]);
+  }
+
+  #[tokio::test]
+  async fn a_gpu_under_its_placeholder_waits_for_its_model_name() {
+    let fixture = fixture().await;
+    let mut tracker = tracker(&fixture);
+
+    // lspci has not named the model yet, so the card carries the
+    // placeholder: moving the history there would split it from the model.
+    tracker.ingest(snapshot_with_the_gpu_named("AMD GPU (card1)"));
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY, "AMD GPU (card1)"]);
+
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(
+      archived_names().await,
+      ["AMD GPU (card1)", CURRENT],
+      "the legacy rows move once the model name is live"
+    );
+  }
+
+  #[tokio::test]
+  async fn a_gpu_that_left_the_snapshots_does_not_lend_its_name() {
+    let fixture = fixture().await;
+    let mut tracker = tracker(&fixture);
+
+    // Another card was reported at 0000:03:00.0 and is gone. The card
+    // there now matches the legacy name but has not been reported yet.
+    tracker.ingest(snapshot_with_the_gpu_named("AMD Radeon RX 580"));
+    tracker.ingest(super::tests::make_snapshot(0.0, 0.0, 1));
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY, "AMD Radeon RX 580"]);
+
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, ["AMD Radeon RX 580", CURRENT]);
   }
 }

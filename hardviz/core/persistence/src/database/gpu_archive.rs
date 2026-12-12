@@ -18,6 +18,21 @@ pub async fn insert(
   Ok(())
 }
 
+/// Move every row archived under `from` to the subject `to`, returning how
+/// many moved.
+pub async fn rename_gpu_name(from: &str, to: &str) -> Result<u64, sqlx::Error> {
+  let pool = db::get_pool().await?;
+
+  let result =
+    sqlx::query("UPDATE GPU_DATA_ARCHIVE SET gpu_name = $1 WHERE gpu_name = $2")
+      .bind(to)
+      .bind(from)
+      .execute(&pool)
+      .await?;
+
+  Ok(result.rows_affected())
+}
+
 pub async fn delete_old_data(retention_days: u32) -> Result<(), sqlx::Error> {
   let pool = db::get_pool().await?;
 

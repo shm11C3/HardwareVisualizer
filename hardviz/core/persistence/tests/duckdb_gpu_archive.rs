@@ -112,7 +112,40 @@ async fn the_native_gpu_archive_family_reproduces_the_sqlite_family() {
 
   compare_the_nan_minute(&database, nan_minute).await;
 
+  compare_a_rename(&database).await;
+
   compare_the_surviving_rows(&fixture, database).await;
+}
+
+/// Moving a subject to another name (#3060) moves the same rows in both
+/// engines, matched by the exact stored name. The subject keys are then
+/// compared row by row in [`compare_the_surviving_rows`].
+async fn compare_a_rename(database: &NativeDatabase) {
+  const RENAMED: &str = "AMD Radeon Vega Series / Radeon Vega Mobile Series";
+
+  let expected = gpu_archive::rename_gpu_name(SHARED_NAME, RENAMED)
+    .await
+    .unwrap();
+  let actual = native_gpu::rename_gpu_name(
+    database,
+    NativeCancellation::new(),
+    SHARED_NAME,
+    RENAMED,
+  )
+  .await
+  .unwrap();
+  assert_eq!(actual, expected);
+  assert!(expected >= 1, "the surviving rows must include the subject");
+
+  let expected_names = archive_queries::select_gpu_names().await.unwrap();
+  let actual_names = native_gpu::select_gpu_names(database, NativeCancellation::new())
+    .await
+    .unwrap();
+  assert_eq!(actual_names, expected_names);
+  assert!(expected_names.iter().any(|name| name == RENAMED));
+  assert!(!expected_names.iter().any(|name| name == SHARED_NAME));
+  // Another subject stays where it was.
+  assert!(expected_names.iter().any(|name| name == NUL_NAME));
 }
 
 /// Rows written by the production writer.
