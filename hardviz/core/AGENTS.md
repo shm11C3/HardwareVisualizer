@@ -26,17 +26,15 @@ These instructions add to the repository root `AGENTS.md` for work under
   Tauri delivery.
 - Shared hardware access belongs behind `hardviz/core/src/platform/**`. Low-level OS or
   vendor access belongs under `hardviz/core/src/infrastructure/providers/**`.
-- `hardviz/core/src/utils/**` holds domain-neutral helpers only (logging, formatting,
-  rounding, IP). Hardware, vendor, chip, and protocol knowledge, including pure
-  decoders, register tables, and chip profiles, lives with its provider under
-  `hardviz/core/src/infrastructure/providers/**`, grouped as a module folder when one
-  provider spans several specification documents.
+- `hardviz/core/src/utils/**` holds domain-neutral helpers only; its
+  [`AGENTS.md`](src/utils/AGENTS.md) says where hardware knowledge goes instead.
 - Use `PlatformFactory`; do not instantiate an OS platform from App code.
 
 Read [`hardviz/core/README.md`](README.md),
 [`docs/architecture/backend.md`](../../docs/architecture/backend.md), and
 [`docs/design-principles.md`](../../docs/design-principles.md), and the relevant
-shared rule: [`rust.md`](../../.agents/rules/rust.md) or
+shared rule: [`rust.md`](../../.agents/rules/rust.md),
+[`settings.md`](../../.agents/rules/settings.md) for Core settings, or
 [`clean-room-sensors.md`](../../.agents/rules/clean-room-sensors.md).
 
 ## Data Behavior
@@ -49,8 +47,6 @@ shared rule: [`rust.md`](../../.agents/rules/rust.md) or
   delete persisted subjects without positive evidence.
 - Keep continuous collection independent from slow persistence consumers; use
   the EventBus rather than reaching through App state.
-- Core settings writes must preserve App-owned keys in the shared settings
-  object.
 
 ## Validation
 
