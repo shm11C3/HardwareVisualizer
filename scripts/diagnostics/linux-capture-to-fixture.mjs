@@ -69,6 +69,10 @@ const PCI_IDENTITY = [
 
 const MAX_LINK_HOPS = 40;
 
+// The output files capture-linux-dump.sh names in manifest.json.
+const COMMAND_OUTPUT =
+  /^commands\/[A-Za-z0-9][A-Za-z0-9._-]*\.(stdout|stderr)$/;
+
 function usage(message) {
   if (message) console.error(message);
   console.error(
@@ -329,6 +333,12 @@ function main() {
       record.exit_code = command.exit_code;
       record.timed_out = command.timed_out;
       for (const stream of ["stdout", "stderr"]) {
+        // A capture can come from someone else's machine: write only plain
+        // file names under commands/, never a path that leaves OUT_DIR.
+        if (command[stream] === undefined) continue;
+        if (!COMMAND_OUTPUT.test(command[stream])) {
+          usage(`unexpected ${stream} path ${JSON.stringify(command[stream])}`);
+        }
         const entry = entries.get(command[stream]);
         if (entry?.type !== "file" || entry.content.length === 0) continue;
         writeFileSync(join(out, command[stream]), entry.content);
