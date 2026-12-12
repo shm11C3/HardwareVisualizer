@@ -12,7 +12,9 @@ pub fn get_max_migration_version() -> i64 {
 /// Ordered forward migrations applied at startup by Core's migrator
 /// ([`hardviz_persistence::database::migrate::run`]). Append-only:
 /// the SQL of an already-released version must never change, or `sqlx`
-/// will reject it as a checksum mismatch on existing databases.
+/// will reject it as a checksum mismatch on existing databases. The
+/// `released_migration_sql_is_unchanged` test in `migration.rs` pins each
+/// version's SQL.
 pub fn get_migrations() -> Vec<SchemaMigration> {
   vec![
     SchemaMigration {

@@ -903,4 +903,136 @@ mod tests {
       "(date, source, fan_source, band) must be the primary key"
     );
   }
+
+  /// SHA-256 of each migration's `sql`, by version. `sqlx` stores a checksum of
+  /// the SQL of every applied version and refuses to start on a database whose
+  /// recorded checksum no longer matches, so released SQL must stay
+  /// byte-identical. Append a pin with each new migration; change one only for
+  /// a version that has not been released yet.
+  const APPLIED_MIGRATION_SHA256: &[(i64, &str)] = &[
+    (
+      1,
+      "b33f2c6e194df8e6a4398c809365b98e8b12bf2b545b93cbc5e51663eb9b89ec",
+    ),
+    (
+      2,
+      "5ae63f76758090b35a48247ddfc46013e3fe376a57e77d8cb7addd04964d0057",
+    ),
+    (
+      3,
+      "2167087c4a179783d288391e26834bba9fcf4be6e8a5d7569a1c02f770335074",
+    ),
+    (
+      4,
+      "6cb4fa10310ced7f8442e353c04237c2e255e614a22b18c585a736437448e4e9",
+    ),
+    (
+      5,
+      "38884e323d38f8bf8781092cbab347ad2adaf1baaa0b8bed9eb47d7408634284",
+    ),
+    (
+      6,
+      "b8808069148b5ad31335489ae981cb35077caabd4fb3616bb2ae3af1d04f34ae",
+    ),
+    (
+      7,
+      "c9d44ebbd51ae1f6b9d03d5da7ea93f3ca2f1d540c2764ceddc685ec335f8042",
+    ),
+    (
+      8,
+      "62ea7f465153e1777656ca0f1315e265bccc6d7201d15add5352c6ee3c6412d0",
+    ),
+    (
+      9,
+      "d78dc43ea317f510294b95d29cb626b3ea5b6a53f675d8af4f572df801c46834",
+    ),
+    (
+      10,
+      "2b0dd07a7a6d2ddd9de6b8109975c869bbd8b4b3be3c57ebe7bbb6faec607cc9",
+    ),
+    (
+      11,
+      "66ed27c0590298ec4a70b44303d8c3b62bca231268216876bd3c3e93ef3e82ab",
+    ),
+    (
+      12,
+      "f77201156c0ecee01b3210acb71d9bec8be2ba625aa804e7472fd56a25e2e93a",
+    ),
+    (
+      13,
+      "51bfa375b1dfee4baa1e8f5ebc9df7f67e9939113bf3de51e3f7e77f076c13b6",
+    ),
+    (
+      14,
+      "b6272e67818a6cad433e5dc3c783eedbda102cf0a2ef9271cf35a0d0a225d080",
+    ),
+    (
+      15,
+      "a444944ef3ed640a0b8a9083549676053baa62a1a451e74e1cb58b9ea2670081",
+    ),
+    (
+      16,
+      "120233ba658c84ac0cceb40b2ddb7ab2f65195e2317b3d65f3fc2122aac615f3",
+    ),
+    (
+      17,
+      "1897ac67dd241b1df3f87d7265ab9024a5d0460068f09e52d0f26c0de73c4fb9",
+    ),
+    (
+      18,
+      "0f00b58ac5f385f2422576c49ccfd58e59631143966002bb2489358465839df6",
+    ),
+    (
+      19,
+      "3a313f55560e7e7a8ad8480c01d71b3643c13994d95ffb30d577849c2cea3fda",
+    ),
+    (
+      20,
+      "8baaf02ba8157feea55f39d80a3a9c29f01a36e6941106d0e6c9efa08d2fc178",
+    ),
+    (
+      21,
+      "b2b17d24493d248665cfc4aa7c5f4a50768268baa000af53105fe0a4f5ac13aa",
+    ),
+    (
+      22,
+      "51eced0da80891b26fb0b578ef3f90066ca8ef979d8e344a2f4536ab302c44b0",
+    ),
+    (
+      23,
+      "0b8d612f4a223c00431ff82e352de4b7b3ce93447a4bc8602b0f81b8aa418c0f",
+    ),
+    (
+      24,
+      "45b05d464055c9158708075aab3ad2bd7d9767530ccf39f8b6199c7fb892f321",
+    ),
+    (
+      25,
+      "cc26282c937aeb4760f20d6151db937536682d8c9e5536122ede2c19d451be67",
+    ),
+  ];
+
+  fn sql_sha256(sql: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(sql.as_bytes())
+      .iter()
+      .map(|byte| format!("{byte:02x}"))
+      .collect()
+  }
+
+  #[test]
+  fn released_migration_sql_is_unchanged() {
+    let actual: Vec<(i64, String)> = get_migrations()
+      .iter()
+      .map(|migration| (migration.version, sql_sha256(migration.sql)))
+      .collect();
+    let pinned: Vec<(i64, String)> = APPLIED_MIGRATION_SHA256
+      .iter()
+      .map(|(version, digest)| (*version, (*digest).to_owned()))
+      .collect();
+    assert_eq!(
+      actual, pinned,
+      "a migration's SQL changed or a new migration has no pin; add a new migration instead of editing a released one"
+    );
+  }
 }
