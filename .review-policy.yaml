@@ -88,6 +88,23 @@ rules:
     floor: L4
     require_human: true
 
+# Claude Haiku reads each pull request and may raise the path-rule level when the change is
+# riskier than its paths suggest. A lower proposal is only recorded (downgrade classes stay in
+# shadow). It authenticates like the reviewers, through GitHub OIDC; without a token the rule
+# level stands.
+triage:
+  adapter: anthropic
+  model: claude-haiku-5-5
+  prompt:
+    instructions: |
+      HardwareVisualizer is a Tauri desktop app (Rust core, React frontend) that reads hardware
+      sensors. Treat these as at least L3 even outside hardviz/core: unsafe code, FFI or
+      Windows/Linux system calls; database schema, migrations or retained data; changes to what
+      the app sends over the network (updater, product analytics, which is opt-in and the only
+      allowed outbound telemetry); new Tauri commands or capabilities; and process spawning.
+      Treat as L4 anything touching code signing, release packaging or credentials.
+      Frontend-only visual changes and test-only changes rarely need more than their path level.
+
 # Claude reviews first to save CodeRabbit quota. L2 gets a Haiku review; at L3 CodeRabbit runs
 # only when Sonnet reports a high or critical finding or is unavailable. L4 keeps CodeRabbit
 # and a maintainer. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
@@ -96,11 +113,18 @@ rules:
 strategies:
   L0: { type: skip }
   L1: { type: skip }
-  L2: { type: review, reviewers: [claude-haiku], fallback: coderabbit }
+  # block_on: a high or critical Claude finding holds the gate until a maintainer approves
+  # the head commit (or a new commit gets a clean review).
+  L2:
+    type: review
+    reviewers: [claude-haiku]
+    fallback: coderabbit
+    block_on: { min_severity: high }
   L3:
     type: cascade
     reviewers: [claude-sonnet, coderabbit]
     escalate_on: { min_severity: high }
+    block_on: { min_severity: high }
   L4: { type: review, reviewers: [coderabbit], require_human: true }
 
 reviewers:
