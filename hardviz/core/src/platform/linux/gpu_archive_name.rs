@@ -21,7 +21,8 @@ use super::gpu::pci_address_of_gpu_id;
 use crate::infrastructure::providers::drm_sys::parse_pci_address_from_device_link;
 use crate::infrastructure::providers::pci_sysfs::{PciIds, pci_ids_at};
 
-const PCI_DEVICES: &str = "/sys/bus/pci/devices";
+/// Where [`legacy_name_renames`] reads the ids of a present PCI function.
+pub const PCI_DEVICES: &str = "/sys/bus/pci/devices";
 
 /// Move the archive rows named `from` to `to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,15 +32,9 @@ pub struct GpuArchiveRename {
 }
 
 /// The renames for the `archived` subject names, given the live GPUs as
-/// `(gpu_id, name)` pairs from the monitor samples.
+/// `(gpu_id, name)` pairs from the monitor samples. `pci_devices` is
+/// [`PCI_DEVICES`] outside tests.
 pub fn legacy_name_renames<'a>(
-  archived: &[String],
-  live: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> Vec<GpuArchiveRename> {
-  legacy_name_renames_at(Path::new(PCI_DEVICES), archived, live)
-}
-
-fn legacy_name_renames_at<'a>(
   pci_devices: &Path,
   archived: &[String],
   live: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -139,7 +134,7 @@ mod tests {
     live: &[(&str, &str)],
   ) -> Vec<GpuArchiveRename> {
     let archived: Vec<String> = archived.iter().map(|name| (*name).to_owned()).collect();
-    legacy_name_renames_at(devices.path(), &archived, live.iter().copied())
+    legacy_name_renames(devices.path(), &archived, live.iter().copied())
   }
 
   fn rename(from: &str, to: &str) -> GpuArchiveRename {

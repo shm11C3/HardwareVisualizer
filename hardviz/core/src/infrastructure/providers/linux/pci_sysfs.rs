@@ -3,8 +3,6 @@
 use std::fs;
 use std::path::Path;
 
-const PCI_DEVICES: &str = "/sys/bus/pci/devices";
-
 /// A PCI function's vendor and device ids, as `lspci -nn` prints them in
 /// `[vvvv:dddd]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,12 +12,8 @@ pub struct PciIds {
 }
 
 /// Read the ids of the function at a full PCI address such as
-/// `0000:03:00.0`. The caller validates the address: it becomes a path
-/// component.
-pub fn pci_ids(address: &str) -> Option<PciIds> {
-  pci_ids_at(Path::new(PCI_DEVICES), address)
-}
-
+/// `0000:03:00.0` under `devices` (`/sys/bus/pci/devices`). The caller
+/// validates the address: it becomes a path component.
 pub(crate) fn pci_ids_at(devices: &Path, address: &str) -> Option<PciIds> {
   let function = devices.join(address);
   Some(PciIds {
