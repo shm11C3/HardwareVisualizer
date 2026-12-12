@@ -1311,4 +1311,57 @@ Device:\tAD107 [GeForce RTX 4060]
     );
     assert_eq!(select_headline_hwmon_temperature(&[]), None);
   }
+
+  // ── a captured machine ──
+
+  /// The Dell Inspiron 5405 capture: a Renoir APU whose only DRM card is
+  /// `card1`, with one `edge` sensor in its amdgpu hwmon.
+  #[tokio::test]
+  async fn a_captured_renoir_apu_is_read_as_card1() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+    let sys = capture.sys();
+    let lspci: &'static str = capture.stdout(&["lspci", "-vmm", "-D"]).unwrap().leak();
+    let tools = RecordedTools {
+      lspci: Some(lspci),
+      intel_usage: None,
+      nvidia: |_| None,
+      nvidia_requests: Arc::default(),
+    };
+    let name = "AMD Radeon Vega Series / Radeon Vega Mobile Series";
+
+    assert_eq!(
+      get_gpu_info_at(&sys, &tools).await.unwrap(),
+      [models::hardware::GraphicInfo {
+        id: "card1".into(),
+        name: name.into(),
+        vendor_name: "AMD".into(),
+        clock: 0,
+        memory_size: "512.0 MB".into(),
+        memory_size_dedicated: "512.0 MB".into(),
+        core_count: None,
+      }]
+    );
+    assert_eq!(
+      sample_gpus_at(&sys, &tools).await,
+      [sample(
+        "pci:0000:03:00.0",
+        name,
+        Some(0.0),
+        Some(38.0),
+        None,
+        "DRM (AMD)"
+      )]
+    );
+    assert_eq!(
+      get_gpu_temperature_at(&sys).unwrap(),
+      [models::hardware::NameValue {
+        name: "card1 Edge".into(),
+        value: 38,
+      }]
+    );
+  }
 }

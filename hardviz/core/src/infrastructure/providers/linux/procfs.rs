@@ -28,12 +28,16 @@ mod tests {
   use super::parse_mem_total_kb;
   use std::io;
 
-  /// The first lines of `/proc/meminfo` on a Dell Inspiron 5405 (AMD Renoir,
-  /// 16 GB), Linux 7.3.8-arch1-1.
+  /// `/proc/meminfo` of the Dell Inspiron 5405 capture (AMD Renoir, 16 GB),
+  /// Linux 7.3.8-arch1-1.
   #[test]
   fn parses_captured_meminfo() {
-    let content = "MemTotal:       15713140 kB\nMemFree:          367384 kB\nMemAvailable:   10412492 kB\n";
-    assert_eq!(parse_mem_total_kb(content).unwrap(), 15713140);
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let content = Capture::load(DELL_INSPIRON_5405).proc("meminfo");
+    assert_eq!(parse_mem_total_kb(&content).unwrap(), 15713148);
   }
 
   #[test]
