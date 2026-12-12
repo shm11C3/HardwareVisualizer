@@ -97,7 +97,7 @@ workflows:
         - 'swatinem/rust-cache@v2.9.3'
         - 'tauri-apps/tauri-action@v1.0.0'
     '.github/workflows/review-orchestrator.yml':
-        - 'shm11c3/review-orchestrator@v0.1.0'
+        - 'shm11c3/review-orchestrator@v0.2.0'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
