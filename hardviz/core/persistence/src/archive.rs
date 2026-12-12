@@ -201,7 +201,7 @@ async fn sync_process_gpu_demand(process_gpu: Option<&ProcessGpuCollector>) {
 #[cfg(target_os = "linux")]
 async fn move_legacy_gpu_names(
   pci_devices: &std::path::Path,
-  live: &HashMap<String, String>,
+  live: &[(String, String)],
 ) -> bool {
   use crate::database::dispatch::gpu_archive;
   use hardviz_core::log_error;
@@ -401,6 +401,11 @@ struct LegacyGpuNames {
   moved: bool,
   /// `/sys/bus/pci/devices`, or a fixture tree in tests.
   pci_devices: std::path::PathBuf,
+  /// `(gpu_id, name)` of the GPUs in the latest snapshot, kept while the
+  /// move is due. `gpu_name_map` is not enough: it keeps a GPU after it
+  /// leaves the snapshots, so a card that took its PCI address could have
+  /// its history moved to the departed card's name.
+  live: Vec<(String, String)>,
 }
 
 #[cfg(target_os = "linux")]
@@ -409,6 +414,7 @@ impl Default for LegacyGpuNames {
     Self {
       moved: false,
       pci_devices: hardviz_core::platform::linux::gpu_archive_name::PCI_DEVICES.into(),
+      live: Vec::new(),
     }
   }
 }
@@ -448,6 +454,15 @@ impl ArchiveTracker {
 
     if !snapshot.processors_usage.is_empty() {
       self.cores = snapshot.processors_usage.len() as f32;
+    }
+
+    #[cfg(target_os = "linux")]
+    if !self.legacy_gpu_names.moved {
+      self.legacy_gpu_names.live = snapshot
+        .gpus
+        .iter()
+        .map(|gpu| (gpu.gpu_id.clone(), gpu.gpu_name.clone()))
+        .collect();
     }
 
     for gpu in &snapshot.gpus {
@@ -634,10 +649,15 @@ impl ArchiveTracker {
     }
 
     #[cfg(target_os = "linux")]
-    if !self.legacy_gpu_names.moved && !self.gpu_name_map.is_empty() {
-      self.legacy_gpu_names.moved =
-        move_legacy_gpu_names(&self.legacy_gpu_names.pci_devices, &self.gpu_name_map)
-          .await;
+    if !self.legacy_gpu_names.moved && !self.legacy_gpu_names.live.is_empty() {
+      self.legacy_gpu_names.moved = move_legacy_gpu_names(
+        &self.legacy_gpu_names.pci_devices,
+        &self.legacy_gpu_names.live,
+      )
+      .await;
+      if self.legacy_gpu_names.moved {
+        self.legacy_gpu_names.live = Vec::new();
+      }
     }
 
     for gpu in self.collect_gpu_data() {
@@ -2147,8 +2167,8 @@ mod legacy_gpu_name_tests {
   fn tracker(fixture: &Fixture) -> ArchiveTracker {
     ArchiveTracker {
       legacy_gpu_names: LegacyGpuNames {
-        moved: false,
         pci_devices: fixture.pci_devices.path().to_path_buf(),
+        ..LegacyGpuNames::default()
       },
       ..ArchiveTracker::new()
     }
@@ -2218,5 +2238,22 @@ mod legacy_gpu_name_tests {
       ["AMD GPU (card1)", CURRENT],
       "the legacy rows move once the model name is live"
     );
+  }
+
+  #[tokio::test]
+  async fn a_gpu_that_left_the_snapshots_does_not_lend_its_name() {
+    let fixture = fixture().await;
+    let mut tracker = tracker(&fixture);
+
+    // Another card was reported at 0000:03:00.0 and is gone. The card
+    // there now matches the legacy name but has not been reported yet.
+    tracker.ingest(snapshot_with_the_gpu_named("AMD Radeon RX 580"));
+    tracker.ingest(super::tests::make_snapshot(0.0, 0.0, 1));
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY, "AMD Radeon RX 580"]);
+
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, ["AMD Radeon RX 580", CURRENT]);
   }
 }
