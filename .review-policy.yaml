@@ -1,11 +1,12 @@
 # review-orchestrator policy (https://github.com/shm11C3/review-orchestrator).
 # Read from the base branch of every pull request. Per file the strictest matching rule
-# wins; files matching no rule get default_level. Shadow mode: the review-gate check is
-# always neutral and nothing is gated. The Claude reviewers run; CodeRabbit is only observed,
-# and its automatic review is off (.coderabbit.yml), so CodeRabbit review stays optional
-# until this policy is enforced.
+# wins; files matching no rule get default_level. Enforced: the review-gate check reports
+# success, pending or action_required, and develop requires it. The orchestrator starts
+# CodeRabbit (`@coderabbitai review`) only where a strategy asks for it; CodeRabbit's own
+# automatic review stays off (.coderabbit.yml). Downgrade classes stay in shadow until the
+# report supports trusting them.
 version: 1
-mode: shadow
+mode: enforce
 default_level: L2
 
 paths:
@@ -108,8 +109,8 @@ triage:
 # Claude reviews first to save CodeRabbit quota. L2 gets a Haiku review; at L3 CodeRabbit runs
 # only when Sonnet reports a high or critical finding or is unavailable. L4 keeps CodeRabbit
 # and a maintainer. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
-# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. Even in shadow mode they run and post
-# their review as a PR comment. CI and Codex's own review cover L0 and L1.
+# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. They post their
+# review on the pull request. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
   L1: { type: skip }
@@ -168,6 +169,9 @@ downgrade:
 # A maintainer approves with a review, or with a comment
 # `/review-orchestrator approve <short head SHA>` on their own pull requests, which GitHub
 # does not let them approve. Comments never approve changes to this policy (policy-self).
+# bot: once review-gate passes, github-actions[bot] approves the head commit, and dismisses
+# that approval when a new commit is pushed or the requirements stop being met. This needs
+# "Allow GitHub Actions to create and approve pull requests" (enabled).
 approval:
-  bot: off
+  bot: when_gate_passes
   human: [review, comment]
