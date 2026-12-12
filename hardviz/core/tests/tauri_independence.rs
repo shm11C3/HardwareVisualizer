@@ -1,6 +1,10 @@
 //! The Core crates stay Tauri-independent (ADR 0033): no crate under
 //! `hardviz/core/` declares a `tauri*` or `specta*` dependency. Cargo accepts
 //! such a dependency without complaint, so this test is what rejects it.
+//!
+//! It reads the direct dependencies each Core manifest declares, where adding
+//! `tauri`, a `tauri-plugin-*` crate, or `specta` would show up. It does not
+//! walk the resolved graph for a third-party crate that pulls one in.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
