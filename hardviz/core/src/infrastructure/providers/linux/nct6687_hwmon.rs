@@ -335,6 +335,7 @@ fn sample_at(sysfs: &Path) -> MotherboardSensorCollection {
       temperatures,
       fan_speeds,
       voltages: Vec::new(),
+      super_io_identification: None,
     },
   )
 }
@@ -983,6 +984,7 @@ mod tests {
       temperatures: Vec::new(),
       fan_speeds: vec![read_fan(&old.path, &fixture.profile.fans[0], SOURCE).unwrap()],
       voltages: Vec::new(),
+      super_io_identification: None,
     };
     let driver = fixture.parent().join("driver");
     let target = fs::read_link(&driver).unwrap();

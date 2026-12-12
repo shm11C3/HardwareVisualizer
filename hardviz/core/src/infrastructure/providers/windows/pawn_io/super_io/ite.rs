@@ -105,6 +105,13 @@ pub(super) struct IteEcProfile {
   pub(super) access: IteEcAccess,
 }
 
+impl IteEcProfile {
+  /// The profile names its chip.
+  pub(super) fn identification(&self) -> crate::models::SuperIoIdentification {
+    crate::models::SuperIoIdentification::Chip(self.chip_label.to_owned())
+  }
+}
+
 const MODERN: IteEcProfile = IteEcProfile {
   chip_label: "",
   slots: &[0],
@@ -315,6 +322,22 @@ pub(super) const fn decode_ite_fan_rpm(count: u16) -> Option<u32> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// ITE readings carry `"{chip_label} / Super I/O"`, so every profile,
+  /// revision variants included, must have a chip label to name.
+  #[test]
+  fn every_profile_identifies_the_chip_its_source_label_names() {
+    let variants = ITE_EC_PROFILES
+      .into_iter()
+      .filter_map(|profile| profile.revision_variant.map(|variant| variant.profile));
+    for profile in ITE_EC_PROFILES.into_iter().chain(variants) {
+      assert!(!profile.chip_label.is_empty(), "0x{:04X}", profile.chip_id);
+      assert_eq!(
+        super::super::identified_source_label(&profile.identification()),
+        format!("{} / Super I/O", profile.chip_label)
+      );
+    }
+  }
 
   #[test]
   fn profiles_are_selected_by_slot_and_exact_chip_id() {

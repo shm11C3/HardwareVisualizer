@@ -323,6 +323,11 @@ pub fn winbond_profile(raw_chip_id: u16) -> Option<&'static WinbondProfile> {
 }
 
 impl WinbondProfile {
+  /// The profile names its chip.
+  pub fn identification(&self) -> crate::models::SuperIoIdentification {
+    crate::models::SuperIoIdentification::Chip(self.chip_label.to_owned())
+  }
+
   /// Every profile in this document is Experimental.
   pub const fn is_experimental(&self) -> bool {
     true
@@ -611,6 +616,18 @@ pub const fn decode_winbond_fan(count: u8, divisor: u32) -> WinbondFanReading {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn every_profile_identifies_the_chip_its_source_label_names() {
+    for profile in &WINBOND_PROFILES {
+      assert_eq!(
+        super::super::identified_source_label(&profile.identification()),
+        profile.source_label,
+        "{}",
+        profile.chip_label
+      );
+    }
+  }
 
   fn dhg() -> &'static WinbondProfile {
     winbond_profile(0xA023).unwrap()

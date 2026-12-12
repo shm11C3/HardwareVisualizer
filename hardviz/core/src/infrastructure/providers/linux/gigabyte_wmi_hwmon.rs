@@ -101,6 +101,7 @@ fn finish_sample(
       temperatures,
       fan_speeds: Vec::new(),
       voltages: Vec::new(),
+      super_io_identification: None,
     },
     availability,
     fan_support: SensorSupport::Unsupported,

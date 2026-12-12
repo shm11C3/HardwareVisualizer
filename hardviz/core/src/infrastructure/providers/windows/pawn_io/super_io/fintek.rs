@@ -232,6 +232,11 @@ pub fn fintek_profile(raw_chip_id: u16) -> Option<&'static FintekProfile> {
 }
 
 impl FintekProfile {
+  /// The profile names its chip.
+  pub fn identification(&self) -> crate::models::SuperIoIdentification {
+    crate::models::SuperIoIdentification::Chip(self.chip_label.to_owned())
+  }
+
   /// Every profile in this document is Experimental.
   pub const fn is_experimental(&self) -> bool {
     true
@@ -503,6 +508,18 @@ pub fn fintek_routed_fans(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn every_profile_identifies_the_chip_its_source_label_names() {
+    for profile in &FINTEK_PROFILES {
+      assert_eq!(
+        super::super::identified_source_label(&profile.identification()),
+        profile.source_label,
+        "{}",
+        profile.chip_label
+      );
+    }
+  }
 
   fn f71882() -> &'static FintekProfile {
     fintek_profile(0x0541).unwrap()
