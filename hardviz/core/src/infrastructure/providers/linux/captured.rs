@@ -101,9 +101,9 @@ impl Capture {
     self.root.join("dev")
   }
 
-  /// A captured file under `/proc`, such as `meminfo`.
-  pub(crate) fn proc(&self, name: &str) -> String {
-    fs::read_to_string(self.root.join("proc").join(name)).unwrap()
+  /// The capture's `/proc`, holding the files the providers read.
+  pub(crate) fn proc(&self) -> PathBuf {
+    self.root.join("proc")
   }
 
   /// The command the capture ran with exactly `argv`.
