@@ -236,10 +236,10 @@ fn first_sensor_reading<T>(items: &[T], read: impl FnOnce(&T) -> i32) -> Option<
   items.first().map(read)
 }
 
-fn compute_dedicated_memory_used_kb(dedicated: u32, available: u32) -> u32 {
-  // NVAPI may transiently report `available > dedicated`; saturating_sub
-  // avoids an unsigned underflow panic (debug) / wraparound (release).
-  dedicated.saturating_sub(available)
+fn compute_dedicated_memory_used_kb(dedicated: u32, available: u32) -> Option<u32> {
+  // NVAPI may transiently report `available > dedicated`; return None rather
+  // than fabricating 0 KB from inconsistent counters (DP-02).
+  dedicated.checked_sub(available)
 }
 
 ///
@@ -310,10 +310,10 @@ pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(
     }
   };
 
-  Some(compute_dedicated_memory_used_kb(
+  compute_dedicated_memory_used_kb(
     memory.dedicated.0,
     memory.dedicated_available_current.0,
-  ))
+  )
 }
 
 #[cfg(test)]
@@ -327,9 +327,10 @@ mod tests {
   }
 
   #[test]
-  fn test_compute_dedicated_memory_used_kb_saturates_on_underflow() {
-    assert_eq!(compute_dedicated_memory_used_kb(8192, 2048), 6144);
-    assert_eq!(compute_dedicated_memory_used_kb(4096, 8192), 0);
+  fn test_compute_dedicated_memory_used_kb_returns_none_on_underflow() {
+    assert_eq!(compute_dedicated_memory_used_kb(8192, 2048), Some(6144));
+    assert_eq!(compute_dedicated_memory_used_kb(4096, 4096), Some(0));
+    assert_eq!(compute_dedicated_memory_used_kb(4096, 8192), None);
   }
 
   #[test]

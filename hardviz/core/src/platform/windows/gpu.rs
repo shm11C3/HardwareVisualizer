@@ -740,15 +740,34 @@ fn fill_usage_from_pdh(sample: &mut GpuSample, usage: Option<f32>) {
   }
 }
 
+fn unique_sample_index<F>(
+  sampled: &[(&str, &str, Option<f32>)],
+  mut predicate: F,
+) -> Option<usize>
+where
+  F: FnMut(&(&str, &str, Option<f32>)) -> bool,
+{
+  let mut matches = sampled
+    .iter()
+    .enumerate()
+    .filter(|(_, sample)| predicate(sample))
+    .map(|(index, _)| index);
+  let first = matches.next()?;
+  match matches.next() {
+    None => Some(first),
+    Some(_) => None,
+  }
+}
+
 /// The vendor sample that speaks for this adapter, joined the way coverage
 /// was decided: by PCI address when SetupDi supplied one, by name otherwise.
 ///
 /// Unlike coverage, a fill is a write, so the join must be unambiguous:
 ///
-/// - An NVAPI claim resolves to no single sample — NVAPI ids carry neither a
-///   PCI address nor a LUID, so a missing usage could not be attributed to
-///   this adapter rather than a sibling. NVAPI samples always carry usage, so
-///   there is nothing to fill there anyway.
+/// - When `bdf` matches a `pci:` sample at that address, that sample is chosen.
+/// - NVAPI ids carry neither a PCI address nor a LUID, so when `bdf` finds no
+///   `pci:` sample, a unique-name match among `nvapi:` samples is still safe
+///   for a single-card system.
 /// - A name resolves a sample only while exactly one sample carries it. With
 ///   two same-name candidates — two identical cards — the reading could land
 ///   on the sibling's sample, and a misattributed reading is worse than a
@@ -760,19 +779,16 @@ fn covering_sample_index(
 ) -> Option<usize> {
   if let Some((bus, device, function)) = bdf {
     let pci_id = adl_gpu_id(bus, device, function);
-    return sampled.iter().position(|(id, _, _)| *id == pci_id);
+    if let Some(index) = sampled.iter().position(|(id, _, _)| *id == pci_id) {
+      return Some(index);
+    }
+
+    return unique_sample_index(sampled, |(id, sampled_name, _)| {
+      id.starts_with("nvapi:") && *sampled_name == name
+    });
   }
 
-  let mut name_matches = sampled
-    .iter()
-    .enumerate()
-    .filter(|(_, (_, sampled_name, _))| *sampled_name == name)
-    .map(|(index, _)| index);
-  let first = name_matches.next()?;
-  match name_matches.next() {
-    None => Some(first),
-    Some(_) => None,
-  }
+  unique_sample_index(sampled, |(_, sampled_name, _)| *sampled_name == name)
 }
 
 /// PCI vendor id NVIDIA adapters report through DXGI.
@@ -1077,6 +1093,37 @@ mod tests {
     // NVAPI ids carry neither PCI address nor LUID, so a missing usage could
     // not be attributed to this adapter rather than a sibling.
     let sampled = [("nvapi:1", "NVIDIA GeForce RTX 5080", Some(10.0))];
+    assert_eq!(
+      pdh_assignment_for_adapter(
+        NVIDIA_VENDOR_ID,
+        "NVIDIA GeForce RTX 5080",
+        Some((1, 0, 0)),
+        &sampled
+      ),
+      None
+    );
+  }
+
+  #[test]
+  fn nvapi_sample_missing_usage_with_unique_name_is_pdh_fill_target() {
+    let sampled = [("nvapi:1", "NVIDIA GeForce RTX 5080", None)];
+    assert_eq!(
+      pdh_assignment_for_adapter(
+        NVIDIA_VENDOR_ID,
+        "NVIDIA GeForce RTX 5080",
+        Some((1, 0, 0)),
+        &sampled
+      ),
+      Some(PdhAssignment::FillUsage(0))
+    );
+  }
+
+  #[test]
+  fn ambiguous_nvapi_name_match_declines_the_fill() {
+    let sampled = [
+      ("nvapi:1", "NVIDIA GeForce RTX 5080", None),
+      ("nvapi:2", "NVIDIA GeForce RTX 5080", None),
+    ];
     assert_eq!(
       pdh_assignment_for_adapter(
         NVIDIA_VENDOR_ID,
