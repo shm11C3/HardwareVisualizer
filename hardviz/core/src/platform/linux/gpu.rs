@@ -343,6 +343,36 @@ pub(super) fn pci_address_of_gpu_id(gpu_id: &str) -> Option<&str> {
   gpu_id.strip_prefix("pci:")
 }
 
+/// Whether a live GPU's name is the placeholder this module gives a card
+/// whose model `lspci` did not name, which another sample can replace with
+/// the model once `lspci` answers. The placeholders are rebuilt with the
+/// functions that produce them, so the two cannot drift apart. The name is
+/// all the archive worker receives: carrying a typed name source in
+/// `GpuMetric` would change the snapshot of every platform for one Linux
+/// migration (#3060).
+pub(super) fn is_placeholder_name(gpu_id: &str, name: &str) -> bool {
+  if pci_address_of_gpu_id(gpu_id)
+    .is_some_and(|address| name == pci_only_nvidia_name(address))
+  {
+    return true;
+  }
+  let Some(card_id) = name
+    .strip_suffix(')')
+    .and_then(|name| name.rsplit_once("(card"))
+    .and_then(|(_, card_id)| card_id.parse::<u8>().ok())
+  else {
+    return false;
+  };
+  [
+    GpuVendor::Amd,
+    GpuVendor::Intel,
+    GpuVendor::Nvidia,
+    GpuVendor::Unknown,
+  ]
+  .into_iter()
+  .any(|vendor| resolve_card_identity(vendor, card_id, None).name == name)
+}
+
 fn pci_only_nvidia_addresses(
   cards: &[DrmCard],
   pci_addresses: Vec<String>,
@@ -620,6 +650,34 @@ mod tests {
       pci_address: None,
     };
     assert!(pci_only_nvidia_addresses(&[nvidia_without_address], pci_only).is_empty());
+  }
+
+  #[test]
+  fn placeholder_names_are_told_from_model_names() {
+    for vendor in [
+      GpuVendor::Amd,
+      GpuVendor::Intel,
+      GpuVendor::Nvidia,
+      GpuVendor::Unknown,
+    ] {
+      let placeholder = resolve_card_identity(vendor, 1, None).name;
+      assert!(
+        is_placeholder_name("pci:0000:03:00.0", &placeholder),
+        "{placeholder}"
+      );
+    }
+    assert!(is_placeholder_name(
+      "pci:0000:01:00.0",
+      &pci_only_nvidia_name("0000:01:00.0")
+    ));
+
+    let model = resolve_card_identity(GpuVendor::Amd, 1, Some(AMD_LSPCI_MODEL)).name;
+    assert!(!is_placeholder_name("pci:0000:03:00.0", &model));
+    // A model name that carries the suffix of a repeated model.
+    assert!(!is_placeholder_name(
+      "pci:0000:03:00.0",
+      &format!("{model} (card1)")
+    ));
   }
 
   #[test]

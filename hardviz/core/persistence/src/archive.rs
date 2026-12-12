@@ -196,12 +196,13 @@ async fn sync_process_gpu_demand(process_gpu: Option<&ProcessGpuCollector>) {
 /// (the whole `lspci` line, up to v1.13.1) to the name the same GPU has
 /// now, so Insights shows one subject per GPU (#3060).
 /// [`hardviz_core::platform::linux::gpu_archive_name`] decides which names
-/// move; a failure leaves the rows for the next boot.
+/// move; a failure leaves the rows for the next boot. Returns `false` when
+/// a move was deferred, so the next cycle asks again.
 #[cfg(target_os = "linux")]
 async fn move_legacy_gpu_names(
   pci_devices: &std::path::Path,
   live: &HashMap<String, String>,
-) {
+) -> bool {
   use crate::database::dispatch::gpu_archive;
   use hardviz_core::log_error;
   use hardviz_core::platform::linux::gpu_archive_name::legacy_name_renames;
@@ -214,17 +215,17 @@ async fn move_legacy_gpu_names(
         "persistence::archive::move_legacy_gpu_names",
         Some(e.to_string())
       );
-      return;
+      return true;
     }
   };
-  let renames = legacy_name_renames(
+  let outcome = legacy_name_renames(
     pci_devices,
     &archived,
     live
       .iter()
       .map(|(gpu_id, name)| (gpu_id.as_str(), name.as_str())),
   );
-  for rename in renames {
+  for rename in outcome.renames {
     match gpu_archive::rename_gpu_name(&rename.from, &rename.to).await {
       Ok(moved) => log_info!(
         &format!("moved {moved} legacy GPU archive row(s) to {:?}", rename.to),
@@ -238,6 +239,7 @@ async fn move_legacy_gpu_names(
       ),
     }
   }
+  !outcome.deferred
 }
 
 /// Delete archive rows older than `retention_days`. Errors are logged
@@ -391,8 +393,9 @@ struct ArchiveTracker {
 }
 
 /// Moving the archive's legacy Linux GPU names to the live names (#3060).
-/// Once per process, on the first write cycle that has live GPUs: a GPU
-/// absent at this boot is handled at a later one.
+/// Once per process, on the first write cycle that has live GPUs, unless a
+/// GPU is still under its placeholder name; then again on the next cycle.
+/// A GPU absent at this boot is handled at a later one.
 #[cfg(target_os = "linux")]
 struct LegacyGpuNames {
   moved: bool,
@@ -632,8 +635,9 @@ impl ArchiveTracker {
 
     #[cfg(target_os = "linux")]
     if !self.legacy_gpu_names.moved && !self.gpu_name_map.is_empty() {
-      self.legacy_gpu_names.moved = true;
-      move_legacy_gpu_names(&self.legacy_gpu_names.pci_devices, &self.gpu_name_map).await;
+      self.legacy_gpu_names.moved =
+        move_legacy_gpu_names(&self.legacy_gpu_names.pci_devices, &self.gpu_name_map)
+          .await;
     }
 
     for gpu in self.collect_gpu_data() {
@@ -2151,10 +2155,14 @@ mod legacy_gpu_name_tests {
   }
 
   fn snapshot_with_the_gpu() -> MetricsSnapshot {
+    snapshot_with_the_gpu_named(CURRENT)
+  }
+
+  fn snapshot_with_the_gpu_named(name: &str) -> MetricsSnapshot {
     MetricsSnapshot {
       gpus: vec![GpuMetric {
         gpu_id: GPU_ID.into(),
-        gpu_name: CURRENT.into(),
+        gpu_name: name.into(),
         gpu_usage: Some(20.0),
         gpu_temperature: None,
         gpu_source: "DRM (AMD)".into(),
@@ -2190,5 +2198,25 @@ mod legacy_gpu_name_tests {
     tracker.ingest(snapshot_with_the_gpu());
     tracker.write_archive().await;
     assert_eq!(archived_names().await, [LEGACY, CURRENT]);
+  }
+
+  #[tokio::test]
+  async fn a_gpu_under_its_placeholder_waits_for_its_model_name() {
+    let fixture = fixture().await;
+    let mut tracker = tracker(&fixture);
+
+    // lspci has not named the model yet, so the card carries the
+    // placeholder: moving the history there would split it from the model.
+    tracker.ingest(snapshot_with_the_gpu_named("AMD GPU (card1)"));
+    tracker.write_archive().await;
+    assert_eq!(archived_names().await, [LEGACY, "AMD GPU (card1)"]);
+
+    tracker.ingest(snapshot_with_the_gpu());
+    tracker.write_archive().await;
+    assert_eq!(
+      archived_names().await,
+      ["AMD GPU (card1)", CURRENT],
+      "the legacy rows move once the model name is live"
+    );
   }
 }

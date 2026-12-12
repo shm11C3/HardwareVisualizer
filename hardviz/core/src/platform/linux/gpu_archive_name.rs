@@ -14,10 +14,17 @@
 //! matches no present GPU keeps its rows as they are: no name is derived
 //! from the legacy string, because only the live naming code knows the
 //! current name, including the ` (cardN)` suffix of a repeated model.
+//!
+//! The live name can itself be temporary: when `lspci` has not answered
+//! yet, the card carries a placeholder such as `AMD GPU (card1)`, and a
+//! later sample replaces it with the model. Rows moved to the placeholder
+//! would split from that model's history for good, since a placeholder is
+//! not a legacy name this module can match again. Such a move is deferred
+//! instead.
 
 use std::path::Path;
 
-use super::gpu::pci_address_of_gpu_id;
+use super::gpu::{is_placeholder_name, pci_address_of_gpu_id};
 use crate::infrastructure::providers::drm_sys::parse_pci_address_from_device_link;
 use crate::infrastructure::providers::pci_sysfs::{PciIds, pci_ids_at};
 
@@ -31,6 +38,15 @@ pub struct GpuArchiveRename {
   pub to: String,
 }
 
+/// What to do with the archive's legacy names now.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LegacyNameRenames {
+  pub renames: Vec<GpuArchiveRename>,
+  /// A legacy name belongs to a present GPU whose live name is still a
+  /// placeholder: ask again once the GPU has its model name.
+  pub deferred: bool,
+}
+
 /// The renames for the `archived` subject names, given the live GPUs as
 /// `(gpu_id, name)` pairs from the monitor samples. `pci_devices` is
 /// [`PCI_DEVICES`] outside tests.
@@ -38,27 +54,36 @@ pub fn legacy_name_renames<'a>(
   pci_devices: &Path,
   archived: &[String],
   live: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> Vec<GpuArchiveRename> {
-  let live: Vec<(&str, &str)> = live
+) -> LegacyNameRenames {
+  let live: Vec<(&str, &str, &str)> = live
     .into_iter()
-    .filter_map(|(gpu_id, name)| Some((pci_address_of_gpu_id(gpu_id)?, name)))
+    .filter_map(|(gpu_id, name)| Some((gpu_id, pci_address_of_gpu_id(gpu_id)?, name)))
     .collect();
 
-  archived
-    .iter()
-    .filter_map(|from| {
-      let legacy = parse_legacy_name(from)?;
-      let (_, to) = live
-        .iter()
-        .find(|(address, _)| address.eq_ignore_ascii_case(&legacy.address))?;
-      (pci_ids_at(pci_devices, &legacy.address)? == legacy.ids && from != to).then(|| {
-        GpuArchiveRename {
-          from: from.clone(),
-          to: (*to).to_owned(),
-        }
-      })
-    })
-    .collect()
+  let mut result = LegacyNameRenames::default();
+  for from in archived {
+    let Some(legacy) = parse_legacy_name(from) else {
+      continue;
+    };
+    let Some(&(gpu_id, _, to)) = live
+      .iter()
+      .find(|(_, address, _)| address.eq_ignore_ascii_case(&legacy.address))
+    else {
+      continue;
+    };
+    if pci_ids_at(pci_devices, &legacy.address) != Some(legacy.ids) || from == to {
+      continue;
+    }
+    if is_placeholder_name(gpu_id, to) {
+      result.deferred = true;
+    } else {
+      result.renames.push(GpuArchiveRename {
+        from: from.clone(),
+        to: to.to_owned(),
+      });
+    }
+  }
+  result
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +158,16 @@ mod tests {
     archived: &[&str],
     live: &[(&str, &str)],
   ) -> Vec<GpuArchiveRename> {
+    let result = outcome(devices, archived, live);
+    assert!(!result.deferred);
+    result.renames
+  }
+
+  fn outcome(
+    devices: &tempfile::TempDir,
+    archived: &[&str],
+    live: &[(&str, &str)],
+  ) -> LegacyNameRenames {
     let archived: Vec<String> = archived.iter().map(|name| (*name).to_owned()).collect();
     legacy_name_renames(devices.path(), &archived, live.iter().copied())
   }
@@ -154,6 +189,23 @@ mod tests {
         &[(RENOIR_GPU_ID, RENOIR_NAME)]
       ),
       [rename(RENOIR_LEGACY, RENOIR_NAME)]
+    );
+  }
+
+  #[test]
+  fn a_gpu_still_under_its_placeholder_defers_the_move() {
+    // lspci has not named the model yet.
+    let devices = pci_devices(&[("0000:03:00.0", 0x1002, 0x1636)]);
+    assert_eq!(
+      outcome(
+        &devices,
+        &[RENOIR_LEGACY],
+        &[(RENOIR_GPU_ID, "AMD GPU (card1)")]
+      ),
+      LegacyNameRenames {
+        renames: vec![],
+        deferred: true,
+      }
     );
   }
 
