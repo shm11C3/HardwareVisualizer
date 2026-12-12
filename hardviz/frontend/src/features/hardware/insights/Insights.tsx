@@ -8,7 +8,7 @@ import {
   ThermometerIcon,
 } from "@phosphor-icons/react";
 import { ChevronLeft, ChevronRight, ZapIcon } from "lucide-react";
-import { type JSX, useEffect, useRef, useState } from "react";
+import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tv } from "tailwind-variants";
 import { LoadFailure } from "@/components/LoadFailure";
@@ -293,7 +293,7 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
       <div className="mt-6 grid grid-cols-2 gap-6">
         {chartData.map((data) => (
           <GpuChartArea
-            key={data.type}
+            key={`${data.type}-${data.stats}`}
             {...data}
             options={options}
             gpuName={gpuName}
@@ -302,6 +302,37 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
       </div>
     </div>
   );
+};
+
+const useOffsetScrub = () => {
+  const [offset, setOffset] = useState(0);
+  const intervalIdRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopScrub = useCallback(() => {
+    if (intervalIdRef.current !== null) {
+      clearInterval(intervalIdRef.current);
+      intervalIdRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopScrub, [stopScrub]);
+
+  const startScrub = useCallback((increment: number) => {
+    if (intervalIdRef.current !== null) return;
+    intervalIdRef.current = setInterval(() => {
+      setOffset((prev) => Math.max(0, prev + increment));
+    }, 100);
+  }, []);
+
+  const stepOlder = useCallback(() => {
+    setOffset((prev) => prev + 1);
+  }, []);
+
+  const stepNewer = useCallback(() => {
+    setOffset((prev) => Math.max(0, prev - 1));
+  }, []);
+
+  return { offset, startScrub, stopScrub, stepOlder, stepNewer };
 };
 
 const ChartArea = (data: {
@@ -315,10 +346,8 @@ const ChartArea = (data: {
 }) => {
   const { type, stats, period, options } = data;
   const [periodData, setPeriodData] = period;
-  const [offset, setOffset] = useState(0);
-  const [intervalId, setIntervalId] = useState<ReturnType<
-    typeof setInterval
-  > | null>(null);
+  const { offset, startScrub, stopScrub, stepOlder, stepNewer } =
+    useOffsetScrub();
   const { t } = useTranslation();
   const powerTitles: Partial<Record<DataArchiveHardwareType, string>> = {
     cpuPower: t("pages.performance.power.cpu"),
@@ -333,21 +362,6 @@ const ChartArea = (data: {
       : powerTitle
         ? `${powerTitle} (W)`
         : t(type === "cpu" ? "shared.cpuUsage" : "shared.memoryUsage");
-
-  const handleMouseDown = (increment: number) => {
-    if (intervalId) return;
-    const id = setInterval(() => {
-      setOffset((prev) => Math.max(0, prev + increment));
-    }, 100);
-    setIntervalId(id);
-  };
-
-  const handleMouseUp = () => {
-    if (intervalId) {
-      clearInterval(intervalId);
-      setIntervalId(null);
-    }
-  };
 
   return (
     periodData && (
@@ -378,12 +392,12 @@ const ChartArea = (data: {
           <button
             type="button"
             className={arrowButtonVariants()}
-            onClick={() => setOffset(offset + 1)}
-            onMouseDown={() => handleMouseDown(1)}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onTouchStart={() => handleMouseDown(1)}
-            onTouchEnd={handleMouseUp}
+            onClick={stepOlder}
+            onMouseDown={() => startScrub(1)}
+            onMouseUp={stopScrub}
+            onMouseLeave={stopScrub}
+            onTouchStart={() => startScrub(1)}
+            onTouchEnd={stopScrub}
           >
             <ChevronLeft size={32} />
           </button>
@@ -396,13 +410,13 @@ const ChartArea = (data: {
           <button
             type="button"
             className={arrowButtonVariants()}
-            onClick={() => setOffset(offset - 1)}
-            onMouseDown={() => handleMouseDown(-1)}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onTouchStart={() => handleMouseDown(-1)}
-            onTouchEnd={handleMouseUp}
-            disabled={offset < 0}
+            onClick={stepNewer}
+            onMouseDown={() => startScrub(-1)}
+            onMouseUp={stopScrub}
+            onMouseLeave={stopScrub}
+            onTouchStart={() => startScrub(-1)}
+            onTouchEnd={stopScrub}
+            disabled={offset <= 0}
           >
             <ChevronRight size={32} />
           </button>
@@ -425,26 +439,9 @@ const GpuChartArea = (data: {
   const { type, stats, period, options, gpuName } = data;
 
   const [periodData, setPeriodData] = period;
-  const [offset, setOffset] = useState(0);
-  const [intervalId, setIntervalId] = useState<ReturnType<
-    typeof setInterval
-  > | null>(null);
+  const { offset, startScrub, stopScrub, stepOlder, stepNewer } =
+    useOffsetScrub();
   const { t } = useTranslation();
-
-  const handleMouseDown = (increment: number) => {
-    if (intervalId) return;
-    const id = setInterval(() => {
-      setOffset((prev) => Math.max(0, prev + increment));
-    }, 100);
-    setIntervalId(id);
-  };
-
-  const handleMouseUp = () => {
-    if (intervalId) {
-      clearInterval(intervalId);
-      setIntervalId(null);
-    }
-  };
 
   const dataType: Record<
     "temp" | "usage" | "dedicatedMemory",
@@ -476,12 +473,12 @@ const GpuChartArea = (data: {
           <button
             type="button"
             className={arrowButtonVariants()}
-            onClick={() => setOffset(offset + 1)}
-            onMouseDown={() => handleMouseDown(1)}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onTouchStart={() => handleMouseDown(1)}
-            onTouchEnd={handleMouseUp}
+            onClick={stepOlder}
+            onMouseDown={() => startScrub(1)}
+            onMouseUp={stopScrub}
+            onMouseLeave={stopScrub}
+            onTouchStart={() => startScrub(1)}
+            onTouchEnd={stopScrub}
           >
             <ChevronLeft size={32} />
           </button>
@@ -495,13 +492,13 @@ const GpuChartArea = (data: {
           <button
             type="button"
             className={arrowButtonVariants()}
-            onClick={() => setOffset(offset - 1)}
-            onMouseDown={() => handleMouseDown(-1)}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onTouchStart={() => handleMouseDown(-1)}
-            onTouchEnd={handleMouseUp}
-            disabled={offset < 0}
+            onClick={stepNewer}
+            onMouseDown={() => startScrub(-1)}
+            onMouseUp={stopScrub}
+            onMouseLeave={stopScrub}
+            onTouchStart={() => startScrub(-1)}
+            onTouchEnd={stopScrub}
+            disabled={offset <= 0}
           >
             <ChevronRight size={32} />
           </button>
