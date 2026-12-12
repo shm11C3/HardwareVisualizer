@@ -165,6 +165,9 @@ downgrade:
       allowed_levels: [L1, L2]
       stage: shadow
 
+# A maintainer approves with a review, or with a comment
+# `/review-orchestrator approve <short head SHA>` on their own pull requests, which GitHub
+# does not let them approve. Comments never approve changes to this policy (policy-self).
 approval:
   bot: off
-  human: [review]
+  human: [review, comment]
