@@ -37,7 +37,8 @@ invoking user.
 | `commands/<id>.stdout`, `.stderr` | `lspci -vmm -D`, `ip addr`, `ip route`, `ip -6 route`, and as root `dmidecode --type memory --type 127`, `smartctl --scan-open -j` and `smartctl -a -j [-d TYPE] DEVICE` for each scanned device and each `/dev` candidate |
 | `manifest.json` | Versions, commands, unreadable attributes and masking rules |
 
-Each sysfs attribute is read once with a 2-second timeout and at most 64 KiB.
+Each sysfs attribute is read at most once, with a 2-second timeout and at most
+64 KiB; one that times out or fails is not read again.
 PCI `power/runtime_status` is read before anything else, because reading
 another attribute can resume a suspended device. Binary attributes (`config`,
 `rom`, `vpd`, `eeprom`, `edid`, ...) are kept as empty files, and write-only

@@ -47,7 +47,8 @@
 #     placeholder; uevent keys containing SERIAL, UNIQ or UUID likewise;
 #   - dmidecode Serial Number, Asset Tag and UUID;
 #   - smartctl serial_number, logical_unit_id, wwn.id and eui64.ext_id;
-#   - the hostname, as a whole word, -> masked-host.
+#   - the hostname, as a whole word in contents, paths and link targets,
+#     -> masked-host.
 # Values that identify nothing, such as "Not Specified" or "To Be Filled By
 # O.E.M.", are kept.
 #
@@ -126,9 +127,16 @@ fi
 if [ -e "$OUTPUT" ] || [ -L "$OUTPUT" ]; then
   die "$OUTPUT already exists; pass a new --output directory"
 fi
-if ! mkdir -p "$(dirname "$OUTPUT")" || ! mkdir "$OUTPUT"; then
-  die "cannot create $OUTPUT"
+PARENT=$(dirname "$OUTPUT")
+if [ ! -d "$PARENT" ]; then
+  # Under sudo, a parent this run creates (the default tmp/) goes to the
+  # invoking user, so that the next capture does not need sudo.
+  mkdir -p "$PARENT" || die "cannot create $PARENT"
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ]; then
+    chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$PARENT"
+  fi
 fi
+mkdir "$OUTPUT" || die "cannot create $OUTPUT"
 
 if [ "$(id -u)" -eq 0 ]; then
   ROOT_PARTS=ran
@@ -172,18 +180,21 @@ json_lines() {
 
 # --- sysfs -----------------------------------------------------------------
 
-# Copies one attribute into the raw tree, at most once.
+# Copies one attribute into the raw tree. Each attribute is read at most once:
+# a later visit skips one that was captured or that failed.
 copy_attr() {
   dest=$RAW$1
-  if [ -e "$dest" ]; then
+  if [ -e "$dest" ] ||
+    grep -qxF "$1" "$RAW/meta/timed_out" "$RAW/meta/unreadable"; then
     return 0
   fi
   case ${1##*/} in
-    bind | unbind | new_id | remove_id | remove | rescan | reset | reset_method)
+    bind | unbind | new_id | remove_id | remove | rescan | reset | reset_method | \
+      reset_subordinate)
       return 0
       ;;
     config | rom | vpd | eeprom | nvmem | edid | bmof | gpu_metrics | \
-      report_descriptor | descriptors | resource | resource[0-9]*)
+      report_descriptor | descriptors | resource[0-9]*)
       : > "$dest"
       printf '%s\n' "$1" >> "$RAW/meta/placeholders"
       return 0
@@ -222,6 +233,11 @@ is_visited() {
 grab_dir() (
   dir=$1
   depth=$2
+  # A link that stopped resolving gives an empty path: never walk from /.
+  case $dir in
+    /sys/?*) ;;
+    *) exit 0 ;;
+  esac
   if is_visited "$dir"; then
     exit 0
   fi
@@ -244,6 +260,10 @@ grab_dir() (
 # device its `device` link names (a hwmon or DRM node's parent).
 capture_device() (
   dev=$1
+  case $dev in
+    /sys/?*) ;;
+    *) exit 0 ;;
+  esac
   if is_visited "$dev"; then
     exit 0
   fi
@@ -440,7 +460,7 @@ BEGIN {
   n = split("not specified|unknown|none|to be filled by o.e.m.|default string|not applicable|n/a|0|00000000", kept, "|")
   for (i = 1; i <= n; i++) KEEP[kept[i]] = 1
   host = tolower(host)
-  if (host == "localhost" || length(host) < 3) host = ""
+  if (host == "localhost") host = ""
 }
 
 function q(s,   r, i) {
@@ -575,7 +595,7 @@ function is_ipv6(a,   g, n, i, groups, double) {
 
 function mask_ipv4(a,   o) {
   split(a, o, ".")
-  if (a == "0.0.0.0" || o[1] == 127 || o[1] >= 224) return a
+  if (a == "0.0.0.0" || o[1] == 127 || (o[1] >= 224 && o[1] <= 239) || a == "255.255.255.255") return a
   if (o[1] == 169 && o[2] == 254) return placeholder("ipv4-link-local", a)
   return placeholder("ipv4", a)
 }
@@ -652,7 +672,8 @@ function mask_smartctl(line,   m, pre, rest, num, v) {
     if (index(line, "}")) IN_ID = 0
     return line
   }
-  if (match(line, /"(serial_number|logical_unit_id)"[ \t]*:[ \t]*"[^"]*"/)) {
+  # The whole JSON string, escaped quotes included.
+  if (match(line, /"(serial_number|logical_unit_id)"[ \t]*:[ \t]*"([^"\\]|\\.)*"/)) {
     pre = substr(line, 1, RSTART - 1)
     m = substr(line, RSTART, RLENGTH)
     rest = substr(line, RSTART + RLENGTH)
@@ -686,12 +707,19 @@ function mask_line(line, kind, keyed, base,   v, k) {
   return line
 }
 
+# Names in paths and link targets get the same mappings as file contents.
+function mask_name(s) {
+  s = mask_ifnames(s)
+  if (host != "") s = mask_host(s)
+  return s
+}
+
 function relative(p) {
   return substr(p, length(raw) + 2)
 }
 
 function out_path(p) {
-  return out "/" mask_ifnames(relative(p))
+  return out "/" mask_name(relative(p))
 }
 
 function flush_tree() {
@@ -735,7 +763,7 @@ function mask_file(p,   rel, base, kind, keyed, dest, line, rc) {
 }
 
 $1 == "D" { print "mkdir -p " q(out_path($2)) > script; next }
-$1 == "L" { print "ln -s " q(mask_ifnames($3)) " " q(out_path($2)) > script; next }
+$1 == "L" { print "ln -s " q(mask_name($3)) " " q(out_path($2)) > script; next }
 $1 == "F" {
   if (!flushed) flush_tree()
   mask_file($2)
@@ -839,7 +867,7 @@ write_manifest() {
       "uevent keys containing SERIAL, UNIQ or UUID",
       "dmidecode Serial Number, Asset Tag and UUID",
       "smartctl serial_number, logical_unit_id, wwn.id and eui64.ext_id",
-      "hostname as a whole word -> masked-host"
+      "hostname as a whole word in contents, paths and link targets -> masked-host"
     ],
     "kept_values": ["", "Not Specified", "Unknown", "None", "To Be Filled By O.E.M.", "Default string", "Not Applicable", "N/A", "0", "00000000"],
     "distinct_values_masked": $(mask_counts)
@@ -865,7 +893,8 @@ capture_commands
 
 say "Masking..."
 mask_capture || die "masking failed; $OUTPUT is incomplete"
-write_manifest > "$OUTPUT/manifest.json"
+write_manifest > "$OUTPUT/manifest.json" ||
+  die "could not write manifest.json; $OUTPUT is incomplete"
 rm -rf "$OUTPUT/meta"
 
 if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ]; then
