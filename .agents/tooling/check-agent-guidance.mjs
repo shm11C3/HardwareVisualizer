@@ -509,7 +509,6 @@ async function checkBranchPolicy() {
   const contributing = await read("CONTRIBUTING.md");
   const workflow = await read(".github/workflows/pr-branch-name.yml");
   const changeKind = await read(".agents/skills/change-kind-naming/SKILL.md");
-  const rootAgents = await read("AGENTS.md");
 
   const documented = new Set(
     [...contributing.matchAll(/`([a-z][a-z0-9-]*)\/(?:<[^`]+>|\.\.\.)`/g)].map(
@@ -562,30 +561,12 @@ async function checkBranchPolicy() {
     );
   }
 
-  for (const [name, content] of [["AGENTS.md", rootAgents]]) {
-    const policyBlock = content.match(
-      /(?:Allowed project branch prefixes are|Branches must use)([\s\S]*?)Never use/,
-    )?.[1];
-    const copied = new Set(
-      [...(policyBlock ?? "").matchAll(/`([a-z][a-z0-9-]*)\/`/g)].map(
-        (match) => match[1],
-      ),
-    );
-    const missing = setDifference(documented, copied);
-    const extra = setDifference(copied, documented);
-    if (!policyBlock || missing.length > 0 || extra.length > 0) {
-      fail(
-        `${name} branch prefixes differ from CONTRIBUTING (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`,
-      );
-    }
-
-    const mapsTestAndCiToChore =
-      content.includes("`test:`") &&
-      content.includes("`ci:`") &&
-      content.includes("`chore/` branch");
-    if (!mapsTestAndCiToChore) {
-      fail(`${name} must map test and CI changes to a chore/ branch`);
-    }
+  const mapsTestAndCiToChore =
+    changeKind.includes("`test:`") &&
+    changeKind.includes("`ci:`") &&
+    changeKind.includes("`chore/...` branch");
+  if (!mapsTestAndCiToChore) {
+    fail("change-kind skill must map test and CI changes to a chore/ branch");
   }
 }
 
