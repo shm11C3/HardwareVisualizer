@@ -20,8 +20,6 @@ These instructions add to the repository root `AGENTS.md` for work under
   criterion (different dependencies, privilege or process) and an update to
   the README. The App imports each crate directly; do not re-export one crate
   through another.
-- Do not add a `tauri`, `specta`, or `tauri-specta` dependency to Core. Do not
-  emit Tauri window events from Core.
 - Core publishes raw facts; `hardviz/app` adapters own presentation conversion and
   Tauri delivery.
 - Shared hardware access belongs behind `hardviz/core/src/platform/**`. Low-level OS or
