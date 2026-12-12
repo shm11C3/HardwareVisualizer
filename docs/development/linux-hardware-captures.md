@@ -68,3 +68,32 @@ captured.
 
 The capture does not include NVML readings, `intel_gpu_top` samples or the
 app's own cache files, which are not plain system inputs.
+
+## Turn a capture into a fixture
+
+A capture cannot be committed as it is. Its sysfs paths contain colons and
+symlinks, which a Windows checkout cannot hold, and most of it is never read.
+Archive it on the Linux machine, then convert the archive on any platform:
+
+```sh
+tar czf linux-dump.tar.gz -C tmp linux-dump-<UTC time>
+node scripts/diagnostics/linux-capture-to-fixture.mjs linux-dump.tar.gz \
+  hardviz/core/src/infrastructure/providers/linux/testdata/captures/<machine>
+```
+
+[`linux-capture-to-fixture.mjs`](../../scripts/diagnostics/linux-capture-to-fixture.mjs)
+reads the archive without extracting it and writes:
+
+| Path | Content |
+| --- | --- |
+| `capture.json` | `/sys/class/{drm,hwmon,net,dmi}` and the devices they link to, the identity files of every PCI function, and `/proc/meminfo`, as text keyed by path; the symlinks among them with their relative targets; the `/dev` names; and each command's argv, status and exit code |
+| `commands/<id>.stdout`, `.stderr` | The command outputs; an empty stream is left out |
+
+A binary attribute the capture did not keep empty is left out and listed in
+`binary_left_out`. The script selects and masks nothing more, so read the
+result before committing it, as for the capture itself.
+
+Tests load a fixture with
+`crate::infrastructure::providers::linux::captured::Capture::load`, which
+rebuilds `sys/`, `proc/` and `dev/` in a temporary directory, and pass its
+paths and recorded command outputs to a provider's real entry.

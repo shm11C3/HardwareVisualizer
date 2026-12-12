@@ -126,6 +126,24 @@ mod tests {
   }
 
   #[test]
+  fn dmi_identity_of_a_captured_laptop_is_confirmed() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+
+    assert_eq!(
+      LinuxDmiBoardIdentity::try_read_from(&capture.sys().join("class/dmi/id")),
+      Ok(LinuxDmiBoardIdentity {
+        sys_vendor: Some("Dell Inc.".into()),
+        board_vendor: Some("Dell Inc.".into()),
+        board_name: Some("0YX59Y".into()),
+      })
+    );
+  }
+
+  #[test]
   fn dmi_identity_with_any_unreadable_attribute_is_partial() {
     for unreadable in ["sys_vendor", "board_vendor", "board_name"] {
       let readable: Vec<_> = S3_BOARD
