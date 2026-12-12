@@ -29,11 +29,44 @@ permissions:
   issues: write
 
 jobs:
+  # Pull request pushes and manual runs: the Claude reviewers call the Claude API through
+  # GitHub OIDC (Anthropic workload identity federation), with no stored API key. The
+  # Claude Console federation rule trusts only the subject
+  # repo:shm11C3/HardwareVisualizer:environment:review-orchestrator, and that environment's
+  # deployment branches are limited to develop, so only the base-branch workflow gets a
+  # Claude API token. The rule and organization IDs are variables of that environment.
   orchestrate:
+    if: github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: review-orchestrator
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+      issues: write
+      id-token: write
+    concurrency:
+      # One run per pull request. Only a new pull request event cancels a running one, so
+      # a review or comment run never cancels the run that handles a push.
+      group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+    steps:
+      - name: Route and gate the pull request
+        uses: shm11C3/review-orchestrator@v0.3.0
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Review events run from the pull request's merge ref, so they get no OIDC token; the
+  # CodeRabbit comment re-check needs none. Both re-evaluate the recorded decision, and a
+  # Claude step they would start is marked unavailable, which hands it to CodeRabbit.
+  reevaluate:
     # Review events on fork PRs get a read-only token and could not publish anything.
     if: >-
-      github.event_name == 'pull_request_target' ||
-      github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_review' &&
         github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
@@ -41,16 +74,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      # One run per pull request. Only a new pull request event cancels a running one, so
-      # a review or comment run never cancels the run that handles a push.
-      group: review-orchestrator-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr-number }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+      group: review-orchestrator-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     steps:
-      - name: Route and gate the pull request
-        uses: shm11C3/review-orchestrator@v0.1.0
-        env:
-          # Claude reviewers in .review-policy.yaml. Fork pull requests get it too: the action
-          # sends the diff to the Anthropic API but never checks out or runs PR code.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: Re-evaluate the pull request
+        uses: shm11C3/review-orchestrator@v0.3.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

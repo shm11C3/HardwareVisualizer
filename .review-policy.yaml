@@ -90,8 +90,8 @@ rules:
 
 # Claude reviews first to save CodeRabbit quota. L2 gets a Haiku review; at L3 CodeRabbit runs
 # only when Sonnet reports a high or critical finding or is unavailable. L4 keeps CodeRabbit
-# and a maintainer. The Claude reviewers need the ANTHROPIC_API_KEY secret; without it they
-# are unavailable, which hands L2 and L3 to CodeRabbit. Even in shadow mode they run and post
+# and a maintainer. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
+# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. Even in shadow mode they run and post
 # their review as a PR comment. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
