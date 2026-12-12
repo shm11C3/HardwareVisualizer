@@ -137,8 +137,7 @@ type FixtureOverrides = {
   cpuCoreTemperatures: string | null;
   cpuCcdTemperatures: boolean;
   dimmTemperature: string | null;
-  /** `?platform=linux` reports Linux from `platform()`, so a fresh layout
-   * follows the Linux defaults (the cooling and power devices panel shows). */
+  /** `?platform=linux` reports Linux from `platform()` instead of Windows. */
   linuxPlatform: boolean;
   /** Seeds `store.json`'s `display` so upgrade paths can be exercised. */
   storedDisplayTarget: string | null;
