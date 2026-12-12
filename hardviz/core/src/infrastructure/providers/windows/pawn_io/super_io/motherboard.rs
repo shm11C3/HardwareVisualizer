@@ -17,7 +17,7 @@ use super::nuvoton::{
 use super::nuvoton_supply_voltage::SupplyVoltageRuns;
 use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
-  SensorSupport,
+  SensorSupport, SuperIoIdentification,
 };
 use crate::{log_debug, log_warn};
 
@@ -1062,6 +1062,17 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
     }
   }
 
+  /// How far the cached path identifies its chip.
+  fn identification(&self) -> SuperIoIdentification {
+    match self {
+      Self::Nuvoton(active) => active.profile.identification(),
+      Self::NuvotonSmiovt(active) => active.identification(),
+      Self::Fintek(active) => active.identification(),
+      Self::Winbond(active) => active.identification(),
+      Self::Ite(active) => active.profile.identification(),
+    }
+  }
+
   /// One sample transaction on the cached path. `rediscovery` holds the owed
   /// cleanup state that outlives every path; only the Winbond path uses it
   /// (for its owed bank-select restore), locking it only inside its ISA mutex
@@ -1071,13 +1082,17 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
     backend: &impl SuperIoBackend,
     rediscovery: &SharedRediscovery,
   ) -> Result<MotherboardSensorSample, MotherboardSensorError> {
-    match self {
+    let sample = match self {
       Self::Nuvoton(active) => active.sample(backend),
       Self::NuvotonSmiovt(active) => active.sample(backend),
       Self::Fintek(active) => active.sample(backend),
       Self::Winbond(active) => active.sample(backend, rediscovery),
       Self::Ite(active) => active.sample(backend),
-    }
+    };
+    sample.map(|sample| MotherboardSensorSample {
+      super_io_identification: Some(self.identification()),
+      ..sample
+    })
   }
 
   fn diagnostic_summary(&self) -> String {
@@ -1296,6 +1311,7 @@ impl<C: LpcIoOps> ActiveNuvotonMotherboardSensors<C> {
         temperatures,
         fan_speeds,
         voltages: Vec::new(),
+        super_io_identification: None,
       },
       partial_failures,
     ))
@@ -5706,6 +5722,10 @@ mod tests {
 
     let sample = request_ite(&backend, &mut sampler, 2_000).unwrap();
     assert_eq!(sample.fan_speeds.len() + sample.temperatures.len(), 6);
+    assert_eq!(
+      sample.super_io_identification,
+      Some(SuperIoIdentification::Chip("IT8686E".into()))
+    );
     assert_eq!(backend.open_times_ms(), [0, 2_000]);
     // The later attempt and its sample each hold their own acquisition.
     let attempt = backend.events_of_last_attempt();

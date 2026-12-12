@@ -123,11 +123,12 @@ export const DataRetentionSettings = () => {
         <Label className="my-4 text-lg" htmlFor={holdingPeriodId}>
           {t("pages.settings.insights.holdingPeriod.title")}
         </Label>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <div>
             <div className="mt-2 flex items-center">
               <Input
                 id={holdingPeriodId}
+                className="w-32"
                 type="number"
                 placeholder={t(
                   "pages.settings.insights.holdingPeriod.placeHolder",
@@ -172,6 +173,7 @@ export const DataRetentionSettings = () => {
         <div className="mt-2 flex items-center">
           <Input
             id={storageHealthRetentionId}
+            className="w-32"
             type="number"
             placeholder={t(
               "pages.settings.insights.storageHealth.retention.placeHolder",

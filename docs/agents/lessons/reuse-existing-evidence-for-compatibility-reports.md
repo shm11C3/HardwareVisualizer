@@ -20,6 +20,9 @@ which still incurred an extra read on each preview. Reuse the result that the
 normal command has already returned. A field without evidence stays marked
 `Not recorded`.
 
-Super I/O identification follows the model or family already published by the
-regular sensor samples. This avoids adding chip-identification metadata to
-every sensor-service frame for an occasional export.
+Super I/O identification comes from the typed identification that the Super
+I/O profile attaches to each motherboard sample (#2992). An earlier version
+matched the source labels of the readings to avoid adding chip-identification
+metadata to every sensor-service frame. It fell back to `Not recorded` for
+every label it did not list, so the report left out most supported chips. The
+small per-frame field replaced it.

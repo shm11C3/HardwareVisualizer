@@ -52,3 +52,18 @@ pub(super) const fn is_plausible_super_io_temperature(temperature: f32) -> bool 
   temperature >= SUPER_IO_MIN_PLAUSIBLE_TEMPERATURE
     && temperature <= SUPER_IO_MAX_PLAUSIBLE_TEMPERATURE
 }
+
+/// The source label that readings of a profile with `identification` carry.
+/// Each vendor module checks every profile against it, so the report names
+/// the chip that the readings name.
+#[cfg(test)]
+fn identified_source_label(
+  identification: &crate::models::SuperIoIdentification,
+) -> String {
+  match identification {
+    crate::models::SuperIoIdentification::Chip(chip) => format!("{chip} / Super I/O"),
+    crate::models::SuperIoIdentification::NuvotonFamily => {
+      nuvoton::NUVOTON_GENERIC_SOURCE_LABEL.to_owned()
+    }
+  }
+}

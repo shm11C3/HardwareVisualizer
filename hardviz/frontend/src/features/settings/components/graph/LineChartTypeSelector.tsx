@@ -36,7 +36,7 @@ export const LineChartTypeSelector = () => {
         {t("pages.settings.customTheme.graphStyle.lineType")}
       </Label>
       <RadioGroup
-        className="mt-4 flex items-center space-x-4"
+        className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1"
         value={settings.lineGraphType}
         onValueChange={changeLineGraphType}
       >

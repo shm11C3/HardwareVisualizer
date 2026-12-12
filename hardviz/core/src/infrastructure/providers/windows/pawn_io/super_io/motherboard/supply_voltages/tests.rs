@@ -381,6 +381,10 @@ fn nominal_bytes_publish_pin_mnemonics_in_register_order() {
   assert_eq!(names, LABELS);
   assert_eq!(millivolts(&sample), NOMINAL);
   assert!(sample.voltages.iter().all(|v| v.source == CHIP_LABEL));
+  assert_eq!(
+    sample.super_io_identification,
+    Some(crate::models::SuperIoIdentification::NuvotonFamily)
+  );
   assert!(reasons(&sample).iter().all(Option::is_none));
   assert_s2_values_unchanged(&sample);
   // Steps 2-5 follow the S2 reads, and the transaction ends in bank 4.

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
 
@@ -21,16 +22,16 @@ static IFACE_LINE_RE: LazyLock<Regex> =
 /// sandboxed system may lack; without it the interfaces are still listed,
 /// without addresses or gateways.
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, String> {
-  Ok(get_network_info_with(
-    collect_interfaces_with_mac()?,
-    run_ip,
-  ))
+  get_network_info_at(Path::new("/sys"), run_ip)
 }
 
-fn get_network_info_with(
-  mut interfaces: HashMap<String, NetworkInfo>,
+/// Lists the interfaces under `{sysfs}/class/net` and attributes the
+/// addresses and default gateways that `run_ip` prints for `ip <args>`.
+fn get_network_info_at(
+  sysfs: &Path,
   run_ip: impl Fn(&[&str]) -> Result<String, String>,
-) -> Vec<NetworkInfo> {
+) -> Result<Vec<NetworkInfo>, String> {
+  let mut interfaces = collect_interfaces_with_mac(sysfs)?;
   match run_ip(&["addr"]) {
     Ok(stdout) => parse_ip_addr_output(&stdout, &mut interfaces),
     Err(error) => log_warn!(
@@ -47,20 +48,23 @@ fn get_network_info_with(
     net.default_ipv6_gateway = ipv6_gw.remove(name).unwrap_or_default();
   }
 
-  interfaces.into_values().collect()
+  Ok(interfaces.into_values().collect())
 }
 
 ///
 /// ## Collect MAC addresses and interface names
 ///
-fn collect_interfaces_with_mac() -> Result<HashMap<String, NetworkInfo>, String> {
+fn collect_interfaces_with_mac(
+  sysfs: &Path,
+) -> Result<HashMap<String, NetworkInfo>, String> {
   let mut map = HashMap::new();
+  let class_net = sysfs.join("class/net");
 
-  for entry in std::fs::read_dir("/sys/class/net").map_err(|e| e.to_string())? {
+  for entry in std::fs::read_dir(&class_net).map_err(|e| e.to_string())? {
     let entry = entry.map_err(|e| e.to_string())?;
     let iface = entry.file_name().into_string().unwrap_or_default();
 
-    let mac_path = format!("/sys/class/net/{iface}/address");
+    let mac_path = class_net.join(&iface).join("address");
     let mac_address = std::fs::read_to_string(mac_path)
       .ok()
       .map(|s| s.trim().to_string());
@@ -196,128 +200,152 @@ fn parse_default_gateways(text: &str) -> GatewaysByInterface {
 mod tests {
   use super::*;
 
-  #[test]
-  fn parse_ip_addr_output_populates_ipv4_ipv6_and_link_local() {
-    let mut map = HashMap::from([(
-      "eth0".to_string(),
-      NetworkInfo {
-        description: Some("eth0".to_string()),
-        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
-        ipv4: vec![],
-        ipv6: vec![],
-        link_local_ipv6: vec![],
-        ip_subnet: vec![],
-        default_ipv4_gateway: vec![],
-        default_ipv6_gateway: vec![],
-        receive_link_speed_bps: None,
-        transmit_link_speed_bps: None,
-      },
-    )]);
+  // Real output of iproute2 5.15.0 (Ubuntu 22.04, WSL2 kernel
+  // 6.18.58.1-microsoft-standard-WSL2) in the user network namespace that
+  // testdata/iproute2-5.15-netns-setup.sh builds: a VLAN (`eth0.100@eth0`),
+  // a veth pair, a link whose own name holds `@`, and one default route per
+  // interface.
+  const IP_ADDR: &str = include_str!("testdata/iproute2-5.15-netns-ip-addr.txt");
+  const IP_ROUTE: &str = include_str!("testdata/iproute2-5.15-netns-ip-route.txt");
+  const IP_6_ROUTE: &str = include_str!("testdata/iproute2-5.15-netns-ip-6-route.txt");
+  // `<name> <address> -> <link target>` for each `/sys/class/net` entry of
+  // the same namespace.
+  const SYS_CLASS_NET: &str =
+    include_str!("testdata/iproute2-5.15-netns-sys-class-net.txt");
 
-    let sample = "\
-2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
-    link/ether aa:bb:cc:dd:ee:ff brd ff:ff:ff:ff:ff:ff
-    inet 192.168.1.42/24 brd 192.168.1.255 scope global eth0
-    inet6 2001:db8::42/64 scope global dynamic
-    inet6 fe80::a8bb:ccff:fedd:eeff/64 scope link
-3: unknown0: <UP> mtu 1500
-    inet6 2001:db8::99/64 scope global
-";
-
-    parse_ip_addr_output(sample, &mut map);
-
-    let eth0 = &map["eth0"];
-    assert_eq!(eth0.ipv4, vec!["192.168.1.42"]);
-    assert_eq!(eth0.ip_subnet, vec!["192.168.1.42/24"]);
-    assert_eq!(eth0.ipv6, vec!["2001:db8::42"]);
-    assert_eq!(eth0.link_local_ipv6, vec!["fe80::a8bb:ccff:fedd:eeff"]);
+  /// Rebuilds the captured `/sys/class/net`: each entry is a symlink into
+  /// `devices/virtual/net`, as the kernel lays it out.
+  fn captured_sysfs() -> tempfile::TempDir {
+    let sysfs = tempfile::tempdir().unwrap();
+    let class_net = sysfs.path().join("class/net");
+    std::fs::create_dir_all(&class_net).unwrap();
+    for line in SYS_CLASS_NET.lines() {
+      let (name, rest) = line.split_once(' ').unwrap();
+      let (address, target) = rest.split_once(" -> ").unwrap();
+      let device = class_net.join(target);
+      std::fs::create_dir_all(&device).unwrap();
+      std::fs::write(device.join("address"), format!("{address}\n")).unwrap();
+      std::os::unix::fs::symlink(target, class_net.join(name)).unwrap();
+    }
+    sysfs
   }
 
-  #[test]
-  fn parse_ip_addr_output_attributes_stacked_links_to_their_own_name() {
-    let mut map: HashMap<String, NetworkInfo> = ["eth0.100", "veth1a2b", "lab@one"]
+  fn captured_ip(args: &[&str]) -> Result<String, String> {
+    match args {
+      ["addr"] => Ok(IP_ADDR.to_string()),
+      ["route"] => Ok(IP_ROUTE.to_string()),
+      ["-6", "route"] => Ok(IP_6_ROUTE.to_string()),
+      other => panic!("unexpected `ip {}`", other.join(" ")),
+    }
+  }
+
+  fn by_name(interfaces: Vec<NetworkInfo>) -> HashMap<String, NetworkInfo> {
+    interfaces
       .into_iter()
-      .map(|name| {
-        (
-          name.to_string(),
-          NetworkInfo {
-            description: Some(name.to_string()),
-            mac_address: None,
-            ipv4: vec![],
-            ipv6: vec![],
-            link_local_ipv6: vec![],
-            ip_subnet: vec![],
-            default_ipv4_gateway: vec![],
-            default_ipv6_gateway: vec![],
-            receive_link_speed_bps: None,
-            transmit_link_speed_bps: None,
-          },
-        )
-      })
-      .collect();
-
-    let sample = "\
-3: eth0.100@eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
-    inet 10.0.100.2/24 brd 10.0.100.255 scope global eth0.100
-5: veth1a2b@if4: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
-    inet 172.17.0.1/16 brd 172.17.255.255 scope global veth1a2b
-6: lab@one: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
-    inet 10.9.0.1/24 brd 10.9.0.255 scope global lab@one
-";
-
-    parse_ip_addr_output(sample, &mut map);
-
-    assert_eq!(map["eth0.100"].ipv4, vec!["10.0.100.2"]);
-    assert_eq!(map["veth1a2b"].ipv4, vec!["172.17.0.1"]);
-    // A plain link whose own name contains `@`.
-    assert_eq!(map["lab@one"].ipv4, vec!["10.9.0.1"]);
+      .map(|net| (net.description.clone().unwrap(), net))
+      .collect()
   }
 
+  fn captured_network_info() -> HashMap<String, NetworkInfo> {
+    let sysfs = captured_sysfs();
+    by_name(get_network_info_at(sysfs.path(), captured_ip).unwrap())
+  }
+
+  #[test]
+  fn every_sysfs_interface_is_listed_with_its_mac_address() {
+    let interfaces = captured_network_info();
+
+    let mut names: Vec<_> = interfaces.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+      names,
+      ["eth0", "eth0.100", "lab@one", "lo", "veth0", "veth1", "wg0"]
+    );
+    assert_eq!(
+      interfaces["eth0"].mac_address.as_deref(),
+      Some("52:54:00:12:34:56")
+    );
+    assert_eq!(
+      interfaces["veth0"].mac_address.as_deref(),
+      Some("da:10:dd:df:43:ef")
+    );
+  }
+
+  // #3014: `ip addr` names a stacked link `<name>@<parent>`.
+  #[test]
+  fn stacked_links_keep_their_own_addresses() {
+    let interfaces = captured_network_info();
+
+    assert_eq!(interfaces["eth0.100"].ipv4, ["10.0.100.2"]);
+    assert_eq!(interfaces["eth0.100"].ip_subnet, ["10.0.100.2/24"]);
+    assert_eq!(interfaces["veth0"].ipv4, ["172.17.0.1"]);
+    assert_eq!(
+      interfaces["veth1"].link_local_ipv6,
+      ["fe80::6cc6:5ff:fe82:4759"]
+    );
+    // A plain link whose own name contains `@`.
+    assert_eq!(interfaces["lab@one"].ipv4, ["10.9.0.1"]);
+    // The parent keeps only its own addresses.
+    assert_eq!(interfaces["eth0"].ipv4, ["192.168.1.42"]);
+  }
+
+  // #2920: a global IPv6 address and a link-local one are kept apart.
+  #[test]
+  fn ipv6_addresses_are_split_into_global_and_link_local() {
+    let interfaces = captured_network_info();
+
+    assert_eq!(interfaces["eth0"].ipv6, ["2001:db8::42"]);
+    assert_eq!(
+      interfaces["eth0"].link_local_ipv6,
+      ["fe80::5054:ff:fe12:3456"]
+    );
+    assert!(interfaces["eth0.100"].ipv6.is_empty());
+    assert_eq!(
+      interfaces["eth0.100"].link_local_ipv6,
+      ["fe80::5054:ff:fe12:3456"]
+    );
+  }
+
+  // #3015: a default route belongs to the interface it leaves through.
+  #[test]
+  fn default_gateways_stay_on_their_outgoing_interface() {
+    let interfaces = captured_network_info();
+
+    assert_eq!(interfaces["eth0"].default_ipv4_gateway, ["192.168.1.1"]);
+    assert_eq!(interfaces["eth0"].default_ipv6_gateway, ["fe80::1"]);
+    assert_eq!(interfaces["eth0.100"].default_ipv4_gateway, ["10.0.100.1"]);
+    assert!(interfaces["eth0.100"].default_ipv6_gateway.is_empty());
+    // `default dev wg0` has no gateway address.
+    assert!(interfaces["wg0"].default_ipv4_gateway.is_empty());
+    assert!(interfaces["veth0"].default_ipv4_gateway.is_empty());
+    assert!(interfaces["lo"].default_ipv6_gateway.is_empty());
+  }
+
+  // #3016: without iproute2 the interfaces are still listed.
   #[test]
   fn interfaces_are_listed_without_the_ip_command() {
-    let interfaces = HashMap::from([(
-      "eth0".to_string(),
-      NetworkInfo {
-        description: Some("eth0".to_string()),
-        mac_address: Some("aa:bb:cc:dd:ee:ff".to_string()),
-        ipv4: vec![],
-        ipv6: vec![],
-        link_local_ipv6: vec![],
-        ip_subnet: vec![],
-        default_ipv4_gateway: vec![],
-        default_ipv6_gateway: vec![],
-        receive_link_speed_bps: None,
-        transmit_link_speed_bps: None,
-      },
-    )]);
+    let sysfs = captured_sysfs();
 
-    let result = get_network_info_with(interfaces, |_| {
-      Err("Failed to run ip: No such file or directory".to_string())
-    });
+    let interfaces = by_name(
+      get_network_info_at(sysfs.path(), |_| {
+        Err("Failed to run ip addr: No such file or directory (os error 2)".to_string())
+      })
+      .unwrap(),
+    );
 
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].mac_address.as_deref(), Some("aa:bb:cc:dd:ee:ff"));
-    assert!(result[0].ipv4.is_empty());
-    assert!(result[0].default_ipv4_gateway.is_empty());
+    assert_eq!(interfaces.len(), 7);
+    let eth0 = &interfaces["eth0"];
+    assert_eq!(eth0.mac_address.as_deref(), Some("52:54:00:12:34:56"));
+    assert!(eth0.ipv4.is_empty());
+    assert!(eth0.ipv6.is_empty());
+    assert!(eth0.default_ipv4_gateway.is_empty());
+    assert!(eth0.default_ipv6_gateway.is_empty());
   }
 
   #[test]
-  fn default_gateways_belong_to_their_outgoing_interface() {
-    let ipv4 = "\
-default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.35 metric 600
-default via 10.0.0.1 dev eth0 proto static metric 100
-default dev wg0 scope link
-192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.35 metric 600
-";
-    let gateways = parse_default_gateways(ipv4);
-    assert_eq!(gateways.len(), 2);
-    assert_eq!(gateways["wlan0"], vec!["192.168.1.1"]);
-    assert_eq!(gateways["eth0"], vec!["10.0.0.1"]);
+  fn a_sysfs_without_class_net_is_an_error() {
+    let sysfs = tempfile::tempdir().unwrap();
 
-    let ipv6 = "default via fe80::5651:deff:fe65:4cce dev wlan0 proto ra metric 20600 pref medium\n";
-    assert_eq!(
-      parse_default_gateways(ipv6)["wlan0"],
-      vec!["fe80::5651:deff:fe65:4cce"]
-    );
+    assert!(get_network_info_at(sysfs.path(), captured_ip).is_err());
   }
 }

@@ -1,10 +1,69 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::Path;
+
 use crate::enums::error::PlatformError;
-use crate::infrastructure;
-use crate::infrastructure::providers::drm_sys::GpuVendor;
+use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
+use crate::infrastructure::providers::nvml_provider::{self, NvidiaReadings};
+use crate::infrastructure::providers::{hwmon, lspci};
 use crate::models;
 
+/// The sysfs mount the public entries read. Each passes it to an `_at`
+/// function that takes the sysfs root, so tests and captured trees can
+/// stand in for it.
+const SYSFS: &str = "/sys";
+
+/// The GPU sources other than sysfs: `lspci`, `intel_gpu_top` and NVML.
+/// The public entries use [`SystemGpuTools`]; tests stand in recorded output.
+trait GpuTools: Clone + Send + Sync + 'static {
+  /// Run `lspci -vmm -D` and return its output.
+  fn lspci_output(&self) -> Option<String>;
+  /// The `lspci -vmm -D` output, reused across samples.
+  fn cached_lspci_output(&self) -> impl Future<Output = Option<&str>> + Send;
+  /// The render-engine busy ratio from `intel_gpu_top`.
+  fn intel_gpu_usage(&self) -> impl Future<Output = Result<f64, String>> + Send;
+  /// NVML readings by PCI address, as [`nvml_provider::sample`] returns them.
+  fn nvidia_readings(
+    &self,
+    pci_addresses: Vec<String>,
+    pci_only_addresses: &[String],
+  ) -> impl Future<Output = HashMap<String, NvidiaReadings>> + Send;
+}
+
+#[derive(Clone, Copy)]
+struct SystemGpuTools;
+
+impl GpuTools for SystemGpuTools {
+  fn lspci_output(&self) -> Option<String> {
+    lspci::get_lspci_vmm_output()
+  }
+
+  async fn cached_lspci_output(&self) -> Option<&str> {
+    lspci_output_cached().await
+  }
+
+  async fn intel_gpu_usage(&self) -> Result<f64, String> {
+    drm_sys::get_intel_gpu_usage().await
+  }
+
+  async fn nvidia_readings(
+    &self,
+    pci_addresses: Vec<String>,
+    pci_only_addresses: &[String],
+  ) -> HashMap<String, NvidiaReadings> {
+    nvml_provider::sample(pci_addresses, pci_only_addresses).await
+  }
+}
+
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
-  let cards = infrastructure::providers::drm_sys::get_card_ids()
+  get_gpu_usage_at(Path::new(SYSFS), &SystemGpuTools).await
+}
+
+async fn get_gpu_usage_at(
+  sys: &Path,
+  tools: &impl GpuTools,
+) -> Result<(f32, String), PlatformError> {
+  let cards = drm_sys::get_card_ids_at(sys)
     .await
     .map_err(PlatformError::fault)?;
 
@@ -12,15 +71,12 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
     // TODO Also handle Vendor ID detection in infrastructure layer
     match card.vendor_id.as_str() {
       "0x1002" => {
-        if let Ok(usage) =
-          infrastructure::providers::drm_sys::get_amd_gpu_usage(card.id).await
-        {
+        if let Ok(usage) = drm_sys::get_amd_gpu_usage_at(sys, card.id).await {
           return Ok(((usage * 100.0) as f32, "DRM (AMD)".to_string()));
         }
       }
       "0x8086" => {
-        if let Ok(usage) = infrastructure::providers::drm_sys::get_intel_gpu_usage().await
-        {
+        if let Ok(usage) = tools.intel_gpu_usage().await {
           return Ok(((usage * 100.0) as f32, "DRM (Intel)".to_string()));
         }
       }
@@ -39,21 +95,33 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
 /// every detected adapter. A device still gets a named row when readings
 /// are unavailable.
 pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, PlatformError> {
-  use infrastructure::providers::nvml_provider;
+  get_gpu_info_at(Path::new(SYSFS), &SystemGpuTools).await
+}
+
+async fn get_gpu_info_at(
+  sys: &Path,
+  tools: &impl GpuTools,
+) -> Result<Vec<models::hardware::GraphicInfo>, PlatformError> {
   use tokio::task::JoinSet;
 
-  let cards = drm_cards();
-  let pci_only =
-    pci_only_nvidia_addresses(&cards, nvml_provider::pci_display_addresses());
+  let cards = drm_cards(sys);
+  let pci_only = pci_only_nvidia_addresses(
+    &cards,
+    nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
+  );
   let mut join_set = JoinSet::new();
 
   for card in cards {
+    let sys = sys.to_path_buf();
+    let tools = tools.clone();
     join_set.spawn(async move {
       match card.vendor {
-        GpuVendor::Amd => get_amd_graphic_info(&card).await.ok(),
+        GpuVendor::Amd => get_amd_graphic_info(&sys, &card, &tools).await.ok(),
         GpuVendor::Intel => get_intel_graphic_info(card.id).await.ok(),
         // A named row with unsupported values, not a missing row.
-        GpuVendor::Nvidia | GpuVendor::Unknown => Some(get_generic_graphic_info(&card)),
+        GpuVendor::Nvidia | GpuVendor::Unknown => {
+          Some(get_generic_graphic_info(&card, &tools))
+        }
       }
       .map(|info| (card.id, info)) // Attach card_id for sorting
     });
@@ -87,21 +155,29 @@ pub async fn get_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>, Platfo
   Ok(inventory)
 }
 
+/// The model `lspci` reports for the display function at `address`. Runs
+/// `lspci` for every call.
+fn lspci_model(
+  tools: &impl GpuTools,
+  address: &str,
+  with_vendor: bool,
+) -> Option<String> {
+  lspci::parse_gpu_model_by_bdf(&tools.lspci_output()?, address, with_vendor)
+}
+
 async fn get_amd_graphic_info(
+  sys: &Path,
   card: &DrmCard,
+  tools: &impl GpuTools,
 ) -> Result<models::hardware::GraphicInfo, PlatformError> {
   let card_id = card.id;
-  let lspci_model = card.pci_address.as_deref().and_then(|address| {
-    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(address, false)
-  });
-  let identity = resolve_card_identity(
-    infrastructure::providers::drm_sys::GpuVendor::Amd,
-    card_id,
-    lspci_model.as_deref(),
-  );
+  let lspci_model = card
+    .pci_address
+    .as_deref()
+    .and_then(|address| lspci_model(tools, address, false));
+  let identity = resolve_card_identity(GpuVendor::Amd, card_id, lspci_model.as_deref());
 
-  let memory_total =
-    infrastructure::providers::drm_sys::read_vram_total_bytes(card_id).unwrap_or(0);
+  let memory_total = drm_sys::read_vram_total_bytes_at(sys, card_id).unwrap_or(0);
 
   Ok(models::hardware::GraphicInfo {
     id: format!("card{card_id}"),
@@ -132,14 +208,15 @@ pub async fn get_intel_graphic_info(
 
 /// Inventory entry for a generic DRM card, named through `lspci` like the AMD path, with
 /// clock and memory reported as unsupported rather than invented.
-fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
+fn get_generic_graphic_info(
+  card: &DrmCard,
+  tools: &impl GpuTools,
+) -> models::hardware::GraphicInfo {
   let card_id = card.id;
-  let lspci_model = card.pci_address.as_deref().and_then(|address| {
-    infrastructure::providers::lspci::get_gpu_model_from_lspci_by_bdf(
-      address,
-      lspci_names_vendor(card.vendor),
-    )
-  });
+  let lspci_model = card
+    .pci_address
+    .as_deref()
+    .and_then(|address| lspci_model(tools, address, lspci_names_vendor(card.vendor)));
   let identity = resolve_card_identity(card.vendor, card_id, lspci_model.as_deref());
 
   models::hardware::GraphicInfo {
@@ -157,19 +234,23 @@ fn get_generic_graphic_info(card: &DrmCard) -> models::hardware::GraphicInfo {
 /// the App-side boundary.
 pub async fn get_gpu_temperature()
 -> Result<Vec<models::hardware::NameValue>, PlatformError> {
-  let cards = infrastructure::providers::drm_sys::get_all_card_ids();
+  get_gpu_temperature_at(Path::new(SYSFS))
+}
+
+fn get_gpu_temperature_at(
+  sys: &Path,
+) -> Result<Vec<models::hardware::NameValue>, PlatformError> {
+  let drm_class = sys.join("class/drm");
+  let cards = drm_sys::get_all_card_ids_at(sys);
   let mut all_temps: Vec<models::hardware::NameValue> = Vec::new();
 
   for card_id in cards {
     // Only read hwmon for AMD GPUs (vendor 0x1002)
-    if infrastructure::providers::drm_sys::detect_gpu_vendor(card_id)
-      != infrastructure::providers::drm_sys::GpuVendor::Amd
-    {
+    if drm_sys::detect_gpu_vendor_at(sys, card_id) != GpuVendor::Amd {
       continue;
     }
 
-    if let Ok(temps) = infrastructure::providers::hwmon::read_hwmon_temperatures(card_id)
-    {
+    if let Ok(temps) = hwmon::read_hwmon_temperatures_at(&drm_class, card_id) {
       for temp in temps {
         all_temps.push(models::hardware::NameValue {
           name: temp.name,
@@ -190,22 +271,29 @@ pub async fn get_gpu_temperature()
 
 /// Collect GPU metrics for DRM cards and PCI-only NVIDIA display functions.
 pub async fn sample_gpus() -> Vec<models::GpuSample> {
-  use infrastructure::providers::{drm_sys, hwmon, lspci, nvml_provider};
+  sample_gpus_at(Path::new(SYSFS), &SystemGpuTools).await
+}
 
+async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSample> {
   let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
-  let cards = drm_cards();
-  let nvml_addresses = nvml_pci_addresses(&cards, drm_sys::pci_runtime_suspended);
-  let pci_only =
-    pci_only_nvidia_addresses(&cards, nvml_provider::pci_display_addresses());
+  let drm_class = sys.join("class/drm");
+  let cards = drm_cards(sys);
+  let nvml_addresses = nvml_pci_addresses(&cards, |address| {
+    drm_sys::pci_runtime_suspended_at(sys, address)
+  });
+  let pci_only = pci_only_nvidia_addresses(
+    &cards,
+    nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
+  );
 
   // Keep lspci on the existing DRM paths. PCI-only inventory is based on
   // cached kernel attributes and does not need a PCI configuration scan.
   let lspci_output = if cards.iter().any(|card| card.vendor != GpuVendor::Intel) {
-    lspci_output_cached().await
+    tools.cached_lspci_output().await
   } else {
     None
   };
-  let mut nvidia_samples = nvml_provider::sample(nvml_addresses, &pci_only).await;
+  let mut nvidia_samples = tools.nvidia_readings(nvml_addresses, &pci_only).await;
 
   for card in &cards {
     let card_id = card.id;
@@ -222,17 +310,18 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
 
     let (usage, temperature) = match vendor {
       GpuVendor::Amd => {
-        let usage = drm_sys::get_amd_gpu_usage(u32::from(card_id))
+        let usage = drm_sys::get_amd_gpu_usage_at(sys, u32::from(card_id))
           .await
           .map(|u| (u * 100.0) as f32)
           .ok();
-        let temperature = hwmon::read_hwmon_temperatures(card_id)
+        let temperature = hwmon::read_hwmon_temperatures_at(&drm_class, card_id)
           .ok()
           .and_then(|temps| select_headline_hwmon_temperature(&temps));
         (usage, temperature)
       }
       GpuVendor::Intel => {
-        let usage = drm_sys::get_intel_gpu_usage()
+        let usage = tools
+          .intel_gpu_usage()
           .await
           .map(|u| (u * 100.0) as f32)
           .ok();
@@ -308,15 +397,13 @@ struct DrmCard {
   pci_address: Option<String>,
 }
 
-fn drm_cards() -> Vec<DrmCard> {
-  use infrastructure::providers::drm_sys;
-
-  drm_sys::get_all_card_ids()
+fn drm_cards(sys: &Path) -> Vec<DrmCard> {
+  drm_sys::get_all_card_ids_at(sys)
     .into_iter()
     .map(|id| DrmCard {
       id,
-      vendor: drm_sys::detect_gpu_vendor(id),
-      pci_address: drm_sys::get_card_pci_address(id),
+      vendor: drm_sys::detect_gpu_vendor_at(sys, id),
+      pci_address: drm_sys::get_card_pci_address_at(sys, id),
     })
     .collect()
 }
@@ -366,7 +453,7 @@ fn pci_only_nvidia_name(address: &str) -> String {
 
 fn pci_only_nvidia_sample(
   address: &str,
-  readings: Option<infrastructure::providers::nvml_provider::NvidiaReadings>,
+  readings: Option<NvidiaReadings>,
 ) -> models::GpuSample {
   let source = if readings.is_some() { "NVML" } else { "PCI" };
   let readings = readings.unwrap_or_default();
@@ -411,7 +498,7 @@ async fn lspci_output_cached() -> Option<&'static str> {
 
   OUTPUT
     .get_or_try_init(|| async {
-      tokio::task::spawn_blocking(infrastructure::providers::lspci::get_lspci_vmm_output)
+      tokio::task::spawn_blocking(lspci::get_lspci_vmm_output)
         .await
         .ok()
         .flatten()
@@ -445,8 +532,8 @@ fn disambiguate_duplicate_names<'a>(
 /// Whether the `lspci` name must carry the vendor: only for a vendor this
 /// module cannot name itself.
 #[cfg(any(target_os = "linux", test))]
-fn lspci_names_vendor(vendor: infrastructure::providers::drm_sys::GpuVendor) -> bool {
-  vendor == infrastructure::providers::drm_sys::GpuVendor::Unknown
+fn lspci_names_vendor(vendor: GpuVendor) -> bool {
+  vendor == GpuVendor::Unknown
 }
 
 /// How one DRM card presents itself, resolved from the vendor alone so a
@@ -472,12 +559,10 @@ struct CardIdentity {
 /// inventory.
 #[cfg(any(target_os = "linux", test))]
 fn resolve_card_identity(
-  vendor: infrastructure::providers::drm_sys::GpuVendor,
+  vendor: GpuVendor,
   card_id: u8,
   lspci_model: Option<&str>,
 ) -> CardIdentity {
-  use crate::infrastructure::providers::drm_sys::GpuVendor;
-
   match vendor {
     GpuVendor::Amd => CardIdentity {
       name: lspci_model.map_or_else(
@@ -519,6 +604,436 @@ fn resolve_card_identity(
 mod tests {
   use super::*;
   use crate::infrastructure::providers::drm_sys::GpuVendor;
+  use crate::infrastructure::providers::drm_sys::test_sysfs::*;
+  use std::path::PathBuf;
+  use std::sync::{Arc, Mutex};
+
+  // ── entries on a sysfs tree and recorded tool output ──
+
+  /// `lspci -vmm -D` records for the display functions of [`mixed_gpu_tree`].
+  /// Synthetic: the layout follows the pciutils lspci(8) machine-readable
+  /// format, and the names are written for these tests.
+  const LSPCI: &str = "\
+Slot:\t0000:00:02.0
+Class:\tVGA compatible controller
+Vendor:\tIntel Corporation
+Device:\tRaptor Lake-S GT1 [UHD Graphics 770]
+
+Slot:\t0000:02:00.0
+Class:\tVGA compatible controller
+Vendor:\tNVIDIA Corporation
+Device:\tGA106 [GeForce RTX 3060]
+
+Slot:\t0000:03:00.0
+Class:\tVGA compatible controller
+Vendor:\tAdvanced Micro Devices, Inc. [AMD/ATI]
+Device:\tNavi 31 [Radeon RX 7900 XTX]
+
+Slot:\t0000:06:00.0
+Class:\tVGA compatible controller
+Vendor:\tASPEED Technology, Inc.
+Device:\tASPEED Graphics Family
+
+Slot:\t0000:41:00.0
+Class:\t3D controller
+Vendor:\tNVIDIA Corporation
+Device:\tGA100 [A100 PCIe 40GB]
+
+Slot:\t0001:01:00.0
+Class:\tVGA compatible controller
+Vendor:\tNVIDIA Corporation
+Device:\tAD107 [GeForce RTX 4060]
+";
+
+  /// The DRM and PCI-only addresses one NVML request named.
+  type NvidiaRequest = (Vec<String>, Vec<String>);
+
+  /// Recorded `lspci`, `intel_gpu_top` and NVML results.
+  #[derive(Clone)]
+  struct RecordedTools {
+    lspci: Option<&'static str>,
+    intel_usage: Option<f64>,
+    nvidia: fn(&str) -> Option<NvidiaReadings>,
+    nvidia_requests: Arc<Mutex<Vec<NvidiaRequest>>>,
+  }
+
+  impl RecordedTools {
+    fn new() -> Self {
+      Self {
+        lspci: Some(LSPCI),
+        intel_usage: Some(0.25),
+        nvidia: |address| match address {
+          "0000:02:00.0" => Some(NvidiaReadings {
+            usage: Some(40.0),
+            temperature: Some(55.0),
+            dedicated_memory_kb: Some(1024.0),
+          }),
+          "0000:41:00.0" => Some(NvidiaReadings {
+            temperature: Some(50.0),
+            ..NvidiaReadings::default()
+          }),
+          // Answers for a suspended card too; the entry must not ask.
+          "0001:01:00.0" => Some(NvidiaReadings {
+            usage: Some(99.0),
+            ..NvidiaReadings::default()
+          }),
+          _ => None,
+        },
+        nvidia_requests: Arc::default(),
+      }
+    }
+  }
+
+  impl GpuTools for RecordedTools {
+    fn lspci_output(&self) -> Option<String> {
+      self.lspci.map(str::to_string)
+    }
+
+    async fn cached_lspci_output(&self) -> Option<&str> {
+      self.lspci
+    }
+
+    async fn intel_gpu_usage(&self) -> Result<f64, String> {
+      self
+        .intel_usage
+        .ok_or_else(|| "No current intel_gpu_top reading".to_string())
+    }
+
+    async fn nvidia_readings(
+      &self,
+      pci_addresses: Vec<String>,
+      pci_only_addresses: &[String],
+    ) -> HashMap<String, NvidiaReadings> {
+      self
+        .nvidia_requests
+        .lock()
+        .unwrap()
+        .push((pci_addresses.clone(), pci_only_addresses.to_vec()));
+      pci_addresses
+        .iter()
+        .chain(pci_only_addresses)
+        .filter_map(|address| Some((address.clone(), (self.nvidia)(address)?)))
+        .collect()
+    }
+  }
+
+  /// An `amdgpu` hwmon directory under `device` with `tempN_input` in
+  /// millidegrees and `tempN_label`, as the kernel's amdgpu hwmon interface
+  /// names them.
+  fn add_amdgpu_hwmon(device: &Path, temperatures: &[(&str, i32)]) {
+    let hwmon = device.join("hwmon/hwmon4");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    write_attribute(&hwmon, "name", "amdgpu");
+    for (index, (label, celsius)) in temperatures.iter().enumerate() {
+      let channel = index + 1;
+      write_attribute(&hwmon, &format!("temp{channel}_label"), label);
+      write_attribute(
+        &hwmon,
+        &format!("temp{channel}_input"),
+        &(celsius * 1000).to_string(),
+      );
+    }
+  }
+
+  fn add_display_function(
+    tree: &SysfsTree,
+    path: &[&str],
+    vendor: &str,
+    class: &str,
+    runtime_status: &str,
+  ) -> PathBuf {
+    let device = tree.add_pci_function(path, vendor, runtime_status);
+    write_attribute(&device, "class", class);
+    device
+  }
+
+  /// card0 Intel iGPU; card1 AMD dGPU with usage, VRAM and hwmon
+  /// temperatures; card2 NVIDIA in PCI domain 0001, runtime-suspended;
+  /// card3 ASPEED BMC display; card4 active NVIDIA; and an NVIDIA compute
+  /// function bound to the driver without a DRM card.
+  fn mixed_gpu_tree() -> SysfsTree {
+    let tree = SysfsTree::new();
+    let intel = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:02.0"],
+      INTEL,
+      "0x030000",
+      "active",
+    );
+    tree.add_card(0, &intel);
+
+    let amd = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:01.1", "0000:03:00.0"],
+      AMD,
+      "0x030000",
+      "active",
+    );
+    write_attribute(&amd, "gpu_busy_percent", "17");
+    write_attribute(&amd, "mem_info_vram_total", "25753026560");
+    add_amdgpu_hwmon(&amd, &[("edge", 62), ("junction", 81), ("mem", 74)]);
+    tree.add_card(1, &amd);
+
+    let suspended_nvidia = add_display_function(
+      &tree,
+      &["pci0001:00", "0001:00:00.0", "0001:01:00.0"],
+      NVIDIA,
+      "0x030000",
+      "suspended",
+    );
+    tree.bind_driver(&suspended_nvidia, "nvidia");
+    tree.add_card(2, &suspended_nvidia);
+
+    let aspeed = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:1c.0", "0000:05:00.0", "0000:06:00.0"],
+      ASPEED,
+      "0x030000",
+      "active",
+    );
+    tree.add_card(3, &aspeed);
+
+    let nvidia = add_display_function(
+      &tree,
+      &["pci0000:00", "0000:00:01.0", "0000:02:00.0"],
+      NVIDIA,
+      "0x030000",
+      "active",
+    );
+    tree.bind_driver(&nvidia, "nvidia");
+    tree.add_card(4, &nvidia);
+
+    let compute = add_display_function(
+      &tree,
+      &["pci0000:40", "0000:40:01.1", "0000:41:00.0"],
+      NVIDIA,
+      "0x030200",
+      "active",
+    );
+    tree.bind_driver(&compute, "nvidia");
+    tree
+  }
+
+  fn sample(
+    gpu_id: &str,
+    name: &str,
+    usage: Option<f32>,
+    temperature: Option<f32>,
+    dedicated_memory_kb: Option<f32>,
+    source: &str,
+  ) -> models::GpuSample {
+    models::GpuSample {
+      gpu_id: gpu_id.into(),
+      name: name.into(),
+      usage,
+      temperature,
+      dedicated_memory_kb,
+      cooler_level: None,
+      source: source.into(),
+    }
+  }
+
+  #[tokio::test]
+  async fn sample_gpus_reads_every_card_and_skips_nvml_for_a_suspended_one() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools::new();
+
+    let samples = sample_gpus_at(&tree.sys, &tools).await;
+
+    assert_eq!(
+      samples,
+      [
+        sample(
+          "pci:0000:00:02.0",
+          "Intel GPU (card0)",
+          Some(25.0),
+          None,
+          None,
+          "DRM (Intel)"
+        ),
+        sample(
+          "pci:0000:03:00.0",
+          "AMD Radeon RX 7900 XTX",
+          Some(17.0),
+          Some(62.0),
+          None,
+          "DRM (AMD)"
+        ),
+        sample(
+          "pci:0001:01:00.0",
+          "NVIDIA GeForce RTX 4060",
+          None,
+          None,
+          None,
+          "DRM"
+        ),
+        sample(
+          "pci:0000:06:00.0",
+          "ASPEED Technology, Inc. ASPEED Graphics Family",
+          None,
+          None,
+          None,
+          "DRM"
+        ),
+        sample(
+          "pci:0000:02:00.0",
+          "NVIDIA GeForce RTX 3060",
+          Some(40.0),
+          Some(55.0),
+          Some(1024.0),
+          "NVML"
+        ),
+        sample(
+          "pci:0000:41:00.0",
+          "NVIDIA GPU (0000:41:00.0)",
+          None,
+          Some(50.0),
+          None,
+          "NVML"
+        ),
+      ]
+    );
+    assert_eq!(
+      *tools.nvidia_requests.lock().unwrap(),
+      [(
+        vec!["0000:02:00.0".to_string()],
+        vec!["0000:41:00.0".to_string()]
+      )]
+    );
+  }
+
+  #[tokio::test]
+  async fn without_lspci_or_readings_every_card_keeps_a_placeholder_row() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools {
+      lspci: None,
+      intel_usage: None,
+      nvidia: |_| None,
+      ..RecordedTools::new()
+    };
+
+    let samples = sample_gpus_at(&tree.sys, &tools).await;
+
+    let rows: Vec<_> = samples
+      .iter()
+      .map(|sample| (sample.name.as_str(), sample.usage, sample.source.as_str()))
+      .collect();
+    assert_eq!(
+      rows,
+      [
+        ("Intel GPU (card0)", None, "DRM (Intel)"),
+        ("AMD GPU (card1)", Some(17.0), "DRM (AMD)"),
+        ("NVIDIA GPU (card2)", None, "DRM"),
+        ("GPU (card3)", None, "DRM"),
+        ("NVIDIA GPU (card4)", None, "DRM"),
+        ("NVIDIA GPU (0000:41:00.0)", None, "PCI"),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn gpu_info_lists_every_card_and_the_pci_only_nvidia_function() {
+    let tree = mixed_gpu_tree();
+
+    let inventory = get_gpu_info_at(&tree.sys, &RecordedTools::new())
+      .await
+      .unwrap();
+
+    let info = |id: &str, name: &str, vendor_name: &str, memory: &str| {
+      models::hardware::GraphicInfo {
+        id: id.into(),
+        name: name.into(),
+        vendor_name: vendor_name.into(),
+        clock: 0,
+        memory_size: memory.into(),
+        memory_size_dedicated: memory.into(),
+        core_count: None,
+      }
+    };
+    assert_eq!(
+      inventory,
+      [
+        info("card0", "Intel Integrated Graphics", "Intel", "N/A"),
+        info("card1", "AMD Radeon RX 7900 XTX", "AMD", "24.0 GB"),
+        info("card2", "NVIDIA GeForce RTX 4060", "NVIDIA", "N/A"),
+        info(
+          "card3",
+          "ASPEED Technology, Inc. ASPEED Graphics Family",
+          "Unknown",
+          "N/A"
+        ),
+        info("card4", "NVIDIA GeForce RTX 3060", "NVIDIA", "N/A"),
+        info(
+          "pci-device:0000:41:00.0",
+          "NVIDIA GPU (0000:41:00.0)",
+          "NVIDIA",
+          "N/A"
+        ),
+      ]
+    );
+  }
+
+  #[test]
+  fn gpu_temperature_reads_hwmon_of_amd_cards_only() {
+    let tree = mixed_gpu_tree();
+    let nvidia = tree
+      .sys
+      .join("devices/pci0000:00/0000:00:01.0/0000:02:00.0");
+    add_amdgpu_hwmon(&nvidia, &[("edge", 45)]);
+
+    let temperatures: Vec<_> = get_gpu_temperature_at(&tree.sys)
+      .unwrap()
+      .into_iter()
+      .map(|temperature| (temperature.name, temperature.value))
+      .collect();
+    assert_eq!(
+      temperatures,
+      [
+        ("card1 Edge".to_string(), 62),
+        ("card1 Junction".to_string(), 81),
+        ("card1 Mem".to_string(), 74),
+      ]
+    );
+
+    let without_amd = SysfsTree::new();
+    let intel =
+      without_amd.add_pci_function(&["pci0000:00", "0000:00:02.0"], INTEL, "active");
+    without_amd.add_card(0, &intel);
+    assert!(get_gpu_temperature_at(&without_amd.sys).is_err());
+  }
+
+  #[tokio::test]
+  async fn gpu_usage_takes_the_first_card_with_a_reading() {
+    let tree = mixed_gpu_tree();
+    let tools = RecordedTools::new();
+    assert_eq!(
+      get_gpu_usage_at(&tree.sys, &tools).await.unwrap(),
+      (25.0, "DRM (Intel)".to_string())
+    );
+
+    let without_intel_gpu_top = RecordedTools {
+      intel_usage: None,
+      ..tools
+    };
+    assert_eq!(
+      get_gpu_usage_at(&tree.sys, &without_intel_gpu_top)
+        .await
+        .unwrap(),
+      (17.0, "DRM (AMD)".to_string())
+    );
+
+    std::fs::remove_file(
+      tree
+        .sys
+        .join("devices/pci0000:00/0000:00:01.1/0000:03:00.0/gpu_busy_percent"),
+    )
+    .unwrap();
+    assert!(
+      get_gpu_usage_at(&tree.sys, &without_intel_gpu_top)
+        .await
+        .is_err()
+    );
+  }
 
   // ── resolve_card_identity ──
 

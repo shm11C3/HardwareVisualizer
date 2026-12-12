@@ -544,6 +544,11 @@ impl<C: LpcIoOps> ActiveWinbondSensors<C> {
     }
   }
 
+  /// How far the detected row identifies its chip.
+  pub(super) fn identification(&self) -> crate::models::SuperIoIdentification {
+    self.detected.profile.identification()
+  }
+
   /// Both rows read fan inputs.
   pub(super) fn fan_support(&self) -> SensorSupport {
     if self.detected.profile.fans.is_empty() {

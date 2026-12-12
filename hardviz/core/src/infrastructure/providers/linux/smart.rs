@@ -3,19 +3,30 @@ use crate::models::external_component_guidance::all_storage_health_signal_names;
 use crate::models::hardware::SmartDiskInfo;
 use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome};
 use std::fs;
+use std::path::Path;
+use std::process::Output;
 
 pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
   get_smart_info_with_guidance().disks
 }
 
 pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  match smartctl::collect_smart_info_from_scan() {
+  get_smart_info_with_guidance_at(Path::new("/dev"), &smartctl::run_smartctl)
+}
+
+/// Asks `run_smartctl` (`smartctl <args>`) to scan for disks and, when the
+/// scan finds none it can read, tries the whole disks named under `dev`.
+fn get_smart_info_with_guidance_at(
+  dev: &Path,
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> SmartInfoCollectionOutcome {
+  match smartctl::collect_smart_info_from_scan_with(run_smartctl) {
     Ok(disks) => SmartInfoCollectionOutcome {
       disks: Ok(disks),
       guidance_candidates: Vec::new(),
     },
     Err(scan_error) => {
-      let devices = linux_device_candidates();
+      let devices = linux_device_candidates(dev);
       if devices.is_empty() {
         return SmartInfoCollectionOutcome {
           disks: Err(scan_error.clone()),
@@ -29,7 +40,7 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
         };
       }
 
-      match smartctl::collect_smart_info_from_devices(&devices) {
+      match smartctl::collect_smart_info_from_devices_with(&devices, run_smartctl) {
         Ok(disks) => SmartInfoCollectionOutcome {
           disks: Ok(disks),
           guidance_candidates: Vec::new(),
@@ -54,8 +65,8 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
   }
 }
 
-fn linux_device_candidates() -> Vec<SmartctlDevice> {
-  let mut devices = fs::read_dir("/dev")
+fn linux_device_candidates(dev: &Path) -> Vec<SmartctlDevice> {
+  let mut devices = fs::read_dir(dev)
     .map(|entries| {
       entries
         .flatten()
@@ -64,7 +75,7 @@ fn linux_device_candidates() -> Vec<SmartctlDevice> {
           let name = name.to_string_lossy();
           let device_type = linux_smartctl_device_type(&name)?;
           Some(SmartctlDevice::new(
-            format!("/dev/{name}"),
+            dev.join(name.as_ref()).to_string_lossy(),
             device_type.map(ToOwned::to_owned),
           ))
         })
@@ -117,6 +128,198 @@ fn is_nvme_namespace(device_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::models::ExternalComponentReasonKind;
+  use std::cell::RefCell;
+  use std::os::unix::process::ExitStatusExt;
+  use std::process::ExitStatus;
+
+  // Real `smartctl -j` output of smartctl 7.5 r5714, Windows build
+  // x86_64-w64-mingw32-w11-b26300, captured on 2026-12-12 on a desktop with
+  // a Kingston NV2 2 TB and a Samsung 980 1 TB NVMe SSD. Serial numbers and
+  // EUI-64 extension ids are zeroed; nothing else is edited. The JSON layout
+  // is the one smartctl prints on Linux; the Windows build names the disks
+  // `/dev/sda` and `/dev/sdb`.
+  /// `--scan-open -j`
+  const SCAN_OPEN: &str = include_str!("testdata/smartctl-7.5-win-scan-open.json");
+  /// `--scan-open -j -d sat`: the machine has no SATA disk, so no devices.
+  const SCAN_OPEN_NONE: &str =
+    include_str!("testdata/smartctl-7.5-win-scan-open-sat-none.json");
+  /// `-a -j -d nvme /dev/sda`
+  const KINGSTON_NV2: &str =
+    include_str!("testdata/smartctl-7.5-win-nvme-kingston-snv2s2000g.json");
+  /// `-a -j -d nvme /dev/sdb`
+  const SAMSUNG_980: &str =
+    include_str!("testdata/smartctl-7.5-win-nvme-samsung-980.json");
+  /// `-a -j /dev/sdz`, a disk the machine does not have.
+  const UNABLE_TO_DETECT: &str =
+    include_str!("testdata/smartctl-7.5-win-unable-to-detect-type.json");
+
+  /// The process result smartctl gave with `json`: its exit status is the
+  /// `smartctl.exit_status` the JSON records.
+  fn smartctl_output(json: &str) -> Output {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap();
+    let exit_status = value["smartctl"]["exit_status"].as_i64().unwrap();
+    Output {
+      status: ExitStatus::from_raw(i32::try_from(exit_status).unwrap() << 8),
+      stdout: json.as_bytes().to_vec(),
+      stderr: Vec::new(),
+    }
+  }
+
+  /// A `smartctl` that answers each argument line with `answer` and records
+  /// the lines it was asked.
+  fn fake_smartctl<'a>(
+    calls: &'a RefCell<Vec<String>>,
+    answer: impl Fn(&str) -> &'static str + 'a,
+  ) -> impl Fn(&[&str]) -> Result<Output, String> + 'a {
+    move |args| {
+      let line = args.join(" ");
+      let json = answer(&line);
+      calls.borrow_mut().push(line);
+      Ok(smartctl_output(json))
+    }
+  }
+
+  /// A `/dev` holding an entry for each of `names`.
+  fn dev_with(names: &[&str]) -> tempfile::TempDir {
+    let dev = tempfile::tempdir().unwrap();
+    for name in names {
+      fs::write(dev.path().join(name), "").unwrap();
+    }
+    dev
+  }
+
+  fn read_line(dev: &Path, name: &str) -> String {
+    format!("-a -j {}", dev.join(name).display())
+  }
+
+  fn model_names(outcome: &SmartInfoCollectionOutcome) -> Vec<&str> {
+    outcome
+      .disks
+      .as_ref()
+      .unwrap()
+      .iter()
+      .map(|disk| disk.model_name.as_deref().unwrap())
+      .collect()
+  }
+
+  #[test]
+  fn the_scan_finds_the_disks_without_reading_dev() {
+    let dev = dev_with(&["sda", "nvme0n1"]);
+    let calls = RefCell::new(Vec::new());
+    let smartctl = fake_smartctl(&calls, |line| match line {
+      "--scan-open -j" => SCAN_OPEN,
+      "-a -j -d nvme /dev/sda" => KINGSTON_NV2,
+      "-a -j -d nvme /dev/sdb" => SAMSUNG_980,
+      other => panic!("unexpected `smartctl {other}`"),
+    });
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    assert_eq!(
+      model_names(&outcome),
+      ["KINGSTON SNV2S2000G", "Samsung SSD 980 1TB"]
+    );
+    assert!(outcome.guidance_candidates.is_empty());
+    assert_eq!(calls.borrow().len(), 3);
+  }
+
+  // #3019: `sdaa` and `mmcblk10` are whole disks; partitions, loop devices,
+  // optical drives and RAID arrays are not.
+  #[test]
+  fn without_scan_results_only_the_whole_disks_under_dev_are_read() {
+    let dev = dev_with(&[
+      "sda",
+      "sda1",
+      "sdz",
+      "sdaa",
+      "sdaa1",
+      "hda",
+      "nvme0",
+      "nvme0n1",
+      "nvme0n1p1",
+      "mmcblk0",
+      "mmcblk0p1",
+      "mmcblk0boot0",
+      "mmcblk10",
+      "loop0",
+      "sr0",
+      "md0",
+    ]);
+    let nvme_line = format!("-a -j -d nvme {}", dev.path().join("nvme0n1").display());
+    let calls = RefCell::new(Vec::new());
+    let smartctl = fake_smartctl(&calls, |line| {
+      if line == "--scan-open -j" {
+        SCAN_OPEN_NONE
+      } else if line == nvme_line {
+        KINGSTON_NV2
+      } else {
+        UNABLE_TO_DETECT
+      }
+    });
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    assert_eq!(
+      *calls.borrow(),
+      [
+        "--scan-open -j".to_string(),
+        read_line(dev.path(), "hda"),
+        read_line(dev.path(), "mmcblk0"),
+        read_line(dev.path(), "mmcblk10"),
+        nvme_line.clone(),
+        read_line(dev.path(), "sda"),
+        read_line(dev.path(), "sdaa"),
+        read_line(dev.path(), "sdz"),
+      ]
+    );
+    // The claim here is which names are read. What becomes of smartctl's
+    // failure JSON for the absent disks is smartctl.rs's concern.
+    assert!(outcome.disks.is_ok());
+    assert!(outcome.guidance_candidates.is_empty());
+  }
+
+  #[test]
+  fn without_scan_results_or_disks_under_dev_the_scan_error_is_reported() {
+    let dev = dev_with(&["sda1", "loop0"]);
+    let calls = RefCell::new(Vec::new());
+    let smartctl = fake_smartctl(&calls, |_| SCAN_OPEN_NONE);
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    let detail = "Failed to collect SMART info: no devices found";
+    assert_eq!(outcome.disks, Err(detail.to_string()));
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(candidate.diagnostic_detail.as_deref(), Some(detail));
+    assert_eq!(candidate.reason_kind, ExternalComponentReasonKind::Failed);
+    assert_eq!(*calls.borrow(), ["--scan-open -j"]);
+  }
+
+  #[test]
+  fn a_missing_smartctl_is_reported_as_missing() {
+    let dev = dev_with(&["sda"]);
+    let smartctl = |_: &[&str]| -> Result<Output, String> {
+      Err(
+        "Failed to execute smartctl: No such file or directory (os error 2)".to_string(),
+      )
+    };
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    let missing = "Failed to execute smartctl: No such file or directory (os error 2)";
+    let error = format!(
+      "Failed to collect SMART info from smartctl scan ({missing}) and Linux device candidates (Failed to collect SMART info: {}: {missing})",
+      dev.path().join("sda").display()
+    );
+    assert_eq!(outcome.disks, Err(error.clone()));
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(candidate.reason_kind, ExternalComponentReasonKind::Missing);
+    assert_eq!(candidate.diagnostic_detail, Some(error));
+  }
 
   #[test]
   fn detects_linux_block_devices() {

@@ -19,23 +19,46 @@ impl SmartctlDevice {
 }
 
 pub fn scan_devices() -> Result<Vec<SmartctlDevice>, String> {
-  let output = run_smartctl(["--scan-open", "-j"])?;
+  scan_devices_with(&run_smartctl)
+}
+
+fn scan_devices_with(
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> Result<Vec<SmartctlDevice>, String> {
+  let output = run_smartctl(&["--scan-open", "-j"])?;
   parse_scan_output(&output)
 }
 
 pub fn collect_smart_info_from_scan() -> Result<Vec<SmartDiskInfo>, String> {
-  let devices = scan_devices()?;
-  collect_smart_info_from_devices(&devices)
+  collect_smart_info_from_scan_with(&run_smartctl)
+}
+
+/// [`collect_smart_info_from_scan`] with `run_smartctl` standing for the
+/// `smartctl <args>` command.
+pub(crate) fn collect_smart_info_from_scan_with(
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> Result<Vec<SmartDiskInfo>, String> {
+  let devices = scan_devices_with(run_smartctl)?;
+  collect_smart_info_from_devices_with(&devices, run_smartctl)
 }
 
 pub fn collect_smart_info_from_devices(
   devices: &[SmartctlDevice],
 ) -> Result<Vec<SmartDiskInfo>, String> {
+  collect_smart_info_from_devices_with(devices, &run_smartctl)
+}
+
+/// [`collect_smart_info_from_devices`] with `run_smartctl` standing for the
+/// `smartctl <args>` command.
+pub(crate) fn collect_smart_info_from_devices_with(
+  devices: &[SmartctlDevice],
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> Result<Vec<SmartDiskInfo>, String> {
   let mut disks = Vec::new();
   let mut errors = Vec::new();
 
   for device in devices {
-    match read_device_smart_info(device) {
+    match read_device_smart_info(device, run_smartctl) {
       Ok(info) => disks.push(info),
       Err(e) => errors.push(format!("{}: {e}", device.name)),
     }
@@ -151,19 +174,22 @@ pub(crate) fn ata_smart_attribute_name(id: u32) -> Option<&'static str> {
   })
 }
 
-fn read_device_smart_info(device: &SmartctlDevice) -> Result<SmartDiskInfo, String> {
-  let mut args = vec!["-a".to_string(), "-j".to_string()];
+fn read_device_smart_info(
+  device: &SmartctlDevice,
+  run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
+) -> Result<SmartDiskInfo, String> {
+  let mut args = vec!["-a", "-j"];
 
   if let Some(device_type) = device.device_type.as_deref()
     && !device_type.trim().is_empty()
   {
-    args.push("-d".to_string());
-    args.push(device_type.to_string());
+    args.push("-d");
+    args.push(device_type);
   }
 
-  args.push(device.name.clone());
+  args.push(&device.name);
 
-  let output = run_smartctl(args)?;
+  let output = run_smartctl(&args)?;
   let stdout = String::from_utf8_lossy(&output.stdout);
   if stdout.trim().is_empty() {
     return Err(command_error(&output));
@@ -178,11 +204,7 @@ fn read_device_smart_info(device: &SmartctlDevice) -> Result<SmartDiskInfo, Stri
   })
 }
 
-fn run_smartctl<I, S>(args: I) -> Result<Output, String>
-where
-  I: IntoIterator<Item = S>,
-  S: AsRef<std::ffi::OsStr>,
-{
+pub(crate) fn run_smartctl(args: &[&str]) -> Result<Output, String> {
   Command::new("smartctl")
     .args(args)
     .output()

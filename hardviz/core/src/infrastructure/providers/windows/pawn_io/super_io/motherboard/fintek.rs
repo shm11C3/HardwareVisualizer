@@ -357,6 +357,11 @@ impl<C: LpcIoOps> ActiveFintekSensors<C> {
     }
   }
 
+  /// How far the detected row identifies its chip.
+  pub(super) fn identification(&self) -> crate::models::SuperIoIdentification {
+    self.detected.profile.identification()
+  }
+
   /// FAN1 and FAN2 are dedicated tachometer inputs on both rows.
   pub(super) fn fan_support(&self) -> SensorSupport {
     if self.detected.profile.fans.is_empty() {
@@ -2111,6 +2116,12 @@ mod tests {
 
     let sample = request(&backend, &mut sampler, 2_000).unwrap();
     assert_eq!(sample.temperatures.len(), 3);
+    assert_eq!(
+      sample.super_io_identification,
+      Some(crate::models::SuperIoIdentification::Chip(
+        "Fintek F71889".into()
+      ))
+    );
     assert_eq!(backend.open_times_ms(), [0, 2_000]);
     // The later detection and its sample each hold their own acquisition.
     assert_eq!(

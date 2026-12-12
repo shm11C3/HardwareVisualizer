@@ -10,7 +10,7 @@ use super::is_plausible_super_io_temperature;
 use super::nuvoton_supply_voltage::{
   NCT6793D_SUPPLY_VOLTAGES, NCT6796D_SUPPLY_VOLTAGES, NuvotonSupplyVoltageProfile,
 };
-use crate::models::{FanSpeedStatus, SensorEnablement};
+use crate::models::{FanSpeedStatus, SensorEnablement, SuperIoIdentification};
 
 /// Decode a Nuvoton bank 4 byte temperature as signed degrees C.
 ///
@@ -125,6 +125,9 @@ pub struct NuvotonHmProfile {
   pub chip_label: &'static str,
   /// Source label attached to successful readings (no experimental marker).
   pub source_label: &'static str,
+  /// Whether `source_label` names the chip. Otherwise it is the generic
+  /// Nuvoton label, and the profile identifies only the family.
+  pub names_chip: bool,
   /// Verified or Experimental enablement from the spec's scoped tables.
   pub enablement: SensorEnablement,
   /// Number of direct RPM pairs, starting at `0xC0`/`0xC1`, read with the
@@ -154,6 +157,15 @@ pub struct NuvotonHmProfile {
 }
 
 impl NuvotonHmProfile {
+  /// How far this profile identifies its chip, matching its source label.
+  pub fn identification(&self) -> SuperIoIdentification {
+    if self.names_chip {
+      SuperIoIdentification::Chip(self.chip_label.to_owned())
+    } else {
+      SuperIoIdentification::NuvotonFamily
+    }
+  }
+
   /// Whether failures of this profile are surfaced as experimental.
   pub const fn is_experimental(&self) -> bool {
     matches!(self.enablement, SensorEnablement::Experimental)
@@ -202,6 +214,7 @@ const fn verified_profile(
   NuvotonHmProfile {
     chip_label,
     source_label,
+    names_chip: true,
     enablement: SensorEnablement::Verified,
     fan_inputs: 6,
     experimental_fan_inputs: 0,
@@ -222,6 +235,7 @@ const fn experimental_profile(
   NuvotonHmProfile {
     chip_label,
     source_label: NUVOTON_GENERIC_SOURCE_LABEL,
+    names_chip: false,
     enablement: SensorEnablement::Experimental,
     fan_inputs,
     experimental_fan_inputs: 0,
@@ -479,6 +493,18 @@ pub const fn fan_speed_status_from_rpm(rpm: u32) -> FanSpeedStatus {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn every_profile_identifies_the_chip_its_source_label_names() {
+    for profile in nuvoton_hm_profiles() {
+      assert_eq!(
+        super::super::identified_source_label(&profile.identification()),
+        profile.source_label,
+        "{}",
+        profile.chip_label
+      );
+    }
+  }
 
   #[test]
   fn nuvoton_temperature_byte_decodes_signed_celsius() {

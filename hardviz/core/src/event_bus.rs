@@ -89,6 +89,7 @@ mod tests {
       power_draw: Default::default(),
       cpu_power_support: Default::default(),
       motherboard_fan_support: Default::default(),
+      super_io_identification: None,
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     }
@@ -173,6 +174,7 @@ mod tests {
       power_draw: Default::default(),
       cpu_power_support: Default::default(),
       motherboard_fan_support: Default::default(),
+      super_io_identification: None,
       external_component_guidance_candidates: vec![],
       optional_sensor_providers: Default::default(),
     });

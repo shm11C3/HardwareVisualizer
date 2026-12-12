@@ -231,6 +231,7 @@ pub fn build_metrics_snapshot(
       .collect(),
     motherboard_fan_speeds: motherboard_sample.fan_speeds.clone(),
     motherboard_fan_support: motherboard_collection.fan_support,
+    super_io_identification: motherboard_sample.super_io_identification.clone(),
     external_component_guidance_candidates: temperature_sample
       .guidance_candidates
       .iter()
@@ -880,6 +881,7 @@ mod tests {
         source: "NCT6799D / Super I/O".into(),
       }],
       voltages: Vec::new(),
+      super_io_identification: None,
     };
     let motherboard_collection = MotherboardSensorCollection {
       sample: motherboard_sample.clone(),

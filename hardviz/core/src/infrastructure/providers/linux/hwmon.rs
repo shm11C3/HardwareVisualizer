@@ -13,15 +13,12 @@ use std::fs;
 use std::path::Path;
 
 /// Read GPU temperatures from the hwmon sysfs interface for a given DRM
-/// card identified by its sysfs card index (e.g. `0` for `/sys/class/drm/card0`).
+/// card identified by its sysfs card index (e.g. `0` for `card0` in
+/// `drm_class`, which is `/sys/class/drm` on a running system).
 ///
 /// Returns one `NameValue` per sensor where `name` is
 /// `"card{id} {label}"` and `value` is in °C (integer).
-pub fn read_hwmon_temperatures(card_id: u8) -> Result<Vec<NameValue>, String> {
-  read_hwmon_temperatures_at(Path::new("/sys/class/drm"), card_id)
-}
-
-fn read_hwmon_temperatures_at(
+pub(crate) fn read_hwmon_temperatures_at(
   drm_class: &Path,
   card_id: u8,
 ) -> Result<Vec<NameValue>, String> {

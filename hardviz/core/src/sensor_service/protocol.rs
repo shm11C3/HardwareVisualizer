@@ -231,6 +231,7 @@ mod tests {
           source: "NCT6799D / Super I/O".into(),
         }],
         voltages: Vec::new(),
+        super_io_identification: None,
       },
       availability: crate::models::SensorAvailability::Available,
       fan_support: SensorSupport::Supported,

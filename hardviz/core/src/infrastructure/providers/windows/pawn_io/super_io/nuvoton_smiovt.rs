@@ -17,6 +17,7 @@
 
 use super::is_plausible_super_io_temperature;
 use super::nuvoton::NUVOTON_GENERIC_SOURCE_LABEL;
+use crate::models::SuperIoIdentification;
 
 /// Hardware-monitor banks the profiles read ("Read procedure and decode",
 /// Sampling step 2). No other bank is ever selected.
@@ -373,6 +374,11 @@ impl NuvotonSmiovtProfile {
     NUVOTON_GENERIC_SOURCE_LABEL
   }
 
+  /// Every row publishes the generic label, so it identifies only the family.
+  pub const fn identification(&self) -> SuperIoIdentification {
+    SuperIoIdentification::NuvotonFamily
+  }
+
   /// Whether global `CR26` LOCKREG and the fan pin-function registers are
   /// read during detection (NCT6776 only).
   pub const fn reads_nct6776_configuration(&self) -> bool {
@@ -704,6 +710,23 @@ pub fn select_smiovt_temperatures(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn every_profile_identifies_the_chip_its_source_label_names() {
+    for profile in [
+      &NCT6776_PROFILE,
+      &NCT6776_UNRECOGNIZED_PROFILE,
+      &NCT6775_PROFILE,
+      &NCT6775_UNRECOGNIZED_PROFILE,
+    ] {
+      assert_eq!(
+        super::super::identified_source_label(&profile.identification()),
+        profile.source_label(),
+        "{}",
+        profile.chip_label
+      );
+    }
+  }
 
   const B0: u8 = SMIOVT_BANK_0;
   const B1: u8 = SMIOVT_BANK_1;

@@ -783,6 +783,12 @@ fn fixture_one_w83627dhg_on_slot_zero() {
   {
     assert_eq!(source, "W83627DHG / Super I/O");
   }
+  assert_eq!(
+    sample.super_io_identification,
+    Some(crate::models::SuperIoIdentification::Chip(
+      "W83627DHG".into()
+    ))
+  );
   assert!(harness.owed_restore().is_none());
   assert_eq!(
     harness.sampler.readout().fan_support,

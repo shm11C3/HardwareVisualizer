@@ -308,8 +308,8 @@ the Instrument Strip do not change.
 
 These are not motherboard readings. "Motherboard temperatures", "Motherboard
 fans" and "Super I/O identification" keep reading only the motherboard lists
-in `MetricsSnapshot`, so an external device never turns them to "Yes" or
-changes the chip line.
+and the Super I/O identification in `MetricsSnapshot`, so an external device
+never turns them to "Yes" or changes the chip line.
 
 Opening the report never starts a read. When the panel's read succeeds, the
 App service records presence evidence in `ReportEvidenceCache`, as the
