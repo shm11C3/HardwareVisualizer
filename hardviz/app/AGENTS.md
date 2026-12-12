@@ -16,10 +16,6 @@ These instructions add to the repository root `AGENTS.md` for work under
   stays at the App boundary.
 - Process shutdown and window close are different lifecycle events when Close
   to Tray is enabled. Final cleanup belongs to process/App shutdown.
-- Code that starts or restores a worker slot must check `shutting_down` while
-  holding that same slot mutex. `terminate_all` sets the flag before draining
-  those mutexes; a check outside the lock can race and leave a worker outside
-  shutdown's wait.
 
 Read [`hardviz/app/README.md`](README.md),
 [`docs/architecture/backend.md`](../../docs/architecture/backend.md), and
@@ -29,13 +25,12 @@ Read [`hardviz/app/README.md`](README.md),
 
 ## Commands, DTOs, And Settings
 
-- Register frontend-callable commands in `collect_commands![...]`.
-- Do not manually edit `hardviz/frontend/src/rspc/bindings.ts`. Regenerate through
-  `npm run tauri:dev` after Rust command/type changes.
+- Register frontend-callable commands in `collect_commands![...]`, then
+  regenerate `hardviz/frontend/src/rspc/bindings.ts` with `npm run tauri:dev`
+  or, without starting the app, with
+  `cargo run -p hardware_visualizer --features bindings-export --bin export_bindings`.
 - App wire DTOs may mirror Core through the allowlisted generator, but
   presentation/event-specific DTOs remain App-owned. Follow ADR 0009.
-- Persist Application Preferences through the owning Rust settings service and
-  typed commands. Preserve Core-owned keys when writing App settings.
 - Keep ordered migration definitions in App and execute them through Core's
   migrator. Core owns the pool and Tauri-independent DB work. Add a new
   migration; do not rewrite an applied migration.
