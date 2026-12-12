@@ -16,8 +16,9 @@ Before you add or change a file here, answer these questions about the code:
    `utils`? If yes, put it there.
 
 If any answer says it is not a util, put it with its owner: hardware, vendor,
-and protocol knowledge goes under `hardviz/core/src/infrastructure/providers/**`
-(see [`hardviz/core/AGENTS.md`](../../AGENTS.md)). When you review a change to
+and protocol knowledge goes under `hardviz/core/src/infrastructure/providers/**`,
+grouped as a module folder when one provider spans several specification
+documents (see [`hardviz/core/AGENTS.md`](../../AGENTS.md)). When you review a change to
 this folder, ask the same questions about every file it touches.
 
 Background: [Keep hardware knowledge out of utils](../../../../docs/agents/lessons/keep-hardware-knowledge-out-of-utils.md).
