@@ -101,9 +101,10 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
 5. Never copy files into another session's worktree with shell commands.
    Send follow-up edits to the owning agent.
 6. Manage stacked PRs with the `gh stack` extension: link them with
-   `gh stack link <bottom PR> ... <top PR>`, and after a parent PR is
-   squash-merged, resolve the children with `gh stack rebase` and push them
-   with `gh stack sync`.
+   `gh stack link <bottom PR> ... <top PR>`. `link` does not track the stack
+   locally, so after a parent PR is squash-merged, first load it with
+   `gh stack checkout <PR>`, then resolve the children with `gh stack rebase`
+   and push them with `gh stack sync`.
 
 ## Tick
 
