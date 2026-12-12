@@ -19,8 +19,12 @@ on:
   workflow_dispatch:
     inputs:
       pr-number:
-        description: Pull request to re-evaluate
-        required: true
+        description: Pull request to re-evaluate (not needed with check-claude-auth)
+        required: false
+      check-claude-auth:
+        description: Verify the Claude OIDC credential and log the token claims instead of handling a pull request
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,17 +53,18 @@ jobs:
     concurrency:
       # One run per pull request. Only a new pull request event cancels a running one, so
       # a review or comment run never cancels the run that handles a push.
-      group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number }}
+      group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     steps:
       - name: Route and gate the pull request
-        uses: shm11C3/review-orchestrator@v0.3.0
+        uses: shm11C3/review-orchestrator@v0.4.0
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          check-claude-auth: ${{ inputs.check-claude-auth || 'false' }}
 
   # Review events run from the pull request's merge ref, so they get no OIDC token; the
   # CodeRabbit comment re-check needs none. Both re-evaluate the recorded decision, and a
@@ -78,6 +83,6 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Re-evaluate the pull request
-        uses: shm11C3/review-orchestrator@v0.3.0
+        uses: shm11C3/review-orchestrator@v0.4.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -113,11 +113,18 @@ triage:
 strategies:
   L0: { type: skip }
   L1: { type: skip }
-  L2: { type: review, reviewers: [claude-haiku], fallback: coderabbit }
+  # block_on: a high or critical Claude finding holds the gate until a maintainer approves
+  # the head commit (or a new commit gets a clean review).
+  L2:
+    type: review
+    reviewers: [claude-haiku]
+    fallback: coderabbit
+    block_on: { min_severity: high }
   L3:
     type: cascade
     reviewers: [claude-sonnet, coderabbit]
     escalate_on: { min_severity: high }
+    block_on: { min_severity: high }
   L4: { type: review, reviewers: [coderabbit], require_human: true }
 
 reviewers:
