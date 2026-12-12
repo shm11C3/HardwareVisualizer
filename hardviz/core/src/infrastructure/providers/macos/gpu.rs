@@ -1,11 +1,12 @@
 use std::{
-  sync::atomic::{AtomicU32, Ordering},
+  sync::atomic::{AtomicBool, AtomicU32, Ordering},
   sync::{Mutex, OnceLock},
   time::Duration,
 };
 
 use crate::{
-  infrastructure::providers::io_kit::io_report::GpuUsageIOReport, models::PowerDraw,
+  infrastructure::providers::io_kit::io_report::GpuUsageIOReport, log_debug, log_warn,
+  models::PowerDraw,
 };
 
 /// Store the `f32` as raw bits so it can be kept inside an `AtomicU32`.
@@ -13,40 +14,67 @@ static GPU_USAGE_BITS: OnceLock<AtomicU32> = OnceLock::new();
 static POWER_DRAW: OnceLock<Mutex<PowerDraw>> = OnceLock::new();
 
 /// Indicates whether the sampler thread has been started.
-static GPU_SAMPLER_STARTED: OnceLock<()> = OnceLock::new();
+static GPU_SAMPLER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn store_gpu_usage(cache: &AtomicU32, usage: Option<f32>) {
+  let bits = usage.unwrap_or(f32::NAN).to_bits();
+  cache.store(bits, Ordering::Relaxed);
+}
+
+fn load_gpu_usage(cache: &AtomicU32) -> Option<f32> {
+  let v = f32::from_bits(cache.load(Ordering::Relaxed));
+  if v.is_nan() { None } else { Some(v) }
+}
 
 pub fn init_gpu_usage_sampler_thread() -> Result<(), String> {
-  // No-op if already started.
-  if GPU_SAMPLER_STARTED.get().is_some() {
-    return Ok(());
-  }
-
-  // Initialize the atomic value (`NaN` means “not sampled yet”).
+  // Initialize the atomic value (`NaN` means "not sampled yet").
   let _ = GPU_USAGE_BITS.get_or_init(|| AtomicU32::new(f32::NAN.to_bits()));
   let _ = POWER_DRAW.get_or_init(|| Mutex::new(PowerDraw::default()));
 
-  // Even under races, `OnceLock` ensures this is set only once.
-  GPU_SAMPLER_STARTED
-    .set(())
-    .map_err(|_| "GPU sampler already started".to_string())?;
+  // Concurrent callers treat an already-started sampler as a no-op.
+  if GPU_SAMPLER_STARTED
+    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+    .is_err()
+  {
+    return Ok(());
+  }
 
-  std::thread::Builder::new()
+  let spawn_result = std::thread::Builder::new()
     .name("gpu-usage-sampler".to_string())
     .spawn(|| {
-      // Dedicated thread: keep `GpuUsageIOReport` confined here.
+      // Dedicated thread: keep `GpuUsageIOReport` confined here. Keep
+      // `GPU_SAMPLER_STARTED` latched so an unsupported machine does not
+      // respawn this thread every second.
       let mut sampler = match GpuUsageIOReport::new() {
         Ok(x) => x,
-        Err(_) => return, // Failed to start; add logging if needed.
+        Err(e) => {
+          log_warn!(
+            "failed to initialize macOS GPU IOReport sampler",
+            "macos::gpu::init_gpu_usage_sampler_thread",
+            Some(e.to_string())
+          );
+          return;
+        }
       };
 
       loop {
         std::thread::sleep(Duration::from_millis(1000));
 
-        let sample = sampler.sample().unwrap_or_default();
-        if let Some(gpu_usage) = sample.gpu_usage
-          && let Some(cache) = GPU_USAGE_BITS.get()
-        {
-          cache.store(gpu_usage.to_bits(), Ordering::Relaxed);
+        let sample = match sampler.sample() {
+          Ok(sample) => sample,
+          Err(e) => {
+            log_debug!(
+              "gpu_ioreport_sample_failed",
+              "macos::gpu::init_gpu_usage_sampler_thread",
+              Some(e.to_string())
+            );
+            Default::default()
+          }
+        };
+        // Missing or failed ticks must clear cached usage to None instead of
+        // freezing the last percentage (DP-02).
+        if let Some(cache) = GPU_USAGE_BITS.get() {
+          store_gpu_usage(cache, sample.gpu_usage);
         }
         // Power is a per-tick reading: missing or invalid intervals must
         // publish None rather than repeating a stale wattage. The frontend
@@ -57,8 +85,17 @@ pub fn init_gpu_usage_sampler_thread() -> Result<(), String> {
           *cached = sample.power;
         }
       }
-    })
-    .expect("failed to spawn gpu-usage-sampler thread");
+    });
+
+  if let Err(e) = spawn_result {
+    GPU_SAMPLER_STARTED.store(false, Ordering::Release);
+    log_warn!(
+      "failed to spawn gpu-usage-sampler thread",
+      "macos::gpu::init_gpu_usage_sampler_thread",
+      Some(e.to_string())
+    );
+    return Err(format!("failed to spawn gpu-usage-sampler thread: {e}"));
+  }
 
   Ok(())
 }
@@ -71,7 +108,25 @@ pub fn read_power_draw_cached() -> PowerDraw {
 }
 
 pub fn read_gpu_usage_cached() -> Option<f32> {
-  let bits = GPU_USAGE_BITS.get()?.load(Ordering::Relaxed);
-  let v = f32::from_bits(bits);
-  if v.is_nan() { None } else { Some(v) }
+  load_gpu_usage(GPU_USAGE_BITS.get()?)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn store_and_load_gpu_usage_clears_previous_value_on_none() {
+    let cache = AtomicU32::new(f32::NAN.to_bits());
+    assert_eq!(load_gpu_usage(&cache), None);
+
+    store_gpu_usage(&cache, Some(0.42));
+    assert_eq!(load_gpu_usage(&cache), Some(0.42));
+
+    store_gpu_usage(&cache, None);
+    assert_eq!(load_gpu_usage(&cache), None);
+
+    store_gpu_usage(&cache, Some(f32::NAN));
+    assert_eq!(load_gpu_usage(&cache), None);
+  }
 }
