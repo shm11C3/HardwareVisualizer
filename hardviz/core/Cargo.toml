@@ -40,11 +40,13 @@ full = [
     "dep:core-foundation",
     "windows/Wdk_Graphics_Direct3D",
     "windows/Win32_Devices_DeviceAndDriverInstallation",
+    "windows/Win32_Devices_HumanInterfaceDevice",
     "windows/Win32_Devices_Properties",
     "windows/Win32_Graphics_Dxgi",
     "windows/Win32_System_IO",
     "windows/Win32_System_Ioctl",
     "windows/Win32_System_Performance",
+    "windows/Win32_System_WindowsProgramming",
 ]
 
 [dependencies]

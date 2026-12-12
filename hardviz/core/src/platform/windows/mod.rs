@@ -138,6 +138,13 @@ impl SensorPlatform for WindowsPlatform {
   fn sample_motherboard_sensors(&self) -> crate::models::MotherboardSensorCollection {
     sensors::sample_motherboard_sensors()
   }
+
+  fn external_sensor_device_providers(
+    &self,
+  ) -> Vec<Box<dyn crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider>>{
+    use crate::infrastructure::providers::nzxt_kraken_elite_hid::NzxtKrakenEliteHidProvider;
+    vec![Box::new(NzxtKrakenEliteHidProvider::new())]
+  }
 }
 
 #[cfg(feature = "full")]

@@ -48,6 +48,7 @@ impl From<&SysInfo> for ReportInventory {
 struct ExternalSensorDeviceEvidence {
   nzxt_kraken2_listed: bool,
   corsair_psu_listed: bool,
+  nzxt_kraken_elite_listed: bool,
   cooling_readings: bool,
   power_readings: bool,
 }
@@ -62,6 +63,9 @@ impl From<&ExternalSensorDeviceCollection> for ExternalSensorDeviceEvidence {
         }
         ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon => {
           evidence.corsair_psu_listed = true;
+        }
+        ExternalSensorDeviceProviderKind::WindowsNzxtKrakenEliteHid => {
+          evidence.nzxt_kraken_elite_listed = true;
         }
       }
       if device
@@ -86,6 +90,8 @@ impl ExternalSensorDeviceEvidence {
     Self {
       nzxt_kraken2_listed: self.nzxt_kraken2_listed || other.nzxt_kraken2_listed,
       corsair_psu_listed: self.corsair_psu_listed || other.corsair_psu_listed,
+      nzxt_kraken_elite_listed: self.nzxt_kraken_elite_listed
+        || other.nzxt_kraken_elite_listed,
       cooling_readings: self.cooling_readings || other.cooling_readings,
       power_readings: self.power_readings || other.power_readings,
     }
@@ -309,6 +315,10 @@ fn render(
   for (label, listed) in [
     ("Linux nzxt-kraken2 hwmon", external.nzxt_kraken2_listed),
     ("Linux corsair-psu hwmon", external.corsair_psu_listed),
+    (
+      "Windows NZXT Kraken Elite HID",
+      external.nzxt_kraken_elite_listed,
+    ),
   ] {
     field(&mut report, label, listed.then_some("Available"));
   }
@@ -601,9 +611,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const EXTERNAL_LINES: [&str; 4] = [
+    const EXTERNAL_LINES: [&str; 5] = [
       "Linux nzxt-kraken2 hwmon",
       "Linux corsair-psu hwmon",
+      "Windows NZXT Kraken Elite HID",
       "External cooling device readings",
       "External power device readings",
     ];
@@ -630,6 +641,24 @@ mod tests {
             ),
           },
         ],
+      )
+      .unwrap()
+    }
+
+    fn kraken_elite() -> ExternalSensorDevice {
+      ExternalSensorDevice::new(
+        ExternalSensorDeviceKey::new("windows-hid:synthetic-kraken-elite"),
+        ExternalSensorDeviceProviderKind::WindowsNzxtKrakenEliteHid,
+        ExternalSensorDeviceKind::Cooler,
+        "NZXT Kraken 2023 Elite",
+        "CAM status report / Windows HID",
+        ExternalSensorDeviceAvailability::Unavailable {
+          reason: ExternalSensorDeviceUnavailableReason::AwaitingFreshReadings,
+        },
+        [ExternalSensorChannel {
+          role: ExternalSensorChannelRole::Coolant,
+          quantity: ExternalSensorQuantity::Temperature(ExternalSensorValue::Unavailable),
+        }],
       )
       .unwrap()
     }
@@ -934,7 +963,7 @@ mod tests {
       use ExternalSensorDeviceEnumeration::{Complete, Failed};
 
       let report = report_after(&[
-        pass(Complete, vec![kraken(), psu_reading()]),
+        pass(Complete, vec![kraken(), kraken_elite(), psu_reading()]),
         pass(Failed, vec![]),
       ]);
 
@@ -949,7 +978,7 @@ mod tests {
 
       let report = report_after(&[
         pass(Complete, vec![psu_reading()]),
-        pass(Partial, vec![kraken()]),
+        pass(Partial, vec![kraken(), kraken_elite()]),
       ]);
 
       for label in EXTERNAL_LINES {
@@ -977,6 +1006,22 @@ mod tests {
       assert_eq!(
         line(&report, "External power device readings"),
         "- External power device readings: Not recorded"
+      );
+    }
+
+    #[test]
+    fn a_listed_kraken_elite_without_readings_records_presence_only() {
+      use ExternalSensorDeviceEnumeration::Complete;
+
+      let report = report_after(&[pass(Complete, vec![kraken_elite()])]);
+
+      assert_eq!(
+        line(&report, "Windows NZXT Kraken Elite HID"),
+        "- Windows NZXT Kraken Elite HID: Available"
+      );
+      assert_eq!(
+        line(&report, "External cooling device readings"),
+        "- External cooling device readings: Not recorded"
       );
     }
   }
