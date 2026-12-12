@@ -169,6 +169,9 @@ downgrade:
 # A maintainer approves with a review, or with a comment
 # `/review-orchestrator approve <short head SHA>` on their own pull requests, which GitHub
 # does not let them approve. Comments never approve changes to this policy (policy-self).
+# bot: once review-gate passes, github-actions[bot] approves the head commit, and dismisses
+# that approval when a new commit is pushed or the requirements stop being met. This needs
+# "Allow GitHub Actions to create and approve pull requests" (enabled).
 approval:
-  bot: off
+  bot: when_gate_passes
   human: [review, comment]
