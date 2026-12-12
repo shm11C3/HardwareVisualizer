@@ -289,10 +289,8 @@ Frontend:
 
 One new Performance panel, `externalSensorDevices`, titled "Cooling and power
 devices". The layout normalizer adds it hidden on existing installs, as it
-does for any new panel. On fresh layouts it is visible only on Linux. Windows
-and macOS fresh layouts leave it out, and a user can still add it. Windows
-collections became `Supported` with the Kraken 2023 Elite provider on
-2026-12-12; whether fresh Windows layouts show the panel is not decided yet.
+does for any new panel. Fresh layouts show it on every platform, as they show
+every panel; on macOS it says that the platform is not supported.
 
 - One group per device: display name, Source Label, and a device-level
   unavailable line when the device is unavailable.
@@ -401,6 +399,8 @@ Maintainer decisions of 2026-12-01 on the open questions of the proposal:
    covers four models).
 2. Fresh layouts on Windows and macOS, where `platform_support` is
    `Unsupported`, leave the panel out. Linux fresh layouts show it.
+   Superseded by the maintainer on 2026-12-12: fresh layouts show every
+   panel on every platform, this one included.
 3. One "Cooling and power devices" panel for every kind, not one panel per
    kind.
 4. Poll interval: a fixed 2 seconds, not the user's monitor interval.
