@@ -424,16 +424,17 @@ pub async fn sample_gpus() -> Vec<GpuSample> {
         let name = gpu.full_name().unwrap_or_else(|_| "Unknown".to_string());
         let usage = nvapi_provider::get_gpu_usage_from_physical_gpu(gpu);
         let temperature =
-          nvapi_provider::get_gpu_temperature_from_physical_gpu(gpu) as f32;
+          nvapi_provider::get_gpu_temperature_from_physical_gpu(gpu).map(|t| t as f32);
         let memory_usage =
-          nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu) as f32;
+          nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu)
+            .map(|kb| kb as f32);
         let cooler_level = nvapi_provider::get_gpu_cooler_level_from_physical_gpu(gpu);
         GpuSample {
           gpu_id: format!("nvapi:{}", gpu.gpu_id().unwrap_or(0)),
           name,
-          usage: Some(usage),
-          temperature: Some(temperature),
-          dedicated_memory_kb: Some(memory_usage),
+          usage,
+          temperature,
+          dedicated_memory_kb: memory_usage,
           cooler_level,
           source: "NVAPI".to_string(),
         }
