@@ -13,7 +13,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
     types: [submitted, dismissed]
-  # CodeRabbit reports a rate limit by posting or editing its own comment; re-check then.
+  # CodeRabbit reports a rate limit by posting or editing its own comment, and a maintainer
+  # approves with a `/review-orchestrator approve <sha>` comment; re-check then.
   issue_comment:
     types: [created, edited]
   workflow_dispatch:
@@ -67,15 +68,17 @@ jobs:
           check-claude-auth: ${{ inputs.check-claude-auth || 'false' }}
 
   # Review events run from the pull request's merge ref, so they get no OIDC token; the
-  # CodeRabbit comment re-check needs none. Both re-evaluate the recorded decision, and a
-  # Claude step they would start is marked unavailable, which hands it to CodeRabbit.
+  # comment re-checks (CodeRabbit, maintainer approval) need none. Both re-evaluate the
+  # recorded decision, and a Claude step they would start is marked unavailable, which hands
+  # it to CodeRabbit.
   reevaluate:
     # Review events on fork PRs get a read-only token and could not publish anything.
     if: >-
       (github.event_name == 'pull_request_review' &&
         github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-        github.event.comment.user.login == 'coderabbitai[bot]')
+        (github.event.comment.user.login == 'coderabbitai[bot]' ||
+          startsWith(github.event.comment.body, '/review-orchestrator approve ')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
