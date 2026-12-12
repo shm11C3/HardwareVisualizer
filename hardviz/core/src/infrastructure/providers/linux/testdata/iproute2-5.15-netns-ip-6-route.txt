@@ -1,0 +1,8 @@
+2001:db8::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth0.100 proto kernel metric 256 pref medium
+fe80::/64 dev veth1 proto kernel metric 256 pref medium
+fe80::/64 dev veth0 proto kernel metric 256 pref medium
+fe80::/64 dev lab@one proto kernel metric 256 pref medium
+fe80::/64 dev wg0 proto kernel metric 256 pref medium
+default via fe80::1 dev eth0 metric 1024 pref medium

@@ -1,0 +1,7 @@
+eth0 52:54:00:12:34:56 -> ../../devices/virtual/net/eth0
+eth0.100 52:54:00:12:34:56 -> ../../devices/virtual/net/eth0.100
+lab@one 82:07:f6:c3:a9:16 -> ../../devices/virtual/net/lab@one
+lo 00:00:00:00:00:00 -> ../../devices/virtual/net/lo
+veth0 da:10:dd:df:43:ef -> ../../devices/virtual/net/veth0
+veth1 6e:c6:05:82:47:59 -> ../../devices/virtual/net/veth1
+wg0 fe:ea:b7:30:cf:b0 -> ../../devices/virtual/net/wg0
