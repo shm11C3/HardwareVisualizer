@@ -289,6 +289,32 @@ fn an_open_with_no_report_in_3_s_closes_and_waits_30_s() {
 }
 
 #[test]
+fn a_read_failing_right_after_an_accepted_report_makes_the_channels_unavailable() {
+  let mut control = ReaderControl::default();
+  assert!(control.request(s(9.0)));
+  let mut session = ReadSession::new(s(9.0));
+  control.store(accept_at(&mut session, &report(), s(10.0)).unwrap());
+  assert!(control.publishable(s(10.5)).is_some());
+
+  control.closed(CloseReason::ReadFailed, s(10.6));
+
+  assert_eq!(control.publishable(s(10.7)), None);
+}
+
+#[test]
+fn a_lapse_close_keeps_a_fresh_set_until_it_ages_out() {
+  let mut control = ReaderControl::default();
+  assert!(control.request(s(1.0)));
+  let mut session = ReadSession::new(s(1.0));
+  control.store(accept_at(&mut session, &report(), s(5.0)).unwrap());
+
+  control.closed(CloseReason::NotRequested, s(6.1));
+
+  assert!(control.publishable(s(7.9)).is_some());
+  assert_eq!(control.publishable(s(8.0)), None);
+}
+
+#[test]
 fn a_failed_open_or_read_waits_30_s_before_the_next_open() {
   for reason in [CloseReason::OpenFailed, CloseReason::ReadFailed] {
     let mut control = ReaderControl::default();

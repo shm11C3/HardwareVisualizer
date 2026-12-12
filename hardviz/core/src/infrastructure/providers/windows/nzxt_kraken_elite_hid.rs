@@ -103,14 +103,20 @@ impl NzxtKrakenEliteHidProvider {
       }
       present
     });
+    // A known collection takes this enumeration's gate result, so one that
+    // failed a probe transiently qualifies on the next enumeration.
     for (path, qualified) in found {
-      self.endpoints.entry(path).or_insert_with(|| Endpoint {
-        qualified,
-        shared: Arc::new(Shared {
-          control: Mutex::new(ReaderControl::default()),
-          stop: AtomicBool::new(false),
-        }),
-      });
+      self
+        .endpoints
+        .entry(path)
+        .and_modify(|endpoint| endpoint.qualified = qualified)
+        .or_insert_with(|| Endpoint {
+          qualified,
+          shared: Arc::new(Shared {
+            control: Mutex::new(ReaderControl::default()),
+            stop: AtomicBool::new(false),
+          }),
+        });
     }
     Ok(())
   }

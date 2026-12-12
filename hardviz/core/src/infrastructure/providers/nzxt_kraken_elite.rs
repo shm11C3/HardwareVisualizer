@@ -263,10 +263,14 @@ impl ReaderControl {
   }
 
   /// Records that the reader closed its handle at `now`.
+  /// A failed open, a release or a failed read also makes the channels
+  /// Unavailable at once, so a set accepted just before a failed read is not
+  /// published after it.
   pub(crate) fn closed(&mut self, reason: CloseReason, now: Duration) {
     self.reading = false;
     if reason.starts_retry_delay() {
       self.retry_not_before = Some(now + RETRY_DELAY);
+      self.latest = None;
     }
   }
 
