@@ -10,6 +10,7 @@ pub(crate) mod nct6687_hwmon;
 pub mod net_sys;
 pub(crate) mod nvml_provider;
 pub(crate) mod nzxt_kraken2_hwmon;
+pub mod pci_sysfs;
 pub mod procfs;
 pub mod smart;
 mod sysfs;

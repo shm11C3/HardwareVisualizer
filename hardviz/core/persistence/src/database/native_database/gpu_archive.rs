@@ -148,6 +148,32 @@ pub async fn delete_old_data(
     .await
 }
 
+/// The native form of [`crate::database::gpu_archive::rename_gpu_name`].
+pub async fn rename_gpu_name(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  from: &str,
+  to: &str,
+) -> Result<u64, NativeDatabaseError> {
+  let (from, to) = (from.to_owned(), to.to_owned());
+  database
+    .request_write(cancellation, move |context| {
+      context.with_transaction(|transaction| {
+        let renamed = transaction
+          .connection()
+          .execute(
+            &format!("UPDATE {TABLE} SET gpu_name = ? WHERE gpu_name = ?"),
+            params![to.as_str(), from.as_str()],
+          )
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("rename a GPU archive subject", error)
+          })?;
+        Ok(renamed as u64)
+      })
+    })
+    .await
+}
+
 /// The native form of
 /// [`crate::database::archive_queries::select_gpu_archive_series`].
 ///

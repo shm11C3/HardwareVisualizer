@@ -13,6 +13,7 @@ use async_trait::async_trait;
 
 pub mod cache;
 pub mod gpu;
+pub mod gpu_archive_name;
 pub mod memory;
 pub mod network;
 

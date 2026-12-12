@@ -338,6 +338,11 @@ fn pci_gpu_id(address: &str) -> String {
   format!("pci:{address}")
 }
 
+/// The PCI address a live GPU id was made from by [`pci_gpu_id`].
+pub(super) fn pci_address_of_gpu_id(gpu_id: &str) -> Option<&str> {
+  gpu_id.strip_prefix("pci:")
+}
+
 fn pci_only_nvidia_addresses(
   cards: &[DrmCard],
   pci_addresses: Vec<String>,

@@ -192,6 +192,50 @@ async fn sync_process_gpu_demand(process_gpu: Option<&ProcessGpuCollector>) {
   process_gpu.set_background_demand(storable);
 }
 
+/// Move the archive rows of GPUs recorded under their legacy Linux name
+/// (the whole `lspci` line, up to v1.13.1) to the name the same GPU has
+/// now, so Insights shows one subject per GPU (#3060).
+/// [`hardviz_core::platform::linux::gpu_archive_name`] decides which names
+/// move; a failure leaves the rows for the next boot.
+#[cfg(target_os = "linux")]
+async fn move_legacy_gpu_names(live: &HashMap<String, String>) {
+  use crate::database::dispatch::gpu_archive;
+  use hardviz_core::log_error;
+  use hardviz_core::platform::linux::gpu_archive_name::legacy_name_renames;
+
+  let archived = match gpu_archive::select_gpu_names().await {
+    Ok(archived) => archived,
+    Err(e) => {
+      log_error!(
+        "Failed to read the archived GPU names",
+        "persistence::archive::move_legacy_gpu_names",
+        Some(e.to_string())
+      );
+      return;
+    }
+  };
+  let renames = legacy_name_renames(
+    &archived,
+    live
+      .iter()
+      .map(|(gpu_id, name)| (gpu_id.as_str(), name.as_str())),
+  );
+  for rename in renames {
+    match gpu_archive::rename_gpu_name(&rename.from, &rename.to).await {
+      Ok(moved) => log_info!(
+        &format!("moved {moved} legacy GPU archive row(s) to {:?}", rename.to),
+        "persistence::archive::move_legacy_gpu_names",
+        None::<&str>
+      ),
+      Err(e) => log_error!(
+        "Failed to move legacy GPU archive rows",
+        "persistence::archive::move_legacy_gpu_names",
+        Some(e.to_string())
+      ),
+    }
+  }
+}
+
 /// Delete archive rows older than `retention_days`. Errors are logged
 /// per-table so a partial failure (e.g. a table missing on an old
 /// schema) doesn't suppress cleanup of the remaining tables.
@@ -338,6 +382,11 @@ struct ArchiveTracker {
   /// Ambient sources polled on the archive tick. Empty on installs with
   /// no environmental sensor, which then write no ambient rows at all.
   environmental_sensors: Arc<EnvironmentalSensorRegistry>,
+  /// Whether this process has moved the archive's legacy Linux GPU names
+  /// to the live names (#3060). Once per process, on the first write cycle
+  /// that has live GPUs: a GPU absent at this boot is handled at a later one.
+  #[cfg(target_os = "linux")]
+  legacy_gpu_names_moved: bool,
 }
 
 impl ArchiveTracker {
@@ -558,6 +607,12 @@ impl ArchiveTracker {
         "persistence::archive::write_archive",
         Some(e.to_string())
       );
+    }
+
+    #[cfg(target_os = "linux")]
+    if !self.legacy_gpu_names_moved && !self.gpu_name_map.is_empty() {
+      self.legacy_gpu_names_moved = true;
+      move_legacy_gpu_names(&self.gpu_name_map).await;
     }
 
     for gpu in self.collect_gpu_data() {

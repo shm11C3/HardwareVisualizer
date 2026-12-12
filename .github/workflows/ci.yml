@@ -113,6 +113,7 @@ jobs:
               - 'hardviz/core/src/infrastructure/providers/*/smart.rs'
               - 'hardviz/core/src/infrastructure/providers/sysinfo_provider.rs'
               - 'hardviz/core/src/models/**'
+              - 'hardviz/core/src/platform/linux/gpu_archive_name.rs'
               - 'hardviz/core/src/settings/**'
               - 'hardviz/core/src/storage_health.rs'
               - 'hardviz/core/src/utils/logger.rs'

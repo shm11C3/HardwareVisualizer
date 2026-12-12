@@ -1909,6 +1909,34 @@ pub mod gpu_archive {
   }
 
   #[cfg(not(feature = "duckdb-archive"))]
+  pub async fn rename_gpu_name(from: &str, to: &str) -> Result<u64, DispatchError> {
+    super::super::gpu_archive::rename_gpu_name(from, to)
+      .await
+      .map_err(DispatchError::from)
+  }
+
+  #[cfg(feature = "duckdb-archive")]
+  pub async fn rename_gpu_name(from: &str, to: &str) -> Result<u64, DispatchError> {
+    match super::boundary::resolve_backend().await? {
+      super::boundary::Backend::Native(database) => {
+        super::super::native_database::gpu_archive::rename_gpu_name(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          from,
+          to,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      super::boundary::Backend::Sqlite => {
+        super::super::gpu_archive::rename_gpu_name(from, to)
+          .await
+          .map_err(DispatchError::from)
+      }
+    }
+  }
+
+  #[cfg(not(feature = "duckdb-archive"))]
   pub async fn select_gpu_archive_series(
     column: GpuArchiveColumn,
     gpu_name: &str,
