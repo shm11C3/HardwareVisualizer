@@ -48,5 +48,9 @@ jobs:
     steps:
       - name: Route and gate the pull request
         uses: shm11C3/review-orchestrator@v0.1.0
+        env:
+          # Claude reviewers in .review-policy.yaml. Fork pull requests get it too: the action
+          # sends the diff to the Anthropic API but never checks out or runs PR code.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

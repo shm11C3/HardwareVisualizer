@@ -1,8 +1,9 @@
 # review-orchestrator policy (https://github.com/shm11C3/review-orchestrator).
 # Read from the base branch of every pull request. Per file the strictest matching rule
 # wins; files matching no rule get default_level. Shadow mode: the review-gate check is
-# always neutral, nothing is gated and nothing is triggered. CodeRabbit's automatic review
-# is off (.coderabbit.yml), so review is optional until this policy is enforced.
+# always neutral and nothing is gated. The Claude reviewers run; CodeRabbit is only observed,
+# and its automatic review is off (.coderabbit.yml), so CodeRabbit review stays optional
+# until this policy is enforced.
 version: 1
 mode: shadow
 default_level: L2
@@ -87,18 +88,28 @@ rules:
     floor: L4
     require_human: true
 
-# No LLM reviewer or triage during the trial. review-orchestrator v0.1.0 sends every file of a
-# PR to the model, so a PR that mixes sensor specs or clean-room code with other files would
-# expose them. Add one once the action can exclude paths from model input.
-# Only L3 and L4 need a reviewer: CI and Codex's own review cover the rest.
+# Claude reviews first to save CodeRabbit quota. L2 gets a Haiku review; at L3 CodeRabbit runs
+# only when Sonnet reports a high or critical finding or is unavailable. L4 keeps CodeRabbit
+# and a maintainer. The Claude reviewers need the ANTHROPIC_API_KEY secret; without it they
+# are unavailable, which hands L2 and L3 to CodeRabbit. Even in shadow mode they run and post
+# their review as a PR comment. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
   L1: { type: skip }
-  L2: { type: skip }
-  L3: { type: review, reviewers: [coderabbit] }
+  L2: { type: review, reviewers: [claude-haiku], fallback: coderabbit }
+  L3:
+    type: cascade
+    reviewers: [claude-sonnet, coderabbit]
+    escalate_on: { min_severity: high }
   L4: { type: review, reviewers: [coderabbit], require_human: true }
 
 reviewers:
+  claude-haiku:
+    adapter: anthropic
+    model: claude-haiku-5-5
+  claude-sonnet:
+    adapter: anthropic
+    model: claude-sonnet-5-5
   coderabbit:
     adapter: coderabbit
     trigger: comment
