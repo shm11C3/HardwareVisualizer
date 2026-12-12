@@ -27,17 +27,18 @@ reply to and resolve review threads, following
 [gh-ai-review-triage](../gh-ai-review-triage/SKILL.md). It never edits
 `.claude/settings*`, permission modes or CLAUDE.md.
 
-Merging follows the maintainer's policy. The loop may merge a
-documentation-only PR, such as a specification, a skill or guidance, once
-all of the following hold:
+Merging follows the maintainer's policy. The loop may merge only a
+specification PR, one that changes nothing outside `docs/specs/sensors/**`,
+once all of the following hold:
 
 - every thread is resolved;
 - CI is green;
 - CodeRabbit's review state is APPROVED. Request it with
   `@coderabbitai approve` after the feedback is addressed.
 
-Merge with a squash, which is the repository convention. The loop never
-merges a PR that changes code or tests.
+Merge with a squash, which is the repository convention. The maintainer
+merges every other PR, including code, tests, ADRs, design docs, skills, and
+AI guidance such as `AGENTS.md`.
 
 A specification is implementable only after its status-change PR has been
 signed off and its status reads exactly `Implementation-ready (rev N)`
@@ -99,9 +100,10 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    branch name.
 5. Never copy files into another session's worktree with shell commands.
    Send follow-up edits to the owning agent.
-6. After a parent PR is squash-merged, fetch, then rebuild each stacked
-   branch from the refreshed `origin/develop` by cherry-picking its own
-   commits. Do not rebase a stack onto the squash.
+6. Manage stacked PRs with the `gh stack` extension: link them with
+   `gh stack link <bottom PR> ... <top PR>`, and after a parent PR is
+   squash-merged, resolve the children with `gh stack rebase` and push them
+   with `gh stack sync`.
 
 ## Tick
 
@@ -124,7 +126,7 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    `origin/develop`. Squash-merged commits still look ahead of `origin`, and
    new work on a merged branch must still be harvested: rebuild it on a new
    branch from the current `origin/develop` with only the later work
-   (cherry-pick, as Worktrees rule 6 says), never from the merged branch. Harvest the rest in
+   (cherry-pick its later commits), never from the merged branch. Harvest the rest in
    step 2 when the daily documentation PR limit or the implementation lane
    limit allows, before refilling any lane.
 2. **Harvest finished agents.**
