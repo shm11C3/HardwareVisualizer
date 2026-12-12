@@ -22,6 +22,7 @@ import {
   powerDrawAvailableAtom,
 } from "@/features/hardware/store/power";
 import { selectedGpuIdAtom } from "@/features/hardware/store/selection";
+import { cpuTempAtom } from "@/features/hardware/store/sensors";
 import { Performance } from "./Performance";
 
 /** Seeds mint live ids the way the event listener does at the boundary. */
@@ -87,7 +88,7 @@ const settings = vi.hoisted(() => ({
   graphMarginPx: 16,
   graphSize: "xl",
   lineGraphMix: false,
-  temperatureUnit: "C" as const,
+  temperatureUnit: "C" as "C" | "F",
   displayTargets: ["cpu", "memory", "gpu"],
   powerDisplayTargets: ["cpu", "gpu", "package"],
   lineGraphColor: {
@@ -230,6 +231,7 @@ describe("Performance", () => {
     state.chartRenders = { cpu: 0, memory: 0, gpu: 0 };
     state.processRenders = 0;
     state.gpus = null;
+    settings.temperatureUnit = "C";
     settings.powerDisplayTargets = ["cpu", "gpu", "package"];
   });
 
@@ -825,6 +827,34 @@ describe("Performance", () => {
     expect(screen.getByTestId("performance-compact-row-gpu")).toHaveTextContent(
       "50%",
     );
+  });
+
+  it("displays already-converted Fahrenheit temperatures without double-converting in Compact", () => {
+    const store = createStore();
+    state.view = "compact";
+    settings.temperatureUnit = "F";
+    state.gpus = [gpuFixture("gpu-1", "NVIDIA GeForce RTX 4080")];
+    store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("gpu-1")));
+    store.set(gpuNamesAtom, liveMap({ "gpu-1": "NVIDIA GeForce RTX 4080" }));
+    store.set(gpuUsageHistoriesAtom, liveMap({ "gpu-1": [50] }));
+    store.set(cpuTempAtom, [{ name: "Package", value: 122 }]);
+    store.set(
+      gpuTempMapAtom,
+      liveMap({ "gpu-1": { name: "NVIDIA GeForce RTX 4080", value: 140 } }),
+    );
+
+    render(
+      <Provider store={store}>
+        <Performance />
+      </Provider>,
+    );
+
+    const cpuRow = screen.getByTestId("performance-compact-row-cpu");
+    const gpuRow = screen.getByTestId("performance-compact-row-gpu");
+    expect(cpuRow).toHaveTextContent("122°F");
+    expect(cpuRow).not.toHaveTextContent("252°F");
+    expect(gpuRow).toHaveTextContent("140°F");
+    expect(gpuRow).not.toHaveTextContent("284°F");
   });
 
   it("keeps the two-column request collapsible to one column", () => {
