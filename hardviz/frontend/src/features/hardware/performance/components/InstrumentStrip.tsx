@@ -31,6 +31,10 @@ import { Sparkline } from "./Sparkline";
 export const toCssColor = (value: string) =>
   value.startsWith("rgb(") ? value : `rgb(${value})`;
 
+/**
+ * Format a live temperature reading that the backend window adapter already
+ * converted into the user's selected unit.
+ */
 export const formatTemperature = (
   value: number | null | undefined,
   unit: "C" | "F",
@@ -39,8 +43,7 @@ export const formatTemperature = (
     return undefined;
   }
 
-  const converted = unit === "F" ? (value * 9) / 5 + 32 : value;
-  return `${Math.round(converted)}°${unit}`;
+  return `${Math.round(value)}°${unit}`;
 };
 
 type Substat = { key: string; text: string };
