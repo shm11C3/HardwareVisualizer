@@ -159,6 +159,10 @@ strategies:
     escalate_on: { min_severity: high }
     fallback: coderabbit
     block_on: { min_severity: high }
+    # CodeRabbit also reviews a fixed 30% of L3 pull requests (chosen per PR, stable across
+    # pushes), so `report` can show what the Opus review misses. An unavailable sample never
+    # blocks; a CodeRabbit finding Opus did not report flags review-miss:candidate.
+    sample: { reviewers: [coderabbit], rate: 0.3 }
   L4:
     type: review
     reviewers: [claude-opus-high, coderabbit]
