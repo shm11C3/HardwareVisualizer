@@ -58,7 +58,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     steps:
       - name: Route and gate the pull request
-        uses: shm11C3/review-orchestrator@v0.7.0
+        uses: shm11C3/review-orchestrator@v0.7.2
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
@@ -89,6 +89,6 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Re-evaluate the pull request
-        uses: shm11C3/review-orchestrator@v0.7.0
+        uses: shm11C3/review-orchestrator@v0.7.2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

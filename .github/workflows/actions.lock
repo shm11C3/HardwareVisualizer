@@ -97,7 +97,7 @@ workflows:
         - 'swatinem/rust-cache@v2.9.3'
         - 'tauri-apps/tauri-action@v1.0.0'
     '.github/workflows/review-orchestrator.yml':
-        - 'shm11c3/review-orchestrator@v0.7.0'
+        - 'shm11c3/review-orchestrator@v0.7.2'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -217,9 +217,9 @@ dependencies:
         commit: 'sha1-3ffccacd46053766916f087ce41d627c0b8cf2d1'
         owner_id: 18365890
         repo_id: 197176365
-    'shm11c3/review-orchestrator@v0.7.0':
-        ref: 'v0.7.0'
-        commit: 'sha1-aa23c276f6d7258fd2389cbf01847bf001129f25'
+    'shm11c3/review-orchestrator@v0.7.2':
+        ref: 'v0.7.2'
+        commit: 'sha1-5ec55335704162bdde404d9b90d5513d27d89289'
         owner_id: 78523393
         repo_id: 1476470124
     'swatinem/rust-cache@v2.9.3':
