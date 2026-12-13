@@ -116,15 +116,13 @@ pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
     // `AppHandle::restart` cannot be held back (Tauri ignores
     // `prevent_exit` for it), so it is left alone; nothing here calls it.
     tauri::RunEvent::ExitRequested { code, api, .. }
-      if code != Some(tauri::RESTART_EXIT_CODE) =>
+      if code != Some(tauri::RESTART_EXIT_CODE) && exit_must_wait_for_shutdown(app) =>
     {
-      if exit_must_wait_for_shutdown(app) {
-        api.prevent_exit();
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-          exit_after_shutdown(app, code.unwrap_or(0)).await;
-        });
-      }
+      api.prevent_exit();
+      let app = app.clone();
+      tauri::async_runtime::spawn(async move {
+        exit_after_shutdown(app, code.unwrap_or(0)).await;
+      });
     }
     #[cfg(target_os = "macos")]
     tauri::RunEvent::Reopen {
