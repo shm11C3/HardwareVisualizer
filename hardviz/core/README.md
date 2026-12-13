@@ -50,8 +50,10 @@ These rules are enforced by structure, not by review:
 4. **Settings split by consumer.** `CoreSettings` deserializes only the keys
    that affect Core (currently `hardwareArchive`). UI-only keys (`theme`,
    `language`, `lineGraph*`, `temperatureUnit`, …) stay App-side. Both crates
-   read and write the same JSON file; `CoreSettings::save_to_path` merges into
-   the existing object so App-owned keys survive.
+   read the same JSON file, but only the App writes it.
+   `CoreSettings::merge_into_document` merges Core's sections into the
+   document the App's single writer holds, so App-owned keys survive and the
+   two owners cannot overwrite each other (#2538).
 5. **Presentation lives in App.** Core stores temperatures in °C; conversion
    to °F is done in the App-side adapter, not in the collector.
 

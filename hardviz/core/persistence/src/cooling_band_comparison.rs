@@ -131,7 +131,7 @@ impl BandComparability {
   /// The both-sides-or-nothing rule shared by the absolute and the
   /// ambient-adjusted readings: a band comparable on one side but not the
   /// other is still not comparable overall.
-  fn from_sides(baseline_sufficient: bool, recent_sufficient: bool) -> Self {
+  pub(crate) fn from_sides(baseline_sufficient: bool, recent_sufficient: bool) -> Self {
     if baseline_sufficient && recent_sufficient {
       Self::Comparable
     } else {
@@ -152,7 +152,7 @@ pub struct BandWindowSummary {
 }
 
 impl BandWindowSummary {
-  fn is_comparable(&self) -> bool {
+  pub(crate) fn is_comparable(&self) -> bool {
     self.sample_minutes >= COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES
   }
 }
@@ -535,7 +535,7 @@ fn band_delta_baseline_window(
 /// `[start, end]` (inclusive). Mirrors
 /// `cooling_baseline::weighted_idle_temperature`'s weighting rule, just
 /// generalized to any band instead of only idle.
-fn band_window_summary(
+pub(crate) fn band_window_summary(
   days: &[DailyCoolingSummary],
   band: CpuLoadBand,
   start: NaiveDate,

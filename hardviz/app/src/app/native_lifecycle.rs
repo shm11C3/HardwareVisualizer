@@ -878,7 +878,11 @@ mod tests {
         HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS
       );
       downgraded.storage_health.enabled = !downgraded.storage_health.enabled;
-      downgraded.save_to_path(&settings_path).unwrap();
+      crate::services::settings_service::update_settings_file(
+        &settings_path,
+        |document| downgraded.merge_into_document(document),
+      )
+      .unwrap();
 
       assert_eq!(
         WireSettings::from(boot(newer).hardware_archive).retention_days,

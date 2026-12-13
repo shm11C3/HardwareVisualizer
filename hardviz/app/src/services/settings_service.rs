@@ -6,6 +6,7 @@ use crate::utils;
 use crate::{log_error, log_info};
 use hardviz_core::settings::CoreSettings;
 use std::io::Write;
+use std::path::Path;
 
 pub const SETTINGS_FILENAME: &str = "settings.json";
 pub const GROUPED_NAVIGATION_ANNOUNCEMENT_VERSION: u32 = 1;
@@ -30,7 +31,7 @@ const PRODUCT_ANALYTICS_SEED_BYTES: usize = 32;
 /// [`hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS`]
 /// instead (#2136).
 pub(crate) fn load_core_settings(
-  settings_path: &std::path::Path,
+  settings_path: &Path,
   default_retention_days: u32,
 ) -> CoreSettings {
   let mut core_settings = CoreSettings::load_from_path_with_retention_default(
@@ -51,10 +52,12 @@ pub(crate) fn load_core_settings(
   match core_settings.ensure_storage_health_identity_key() {
     Ok(true) => {
       // Save only the identity section here, not the whole
-      // `CoreSettings` object: `save_to_path` would also materialize
-      // the other sections and fields this startup never touched. A
-      // never-saved retention default is not written either way.
-      if let Err(e) = core_settings.save_identity_only_to_path(settings_path) {
+      // `CoreSettings` object: `merge_into_document` would also
+      // materialize the other sections and fields this startup never
+      // touched. A never-saved retention default is not written either way.
+      if let Err(e) = update_settings_file(settings_path, |document| {
+        core_settings.merge_identity_into_document(document)
+      }) {
         log_error!(
           "Failed to save storage health identity key",
           "load_core_settings",
@@ -75,6 +78,89 @@ pub(crate) fn load_core_settings(
   core_settings
 }
 
+/// Serializes every read-merge-replace of `settings.json`.
+///
+/// App and Core keys share the one top-level object, and each write reads
+/// the file, merges its own keys and replaces the file. Two such sequences
+/// that overlap put back the first writer's previous keys, so the
+/// in-memory value and the file disagree until a restart loads the stale
+/// one (#2538). Every write therefore goes through [`update_settings_file`],
+/// which holds this lock from the read to the replace. It is process-wide
+/// rather than part of `AppState`, because the startup identity save runs
+/// before `AppState` exists.
+static SETTINGS_FILE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The only writer of `settings.json`: read the existing document, let
+/// `apply` merge one owner's keys into it, and atomically replace the file,
+/// all under [`SETTINGS_FILE_WRITE`].
+///
+/// A corrupted or non-object file is refused and left untouched, because
+/// the other owner's keys live in the same object and a reset would drop
+/// them. Unknown keys survive because `apply` only inserts or removes the
+/// keys it owns.
+pub(crate) fn update_settings_file<F>(path: &Path, apply: F) -> Result<(), String>
+where
+  F: FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
+{
+  // A writer that panicked left the file either as it was or fully
+  // replaced (the replace is a rename), so the lock guards no broken state.
+  let _guard = SETTINGS_FILE_WRITE
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+  let mut document = read_existing_settings_document(path)?;
+  apply(&mut document)?;
+  replace_settings_file(path, document)
+}
+
+fn read_existing_settings_document(
+  path: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+  match std::fs::read_to_string(path) {
+    Ok(input) => match serde_json::from_str::<serde_json::Value>(&input) {
+      Ok(serde_json::Value::Object(map)) => Ok(map),
+      Ok(_) => Err("Existing settings file must be a JSON object".to_string()),
+      Err(e) => Err(format!("Failed to parse existing settings file: {e}")),
+    },
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+    Err(e) => Err(format!("Failed to read existing settings file: {e}")),
+  }
+}
+
+/// Replace `path` with `document` through a temporary file in the same
+/// directory, creating the directory on a first save.
+fn replace_settings_file(
+  path: &Path,
+  document: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+  let config_dir = path
+    .parent()
+    .ok_or_else(|| "Failed to get parent directory for settings file".to_string())?;
+
+  if !config_dir.as_os_str().is_empty() && !config_dir.exists() {
+    log_info!(
+      "Creating configuration directory",
+      "replace_settings_file",
+      None::<&str>
+    );
+    std::fs::create_dir_all(config_dir)
+      .map_err(|e| format!("Failed to create configuration directory: {e}"))?;
+  }
+
+  let serialized = serde_json::to_string(&serde_json::Value::Object(document))
+    .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+
+  let mut temp_file = tempfile::NamedTempFile::new_in(config_dir)
+    .map_err(|e| format!("Failed to create temporary file for settings: {e}"))?;
+  temp_file
+    .write_all(serialized.as_bytes())
+    .map_err(|e| format!("Failed to write to temporary settings file: {e}"))?;
+  temp_file
+    .persist(path)
+    .map_err(|e| format!("Failed to persist temporary settings file: {e}"))?;
+  Ok(())
+}
+
 pub trait SettingActions {
   fn write_file(&self) -> Result<(), String>;
   fn read_file(&mut self) -> Result<(), String>;
@@ -83,80 +169,16 @@ pub trait SettingActions {
 impl SettingActions for models::settings::Settings {
   fn write_file(&self) -> Result<(), String> {
     let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
-    let config_dir = match config_file.parent() {
-      Some(dir) => dir,
-      None => {
-        log_error!(
-          "Failed to get parent directory for settings file",
-          "write_file",
-          None::<&str>
-        );
-        return Err("Failed to get parent directory for settings file".to_string());
-      }
-    };
-
-    if !config_dir.exists() {
-      log_info!(
-        "Creating configuration directory",
-        "write_file",
-        None::<&str>
-      );
-
-      std::fs::create_dir_all(config_dir).map_err(|e| {
-        log_error!(
-          "Failed to create configuration directory",
-          "write_file",
-          Some(e.to_string())
-        );
-        format!("Failed to create configuration directory: {e}")
-      })?;
-    }
-
-    let serialized = match serialize_preserving_unknown_settings(self, &config_file) {
-      Ok(s) => s,
-      Err(e) => {
-        log_error!(
-          "Failed to serialize settings",
-          "write_file",
-          Some(e.clone())
-        );
-        return Err(e);
-      }
-    };
-
-    // Write to temporary file
-    let mut temp_file = match tempfile::NamedTempFile::new_in(config_dir) {
-      Ok(file) => file,
-      Err(e) => {
-        log_error!(
-          "Failed to create temporary file for settings",
-          "write_file",
-          Some(e.to_string())
-        );
-        return Err(format!("Failed to create temporary file for settings: {e}"));
-      }
-    };
-
-    if let Err(e) = temp_file.write_all(serialized.as_bytes()) {
+    update_settings_file(&config_file, |document| {
+      merge_app_settings_into_document(self, document)
+    })
+    .inspect_err(|e| {
       log_error!(
-        "Failed to write to temporary settings file",
+        "Failed to write settings file",
         "write_file",
-        Some(e.to_string())
+        Some(e.clone())
       );
-      return Err(format!("Failed to write to temporary settings file: {e}"));
-    }
-
-    // Replace temporary file with actual settings file
-    if let Err(e) = temp_file.persist(&config_file) {
-      log_error!(
-        "Failed to persist temporary settings file",
-        "write_file",
-        Some(e.to_string())
-      );
-      return Err(format!("Failed to persist temporary settings file: {e}"));
-    }
-
-    Ok(())
+    })
   }
 
   fn read_file(&mut self) -> Result<(), String> {
@@ -198,32 +220,20 @@ fn read_settings_from_str(
   }
 }
 
-fn serialize_preserving_unknown_settings(
+/// Write every App-owned key into `document`, leaving Core-owned and
+/// unknown keys untouched.
+fn merge_app_settings_into_document(
   settings: &models::settings::Settings,
-  config_file: &std::path::Path,
-) -> Result<String, String> {
-  let mut document = match std::fs::read_to_string(config_file) {
-    Ok(input) => match serde_json::from_str::<serde_json::Value>(&input) {
-      Ok(serde_json::Value::Object(map)) => map,
-      Ok(_) => return Err("Existing settings file must be a JSON object".to_string()),
-      Err(e) => return Err(format!("Failed to parse existing settings file: {e}")),
-    },
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-    Err(e) => return Err(format!("Failed to read existing settings file: {e}")),
-  };
-
+  document: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
   let app_value = serde_json::to_value(settings)
     .map_err(|e| format!("Failed to serialize settings: {e}"))?;
   let serde_json::Value::Object(app_map) = app_value else {
     return Err("Serialized settings must be a JSON object".to_string());
   };
 
-  for (key, value) in app_map {
-    document.insert(key, value);
-  }
-
-  serde_json::to_string(&serde_json::Value::Object(document))
-    .map_err(|e| format!("Failed to serialize settings: {e}"))
+  document.extend(app_map);
+  Ok(())
 }
 
 impl models::settings::Settings {
@@ -1242,8 +1252,20 @@ mod tests {
     assert!(!settings.elevated_startup_mode);
   }
 
+  /// Persist `settings` through the single writer, as `write_file` does,
+  /// and return what landed on disk.
+  fn write_app_settings_to(
+    settings: &models::settings::Settings,
+    path: &Path,
+  ) -> Result<serde_json::Value, String> {
+    update_settings_file(path, |document| {
+      merge_app_settings_into_document(settings, document)
+    })?;
+    Ok(serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap())
+  }
+
   #[test]
-  fn serialize_preserving_unknown_settings_keeps_core_owned_keys() {
+  fn app_writes_keep_core_owned_keys() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     std::fs::write(
@@ -1257,8 +1279,7 @@ mod tests {
     .unwrap();
 
     let settings = models::settings::Settings::default();
-    let serialized = serialize_preserving_unknown_settings(&settings, &path).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+    let value = write_app_settings_to(&settings, &path).unwrap();
 
     assert_eq!(
       value
@@ -1289,27 +1310,101 @@ mod tests {
   }
 
   #[test]
-  fn serialize_preserving_unknown_settings_rejects_invalid_existing_json() {
+  fn writes_refuse_to_overwrite_invalid_existing_json() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     std::fs::write(&path, "{invalid").unwrap();
 
-    let settings = models::settings::Settings::default();
-    let err = serialize_preserving_unknown_settings(&settings, &path).unwrap_err();
+    let app_err =
+      write_app_settings_to(&models::settings::Settings::default(), &path).unwrap_err();
+    let core_err = update_settings_file(&path, |document| {
+      CoreSettings::default().merge_into_document(document)
+    })
+    .unwrap_err();
 
-    assert!(err.contains("Failed to parse existing settings file"));
+    assert!(app_err.contains("Failed to parse existing settings file"));
+    assert!(core_err.contains("Failed to parse existing settings file"));
+    // Left untouched so a human can recover it instead of losing the other
+    // owner's keys to a silent reset.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{invalid");
   }
 
   #[test]
-  fn serialize_preserving_unknown_settings_rejects_non_object_existing_json() {
+  fn writes_refuse_a_non_object_existing_file() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     std::fs::write(&path, "[]").unwrap();
 
-    let settings = models::settings::Settings::default();
-    let err = serialize_preserving_unknown_settings(&settings, &path).unwrap_err();
+    let app_err =
+      write_app_settings_to(&models::settings::Settings::default(), &path).unwrap_err();
+    let core_err = update_settings_file(&path, |document| {
+      CoreSettings::default().merge_into_document(document)
+    })
+    .unwrap_err();
 
-    assert_eq!(err, "Existing settings file must be a JSON object");
+    assert_eq!(app_err, "Existing settings file must be a JSON object");
+    assert_eq!(core_err, "Existing settings file must be a JSON object");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+  }
+
+  #[test]
+  fn the_first_write_creates_the_file_and_its_directory() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("nested").join("settings.json");
+
+    update_settings_file(&path, |document| {
+      CoreSettings::default().merge_into_document(document)
+    })
+    .unwrap();
+
+    let written: serde_json::Value =
+      serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(written.get("hardwareArchive").is_some());
+  }
+
+  /// #2538: an App write and a Core write that overlap must both survive.
+  /// The App write is held between its read and its replace while the
+  /// Core write starts. Without one lock across both sequences, whichever
+  /// replaced the file second would put back the other's previous keys.
+  #[test]
+  fn overlapping_app_and_core_writes_keep_both_latest_keys() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+      &path,
+      r#"{"language": "en", "hardwareArchive": {"enabled": true, "retentionDays": 30}}"#,
+    )
+    .unwrap();
+
+    let app = models::settings::Settings {
+      language: "ja".to_string(),
+      ..Default::default()
+    };
+    let mut core = CoreSettings::default();
+    core.hardware_archive.enabled = false;
+
+    let (app_has_read, core_may_start) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+      let app_writer = scope.spawn(|| {
+        update_settings_file(&path, |document| {
+          app_has_read.send(()).unwrap();
+          // Give the Core writer time to read and replace the file if
+          // nothing holds it back.
+          std::thread::sleep(std::time::Duration::from_millis(200));
+          merge_app_settings_into_document(&app, document)
+        })
+      });
+      core_may_start.recv().unwrap();
+      let core_writer =
+        scope.spawn(|| update_settings_file(&path, |d| core.merge_into_document(d)));
+      app_writer.join().unwrap().unwrap();
+      core_writer.join().unwrap().unwrap();
+    });
+
+    let written: serde_json::Value =
+      serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["language"], "ja");
+    assert_eq!(written["hardwareArchive"]["enabled"], false);
   }
 
   mod product_analytics {
@@ -1746,10 +1841,7 @@ mod tests {
       )
       .unwrap();
 
-      let serialized =
-        serialize_preserving_unknown_settings(&settings_with(granted(SEED_A)), &path)
-          .unwrap();
-      let value: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+      let value = write_app_settings_to(&settings_with(granted(SEED_A)), &path).unwrap();
 
       assert_eq!(
         value.pointer("/hardwareArchive/retentionDays"),

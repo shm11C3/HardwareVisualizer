@@ -5,9 +5,11 @@
 //! It is intentionally a strict subset of the on-disk `settings.json` —
 //! UI-only fields (`theme`, `language`, `lineGraph*`, `burnInShift*`,
 //! `temperatureUnit`, etc.) are owned by the App crate and stay
-//! invisible to Core. Both crates can read and write the same JSON file:
-//! [`CoreSettings::save_to_path`] merges its own keys into any existing
-//! object so App-owned keys are preserved.
+//! invisible to Core. Both crates read the same JSON file, but only the
+//! App writes it: [`CoreSettings::merge_into_document`] merges Core's own
+//! keys into the document the App's single writer holds, so App-owned keys
+//! are preserved and no second read-merge-replace can race the App's
+//! (#2538).
 
 pub mod environmental_sensors;
 pub mod hardware_archive;
@@ -15,7 +17,6 @@ pub mod storage_health;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 pub use environmental_sensors::EnvironmentalSensorSettings;
@@ -41,7 +42,7 @@ const LEGACY_STORAGE_SMART_IDENTITY_KEY: &str = "storageSmartIdentity";
 /// Write the keys this version owns into `key`'s section, leaving any
 /// other key already in that section untouched.
 ///
-/// The same merge [`CoreSettings::save_to_path`] performs at the top
+/// The same merge [`CoreSettings::merge_into_document`] performs at the top
 /// level, one level deeper. At the top level it protects App-owned keys
 /// from Core; here it protects keys owned by a *future* version from
 /// this one. `environmentalSensors` gains a key per vendor, so a user
@@ -184,87 +185,40 @@ impl CoreSettings {
     self.storage_health_identity.ensure_hash_key()
   }
 
-  /// Read the on-disk settings document as a JSON object, refusing to
-  /// proceed on a corrupted file rather than silently discarding whatever
-  /// App-owned keys live under the same object. Shared by
-  /// [`Self::save_to_path`] and [`Self::save_identity_only_to_path`], which
-  /// each merge only the section(s) they own into what this returns.
-  fn read_existing_document(
-    path: &Path,
-  ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    match fs::read_to_string(path) {
-      Ok(input) => {
-        let parsed: serde_json::Value = serde_json::from_str(&input)
-          .map_err(|e| format!("Existing settings file is invalid JSON: {e}"))?;
-        match parsed {
-          serde_json::Value::Object(map) => Ok(map),
-          _ => Err("Existing settings file must be a JSON object".to_string()),
-        }
-      }
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
-      Err(e) => Err(format!("Failed to read existing settings file: {e}")),
-    }
-  }
-
-  /// Write `document` to `path` atomically via a temp file + rename.
-  fn write_document(
-    path: &Path,
-    document: serde_json::Map<String, serde_json::Value>,
-  ) -> Result<(), String> {
-    let parent = path
-      .parent()
-      .ok_or_else(|| "Settings path has no parent directory".to_string())?;
-
-    if !parent.as_os_str().is_empty() && !parent.exists() {
-      fs::create_dir_all(parent)
-        .map_err(|e| format!("Failed to create configuration directory: {e}"))?;
-    }
-
-    let serialized = serde_json::to_string(&serde_json::Value::Object(document))
-      .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-
-    let mut temp_file = tempfile::NamedTempFile::new_in(parent)
-      .map_err(|e| format!("Failed to create temporary settings file: {e}"))?;
-    temp_file
-      .write_all(serialized.as_bytes())
-      .map_err(|e| format!("Failed to write temporary settings file: {e}"))?;
-    temp_file
-      .persist(path)
-      .map_err(|e| format!("Failed to persist settings file: {e}"))?;
-    Ok(())
-  }
-
-  /// Persist only the [`StorageHealthIdentitySettings`] section, leaving
-  /// every other section exactly as it is on disk (including absent).
+  /// Write the Storage Health identity section into `document`, leaving
+  /// every other key exactly as it is (including absent).
   ///
   /// Used for the one-time identity-key bootstrap
   /// (`ensure_storage_health_identity_key`), which runs on every startup
   /// that has not yet generated a key. A never-saved retention value is
-  /// not persisted by [`Self::save_to_path`] either, but that call would
-  /// still materialize the other sections and fields this startup never
-  /// touched (a fresh profile gets a whole `hardwareArchive` and
-  /// `storageHealth` section), so the bootstrap writes only what it owns
+  /// not written by [`Self::merge_into_document`] either, but that merge
+  /// would still materialize the other sections and fields this startup
+  /// never touched (a fresh profile gets a whole `hardwareArchive` and
+  /// `storageHealth` section), so the bootstrap merges only what it owns
   /// (#2136, #2736).
-  pub fn save_identity_only_to_path(&self, path: &Path) -> Result<(), String> {
-    let mut document = Self::read_existing_document(path)?;
+  pub fn merge_identity_into_document(
+    &self,
+    document: &mut serde_json::Map<String, serde_json::Value>,
+  ) -> Result<(), String> {
     document.insert(
       STORAGE_HEALTH_IDENTITY_KEY.to_string(),
       serde_json::to_value(&self.storage_health_identity).map_err(|e| {
         format!("Failed to serialize storage health identity settings: {e}")
       })?,
     );
-    Self::write_document(path, document)
+    Ok(())
   }
 
-  /// Persist `CoreSettings` to disk, merging into any existing JSON
-  /// object so App-owned keys survive. Writes are atomic via a temp
-  /// file + rename.
-  pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
-    // Refuse to silently overwrite a corrupted settings file — App-owned
-    // keys live under the same JSON object, so a "best-effort" reset
-    // would drop them. Bail out and let the caller surface the error.
-    let mut document = Self::read_existing_document(path)?;
-
+  /// Write every Core-owned section into `document`, leaving App-owned and
+  /// unknown keys untouched, and drop the legacy Storage SMART keys.
+  ///
+  /// This is a pure merge with no file I/O. The App owns the only
+  /// read-merge-replace of `settings.json`, so one lock covers both App and
+  /// Core writes and neither can put back the other's stale keys (#2538).
+  pub fn merge_into_document(
+    &self,
+    document: &mut serde_json::Map<String, serde_json::Value>,
+  ) -> Result<(), String> {
     document.insert(
       HARDWARE_ARCHIVE_KEY.to_string(),
       serde_json::to_value(&self.hardware_archive)
@@ -275,22 +229,16 @@ impl CoreSettings {
       serde_json::to_value(&self.storage_health)
         .map_err(|e| format!("Failed to serialize storage health settings: {e}"))?,
     );
-    document.insert(
-      STORAGE_HEALTH_IDENTITY_KEY.to_string(),
-      serde_json::to_value(&self.storage_health_identity).map_err(|e| {
-        format!("Failed to serialize storage health identity settings: {e}")
-      })?,
-    );
+    self.merge_identity_into_document(document)?;
     merge_owned_keys_into_section(
-      &mut document,
+      document,
       ENVIRONMENTAL_SENSORS_KEY,
       serde_json::to_value(&self.environmental_sensors)
         .map_err(|e| format!("Failed to serialize environmental sensor settings: {e}"))?,
     );
     document.remove(LEGACY_STORAGE_SMART_KEY);
     document.remove(LEGACY_STORAGE_SMART_IDENTITY_KEY);
-
-    Self::write_document(path, document)
+    Ok(())
   }
 }
 
@@ -299,6 +247,34 @@ mod tests {
   use super::*;
   use std::fs;
   use tempfile::TempDir;
+
+  fn document(json: &str) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::from_str(json).unwrap() {
+      serde_json::Value::Object(map) => map,
+      other => panic!("fixture must be a JSON object, got {other}"),
+    }
+  }
+
+  /// `existing` with `settings`' Core sections merged in, as the App's
+  /// writer would persist it.
+  fn merged(settings: &CoreSettings, existing: &str) -> serde_json::Value {
+    let mut document = document(existing);
+    settings.merge_into_document(&mut document).unwrap();
+    serde_json::Value::Object(document)
+  }
+
+  /// Same as [`merged`], for the identity-only bootstrap merge.
+  fn merged_identity(settings: &CoreSettings, existing: &str) -> serde_json::Value {
+    let mut document = document(existing);
+    settings
+      .merge_identity_into_document(&mut document)
+      .unwrap();
+    serde_json::Value::Object(document)
+  }
+
+  fn write_json(path: &Path, value: &serde_json::Value) {
+    fs::write(path, serde_json::to_string(value).unwrap()).unwrap();
+  }
 
   #[test]
   fn load_from_missing_path_yields_defaults() {
@@ -462,14 +438,12 @@ mod tests {
   fn saving_the_environmental_key_preserves_app_owned_keys() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
-    fs::write(&path, r#"{"theme": "dark", "language": "ja"}"#).unwrap();
 
     let mut settings = CoreSettings::default();
     settings.environmental_sensors.switchbot_meter_enabled = true;
-    settings.save_to_path(&path).unwrap();
+    let written = merged(&settings, r#"{"theme": "dark", "language": "ja"}"#);
+    write_json(&path, &written);
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(written["theme"], "dark");
     assert_eq!(written["language"], "ja");
     assert_eq!(
@@ -508,10 +482,8 @@ mod tests {
 
     let mut settings = CoreSettings::load_from_path(&path).unwrap();
     settings.environmental_sensors.switchbot_meter_enabled = true;
-    settings.save_to_path(&path).unwrap();
+    let written = merged(&settings, &fs::read_to_string(&path).unwrap());
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
       written["environmentalSensors"]["switchbotMeterEnabled"], true,
       "the key this version owns is still written"
@@ -524,14 +496,8 @@ mod tests {
 
   #[test]
   fn saving_creates_the_environmental_section_when_the_file_has_none() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("settings.json");
-    fs::write(&path, r#"{"theme": "dark"}"#).unwrap();
+    let written = merged(&CoreSettings::default(), r#"{"theme": "dark"}"#);
 
-    CoreSettings::default().save_to_path(&path).unwrap();
-
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
       written["environmentalSensors"]["switchbotMeterEnabled"],
       false
@@ -544,11 +510,13 @@ mod tests {
   fn saving_replaces_a_malformed_environmental_section() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
-    fs::write(&path, r#"{"environmentalSensors": "not an object"}"#).unwrap();
 
     let mut settings = CoreSettings::default();
     settings.environmental_sensors.switchbot_meter_enabled = true;
-    settings.save_to_path(&path).unwrap();
+    write_json(
+      &path,
+      &merged(&settings, r#"{"environmentalSensors": "not an object"}"#),
+    );
 
     assert!(
       CoreSettings::load_from_path(&path)
@@ -648,7 +616,7 @@ mod tests {
   }
 
   #[test]
-  fn save_preserves_app_only_keys() {
+  fn merge_preserves_app_only_keys() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     fs::write(
@@ -666,10 +634,8 @@ mod tests {
     s.hardware_archive.enabled = false;
     s.hardware_archive.retention_days = RetentionDays::Chosen(90);
     s.storage_health.retention_days = 3650;
-    s.save_to_path(&path).unwrap();
+    let written = merged(&s, &fs::read_to_string(&path).unwrap());
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(written.get("language").and_then(|v| v.as_str()), Some("ja"));
     assert_eq!(written.get("theme").and_then(|v| v.as_str()), Some("light"));
     let hw = written.get("hardwareArchive").unwrap();
@@ -685,7 +651,7 @@ mod tests {
   }
 
   #[test]
-  fn save_removes_legacy_storage_smart_keys() {
+  fn merge_removes_legacy_storage_smart_keys() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     fs::write(
@@ -698,10 +664,8 @@ mod tests {
     .unwrap();
 
     let s = CoreSettings::load_from_path(&path).unwrap();
-    s.save_to_path(&path).unwrap();
+    let written = merged(&s, &fs::read_to_string(&path).unwrap());
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(written.get("storageHealth").is_some());
     assert!(written.get("storageHealthIdentity").is_some());
     assert!(written.get("storageSmart").is_none());
@@ -709,47 +673,13 @@ mod tests {
   }
 
   #[test]
-  fn save_refuses_to_overwrite_corrupted_existing_file() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("settings.json");
-    fs::write(&path, "this is not json").unwrap();
+  fn merging_into_an_empty_document_writes_every_core_section() {
+    let written = merged(&CoreSettings::default(), "{}");
 
-    let s = CoreSettings::default();
-    let err = s.save_to_path(&path).expect_err("must refuse to overwrite");
-    assert!(err.contains("invalid JSON"), "unexpected error: {err}");
-
-    // The on-disk content must be left untouched so a human can inspect /
-    // recover it instead of losing App-owned keys to a silent reset.
-    assert_eq!(fs::read_to_string(&path).unwrap(), "this is not json");
-  }
-
-  #[test]
-  fn save_refuses_when_existing_file_is_not_an_object() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("settings.json");
-    fs::write(&path, "[1, 2, 3]").unwrap();
-
-    let s = CoreSettings::default();
-    let err = s
-      .save_to_path(&path)
-      .expect_err("must refuse non-object root");
-    assert!(err.contains("JSON object"), "unexpected error: {err}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), "[1, 2, 3]");
-  }
-
-  #[test]
-  fn save_creates_file_and_parent_when_missing() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("nested").join("settings.json");
-    let s = CoreSettings::default();
-    s.save_to_path(&path).unwrap();
-
-    assert!(path.exists());
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(written.get("hardwareArchive").is_some());
     assert!(written.get("storageHealth").is_some());
     assert!(written.get("storageHealthIdentity").is_some());
+    assert!(written.get("environmentalSensors").is_some());
   }
 
   #[test]
@@ -776,7 +706,7 @@ mod tests {
         switchbot_meter_device: Some("PeripheralId(AA:BB:CC:DD:A1:B2)".to_string()),
       },
     };
-    s.save_to_path(&path).unwrap();
+    write_json(&path, &merged(&s, "{}"));
     let loaded = CoreSettings::load_from_path(&path).unwrap();
     assert_eq!(s, loaded);
   }
@@ -786,7 +716,7 @@ mod tests {
   /// with the backend-aware default filled in; saving only the identity
   /// section afterward must leave `retentionDays` absent from disk.
   #[test]
-  fn saving_only_the_identity_section_leaves_an_unsaved_retention_value_unsaved() {
+  fn merging_only_the_identity_section_leaves_an_unsaved_retention_value_unsaved() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
     fs::write(&path, r#"{"hardwareArchive": {"enabled": true}}"#).unwrap();
@@ -802,10 +732,9 @@ mod tests {
     );
     assert!(s.ensure_storage_health_identity_key().unwrap());
 
-    s.save_identity_only_to_path(&path).unwrap();
+    let written = merged_identity(&s, &fs::read_to_string(&path).unwrap());
+    write_json(&path, &written);
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(
       written["hardwareArchive"].get("retentionDays").is_none(),
       "the defaulted retention value must not be persisted as if saved"
@@ -825,11 +754,11 @@ mod tests {
     );
   }
 
-  /// `save_identity_only_to_path` must not disturb an already-saved,
+  /// The identity-only merge must not disturb an already-saved,
   /// explicit `hardwareArchive` section (DP-06: a saved value is never
   /// rewritten).
   #[test]
-  fn saving_only_the_identity_section_preserves_an_already_saved_hardware_archive_section()
+  fn merging_only_the_identity_section_preserves_an_already_saved_hardware_archive_section()
    {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("settings.json");
@@ -841,10 +770,8 @@ mod tests {
 
     let mut s = CoreSettings::load_from_path(&path).unwrap();
     assert!(s.ensure_storage_health_identity_key().unwrap());
-    s.save_identity_only_to_path(&path).unwrap();
+    let written = merged_identity(&s, &fs::read_to_string(&path).unwrap());
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
       written["hardwareArchive"]["retentionDays"].as_u64(),
       Some(7)
@@ -852,16 +779,11 @@ mod tests {
   }
 
   #[test]
-  fn saving_only_the_identity_section_creates_the_file_when_missing() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("settings.json");
-
+  fn merging_only_the_identity_section_into_an_empty_document_writes_nothing_else() {
     let mut s = CoreSettings::default();
     assert!(s.ensure_storage_health_identity_key().unwrap());
-    s.save_identity_only_to_path(&path).unwrap();
+    let written = merged_identity(&s, "{}");
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(written["storageHealthIdentity"]["hashKey"].is_string());
     assert!(written.get("hardwareArchive").is_none());
   }
@@ -877,10 +799,9 @@ mod tests {
     )
     .unwrap();
     s.storage_health.enabled = !s.storage_health.enabled;
-    s.save_to_path(&path).unwrap();
+    let written = merged(&s, "{}");
+    write_json(&path, &written);
 
-    let written: serde_json::Value =
-      serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(written["hardwareArchive"].get("retentionDays").is_none());
     let reloaded = CoreSettings::load_from_path_with_retention_default(
       &path,
@@ -901,7 +822,7 @@ mod tests {
     let mut s = CoreSettings::default();
     s.hardware_archive.retention_days =
       RetentionDays::Chosen(HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS);
-    s.save_to_path(&path).unwrap();
+    write_json(&path, &merged(&s, "{}"));
 
     let reloaded = CoreSettings::load_from_path_with_retention_default(
       &path,
@@ -930,7 +851,7 @@ mod tests {
       )
       .unwrap();
       s.storage_health.enabled = !s.storage_health.enabled;
-      s.save_to_path(&path).unwrap();
+      write_json(&path, &merged(&s, document));
 
       let reloaded = CoreSettings::load_from_path_with_retention_default(
         &path,
