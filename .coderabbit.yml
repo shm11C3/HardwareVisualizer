@@ -12,9 +12,9 @@ reviews:
     drafts: false
     base_branches:
       - "develop"
-    ignore_usernames:
-      - "dependabot[bot]"
-      - "github-actions[bot]"
-      - "hardwarevisualizerappmanager[bot]"
+    # No ignore_usernames: CodeRabbit applies that author filter before label matching, so it
+    # would silently skip the labelled reviews review-orchestrator requests on Dependabot or
+    # app-authored PRs (e.g. L4 workflow updates). With automatic review off, nothing is
+    # reviewed without the label anyway.
 
   request_changes_workflow: true
