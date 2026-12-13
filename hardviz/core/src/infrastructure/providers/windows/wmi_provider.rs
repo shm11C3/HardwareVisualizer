@@ -104,19 +104,38 @@ struct Win32PhysicalMemoryArray {
 /// ## Get memory information
 ///
 pub async fn query_memory_info() -> Result<MemoryInfo, String> {
-  let physical_memory: Vec<Win32PhysicalMemory> = wmi_query_in_thread(
+  memory_info_off_runtime(query_memory_tables).await
+}
+
+/// The memory module and memory array rows `query_memory_info` reads.
+type MemoryTables = (Vec<Win32PhysicalMemory>, Vec<Win32PhysicalMemoryArray>);
+
+/// Run both WMI queries. Each waits for its worker thread's result.
+fn query_memory_tables() -> Result<MemoryTables, String> {
+  let physical_memory = wmi_query_in_thread(
     "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
       .to_string(),
   )?;
+  let physical_memory_array = wmi_query_in_thread(
+    "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".to_string(),
+  )?;
+  Ok((physical_memory, physical_memory_array))
+}
 
-  let physical_memory_array: Vec<Win32PhysicalMemoryArray> =
-    tokio::task::spawn_blocking(|| {
-      wmi_query_in_thread(
-        "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".to_string(),
-      )
-    })
-    .await
-    .map_err(|e| format!("Join error: {e}"))??;
+/// Read the memory tables on the blocking pool and summarise them. The
+/// module query used to wait for its WMI thread on a runtime worker, which
+/// held up the tasks queued on that worker until WMI answered (#1937). A
+/// panic in `query` is raised again here.
+async fn memory_info_off_runtime(
+  query: fn() -> Result<MemoryTables, String>,
+) -> Result<MemoryInfo, String> {
+  let (physical_memory, physical_memory_array) =
+    match tokio::task::spawn_blocking(query).await {
+      Ok(tables) => tables?,
+      Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+      // Only a runtime shutting down cancels a blocking task.
+      Err(_) => return Err("The runtime shut down before WMI answered".to_string()),
+    };
 
   log_debug!(
     &format!("mem info: {physical_memory:?}"),
@@ -447,6 +466,50 @@ fn describe_memory_type_with_fallback(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  static RELEASE_SLOW_QUERY: Mutex<Option<Receiver<()>>> = Mutex::new(None);
+
+  /// Stands in for a slow WMI answer: it returns once a task on the
+  /// caller's runtime signals, or fails after 5 s if that task never runs.
+  fn slow_memory_tables() -> Result<MemoryTables, String> {
+    let release = RELEASE_SLOW_QUERY.lock().unwrap().take().unwrap();
+    release
+      .recv_timeout(Duration::from_secs(5))
+      .map_err(|_| "the runtime stayed blocked until the query gave up".to_string())?;
+    let module = Win32PhysicalMemory {
+      capacity: 16 * 1024 * 1024 * 1024,
+      speed: 6000,
+      memory_type: Some(0),
+      smbios_memory_type: Some(34),
+    };
+    let array = Win32PhysicalMemoryArray {
+      memory_devices: Some(4),
+    };
+    Ok((vec![module], vec![array]))
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn memory_query_lets_other_tasks_run_while_wmi_answers() {
+    let (release_tx, release_rx) = channel::<()>();
+    RELEASE_SLOW_QUERY.lock().unwrap().replace(release_rx);
+
+    let (info, ()) = tokio::join!(memory_info_off_runtime(slow_memory_tables), async {
+      // A query that already gave up has dropped its receiver.
+      let _ = release_tx.send(());
+    });
+
+    let info = info.unwrap();
+    assert_eq!((info.memory_count, info.total_slots), (1, 4));
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  #[should_panic(expected = "WMI query panicked")]
+  async fn memory_query_panic_reaches_the_caller() {
+    fn panicking_query() -> Result<MemoryTables, String> {
+      panic!("WMI query panicked");
+    }
+    let _ = memory_info_off_runtime(panicking_query).await;
+  }
 
   // ── format_wmi_datetime ──
 
