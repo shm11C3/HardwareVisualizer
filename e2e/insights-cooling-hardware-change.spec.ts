@@ -299,7 +299,7 @@ test.describe("cooling hardware change comparison", () => {
     );
   });
 
-  test("compares the Thermal Delta when one ambient sensor covers both periods", async ({
+  test("compares the Thermal Delta beside CPU temperature when one ambient sensor covers both periods", async ({
     page,
   }) => {
     await openCoolingTab(
@@ -307,9 +307,12 @@ test.describe("cooling hardware change comparison", () => {
       "/?hardwareChanges=recorded&hardwareChangeAmbient=sameSource",
     );
     await compareChange(page, /Fans/);
-    await expect(
-      page.getByTestId("hardware-change-comparison-table"),
-    ).toContainText("Above ambient temperature (Room sensor)");
+    const tables = page.getByTestId("hardware-change-comparison-table");
+    await expect(tables).toHaveCount(2);
+    await expect(tables.first()).toContainText(
+      "Above ambient temperature (Room sensor)",
+    );
+    await expect(tables.last()).toContainText("CPU temperature");
     await expect(
       page.getByTestId("hardware-change-comparison-no-ambient"),
     ).toHaveCount(0);

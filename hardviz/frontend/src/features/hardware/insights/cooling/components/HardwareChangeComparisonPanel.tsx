@@ -352,7 +352,7 @@ const ComparedTables = ({
           {t("pages.insights.cooling.hardwareChange.comparison.cpuCaveat")}
         </p>
       )}
-      {ambient.kind === "sameSource" ? (
+      {ambient.kind === "sameSource" && (
         <ComparisonTable
           title={t(
             "pages.insights.cooling.hardwareChange.comparison.thermalDeltaTitle",
@@ -364,18 +364,21 @@ const ComparedTables = ({
             ambient.requiredSampleMinutes,
           )}
         />
-      ) : (
-        <ComparisonTable
-          title={t(
-            "pages.insights.cooling.hardwareChange.comparison.absoluteTitle",
-          )}
-          rows={hardwareChangeTemperatureRows(
-            state.bands,
-            unit,
-            state.requiredSampleMinutes,
-          )}
-        />
       )}
+      {/* Always shown, beside the Thermal Delta too: a band whose ambient
+          pairing is too thin to compare can still have a comparable CPU
+          temperature, and hiding it would turn a usable reading into
+          "not enough samples". */}
+      <ComparisonTable
+        title={t(
+          "pages.insights.cooling.hardwareChange.comparison.absoluteTitle",
+        )}
+        rows={hardwareChangeTemperatureRows(
+          state.bands,
+          unit,
+          state.requiredSampleMinutes,
+        )}
+      />
     </div>
   );
 };

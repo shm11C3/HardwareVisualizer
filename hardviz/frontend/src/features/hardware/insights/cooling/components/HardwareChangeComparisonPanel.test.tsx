@@ -228,7 +228,7 @@ describe("HardwareChangeComparisonPanel", () => {
     ).toContain(`${PREFIX}.cutBy`);
   });
 
-  it("compares the Thermal Delta when one ambient source covers both windows", async () => {
+  it("compares the Thermal Delta beside CPU temperature when one ambient source covers both windows", async () => {
     mocks.getHardwareChangeComparisons.mockResolvedValue(
       ok(
         comparisons([
@@ -243,6 +243,14 @@ describe("HardwareChangeComparisonPanel", () => {
                 after: { deltaAvg: 11, sampleMinutes: 210 },
                 comparability: "comparable",
               },
+              // Too few paired minutes for the Thermal Delta, while the CPU
+              // temperature of the same band is still compared.
+              {
+                band: "low",
+                before: { deltaAvg: 25, sampleMinutes: 20 },
+                after: { deltaAvg: 22, sampleMinutes: 210 },
+                comparability: "tooFewSampleMinutes",
+              },
             ],
           }),
         ]),
@@ -251,11 +259,18 @@ describe("HardwareChangeComparisonPanel", () => {
 
     await renderPanel();
 
-    const table = screen.getByTestId("hardware-change-comparison-table");
-    expect(table.textContent).toContain(
+    const [deltaTable, absoluteTable] = screen.getAllByTestId(
+      "hardware-change-comparison-table",
+    );
+    expect(deltaTable.textContent).toContain(
       `${PREFIX}.thermalDeltaTitle:${JSON.stringify({ source: "Room" })}`,
     );
-    expect(table.textContent).toContain("−4.0°C");
+    expect(deltaTable.textContent).toContain("−4.0°C");
+    expect(deltaTable.textContent).toContain(
+      `${PREFIX}.withheld:${JSON.stringify({ before: 20, after: 210, required: 30 })}`,
+    );
+    expect(absoluteTable.textContent).toContain(`${PREFIX}.absoluteTitle`);
+    expect(absoluteTable.textContent).toContain("−5.0°C");
     expect(
       screen.queryByTestId("hardware-change-comparison-no-ambient"),
     ).toBeNull();
