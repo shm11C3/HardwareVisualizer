@@ -264,10 +264,10 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   };
   assert_eq!(comparisons.len(), 1);
   assert_eq!(comparisons[0].change_date, today);
-  assert_eq!(
+  assert!(matches!(
     comparisons[0].state,
-    hardware_change_comparison::ChangeComparisonState::Collecting
-  );
+    hardware_change_comparison::ChangeComparisonState::Collecting { .. }
+  ));
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
   assert_eq!(
