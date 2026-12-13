@@ -55,17 +55,22 @@ the records index, and state exactly when the lesson must be revalidated.
 
 ### 5. Promote To The Real Owner
 
-Use this routing:
+Use the first route that fits:
 
+- deterministic invariant -> test, lint rule, non-mutating script, hook, or CI;
+  do not also restate it in AI guidance;
+- non-obvious rule at one code site -> code comment at that site;
 - vocabulary -> `CONTEXT.md`;
 - cross-cutting decision lens -> `docs/design-principles.md`;
 - specific trade-off -> ADR;
 - current ownership/structure -> architecture doc or owner README;
-- always-on AI constraint -> root or scoped `AGENTS.md`;
-- path-specific AI constraint -> `.agents/rules/**`;
 - repeated multi-step procedure -> `.agents/skills/**`;
-- deterministic invariant -> test, non-mutating script, hook, or CI;
+- path-specific AI constraint -> the scoped `AGENTS.md` or `.agents/rules/**`;
+- cross-cutting AI constraint that needs judgment -> root `AGENTS.md`;
 - expiring/environment fact -> learning record only.
+
+Before adding a rule, search the root and scoped `AGENTS.md` files and
+`.agents/rules/**` for one that already says it, and link instead of copying.
 
 Keep hooks cheap and deterministic. They may validate paths, schemas, links,
 generated-file edit attempts, or exact dependency invariants. They must not
