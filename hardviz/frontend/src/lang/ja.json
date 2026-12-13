@@ -699,6 +699,17 @@
             "after": "変更後",
             "difference": "差",
             "withheld": "サンプル不足のため表示しません（変更前 {{before}} / {{required}} 分、変更後 {{after}} / {{required}} 分）",
+            "deltaPerWattTitle": "1 W あたりの室温との差（{{source}}）",
+            "noFit": "前後のどちらかで直線を当てはめられないため表示しません（電力や室温との差がほとんど変わらなかった場合など）",
+            "powerTitle": "CPU パッケージ電力",
+            "powerNotArchived": "この期間の CPU パッケージ電力は記録されていません。",
+            "fanTitle": "ファン回転数（{{fan}}）",
+            "fanSelect": "比較するファン",
+            "fansNotArchived": "この期間のファン回転数は記録されていません。",
+            "fansNotPaired": "マザーボードを交換したため、変更の前後でファンを対応づけていません。同じ名前でも別のヘッダーの場合があります。変更前: {{before}}。変更後: {{after}}。",
+            "fansBeforeOnly": "変更前だけに記録されたファン: {{fans}}。",
+            "fansAfterOnly": "変更後だけに記録されたファン: {{fans}}。",
+            "noFans": "なし",
             "loadFailed": "前後比較を読み込めませんでした。"
           },
           "parts": {

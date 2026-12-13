@@ -3,6 +3,7 @@ import type {
   HardwareChange,
   HardwareChangeBandComparison,
   HardwareChangeBandDeltaComparison,
+  HardwareChangeBandMetricComparison,
   HardwareChangeComparison,
   HardwareChangePart,
   TemperatureUnit,
@@ -10,6 +11,7 @@ import type {
 import {
   convertTemperatureDelta,
   formatSignedTemperatureDelta,
+  MINUS_SIGN,
 } from "./temperatureUnit";
 import { toDisplayTemperature } from "./thermalTimeline";
 
@@ -168,7 +170,9 @@ export type HardwareChangeComparisonCell =
       beforeMinutes: number;
       afterMinutes: number;
       requiredMinutes: number;
-    };
+    }
+  /** No ΔT-per-watt line could be fitted on at least one side. */
+  | { kind: "noFit" };
 
 export type HardwareChangeComparisonRow = {
   band: CoolingLoadBand;
@@ -178,10 +182,31 @@ export type HardwareChangeComparisonRow = {
 const temperatureSuffix = (unit: TemperatureUnit) =>
   unit === "C" ? "°C" : "°F";
 
+/** How one metric's readings and their difference are written. */
+type RowFormat = {
+  value: (raw: number) => string;
+  delta: (raw: number) => string;
+};
+
+/** Temperature readings in the display unit; `toDisplay` converts one. */
+const temperatureFormat = (
+  unit: TemperatureUnit,
+  toDisplay: (celsius: number) => number,
+): RowFormat => {
+  const suffix = temperatureSuffix(unit);
+  return {
+    value: (celsius) => `${toDisplay(celsius).toFixed(1)}${suffix}`,
+    delta: (celsius) =>
+      formatSignedTemperatureDelta(
+        convertTemperatureDelta(celsius, unit),
+        suffix,
+      ),
+  };
+};
+
 /**
- * A band's row from its two readings in °C, `toDisplay` converting one
- * reading into the display unit. Withheld unless Core found the band
- * comparable and both readings exist.
+ * A band's row from its two readings, written by `format`. Withheld unless
+ * Core found the band comparable and both readings exist.
  */
 const comparisonRow = (
   band: CoolingLoadBand,
@@ -189,8 +214,7 @@ const comparisonRow = (
   after: { value: number | null; sampleMinutes: number },
   comparable: boolean,
   requiredMinutes: number,
-  unit: TemperatureUnit,
-  toDisplay: (celsius: number) => number,
+  format: RowFormat,
 ): HardwareChangeComparisonRow => {
   if (!comparable || before.value == null || after.value == null) {
     return {
@@ -203,17 +227,13 @@ const comparisonRow = (
       },
     };
   }
-  const suffix = temperatureSuffix(unit);
   return {
     band,
     cell: {
       kind: "compared",
-      before: `${toDisplay(before.value).toFixed(1)}${suffix}`,
-      after: `${toDisplay(after.value).toFixed(1)}${suffix}`,
-      delta: formatSignedTemperatureDelta(
-        convertTemperatureDelta(after.value - before.value, unit),
-        suffix,
-      ),
+      before: format.value(before.value),
+      after: format.value(after.value),
+      delta: format.delta(after.value - before.value),
     },
   };
 };
@@ -237,8 +257,10 @@ export const hardwareChangeTemperatureRows = (
       },
       entry.comparability === "comparable",
       requiredMinutes,
-      unit,
-      (celsius) => toDisplayTemperature(celsius, unit) ?? celsius,
+      temperatureFormat(
+        unit,
+        (celsius) => toDisplayTemperature(celsius, unit) ?? celsius,
+      ),
     ),
   );
 
@@ -265,7 +287,83 @@ export const hardwareChangeThermalDeltaRows = (
       },
       entry.comparability === "comparable",
       requiredMinutes,
-      unit,
-      (celsius) => convertTemperatureDelta(celsius, unit),
+      temperatureFormat(unit, (celsius) =>
+        convertTemperatureDelta(celsius, unit),
+      ),
     ),
   );
+
+/** Watts, rpm or K/W with a typographic minus on a signed difference. */
+const quantityFormat = (fractionDigits: number, suffix: string): RowFormat => ({
+  value: (raw) => `${raw.toFixed(fractionDigits)}${suffix}`,
+  delta: (raw) => {
+    const rounded = Number(raw.toFixed(fractionDigits));
+    const sign = rounded < 0 ? MINUS_SIGN : "+";
+    return `${sign}${Math.abs(rounded).toFixed(fractionDigits)}${suffix}`;
+  },
+});
+
+const metricRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+  format: RowFormat,
+): HardwareChangeComparisonRow[] =>
+  bands.map((entry) =>
+    comparisonRow(
+      entry.band,
+      { value: entry.before.avg, sampleMinutes: entry.before.sampleMinutes },
+      { value: entry.after.avg, sampleMinutes: entry.after.sampleMinutes },
+      entry.comparability === "comparable",
+      requiredMinutes,
+      format,
+    ),
+  );
+
+/** The package power rows of a compared change, in watts. */
+export const hardwareChangePowerRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  metricRows(bands, requiredMinutes, quantityFormat(1, " W"));
+
+/** One fan's speed rows of a compared change, in whole rpm. */
+export const hardwareChangeFanRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  metricRows(bands, requiredMinutes, quantityFormat(0, " rpm"));
+
+/**
+ * The ΔT-per-watt rows of a compared change whose windows share one ambient
+ * source: each side's fitted slope, converted by scale only like any
+ * temperature difference. A band with no fit on a side reads `noFit`.
+ */
+export const hardwareChangeDeltaPerWattRows = (
+  bands: readonly HardwareChangeBandDeltaComparison[],
+  unit: TemperatureUnit,
+  requiredPairedMinutes: number,
+): HardwareChangeComparisonRow[] => {
+  const scale = (kelvinPerWatt: number) =>
+    convertTemperatureDelta(kelvinPerWatt, unit);
+  const suffix = unit === "C" ? " K/W" : " °F/W";
+  const base = quantityFormat(2, suffix);
+  const format: RowFormat = {
+    value: (raw) => base.value(scale(raw)),
+    delta: (raw) => base.delta(scale(raw)),
+  };
+  return bands.map(
+    ({ band, deltaPerWatt: { before, after, comparability } }) =>
+      // A side with no fit may hold many paired minutes whose readings did not
+      // vary, so it is withheld without claiming a minute count for it.
+      before == null || after == null
+        ? { band, cell: { kind: "noFit" } }
+        : comparisonRow(
+            band,
+            { value: before.slope, sampleMinutes: before.pairedMinutes },
+            { value: after.slope, sampleMinutes: after.pairedMinutes },
+            comparability === "comparable",
+            requiredPairedMinutes,
+            format,
+          ),
+  );
+};
