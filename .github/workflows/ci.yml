@@ -689,6 +689,9 @@ jobs:
           # duckdb-archive is a default feature, so this build compiles the
           # bundled DuckDB C++ sources.
           expect-cpp: "true"
+          # The App library's rustc command line is too long for sccache on
+          # Windows; see the wrap-rustc input of cache-sccache.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
           bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
           endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
