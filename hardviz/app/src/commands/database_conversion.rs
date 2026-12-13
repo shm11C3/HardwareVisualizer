@@ -219,20 +219,23 @@ mod imp {
     };
 
     let owner = app.state::<NativeLifecycleOwner>();
-    let previous_state = owner.state();
-    if owner.selected_database().is_some()
-      || matches!(previous_state, DatabaseLifecycleState::NativeAuthoritative)
-    {
+    // Check and enter `Preflight` in one transition, so a state written in
+    // between cannot be overwritten, and so the owner's `Preflight` rule
+    // keeps the write gate closed when this starts from a non-writable
+    // state (#3069).
+    let entered = owner.selected_database().is_none()
+      && owner
+        .set_state_if(
+          |state| !matches!(state, DatabaseLifecycleState::NativeAuthoritative),
+          DatabaseLifecycleState::Converting(ConversionProgress::Preflight),
+        )
+        .await;
+    if !entered {
       conversion_runtime.end_attempt();
       return Err(
         "the selected native database cannot be rebuilt from SQLite".to_owned(),
       );
     }
-    owner
-      .set_state(DatabaseLifecycleState::Converting(
-        ConversionProgress::Preflight,
-      ))
-      .await;
 
     let paths = native_paths::authority_paths();
     let workspace = native_paths::database_directory();

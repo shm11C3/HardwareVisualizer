@@ -491,7 +491,7 @@ pub fn database_writable(state: &DatabaseLifecycleState) -> bool {
   }
 }
 
-fn gate_writable_after_conditional_transition(
+fn gate_writable_after_transition(
   was_writable: bool,
   next: &DatabaseLifecycleState,
 ) -> bool {
@@ -502,8 +502,10 @@ fn gate_writable_after_conditional_transition(
   );
   // Do not reopen the dispatch write gate while optimistically entering
   // `Preflight` from a non-writable `ActionRequired` state (for example a
-  // retry from `NativeOpenFailed`) before entry inspection confirms which
-  // backend is authoritative.
+  // retry from `NativeOpenFailed`, or a rebuild from SQLite) before entry
+  // inspection confirms which backend is authoritative. Applies to every
+  // transition, conditional or not, so no caller can enter `Preflight` the
+  // other way and reopen the gate (#3069).
   next_writable && (was_writable || !is_preflight)
 }
 
@@ -513,6 +515,13 @@ fn gate_writable_after_conditional_transition(
 pub struct NativeLifecycleOwner {
   state: Mutex<DatabaseLifecycleState>,
   selected: Mutex<Option<NativeDatabase>>,
+  /// Held across a state write *and* the dispatch write-gate update that
+  /// follows it, so two concurrent transitions apply their gate updates in
+  /// the order they wrote their states. Without it, the later state could
+  /// land first in `state` and last in the gate, leaving the two out of
+  /// step (#3069). Async because the gate update can await a drain; the
+  /// `state` lock itself stays a short synchronous one for readers.
+  transitions: tokio::sync::Mutex<()>,
 }
 
 impl Default for NativeLifecycleOwner {
@@ -526,6 +535,7 @@ impl NativeLifecycleOwner {
     Self {
       state: Mutex::new(DatabaseLifecycleState::SqliteAuthoritative),
       selected: Mutex::new(None),
+      transitions: tokio::sync::Mutex::new(()),
     }
   }
 
@@ -548,10 +558,13 @@ impl NativeLifecycleOwner {
   /// method (the conversion driver) does not proceed until any in-flight
   /// cooling baseline pin or Storage Health refresh has actually finished -
   /// not merely been refused a *new* permit.
+  ///
+  /// An unconditional [`Self::set_state_if`], so it takes the same
+  /// transition lock and the same `Preflight` gate rule: entering
+  /// `Preflight` from a non-writable state keeps the gate closed whichever
+  /// method a caller uses (#3069).
   pub async fn set_state(&self, state: DatabaseLifecycleState) {
-    let writable = database_writable(&state);
-    *self.state.lock().unwrap() = state;
-    hardviz_persistence::database::dispatch::set_writable(writable).await;
+    self.set_state_if(|_| true, state).await;
   }
 
   /// Check `predicate` against the current state and, only if it holds,
@@ -582,17 +595,24 @@ impl NativeLifecycleOwner {
   /// the gate update this call performs (if any) always matches the exact
   /// transition it just made, not a value some other caller changed
   /// `next`'s inputs to in between.
+  ///
+  /// The `transitions` lock, unlike the `state` lock, is held across that
+  /// await. It is what keeps concurrent transitions' gate updates in the
+  /// order of their state writes; readers of [`Self::state`] never take it.
   pub async fn set_state_if(
     &self,
     predicate: impl FnOnce(&DatabaseLifecycleState) -> bool,
     next: DatabaseLifecycleState,
   ) -> bool {
+    // Taken before the predicate is checked and released only after the gate
+    // update, so no other transition can write its state or its gate value in
+    // between (#3069).
+    let _transition = self.transitions.lock().await;
     let gate_writable = {
       let mut guard = self.state.lock().unwrap();
       if predicate(&guard) {
         let was_writable = database_writable(&guard);
-        let gate_writable =
-          gate_writable_after_conditional_transition(was_writable, &next);
+        let gate_writable = gate_writable_after_transition(was_writable, &next);
         *guard = next;
         Some(gate_writable)
       } else {
@@ -1236,18 +1256,89 @@ mod tests {
     assert_eq!(owner.state(), DatabaseLifecycleState::NativeAuthoritative);
   }
 
+  /// #3069: the rebuild entry used plain `set_state` to enter `Preflight`,
+  /// which reopened the write gate from a non-writable state before the
+  /// preflight had checked anything. Both methods now apply the same rule.
+  #[tokio::test]
+  async fn set_state_into_preflight_from_a_non_writable_state_keeps_the_gate_closed() {
+    use hardviz_persistence::database::dispatch::acquire_write_permit;
+
+    let owner = NativeLifecycleOwner::new();
+    owner
+      .set_state(DatabaseLifecycleState::ActionRequired(
+        LifecycleIssue::NativeOpenFailed {
+          message: "could not open handle".to_string(),
+        },
+      ))
+      .await;
+    assert!(acquire_write_permit().await.is_none());
+
+    owner
+      .set_state(DatabaseLifecycleState::Converting(
+        ConversionProgress::Preflight,
+      ))
+      .await;
+    assert!(
+      acquire_write_permit().await.is_none(),
+      "entering preflight must not reopen the gate before it has checked anything"
+    );
+
+    owner
+      .set_state(DatabaseLifecycleState::Converting(
+        ConversionProgress::BuildingCandidate,
+      ))
+      .await;
+    assert!(acquire_write_permit().await.is_some());
+  }
+
+  /// #3069: concurrent transitions apply their gate updates in the order of
+  /// their state writes, so the gate always ends matching the final state.
+  #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+  async fn concurrent_transitions_leave_the_gate_matching_the_final_state() {
+    use hardviz_persistence::database::dispatch::acquire_write_permit;
+
+    let owner = std::sync::Arc::new(NativeLifecycleOwner::new());
+    for round in 0..200 {
+      let closing = {
+        let owner = std::sync::Arc::clone(&owner);
+        tokio::spawn(async move {
+          owner
+            .set_state(DatabaseLifecycleState::Converting(
+              ConversionProgress::PausingProducers,
+            ))
+            .await;
+        })
+      };
+      let opening = {
+        let owner = std::sync::Arc::clone(&owner);
+        tokio::spawn(async move {
+          owner
+            .set_state(DatabaseLifecycleState::SqliteAuthoritative)
+            .await;
+        })
+      };
+      closing.await.unwrap();
+      opening.await.unwrap();
+
+      let writable = database_writable(&owner.state());
+      assert_eq!(
+        acquire_write_permit().await.is_some(),
+        writable,
+        "round {round}: the gate must match the final state"
+      );
+    }
+  }
+
   #[test]
   fn optimistic_preflight_from_non_writable_state_keeps_write_gate_closed() {
     let preflight = DatabaseLifecycleState::Converting(ConversionProgress::Preflight);
-    assert!(gate_writable_after_conditional_transition(true, &preflight));
-    assert!(!gate_writable_after_conditional_transition(
-      false, &preflight
-    ));
-    assert!(gate_writable_after_conditional_transition(
+    assert!(gate_writable_after_transition(true, &preflight));
+    assert!(!gate_writable_after_transition(false, &preflight));
+    assert!(gate_writable_after_transition(
       false,
       &DatabaseLifecycleState::NativeAuthoritative
     ));
-    assert!(!gate_writable_after_conditional_transition(
+    assert!(!gate_writable_after_transition(
       true,
       &DatabaseLifecycleState::Converting(ConversionProgress::PausingProducers)
     ));
