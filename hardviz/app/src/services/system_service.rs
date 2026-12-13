@@ -57,8 +57,22 @@ async fn hand_off_to_restarted_process(
   spawn: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
   spawn()?;
-  let _ = workers.terminate_all().await;
+  shut_down_before_handoff(workers).await;
   Ok(())
+}
+
+/// Stop every worker and close the native database owner before this
+/// process exits for a handoff. A shutdown error is logged rather than
+/// returned: the child is already started and waits for this exit, so
+/// stopping here would strand it (#3067).
+async fn shut_down_before_handoff(workers: &WorkersState) {
+  if let Err(error) = workers.terminate_all().await {
+    crate::log_warn!(
+      "shutdown reported an error before handing off to the new process",
+      "services::system_service::shut_down_before_handoff",
+      Some(error)
+    );
+  }
 }
 
 pub async fn restart_app_elevated(
@@ -96,7 +110,7 @@ where
   .map_err(|e| {
     PlatformError::fault(format!("The elevated launch did not complete: {e}"))
   })??;
-  let _ = workers.terminate_all().await;
+  shut_down_before_handoff(workers).await;
   Ok(())
 }
 
