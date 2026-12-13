@@ -243,6 +243,11 @@ describe("hardwareChangeThermalDeltaRows", () => {
       before: { deltaAvg: 15, sampleMinutes: 210 },
       after: { deltaAvg: 11, sampleMinutes: 210 },
       comparability: "comparable",
+      deltaPerWatt: {
+        before: null,
+        after: null,
+        comparability: "tooFewSampleMinutes",
+      },
     };
 
     expect(hardwareChangeThermalDeltaRows([delta], "F", 30)[0].cell).toEqual({
