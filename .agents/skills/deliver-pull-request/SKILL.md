@@ -69,7 +69,7 @@ Separate discovery from verification so review converges on approval.
 
 1. Let the configured automatic reviewers perform one primary review of the
    published change. CodeRabbit does not review automatically: when
-   review-orchestrator labels the PR `risk:L3` or `risk:L4`, request its
+   review-orchestrator labels the PR `review:L3` or `review:L4`, request its
    primary review once with `@coderabbitai review`. Lower levels need no
    CodeRabbit review.
 2. Collect automatic and human feedback before editing and keep a working
