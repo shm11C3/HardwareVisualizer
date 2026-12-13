@@ -103,18 +103,48 @@ pub fn on_second_instance(app: &tauri::AppHandle) {
 }
 
 /// Hook into app-level runtime events that affect the main window lifecycle.
+///
+/// Every process exit Tauri runs reaches `ExitRequested` first: the OS or
+/// menu quit, the last window closing, and every `app.exit` call. An exit
+/// that arrives before the workers and the native database owner have shut
+/// down is held back here and only let through once
+/// [`prepare_for_process_shutdown`] has finished (#3067), so no path needs to
+/// remember to shut down before exiting. A path that already shut down - a
+/// quit, a restart handoff, an updater handoff - exits at once.
 pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
-  #[cfg(target_os = "macos")]
-  if let tauri::RunEvent::Reopen {
-    has_visible_windows: false,
-    ..
-  } = event
-  {
-    restore_main_window(app);
+  match event {
+    // `AppHandle::restart` cannot be held back (Tauri ignores
+    // `prevent_exit` for it), so it is left alone; nothing here calls it.
+    tauri::RunEvent::ExitRequested { code, api, .. }
+      if code != Some(tauri::RESTART_EXIT_CODE) =>
+    {
+      if exit_must_wait_for_shutdown(app) {
+        api.prevent_exit();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+          exit_after_shutdown(app, code.unwrap_or(0)).await;
+        });
+      }
+    }
+    #[cfg(target_os = "macos")]
+    tauri::RunEvent::Reopen {
+      has_visible_windows: false,
+      ..
+    } => {
+      restore_main_window(app);
+    }
+    _ => {}
   }
+}
 
-  #[cfg(not(target_os = "macos"))]
-  let _ = (app, event);
+/// Whether an exit requested now would skip the shutdown. `false` once a
+/// shutdown has finished, whatever its result, so the exit that follows it
+/// is never held back twice; also `false` before the workers are managed,
+/// since nothing has started that needs stopping.
+fn exit_must_wait_for_shutdown(app: &AppHandle) -> bool {
+  app
+    .try_state::<WorkersState>()
+    .is_some_and(|workers| !workers.shutdown_finished())
 }
 
 pub fn restore_main_window(app: &AppHandle) {
@@ -333,14 +363,21 @@ fn read_close_to_tray_settings(app: &AppHandle) -> CloseToTraySettings {
 ///    are flushed before that close.
 /// 3. `app.exit(0)`.
 pub async fn request_quit(app: AppHandle) {
+  exit_after_shutdown(app, 0).await;
+}
+
+/// The one exit path: shut down, then exit with `code`. A shutdown error is
+/// logged and the process still exits, since process exit releases whatever
+/// handle is left and the next startup rechecks durable state.
+async fn exit_after_shutdown(app: AppHandle, code: i32) {
   if let Err(error) = prepare_for_process_shutdown(&app).await {
     log_warn!(
       &format!("failed to prepare the app for process shutdown: {error}"),
-      "lifecycle::request_quit",
+      "lifecycle::exit_after_shutdown",
       Some(error.clone())
     );
   }
-  app.exit(0);
+  app.exit(code);
 }
 
 /// Stop App workers and the native database owner before an updater handoff.

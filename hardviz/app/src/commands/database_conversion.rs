@@ -191,18 +191,21 @@ mod imp {
           "commands::database_conversion::start_database_conversion",
           None::<&str>
         );
-        // `terminate_all` waits for every producer and the dispatch owner to
-        // close before Tauri starts the replacement process. Even if native
-        // close reports an error, process exit releases any remaining handle
-        // and the next startup rechecks durable authority.
-        if let Err(error) = workers.terminate_all().await {
+        // The shared restart handoff (#3067): the replacement waits for this
+        // process to exit (`--wait-for-parent`), so on Windows it is not
+        // taken for a second instance by the dying parent, and every producer
+        // and the dispatch owner close before this process exits. Even if
+        // native close reports an error, process exit releases any remaining
+        // handle and the next startup rechecks durable authority.
+        if let Err(error) =
+          crate::services::system_service::restart_app(&app_for_task).await
+        {
           log_error!(
-            "native database shutdown reported an error before recovery restart",
+            "recovery restart could not start the replacement process",
             "commands::database_conversion::start_database_conversion",
             Some(error)
           );
         }
-        app_for_task.restart();
       }
     });
 
