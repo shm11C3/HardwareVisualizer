@@ -565,19 +565,6 @@ pub struct RollupProgress {
   /// with a hardware archive minute that carries a CPU usage reading, or
   /// `None` when none do - see [`covariate_rollup_is_behind`].
   pub last_covariate_archive_date: Option<NaiveDate>,
-  /// How far the native-only per-band power and fan projection has got
-  /// (#2543 slice 3), or that it does not exist because SQLite answers.
-  pub band_power_fan: NativeProjectionProgress,
-}
-
-/// How far a native-only rollup projection has got. While SQLite is
-/// authoritative the projection has no table, so it is never behind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NativeProjectionProgress {
-  #[default]
-  NotAvailable,
-  /// The latest day it holds a row for, `None` while it holds none.
-  Through(Option<NaiveDate>),
 }
 
 /// Where the catch-up must resume from, given how far each rollup
@@ -611,7 +598,6 @@ pub fn rollup_catch_up_cursor(progress: RollupProgress) -> Option<NaiveDate> {
     fan_rollup_resume(progress),
     ambient_rollup_resume(progress),
     covariate_rollup_resume(progress),
-    band_power_fan_rollup_resume(progress),
   ]
   .into_iter()
   .reduce(earlier_resume)
@@ -716,28 +702,42 @@ fn ambient_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
   }
 }
 
-/// Where the native-only per-band power and fan projection needs the
-/// catch-up to resume from, or `last_daily_date` when it has kept up
-/// (#2543 slice 3).
+/// Where the native-only per-band power and fan backfill starts (#2543
+/// slice 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionBackfill {
+  UpToDate,
+  /// Backfill the days after this one.
+  AfterDay(NaiveDate),
+  /// The projection holds no row yet: backfill every archived day.
+  FromEarliestArchivedDay,
+}
+
+/// Whether the per-band power and fan projection must be backfilled, given
+/// the latest day it holds a row for and the latest completed day the
+/// archive holds a minute it could file a row from
+/// (`max_classifiable_archive_timestamp_before`).
 ///
-/// The projection is added to a native database that has already
-/// summarized through yesterday (and to every database a conversion
-/// selects, since native-only tables start empty), so without this the
-/// before/after comparison would have no power or fan rows for any day the
-/// one-minute archive still holds. Behind is claimed only when the archive
-/// holds a completed day with power or a fan reading that the projection
-/// does not reach, so a machine with neither never rewinds.
-fn band_power_fan_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
-  let NativeProjectionProgress::Through(recorded) = progress.band_power_fan else {
-    return progress.last_daily_date;
-  };
-  let archived = progress
-    .last_powered_archive_date
-    .max(progress.last_fanned_archive_date);
-  match (archived, recorded) {
-    (Some(archived), Some(recorded)) if recorded < archived => Some(recorded),
-    (Some(_), None) => None,
-    _ => progress.last_daily_date,
+/// The projection arrives on a native database that has summarized through
+/// yesterday, and on every database a conversion selects (native-only
+/// tables start empty), so without a backfill the comparison would have no
+/// power or fan rows for any day the one-minute archive still holds. It is a
+/// pass of its own rather than a rewind of the shared cursor: re-rolling
+/// those days in full would overwrite the other projections with whatever
+/// part of the oldest day the archive still holds. The evidence is the
+/// fold's own row gate, so a day it can never fill is never chased, and a
+/// machine with neither power nor fans never backfills.
+pub fn band_power_fan_backfill(
+  recorded: Option<NaiveDate>,
+  archived: Option<NaiveDate>,
+) -> ProjectionBackfill {
+  match (recorded, archived) {
+    (_, None) => ProjectionBackfill::UpToDate,
+    (None, Some(_)) => ProjectionBackfill::FromEarliestArchivedDay,
+    (Some(recorded), Some(archived)) if recorded < archived => {
+      ProjectionBackfill::AfterDay(recorded)
+    }
+    (Some(_), Some(_)) => ProjectionBackfill::UpToDate,
   }
 }
 
@@ -879,13 +879,10 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       )
       .await?
       .map(utc_to_local_date),
-    band_power_fan: match dispatch::cooling_band_power_fan_daily_summary::max_summarized_date()
-      .await?
-    {
-      dispatch::NativeOnly::Available(latest) => NativeProjectionProgress::Through(latest),
-      dispatch::NativeOnly::NeedsNativeDatabase => NativeProjectionProgress::NotAvailable,
-    },
   });
+  // Decided before the shared pass runs: a day that pass rolls up writes
+  // this projection too, and would hide the gap behind it.
+  let band_backfill = band_power_fan_backfill_plan(&today_start).await?;
   let earliest_archived_local_date = match last_summarized_date {
     Some(_) => None,
     None => dispatch::cooling_daily_summary::earliest_archived_timestamp()
@@ -893,6 +890,7 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       .map(utc_to_local_date),
   };
 
+  backfill_band_power_fan(band_backfill, yesterday).await?;
   for date in days_to_roll_up(
     last_summarized_date,
     earliest_archived_local_date,
@@ -912,6 +910,64 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
   crate::cooling_baseline::ensure_baseline_pinned().await;
   crate::cooling_delta_baseline::ensure_delta_baseline_pinned().await;
 
+  Ok(())
+}
+
+/// The per-band power and fan backfill to run, or `UpToDate` while SQLite
+/// answers (the projection has no table there).
+async fn band_power_fan_backfill_plan(
+  today_start: &DateTime<Utc>,
+) -> Result<ProjectionBackfill, crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch::{self, NativeOnly};
+
+  let NativeOnly::Available(recorded) =
+    dispatch::cooling_band_power_fan_daily_summary::max_summarized_date().await?
+  else {
+    return Ok(ProjectionBackfill::UpToDate);
+  };
+  let archived =
+    match dispatch::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
+      today_start,
+    )
+    .await?
+    {
+      NativeOnly::Available(latest) => latest.map(utc_to_local_date),
+      NativeOnly::NeedsNativeDatabase => None,
+    };
+  Ok(band_power_fan_backfill(recorded, archived))
+}
+
+/// Fold and write only the per-band power and fan rows of the days `plan`
+/// names, through `yesterday`.
+async fn backfill_band_power_fan(
+  plan: ProjectionBackfill,
+  yesterday: NaiveDate,
+) -> Result<(), crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch;
+
+  let (after, earliest) = match plan {
+    ProjectionBackfill::UpToDate => return Ok(()),
+    ProjectionBackfill::AfterDay(day) => (Some(day), None),
+    ProjectionBackfill::FromEarliestArchivedDay => (
+      None,
+      dispatch::cooling_daily_summary::earliest_archived_timestamp()
+        .await?
+        .map(utc_to_local_date),
+    ),
+  };
+  for date in days_to_roll_up(after, earliest, yesterday) {
+    let (start, end) = local_day_utc_bounds(date);
+    let minutes =
+      dispatch::cooling_daily_summary::select_archive_minutes_for_range(&start, &end)
+        .await?;
+    let fans = dispatch::fan_archive::select_fan_minutes_for_range(&start, &end).await?;
+    let rows = crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
+      date, &minutes, &fans,
+    );
+    // `NeedsNativeDatabase` only if a conversion swapped the backend
+    // mid-pass: the next pass decides again.
+    dispatch::cooling_band_power_fan_daily_summary::persist_day(&rows).await?;
+  }
   Ok(())
 }
 
@@ -1599,66 +1655,38 @@ mod tests {
       last_ambient_archive_date: Some(day),
       last_covariate_daily_date: Some(day),
       last_covariate_archive_date: Some(day),
-      band_power_fan: NativeProjectionProgress::Through(Some(day)),
     }
   }
 
   #[test]
-  fn the_per_band_power_and_fan_projection_backfills_only_on_the_native_database() {
+  fn the_per_band_power_and_fan_backfill_follows_its_own_evidence() {
     let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
     let earlier = day - Duration::days(9);
 
-    // While SQLite answers there is no table to fill, however much power
-    // the archive holds.
+    // Empty tables and an archive with something to file: every archived
+    // day.
     assert_eq!(
-      rollup_catch_up_cursor(RollupProgress {
-        band_power_fan: NativeProjectionProgress::NotAvailable,
-        ..caught_up(day)
-      }),
-      Some(day)
+      band_power_fan_backfill(None, Some(day)),
+      ProjectionBackfill::FromEarliestArchivedDay
     );
-    // A native database that has never held a row backfills from the
-    // earliest archived day.
+    // Behind the archive: the days after the latest it holds.
     assert_eq!(
-      rollup_catch_up_cursor(RollupProgress {
-        band_power_fan: NativeProjectionProgress::Through(None),
-        ..caught_up(day)
-      }),
-      None
+      band_power_fan_backfill(Some(earlier), Some(day)),
+      ProjectionBackfill::AfterDay(earlier)
     );
-    // Behind the archive: resume from where it got to.
     assert_eq!(
-      rollup_catch_up_cursor(RollupProgress {
-        band_power_fan: NativeProjectionProgress::Through(Some(earlier)),
-        ..caught_up(day)
-      }),
-      Some(earlier)
+      band_power_fan_backfill(Some(day), Some(day)),
+      ProjectionBackfill::UpToDate
     );
-    // Fan readings alone are reason enough.
+    // A machine with nothing the fold could file never backfills, empty or
+    // not.
     assert_eq!(
-      rollup_catch_up_cursor(RollupProgress {
-        last_powered_archive_date: None,
-        band_power_fan: NativeProjectionProgress::Through(Some(earlier)),
-        ..caught_up(day)
-      }),
-      Some(earlier)
+      band_power_fan_backfill(None, None),
+      ProjectionBackfill::UpToDate
     );
-  }
-
-  #[test]
-  fn a_machine_with_no_power_or_fan_reading_never_rewinds_the_projection() {
-    let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
-
     assert_eq!(
-      rollup_catch_up_cursor(RollupProgress {
-        last_powered_daily_date: None,
-        last_powered_archive_date: None,
-        last_fanned_daily_date: None,
-        last_fanned_archive_date: None,
-        band_power_fan: NativeProjectionProgress::Through(None),
-        ..caught_up(day)
-      }),
-      Some(day)
+      band_power_fan_backfill(Some(earlier), None),
+      ProjectionBackfill::UpToDate
     );
   }
 

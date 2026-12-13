@@ -4,14 +4,18 @@
 //! `(date, band, fan_source)`.
 //!
 //! Native-only (ADR 0030), so there is no SQLite twin. Both tables are written
-//! inside the day's rollup transaction ([`super::cooling_rollup`]) and expire
-//! with the other cooling rollups.
+//! inside the day's rollup transaction ([`super::cooling_rollup`]), or alone by
+//! the backfill of days the other projections already hold ([`persist_day`]),
+//! and expire with the other cooling rollups.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::{date_key, local_retention_cutoff};
+use super::archive_sql::{
+  DATA_EPOCH_MS, FAN_EPOCH_MS, date_key, local_retention_cutoff, minute_key,
+  shifted_seconds_text,
+};
 use super::binding::required_real;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use super::stored_text;
@@ -51,6 +55,74 @@ pub async fn max_summarized_date(
       latest
         .map(|text| stored_text::date(POWER_TABLE, "date", &text))
         .transpose()
+    })
+    .await
+}
+
+/// The most recent `DATA_ARCHIVE` timestamp strictly before `before` that
+/// the fold can file a row from: a minute with a CPU usage reading that also
+/// carries package power, or has a fan reading stamped in the same minute
+/// (`cooling_band_power_fan_rollup::summarize_band_power_fan_day`).
+///
+/// Exactly the fold's row gate, so the backfill never chases a day it can
+/// never fill: a powered minute without usage, or a fan reading with no
+/// hardware minute beside it, is not evidence of a missed day. `before` is the
+/// start of today, so only completed days count.
+pub async fn max_classifiable_archive_timestamp_before(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  before: &DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, NativeDatabaseError> {
+  let before_ms = before.timestamp_millis();
+  let data_minute = minute_key(DATA_EPOCH_MS);
+  let fan_minute = minute_key(FAN_EPOCH_MS);
+  let lower = shifted_seconds_text(DATA_EPOCH_MS, -120_000);
+  let upper = shifted_seconds_text(DATA_EPOCH_MS, 120_000);
+  let sql = format!(
+    "SELECT MAX(DATA_ARCHIVE.timestamp) FROM DATA_ARCHIVE
+     WHERE {DATA_EPOCH_MS} < {before_ms}
+       AND DATA_ARCHIVE.cpu_avg IS NOT NULL
+       AND (
+         DATA_ARCHIVE.cpu_power_avg IS NOT NULL
+         OR EXISTS (
+           SELECT 1 FROM FAN_ARCHIVE
+           WHERE FAN_ARCHIVE.timestamp >= {lower}
+             AND FAN_ARCHIVE.timestamp <= {upper}
+             AND {fan_minute} = {data_minute}
+         )
+       )"
+  );
+  database
+    .request_read(cancellation, move |context| {
+      context.check_cancelled()?;
+      let latest: Option<String> = context
+        .connection()
+        .query_row(&sql, [], |row| row.get(0))
+        .map_err(|error| {
+          NativeDatabaseError::duckdb(
+            "read the latest archive minute with per-band power or fan evidence",
+            error,
+          )
+        })?;
+      latest
+        .map(|text| stored_text::datetime("DATA_ARCHIVE", "timestamp", &text))
+        .transpose()
+    })
+    .await
+}
+
+/// Write one day's rows of both tables, and nothing else: the backfill of
+/// days the other projections already summarized. Re-rolling those days in
+/// full would overwrite their summaries with whatever part of the day the
+/// archive still holds.
+pub async fn persist_day(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  summary: BandPowerFanDaySummary,
+) -> Result<(), NativeDatabaseError> {
+  database
+    .request_write(cancellation, move |context| {
+      context.with_transaction(|transaction| upsert_all_in(transaction, &summary))
     })
     .await
 }
@@ -319,11 +391,9 @@ CREATE TABLE cooling_band_fan_daily_summary (
     }
   }
 
+  /// Through the backfill's own band-only write.
   async fn write(database: &NativeDatabase, summary: BandPowerFanDaySummary) {
-    database
-      .request_write(NativeCancellation::new(), move |context| {
-        context.with_transaction(|transaction| upsert_all_in(transaction, &summary))
-      })
+    persist_day(database, NativeCancellation::new(), summary)
       .await
       .unwrap();
   }

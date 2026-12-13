@@ -1504,19 +1504,66 @@ pub mod volume_capacity {
   }
 }
 
-/// Hardware Change records (#2543), native-only (ADR 0030):
-/// `super::native_database::hardware_change` is its only engine. While SQLite
-/// answers, and in builds without `duckdb-archive`, every call answers
-/// [`NativeOnly::NeedsNativeDatabase`]; SQLite is never touched.
-///
-/// The rules live in [`crate::hardware_change`], which also holds the
-/// [`acquire_write_permit`] across each write.
-/// The native-only per-band power and fan projections (#2543 slice 3). The
-/// rows are written by [`cooling_rollup::persist_day_rollup`]; this family
-/// reads them, gives the catch-up its cursor, and expires them.
+/// The native-only per-band power and fan projections (#2543 slice 3). A new
+/// day's rows are written by [`cooling_rollup::persist_day_rollup`] with the
+/// rest of the day; this family reads them, writes the backfill of days the
+/// other projections already hold, gives that backfill its cursor and
+/// evidence, and expires the rows. While SQLite answers every read is
+/// [`NativeOnly::NeedsNativeDatabase`] and every write does nothing.
 pub mod cooling_band_power_fan_daily_summary {
   use super::*;
   use crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary;
+
+  /// The latest completed archive minute the fold can file a per-band row
+  /// from, strictly before `before`: the backfill's evidence.
+  pub async fn max_classifiable_archive_timestamp_before(
+    before: &DateTime<Utc>,
+  ) -> Result<NativeOnly<Option<DateTime<Utc>>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          before,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = before;
+        match never {}
+      }
+    }
+  }
+
+  /// Write one backfilled day's rows, and nothing else.
+  pub async fn persist_day(
+    summary: &BandPowerFanDaySummary,
+  ) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_band_power_fan_daily_summary::persist_day(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          summary.clone(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = summary;
+        match never {}
+      }
+    }
+  }
 
   /// The latest day the projection holds a row for.
   pub async fn max_summarized_date()
@@ -1581,6 +1628,13 @@ pub mod cooling_band_power_fan_daily_summary {
   }
 }
 
+/// Hardware Change records (#2543), native-only (ADR 0030):
+/// `super::native_database::hardware_change` is its only engine. While SQLite
+/// answers, and in builds without `duckdb-archive`, every call answers
+/// [`NativeOnly::NeedsNativeDatabase`]; SQLite is never touched.
+///
+/// The rules live in [`crate::hardware_change`], which also holds the
+/// [`acquire_write_permit`] across each write.
 pub mod hardware_change {
   use super::*;
   use crate::hardware_change::{HardwareChange, HardwareChangeWrite};

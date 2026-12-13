@@ -82,9 +82,7 @@ fn fit(n: u32) -> PairedFitStatistics {
   }
 }
 
-/// One rolled-up day's worth of every projection `persist_day_rollup`
-/// writes, for `date`.
-#[allow(clippy::type_complexity)]
+/// The native-only per-band power and fan rows of `date` (#2543 slice 3).
 fn band_power_fans(date: NaiveDate) -> BandPowerFanDaySummary {
   BandPowerFanDaySummary {
     power: vec![BandPowerDailySummary {
@@ -103,6 +101,9 @@ fn band_power_fans(date: NaiveDate) -> BandPowerFanDaySummary {
   }
 }
 
+/// One rolled-up day's worth of every projection `persist_day_rollup`
+/// writes, for `date`.
+#[allow(clippy::type_complexity)]
 fn rollup_for(
   date: NaiveDate,
 ) -> (

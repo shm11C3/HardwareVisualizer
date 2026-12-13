@@ -564,11 +564,15 @@ usage reading, and a fan reading counts beside the archive minute it was
 stamped in. They are folded in the same pass and written in the same native
 transaction as the other cooling projections of a day, and expire with them
 after `COOLING_DAILY_SUMMARY_RETENTION_DAYS`. While SQLite is authoritative the
-rollup writes nothing for them and the catch-up never rewinds for them. On the
-native database the catch-up cursor resumes from the latest day they cover
-whenever the archive holds a later completed day with power or a fan reading,
-so a database a conversion just selected backfills them from the one-minute
-archive.
+rollup writes nothing for them. On the native database a separate backfill
+pass, decided before the shared catch-up runs, folds and writes only these
+tables for the days after the latest one they cover, whenever the archive
+holds a later completed minute the fold can file: CPU usage plus package power
+or a fan reading stamped in the same minute. It never rewinds the shared
+cursor, because re-rolling those days in full would overwrite the other
+projections with whatever part of the oldest day the archive still holds. A
+database a conversion just selected backfills them from the one-minute
+archive this way.
 
 Storage Health Records are intentionally retained separately from the
 Hardware Archive. Dashboard display can use the latest record and recent
