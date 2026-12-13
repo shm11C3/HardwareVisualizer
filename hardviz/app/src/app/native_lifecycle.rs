@@ -522,6 +522,11 @@ pub struct NativeLifecycleOwner {
   /// step (#3069). Async because the gate update can await a drain; the
   /// `state` lock itself stays a short synchronous one for readers.
   transitions: tokio::sync::Mutex<()>,
+  /// The gate value this owner last passed to `dispatch::set_writable`,
+  /// written under `transitions`. Tests assert on it instead of on the
+  /// process-wide gate, which every other test's owner also drives.
+  #[cfg(test)]
+  applied_gate: Mutex<Option<bool>>,
 }
 
 impl Default for NativeLifecycleOwner {
@@ -536,7 +541,15 @@ impl NativeLifecycleOwner {
       state: Mutex::new(DatabaseLifecycleState::SqliteAuthoritative),
       selected: Mutex::new(None),
       transitions: tokio::sync::Mutex::new(()),
+      #[cfg(test)]
+      applied_gate: Mutex::new(None),
     }
+  }
+
+  /// The gate value this owner's last transition applied, if any.
+  #[cfg(test)]
+  fn applied_gate(&self) -> Option<bool> {
+    *self.applied_gate.lock().unwrap()
   }
 
   /// Not read anywhere yet outside this module's own tests: the #2136
@@ -621,6 +634,10 @@ impl NativeLifecycleOwner {
     };
     if let Some(gate_writable) = gate_writable {
       hardviz_persistence::database::dispatch::set_writable(gate_writable).await;
+      #[cfg(test)]
+      {
+        *self.applied_gate.lock().unwrap() = Some(gate_writable);
+      }
       true
     } else {
       false
@@ -1259,10 +1276,12 @@ mod tests {
   /// #3069: the rebuild entry used plain `set_state` to enter `Preflight`,
   /// which reopened the write gate from a non-writable state before the
   /// preflight had checked anything. Both methods now apply the same rule.
+  ///
+  /// Asserts on the gate value this owner applied, not on the process-wide
+  /// gate, so other tests' owners driving that gate in parallel threads
+  /// cannot change what this test observes.
   #[tokio::test]
   async fn set_state_into_preflight_from_a_non_writable_state_keeps_the_gate_closed() {
-    use hardviz_persistence::database::dispatch::acquire_write_permit;
-
     let owner = NativeLifecycleOwner::new();
     owner
       .set_state(DatabaseLifecycleState::ActionRequired(
@@ -1271,15 +1290,16 @@ mod tests {
         },
       ))
       .await;
-    assert!(acquire_write_permit().await.is_none());
+    assert_eq!(owner.applied_gate(), Some(false));
 
     owner
       .set_state(DatabaseLifecycleState::Converting(
         ConversionProgress::Preflight,
       ))
       .await;
-    assert!(
-      acquire_write_permit().await.is_none(),
+    assert_eq!(
+      owner.applied_gate(),
+      Some(false),
       "entering preflight must not reopen the gate before it has checked anything"
     );
 
@@ -1288,15 +1308,15 @@ mod tests {
         ConversionProgress::BuildingCandidate,
       ))
       .await;
-    assert!(acquire_write_permit().await.is_some());
+    assert_eq!(owner.applied_gate(), Some(true));
   }
 
   /// #3069: concurrent transitions apply their gate updates in the order of
   /// their state writes, so the gate always ends matching the final state.
+  /// Like the test above, it reads the gate value this owner applied rather
+  /// than the process-wide gate.
   #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
   async fn concurrent_transitions_leave_the_gate_matching_the_final_state() {
-    use hardviz_persistence::database::dispatch::acquire_write_permit;
-
     let owner = std::sync::Arc::new(NativeLifecycleOwner::new());
     for round in 0..200 {
       let closing = {
@@ -1322,8 +1342,8 @@ mod tests {
 
       let writable = database_writable(&owner.state());
       assert_eq!(
-        acquire_write_permit().await.is_some(),
-        writable,
+        owner.applied_gate(),
+        Some(writable),
         "round {round}: the gate must match the final state"
       );
     }
