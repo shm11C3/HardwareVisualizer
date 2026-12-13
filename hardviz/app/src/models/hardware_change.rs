@@ -10,6 +10,9 @@ use hardviz_persistence::cooling_band_comparison::{
   COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES,
   COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
 };
+use hardviz_persistence::cooling_covariate_comparison::{
+  COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES, LeastSquaresFit,
+};
 use hardviz_persistence::database::dispatch::NativeOnly;
 use hardviz_persistence::hardware_change::{
   HardwareChange as CoreHardwareChange, HardwareChangePart as CoreHardwareChangePart,
@@ -17,8 +20,9 @@ use hardviz_persistence::hardware_change::{
 };
 use hardviz_persistence::hardware_change_comparison::{
   ChangeAmbientReading, ChangeBandComparison, ChangeBandDeltaComparison,
-  ChangeComparisonState, ChangeWindow, HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
-  HardwareChangeComparison as CoreHardwareChangeComparison,
+  ChangeBandMetricComparison, ChangeComparisonState, ChangeDeltaPerWatt, ChangeFans,
+  ChangePower, ChangeWindow, HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+  HardwareChangeComparison as CoreHardwareChangeComparison, MetricWindowSummary,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -216,6 +220,7 @@ pub struct HardwareChangeBandDeltaComparison {
   pub before: CoolingBandDeltaWindowSummary,
   pub after: CoolingBandDeltaWindowSummary,
   pub comparability: CoolingBandComparability,
+  pub delta_per_watt: HardwareChangeDeltaPerWatt,
 }
 
 impl From<ChangeBandDeltaComparison> for HardwareChangeBandDeltaComparison {
@@ -225,11 +230,158 @@ impl From<ChangeBandDeltaComparison> for HardwareChangeBandDeltaComparison {
       before: value.before.into(),
       after: value.after.into(),
       comparability: value.comparability.into(),
+      delta_per_watt: value.delta_per_watt.into(),
     }
   }
 }
 
-/// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and Core's paired-minute minimum; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
+/// One band's ΔT per watt on each side of a change: the slope (kelvin per watt) of the Thermal Delta fitted against package power, with the paired minutes it was fitted over, or null when that side has no fit. `comparability` is `tooFewSampleMinutes` unless both sides have a fit over at least the comparison's `deltaPerWattRequiredPairedMinutes`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeDeltaPerWatt {
+  pub before: Option<HardwareChangeFit>,
+  pub after: Option<HardwareChangeFit>,
+  pub comparability: CoolingBandComparability,
+}
+
+/// A fitted slope and the paired minutes behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeFit {
+  pub slope: f32,
+  pub paired_minutes: u32,
+}
+
+impl From<ChangeDeltaPerWatt> for HardwareChangeDeltaPerWatt {
+  fn from(value: ChangeDeltaPerWatt) -> Self {
+    let fit = |fit: LeastSquaresFit| HardwareChangeFit {
+      slope: fit.slope,
+      paired_minutes: fit.paired_minutes,
+    };
+    Self {
+      before: value.before.map(fit),
+      after: value.after.map(fit),
+      comparability: value.comparability.into(),
+    }
+  }
+}
+
+/// One side of a per-band power or fan comparison: the minute-weighted mean (watts, or rpm for a fan), null exactly when `sampleMinutes` is zero.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeMetricWindowSummary {
+  pub avg: Option<f32>,
+  pub sample_minutes: u32,
+}
+
+impl From<MetricWindowSummary> for HardwareChangeMetricWindowSummary {
+  fn from(value: MetricWindowSummary) -> Self {
+    Self {
+      avg: value.avg,
+      sample_minutes: value.sample_minutes,
+    }
+  }
+}
+
+/// One band's package power or one fan's speed before and after a change, under the same `requiredSampleMinutes` as the temperature.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeBandMetricComparison {
+  pub band: CoolingLoadBand,
+  pub before: HardwareChangeMetricWindowSummary,
+  pub after: HardwareChangeMetricWindowSummary,
+  pub comparability: CoolingBandComparability,
+}
+
+impl From<ChangeBandMetricComparison> for HardwareChangeBandMetricComparison {
+  fn from(value: ChangeBandMetricComparison) -> Self {
+    Self {
+      band: value.band.into(),
+      before: value.before.into(),
+      after: value.after.into(),
+      comparability: value.comparability.into(),
+    }
+  }
+}
+
+/// The package power side of a comparison: `notArchived` when neither window holds a powered minute (never zero watts), `compared` with one entry per load band otherwise.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(
+  tag = "kind",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
+pub enum HardwareChangePower {
+  NotArchived,
+  Compared {
+    bands: Vec<HardwareChangeBandMetricComparison>,
+  },
+}
+
+impl From<ChangePower> for HardwareChangePower {
+  fn from(value: ChangePower) -> Self {
+    match value {
+      ChangePower::NotArchived => Self::NotArchived,
+      ChangePower::Compared(bands) => Self::Compared {
+        bands: bands.into_iter().map(Into::into).collect(),
+      },
+    }
+  }
+}
+
+/// One fan seen on both sides of a change, compared per load band. `fanSource` is the fan's archived identifier.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeFanComparison {
+  pub fan_source: String,
+  pub bands: Vec<HardwareChangeBandMetricComparison>,
+}
+
+/// The fan side of a comparison: `notArchived` when neither window holds a fan reading; `notPaired` when the change includes the motherboard, so the same identifier before and after is a different reading and only each side's fans are listed; `paired` with every fan seen on both sides compared and the fans seen on one side only listed. Fans are in identifier order.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(
+  tag = "kind",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
+pub enum HardwareChangeFans {
+  NotArchived,
+  NotPaired {
+    before: Vec<String>,
+    after: Vec<String>,
+  },
+  Paired {
+    fans: Vec<HardwareChangeFanComparison>,
+    before_only: Vec<String>,
+    after_only: Vec<String>,
+  },
+}
+
+impl From<ChangeFans> for HardwareChangeFans {
+  fn from(value: ChangeFans) -> Self {
+    match value {
+      ChangeFans::NotArchived => Self::NotArchived,
+      ChangeFans::NotPaired { before, after } => Self::NotPaired { before, after },
+      ChangeFans::Paired {
+        fans,
+        before_only,
+        after_only,
+      } => Self::Paired {
+        fans: fans
+          .into_iter()
+          .map(|fan| HardwareChangeFanComparison {
+            fan_source: fan.fan_source,
+            bands: fan.bands.into_iter().map(Into::into).collect(),
+          })
+          .collect(),
+        before_only,
+        after_only,
+      },
+    }
+  }
+}
+
+/// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and ΔT per watt and Core's paired-minute minimums for each; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(
   tag = "kind",
@@ -242,6 +394,7 @@ pub enum HardwareChangeAmbientReading {
     source: String,
     bands: Vec<HardwareChangeBandDeltaComparison>,
     required_sample_minutes: u32,
+    delta_per_watt_required_paired_minutes: u32,
   },
   SourceDiffers {
     before: Option<String>,
@@ -257,6 +410,8 @@ impl From<ChangeAmbientReading> for HardwareChangeAmbientReading {
         source,
         bands: bands.into_iter().map(Into::into).collect(),
         required_sample_minutes: COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES,
+        delta_per_watt_required_paired_minutes:
+          COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES,
       },
       ChangeAmbientReading::SourceDiffers { before, after } => {
         Self::SourceDiffers { before, after }
@@ -284,6 +439,8 @@ pub enum HardwareChangeComparisonState {
     bands: Vec<HardwareChangeBandComparison>,
     required_sample_minutes: u32,
     ambient: HardwareChangeAmbientReading,
+    power: HardwareChangePower,
+    fans: HardwareChangeFans,
   },
 }
 
@@ -300,12 +457,16 @@ impl From<ChangeComparisonState> for HardwareChangeComparisonState {
         after,
         bands,
         ambient,
+        power,
+        fans,
       } => Self::Compared {
         before: before.into(),
         after: after.into(),
         bands: bands.into_iter().map(Into::into).collect(),
         required_sample_minutes: COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
         ambient: ambient.into(),
+        power: power.into(),
+        fans: fans.into(),
       },
     }
   }
@@ -538,6 +699,11 @@ mod tests {
             },
             after: BandDeltaWindowSummary::default(),
             comparability: BandComparability::TooFewSampleMinutes,
+            delta_per_watt: ChangeDeltaPerWatt {
+              before: None,
+              after: None,
+              comparability: BandComparability::TooFewSampleMinutes,
+            },
           }),
         ),
       };
@@ -552,6 +718,11 @@ mod tests {
         after: full,
         bands: core_bands(),
         ambient,
+        power: ChangePower::NotArchived,
+        fans: ChangeFans::NotPaired {
+          before: vec!["cpu_fan".to_owned()],
+          after: vec!["cpu_fan".to_owned()],
+        },
       });
 
       let HardwareChangeComparisonState::Compared {
@@ -559,12 +730,19 @@ mod tests {
         bands,
         required_sample_minutes,
         ambient,
+        power,
+        fans,
         ..
       } = wire
       else {
         panic!("expected a compared state");
       };
       assert_eq!(after, HardwareChangeComparisonWindow::from(full));
+      assert_eq!(power, HardwareChangePower::NotArchived);
+      assert_eq!(
+        serde_json::to_value(&fans).unwrap(),
+        json!({ "kind": "notPaired", "before": ["cpu_fan"], "after": ["cpu_fan"] })
+      );
       assert_eq!(bands.len(), 4);
       assert_eq!(bands[0].band, CoolingLoadBand::Idle);
       assert_eq!(bands[0].after.temperature_avg, Some(35.0));
@@ -576,6 +754,7 @@ mod tests {
         source,
         bands,
         required_sample_minutes,
+        delta_per_watt_required_paired_minutes,
       } = ambient
       else {
         panic!("expected a same-source reading");
@@ -589,6 +768,85 @@ mod tests {
       assert_eq!(
         required_sample_minutes,
         COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES
+      );
+      assert_eq!(
+        delta_per_watt_required_paired_minutes,
+        COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES
+      );
+      assert_eq!(bands[3].delta_per_watt.before, None);
+    }
+
+    #[test]
+    fn power_paired_fans_and_delta_per_watt_cross_with_core_values() {
+      let metric = |band, before: f32, after: f32| ChangeBandMetricComparison {
+        band,
+        before: MetricWindowSummary {
+          avg: Some(before),
+          sample_minutes: 210,
+        },
+        after: MetricWindowSummary {
+          avg: Some(after),
+          sample_minutes: 210,
+        },
+        comparability: BandComparability::Comparable,
+      };
+      let bands = |before, after| {
+        [
+          CpuLoadBand::Idle,
+          CpuLoadBand::Low,
+          CpuLoadBand::Mid,
+          CpuLoadBand::High,
+        ]
+        .map(|band| metric(band, before, after))
+      };
+
+      let power =
+        HardwareChangePower::from(ChangePower::Compared(Box::new(bands(20.0, 15.0))));
+      let fans = HardwareChangeFans::from(ChangeFans::Paired {
+        fans: vec![
+          hardviz_persistence::hardware_change_comparison::ChangeFanComparison {
+            fan_source: "cpu_fan".to_owned(),
+            bands: bands(900.0, 700.0),
+          },
+        ],
+        before_only: vec!["case_fan".to_owned()],
+        after_only: Vec::new(),
+      });
+      let fit = HardwareChangeDeltaPerWatt::from(ChangeDeltaPerWatt {
+        before: hardviz_persistence::cooling_covariate_comparison::LeastSquaresFit::from_statistics(
+          &{
+            let mut statistics =
+              hardviz_persistence::cooling_covariate_rollup::PairedFitStatistics::default();
+            statistics.push(10.0, 10.0);
+            statistics.push(20.0, 15.0);
+            statistics
+          },
+        ),
+        after: None,
+        comparability: BandComparability::TooFewSampleMinutes,
+      });
+
+      let HardwareChangePower::Compared { bands: power_bands } = power else {
+        panic!("expected compared power");
+      };
+      assert_eq!(power_bands[0].before.avg, Some(20.0));
+      assert_eq!(
+        power_bands[0].comparability,
+        CoolingBandComparability::Comparable
+      );
+      let fans = serde_json::to_value(&fans).unwrap();
+      assert_eq!(fans["kind"], "paired");
+      assert_eq!(fans["fans"][0]["fanSource"], "cpu_fan");
+      assert_eq!(fans["fans"][0]["bands"][0]["after"]["avg"], 700.0);
+      assert_eq!(fans["beforeOnly"], json!(["case_fan"]));
+      assert_eq!(fans["afterOnly"], json!([]));
+      assert_eq!(
+        serde_json::to_value(fit).unwrap(),
+        json!({
+          "before": { "slope": 0.5, "pairedMinutes": 2 },
+          "after": null,
+          "comparability": "tooFewSampleMinutes",
+        })
       );
     }
 

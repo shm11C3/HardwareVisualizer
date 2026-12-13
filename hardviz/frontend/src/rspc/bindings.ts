@@ -1209,8 +1209,8 @@ export type HardwareChange = {
 	note: string | null,
 };
 
-// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and Core's paired-minute minimum; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
-export type HardwareChangeAmbientReading = { kind: "noAmbientReading" } | { kind: "sameSource"; source: string; bands: HardwareChangeBandDeltaComparison[]; requiredSampleMinutes: number } | { kind: "sourceDiffers"; before: string | null; after: string | null };
+// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and ΔT per watt and Core's paired-minute minimums for each; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
+export type HardwareChangeAmbientReading = { kind: "noAmbientReading" } | { kind: "sameSource"; source: string; bands: HardwareChangeBandDeltaComparison[]; requiredSampleMinutes: number; deltaPerWattRequiredPairedMinutes: number } | { kind: "sourceDiffers"; before: string | null; after: string | null };
 
 // One band's absolute CPU temperature before and after a change. `comparability` is `tooFewSampleMinutes` when either side has fewer than the comparison's `requiredSampleMinutes`.
 export type HardwareChangeBandComparison = {
@@ -1226,6 +1226,15 @@ export type HardwareChangeBandDeltaComparison = {
 	before: CoolingBandDeltaWindowSummary,
 	after: CoolingBandDeltaWindowSummary,
 	comparability: CoolingBandComparability,
+	deltaPerWatt: HardwareChangeDeltaPerWatt,
+};
+
+// One band's package power or one fan's speed before and after a change, under the same `requiredSampleMinutes` as the temperature.
+export type HardwareChangeBandMetricComparison = {
+	band: CoolingLoadBand,
+	before: HardwareChangeMetricWindowSummary,
+	after: HardwareChangeMetricWindowSummary,
+	comparability: CoolingBandComparability,
 };
 
 // The before/after comparison of the Hardware Change on `changeDate` (`YYYY-MM-DD`), which belongs to neither window. `windowDays` is the length of a full window in recorded days.
@@ -1236,7 +1245,7 @@ export type HardwareChangeComparison = {
 };
 
 // Whether a comparison has its numbers yet: `evidenceExpired` when the day after the change is older than the oldest day the daily rollup keeps, so its first days after the change may be gone and nothing is compared; `collecting` while the after window is still filling (no delta exists; the after window's `recordedDays` against `windowDays` is the progress); `compared` once both windows are final.
-export type HardwareChangeComparisonState = { status: "evidenceExpired" } | { status: "collecting"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow } | { status: "compared"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow; bands: HardwareChangeBandComparison[]; requiredSampleMinutes: number; ambient: HardwareChangeAmbientReading };
+export type HardwareChangeComparisonState = { status: "evidenceExpired" } | { status: "collecting"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow } | { status: "compared"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow; bands: HardwareChangeBandComparison[]; requiredSampleMinutes: number; ambient: HardwareChangeAmbientReading; power: HardwareChangePower; fans: HardwareChangeFans };
 
 // One side of a before/after comparison (#2543). `dates` is null when no day was recorded on that side of the change; `recordedDays` counts the recorded days in it, at most the comparison's `windowDays`; `cutBy` is the `YYYY-MM-DD` date of the neighbouring Hardware Change that stopped the window short, or null when it is full or short for another reason.
 export type HardwareChangeComparisonWindow = {
@@ -1248,8 +1257,39 @@ export type HardwareChangeComparisonWindow = {
 // Every Hardware Change's before/after comparison, oldest change first, or `needsNativeDatabase` while the native database is not in use (ADR 0030).
 export type HardwareChangeComparisons = { kind: "available"; comparisons: HardwareChangeComparison[] } | { kind: "needsNativeDatabase" };
 
+// One band's ΔT per watt on each side of a change: the slope (kelvin per watt) of the Thermal Delta fitted against package power, with the paired minutes it was fitted over, or null when that side has no fit. `comparability` is `tooFewSampleMinutes` unless both sides have a fit over at least the comparison's `deltaPerWattRequiredPairedMinutes`.
+export type HardwareChangeDeltaPerWatt = {
+	before: HardwareChangeFit | null,
+	after: HardwareChangeFit | null,
+	comparability: CoolingBandComparability,
+};
+
+// One fan seen on both sides of a change, compared per load band. `fanSource` is the fan's archived identifier.
+export type HardwareChangeFanComparison = {
+	fanSource: string,
+	bands: HardwareChangeBandMetricComparison[],
+};
+
+// The fan side of a comparison: `notArchived` when neither window holds a fan reading; `notPaired` when the change includes the motherboard, so the same identifier before and after is a different reading and only each side's fans are listed; `paired` with every fan seen on both sides compared and the fans seen on one side only listed. Fans are in identifier order.
+export type HardwareChangeFans = { kind: "notArchived" } | { kind: "notPaired"; before: string[]; after: string[] } | { kind: "paired"; fans: HardwareChangeFanComparison[]; beforeOnly: string[]; afterOnly: string[] };
+
+// A fitted slope and the paired minutes behind it.
+export type HardwareChangeFit = {
+	slope: number,
+	pairedMinutes: number,
+};
+
+// One side of a per-band power or fan comparison: the minute-weighted mean (watts, or rpm for a fan), null exactly when `sampleMinutes` is zero.
+export type HardwareChangeMetricWindowSummary = {
+	avg: number | null,
+	sampleMinutes: number,
+};
+
 // A part of the machine a Hardware Change can name.
 export type HardwareChangePart = "cpu" | "motherboard" | "cooler" | "thermalPaste" | "fan" | "case" | "other";
+
+// The package power side of a comparison: `notArchived` when neither window holds a powered minute (never zero watts), `compared` with one entry per load band otherwise.
+export type HardwareChangePower = { kind: "notArchived" } | { kind: "compared"; bands: HardwareChangeBandMetricComparison[] };
 
 // The first and last recorded day of a comparison window, `YYYY-MM-DD`, inclusive.
 export type HardwareChangeWindowDates = {
