@@ -208,9 +208,9 @@ pub(crate) const COOLING_HOURLY_SUMMARY_DDL: &str =
 )";
 
 /// Create each of `tables` on `pool`.
-pub(crate) async fn create_tables(pool: &sqlx::SqlitePool, tables: &[&str]) {
+pub(crate) async fn create_tables(pool: &sqlx::SqlitePool, tables: &[&'static str]) {
   for ddl in tables {
-    sqlx::query(ddl)
+    sqlx::query(*ddl)
       .execute(pool)
       .await
       .expect("test schema DDL must apply");

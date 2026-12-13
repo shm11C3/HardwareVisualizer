@@ -481,10 +481,10 @@ async fn compare_the_surviving_rows(fixture: &NativeFixture, database: NativeDat
   let inspected = &expected_ids[expected_ids.len() - 3..];
   let written_id = inspected[0];
 
-  let expected_stamp: (String, i64) = sqlx::query(&format!(
+  let expected_stamp: (String, i64) = sqlx::query(sqlx::AssertSqlSafe(format!(
     "SELECT CAST(timestamp AS TEXT), {} FROM GPU_DATA_ARCHIVE WHERE id = ?",
     sqlite_epoch_milliseconds_of("timestamp")
-  ))
+  )))
   .bind(written_id)
   .fetch_one(&pool)
   .await
@@ -522,17 +522,18 @@ async fn compare_the_surviving_rows(fixture: &NativeFixture, database: NativeDat
     .iter()
     .flat_map(|id| std::iter::repeat(id).zip(COLUMNS))
   {
-    let expected: (String, Option<i64>, Option<f64>) = sqlx::query(&format!(
-      "SELECT typeof({name}), \
+    let expected: (String, Option<i64>, Option<f64>) =
+      sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT typeof({name}), \
        CASE WHEN typeof({name}) = 'integer' THEN {name} END, \
        CASE WHEN typeof({name}) = 'real' THEN {name} END \
        FROM GPU_DATA_ARCHIVE WHERE id = ?"
-    ))
-    .bind(written_id)
-    .fetch_one(&pool)
-    .await
-    .map(|row| (row.get(0), row.get(1), row.get(2)))
-    .unwrap();
+      )))
+      .bind(written_id)
+      .fetch_one(&pool)
+      .await
+      .map(|row| (row.get(0), row.get(1), row.get(2)))
+      .unwrap();
     let actual: (Option<String>, Option<i64>, Option<f64>) =
       if TAGGED_COLUMNS.contains(&name) {
         connection

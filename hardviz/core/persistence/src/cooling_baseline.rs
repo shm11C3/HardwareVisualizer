@@ -1008,7 +1008,7 @@ mod tests {
     ));
 
     for table in ["cooling_daily_summary", "cooling_baseline"] {
-      sqlx::query(&format!("DELETE FROM {table}"))
+      sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
         .execute(&pool)
         .await
         .unwrap();

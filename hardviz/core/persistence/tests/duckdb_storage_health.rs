@@ -480,7 +480,7 @@ async fn sqlite_devices(serials: &[&str]) -> Vec<DeviceRow> {
     "SELECT {DEVICE_COLUMNS} FROM storage_devices WHERE {} ORDER BY id",
     in_clause("id", ids.len())
   );
-  let mut query = sqlx::query(&sql);
+  let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
   for id in &ids {
     query = query.bind(id);
   }
@@ -566,7 +566,7 @@ async fn sqlite_records(serials: &[&str]) -> Vec<RecordRow> {
      WHERE {} ORDER BY device_id, date",
     in_clause("device_id", ids.len())
   );
-  let mut query = sqlx::query(&sql);
+  let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
   for id in &ids {
     query = query.bind(id);
   }
@@ -834,7 +834,7 @@ async fn duckdb_collate_nocase_is_not_sqlites_and_the_translate_key_is() {
     "SELECT display_name FROM storage_devices WHERE {scope} \
      ORDER BY display_name COLLATE NOCASE"
   );
-  let mut query = sqlx::query_scalar(&sql);
+  let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql));
   for id in &ids {
     query = query.bind(id);
   }
@@ -1230,7 +1230,7 @@ async fn nan_and_null_readings_are_the_same_absence_in_both_engines() {
             typeof(available_spare_percent)
      FROM storage_health_daily_records WHERE {scope} ORDER BY device_id"
   );
-  let mut query = sqlx::query(&sql);
+  let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
   for id in &ids {
     query = query.bind(id);
   }

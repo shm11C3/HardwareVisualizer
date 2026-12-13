@@ -130,12 +130,15 @@ mod tests {
   }
 
   /// Includes the pre-epoch instant where a hand-written formula disagrees
-  /// with SQLite.
+  /// with SQLite. The hand-written rounding gives `0`; the bundled SQLite
+  /// 3.54.1 answers `strftime('%s') = -1` and `strftime('%f') = 59.999`, so
+  /// the key is `-1`. SQLite 3.46.0 answered `%s = 0` here (key `999`), which
+  /// is why this row pins the bundled engine's answer rather than a formula.
   #[test]
   fn the_key_is_the_sqlite_adapters_answer_for_the_text_being_stored() {
     for (seconds, nanoseconds, expected_text, expected_key) in [
       (0_i64, 0_u32, "1970-01-01T00:00:00+00:00", 0_i64),
-      (-1, 999_500_000, "1969-12-31T23:59:59.999500+00:00", 999),
+      (-1, 999_500_000, "1969-12-31T23:59:59.999500+00:00", -1),
       (
         1_788_220_800,
         499_999,

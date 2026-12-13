@@ -14,6 +14,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use sqlx::SqlSafeStr;
 use sqlx::error::BoxDynError;
 use sqlx::migrate::{
   Migration as SqlxMigration, MigrationSource, MigrationType, Migrator,
@@ -55,7 +56,7 @@ impl MigrationSource<'static> for SchemaMigrationSource {
             m.version,
             m.description.into(),
             MigrationType::ReversibleUp,
-            m.sql.into(),
+            m.sql.into_sql_str(),
             false,
           )
         })

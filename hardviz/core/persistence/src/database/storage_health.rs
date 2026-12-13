@@ -118,7 +118,7 @@ async fn latest_records_from_pool(
       display_name COLLATE NOCASE
     "#
   );
-  let rows = match sqlx::query(&sql).fetch_all(pool).await {
+  let rows = match sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_all(pool).await {
     Ok(rows) => rows,
     Err(error) if is_missing_table_error(&error) => return Ok(Vec::new()),
     Err(error) => return Err(error),
@@ -142,7 +142,7 @@ async fn records_since_from_pool(
   since: NaiveDate,
 ) -> Result<Vec<StorageHealthDeviceHistory>, sqlx::Error> {
   let sql = format!("SELECT {RECORD_COLUMNS}, {HISTORY_DEVICE_COLUMNS} {HISTORY_FROM}");
-  let rows = match sqlx::query(&sql)
+  let rows = match sqlx::query(sqlx::AssertSqlSafe(sql))
     .bind(date_key(since))
     .fetch_all(pool)
     .await

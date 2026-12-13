@@ -77,8 +77,8 @@ pub(crate) async fn max_classifiable_pairable_ambient_archive_timestamp_before_f
   pool: &SqlitePool,
   before: &DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
-  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(&pairable_ambient_cursor_sql(
-    CLASSIFIABLE_PREDICATE,
+  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(sqlx::AssertSqlSafe(
+    pairable_ambient_cursor_sql(CLASSIFIABLE_PREDICATE),
   ))
   .bind(before.timestamp_millis())
   .fetch_one(pool)
@@ -371,7 +371,7 @@ pub(crate) async fn delete_old_data_from_pool(
     "cooling_fan_covariate_daily_summary",
   ] {
     let sql = preserving_delete_sql(table, "date", preserved_windows.len());
-    let mut query = sqlx::query(&sql).bind(cutoff.as_str());
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(cutoff.as_str());
     for (start, end) in preserved_windows {
       query = query
         .bind(start.format("%Y-%m-%d").to_string())
@@ -607,7 +607,7 @@ pub(crate) mod tests {
     let sql = pairable_ambient_cursor_sql(CLASSIFIABLE_PREDICATE).replace("$1", "1");
 
     let rows: Vec<(i64, i64, i64, String)> =
-      sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+      sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
         .fetch_all(&pool)
         .await
         .unwrap();

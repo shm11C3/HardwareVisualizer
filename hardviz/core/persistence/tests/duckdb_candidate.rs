@@ -422,7 +422,10 @@ async fn copy(fixture: &Fixture) -> Result<CandidateReport, CandidateError> {
   .await
 }
 
-async fn assert_refused(sql: &str, expected: impl FnOnce(&CandidateError) -> bool) {
+async fn assert_refused(
+  sql: &'static str,
+  expected: impl FnOnce(&CandidateError) -> bool,
+) {
   let fixture = seeded_source().await;
   let pool = open_pool(&fixture.source, false).await;
   sqlx::query(sql).execute(&pool).await.unwrap();
@@ -645,7 +648,10 @@ async fn count_all_rows(pool: &SqlitePool) -> u64 {
   let mut total = 0_u64;
   for table in tables {
     let sql = format!("SELECT COUNT(*) FROM \"{}\"", table.replace('"', "\"\""));
-    let count: i64 = sqlx::query_scalar(&sql).fetch_one(pool).await.unwrap();
+    let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+      .fetch_one(pool)
+      .await
+      .unwrap();
     total += u64::try_from(count).unwrap();
   }
   assert_eq!(total, 562);
@@ -750,9 +756,9 @@ async fn logical_content_hash(path: &Path) -> String {
     hasher.update(table.as_bytes());
     hasher.update(b"\n");
     let quoted_table = table.replace('"', "\"\"");
-    let columns: Vec<String> = sqlx::query_scalar(&format!(
+    let columns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
       "SELECT name FROM pragma_table_info(\"{quoted_table}\") ORDER BY cid"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -767,9 +773,9 @@ async fn logical_content_hash(path: &Path) -> String {
       })
       .collect::<Vec<_>>()
       .join(" || '|' || ");
-    let rows: Vec<String> = sqlx::query_scalar(&format!(
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
       "SELECT {projection} FROM \"{quoted_table}\" ORDER BY rowid"
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
