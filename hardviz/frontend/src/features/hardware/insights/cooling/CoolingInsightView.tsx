@@ -4,6 +4,7 @@ import { CoolingPeriodSelect } from "./components/CoolingPeriodSelect";
 import { CovariateComparisonPanel } from "./components/CovariateComparisonPanel";
 import { CoverageStrip } from "./components/CoverageStrip";
 import { HardwareChangeButton } from "./components/HardwareChangeButton";
+import { HardwareChangeComparisonPanel } from "./components/HardwareChangeComparisonPanel";
 import { HardwareChangeDialog } from "./components/HardwareChangeDialog";
 import { HardwareChangeNotice } from "./components/HardwareChangeNotice";
 import { LoadBandComparisonPanel } from "./components/LoadBandComparisonPanel";
@@ -20,7 +21,8 @@ import { useCoolingInsightPeriodPersistence } from "./hooks/useCoolingInsightPer
  * load-band comparison (#2020) - see each component's doc comment for its
  * own responsibilities. The load-vs-temperature Explorer (#2023) closes the
  * view as a collapsed secondary analysis below the comparison. Hardware
- * Changes (#2543) are recorded from the toolbar and marked on the timeline.
+ * Changes (#2543) are recorded from the toolbar, marked on the timeline, and
+ * compared before and after just above the load-band comparison.
  *
  * The view only lays the panels out. Each panel reads what it renders: a
  * read that several panels share is an atom in `store/` (the period, the
@@ -49,6 +51,7 @@ export const CoolingInsightView = () => {
       <SensorStatusNote />
       <CoverageStrip />
       <HardwareChangeNotice />
+      <HardwareChangeComparisonPanel />
       <LoadBandComparisonPanel />
       <CovariateComparisonPanel />
       <LoadTemperatureExplorerPanel />

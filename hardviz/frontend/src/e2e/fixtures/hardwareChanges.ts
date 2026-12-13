@@ -1,5 +1,10 @@
 import type {
   HardwareChange,
+  HardwareChangeAmbientReading,
+  HardwareChangeBandComparison,
+  HardwareChangeComparison,
+  HardwareChangeComparisons,
+  HardwareChangeComparisonWindow,
   HardwareChanges,
   HardwareChangeWriteOutcome,
 } from "@/rspc/bindings";
@@ -121,3 +126,165 @@ export const deleteHardwareChange = (
   state.changes.splice(index, 1);
   return "saved";
 };
+
+/** Which ambient reading the mocked comparisons carry
+ * (`?hardwareChangeAmbient=`): none by default, one source on both sides, or
+ * a different source on each side. */
+export type HardwareChangeAmbientScenario =
+  | "none"
+  | "sameSource"
+  | "sourceDiffers";
+
+/** Recorded days in a full window, as Core's
+ * `HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS`. */
+const WINDOW_DAYS = 7;
+const REQUIRED_SAMPLE_MINUTES = 30;
+
+const dayNumber = (date: string) =>
+  Date.UTC(
+    Number(date.slice(0, 4)),
+    Number(date.slice(5, 7)) - 1,
+    Number(date.slice(8, 10)),
+  ) / DAY_MS;
+
+const dayText = (day: number) =>
+  new Date(day * DAY_MS).toISOString().slice(0, 10);
+
+/** A window of `count` consecutive days starting at day `first`. */
+const mockWindow = (
+  first: number,
+  count: number,
+  cutBy: string | null,
+): HardwareChangeComparisonWindow => ({
+  dates:
+    count === 0
+      ? null
+      : { startDate: dayText(first), endDate: dayText(first + count - 1) },
+  recordedDays: count,
+  cutBy: count < WINDOW_DAYS ? cutBy : null,
+});
+
+const mockBands: HardwareChangeBandComparison[] = [
+  {
+    band: "idle",
+    before: { temperatureAvg: 41.2, sampleMinutes: 2_940 },
+    after: { temperatureAvg: 37.8, sampleMinutes: 2_760 },
+    comparability: "comparable",
+  },
+  {
+    band: "low",
+    before: { temperatureAvg: 52.4, sampleMinutes: 1_180 },
+    after: { temperatureAvg: 48.9, sampleMinutes: 1_240 },
+    comparability: "comparable",
+  },
+  {
+    band: "mid",
+    before: { temperatureAvg: 63.0, sampleMinutes: 95 },
+    after: { temperatureAvg: 60.1, sampleMinutes: 80 },
+    comparability: "comparable",
+  },
+  {
+    band: "high",
+    before: { temperatureAvg: 74.5, sampleMinutes: 40 },
+    after: { temperatureAvg: 71.0, sampleMinutes: 12 },
+    comparability: "tooFewSampleMinutes",
+  },
+];
+
+const mockAmbient = (
+  scenario: HardwareChangeAmbientScenario,
+): HardwareChangeAmbientReading => {
+  if (scenario === "sameSource") {
+    return {
+      kind: "sameSource",
+      source: "Room sensor",
+      requiredSampleMinutes: REQUIRED_SAMPLE_MINUTES,
+      bands: mockBands.map((entry) => ({
+        band: entry.band,
+        before: {
+          deltaAvg:
+            entry.before.temperatureAvg == null
+              ? null
+              : entry.before.temperatureAvg - 22.5,
+          sampleMinutes: entry.before.sampleMinutes,
+        },
+        after: {
+          deltaAvg:
+            entry.after.temperatureAvg == null
+              ? null
+              : entry.after.temperatureAvg - 21.9,
+          sampleMinutes: entry.after.sampleMinutes,
+        },
+        comparability: entry.comparability,
+      })),
+    };
+  }
+  if (scenario === "sourceDiffers") {
+    return {
+      kind: "sourceDiffers",
+      before: "Room sensor",
+      after: "Desk sensor",
+    };
+  }
+  return { kind: "noAmbientReading" };
+};
+
+/**
+ * The comparison of every record, by the same window rules as Core over a
+ * machine that recorded every day up to yesterday: seven days on each side,
+ * the change day in neither, each window cut at a neighbouring change, and
+ * the after window collecting until it is full. The band readings are the
+ * same made-up numbers for every change.
+ */
+export const hardwareChangeComparisonsAnswer = (
+  state: HardwareChangeMockState,
+  needsNativeDatabase: boolean,
+  ambient: HardwareChangeAmbientScenario,
+): HardwareChangeComparisons => {
+  if (needsNativeDatabase) {
+    return { kind: "needsNativeDatabase" };
+  }
+  const yesterday = dayNumber(localDate(1));
+  const changes = sorted(state.changes);
+  return {
+    kind: "available",
+    comparisons: changes.map((change, index) => {
+      const day = dayNumber(change.date);
+      const previous = changes[index - 1]?.date ?? null;
+      const next = changes[index + 1]?.date ?? null;
+      const beforeCount = Math.min(
+        WINDOW_DAYS,
+        previous == null ? WINDOW_DAYS : day - dayNumber(previous) - 1,
+      );
+      const afterLast = Math.min(
+        yesterday,
+        next == null ? Number.POSITIVE_INFINITY : dayNumber(next) - 1,
+      );
+      const afterCount = Math.max(0, Math.min(WINDOW_DAYS, afterLast - day));
+      const before = mockWindow(day - beforeCount, beforeCount, previous);
+      const after = mockWindow(day + 1, afterCount, next);
+      const comparison: HardwareChangeComparison = {
+        changeDate: change.date,
+        windowDays: WINDOW_DAYS,
+        state:
+          afterCount < WINDOW_DAYS && next == null
+            ? { status: "collecting", before, after }
+            : {
+                status: "compared",
+                before,
+                after,
+                bands: mockBands,
+                requiredSampleMinutes: REQUIRED_SAMPLE_MINUTES,
+                ambient: mockAmbient(ambient),
+              },
+      };
+      return comparison;
+    }),
+  };
+};
+
+/** The ambient scenario a `?hardwareChangeAmbient=` value names. */
+export const hardwareChangeAmbientScenario = (
+  value: string | null,
+): HardwareChangeAmbientScenario =>
+  value === "sameSource" || value === "sourceDiffers" ? value : "none";

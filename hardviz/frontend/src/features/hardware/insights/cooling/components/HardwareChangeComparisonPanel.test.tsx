@@ -1,0 +1,366 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { createStore, Provider } from "jotai";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  HardwareChange,
+  HardwareChangeAmbientReading,
+  HardwareChangeBandComparison,
+  HardwareChangeComparison,
+  HardwareChangeComparisons,
+  HardwareChangeComparisonWindow,
+  HardwareChanges,
+} from "@/rspc/bindings";
+import { HardwareChangeComparisonPanel } from "./HardwareChangeComparisonPanel";
+
+const mocks = vi.hoisted(() => ({
+  getHardwareChanges: vi.fn(),
+  getHardwareChangeComparisons: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) =>
+      options == null ? key : `${key}:${JSON.stringify(options)}`,
+    i18n: { language: "en" },
+  }),
+}));
+
+vi.mock("@/hooks/settings/useSettingsAtom", () => ({
+  useSettingsAtom: () => ({ settings: { temperatureUnit: "C" } }),
+}));
+
+vi.mock("@/rspc/bindings", () => ({
+  commands: mocks,
+}));
+
+const PREFIX = "pages.insights.cooling.hardwareChange.comparison";
+
+const ok = <T,>(data: T) => ({ status: "ok" as const, data });
+
+const cooler: HardwareChange = {
+  date: "2026-10-24",
+  parts: ["cooler"],
+  note: null,
+};
+
+const records = (changes: HardwareChange[]): HardwareChanges => ({
+  kind: "available",
+  earliestDate: "2025-09-20",
+  latestDate: "2026-11-30",
+  changes,
+});
+
+const window = (
+  startDate: string,
+  endDate: string,
+  recordedDays = 7,
+  cutBy: string | null = null,
+): HardwareChangeComparisonWindow => ({
+  dates: { startDate, endDate },
+  recordedDays,
+  cutBy,
+});
+
+const BEFORE = window("2026-10-17", "2026-10-23");
+const AFTER = window("2026-10-25", "2026-10-31");
+
+const bands: HardwareChangeBandComparison[] = [
+  {
+    band: "idle",
+    before: { temperatureAvg: 40, sampleMinutes: 210 },
+    after: { temperatureAvg: 35, sampleMinutes: 210 },
+    comparability: "comparable",
+  },
+  {
+    band: "high",
+    before: { temperatureAvg: 70, sampleMinutes: 45 },
+    after: { temperatureAvg: null, sampleMinutes: 12 },
+    comparability: "tooFewSampleMinutes",
+  },
+];
+
+const compared = (
+  ambient: HardwareChangeAmbientReading = { kind: "noAmbientReading" },
+  changeDate = cooler.date,
+): HardwareChangeComparison => ({
+  changeDate,
+  windowDays: 7,
+  state: {
+    status: "compared",
+    before: BEFORE,
+    after: AFTER,
+    bands,
+    requiredSampleMinutes: 30,
+    ambient,
+  },
+});
+
+const comparisons = (
+  list: HardwareChangeComparison[],
+): HardwareChangeComparisons => ({ kind: "available", comparisons: list });
+
+const flush = async () => {
+  await act(async () => {
+    for (let i = 0; i < 8; i++) {
+      await Promise.resolve();
+    }
+  });
+};
+
+const renderPanel = async () => {
+  render(
+    <Provider store={createStore()}>
+      <HardwareChangeComparisonPanel />
+    </Provider>,
+  );
+  await flush();
+};
+
+const panel = () => screen.getByTestId("hardware-change-comparison");
+
+beforeEach(() => {
+  mocks.getHardwareChanges.mockResolvedValue(ok(records([cooler])));
+  mocks.getHardwareChangeComparisons.mockResolvedValue(
+    ok(comparisons([compared()])),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("HardwareChangeComparisonPanel", () => {
+  it("renders nothing and asks for no comparison while there are no records", async () => {
+    mocks.getHardwareChanges.mockResolvedValue(ok(records([])));
+
+    await renderPanel();
+
+    expect(screen.queryByTestId("hardware-change-comparison")).toBeNull();
+    expect(mocks.getHardwareChangeComparisons).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing while the native database is not in use", async () => {
+    mocks.getHardwareChanges.mockResolvedValue(
+      ok({ kind: "needsNativeDatabase" }),
+    );
+
+    await renderPanel();
+
+    expect(screen.queryByTestId("hardware-change-comparison")).toBeNull();
+    expect(mocks.getHardwareChangeComparisons).not.toHaveBeenCalled();
+  });
+
+  it("states both windows and compares each band without a verdict", async () => {
+    await renderPanel();
+
+    expect(
+      screen.getByTestId("hardware-change-comparison-windows").textContent,
+    ).toContain(`${PREFIX}.windows:`);
+    const table = screen.getByTestId("hardware-change-comparison-table");
+    expect(table.textContent).toContain(`${PREFIX}.absoluteTitle`);
+    expect(table.textContent).toContain("40.0°C");
+    expect(table.textContent).toContain("35.0°C");
+    expect(table.textContent).toContain("−5.0°C");
+    // The high band is short of minutes after the change.
+    expect(table.textContent).toContain(
+      `${PREFIX}.withheld:${JSON.stringify({ before: 45, after: 12, required: 30 })}`,
+    );
+    // Without an ambient reading, the room-temperature caveat leads.
+    expect(
+      screen.getByTestId("hardware-change-comparison-no-ambient"),
+    ).toBeTruthy();
+  });
+
+  it("reports progress and no numbers while the after window is filling", async () => {
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          {
+            changeDate: cooler.date,
+            windowDays: 7,
+            state: {
+              status: "collecting",
+              before: BEFORE,
+              after: window("2026-10-25", "2026-10-27", 3),
+            },
+          },
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    expect(
+      screen.getByTestId("hardware-change-comparison-collecting").textContent,
+    ).toBe(`${PREFIX}.collecting:${JSON.stringify({ days: 3, required: 7 })}`);
+    expect(screen.queryByTestId("hardware-change-comparison-table")).toBeNull();
+  });
+
+  it("says why a window cut by a neighbouring change is short", async () => {
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          {
+            ...compared(),
+            state: {
+              ...(compared().state as Extract<
+                HardwareChangeComparison["state"],
+                { status: "compared" }
+              >),
+              before: window("2026-10-21", "2026-10-23", 3, "2026-10-20"),
+            },
+          },
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    expect(
+      screen.getByTestId("hardware-change-comparison-windows").textContent,
+    ).toContain(`${PREFIX}.cutBy`);
+  });
+
+  it("compares the Thermal Delta when one ambient source covers both windows", async () => {
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          compared({
+            kind: "sameSource",
+            source: "Room",
+            requiredSampleMinutes: 30,
+            bands: [
+              {
+                band: "idle",
+                before: { deltaAvg: 15, sampleMinutes: 210 },
+                after: { deltaAvg: 11, sampleMinutes: 210 },
+                comparability: "comparable",
+              },
+            ],
+          }),
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    const table = screen.getByTestId("hardware-change-comparison-table");
+    expect(table.textContent).toContain(
+      `${PREFIX}.thermalDeltaTitle:${JSON.stringify({ source: "Room" })}`,
+    );
+    expect(table.textContent).toContain("−4.0°C");
+    expect(
+      screen.queryByTestId("hardware-change-comparison-no-ambient"),
+    ).toBeNull();
+  });
+
+  it("names both sources and falls back to CPU temperature when they differ", async () => {
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          compared({ kind: "sourceDiffers", before: null, after: "Desk" }),
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    expect(
+      screen.getByTestId("hardware-change-comparison-source-differs")
+        .textContent,
+    ).toBe(
+      `${PREFIX}.sourceDiffers:${JSON.stringify({
+        before: `${PREFIX}.noSource`,
+        after: "Desk",
+      })}`,
+    );
+    expect(
+      screen.getByTestId("hardware-change-comparison-table").textContent,
+    ).toContain(`${PREFIX}.absoluteTitle`);
+  });
+
+  it("says a change whose records aged out can no longer be compared", async () => {
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          {
+            changeDate: cooler.date,
+            windowDays: 7,
+            state: { status: "evidenceExpired" },
+          },
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    expect(panel().textContent).toContain(`${PREFIX}.evidenceExpired`);
+    expect(
+      screen.queryByTestId("hardware-change-comparison-windows"),
+    ).toBeNull();
+  });
+
+  it("warns that load bands are not workloads across a CPU change", async () => {
+    mocks.getHardwareChanges.mockResolvedValue(
+      ok(records([{ ...cooler, parts: ["cpu", "cooler"] }])),
+    );
+
+    await renderPanel();
+
+    expect(panel().textContent).toContain(`${PREFIX}.cpuCaveat`);
+  });
+
+  it("shows the latest change by default", async () => {
+    const fans: HardwareChange = {
+      date: "2026-09-10",
+      parts: ["fan"],
+      note: null,
+    };
+    mocks.getHardwareChanges.mockResolvedValue(ok(records([fans, cooler])));
+    mocks.getHardwareChangeComparisons.mockResolvedValue(
+      ok(
+        comparisons([
+          {
+            changeDate: fans.date,
+            windowDays: 7,
+            state: { status: "evidenceExpired" },
+          },
+          compared(),
+        ]),
+      ),
+    );
+
+    await renderPanel();
+
+    expect(
+      screen.getByTestId("hardware-change-comparison-select"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("hardware-change-comparison-table")).toBeTruthy();
+  });
+
+  it("reports a failed read in its place and retries it", async () => {
+    mocks.getHardwareChangeComparisons
+      .mockResolvedValueOnce({ status: "error", error: "boom" })
+      .mockResolvedValue(ok(comparisons([compared()])));
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    await renderPanel();
+
+    expect(screen.queryByTestId("hardware-change-comparison")).toBeNull();
+    fireEvent.click(screen.getByRole("button"));
+    await flush();
+
+    expect(screen.getByTestId("hardware-change-comparison-table")).toBeTruthy();
+    expect(mocks.getHardwareChangeComparisons).toHaveBeenCalledTimes(2);
+    consoleError.mockRestore();
+  });
+});

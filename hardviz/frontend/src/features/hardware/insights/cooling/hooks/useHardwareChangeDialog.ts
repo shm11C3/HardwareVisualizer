@@ -2,6 +2,7 @@ import { useSetAtom } from "jotai";
 import { useCallback } from "react";
 import {
   type HardwareChangeDialogTarget,
+  hardwareChangeComparisonsAtom,
   hardwareChangeDialogAtom,
   hardwareChangesAtom,
   nextHardwareChangeOpening,
@@ -49,6 +50,14 @@ export const useCloseHardwareChangeOpening = () => {
  * read. */
 export const useRefreshHardwareChanges = () => {
   const write = useSetAtom(hardwareChangesAtom);
+  return useCallback(() => {
+    write("refresh");
+  }, [write]);
+};
+
+/** Re-reads the before/after comparisons, as the retry of a failed read. */
+export const useRefreshHardwareChangeComparisons = () => {
+  const write = useSetAtom(hardwareChangeComparisonsAtom);
   return useCallback(() => {
     write("refresh");
   }, [write]);
