@@ -18,6 +18,9 @@ import {
 import {
   formatHardwareChangeDate,
   type HardwareChangeComparisonRow,
+  hardwareChangeDeltaPerWattRows,
+  hardwareChangeFanRows,
+  hardwareChangePowerRows,
   hardwareChangeTemperatureRows,
   hardwareChangeThermalDeltaRows,
   selectHardwareChangeComparison,
@@ -352,6 +355,14 @@ const ComparedTables = ({
           {t("pages.insights.cooling.hardwareChange.comparison.cpuCaveat")}
         </p>
       )}
+      {/* After a CPU change the same load band is not the same workload, so
+          power leads: it says how much work the band now draws. */}
+      {parts.includes("cpu") && (
+        <PowerSection
+          power={state.power}
+          required={state.requiredSampleMinutes}
+        />
+      )}
       {ambient.kind === "sameSource" && (
         <ComparisonTable
           title={t(
@@ -379,6 +390,166 @@ const ComparedTables = ({
           state.requiredSampleMinutes,
         )}
       />
+      {ambient.kind === "sameSource" && (
+        <ComparisonTable
+          title={t(
+            "pages.insights.cooling.hardwareChange.comparison.deltaPerWattTitle",
+            { source: ambient.source },
+          )}
+          rows={hardwareChangeDeltaPerWattRows(
+            ambient.bands,
+            unit,
+            ambient.deltaPerWattRequiredPairedMinutes,
+          )}
+          testId="hardware-change-comparison-delta-per-watt"
+        />
+      )}
+      {!parts.includes("cpu") && (
+        <PowerSection
+          power={state.power}
+          required={state.requiredSampleMinutes}
+        />
+      )}
+      <FanSection fans={state.fans} required={state.requiredSampleMinutes} />
+    </div>
+  );
+};
+
+const PowerSection = ({
+  power,
+  required,
+}: {
+  power: ComparedState["power"];
+  required: number;
+}) => {
+  const { t } = useTranslation();
+
+  if (power.kind === "notArchived") {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="hardware-change-comparison-power-not-archived"
+      >
+        {t("pages.insights.cooling.hardwareChange.comparison.powerNotArchived")}
+      </p>
+    );
+  }
+  return (
+    <ComparisonTable
+      title={t("pages.insights.cooling.hardwareChange.comparison.powerTitle")}
+      rows={hardwareChangePowerRows(power.bands, required)}
+      testId="hardware-change-comparison-power"
+    />
+  );
+};
+
+const FanSection = ({
+  fans,
+  required,
+}: {
+  fans: ComparedState["fans"];
+  required: number;
+}) => {
+  const { t } = useTranslation();
+  const none = t("pages.insights.cooling.hardwareChange.comparison.noFans");
+  const list = (sources: readonly string[]) =>
+    sources.length === 0 ? none : sources.join(", ");
+
+  if (fans.kind === "notArchived") {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="hardware-change-comparison-fans-not-archived"
+      >
+        {t("pages.insights.cooling.hardwareChange.comparison.fansNotArchived")}
+      </p>
+    );
+  }
+  if (fans.kind === "notPaired") {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="hardware-change-comparison-fans-not-paired"
+      >
+        {t("pages.insights.cooling.hardwareChange.comparison.fansNotPaired", {
+          before: list(fans.before),
+          after: list(fans.after),
+        })}
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {fans.fans.length > 0 && (
+        <PairedFans fans={fans.fans} required={required} />
+      )}
+      {fans.beforeOnly.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "pages.insights.cooling.hardwareChange.comparison.fansBeforeOnly",
+            {
+              fans: list(fans.beforeOnly),
+            },
+          )}
+        </p>
+      )}
+      {fans.afterOnly.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t("pages.insights.cooling.hardwareChange.comparison.fansAfterOnly", {
+            fans: list(fans.afterOnly),
+          })}
+        </p>
+      )}
+    </div>
+  );
+};
+
+type PairedFan = Extract<
+  ComparedState["fans"],
+  { kind: "paired" }
+>["fans"][number];
+
+/** One table for the selected fan; the choice is UI-local state. */
+const PairedFans = ({
+  fans,
+  required,
+}: {
+  fans: readonly PairedFan[];
+  required: number;
+}) => {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState<string | null>(null);
+  const fan = fans.find((entry) => entry.fanSource === selected) ?? fans[0];
+
+  return (
+    <div className="space-y-2">
+      {fans.length > 1 && (
+        <Select value={fan.fanSource} onValueChange={setSelected}>
+          <SelectTrigger
+            className="w-[220px]"
+            aria-label={t(
+              "pages.insights.cooling.hardwareChange.comparison.fanSelect",
+            )}
+            data-testid="hardware-change-comparison-fan-select"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {fans.map((entry) => (
+              <SelectItem key={entry.fanSource} value={entry.fanSource}>
+                {entry.fanSource}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      <ComparisonTable
+        title={t("pages.insights.cooling.hardwareChange.comparison.fanTitle", {
+          fan: fan.fanSource,
+        })}
+        rows={hardwareChangeFanRows(fan.bands, required)}
+        testId="hardware-change-comparison-fan"
+      />
     </div>
   );
 };
@@ -386,19 +557,18 @@ const ComparedTables = ({
 const ComparisonTable = ({
   title,
   rows,
+  testId = "hardware-change-comparison-table",
 }: {
   title: string;
   rows: readonly HardwareChangeComparisonRow[];
+  testId?: string;
 }) => {
   const { t } = useTranslation();
   const column = (key: "band" | "before" | "after" | "difference") =>
     t(`pages.insights.cooling.hardwareChange.comparison.${key}`);
 
   return (
-    <table
-      className="w-full text-sm"
-      data-testid="hardware-change-comparison-table"
-    >
+    <table className="w-full text-sm" data-testid={testId}>
       <caption className={`${HEADING} pb-2 text-left`}>{title}</caption>
       <thead>
         <tr className="text-left text-xs text-muted-foreground">

@@ -3,6 +3,7 @@ import type {
   HardwareChange,
   HardwareChangeBandComparison,
   HardwareChangeBandDeltaComparison,
+  HardwareChangeBandMetricComparison,
   HardwareChangeComparison,
   HardwareChangePart,
   TemperatureUnit,
@@ -10,6 +11,7 @@ import type {
 import {
   convertTemperatureDelta,
   formatSignedTemperatureDelta,
+  MINUS_SIGN,
 } from "./temperatureUnit";
 import { toDisplayTemperature } from "./thermalTimeline";
 
@@ -288,3 +290,79 @@ export const hardwareChangeThermalDeltaRows = (
       ),
     ),
   );
+
+/** Watts, rpm or K/W with a typographic minus on a signed difference. */
+const quantityFormat = (fractionDigits: number, suffix: string): RowFormat => ({
+  value: (raw) => `${raw.toFixed(fractionDigits)}${suffix}`,
+  delta: (raw) => {
+    const rounded = Number(raw.toFixed(fractionDigits));
+    const sign = rounded < 0 ? MINUS_SIGN : "+";
+    return `${sign}${Math.abs(rounded).toFixed(fractionDigits)}${suffix}`;
+  },
+});
+
+const metricRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+  format: RowFormat,
+): HardwareChangeComparisonRow[] =>
+  bands.map((entry) =>
+    comparisonRow(
+      entry.band,
+      { value: entry.before.avg, sampleMinutes: entry.before.sampleMinutes },
+      { value: entry.after.avg, sampleMinutes: entry.after.sampleMinutes },
+      entry.comparability === "comparable",
+      requiredMinutes,
+      format,
+    ),
+  );
+
+/** The package power rows of a compared change, in watts. */
+export const hardwareChangePowerRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  metricRows(bands, requiredMinutes, quantityFormat(1, " W"));
+
+/** One fan's speed rows of a compared change, in whole rpm. */
+export const hardwareChangeFanRows = (
+  bands: readonly HardwareChangeBandMetricComparison[],
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  metricRows(bands, requiredMinutes, quantityFormat(0, " rpm"));
+
+/**
+ * The ΔT-per-watt rows of a compared change whose windows share one ambient
+ * source: each side's fitted slope, converted by scale only like any
+ * temperature difference. A side without a fit counts no paired minutes.
+ */
+export const hardwareChangeDeltaPerWattRows = (
+  bands: readonly HardwareChangeBandDeltaComparison[],
+  unit: TemperatureUnit,
+  requiredPairedMinutes: number,
+): HardwareChangeComparisonRow[] => {
+  const scale = (kelvinPerWatt: number) =>
+    convertTemperatureDelta(kelvinPerWatt, unit);
+  const suffix = unit === "C" ? " K/W" : " °F/W";
+  const base = quantityFormat(2, suffix);
+  const format: RowFormat = {
+    value: (raw) => base.value(scale(raw)),
+    delta: (raw) => base.delta(scale(raw)),
+  };
+  return bands.map(({ band, deltaPerWatt }) =>
+    comparisonRow(
+      band,
+      {
+        value: deltaPerWatt.before?.slope ?? null,
+        sampleMinutes: deltaPerWatt.before?.pairedMinutes ?? 0,
+      },
+      {
+        value: deltaPerWatt.after?.slope ?? null,
+        sampleMinutes: deltaPerWatt.after?.pairedMinutes ?? 0,
+      },
+      deltaPerWatt.comparability === "comparable",
+      requiredPairedMinutes,
+      format,
+    ),
+  );
+};

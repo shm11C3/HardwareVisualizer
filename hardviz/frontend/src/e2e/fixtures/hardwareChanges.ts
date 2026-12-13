@@ -1,10 +1,13 @@
 import type {
+  CoolingLoadBand,
   HardwareChange,
   HardwareChangeAmbientReading,
   HardwareChangeBandComparison,
+  HardwareChangeBandMetricComparison,
   HardwareChangeComparison,
   HardwareChangeComparisons,
   HardwareChangeComparisonWindow,
+  HardwareChangePower,
   HardwareChanges,
   HardwareChangeWriteOutcome,
 } from "@/rspc/bindings";
@@ -193,6 +196,46 @@ const mockBands: HardwareChangeBandComparison[] = [
   },
 ];
 
+/** Made-up per-band readings: each side's mean and its minutes, gated
+ * like the temperature (`REQUIRED_SAMPLE_MINUTES`). */
+const mockMetricBands = (
+  rows: [CoolingLoadBand, number, number, number, number][],
+): HardwareChangeBandMetricComparison[] =>
+  rows.map(([band, before, beforeMinutes, after, afterMinutes]) => ({
+    band,
+    before: { avg: before, sampleMinutes: beforeMinutes },
+    after: { avg: after, sampleMinutes: afterMinutes },
+    comparability:
+      beforeMinutes >= REQUIRED_SAMPLE_MINUTES &&
+      afterMinutes >= REQUIRED_SAMPLE_MINUTES
+        ? "comparable"
+        : "tooFewSampleMinutes",
+  }));
+
+const mockPower: HardwareChangePower = {
+  kind: "compared",
+  bands: mockMetricBands([
+    ["idle", 14.2, 2_940, 14.0, 2_760],
+    ["low", 28.6, 1_180, 28.1, 1_240],
+    ["mid", 61.0, 95, 60.4, 80],
+    ["high", 88.0, 40, 87.5, 12],
+  ]),
+};
+
+const mockCpuFanBands = mockMetricBands([
+  ["idle", 1_120, 2_940, 860, 2_760],
+  ["low", 1_380, 1_180, 1_010, 1_240],
+  ["mid", 1_760, 95, 1_290, 80],
+  ["high", 2_150, 40, 1_640, 12],
+]);
+
+const mockCaseFanBands = mockMetricBands([
+  ["idle", 780, 2_940, 760, 2_760],
+  ["low", 820, 1_180, 800, 1_240],
+  ["mid", 950, 95, 930, 80],
+  ["high", 1_100, 40, 1_080, 12],
+]);
+
 const mockAmbient = (
   scenario: HardwareChangeAmbientScenario,
 ): HardwareChangeAmbientReading => {
@@ -219,11 +262,24 @@ const mockAmbient = (
           sampleMinutes: entry.after.sampleMinutes,
         },
         comparability: entry.comparability,
-        deltaPerWatt: {
-          before: null,
-          after: null,
-          comparability: "tooFewSampleMinutes",
-        },
+        deltaPerWatt:
+          entry.band === "idle" || entry.band === "low"
+            ? {
+                before: {
+                  slope: 0.42,
+                  pairedMinutes: entry.before.sampleMinutes,
+                },
+                after: {
+                  slope: 0.31,
+                  pairedMinutes: entry.after.sampleMinutes,
+                },
+                comparability: "comparable",
+              }
+            : {
+                before: null,
+                after: null,
+                comparability: "tooFewSampleMinutes",
+              },
       })),
     };
   }
@@ -284,8 +340,22 @@ export const hardwareChangeComparisonsAnswer = (
                 bands: mockBands,
                 requiredSampleMinutes: REQUIRED_SAMPLE_MINUTES,
                 ambient: mockAmbient(ambient),
-                power: { kind: "notArchived" },
-                fans: { kind: "notArchived" },
+                power: mockPower,
+                fans: change.parts.includes("motherboard")
+                  ? {
+                      kind: "notPaired",
+                      before: ["CPU_FAN", "SYS_FAN1"],
+                      after: ["CPU_FAN", "SYS_FAN2"],
+                    }
+                  : {
+                      kind: "paired",
+                      fans: [
+                        { fanSource: "CPU_FAN", bands: mockCpuFanBands },
+                        { fanSource: "SYS_FAN1", bands: mockCaseFanBands },
+                      ],
+                      beforeOnly: [],
+                      afterOnly: ["PUMP"],
+                    },
               },
       };
       return comparison;

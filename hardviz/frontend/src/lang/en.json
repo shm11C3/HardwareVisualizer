@@ -699,6 +699,16 @@
             "after": "After",
             "difference": "Difference",
             "withheld": "Withheld: not enough samples (before {{before}} / {{required}} min, after {{after}} / {{required}} min)",
+            "deltaPerWattTitle": "ΔT per watt ({{source}})",
+            "powerTitle": "CPU package power",
+            "powerNotArchived": "CPU package power was not archived for these periods.",
+            "fanTitle": "Fan speed ({{fan}})",
+            "fanSelect": "Fan to compare",
+            "fansNotArchived": "Fan speed was not archived for these periods.",
+            "fansNotPaired": "The motherboard changed, so the fans are not paired across the change: the same name can be a different header. Before: {{before}}. After: {{after}}.",
+            "fansBeforeOnly": "Seen before the change only: {{fans}}.",
+            "fansAfterOnly": "Seen after the change only: {{fans}}.",
+            "noFans": "none",
             "loadFailed": "Could not load the before/after comparison."
           },
           "parts": {

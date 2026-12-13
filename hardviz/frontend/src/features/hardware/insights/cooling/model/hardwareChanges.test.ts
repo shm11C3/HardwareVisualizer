@@ -4,12 +4,16 @@ import type {
   HardwareChange,
   HardwareChangeBandComparison,
   HardwareChangeBandDeltaComparison,
+  HardwareChangeBandMetricComparison,
   HardwareChangeComparison,
   HardwareChangePart,
 } from "@/rspc/bindings";
 import {
   hardwareChangeDateState,
+  hardwareChangeDeltaPerWattRows,
+  hardwareChangeFanRows,
   hardwareChangeMarkerLabel,
+  hardwareChangePowerRows,
   hardwareChangeTemperatureRows,
   hardwareChangeThermalDeltaRows,
   placeHardwareChangeMarkers,
@@ -255,6 +259,112 @@ describe("hardwareChangeThermalDeltaRows", () => {
       before: "27.0°F",
       after: "19.8°F",
       delta: "−7.2°F",
+    });
+  });
+});
+
+describe("power, fan and ΔT-per-watt rows", () => {
+  const metric = (
+    band: CoolingLoadBand,
+    before: number | null,
+    after: number | null,
+    minutes: [number, number] = [210, 210],
+  ): HardwareChangeBandMetricComparison => ({
+    band,
+    before: { avg: before, sampleMinutes: minutes[0] },
+    after: { avg: after, sampleMinutes: minutes[1] },
+    comparability:
+      minutes[0] >= 30 && minutes[1] >= 30
+        ? "comparable"
+        : "tooFewSampleMinutes",
+  });
+
+  it("writes package power in watts with a signed difference", () => {
+    expect(
+      hardwareChangePowerRows([metric("idle", 20, 15.5)], 30)[0].cell,
+    ).toEqual({
+      kind: "compared",
+      before: "20.0 W",
+      after: "15.5 W",
+      delta: "−4.5 W",
+    });
+  });
+
+  it("writes fan speed in whole rpm", () => {
+    expect(
+      hardwareChangeFanRows([metric("idle", 912.4, 701.6)], 30)[0].cell,
+    ).toEqual({
+      kind: "compared",
+      before: "912 rpm",
+      after: "702 rpm",
+      delta: "−211 rpm",
+    });
+    expect(
+      hardwareChangeFanRows([metric("high", 1800, null, [40, 0])], 30)[0].cell,
+    ).toEqual({
+      kind: "withheld",
+      beforeMinutes: 40,
+      afterMinutes: 0,
+      requiredMinutes: 30,
+    });
+  });
+
+  it("writes ΔT per watt from each side's fit, scaled for °F", () => {
+    const band = (
+      before: { slope: number; pairedMinutes: number } | null,
+      after: { slope: number; pairedMinutes: number } | null,
+      comparability: "comparable" | "tooFewSampleMinutes",
+    ): HardwareChangeBandDeltaComparison => ({
+      band: "idle",
+      before: { deltaAvg: 15, sampleMinutes: 210 },
+      after: { deltaAvg: 11, sampleMinutes: 210 },
+      comparability: "comparable",
+      deltaPerWatt: { before, after, comparability },
+    });
+
+    expect(
+      hardwareChangeDeltaPerWattRows(
+        [
+          band(
+            { slope: 0.5, pairedMinutes: 70 },
+            { slope: 0.4, pairedMinutes: 70 },
+            "comparable",
+          ),
+        ],
+        "C",
+        60,
+      )[0].cell,
+    ).toEqual({
+      kind: "compared",
+      before: "0.50 K/W",
+      after: "0.40 K/W",
+      delta: "−0.10 K/W",
+    });
+    expect(
+      hardwareChangeDeltaPerWattRows(
+        [
+          band(
+            { slope: 0.5, pairedMinutes: 70 },
+            { slope: 0.4, pairedMinutes: 70 },
+            "comparable",
+          ),
+        ],
+        "F",
+        60,
+      )[0].cell,
+    ).toMatchObject({ before: "0.90 °F/W", after: "0.72 °F/W" });
+    // A side without a fit counts no paired minutes.
+    expect(
+      hardwareChangeDeltaPerWattRows(
+        [band({ slope: 0.5, pairedMinutes: 7 }, null, "tooFewSampleMinutes")],
+        "C",
+        60,
+      )[0].cell,
+    ).toEqual({
+      kind: "withheld",
+      beforeMinutes: 7,
+      afterMinutes: 0,
+      requiredMinutes: 60,
     });
   });
 });
