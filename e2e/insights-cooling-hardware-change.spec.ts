@@ -232,3 +232,136 @@ test.describe("cooling hardware changes", () => {
     await saveCapture(page, "insights-cooling-hardware-change-needs-native");
   });
 });
+
+const comparison = (page: Page) =>
+  page.getByTestId("hardware-change-comparison");
+
+const compareChange = async (page: Page, part: RegExp) => {
+  await page.getByTestId("hardware-change-comparison-select").click();
+  await page.getByRole("option", { name: part }).click();
+  // The list fades out; a capture taken during that would show it.
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+};
+
+/**
+ * The before/after comparison (#2543 slice 2). The mock compares every record
+ * by Core's window rules over a machine that recorded every day up to
+ * yesterday, so with the pinned clock the records compare as follows:
+ * 2025-12-06 and 2026-01-03 are compared, and 2026-01-15 (today) is still
+ * collecting.
+ */
+test.describe("cooling hardware change comparison", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(FIXED_TIME);
+    await page.setViewportSize({ width: 1280, height: 1100 });
+  });
+
+  test("shows the latest change, still collecting, and compares an earlier one", async ({
+    page,
+  }) => {
+    await openCoolingTab(page, "/?hardwareChanges=recorded");
+    await expect(comparison(page)).toBeVisible();
+    await expect(
+      page.getByTestId("hardware-change-comparison-collecting"),
+    ).toHaveText("Collecting data after the change · 0 / 7 days");
+    await expect(
+      page.getByTestId("hardware-change-comparison-table"),
+    ).toHaveCount(0);
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(
+      page,
+      "insights-cooling-hardware-change-comparison-collecting",
+    );
+
+    await compareChange(page, /Fans/);
+    const table = page.getByTestId("hardware-change-comparison-table");
+    await expect(table).toContainText("CPU temperature");
+    await expect(table).toContainText("41.2°C");
+    await expect(table).toContainText("37.8°C");
+    await expect(table).toContainText("−3.4°C");
+    await expect(table).toContainText("Withheld: not enough samples");
+    await expect(
+      page.getByTestId("hardware-change-comparison-no-ambient"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("hardware-change-comparison-windows"),
+    ).toHaveText(
+      "Before 12/27/2025–1/2/2026 vs. after 1/4/2026–1/10/2026 · change day 1/3/2026 excluded",
+    );
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(page, "insights-cooling-hardware-change-comparison");
+
+    await page.setViewportSize({ width: 800, height: 1100 });
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(
+      page,
+      "insights-cooling-hardware-change-comparison-compact",
+    );
+  });
+
+  test("compares the Thermal Delta beside CPU temperature when one ambient sensor covers both periods", async ({
+    page,
+  }) => {
+    await openCoolingTab(
+      page,
+      "/?hardwareChanges=recorded&hardwareChangeAmbient=sameSource",
+    );
+    await compareChange(page, /Fans/);
+    const tables = page.getByTestId("hardware-change-comparison-table");
+    await expect(tables).toHaveCount(2);
+    await expect(tables.first()).toContainText(
+      "Above ambient temperature (Room sensor)",
+    );
+    await expect(tables.last()).toContainText("CPU temperature");
+    await expect(
+      page.getByTestId("hardware-change-comparison-no-ambient"),
+    ).toHaveCount(0);
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(
+      page,
+      "insights-cooling-hardware-change-comparison-ambient",
+    );
+  });
+
+  test("names both sensors and compares CPU temperature when they differ", async ({
+    page,
+  }) => {
+    await openCoolingTab(
+      page,
+      "/?hardwareChanges=recorded&hardwareChangeAmbient=sourceDiffers",
+    );
+    await compareChange(page, /Fans/);
+    await expect(
+      page.getByTestId("hardware-change-comparison-source-differs"),
+    ).toContainText("before: Room sensor, after: Desk sensor");
+    await expect(
+      page.getByTestId("hardware-change-comparison-table"),
+    ).toContainText("CPU temperature");
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(
+      page,
+      "insights-cooling-hardware-change-comparison-source-differs",
+    );
+  });
+
+  test("a new CPU change is compared with its windows cut by its neighbours", async ({
+    page,
+  }) => {
+    await openCoolingTab(page, "/?hardwareChanges=recorded");
+    await page.getByTestId("hardware-change-record-button").click();
+    await page.getByTestId("hardware-change-date").fill("2026-01-05");
+    await page.getByTestId("hardware-change-part-cpu").click();
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+
+    await compareChange(page, /^1\/5\/2026/);
+    await expect(comparison(page)).toContainText(
+      "The CPU changed, so the same load band is not the same workload before and after.",
+    );
+    await expect(
+      page.getByTestId("hardware-change-comparison-windows"),
+    ).toContainText("1 of 7 days, cut by the 1/3/2026 change");
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(page, "insights-cooling-hardware-change-comparison-cpu");
+  });
+});

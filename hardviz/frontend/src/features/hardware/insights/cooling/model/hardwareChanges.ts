@@ -1,4 +1,17 @@
-import type { HardwareChange, HardwareChangePart } from "@/rspc/bindings";
+import type {
+  CoolingLoadBand,
+  HardwareChange,
+  HardwareChangeBandComparison,
+  HardwareChangeBandDeltaComparison,
+  HardwareChangeComparison,
+  HardwareChangePart,
+  TemperatureUnit,
+} from "@/rspc/bindings";
+import {
+  convertTemperatureDelta,
+  formatSignedTemperatureDelta,
+} from "./temperatureUnit";
+import { toDisplayTemperature } from "./thermalTimeline";
 
 /** Every part a Hardware Change can name, in display order (Core's order). */
 export const HARDWARE_CHANGE_PARTS = [
@@ -129,3 +142,130 @@ export const formatHardwareChangeDate = (date: string): string =>
     day: "numeric",
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
+
+/**
+ * The comparison the before/after panel shows: the selected change's, or
+ * the latest change's while none is selected or the selected one is gone.
+ * `comparisons` is oldest first, as Core returns them.
+ */
+export const selectHardwareChangeComparison = (
+  comparisons: readonly HardwareChangeComparison[],
+  selectedDate: string | null,
+): HardwareChangeComparison | null =>
+  comparisons.find((comparison) => comparison.changeDate === selectedDate) ??
+  comparisons.at(-1) ??
+  null;
+
+/**
+ * One band's cell in the before/after table: the two readings and their
+ * difference, already formatted, or why the band is withheld. The delta is
+ * neutral: it says by how much, never whether that is better (DP-02).
+ */
+export type HardwareChangeComparisonCell =
+  | { kind: "compared"; before: string; after: string; delta: string }
+  | {
+      kind: "withheld";
+      beforeMinutes: number;
+      afterMinutes: number;
+      requiredMinutes: number;
+    };
+
+export type HardwareChangeComparisonRow = {
+  band: CoolingLoadBand;
+  cell: HardwareChangeComparisonCell;
+};
+
+const temperatureSuffix = (unit: TemperatureUnit) =>
+  unit === "C" ? "°C" : "°F";
+
+/**
+ * A band's row from its two readings in °C, `toDisplay` converting one
+ * reading into the display unit. Withheld unless Core found the band
+ * comparable and both readings exist.
+ */
+const comparisonRow = (
+  band: CoolingLoadBand,
+  before: { value: number | null; sampleMinutes: number },
+  after: { value: number | null; sampleMinutes: number },
+  comparable: boolean,
+  requiredMinutes: number,
+  unit: TemperatureUnit,
+  toDisplay: (celsius: number) => number,
+): HardwareChangeComparisonRow => {
+  if (!comparable || before.value == null || after.value == null) {
+    return {
+      band,
+      cell: {
+        kind: "withheld",
+        beforeMinutes: before.sampleMinutes,
+        afterMinutes: after.sampleMinutes,
+        requiredMinutes,
+      },
+    };
+  }
+  const suffix = temperatureSuffix(unit);
+  return {
+    band,
+    cell: {
+      kind: "compared",
+      before: `${toDisplay(before.value).toFixed(1)}${suffix}`,
+      after: `${toDisplay(after.value).toFixed(1)}${suffix}`,
+      delta: formatSignedTemperatureDelta(
+        convertTemperatureDelta(after.value - before.value, unit),
+        suffix,
+      ),
+    },
+  };
+};
+
+/** The absolute CPU temperature rows of a compared change. */
+export const hardwareChangeTemperatureRows = (
+  bands: readonly HardwareChangeBandComparison[],
+  unit: TemperatureUnit,
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  bands.map((entry) =>
+    comparisonRow(
+      entry.band,
+      {
+        value: entry.before.temperatureAvg,
+        sampleMinutes: entry.before.sampleMinutes,
+      },
+      {
+        value: entry.after.temperatureAvg,
+        sampleMinutes: entry.after.sampleMinutes,
+      },
+      entry.comparability === "comparable",
+      requiredMinutes,
+      unit,
+      (celsius) => toDisplayTemperature(celsius, unit) ?? celsius,
+    ),
+  );
+
+/**
+ * The Thermal Delta rows of a compared change whose windows share one
+ * ambient source. A Thermal Delta is itself a difference, so it converts by
+ * scale only.
+ */
+export const hardwareChangeThermalDeltaRows = (
+  bands: readonly HardwareChangeBandDeltaComparison[],
+  unit: TemperatureUnit,
+  requiredMinutes: number,
+): HardwareChangeComparisonRow[] =>
+  bands.map((entry) =>
+    comparisonRow(
+      entry.band,
+      {
+        value: entry.before.deltaAvg,
+        sampleMinutes: entry.before.sampleMinutes,
+      },
+      {
+        value: entry.after.deltaAvg,
+        sampleMinutes: entry.after.sampleMinutes,
+      },
+      entry.comparability === "comparable",
+      requiredMinutes,
+      unit,
+      (celsius) => convertTemperatureDelta(celsius, unit),
+    ),
+  );

@@ -3,6 +3,7 @@ import { createSharedRead } from "@/features/hardware/store/sharedRead";
 import {
   commands,
   type HardwareChange,
+  type HardwareChangeComparisons,
   type HardwareChanges,
 } from "@/rspc/bindings";
 import { isError } from "@/types/result";
@@ -27,6 +28,41 @@ export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
     },
   },
 );
+
+/**
+ * The dates of the recorded changes, as the comparison read's params: a
+ * write that adds, moves or deletes a record refreshes the records, and the
+ * comparisons follow. `null`, so nothing is asked, until the records are
+ * read, while the native database is not in use, and when there are none.
+ */
+const recordedChangeDatesAtom = atom((get): string | null => {
+  const state = get(hardwareChangesAtom);
+  if (state.kind !== "ready" || state.data.kind !== "available") {
+    return null;
+  }
+  const dates = state.data.changes.map((change) => change.date);
+  return dates.length === 0 ? null : dates.join(",");
+});
+
+/**
+ * The before/after comparison of every Hardware Change (#2543 slice 2). The
+ * panel reads it; the records read above decides when it is asked again.
+ */
+export const hardwareChangeComparisonsAtom = createSharedRead<
+  string,
+  HardwareChangeComparisons
+>({
+  params: recordedChangeDatesAtom,
+  fetch: async () => {
+    const result = await commands.getHardwareChangeComparisons();
+    if (isError(result)) {
+      throw new Error(
+        `Failed to fetch hardware change comparisons: ${result.error}`,
+      );
+    }
+    return result.data;
+  },
+});
 
 /**
  * Which Hardware Change dialog is open: a new record from the toolbar, or

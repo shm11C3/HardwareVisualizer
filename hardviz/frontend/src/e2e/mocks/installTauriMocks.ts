@@ -40,7 +40,10 @@ import {
 import {
   createHardwareChangeMockState,
   deleteHardwareChange,
+  type HardwareChangeAmbientScenario,
   type HardwareChangeMockState,
+  hardwareChangeAmbientScenario,
+  hardwareChangeComparisonsAnswer,
   hardwareChangesAnswer,
   recordHardwareChange,
   updateHardwareChange,
@@ -120,6 +123,9 @@ type FixtureOverrides = {
   /** `?hardwareChanges=recorded` seeds three Hardware Changes (#2543) so the
    * timeline markers and the edit dialog can be captured. */
   hardwareChangesRecorded: boolean;
+  /** `?hardwareChangeAmbient=sameSource|sourceDiffers` gives the mocked
+   * before/after comparisons that ambient reading; none by default. */
+  hardwareChangeAmbient: HardwareChangeAmbientScenario;
   showNavigationNotice: boolean;
   processElevated: boolean;
   sensorServiceMissing: boolean;
@@ -306,6 +312,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
     hardwareChangesRecorded:
       new URLSearchParams(window.location.search).get("hardwareChanges") ===
       "recorded",
+    hardwareChangeAmbient: hardwareChangeAmbientScenario(
+      new URLSearchParams(window.location.search).get("hardwareChangeAmbient"),
+    ),
     storageDeviceCount: Number.isFinite(parsedStorageDeviceCount)
       ? Math.max(
           0,
@@ -1018,6 +1027,13 @@ const buildInvokeHandlers = (
   },
   delete_hardware_change: (args) =>
     deleteHardwareChange(hardwareChanges, (args as { date: string }).date),
+  get_hardware_change_comparisons: () =>
+    hardwareChangeComparisonsAnswer(
+      hardwareChanges,
+      databaseConversion.scenario != null &&
+        databaseConversion.current.kind !== "nativeAuthoritative",
+      fixtureOverrides.hardwareChangeAmbient,
+    ),
   // The Explorer (#2023) only invokes this once expanded, so a capture
   // that never opens it must never reach this handler.
   get_cooling_load_temperature_explorer: () =>

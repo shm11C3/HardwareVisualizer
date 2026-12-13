@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { HardwareChange, HardwareChangePart } from "@/rspc/bindings";
+import type {
+  CoolingLoadBand,
+  HardwareChange,
+  HardwareChangeBandComparison,
+  HardwareChangeBandDeltaComparison,
+  HardwareChangeComparison,
+  HardwareChangePart,
+} from "@/rspc/bindings";
 import {
   hardwareChangeDateState,
   hardwareChangeMarkerLabel,
+  hardwareChangeTemperatureRows,
+  hardwareChangeThermalDeltaRows,
   placeHardwareChangeMarkers,
+  selectHardwareChangeComparison,
 } from "./hardwareChanges";
 
 const change = (
@@ -141,5 +151,105 @@ describe("hardwareChangeDateState", () => {
     expect(
       hardwareChangeDateState("2026-11-21", range, changes, "2026-11-20"),
     ).toEqual({ kind: "free" });
+  });
+});
+
+describe("selectHardwareChangeComparison", () => {
+  const expired = (changeDate: string): HardwareChangeComparison => ({
+    changeDate,
+    windowDays: 7,
+    state: { status: "evidenceExpired" },
+  });
+  const comparisons = [expired("2026-09-01"), expired("2026-10-24")];
+
+  it("shows the latest change unless another one is selected", () => {
+    expect(selectHardwareChangeComparison(comparisons, null)?.changeDate).toBe(
+      "2026-10-24",
+    );
+    expect(
+      selectHardwareChangeComparison(comparisons, "2026-09-01")?.changeDate,
+    ).toBe("2026-09-01");
+  });
+
+  it("falls back to the latest change when the selected one is gone", () => {
+    expect(
+      selectHardwareChangeComparison(comparisons, "2026-01-01")?.changeDate,
+    ).toBe("2026-10-24");
+    expect(selectHardwareChangeComparison([], null)).toBeNull();
+  });
+});
+
+describe("hardwareChangeTemperatureRows", () => {
+  const band = (
+    name: CoolingLoadBand,
+    before: number | null,
+    after: number | null,
+    minutes: [number, number] = [210, 210],
+  ): HardwareChangeBandComparison => ({
+    band: name,
+    before: { temperatureAvg: before, sampleMinutes: minutes[0] },
+    after: { temperatureAvg: after, sampleMinutes: minutes[1] },
+    comparability:
+      minutes[0] >= 30 && minutes[1] >= 30
+        ? "comparable"
+        : "tooFewSampleMinutes",
+  });
+
+  it("pairs before and after with a neutral signed delta, in the display unit", () => {
+    expect(
+      hardwareChangeTemperatureRows([band("idle", 40, 35.5)], "C", 30),
+    ).toEqual([
+      {
+        band: "idle",
+        cell: {
+          kind: "compared",
+          before: "40.0°C",
+          after: "35.5°C",
+          delta: "−4.5°C",
+        },
+      },
+    ]);
+    // A delta converts by scale only, an absolute reading with the offset.
+    expect(
+      hardwareChangeTemperatureRows([band("idle", 40, 35)], "F", 30)[0].cell,
+    ).toEqual({
+      kind: "compared",
+      before: "104.0°F",
+      after: "95.0°F",
+      delta: "−9.0°F",
+    });
+  });
+
+  it("withholds a band short of minutes and says by how much", () => {
+    expect(
+      hardwareChangeTemperatureRows(
+        [band("high", 70, null, [45, 12])],
+        "C",
+        30,
+      )[0].cell,
+    ).toEqual({
+      kind: "withheld",
+      beforeMinutes: 45,
+      afterMinutes: 12,
+      requiredMinutes: 30,
+    });
+  });
+});
+
+describe("hardwareChangeThermalDeltaRows", () => {
+  it("shows the Thermal Delta as a difference, converted by scale only", () => {
+    const delta: HardwareChangeBandDeltaComparison = {
+      band: "idle",
+      before: { deltaAvg: 15, sampleMinutes: 210 },
+      after: { deltaAvg: 11, sampleMinutes: 210 },
+      comparability: "comparable",
+    };
+
+    expect(hardwareChangeThermalDeltaRows([delta], "F", 30)[0].cell).toEqual({
+      kind: "compared",
+      before: "27.0°F",
+      after: "19.8°F",
+      delta: "−7.2°F",
+    });
   });
 });
