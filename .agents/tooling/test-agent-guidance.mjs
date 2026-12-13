@@ -178,11 +178,23 @@ expectFailure(
 );
 
 expectFailure(
-  "always-on branch policy drift",
+  "change-kind skill branch policy drift",
   {
-    "AGENTS.md": read("AGENTS.md").replace("`perf/`, ", ""),
+    ".agents/skills/change-kind-naming/SKILL.md": read(
+      ".agents/skills/change-kind-naming/SKILL.md",
+    ).replace("- `perf/...`\n", ""),
   },
-  "AGENTS.md branch prefixes differ from CONTRIBUTING (missing: perf",
+  "change-kind skill differs from CONTRIBUTING (missing: perf",
+);
+
+expectFailure(
+  "change-kind skill drops the test and CI mapping",
+  {
+    ".agents/skills/change-kind-naming/SKILL.md": read(
+      ".agents/skills/change-kind-naming/SKILL.md",
+    ).replaceAll("`chore/...` branch", "`fix/...` branch"),
+  },
+  "change-kind skill must map test and CI changes to a chore/ branch",
 );
 
 expectFailure(
