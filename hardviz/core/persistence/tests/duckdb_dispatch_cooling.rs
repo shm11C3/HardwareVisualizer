@@ -14,6 +14,9 @@
 mod native_support;
 
 use chrono::NaiveDate;
+use hardviz_persistence::cooling_band_power_fan_rollup::{
+  BandFanDailySummary, BandPowerDailySummary, BandPowerFanDaySummary,
+};
 use hardviz_persistence::cooling_baseline::EstablishedBaseline;
 use hardviz_persistence::cooling_covariate_rollup::{
   CovariateDailySummary, CovariateDaySummary, FanCovariateDailySummary,
@@ -76,6 +79,25 @@ fn fit(n: u32) -> PairedFitStatistics {
     sum_xy: 3.5,
     sum_xx: 4.5,
     sum_yy: 5.5,
+  }
+}
+
+/// The native-only per-band power and fan rows of `date` (#2543 slice 3).
+fn band_power_fans(date: NaiveDate) -> BandPowerFanDaySummary {
+  BandPowerFanDaySummary {
+    power: vec![BandPowerDailySummary {
+      date,
+      band: CpuLoadBand::Idle,
+      power_avg: 14.5,
+      power_minutes: 300,
+    }],
+    fans: vec![BandFanDailySummary {
+      date,
+      band: CpuLoadBand::Idle,
+      fan_source: "Exhaust".to_owned(),
+      rpm_avg: 950.0,
+      rpm_minutes: 290,
+    }],
   }
 }
 
@@ -192,9 +214,18 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
     &fans,
     &thermal_deltas,
     &covariates,
+    &band_power_fans(first_day),
   )
   .await
   .unwrap();
+  // The per-band power and fan rows are native-only: SQLite has nowhere
+  // to keep them, so the first day's are simply not written.
+  assert_eq!(
+    dispatch::cooling_band_power_fan_daily_summary::select_all()
+      .await
+      .unwrap(),
+    dispatch::NativeOnly::NeedsNativeDatabase
+  );
   dispatch::cooling_baseline::insert_established_baseline(&baseline(
     window_start,
     window_end,
@@ -353,9 +384,18 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
     &fans2,
     &thermal_deltas2,
     &covariates2,
+    &band_power_fans(second_day),
   )
   .await
   .unwrap();
+  // After selection the day's per-band power and fan rows land in the
+  // native database with the rest of its projections.
+  assert_eq!(
+    dispatch::cooling_band_power_fan_daily_summary::select_all()
+      .await
+      .unwrap(),
+    dispatch::NativeOnly::Available(band_power_fans(second_day))
+  );
 
   let sqlite_daily_count_after: i64 =
     sqlx::query_scalar("SELECT COUNT(*) FROM cooling_daily_summary")

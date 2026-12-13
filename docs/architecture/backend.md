@@ -555,6 +555,25 @@ writes take the write permit like every other write: during a conversion they
 answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
 `NativeOnly::NeedsNativeDatabase`.
 
+The per-band power and fan rollups (#2543 slice 3) are native-only too, added
+by native schema version 6. `cooling_band_power_daily_summary` holds the mean
+CPU package power per CPU-load band per day, and
+`cooling_band_fan_daily_summary` each fan's mean speed per band per day, each
+with its minute count so several days combine. A minute's band is its own CPU
+usage reading, and a fan reading counts beside the archive minute it was
+stamped in. They are folded in the same pass and written in the same native
+transaction as the other cooling projections of a day, and expire with them
+after `COOLING_DAILY_SUMMARY_RETENTION_DAYS`. While SQLite is authoritative the
+rollup writes nothing for them. On the native database a separate backfill
+pass, decided before the shared catch-up runs, folds and writes only these
+tables for the days after the latest one they cover, whenever the archive
+holds a later completed minute the fold can file: CPU usage plus package power
+or a fan reading stamped in the same minute. It never rewinds the shared
+cursor, because re-rolling those days in full would overwrite the other
+projections with whatever part of the oldest day the archive still holds. A
+database a conversion just selected backfills them from the one-minute
+archive this way.
+
 Storage Health Records are intentionally retained separately from the
 Hardware Archive. Dashboard display can use the latest record and recent
 changes, while future historical views can keep following long-term storage

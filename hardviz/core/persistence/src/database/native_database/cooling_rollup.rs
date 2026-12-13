@@ -1,4 +1,4 @@
-//! One rolled-up day's six cooling projections, written in a single native
+//! One rolled-up day's cooling projections, written in a single native
 //! transaction.
 //!
 //! The native form of
@@ -16,13 +16,20 @@
 //! the order the SQLite transaction uses - so a failure part-way leaves the
 //! same rollback either way and the two paths cannot diverge in what a
 //! partially applied day would have looked like.
+//!
+//! The native-only per-band power and fan tables (#2543 slice 3,
+//! `cooling_band_power_daily_summary` and `cooling_band_fan_daily_summary`)
+//! are written last, in the same transaction. SQLite has no such tables, so
+//! its transaction simply has nothing to write for them.
 
 use super::NativeDatabaseError;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::{
-  cooling_covariate_daily_summary, cooling_daily_summary, cooling_fan_daily_summary,
-  cooling_hourly_summary, cooling_thermal_delta_daily_summary,
+  cooling_band_power_fan_daily_summary, cooling_covariate_daily_summary,
+  cooling_daily_summary, cooling_fan_daily_summary, cooling_hourly_summary,
+  cooling_thermal_delta_daily_summary,
 };
+use crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary;
 use crate::cooling_covariate_rollup::CovariateDaySummary;
 use crate::cooling_fan_rollup::FanDailySummary;
 use crate::cooling_hourly_rollup::HourlyCoolingSummary;
@@ -40,6 +47,8 @@ pub struct DayRollup {
   pub fans: Vec<FanDailySummary>,
   pub thermal_deltas: Vec<ThermalDeltaDailySummary>,
   pub covariates: CovariateDaySummary,
+  /// Native-only (#2543 slice 3).
+  pub band_power_fans: BandPowerFanDaySummary,
 }
 
 /// Write one day's rollup projections in a single transaction.
@@ -67,6 +76,10 @@ pub async fn persist_day_rollup(
         cooling_covariate_daily_summary::upsert_all_fans_in(
           transaction,
           &rollup.covariates.fans,
+        )?;
+        cooling_band_power_fan_daily_summary::upsert_all_in(
+          transaction,
+          &rollup.band_power_fans,
         )?;
         Ok(())
       })

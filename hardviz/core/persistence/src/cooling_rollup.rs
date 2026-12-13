@@ -702,6 +702,45 @@ fn ambient_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
   }
 }
 
+/// Where the native-only per-band power and fan backfill starts (#2543
+/// slice 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionBackfill {
+  UpToDate,
+  /// Backfill the days after this one.
+  AfterDay(NaiveDate),
+  /// The projection holds no row yet: backfill every archived day.
+  FromEarliestArchivedDay,
+}
+
+/// Whether the per-band power and fan projection must be backfilled, given
+/// the latest day it holds a row for and the latest completed day the
+/// archive holds a minute it could file a row from
+/// (`max_classifiable_archive_timestamp_before`).
+///
+/// The projection arrives on a native database that has summarized through
+/// yesterday, and on every database a conversion selects (native-only
+/// tables start empty), so without a backfill the comparison would have no
+/// power or fan rows for any day the one-minute archive still holds. It is a
+/// pass of its own rather than a rewind of the shared cursor: re-rolling
+/// those days in full would overwrite the other projections with whatever
+/// part of the oldest day the archive still holds. The evidence is the
+/// fold's own row gate, so a day it can never fill is never chased, and a
+/// machine with neither power nor fans never backfills.
+pub fn band_power_fan_backfill(
+  recorded: Option<NaiveDate>,
+  archived: Option<NaiveDate>,
+) -> ProjectionBackfill {
+  match (recorded, archived) {
+    (_, None) => ProjectionBackfill::UpToDate,
+    (None, Some(_)) => ProjectionBackfill::FromEarliestArchivedDay,
+    (Some(recorded), Some(archived)) if recorded < archived => {
+      ProjectionBackfill::AfterDay(recorded)
+    }
+    (Some(_), Some(_)) => ProjectionBackfill::UpToDate,
+  }
+}
+
 /// Whether the fan archive holds a completed day that no
 /// `cooling_fan_daily_summary` row covers.
 ///
@@ -841,6 +880,9 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       .await?
       .map(utc_to_local_date),
   });
+  // Decided before the shared pass runs: a day that pass rolls up writes
+  // this projection too, and would hide the gap behind it.
+  let band_backfill = band_power_fan_backfill_plan(&today_start).await?;
   let earliest_archived_local_date = match last_summarized_date {
     Some(_) => None,
     None => dispatch::cooling_daily_summary::earliest_archived_timestamp()
@@ -848,6 +890,7 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       .map(utc_to_local_date),
   };
 
+  backfill_band_power_fan(band_backfill, last_summarized_date).await?;
   for date in days_to_roll_up(
     last_summarized_date,
     earliest_archived_local_date,
@@ -867,6 +910,85 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
   crate::cooling_baseline::ensure_baseline_pinned().await;
   crate::cooling_delta_baseline::ensure_delta_baseline_pinned().await;
 
+  Ok(())
+}
+
+/// The per-band power and fan backfill to run, or `UpToDate` while SQLite
+/// answers (the projection has no table there).
+async fn band_power_fan_backfill_plan(
+  today_start: &DateTime<Utc>,
+) -> Result<ProjectionBackfill, crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch::{self, NativeOnly};
+
+  let NativeOnly::Available(recorded) =
+    dispatch::cooling_band_power_fan_daily_summary::max_summarized_date().await?
+  else {
+    return Ok(ProjectionBackfill::UpToDate);
+  };
+  let archived =
+    match dispatch::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
+      today_start,
+    )
+    .await?
+    {
+      NativeOnly::Available(latest) => latest.map(utc_to_local_date),
+      NativeOnly::NeedsNativeDatabase => None,
+    };
+  Ok(band_power_fan_backfill(recorded, archived))
+}
+
+/// The days the per-band power and fan backfill folds: those `plan` names,
+/// through `shared_cursor`. The shared pass rolls up every day after that
+/// cursor, per-band rows included, so going further would read and write
+/// those days twice; with no shared cursor the shared pass rolls up every
+/// archived day itself, and nothing is left for the backfill.
+/// `earliest_archived` is only read for `FromEarliestArchivedDay`.
+pub fn band_power_fan_backfill_days(
+  plan: ProjectionBackfill,
+  shared_cursor: Option<NaiveDate>,
+  earliest_archived: Option<NaiveDate>,
+) -> Vec<NaiveDate> {
+  let Some(last_day) = shared_cursor else {
+    return Vec::new();
+  };
+  match plan {
+    ProjectionBackfill::UpToDate => Vec::new(),
+    ProjectionBackfill::AfterDay(day) => days_to_roll_up(Some(day), None, last_day),
+    ProjectionBackfill::FromEarliestArchivedDay => {
+      days_to_roll_up(None, earliest_archived, last_day)
+    }
+  }
+}
+
+/// Fold and write only the per-band power and fan rows of the days
+/// [`band_power_fan_backfill_days`] names.
+async fn backfill_band_power_fan(
+  plan: ProjectionBackfill,
+  shared_cursor: Option<NaiveDate>,
+) -> Result<(), crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch;
+
+  let earliest_archived = match (plan, shared_cursor) {
+    (ProjectionBackfill::FromEarliestArchivedDay, Some(_)) => {
+      dispatch::cooling_daily_summary::earliest_archived_timestamp()
+        .await?
+        .map(utc_to_local_date)
+    }
+    _ => None,
+  };
+  for date in band_power_fan_backfill_days(plan, shared_cursor, earliest_archived) {
+    let (start, end) = local_day_utc_bounds(date);
+    let minutes =
+      dispatch::cooling_daily_summary::select_archive_minutes_for_range(&start, &end)
+        .await?;
+    let fans = dispatch::fan_archive::select_fan_minutes_for_range(&start, &end).await?;
+    let rows = crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
+      date, &minutes, &fans,
+    );
+    // `NeedsNativeDatabase` only if a conversion swapped the backend
+    // mid-pass: the next pass decides again.
+    dispatch::cooling_band_power_fan_daily_summary::persist_day(&rows).await?;
+  }
   Ok(())
 }
 
@@ -919,6 +1041,14 @@ async fn roll_up_day(
     &paired_minutes,
     &fan_minutes,
   );
+  // Per-band power and fan speed for every machine, ambient sensor or not
+  // (#2543 slice 3), from the same archive minutes and fan readings.
+  let band_power_fans =
+    crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
+      date,
+      &minutes,
+      &fan_minutes,
+    );
 
   // Routed through the dispatch boundary (#2134): the six projections stay
   // one transaction on either backend - see `dispatch::cooling_rollup`.
@@ -928,6 +1058,7 @@ async fn roll_up_day(
     &fans,
     &thermal_deltas,
     &covariates,
+    &band_power_fans,
   )
   .await
 }
@@ -1166,6 +1297,20 @@ pub async fn cleanup_old_data() {
   {
     log_error!(
       "Failed to delete old cooling fan daily summary data",
+      "persistence::cooling_rollup::cleanup_old_data",
+      Some(e.to_string())
+    );
+  }
+
+  // The native-only per-band power and fan rows (#2543 slice 3): the same
+  // retention, and no exemption, for the same reason as the fan rollup.
+  if let Err(e) = dispatch::cooling_band_power_fan_daily_summary::delete_old_data(
+    COOLING_DAILY_SUMMARY_RETENTION_DAYS,
+  )
+  .await
+  {
+    log_error!(
+      "Failed to delete old cooling per-band power and fan data",
       "persistence::cooling_rollup::cleanup_old_data",
       Some(e.to_string())
     );
@@ -1532,6 +1677,81 @@ mod tests {
       last_covariate_daily_date: Some(day),
       last_covariate_archive_date: Some(day),
     }
+  }
+
+  #[test]
+  fn the_per_band_power_and_fan_backfill_stops_where_the_shared_pass_starts() {
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+
+    // The shared pass rolls up the days after 10-22 itself, so the backfill
+    // covers 10-20 to 10-22 only.
+    assert_eq!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::AfterDay(day(19)),
+        Some(day(22)),
+        None
+      ),
+      vec![day(20), day(21), day(22)]
+    );
+    // In steady state both cursors are the same day: nothing to backfill.
+    assert!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::AfterDay(day(22)),
+        Some(day(22)),
+        None
+      )
+      .is_empty()
+    );
+    // Empty tables: from the earliest archived day.
+    assert_eq!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::FromEarliestArchivedDay,
+        Some(day(3)),
+        Some(day(1))
+      ),
+      vec![day(1), day(2), day(3)]
+    );
+    // No shared cursor: the shared pass rolls up every archived day itself.
+    assert!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::FromEarliestArchivedDay,
+        None,
+        Some(day(1))
+      )
+      .is_empty()
+    );
+  }
+
+  #[test]
+  fn the_per_band_power_and_fan_backfill_follows_its_own_evidence() {
+    let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+    let earlier = day - Duration::days(9);
+
+    // Empty tables and an archive with something to file: every archived
+    // day.
+    assert_eq!(
+      band_power_fan_backfill(None, Some(day)),
+      ProjectionBackfill::FromEarliestArchivedDay
+    );
+    // Behind the archive: the days after the latest it holds.
+    assert_eq!(
+      band_power_fan_backfill(Some(earlier), Some(day)),
+      ProjectionBackfill::AfterDay(earlier)
+    );
+    assert_eq!(
+      band_power_fan_backfill(Some(day), Some(day)),
+      ProjectionBackfill::UpToDate
+    );
+    // A machine with nothing the fold could file never backfills, empty or
+    // not.
+    assert_eq!(
+      band_power_fan_backfill(None, None),
+      ProjectionBackfill::UpToDate
+    );
+    assert_eq!(
+      band_power_fan_backfill(Some(earlier), None),
+      ProjectionBackfill::UpToDate
+    );
   }
 
   #[test]

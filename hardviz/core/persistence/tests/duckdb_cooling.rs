@@ -10,7 +10,9 @@
 mod native_support;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
-use hardviz_persistence::archive_data::{AmbientData, HardwareArchiveRow, HardwareData};
+use hardviz_persistence::archive_data::{
+  AmbientData, FanArchiveRow, HardwareArchiveRow, HardwareData,
+};
 use hardviz_persistence::cooling_baseline::EstablishedBaseline;
 use hardviz_persistence::cooling_covariate_rollup::{
   CovariateDailySummary, CovariateDaySummary, FanCovariateDailySummary,
@@ -24,7 +26,8 @@ use hardviz_persistence::cooling_rollup::{
 use hardviz_persistence::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
 use hardviz_persistence::database::native_database::{
   DayRollup, NativeCancellation, NativeDatabase, NativeDatabaseError,
-  NativeDatabaseOptions, cooling_baseline as native_baseline,
+  NativeDatabaseOptions, cooling_band_power_fan_daily_summary as native_band,
+  cooling_baseline as native_baseline,
   cooling_covariate_daily_summary as native_covariate,
   cooling_daily_summary as native_daily, cooling_delta_baseline as native_delta_baseline,
   cooling_fan_daily_summary as native_fan_daily, cooling_hourly_summary as native_hourly,
@@ -34,7 +37,8 @@ use hardviz_persistence::database::native_database::{
 use hardviz_persistence::database::{
   ambient_archive, cooling_baseline, cooling_covariate_daily_summary,
   cooling_daily_summary, cooling_delta_baseline, cooling_fan_daily_summary,
-  cooling_hourly_summary, cooling_thermal_delta_daily_summary, db, hardware_archive,
+  cooling_hourly_summary, cooling_thermal_delta_daily_summary, db, fan_archive,
+  hardware_archive,
 };
 use native_support::{NativeFixture, app_native_schema};
 use sqlx::SqlitePool;
@@ -248,6 +252,43 @@ async fn seed_archives() {
       ambient_archive::insert(rows, tick).await.unwrap();
     }
   }
+
+  // A later day for the per-band power and fan evidence (#2543 slice 3):
+  // a classifiable minute with no power whose only row-worthy reading is a
+  // fan stamped in the same minute, and a fan reading with no hardware row
+  // beside it, which the fold drops and so must not count as evidence.
+  hardware_archive::insert(
+    HardwareArchiveRow {
+      cpu: reading(20.0),
+      memory: reading(40.0),
+      cpu_temperature: reading(50.0),
+      cpu_power: absent(),
+      gpu_power: absent(),
+      ane_power: absent(),
+      package_power: absent(),
+    },
+    at("2026-09-03T03:00:00Z"),
+  )
+  .await
+  .unwrap();
+  fan_archive::insert(
+    vec![FanArchiveRow {
+      source: "CPU_FAN".to_owned(),
+      rpm: 900,
+    }],
+    at("2026-09-03T03:00:20Z"),
+  )
+  .await
+  .unwrap();
+  fan_archive::insert(
+    vec![FanArchiveRow {
+      source: "CPU_FAN".to_owned(),
+      rpm: 950,
+    }],
+    at("2026-09-03T05:00:00Z"),
+  )
+  .await
+  .unwrap();
 
   // An ambient row with no hardware row in its minute: it must never count
   // as coverage, however often the day is re-rolled.
@@ -512,6 +553,34 @@ async fn archive_reads_answer_what_sqlite_answers() {
       cooling_daily_summary::max_powered_archive_timestamp_before(&before)
         .await
         .unwrap(),
+      "before {before}"
+    );
+  }
+  owned.close().await;
+}
+
+#[tokio::test]
+async fn the_per_band_evidence_cursor_names_only_minutes_the_fold_files_a_row_from() {
+  let mut owned = Owned::open("band-evidence.duckdb").await;
+
+  for (before, expected) in [
+    // 00:05 carries power but no usage, so 00:04 is the latest it can file.
+    (at("2026-09-01T00:06:00Z"), Some(at("2026-09-01T00:04:00Z"))),
+    (at("2026-09-02T00:00:00Z"), Some(at("2026-09-01T00:12:00Z"))),
+    // 03:00 has no power: its fan reading is what makes it evidence, and
+    // the 05:00 fan reading with no hardware minute is not.
+    (at("2026-09-04T00:00:00Z"), Some(at("2026-09-03T03:00:00Z"))),
+    (at("2020-01-01T00:00:00Z"), None),
+  ] {
+    assert_eq!(
+      native_band::max_classifiable_archive_timestamp_before(
+        owned.database(),
+        cancel(),
+        &before
+      )
+      .await
+      .unwrap(),
+      expected,
       "before {before}"
     );
   }
@@ -842,6 +911,7 @@ fn one_days_rollup(date: NaiveDate) -> DayRollup {
         delta_per_rpm: fit(5),
       }],
     },
+    band_power_fans: Default::default(),
   }
 }
 
