@@ -45,24 +45,22 @@ pub async fn collect_snapshot(
 ) -> Option<MetricsSnapshot> {
   let gpu_usage = process_gpu.take_background_usage();
   let blocking_store = Arc::clone(store);
-  let blocking_platform = platform.clone();
-  let blocking = tokio::task::spawn_blocking(move || {
+  let system_sample = run_blocking(move || {
     #[cfg(target_os = "windows")]
     let _priority = AboveNormalThreadPriority::enter();
-    let system_sample = sample_system(&blocking_store, &gpu_usage)?;
-    Some((system_sample, sample_platform_sensors(&blocking_platform)))
-  });
-  let (system_sample, sensors) = match blocking.await {
-    Ok(sample) => sample?,
-    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-    // Only a runtime shutting down cancels a blocking task.
-    Err(_) => return None,
-  };
+    sample_system(&blocking_store, &gpu_usage)
+  })
+  .await??;
 
   let gpu_samples = match platform {
     Ok(platform) => sample_gpu(store, platform.as_ref()).await,
     Err(_) => Vec::new(),
   };
+
+  // Read the sensors after the GPU wait: a service-backed reading is checked
+  // for freshness when it is read, not when the snapshot is published.
+  let blocking_platform = platform.clone();
+  let sensors = run_blocking(move || sample_platform_sensors(&blocking_platform)).await?;
 
   let mut snapshot = build_metrics_snapshot(
     system_sample,
@@ -75,6 +73,19 @@ pub async fn collect_snapshot(
   );
   snapshot.optional_sensor_providers = sensors.optional_sensor_providers;
   Some(snapshot)
+}
+
+/// Run `work` on the blocking pool. A panic in it is raised again here;
+/// `None` means the runtime is shutting down, the only way the pool
+/// cancels a task.
+async fn run_blocking<T: Send + 'static>(
+  work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+  match tokio::task::spawn_blocking(work).await {
+    Ok(value) => Some(value),
+    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+    Err(_) => None,
+  }
 }
 
 /// The platform's synchronous sensor readings for one cycle.
@@ -338,7 +349,11 @@ mod tests {
   /// Deterministic Platform used to exercise the collector cycle without
   /// touching OS providers — the injection seam introduced by the shared
   /// platform handle.
-  struct FakePlatform;
+  #[derive(Default)]
+  struct FakePlatform {
+    /// The order in which the collector read the GPUs and the sensors.
+    reads: std::sync::Mutex<Vec<&'static str>>,
+  }
 
   #[async_trait]
   impl MemoryPlatform for FakePlatform {
@@ -372,6 +387,7 @@ mod tests {
     }
 
     async fn sample_gpus(&self) -> Vec<GpuSample> {
+      self.reads.lock().unwrap().push("gpus");
       vec![GpuSample {
         gpu_id: "fake:0".to_string(),
         name: "Fake GPU".to_string(),
@@ -427,6 +443,7 @@ mod tests {
   #[async_trait]
   impl SensorPlatform for FakePlatform {
     fn sample_temperatures(&self) -> TemperatureSample {
+      self.reads.lock().unwrap().push("temperatures");
       TemperatureSample {
         cpu_temperature: Some(42.4),
         ..TemperatureSample::default()
@@ -517,7 +534,7 @@ mod tests {
   #[tokio::test(flavor = "current_thread")]
   async fn collect_snapshot_uses_the_injected_platform() {
     let store = Arc::new(HistoryStore::new());
-    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform::default()));
 
     let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
       .await
@@ -550,7 +567,7 @@ mod tests {
 
   #[tokio::test(flavor = "current_thread")]
   async fn external_device_readings_never_reach_the_snapshot() {
-    let fake = FakePlatform;
+    let fake = FakePlatform::default();
     let external =
       ExternalSensorDeviceCollector::new(fake.external_sensor_device_providers()).read();
     assert_eq!(
@@ -560,7 +577,7 @@ mod tests {
     );
 
     let store = Arc::new(HistoryStore::new());
-    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform::default()));
     let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
       .await
       .expect("system sample must be available in tests");
@@ -618,7 +635,7 @@ mod tests {
   #[tokio::test(flavor = "current_thread")]
   async fn collect_snapshot_lets_other_tasks_run_while_its_refresh_blocks() {
     let store = Arc::new(HistoryStore::new());
-    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform::default()));
     let (locked_tx, locked_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let holder = {
@@ -647,6 +664,21 @@ mod tests {
       "the runtime stayed blocked until the holder gave up"
     );
     assert!(snapshot.is_some());
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn collect_snapshot_reads_the_sensors_after_waiting_for_the_gpus() {
+    let store = Arc::new(HistoryStore::new());
+    let fake = Arc::new(FakePlatform::default());
+    let platform: PlatformHandle = Ok(fake.clone());
+
+    collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
+      .await
+      .expect("system sample must be available in tests");
+
+    // A service-backed reading is checked for freshness when it is read, so
+    // reading it before the GPU wait could publish one that expired during it.
+    assert_eq!(*fake.reads.lock().unwrap(), ["gpus", "temperatures"]);
   }
 
   #[cfg(target_os = "windows")]
