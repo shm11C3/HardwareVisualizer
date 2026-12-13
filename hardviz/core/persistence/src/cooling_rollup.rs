@@ -50,6 +50,17 @@ use hardviz_core::{log_error, log_info};
 /// ~400 days covers slightly more than a year of daily rows.
 pub const COOLING_DAILY_SUMMARY_RETENTION_DAYS: u32 = 400;
 
+/// The oldest day the daily rollup keeps on `today`: retention cleanup
+/// deletes the rows dated before it, except the windows a pinned baseline
+/// exempts.
+pub fn oldest_kept_date(today: NaiveDate) -> NaiveDate {
+  today
+    .checked_sub_days(chrono::Days::new(u64::from(
+      COOLING_DAILY_SUMMARY_RETENTION_DAYS,
+    )))
+    .unwrap_or(NaiveDate::MIN)
+}
+
 /// How often the worker checks whether the local calendar day has
 /// advanced. The rollup only ever acts on completed days (yesterday and
 /// earlier), so sub-minute precision is unnecessary; hourly is frequent

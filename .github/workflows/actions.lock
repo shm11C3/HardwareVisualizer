@@ -8,6 +8,11 @@ workflows:
     '.github/workflows/auto-merge.yml':
         - 'actions/create-github-app-token@v3.4.0'
         - 'dependabot/fetch-metadata@v3.1.0'
+    '.github/workflows/auto-update-cargo.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/create-github-app-token@v3.4.0'
+        - 'peter-evans/create-pull-request@v8.1.3'
+        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/auto-update-licenses.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -96,8 +101,7 @@ workflows:
         - 'actions/setup-node@v7.1.0'
         - 'swatinem/rust-cache@v2.9.3'
         - 'tauri-apps/tauri-action@v1.0.0'
-    '.github/workflows/review-orchestrator.yml':
-        - 'shm11c3/review-orchestrator@v0.7.2'
+    '.github/workflows/review-orchestrator.yml': []
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -217,11 +221,6 @@ dependencies:
         commit: 'sha1-3ffccacd46053766916f087ce41d627c0b8cf2d1'
         owner_id: 18365890
         repo_id: 197176365
-    'shm11c3/review-orchestrator@v0.7.2':
-        ref: 'v0.7.2'
-        commit: 'sha1-5ec55335704162bdde404d9b90d5513d27d89289'
-        owner_id: 78523393
-        repo_id: 1476470124
     'swatinem/rust-cache@v2.9.3':
         ref: 'v2.9.3'
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'

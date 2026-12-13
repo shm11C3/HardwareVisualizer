@@ -16,7 +16,7 @@
 //!   ([`HardwareChangeRejection::DateTaken`]) rather than merged, because
 //!   merging would delete a record the user did not ask to delete (DP-06).
 //! - The date lies between the oldest day the cooling daily rollup keeps
-//!   ([`COOLING_DAILY_SUMMARY_RETENTION_DAYS`]) and today.
+//!   ([`COOLING_DAILY_SUMMARY_RETENTION_DAYS`](crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)) and today.
 //!
 //! The records are user-entered facts about the machine, so nothing expires
 //! them and they are not Application Preferences. They are native-only
@@ -28,7 +28,7 @@ use std::ops::RangeInclusive;
 
 use chrono::{Local, NaiveDate};
 
-use crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS;
+use crate::cooling_rollup::oldest_kept_date;
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
 
 /// A part of the machine a Hardware Change can name.
@@ -165,12 +165,7 @@ pub enum HardwareChangeWrite {
 /// the oldest day the cooling daily rollup keeps to today. A record outside
 /// this range could never be shown against any cooling data.
 pub fn recordable_dates(today: NaiveDate) -> RangeInclusive<NaiveDate> {
-  let earliest = today
-    .checked_sub_days(chrono::Days::new(u64::from(
-      COOLING_DAILY_SUMMARY_RETENTION_DAYS,
-    )))
-    .unwrap_or(NaiveDate::MIN);
-  earliest..=today
+  oldest_kept_date(today)..=today
 }
 
 /// [`recordable_dates`] for the current local date.
@@ -306,7 +301,7 @@ mod tests {
     assert_eq!(*dates.end(), today);
     assert_eq!(
       (*dates.end() - *dates.start()).num_days(),
-      i64::from(COOLING_DAILY_SUMMARY_RETENTION_DAYS)
+      i64::from(crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)
     );
     assert_eq!(check_date(today, today), Ok(()));
     assert_eq!(check_date(*dates.start(), today), Ok(()));

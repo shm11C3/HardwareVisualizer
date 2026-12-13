@@ -14,7 +14,7 @@ use crate::models::cooling_insight::{
   CoolingLoadTemperatureExplorer,
 };
 use crate::models::hardware_change::{
-  HardwareChange, HardwareChangeWriteOutcome, HardwareChanges,
+  HardwareChange, HardwareChangeComparisons, HardwareChangeWriteOutcome, HardwareChanges,
 };
 use tauri::command;
 
@@ -136,6 +136,19 @@ pub async fn get_hardware_changes(
 
   ensure_database_available(&app)?;
   cooling_insight_service::fetch_hardware_changes().await
+}
+
+/// Get every Hardware Change's before/after comparison (#2543), oldest change first: per CPU-load band, the last recorded days before the change against the first recorded days after it, or `needsNativeDatabase` while the native database is not in use. The windows, the comparability gates, and the ambient-source rule are Core's.
+#[command]
+#[specta::specta]
+pub async fn get_hardware_change_comparisons(
+  app: tauri::AppHandle,
+) -> Result<HardwareChangeComparisons, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::cooling_insight_service;
+
+  ensure_database_available(&app)?;
+  cooling_insight_service::fetch_hardware_change_comparisons().await
 }
 
 /// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
