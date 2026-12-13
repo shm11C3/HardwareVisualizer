@@ -75,7 +75,7 @@ reasonable it sounds. `SUFFICIENT`: end the iteration, state the rationale.
 
 - `@coderabbitai review` is not a routine step: it spends the review quota
   and, after a first review, re-reviews unchanged code — fuel for the loop.
-  Use it for the one primary review that a `risk:L3` or `risk:L4` PR needs
+  Use it for the one primary review that a `review:L3` or `review:L4` PR needs
   (see deliver-pull-request), or for a push that genuinely changes direction
   or scope.
 - After `SUFFICIENT`, clear a stale `CHANGES_REQUESTED` with
