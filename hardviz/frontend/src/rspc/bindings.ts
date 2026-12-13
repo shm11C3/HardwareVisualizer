@@ -176,6 +176,8 @@ export const commands = {
 	getCoolingCovariateComparison: (band: CoolingLoadBand) => typedError<CoolingCovariateComparison, string>(__TAURI_INVOKE("get_cooling_covariate_comparison", { band })),
 	// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
 	getHardwareChanges: () => typedError<HardwareChanges, string>(__TAURI_INVOKE("get_hardware_changes")),
+	// Get every Hardware Change's before/after comparison (#2543), oldest change first: per CPU-load band, the last recorded days before the change against the first recorded days after it, or `needsNativeDatabase` while the native database is not in use. The windows, the comparability gates, and the ambient-source rule are Core's.
+	getHardwareChangeComparisons: () => typedError<HardwareChangeComparisons, string>(__TAURI_INVOKE("get_hardware_change_comparisons")),
 	// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
 	recordHardwareChange: (change: HardwareChange) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("record_hardware_change", { change })),
 	// Replace the Hardware Change recorded on `originalDate` with `change`, which may move it to a date that has no record.
@@ -1207,8 +1209,53 @@ export type HardwareChange = {
 	note: string | null,
 };
 
+// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and Core's paired-minute minimum; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
+export type HardwareChangeAmbientReading = { kind: "noAmbientReading" } | { kind: "sameSource"; source: string; bands: HardwareChangeBandDeltaComparison[]; requiredSampleMinutes: number } | { kind: "sourceDiffers"; before: string | null; after: string | null };
+
+// One band's absolute CPU temperature before and after a change. `comparability` is `tooFewSampleMinutes` when either side has fewer than the comparison's `requiredSampleMinutes`.
+export type HardwareChangeBandComparison = {
+	band: CoolingLoadBand,
+	before: CoolingBandWindowSummary,
+	after: CoolingBandWindowSummary,
+	comparability: CoolingBandComparability,
+};
+
+// One band's Thermal Delta before and after a change, both sides from the same ambient source.
+export type HardwareChangeBandDeltaComparison = {
+	band: CoolingLoadBand,
+	before: CoolingBandDeltaWindowSummary,
+	after: CoolingBandDeltaWindowSummary,
+	comparability: CoolingBandComparability,
+};
+
+// The before/after comparison of the Hardware Change on `changeDate` (`YYYY-MM-DD`), which belongs to neither window. `windowDays` is the length of a full window in recorded days.
+export type HardwareChangeComparison = {
+	changeDate: string,
+	windowDays: number,
+	state: HardwareChangeComparisonState,
+};
+
+// Whether a comparison has its numbers yet: `evidenceExpired` when the day after the change is older than the oldest day the daily rollup keeps, so its first days after the change may be gone and nothing is compared; `collecting` while the after window is still filling (no delta exists; the after window's `recordedDays` against `windowDays` is the progress); `compared` once both windows are final.
+export type HardwareChangeComparisonState = { status: "evidenceExpired" } | { status: "collecting"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow } | { status: "compared"; before: HardwareChangeComparisonWindow; after: HardwareChangeComparisonWindow; bands: HardwareChangeBandComparison[]; requiredSampleMinutes: number; ambient: HardwareChangeAmbientReading };
+
+// One side of a before/after comparison (#2543). `dates` is null when no day was recorded on that side of the change; `recordedDays` counts the recorded days in it, at most the comparison's `windowDays`; `cutBy` is the `YYYY-MM-DD` date of the neighbouring Hardware Change that stopped the window short, or null when it is full or short for another reason.
+export type HardwareChangeComparisonWindow = {
+	dates: HardwareChangeWindowDates | null,
+	recordedDays: number,
+	cutBy: string | null,
+};
+
+// Every Hardware Change's before/after comparison, oldest change first, or `needsNativeDatabase` while the native database is not in use (ADR 0030).
+export type HardwareChangeComparisons = { kind: "available"; comparisons: HardwareChangeComparison[] } | { kind: "needsNativeDatabase" };
+
 // A part of the machine a Hardware Change can name.
 export type HardwareChangePart = "cpu" | "motherboard" | "cooler" | "thermalPaste" | "fan" | "case" | "other";
+
+// The first and last recorded day of a comparison window, `YYYY-MM-DD`, inclusive.
+export type HardwareChangeWindowDates = {
+	startDate: string,
+	endDate: string,
+};
 
 // What a Hardware Change write did. Every answer but `saved` is a rule the user can act on: `dateOutOfRange` (before the oldest kept cooling day or after today), `dateTaken` (an edit onto another record's date), `notFound` (the record is gone), or `needsNativeDatabase`.
 export type HardwareChangeWriteOutcome = "saved" | "dateOutOfRange" | "dateTaken" | "notFound" | "needsNativeDatabase";

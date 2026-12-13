@@ -1,16 +1,32 @@
-//! Wire DTOs for Hardware Change records (#2543). The rules live in
-//! `hardviz_persistence::hardware_change`; these types only carry its answers.
+//! Wire DTOs for Hardware Change records and their before/after comparisons
+//! (#2543). The rules live in `hardviz_persistence::hardware_change` and
+//! `hardviz_persistence::hardware_change_comparison`; these types only carry
+//! their answers.
 
 use std::ops::RangeInclusive;
 
 use chrono::NaiveDate;
+use hardviz_persistence::cooling_band_comparison::{
+  COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES,
+  COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
+};
 use hardviz_persistence::database::dispatch::NativeOnly;
 use hardviz_persistence::hardware_change::{
   HardwareChange as CoreHardwareChange, HardwareChangePart as CoreHardwareChangePart,
   HardwareChangeParts as CoreHardwareChangeParts, HardwareChangeRejection,
 };
+use hardviz_persistence::hardware_change_comparison::{
+  ChangeAmbientReading, ChangeBandComparison, ChangeBandDeltaComparison,
+  ChangeComparisonState, ChangeWindow, HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+  HardwareChangeComparison as CoreHardwareChangeComparison,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+
+use crate::models::cooling_insight::{
+  CoolingBandComparability, CoolingBandDeltaWindowSummary, CoolingBandWindowSummary,
+  CoolingLoadBand,
+};
 
 /// A part of the machine a Hardware Change can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Type)]
@@ -141,6 +157,200 @@ impl From<HardwareChangeRejection> for HardwareChangeWriteOutcome {
   }
 }
 
+/// One side of a before/after comparison (#2543). `dates` is null when no day was recorded on that side of the change; `recordedDays` counts the recorded days in it, at most the comparison's `windowDays`; `cutBy` is the `YYYY-MM-DD` date of the neighbouring Hardware Change that stopped the window short, or null when it is full or short for another reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeComparisonWindow {
+  pub dates: Option<HardwareChangeWindowDates>,
+  pub recorded_days: u32,
+  pub cut_by: Option<String>,
+}
+
+/// The first and last recorded day of a comparison window, `YYYY-MM-DD`, inclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeWindowDates {
+  pub start_date: String,
+  pub end_date: String,
+}
+
+impl From<ChangeWindow> for HardwareChangeComparisonWindow {
+  fn from(window: ChangeWindow) -> Self {
+    Self {
+      dates: window.dates.map(|(start, end)| HardwareChangeWindowDates {
+        start_date: date_text(start),
+        end_date: date_text(end),
+      }),
+      recorded_days: window.recorded_days,
+      cut_by: window.cut_by.map(date_text),
+    }
+  }
+}
+
+/// One band's absolute CPU temperature before and after a change. `comparability` is `tooFewSampleMinutes` when either side has fewer than the comparison's `requiredSampleMinutes`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeBandComparison {
+  pub band: CoolingLoadBand,
+  pub before: CoolingBandWindowSummary,
+  pub after: CoolingBandWindowSummary,
+  pub comparability: CoolingBandComparability,
+}
+
+impl From<ChangeBandComparison> for HardwareChangeBandComparison {
+  fn from(value: ChangeBandComparison) -> Self {
+    Self {
+      band: value.band.into(),
+      before: value.before.into(),
+      after: value.after.into(),
+      comparability: value.comparability.into(),
+    }
+  }
+}
+
+/// One band's Thermal Delta before and after a change, both sides from the same ambient source.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeBandDeltaComparison {
+  pub band: CoolingLoadBand,
+  pub before: CoolingBandDeltaWindowSummary,
+  pub after: CoolingBandDeltaWindowSummary,
+  pub comparability: CoolingBandComparability,
+}
+
+impl From<ChangeBandDeltaComparison> for HardwareChangeBandDeltaComparison {
+  fn from(value: ChangeBandDeltaComparison) -> Self {
+    Self {
+      band: value.band.into(),
+      before: value.before.into(),
+      after: value.after.into(),
+      comparability: value.comparability.into(),
+    }
+  }
+}
+
+/// What the ambient sensor adds to one comparison: `noAmbientReading` when neither window paired an ambient minute; `sameSource` when one source dominates both windows, with its per-band Thermal Delta and Core's paired-minute minimum; `sourceDiffers` when the windows are dominated by different sources or only one has any, naming each side's source (null for none) and comparing no Thermal Delta.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(
+  tag = "kind",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
+pub enum HardwareChangeAmbientReading {
+  NoAmbientReading,
+  SameSource {
+    source: String,
+    bands: Vec<HardwareChangeBandDeltaComparison>,
+    required_sample_minutes: u32,
+  },
+  SourceDiffers {
+    before: Option<String>,
+    after: Option<String>,
+  },
+}
+
+impl From<ChangeAmbientReading> for HardwareChangeAmbientReading {
+  fn from(value: ChangeAmbientReading) -> Self {
+    match value {
+      ChangeAmbientReading::NoAmbientReading => Self::NoAmbientReading,
+      ChangeAmbientReading::SameSource { source, bands } => Self::SameSource {
+        source,
+        bands: bands.into_iter().map(Into::into).collect(),
+        required_sample_minutes: COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES,
+      },
+      ChangeAmbientReading::SourceDiffers { before, after } => {
+        Self::SourceDiffers { before, after }
+      }
+    }
+  }
+}
+
+/// Whether a comparison has its numbers yet: `evidenceExpired` when the day after the change is older than the oldest day the daily rollup keeps, so its first days after the change may be gone and nothing is compared; `collecting` while the after window is still filling (no delta exists; the after window's `recordedDays` against `windowDays` is the progress); `compared` once both windows are final.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(
+  tag = "status",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
+pub enum HardwareChangeComparisonState {
+  EvidenceExpired,
+  Collecting {
+    before: HardwareChangeComparisonWindow,
+    after: HardwareChangeComparisonWindow,
+  },
+  Compared {
+    before: HardwareChangeComparisonWindow,
+    after: HardwareChangeComparisonWindow,
+    bands: Vec<HardwareChangeBandComparison>,
+    required_sample_minutes: u32,
+    ambient: HardwareChangeAmbientReading,
+  },
+}
+
+impl From<ChangeComparisonState> for HardwareChangeComparisonState {
+  fn from(value: ChangeComparisonState) -> Self {
+    match value {
+      ChangeComparisonState::EvidenceExpired => Self::EvidenceExpired,
+      ChangeComparisonState::Collecting { before, after } => Self::Collecting {
+        before: before.into(),
+        after: after.into(),
+      },
+      ChangeComparisonState::Compared {
+        before,
+        after,
+        bands,
+        ambient,
+      } => Self::Compared {
+        before: before.into(),
+        after: after.into(),
+        bands: bands.into_iter().map(Into::into).collect(),
+        required_sample_minutes: COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
+        ambient: ambient.into(),
+      },
+    }
+  }
+}
+
+/// The before/after comparison of the Hardware Change on `changeDate` (`YYYY-MM-DD`), which belongs to neither window. `windowDays` is the length of a full window in recorded days.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareChangeComparison {
+  pub change_date: String,
+  pub window_days: u32,
+  pub state: HardwareChangeComparisonState,
+}
+
+impl From<CoreHardwareChangeComparison> for HardwareChangeComparison {
+  fn from(value: CoreHardwareChangeComparison) -> Self {
+    Self {
+      change_date: date_text(value.change_date),
+      window_days: HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+      state: value.state.into(),
+    }
+  }
+}
+
+/// Every Hardware Change's before/after comparison, oldest change first, or `needsNativeDatabase` while the native database is not in use (ADR 0030).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HardwareChangeComparisons {
+  Available {
+    comparisons: Vec<HardwareChangeComparison>,
+  },
+  NeedsNativeDatabase,
+}
+
+impl From<NativeOnly<Vec<CoreHardwareChangeComparison>>> for HardwareChangeComparisons {
+  fn from(value: NativeOnly<Vec<CoreHardwareChangeComparison>>) -> Self {
+    match value {
+      NativeOnly::Available(comparisons) => Self::Available {
+        comparisons: comparisons.into_iter().map(Into::into).collect(),
+      },
+      NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
+    }
+  }
+}
+
 fn date_text(date: NaiveDate) -> String {
   date.format("%Y-%m-%d").to_string()
 }
@@ -219,5 +429,188 @@ mod tests {
       HardwareChanges::new(NativeOnly::NeedsNativeDatabase, earliest..=today),
       HardwareChanges::NeedsNativeDatabase
     );
+  }
+  mod comparison {
+    use hardviz_persistence::cooling_band_comparison::{
+      BandComparability, BandDeltaWindowSummary, BandWindowSummary,
+    };
+    use hardviz_persistence::cooling_rollup::CpuLoadBand;
+    use serde_json::json;
+
+    use super::*;
+
+    fn day(text: &str) -> NaiveDate {
+      text.parse().unwrap()
+    }
+
+    fn core_bands() -> Box<[ChangeBandComparison; 4]> {
+      Box::new(
+        [
+          CpuLoadBand::Idle,
+          CpuLoadBand::Low,
+          CpuLoadBand::Mid,
+          CpuLoadBand::High,
+        ]
+        .map(|band| ChangeBandComparison {
+          band,
+          before: BandWindowSummary {
+            temperature_avg: Some(40.0),
+            sample_minutes: 210,
+          },
+          after: BandWindowSummary {
+            temperature_avg: Some(35.0),
+            sample_minutes: 210,
+          },
+          comparability: BandComparability::Comparable,
+        }),
+      )
+    }
+
+    #[test]
+    fn a_collecting_comparison_carries_its_windows_and_no_bands() {
+      let collecting = CoreHardwareChangeComparison {
+        change_date: day("2026-10-24"),
+        state: ChangeComparisonState::Collecting {
+          before: ChangeWindow {
+            dates: Some((day("2026-10-21"), day("2026-10-23"))),
+            recorded_days: 3,
+            cut_by: Some(day("2026-10-20")),
+          },
+          after: ChangeWindow {
+            dates: None,
+            recorded_days: 0,
+            cut_by: None,
+          },
+        },
+      };
+      let expired = CoreHardwareChangeComparison {
+        change_date: day("2025-09-01"),
+        state: ChangeComparisonState::EvidenceExpired,
+      };
+
+      let wire =
+        HardwareChangeComparisons::from(NativeOnly::Available(vec![expired, collecting]));
+
+      assert_eq!(
+        serde_json::to_value(&wire).unwrap(),
+        json!({
+          "kind": "available",
+          "comparisons": [
+            {
+              "changeDate": "2025-09-01",
+              "windowDays": HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+              "state": { "status": "evidenceExpired" },
+            },
+            {
+              "changeDate": "2026-10-24",
+              "windowDays": HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+              "state": {
+                "status": "collecting",
+                "before": {
+                  "dates": { "startDate": "2026-10-21", "endDate": "2026-10-23" },
+                  "recordedDays": 3,
+                  "cutBy": "2026-10-20",
+                },
+                "after": { "dates": null, "recordedDays": 0, "cutBy": null },
+              },
+            },
+          ],
+        })
+      );
+    }
+
+    #[test]
+    fn a_compared_comparison_carries_core_minimums_and_the_ambient_reading() {
+      let ambient = ChangeAmbientReading::SameSource {
+        source: "Room".to_owned(),
+        bands: Box::new(
+          [
+            CpuLoadBand::Idle,
+            CpuLoadBand::Low,
+            CpuLoadBand::Mid,
+            CpuLoadBand::High,
+          ]
+          .map(|band| ChangeBandDeltaComparison {
+            band,
+            before: BandDeltaWindowSummary {
+              delta_avg: Some(15.0),
+              sample_minutes: 210,
+            },
+            after: BandDeltaWindowSummary::default(),
+            comparability: BandComparability::TooFewSampleMinutes,
+          }),
+        ),
+      };
+
+      let full = ChangeWindow {
+        dates: Some((day("2026-10-25"), day("2026-10-31"))),
+        recorded_days: HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+        cut_by: None,
+      };
+      let wire = HardwareChangeComparisonState::from(ChangeComparisonState::Compared {
+        before: full,
+        after: full,
+        bands: core_bands(),
+        ambient,
+      });
+
+      let HardwareChangeComparisonState::Compared {
+        after,
+        bands,
+        required_sample_minutes,
+        ambient,
+        ..
+      } = wire
+      else {
+        panic!("expected a compared state");
+      };
+      assert_eq!(after, HardwareChangeComparisonWindow::from(full));
+      assert_eq!(bands.len(), 4);
+      assert_eq!(bands[0].band, CoolingLoadBand::Idle);
+      assert_eq!(bands[0].after.temperature_avg, Some(35.0));
+      assert_eq!(
+        required_sample_minutes,
+        COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES
+      );
+      let HardwareChangeAmbientReading::SameSource {
+        source,
+        bands,
+        required_sample_minutes,
+      } = ambient
+      else {
+        panic!("expected a same-source reading");
+      };
+      assert_eq!(source, "Room");
+      assert_eq!(bands[3].band, CoolingLoadBand::High);
+      assert_eq!(
+        bands[3].comparability,
+        CoolingBandComparability::TooFewSampleMinutes
+      );
+      assert_eq!(
+        required_sample_minutes,
+        COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES
+      );
+    }
+
+    #[test]
+    fn differing_sources_and_no_native_database_cross_as_their_own_answers() {
+      assert_eq!(
+        serde_json::to_value(HardwareChangeAmbientReading::from(
+          ChangeAmbientReading::SourceDiffers {
+            before: None,
+            after: Some("Room".to_owned()),
+          }
+        ))
+        .unwrap(),
+        json!({ "kind": "sourceDiffers", "before": null, "after": "Room" })
+      );
+      assert_eq!(
+        serde_json::to_value(HardwareChangeComparisons::from(
+          NativeOnly::NeedsNativeDatabase
+        ))
+        .unwrap(),
+        json!({ "kind": "needsNativeDatabase" })
+      );
+    }
   }
 }
