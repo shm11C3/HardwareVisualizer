@@ -190,7 +190,7 @@ async fn the_native_process_stats_family_reproduces_the_sqlite_family() {
   //    accepted timestamp spellings, an i64 memory value no `i32` writer can
   //    produce, and an embedded NUL in a process name.
   pool
-    .execute(
+    .execute(sqlx::AssertSqlSafe(
       format!(
         r#"
       INSERT INTO PROCESS_STATS(pid,process_name,cpu_usage,memory_usage,execution_sec,timestamp)
@@ -202,8 +202,8 @@ async fn the_native_process_stats_family_reproduces_the_sqlite_family() {
         zulu = zulu(anchor + chrono::Duration::minutes(2)),
         east_nine = east_nine(anchor + chrono::Duration::minutes(3)),
         utc_offset = utc_offset(anchor + chrono::Duration::minutes(4)),
-      )
-      .as_str(),
+      ),
+    ),
     )
     .await
     .unwrap();

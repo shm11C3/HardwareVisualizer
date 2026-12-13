@@ -303,7 +303,7 @@ async fn select_data_archive_series_from_pool(
 ) -> Result<Vec<ArchiveSeriesPoint>, ArchiveSeriesError> {
   let bounds = ArchiveSeriesBounds::new(start, end, bucket_width_ms, bucket_timestamp)?;
   let sql = data_archive_series_sql(column, bucket_timestamp);
-  let rows = sqlx::query_as::<_, AggregatedArchiveBucket>(&sql)
+  let rows = sqlx::query_as::<_, AggregatedArchiveBucket>(sqlx::AssertSqlSafe(sql))
     .bind(format_datetime(start))
     .bind(format_datetime(end))
     .bind(bucket_width_ms)
@@ -385,7 +385,7 @@ async fn select_fan_archive_series_from_pool(
      GROUP BY source, 2
      ORDER BY source ASC, 2 ASC"
   );
-  let rows = sqlx::query_as::<_, AggregatedFanBucket>(&sql)
+  let rows = sqlx::query_as::<_, AggregatedFanBucket>(sqlx::AssertSqlSafe(sql))
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(bucket_width_ms)
@@ -592,7 +592,7 @@ async fn select_ambient_archive_series_in_transaction(
      GROUP BY 1
      ORDER BY 1 ASC"
   );
-  let rows = sqlx::query_as::<_, AggregatedAmbientBucket>(&sql)
+  let rows = sqlx::query_as::<_, AggregatedAmbientBucket>(sqlx::AssertSqlSafe(sql))
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(bucket_width_ms)
@@ -607,14 +607,14 @@ async fn select_ambient_archive_series_in_transaction(
   // rows or need a string concatenation to unpick in Rust. It shares the
   // caller's transaction, so "second statement" does not mean "second
   // view of the archive".
-  let sources = sqlx::query_as::<_, AmbientSourceRow>(&format!(
+  let sources = sqlx::query_as::<_, AmbientSourceRow>(sqlx::AssertSqlSafe(format!(
     "SELECT DISTINCT source
      FROM AMBIENT_ARCHIVE
      WHERE AMBIENT_ARCHIVE.timestamp >= $3
        AND AMBIENT_ARCHIVE.timestamp < $4
        AND {ambient_epoch_ms} BETWEEN $1 AND $2
      ORDER BY source ASC"
-  ))
+  )))
   .bind(start.timestamp_millis())
   .bind(end.timestamp_millis())
   .bind(&lower_text)
@@ -639,7 +639,7 @@ async fn select_gpu_archive_series_from_pool(
 ) -> Result<Vec<ArchiveSeriesPoint>, ArchiveSeriesError> {
   let bounds = ArchiveSeriesBounds::new(start, end, bucket_width_ms, bucket_timestamp)?;
   let sql = gpu_archive_series_sql(column, bucket_timestamp);
-  let rows = sqlx::query_as::<_, AggregatedArchiveBucket>(&sql)
+  let rows = sqlx::query_as::<_, AggregatedArchiveBucket>(sqlx::AssertSqlSafe(sql))
     .bind(gpu_name)
     .bind(format_datetime(start))
     .bind(format_datetime(end))
@@ -967,7 +967,7 @@ pub async fn select_process_stats(
      GROUP BY pid, process_name{order_by}"
   );
 
-  sqlx::query_as::<_, ProcessStatRecord>(&sql)
+  sqlx::query_as::<_, ProcessStatRecord>(sqlx::AssertSqlSafe(sql))
     .bind(start)
     .bind(end)
     .fetch_all(&pool)
@@ -1103,8 +1103,8 @@ mod tests {
     .await
     .unwrap();
 
-    let rows = sqlx::query_as::<_, ArchiveRecord>(&data_archive_select_sql(
-      DataArchiveColumn::CpuAvg,
+    let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+      data_archive_select_sql(DataArchiveColumn::CpuAvg),
     ))
     .bind("2026-06-08T00:00:00.000Z")
     .bind("2026-06-08T00:01:00.000Z")
@@ -1138,8 +1138,8 @@ mod tests {
     .await
     .unwrap();
 
-    let rows = sqlx::query_as::<_, ArchiveRecord>(&data_archive_select_sql(
-      DataArchiveColumn::CpuTemperatureAvg,
+    let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+      data_archive_select_sql(DataArchiveColumn::CpuTemperatureAvg),
     ))
     .bind("2026-06-08T00:00:00.000Z")
     .bind("2026-06-08T00:02:00.000Z")
@@ -1183,12 +1183,14 @@ mod tests {
       (DataArchiveColumn::PackagePowerAvg, Some(13.75)),
     ];
     for (column, expected) in cases {
-      let rows = sqlx::query_as::<_, ArchiveRecord>(&data_archive_select_sql(column))
-        .bind("2026-06-08T00:00:00.000Z")
-        .bind("2026-06-08T00:01:00.000Z")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+      let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+        data_archive_select_sql(column),
+      ))
+      .bind("2026-06-08T00:00:00.000Z")
+      .bind("2026-06-08T00:01:00.000Z")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
       assert_eq!(rows[0].value, expected);
     }
   }
@@ -1217,8 +1219,8 @@ mod tests {
     .await
     .unwrap();
 
-    let rows = sqlx::query_as::<_, ArchiveRecord>(&data_archive_select_sql(
-      DataArchiveColumn::CpuAvg,
+    let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+      data_archive_select_sql(DataArchiveColumn::CpuAvg),
     ))
     .bind("2026-06-08T00:00:00.000Z")
     .bind("2026-06-08T00:03:00.000Z")
@@ -1254,8 +1256,8 @@ mod tests {
     .await
     .unwrap();
 
-    let rows = sqlx::query_as::<_, ArchiveRecord>(&gpu_archive_select_sql(
-      GpuArchiveColumn::UsageAvg,
+    let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+      gpu_archive_select_sql(GpuArchiveColumn::UsageAvg),
     ))
     .bind("GPU")
     .bind("2026-06-08T00:00:00.000Z")
@@ -1292,8 +1294,8 @@ mod tests {
     .await
     .unwrap();
 
-    let rows = sqlx::query_as::<_, ArchiveRecord>(&gpu_archive_select_sql(
-      GpuArchiveColumn::UsageAvg,
+    let rows = sqlx::query_as::<_, ArchiveRecord>(sqlx::AssertSqlSafe(
+      gpu_archive_select_sql(GpuArchiveColumn::UsageAvg),
     ))
     .bind("GPU")
     .bind("2026-06-08T00:00:00.000Z")

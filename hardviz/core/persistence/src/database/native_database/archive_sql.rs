@@ -157,11 +157,12 @@ mod tests {
           |row| row.get(0),
         )
         .unwrap();
-      let oracle: i64 = sqlx::query(&format!("SELECT ({value} / 60000)"))
-        .fetch_one(&mut sqlite)
-        .await
-        .unwrap()
-        .get(0);
+      let oracle: i64 =
+        sqlx::query(sqlx::AssertSqlSafe(format!("SELECT ({value} / 60000)")))
+          .fetch_one(&mut sqlite)
+          .await
+          .unwrap()
+          .get(0);
       assert_eq!(native, oracle, "minute key of {value}");
     }
     // And it is genuinely different from a floor division, so the choice is

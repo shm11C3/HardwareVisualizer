@@ -191,7 +191,7 @@ pub(crate) async fn delete_old_data_from_pool(
     "hour_start",
     preserved_windows.len(),
   );
-  let mut query = sqlx::query(&sql).bind(cutoff);
+  let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(cutoff);
   for (start, end) in preserved_windows {
     query = query.bind(start.format("%Y-%m-%d").to_string()).bind(
       // `<= $end` against an hour key needs the end day's last hour to

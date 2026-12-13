@@ -74,7 +74,7 @@ impl EpochMilliseconds {
       "WITH t(i, s) AS (VALUES {values}) SELECT i, {} FROM t",
       sqlite_epoch_milliseconds_of("s")
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for (index, text) in &present {
       query = query.bind(*index as i64).bind(*text);
     }

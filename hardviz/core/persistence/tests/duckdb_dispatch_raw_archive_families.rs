@@ -81,7 +81,7 @@ const WINDOW_END: &str = "2026-09-01T00:10:00Z";
 const BUCKET_WIDTH_MS: i64 = 60_000;
 
 async fn sqlite_row_count(pool: &sqlx::SqlitePool, table: &str) -> i64 {
-  sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+  sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
     .fetch_one(pool)
     .await
     .unwrap()

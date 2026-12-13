@@ -256,20 +256,20 @@ async fn derived_epoch_keys_equal_the_sqlite_expression_including_the_stamps_it_
     .unwrap();
 
   // The oracle: the production epoch adapter run against the SQLite source.
-  let expected: Vec<(i64, Option<i64>)> = sqlx::query(&format!(
+  let expected: Vec<(i64, Option<i64>)> = sqlx::query(sqlx::AssertSqlSafe(format!(
     "SELECT id, {} FROM AMBIENT_ARCHIVE ORDER BY id",
     sqlite_epoch_milliseconds_of("timestamp")
-  ))
+  )))
   .fetch_all(&pool)
   .await
   .unwrap()
   .into_iter()
   .map(|row| (row.get(0), row.get(1)))
   .collect();
-  let expected_fan: Vec<(i64, Option<i64>)> = sqlx::query(&format!(
+  let expected_fan: Vec<(i64, Option<i64>)> = sqlx::query(sqlx::AssertSqlSafe(format!(
     "SELECT id, {} FROM FAN_ARCHIVE ORDER BY id",
     sqlite_epoch_milliseconds_of("timestamp")
-  ))
+  )))
   .fetch_all(&pool)
   .await
   .unwrap()

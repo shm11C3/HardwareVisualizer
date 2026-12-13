@@ -254,7 +254,7 @@ pub(super) async fn capture_high_waters(
       projections.join(", "),
       quote_identifier(&table.name)
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
       .fetch_one(&mut *connection)
       .await
       .map_err(source_read)?;
@@ -300,7 +300,7 @@ pub(super) async fn read_batch(
     return Ok(None);
   };
   let preflight_sql = preflight_sql(table);
-  let preflight = sqlx::query(&preflight_sql)
+  let preflight = sqlx::query(sqlx::AssertSqlSafe(preflight_sql))
     .bind(after_rowid)
     .bind(max_rowid)
     .bind(COPY_BATCH_ROWS)
@@ -359,7 +359,7 @@ pub(super) async fn read_batch(
     .expect("preflight accepted at least one row")
     .0;
   let payload_sql = payload_sql(table);
-  let payload = sqlx::query(&payload_sql)
+  let payload = sqlx::query(sqlx::AssertSqlSafe(payload_sql))
     .bind(after_rowid)
     .bind(last_rowid)
     .fetch_all(&mut *connection)
@@ -432,7 +432,7 @@ async fn inspect_table(
     .find(|object| object.object_type == "table" && object.name == name)
     .and_then(|object| object.sql.clone());
   let columns_sql = format!("PRAGMA table_xinfo({})", quote_string(&name));
-  let column_rows = sqlx::query(&columns_sql)
+  let column_rows = sqlx::query(sqlx::AssertSqlSafe(columns_sql))
     .fetch_all(&mut *connection)
     .await
     .map_err(source_read)?;
@@ -455,7 +455,7 @@ async fn inspect_table(
   }
 
   let indexes_sql = format!("PRAGMA index_list({})", quote_string(&name));
-  let index_rows = sqlx::query(&indexes_sql)
+  let index_rows = sqlx::query(sqlx::AssertSqlSafe(indexes_sql))
     .fetch_all(&mut *connection)
     .await
     .map_err(source_read)?;
@@ -463,7 +463,7 @@ async fn inspect_table(
   for row in index_rows {
     let index_name: String = row.try_get("name").map_err(source_read)?;
     let columns_sql = format!("PRAGMA index_xinfo({})", quote_string(&index_name));
-    let index_column_rows = sqlx::query(&columns_sql)
+    let index_column_rows = sqlx::query(sqlx::AssertSqlSafe(columns_sql))
       .fetch_all(&mut *connection)
       .await
       .map_err(source_read)?;
@@ -492,7 +492,7 @@ async fn inspect_table(
   }
 
   let foreign_keys_sql = format!("PRAGMA foreign_key_list({})", quote_string(&name));
-  let foreign_key_rows = sqlx::query(&foreign_keys_sql)
+  let foreign_key_rows = sqlx::query(sqlx::AssertSqlSafe(foreign_keys_sql))
     .fetch_all(&mut *connection)
     .await
     .map_err(source_read)?;

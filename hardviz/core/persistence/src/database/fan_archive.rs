@@ -106,7 +106,7 @@ pub(crate) async fn select_fan_minutes_for_range_from_pool(
        AND {epoch_ms} >= $1 AND {epoch_ms} < $2
      ORDER BY timestamp ASC, id ASC"
   );
-  let rows = sqlx::query_as::<_, FanArchiveMinuteRow>(&sql)
+  let rows = sqlx::query_as::<_, FanArchiveMinuteRow>(sqlx::AssertSqlSafe(sql))
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(&lower_text)
@@ -179,7 +179,7 @@ pub(crate) async fn max_fan_archive_timestamp_before_from_pool(
     "SELECT MAX(timestamp) FROM FAN_ARCHIVE
      WHERE timestamp < $2 AND {epoch_ms} < $1"
   );
-  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(&sql)
+  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(sqlx::AssertSqlSafe(sql))
     .bind(before.timestamp_millis())
     .bind(&upper_text)
     .fetch_one(pool)

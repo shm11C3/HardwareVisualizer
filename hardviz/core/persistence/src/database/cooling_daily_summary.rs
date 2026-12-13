@@ -136,7 +136,7 @@ async fn select_archive_minutes_for_range_from_pool(
        AND {epoch_ms} >= $1 AND {epoch_ms} < $2
      ORDER BY DATA_ARCHIVE.timestamp ASC"
   );
-  let rows = sqlx::query_as::<_, ArchiveMinuteRow>(&sql)
+  let rows = sqlx::query_as::<_, ArchiveMinuteRow>(sqlx::AssertSqlSafe(sql))
     .bind(start.timestamp_millis())
     .bind(end.timestamp_millis())
     .bind(raw_timestamp_bound(start, -1))
@@ -512,7 +512,7 @@ pub(crate) async fn max_powered_archive_timestamp_before_from_pool(
        AND cpu_power_max IS NOT NULL
        AND cpu_power_min IS NOT NULL"
   );
-  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(&sql)
+  sqlx::query_scalar::<_, Option<DateTime<Utc>>>(sqlx::AssertSqlSafe(sql))
     .bind(before.timestamp_millis())
     .fetch_one(pool)
     .await
@@ -554,7 +554,7 @@ pub(crate) async fn delete_old_data_from_pool(
 
   let sql =
     preserving_delete_sql("cooling_daily_summary", "date", preserved_windows.len());
-  let mut query = sqlx::query(&sql).bind(cutoff);
+  let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(cutoff);
   for (start, end) in preserved_windows {
     query = query
       .bind(start.format("%Y-%m-%d").to_string())
@@ -1421,7 +1421,7 @@ mod tests {
 
   async fn query_plan(pool: &SqlitePool, sql: &str) -> String {
     let rows: Vec<(i64, i64, i64, String)> =
-      sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+      sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
         .fetch_all(pool)
         .await
         .unwrap();
