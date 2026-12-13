@@ -99,14 +99,14 @@ rules:
     floor: L1
     require_human: true
 
-# Claude Opus (effort low) reads each pull request and may raise the path-rule level when the change
+# Claude Sonnet (effort low) reads each pull request and may raise the path-rule level when the change
 # carries more design than its paths suggest, and may ask for a maintainer
 # (require_human). A lower proposal is only recorded (downgrade classes stay in shadow). It
 # authenticates like the reviewers, through GitHub OIDC; without a token the rule level
 # stands.
 triage:
   adapter: anthropic
-  model: claude-opus-5-5
+  model: claude-sonnet-5-5
   effort: low
   require_human: true
   prompt:
