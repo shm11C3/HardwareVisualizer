@@ -32,8 +32,7 @@ Read [`hardviz/app/README.md`](README.md),
 - App wire DTOs may mirror Core through the allowlisted generator, but
   presentation/event-specific DTOs remain App-owned. Follow ADR 0009.
 - Keep ordered migration definitions in App and execute them through Core's
-  migrator. Core owns the pool and Tauri-independent DB work. Add a new
-  migration; do not rewrite an applied migration.
+  migrator. Core owns the pool and Tauri-independent DB work.
 
 ## Validation
 
