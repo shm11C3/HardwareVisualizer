@@ -3,9 +3,10 @@ import {
   SpinnerIcon,
   UploadSimpleIcon,
 } from "@phosphor-icons/react";
+import type React from "react";
 import { useTranslation } from "react-i18next";
 import { ActionFailure } from "@/components/ActionFailure";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Form,
   FormControl,
@@ -14,9 +15,35 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
+  useFormField,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useUploadImage } from "@/features/settings/hooks/useUploadImageForm";
+import { cn } from "@/lib/utils";
+
+/**
+ * The visible face of the file picker: a label for the visually hidden file
+ * input, so a click opens the picker through the label itself. An invisible
+ * input laid over a button only works while the input stays the top layer;
+ * Transparent UI gives the button a backdrop filter, which puts it above the
+ * input and swallowed every click (#1709).
+ */
+const FilePickerFace = ({ children }: { children: React.ReactNode }) => {
+  const { formItemId } = useFormField();
+
+  return (
+    <label
+      htmlFor={formItemId}
+      className={cn(
+        buttonVariants({ variant: "secondary" }),
+        "flex h-full w-full items-center justify-start",
+        "peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-950 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-neutral-300",
+      )}
+    >
+      {children}
+    </label>
+  );
+};
 
 export const UploadImage = () => {
   const {
@@ -44,41 +71,37 @@ export const UploadImage = () => {
                     <FormLabel className="mr-2 mb-2 block text-lg">
                       {t("pages.settings.backgroundImage.upload.name")}
                     </FormLabel>
-                    <FormControl>
-                      <div className="relative h-10 w-80">
+                    <div className="h-10 w-80">
+                      <FormControl>
                         <Input
                           type="file"
                           accept="image/png, image/jpeg"
-                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                          className="peer sr-only"
                           {...rest}
                           onChange={(e) => {
                             onChange(e.target.files?.[0]);
                           }}
                         />
-                        <Button
-                          className="flex h-full w-full items-center justify-start"
-                          type="button"
-                          variant="secondary"
-                        >
-                          {picture ? (
-                            <span className="truncate">{fileName}</span>
-                          ) : (
-                            t(
-                              "pages.settings.backgroundImage.upload.pleaseSelectAFile",
-                            )
-                          )}
-                          {displayUrl ? (
-                            <img
-                              src={displayUrl}
-                              alt=""
-                              className="h-full w-full object-contain object-right"
-                            />
-                          ) : (
-                            <ImageSquareIcon className="ml-auto object-contain" />
-                          )}
-                        </Button>
-                      </div>
-                    </FormControl>
+                      </FormControl>
+                      <FilePickerFace>
+                        {picture ? (
+                          <span className="truncate">{fileName}</span>
+                        ) : (
+                          t(
+                            "pages.settings.backgroundImage.upload.pleaseSelectAFile",
+                          )
+                        )}
+                        {displayUrl ? (
+                          <img
+                            src={displayUrl}
+                            alt=""
+                            className="h-full w-full object-contain object-right"
+                          />
+                        ) : (
+                          <ImageSquareIcon className="ml-auto object-contain" />
+                        )}
+                      </FilePickerFace>
+                    </div>
                     <FormMessage />
                     {saveFailed && (
                       <ActionFailure
