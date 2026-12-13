@@ -10,8 +10,10 @@ use tauri_plugin_opener::OpenerExt;
 pub struct AppState {
   pub settings: std::sync::Mutex<models::settings::Settings>,
   /// Core-owned settings. Loaded from the
-  /// same `settings.json` as the App-side `Settings`, but each side only
-  /// (de)serializes its own keys so writes don't clobber each other.
+  /// same `settings.json` as the App-side `Settings`. Each side only
+  /// (de)serializes its own keys, and both are written through
+  /// `services::settings_service::update_settings_file`, so writes don't
+  /// clobber each other.
   pub core_settings: std::sync::Mutex<CoreSettings>,
 }
 
@@ -549,14 +551,14 @@ pub mod commands {
     Ok(())
   }
 
-  /// Apply a mutation to `CoreSettings` and persist via the Core
-  /// storage helper (which merges into the shared `settings.json` so
-  /// App-owned keys are preserved).
+  /// Apply a mutation to `CoreSettings` and persist it through the App's
+  /// single `settings.json` writer, which merges Core's sections into the
+  /// shared document so App-owned keys are preserved (#2538).
   ///
   /// The mutation is applied to a clone first; the in-memory state is
   /// only swapped in after the on-disk write succeeds. This keeps the
   /// process from advertising a value the disk hasn't accepted (e.g.
-  /// when the existing file is corrupted and `save_to_path` refuses to
+  /// when the existing file is corrupted and the writer refuses to
   /// overwrite it).
   fn update_core_settings<F>(
     state: &tauri::State<'_, AppState>,
@@ -571,7 +573,9 @@ pub mod commands {
     let path = infrastructure::app_data_dir::get_app_data_dir(
       services::settings_service::SETTINGS_FILENAME,
     );
-    next.save_to_path(&path)?;
+    services::settings_service::update_settings_file(&path, |document| {
+      next.merge_into_document(document)
+    })?;
     *core_settings = next;
     Ok(())
   }
