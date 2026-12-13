@@ -135,6 +135,25 @@ pub async fn fetch_hardware_changes()
     })
 }
 
+/// Every Hardware Change's before/after comparison (#2543), oldest change
+/// first.
+pub async fn fetch_hardware_change_comparisons()
+-> Result<crate::models::hardware_change::HardwareChangeComparisons, String> {
+  use hardviz_persistence::hardware_change_comparison;
+
+  hardware_change_comparison::load_hardware_change_comparisons()
+    .await
+    .map(Into::into)
+    .map_err(|e| {
+      cooling_read_failure(
+        "fetch_hardware_change_comparisons",
+        "hardware change comparisons",
+        e,
+        "Failed to load hardware change comparisons",
+      )
+    })
+}
+
 /// The outcome of one Hardware Change write: a rule that refused it is an
 /// outcome the frontend shows next to the field, not an error. A write that
 /// failed for any other reason is logged and returned as an error string.

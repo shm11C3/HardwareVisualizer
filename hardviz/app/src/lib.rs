@@ -421,6 +421,7 @@ fn build_specta_builder() -> Builder<Wry> {
       cooling_insight::get_cooling_load_temperature_explorer,
       cooling_insight::get_cooling_covariate_comparison,
       cooling_insight::get_hardware_changes,
+      cooling_insight::get_hardware_change_comparisons,
       cooling_insight::record_hardware_change,
       cooling_insight::update_hardware_change,
       cooling_insight::delete_hardware_change,
