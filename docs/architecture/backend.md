@@ -100,7 +100,8 @@ Core owns code that does not need a Tauri context:
 - publishing `MetricsSnapshot` values through `event_bus::EventBus`;
 - defining platform traits and OS-specific platform implementations;
 - using infrastructure providers for OS, vendor, kernel, and system data;
-- reading and writing settings that affect Core behavior.
+- reading settings that affect Core behavior, and merging them into the
+  document the App writes.
 
 Core must not depend on Tauri. This boundary is enforced by
 `hardviz/core/Cargo.toml`: adding `tauri` there is a design violation. It must
@@ -837,6 +838,10 @@ Settings are split by consumer:
   keys and preserves existing unknown keys when writing.
 - Settings writes must merge into the existing JSON object so the writer does
   not drop keys owned by the other crate.
+- The App owns the only read-merge-replace of `settings.json`
+  (`settings_service::update_settings_file`). Core exposes its merge rules as
+  pure functions on the JSON object and never writes the file, so one lock
+  covers both owners' writes (#2538).
 
 When adding a setting:
 
