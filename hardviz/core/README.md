@@ -35,10 +35,12 @@ execution in [`hardviz-component-setup`](component-setup/README.md).
 
 These rules are enforced by structure, not by review:
 
-1. **No `tauri` dependency.** `hardviz/core/Cargo.toml` does not list `tauri`, so any
-   `use tauri::*;` under `hardviz/core/src/` simply fails to compile. The dependency
-   graph is the boundary.
-2. **No `window.emit(...)` in Core.** Core publishes `MetricsSnapshot` to
+1. **No `tauri` dependency.** No crate under `hardviz/core/` lists a `tauri*` or
+   `specta*` dependency, so any `use tauri::*;` in Core fails to compile.
+   [`tests/tauri_independence.rs`](tests/tauri_independence.rs) rejects such a
+   direct dependency, which Cargo itself would accept.
+2. **No `window.emit(...)` in Core.** Emitting a Tauri event needs the `tauri`
+   crate, which rule 1 keeps out. Core publishes `MetricsSnapshot` to
    `EventBus`. Translating a snapshot into a Tauri event is an App-side
    concern (`hardviz/app/src/adapters/window.rs`).
 3. **No dependency on a feature crate.** `hardviz/core/Cargo.toml` lists no

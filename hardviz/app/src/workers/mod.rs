@@ -67,6 +67,10 @@ pub struct WorkersState {
   /// stays here until shutdown rather than living in the setup
   /// closure's scope.
   pub tray: Mutex<Option<TrayAdapter>>,
+  /// Set by [`Self::terminate_all`] before it drains the worker slots. Code
+  /// that starts or restores a worker must check this flag while holding that
+  /// same slot's mutex: a check outside the lock can race and leave a worker
+  /// outside shutdown's wait.
   pub shutting_down: AtomicBool,
   shutdown_result: watch::Sender<Option<Result<(), String>>>,
   /// Lifecycle state of sensor collection. Owned here because the

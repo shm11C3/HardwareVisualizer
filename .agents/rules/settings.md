@@ -21,6 +21,3 @@ values and unknown-key preservation.
 Settings screen. Do not use it as precedent and do not migrate it inside an
 unrelated change; follow the candidate lesson in
 `docs/agents/lessons/legacy-gpu-source-display-preference.md`.
-
-When a command/type changes, regenerate `hardviz/frontend/src/rspc/bindings.ts`; do not edit it
-manually.

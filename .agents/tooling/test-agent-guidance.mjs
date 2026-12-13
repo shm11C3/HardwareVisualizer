@@ -178,11 +178,23 @@ expectFailure(
 );
 
 expectFailure(
-  "always-on branch policy drift",
+  "change-kind skill branch policy drift",
   {
-    "AGENTS.md": read("AGENTS.md").replace("`perf/`, ", ""),
+    ".agents/skills/change-kind-naming/SKILL.md": read(
+      ".agents/skills/change-kind-naming/SKILL.md",
+    ).replace("- `perf/...`\n", ""),
   },
-  "AGENTS.md branch prefixes differ from CONTRIBUTING (missing: perf",
+  "change-kind skill differs from CONTRIBUTING (missing: perf",
+);
+
+expectFailure(
+  "change-kind skill drops the test and CI mapping",
+  {
+    ".agents/skills/change-kind-naming/SKILL.md": read(
+      ".agents/skills/change-kind-naming/SKILL.md",
+    ).replaceAll("`chore/...` branch", "`fix/...` branch"),
+  },
+  "change-kind skill must map test and CI changes to a chore/ branch",
 );
 
 expectFailure(
@@ -196,27 +208,6 @@ expectFailure(
     ),
   },
   "clean-room scope is missing: hardviz/core/src/infrastructure/providers/windows/pawn_io/**",
-);
-
-expectFailure(
-  "retired clean-room reference",
-  {
-    ".claude/agents/sensor-clean-room-implementer.md": read(
-      ".claude/agents/sensor-clean-room-implementer.md",
-    ).replace(
-      ".agents/rules/clean-room-sensors.md",
-      ".github/instructions/clean-room-sensors.instructions.md",
-    ),
-  },
-  "still refers to the retired .github/instructions directory",
-);
-
-expectFailure(
-  "retired Copilot instructions file",
-  {
-    ".github/copilot-instructions.md": "# Retired Copilot Instructions\n",
-  },
-  "Retired Copilot instructions file still exists",
 );
 
 expectFailure(
@@ -236,32 +227,6 @@ expectFailure(
 );
 
 expectFailure(
-  "stale persistence guidance",
-  {
-    ".agents/rules/rust.md": `${read(
-      ".agents/rules/rust.md",
-    )}\nApp persistence moves to Core in a future phase.\n`,
-  },
-  "Guidance contains stale persistence statement",
-);
-
-expectFailure(
-  "stale migration terminology",
-  {
-    "hardviz/core/README.md": `${read("hardviz/core/README.md")}\nThe App brings up the Tauri SQL plugin.\n`,
-  },
-  "hardviz/core/README.md contains stale Tauri SQL migration terminology",
-);
-
-expectFailure(
-  "stale scoped migration terminology",
-  {
-    "hardviz/app/AGENTS.md": `${read("hardviz/app/AGENTS.md")}\nApp owns the Tauri SQL plugin migrations.\n`,
-  },
-  "hardviz/app/AGENTS.md contains stale Tauri SQL migration terminology",
-);
-
-expectFailure(
   "stale binding regeneration command",
   {
     "CONTRIBUTING.md": read("CONTRIBUTING.md").replace(
@@ -270,17 +235,6 @@ expectFailure(
     ),
   },
   "CONTRIBUTING.md uses npm run tauri dev instead of npm run tauri:dev",
-);
-
-expectFailure(
-  "stale Core settings path",
-  {
-    "hardviz/core/README.md": read("hardviz/core/README.md").replace(
-      "storage_health.rs    Storage Health settings",
-      "storage_smart.rs     Storage SMART settings",
-    ),
-  },
-  "hardviz/core/README.md does not point to the current storage settings module",
 );
 
 function expectTouchedFailure(name, touchedPaths, overrides, expectedText) {

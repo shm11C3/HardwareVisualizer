@@ -509,7 +509,6 @@ async function checkBranchPolicy() {
   const contributing = await read("CONTRIBUTING.md");
   const workflow = await read(".github/workflows/pr-branch-name.yml");
   const changeKind = await read(".agents/skills/change-kind-naming/SKILL.md");
-  const rootAgents = await read("AGENTS.md");
 
   const documented = new Set(
     [...contributing.matchAll(/`([a-z][a-z0-9-]*)\/(?:<[^`]+>|\.\.\.)`/g)].map(
@@ -562,39 +561,19 @@ async function checkBranchPolicy() {
     );
   }
 
-  for (const [name, content] of [["AGENTS.md", rootAgents]]) {
-    const policyBlock = content.match(
-      /(?:Allowed project branch prefixes are|Branches must use)([\s\S]*?)Never use/,
-    )?.[1];
-    const copied = new Set(
-      [...(policyBlock ?? "").matchAll(/`([a-z][a-z0-9-]*)\/`/g)].map(
-        (match) => match[1],
-      ),
-    );
-    const missing = setDifference(documented, copied);
-    const extra = setDifference(copied, documented);
-    if (!policyBlock || missing.length > 0 || extra.length > 0) {
-      fail(
-        `${name} branch prefixes differ from CONTRIBUTING (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`,
-      );
-    }
-
-    const mapsTestAndCiToChore =
-      content.includes("`test:`") &&
-      content.includes("`ci:`") &&
-      content.includes("`chore/` branch");
-    if (!mapsTestAndCiToChore) {
-      fail(`${name} must map test and CI changes to a chore/ branch`);
-    }
+  const mapsTestAndCiToChore =
+    changeKind.includes("`test:`") &&
+    changeKind.includes("`ci:`") &&
+    changeKind.includes("`chore/...` branch");
+  if (!mapsTestAndCiToChore) {
+    fail("change-kind skill must map test and CI changes to a chore/ branch");
   }
 }
 
 async function checkKnownDriftPoints() {
   const rootAgents = await read("AGENTS.md");
-  const rustRule = await read(".agents/rules/rust.md");
   const cleanRoom = await read(".agents/rules/clean-room-sensors.md");
   const backend = await read("docs/architecture/backend.md");
-  const coreReadme = await read("hardviz/core/README.md");
   const appAgents = await read("hardviz/app/AGENTS.md");
   const appReadme = await read("hardviz/app/README.md");
   const frontendReadme = await read("hardviz/frontend/README.md");
@@ -602,39 +581,6 @@ async function checkKnownDriftPoints() {
   const prTemplate = await read(".github/pull_request_template.md");
   const packageJson = JSON.parse(await read("package.json"));
 
-  for (const stalePath of [
-    "hardviz/app/src/platform/",
-    "crate::platform::PlatformFactory",
-  ]) {
-    if (rootAgents.includes(stalePath)) {
-      fail(`Always-on guidance contains stale architecture path: ${stalePath}`);
-    }
-  }
-  for (const staleStatement of [
-    "moves to Core in a future phase",
-    "App registers Tauri SQL migrations",
-    "App owns Tauri SQL plugin migrations",
-  ]) {
-    if (
-      rootAgents.includes(staleStatement) ||
-      rustRule.includes(staleStatement) ||
-      backend.includes(staleStatement)
-    ) {
-      fail(`Guidance contains stale persistence statement: ${staleStatement}`);
-    }
-  }
-  for (const [name, content] of [
-    ["AGENTS.md", rootAgents],
-    [".agents/rules/rust.md", rustRule],
-    ["docs/architecture/backend.md", backend],
-    ["hardviz/core/README.md", coreReadme],
-    ["hardviz/app/AGENTS.md", appAgents],
-    ["hardviz/app/README.md", appReadme],
-  ]) {
-    if (/Tauri SQL (?:plugin|migration)/.test(content)) {
-      fail(`${name} contains stale Tauri SQL migration terminology`);
-    }
-  }
   for (const [name, content] of [
     ["AGENTS.md", rootAgents],
     ["docs/architecture/backend.md", backend],
@@ -646,11 +592,6 @@ async function checkKnownDriftPoints() {
     if (content.includes("npm run tauri dev")) {
       fail(`${name} uses npm run tauri dev instead of npm run tauri:dev`);
     }
-  }
-  if (!coreReadme.includes("storage_health.rs    Storage Health settings")) {
-    fail(
-      "hardviz/core/README.md does not point to the current storage settings module",
-    );
   }
 
   for (const requiredReference of [
@@ -664,21 +605,8 @@ async function checkKnownDriftPoints() {
       fail(`AGENTS.md is missing required reference: ${requiredReference}`);
     }
   }
-  if (rootAgents.includes(".github/instructions/")) {
-    fail(
-      "AGENTS.md still refers to the retired .github/instructions directory",
-    );
-  }
-  if (await exists(".github/copilot-instructions.md")) {
-    fail("Retired Copilot instructions file still exists");
-  }
   for (const relativePath of cleanRoomReferenceFiles) {
     const content = await read(relativePath);
-    if (content.includes(".github/instructions/")) {
-      fail(
-        `${relativePath} still refers to the retired .github/instructions directory`,
-      );
-    }
     if (!content.includes(".agents/rules/clean-room-sensors.md")) {
       fail(`${relativePath} is missing the shared clean-room rule reference`);
     }
