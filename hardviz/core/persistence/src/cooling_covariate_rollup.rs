@@ -194,13 +194,13 @@ pub fn summarize_covariate_day(
 /// `epoch_milliseconds / 60000` key the SQL pairing joins on, so a fan
 /// reading pairs with exactly the hardware minute the ambient reading
 /// did.
-fn minute_key(instant: DateTime<Utc>) -> i64 {
+pub(crate) fn minute_key(instant: DateTime<Utc>) -> i64 {
   instant.timestamp_millis() / 60_000
 }
 
 /// Per minute, each fan's mean rpm over the readings it made inside that
 /// minute.
-fn fan_readings_by_minute(
+pub(crate) fn fan_readings_by_minute(
   fans: &[FanArchiveMinuteSample],
 ) -> BTreeMap<i64, BTreeMap<&str, f64>> {
   let mut sums: BTreeMap<i64, BTreeMap<&str, (f64, u32)>> = BTreeMap::new();

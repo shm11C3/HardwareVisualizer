@@ -18,6 +18,7 @@ pub mod database;
 pub mod archive;
 pub mod archive_data;
 pub mod cooling_band_comparison;
+pub mod cooling_band_power_fan_rollup;
 pub mod cooling_baseline;
 pub mod cooling_baseline_delta;
 pub mod cooling_covariate_comparison;

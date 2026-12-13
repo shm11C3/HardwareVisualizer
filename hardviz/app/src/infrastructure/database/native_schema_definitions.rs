@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 5;
+pub const NATIVE_SCHEMA_VERSION: u32 = 6;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -136,6 +136,8 @@ pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
   "volume_capacity_samples",
   "volume_capacity_daily_records",
   "hardware_changes",
+  "cooling_band_power_daily_summary",
+  "cooling_band_fan_daily_summary",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -189,6 +191,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 4,
     to: 5,
     sql: HARDWARE_CHANGES_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 5,
+    to: 6,
+    sql: COOLING_BAND_POWER_FAN_SQL,
   },
 ];
 
@@ -247,6 +254,34 @@ CREATE TABLE hardware_changes (
   date VARCHAR PRIMARY KEY,
   parts VARCHAR NOT NULL CHECK (parts <> ''),
   note VARCHAR
+);
+";
+
+/// Version 6 (#2543 slice 3): CPU package power and each fan's speed per
+/// CPU-load band, per completed local day, for every machine whether or not
+/// it has an ambient sensor (`hardviz_persistence::cooling_band_power_fan_rollup`).
+///
+/// Written by the cooling rollup in the same transaction as the other
+/// projections of a day, and expired with them. `band` is
+/// `CpuLoadBand::column_key`. A row stores a mean with its minute count, so
+/// the means of several days combine; a band or fan with no minute has no
+/// row, never a zero. Neither table has an `id`, so neither needs an
+/// identity.
+const COOLING_BAND_POWER_FAN_SQL: &str = "
+CREATE TABLE cooling_band_power_daily_summary (
+  date VARCHAR NOT NULL,
+  band VARCHAR NOT NULL,
+  power_avg DOUBLE NOT NULL,
+  power_minutes BIGINT NOT NULL CHECK (power_minutes > 0),
+  PRIMARY KEY (date, band)
+);
+CREATE TABLE cooling_band_fan_daily_summary (
+  date VARCHAR NOT NULL,
+  band VARCHAR NOT NULL,
+  fan_source VARCHAR NOT NULL,
+  rpm_avg DOUBLE NOT NULL,
+  rpm_minutes BIGINT NOT NULL CHECK (rpm_minutes > 0),
+  PRIMARY KEY (date, band, fan_source)
 );
 ";
 

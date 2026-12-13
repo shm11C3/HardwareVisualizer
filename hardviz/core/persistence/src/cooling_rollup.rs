@@ -565,6 +565,19 @@ pub struct RollupProgress {
   /// with a hardware archive minute that carries a CPU usage reading, or
   /// `None` when none do - see [`covariate_rollup_is_behind`].
   pub last_covariate_archive_date: Option<NaiveDate>,
+  /// How far the native-only per-band power and fan projection has got
+  /// (#2543 slice 3), or that it does not exist because SQLite answers.
+  pub band_power_fan: NativeProjectionProgress,
+}
+
+/// How far a native-only rollup projection has got. While SQLite is
+/// authoritative the projection has no table, so it is never behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NativeProjectionProgress {
+  #[default]
+  NotAvailable,
+  /// The latest day it holds a row for, `None` while it holds none.
+  Through(Option<NaiveDate>),
 }
 
 /// Where the catch-up must resume from, given how far each rollup
@@ -598,6 +611,7 @@ pub fn rollup_catch_up_cursor(progress: RollupProgress) -> Option<NaiveDate> {
     fan_rollup_resume(progress),
     ambient_rollup_resume(progress),
     covariate_rollup_resume(progress),
+    band_power_fan_rollup_resume(progress),
   ]
   .into_iter()
   .reduce(earlier_resume)
@@ -699,6 +713,31 @@ fn ambient_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
     progress.last_ambient_daily_date
   } else {
     progress.last_daily_date
+  }
+}
+
+/// Where the native-only per-band power and fan projection needs the
+/// catch-up to resume from, or `last_daily_date` when it has kept up
+/// (#2543 slice 3).
+///
+/// The projection is added to a native database that has already
+/// summarized through yesterday (and to every database a conversion
+/// selects, since native-only tables start empty), so without this the
+/// before/after comparison would have no power or fan rows for any day the
+/// one-minute archive still holds. Behind is claimed only when the archive
+/// holds a completed day with power or a fan reading that the projection
+/// does not reach, so a machine with neither never rewinds.
+fn band_power_fan_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
+  let NativeProjectionProgress::Through(recorded) = progress.band_power_fan else {
+    return progress.last_daily_date;
+  };
+  let archived = progress
+    .last_powered_archive_date
+    .max(progress.last_fanned_archive_date);
+  match (archived, recorded) {
+    (Some(archived), Some(recorded)) if recorded < archived => Some(recorded),
+    (Some(_), None) => None,
+    _ => progress.last_daily_date,
   }
 }
 
@@ -840,6 +879,12 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       )
       .await?
       .map(utc_to_local_date),
+    band_power_fan: match dispatch::cooling_band_power_fan_daily_summary::max_summarized_date()
+      .await?
+    {
+      dispatch::NativeOnly::Available(latest) => NativeProjectionProgress::Through(latest),
+      dispatch::NativeOnly::NeedsNativeDatabase => NativeProjectionProgress::NotAvailable,
+    },
   });
   let earliest_archived_local_date = match last_summarized_date {
     Some(_) => None,
@@ -919,6 +964,14 @@ async fn roll_up_day(
     &paired_minutes,
     &fan_minutes,
   );
+  // Per-band power and fan speed for every machine, ambient sensor or not
+  // (#2543 slice 3), from the same archive minutes and fan readings.
+  let band_power_fans =
+    crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
+      date,
+      &minutes,
+      &fan_minutes,
+    );
 
   // Routed through the dispatch boundary (#2134): the six projections stay
   // one transaction on either backend - see `dispatch::cooling_rollup`.
@@ -928,6 +981,7 @@ async fn roll_up_day(
     &fans,
     &thermal_deltas,
     &covariates,
+    &band_power_fans,
   )
   .await
 }
@@ -1166,6 +1220,20 @@ pub async fn cleanup_old_data() {
   {
     log_error!(
       "Failed to delete old cooling fan daily summary data",
+      "persistence::cooling_rollup::cleanup_old_data",
+      Some(e.to_string())
+    );
+  }
+
+  // The native-only per-band power and fan rows (#2543 slice 3): the same
+  // retention, and no exemption, for the same reason as the fan rollup.
+  if let Err(e) = dispatch::cooling_band_power_fan_daily_summary::delete_old_data(
+    COOLING_DAILY_SUMMARY_RETENTION_DAYS,
+  )
+  .await
+  {
+    log_error!(
+      "Failed to delete old cooling per-band power and fan data",
       "persistence::cooling_rollup::cleanup_old_data",
       Some(e.to_string())
     );
@@ -1531,7 +1599,67 @@ mod tests {
       last_ambient_archive_date: Some(day),
       last_covariate_daily_date: Some(day),
       last_covariate_archive_date: Some(day),
+      band_power_fan: NativeProjectionProgress::Through(Some(day)),
     }
+  }
+
+  #[test]
+  fn the_per_band_power_and_fan_projection_backfills_only_on_the_native_database() {
+    let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+    let earlier = day - Duration::days(9);
+
+    // While SQLite answers there is no table to fill, however much power
+    // the archive holds.
+    assert_eq!(
+      rollup_catch_up_cursor(RollupProgress {
+        band_power_fan: NativeProjectionProgress::NotAvailable,
+        ..caught_up(day)
+      }),
+      Some(day)
+    );
+    // A native database that has never held a row backfills from the
+    // earliest archived day.
+    assert_eq!(
+      rollup_catch_up_cursor(RollupProgress {
+        band_power_fan: NativeProjectionProgress::Through(None),
+        ..caught_up(day)
+      }),
+      None
+    );
+    // Behind the archive: resume from where it got to.
+    assert_eq!(
+      rollup_catch_up_cursor(RollupProgress {
+        band_power_fan: NativeProjectionProgress::Through(Some(earlier)),
+        ..caught_up(day)
+      }),
+      Some(earlier)
+    );
+    // Fan readings alone are reason enough.
+    assert_eq!(
+      rollup_catch_up_cursor(RollupProgress {
+        last_powered_archive_date: None,
+        band_power_fan: NativeProjectionProgress::Through(Some(earlier)),
+        ..caught_up(day)
+      }),
+      Some(earlier)
+    );
+  }
+
+  #[test]
+  fn a_machine_with_no_power_or_fan_reading_never_rewinds_the_projection() {
+    let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+
+    assert_eq!(
+      rollup_catch_up_cursor(RollupProgress {
+        last_powered_daily_date: None,
+        last_powered_archive_date: None,
+        last_fanned_daily_date: None,
+        last_fanned_archive_date: None,
+        band_power_fan: NativeProjectionProgress::Through(None),
+        ..caught_up(day)
+      }),
+      Some(day)
+    );
   }
 
   #[test]

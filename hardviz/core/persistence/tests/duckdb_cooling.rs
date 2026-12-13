@@ -842,6 +842,7 @@ fn one_days_rollup(date: NaiveDate) -> DayRollup {
         delta_per_rpm: fit(5),
       }],
     },
+    band_power_fans: Default::default(),
   }
 }
 
