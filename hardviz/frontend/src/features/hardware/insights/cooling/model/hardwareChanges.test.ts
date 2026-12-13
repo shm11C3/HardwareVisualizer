@@ -353,18 +353,33 @@ describe("power, fan and ΔT-per-watt rows", () => {
         60,
       )[0].cell,
     ).toMatchObject({ before: "0.90 °F/W", after: "0.72 °F/W" });
-    // A side without a fit counts no paired minutes.
+    // Both sides fitted, one short of the bar: the real paired minutes.
     expect(
       hardwareChangeDeltaPerWattRows(
-        [band({ slope: 0.5, pairedMinutes: 7 }, null, "tooFewSampleMinutes")],
+        [
+          band(
+            { slope: 0.5, pairedMinutes: 7 },
+            { slope: 0.4, pairedMinutes: 70 },
+            "tooFewSampleMinutes",
+          ),
+        ],
         "C",
         60,
       )[0].cell,
     ).toEqual({
       kind: "withheld",
       beforeMinutes: 7,
-      afterMinutes: 0,
+      afterMinutes: 70,
       requiredMinutes: 60,
     });
+    // A side with no fit may have many paired minutes that did not vary, so
+    // no count is claimed for it.
+    expect(
+      hardwareChangeDeltaPerWattRows(
+        [band({ slope: 0.5, pairedMinutes: 70 }, null, "tooFewSampleMinutes")],
+        "C",
+        60,
+      )[0].cell,
+    ).toEqual({ kind: "noFit" });
   });
 });

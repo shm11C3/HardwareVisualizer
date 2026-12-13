@@ -592,14 +592,16 @@ const ComparisonTable = ({
               </>
             ) : (
               <td colSpan={3} className="py-1.5 text-muted-foreground">
-                {t(
-                  "pages.insights.cooling.hardwareChange.comparison.withheld",
-                  {
-                    before: cell.beforeMinutes,
-                    after: cell.afterMinutes,
-                    required: cell.requiredMinutes,
-                  },
-                )}
+                {cell.kind === "noFit"
+                  ? t("pages.insights.cooling.hardwareChange.comparison.noFit")
+                  : t(
+                      "pages.insights.cooling.hardwareChange.comparison.withheld",
+                      {
+                        before: cell.beforeMinutes,
+                        after: cell.afterMinutes,
+                        required: cell.requiredMinutes,
+                      },
+                    )}
               </td>
             )}
           </tr>

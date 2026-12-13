@@ -170,7 +170,9 @@ export type HardwareChangeComparisonCell =
       beforeMinutes: number;
       afterMinutes: number;
       requiredMinutes: number;
-    };
+    }
+  /** No ΔT-per-watt line could be fitted on at least one side. */
+  | { kind: "noFit" };
 
 export type HardwareChangeComparisonRow = {
   band: CoolingLoadBand;
@@ -334,7 +336,7 @@ export const hardwareChangeFanRows = (
 /**
  * The ΔT-per-watt rows of a compared change whose windows share one ambient
  * source: each side's fitted slope, converted by scale only like any
- * temperature difference. A side without a fit counts no paired minutes.
+ * temperature difference. A band with no fit on a side reads `noFit`.
  */
 export const hardwareChangeDeltaPerWattRows = (
   bands: readonly HardwareChangeBandDeltaComparison[],
@@ -349,20 +351,19 @@ export const hardwareChangeDeltaPerWattRows = (
     value: (raw) => base.value(scale(raw)),
     delta: (raw) => base.delta(scale(raw)),
   };
-  return bands.map(({ band, deltaPerWatt }) =>
-    comparisonRow(
-      band,
-      {
-        value: deltaPerWatt.before?.slope ?? null,
-        sampleMinutes: deltaPerWatt.before?.pairedMinutes ?? 0,
-      },
-      {
-        value: deltaPerWatt.after?.slope ?? null,
-        sampleMinutes: deltaPerWatt.after?.pairedMinutes ?? 0,
-      },
-      deltaPerWatt.comparability === "comparable",
-      requiredPairedMinutes,
-      format,
-    ),
+  return bands.map(
+    ({ band, deltaPerWatt: { before, after, comparability } }) =>
+      // A side with no fit may hold many paired minutes whose readings did not
+      // vary, so it is withheld without claiming a minute count for it.
+      before == null || after == null
+        ? { band, cell: { kind: "noFit" } }
+        : comparisonRow(
+            band,
+            { value: before.slope, sampleMinutes: before.pairedMinutes },
+            { value: after.slope, sampleMinutes: after.pairedMinutes },
+            comparability === "comparable",
+            requiredPairedMinutes,
+            format,
+          ),
   );
 };

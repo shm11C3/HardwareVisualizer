@@ -700,6 +700,7 @@
             "difference": "Difference",
             "withheld": "Withheld: not enough samples (before {{before}} / {{required}} min, after {{after}} / {{required}} min)",
             "deltaPerWattTitle": "ΔT per watt ({{source}})",
+            "noFit": "Withheld: no line could be fitted on at least one side, for example because power or the temperature difference barely changed",
             "powerTitle": "CPU package power",
             "powerNotArchived": "CPU package power was not archived for these periods.",
             "fanTitle": "Fan speed ({{fan}})",
