@@ -67,6 +67,13 @@ const window = (
   cutBy,
 });
 
+/** A band whose ΔT per watt has no fit on either side. */
+const NO_FIT = {
+  before: null,
+  after: null,
+  comparability: "tooFewSampleMinutes",
+} as const;
+
 const BEFORE = window("2026-10-17", "2026-10-23");
 const AFTER = window("2026-10-25", "2026-10-31");
 
@@ -98,6 +105,8 @@ const compared = (
     bands,
     requiredSampleMinutes: 30,
     ambient,
+    power: { kind: "notArchived" },
+    fans: { kind: "notArchived" },
   },
 });
 
@@ -236,12 +245,14 @@ describe("HardwareChangeComparisonPanel", () => {
             kind: "sameSource",
             source: "Room",
             requiredSampleMinutes: 30,
+            deltaPerWattRequiredPairedMinutes: 60,
             bands: [
               {
                 band: "idle",
                 before: { deltaAvg: 15, sampleMinutes: 210 },
                 after: { deltaAvg: 11, sampleMinutes: 210 },
                 comparability: "comparable",
+                deltaPerWatt: NO_FIT,
               },
               // Too few paired minutes for the Thermal Delta, while the CPU
               // temperature of the same band is still compared.
@@ -250,6 +261,7 @@ describe("HardwareChangeComparisonPanel", () => {
                 before: { deltaAvg: 25, sampleMinutes: 20 },
                 after: { deltaAvg: 22, sampleMinutes: 210 },
                 comparability: "tooFewSampleMinutes",
+                deltaPerWatt: NO_FIT,
               },
             ],
           }),

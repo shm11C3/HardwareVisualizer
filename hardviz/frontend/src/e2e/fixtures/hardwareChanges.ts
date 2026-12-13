@@ -139,6 +139,8 @@ export type HardwareChangeAmbientScenario =
  * `HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS`. */
 const WINDOW_DAYS = 7;
 const REQUIRED_SAMPLE_MINUTES = 30;
+/** Core's `COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES`. */
+const DELTA_PER_WATT_REQUIRED_PAIRED_MINUTES = 60;
 
 const dayNumber = (date: string) =>
   Date.UTC(
@@ -199,6 +201,7 @@ const mockAmbient = (
       kind: "sameSource",
       source: "Room sensor",
       requiredSampleMinutes: REQUIRED_SAMPLE_MINUTES,
+      deltaPerWattRequiredPairedMinutes: DELTA_PER_WATT_REQUIRED_PAIRED_MINUTES,
       bands: mockBands.map((entry) => ({
         band: entry.band,
         before: {
@@ -216,6 +219,11 @@ const mockAmbient = (
           sampleMinutes: entry.after.sampleMinutes,
         },
         comparability: entry.comparability,
+        deltaPerWatt: {
+          before: null,
+          after: null,
+          comparability: "tooFewSampleMinutes",
+        },
       })),
     };
   }
@@ -276,6 +284,8 @@ export const hardwareChangeComparisonsAnswer = (
                 bands: mockBands,
                 requiredSampleMinutes: REQUIRED_SAMPLE_MINUTES,
                 ambient: mockAmbient(ambient),
+                power: { kind: "notArchived" },
+                fans: { kind: "notArchived" },
               },
       };
       return comparison;
