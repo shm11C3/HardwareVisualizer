@@ -19,6 +19,15 @@
 //! unit the load-band comparison's recent window counts in (#2332), so a
 //! machine that runs a few days a week fills both windows at its own pace.
 //!
+//! Hardware Change records never expire, but the rollup rows a window is
+//! read from do, after
+//! [`crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS`]. A window
+//! only reads days the retention keeps, so a row a pinned baseline exempts
+//! from cleanup never stands in for the deleted days next to a change. Once the
+//! days right after a change may have been deleted, the comparison reports
+//! that its evidence expired, rather than reading later days as the first
+//! ones after the change.
+//!
 //! This reads the existing rollups only. The absolute temperature comes from
 //! `cooling_daily_summary` and always includes whatever the room temperature
 //! did between the two windows; the Thermal Delta from
@@ -36,7 +45,7 @@ use crate::cooling_band_comparison::{
   band_delta_window_summary, band_window_summary, dominant_delta_source,
 };
 use crate::cooling_baseline::COOLING_BASELINE_RECENT_WINDOW_DAYS;
-use crate::cooling_rollup::{CpuLoadBand, DailyCoolingSummary};
+use crate::cooling_rollup::{CpuLoadBand, DailyCoolingSummary, oldest_kept_date};
 use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
 use crate::database::dispatch::{DispatchError, NativeOnly};
 
@@ -114,15 +123,25 @@ pub enum ChangeAmbientReading {
 /// Whether a comparison has its numbers yet.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChangeComparisonState {
+  /// The day after the change is older than the oldest day the daily
+  /// rollup keeps, so the first days after the change may have been
+  /// deleted. Reading the days that survive instead would attribute days
+  /// measured long after the change to it, so no window is read.
+  EvidenceExpired,
   /// The after window holds fewer than
   /// [`HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS`] recorded days and no later
   /// change has cut it, so it is still filling. No delta is computed
   /// (DP-02); the after window's `recorded_days` is the progress.
-  Collecting,
+  Collecting {
+    before: ChangeWindow,
+    after: ChangeWindow,
+  },
   /// Both windows are final.
   Compared {
+    before: ChangeWindow,
+    after: ChangeWindow,
     /// Boxed for the same reason as the load-band comparison's bands: the
-    /// array dwarfs the other variant.
+    /// array dwarfs the other variants.
     bands: Box<[ChangeBandComparison; 4]>,
     ambient: ChangeAmbientReading,
   },
@@ -132,26 +151,40 @@ pub enum ChangeComparisonState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HardwareChangeComparison {
   pub change_date: NaiveDate,
-  pub before: ChangeWindow,
-  pub after: ChangeWindow,
   pub state: ChangeComparisonState,
 }
 
 /// The comparison of every change in `change_dates`, oldest change first.
 ///
 /// `days` and `delta_days` are the whole cooling daily and Thermal Delta
-/// rollups; their rows need not arrive sorted.
+/// rollups; their rows need not arrive sorted. `oldest_kept_date` is the
+/// oldest day the rollup retention keeps ([`oldest_kept_date`]): a row before
+/// it is not read, whether or not cleanup has deleted it yet.
 pub fn derive_hardware_change_comparisons(
   days: &[DailyCoolingSummary],
   delta_days: &[ThermalDeltaDailySummary],
   change_dates: &[NaiveDate],
+  oldest_kept_date: NaiveDate,
 ) -> Vec<HardwareChangeComparison> {
-  let recorded: BTreeSet<NaiveDate> = days.iter().map(|day| day.date).collect();
+  let recorded: BTreeSet<NaiveDate> = days
+    .iter()
+    .map(|day| day.date)
+    .filter(|date| *date >= oldest_kept_date)
+    .collect();
   let changes: BTreeSet<NaiveDate> = change_dates.iter().copied().collect();
 
   changes
     .iter()
     .map(|&change_date| {
+      if change_date
+        .succ_opt()
+        .is_none_or(|after| after < oldest_kept_date)
+      {
+        return HardwareChangeComparison {
+          change_date,
+          state: ChangeComparisonState::EvidenceExpired,
+        };
+      }
       let previous = changes.range(..change_date).next_back().copied();
       let next = changes
         .range((Bound::Excluded(change_date), Bound::Unbounded))
@@ -179,19 +212,16 @@ pub fn derive_hardware_change_comparisons(
       let state = if after.recorded_days < HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS
         && after.cut_by.is_none()
       {
-        ChangeComparisonState::Collecting
+        ChangeComparisonState::Collecting { before, after }
       } else {
         ChangeComparisonState::Compared {
           bands: Box::new(BANDS.map(|band| band_comparison(days, band, &before, &after))),
           ambient: ambient_reading(delta_days, &before, &after),
+          before,
+          after,
         }
       };
-      HardwareChangeComparison {
-        change_date,
-        before,
-        after,
-        state,
-      }
+      HardwareChangeComparison { change_date, state }
     })
     .collect()
 }
@@ -307,10 +337,12 @@ pub async fn load_hardware_change_comparisons()
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?;
   let change_dates: Vec<_> = changes.iter().map(|change| change.date).collect();
+  let today = chrono::Local::now().date_naive();
   Ok(NativeOnly::Available(derive_hardware_change_comparisons(
     &days,
     &delta_days,
     &change_dates,
+    oldest_kept_date(today),
   )))
 }
 
@@ -406,12 +438,33 @@ mod tests {
     comparison
   }
 
+  /// Long before every fixture, so retention plays no part unless a test
+  /// says so.
+  const KEPT_SINCE: &str = "2025-01-01";
+
+  fn derive(
+    days: &[DailyCoolingSummary],
+    delta_days: &[ThermalDeltaDailySummary],
+    change_dates: &[NaiveDate],
+  ) -> Vec<HardwareChangeComparison> {
+    derive_hardware_change_comparisons(days, delta_days, change_dates, date(KEPT_SINCE))
+  }
+
+  /// The before and after windows of a comparison that has them.
+  fn windows(comparison: &HardwareChangeComparison) -> (ChangeWindow, ChangeWindow) {
+    match &comparison.state {
+      ChangeComparisonState::Collecting { before, after }
+      | ChangeComparisonState::Compared { before, after, .. } => (*before, *after),
+      ChangeComparisonState::EvidenceExpired => panic!("expected windows"),
+    }
+  }
+
   fn compared(
     comparison: &HardwareChangeComparison,
   ) -> (&[ChangeBandComparison; 4], &ChangeAmbientReading) {
     match &comparison.state {
-      ChangeComparisonState::Compared { bands, ambient } => (bands, ambient),
-      ChangeComparisonState::Collecting => panic!("expected a final comparison"),
+      ChangeComparisonState::Compared { bands, ambient, .. } => (bands, ambient),
+      _ => panic!("expected a final comparison"),
     }
   }
 
@@ -425,14 +478,16 @@ mod tests {
     days.push(idle_day(date("2026-10-24"), 99.0));
     days.extend(idle_days("2026-10-25", "2026-11-07", 35.0));
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
-    assert_eq!(comparison.before, window("2026-10-17", "2026-10-23", FULL));
-    assert_eq!(comparison.after, window("2026-10-25", "2026-10-31", FULL));
+    assert_eq!(
+      windows(&comparison).0,
+      window("2026-10-17", "2026-10-23", FULL)
+    );
+    assert_eq!(
+      windows(&comparison).1,
+      window("2026-10-25", "2026-10-31", FULL)
+    );
     let idle = idle(compared(&comparison).0);
     assert_eq!(idle.before.temperature_avg, Some(40.0));
     assert_eq!(idle.after.temperature_avg, Some(35.0));
@@ -451,21 +506,23 @@ mod tests {
       .collect();
     days.reverse();
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
-    assert_eq!(comparison.before, window("2026-10-11", "2026-10-23", FULL));
-    assert_eq!(comparison.after, window("2026-10-25", "2026-11-06", FULL));
+    assert_eq!(
+      windows(&comparison).0,
+      window("2026-10-11", "2026-10-23", FULL)
+    );
+    assert_eq!(
+      windows(&comparison).1,
+      window("2026-10-25", "2026-11-06", FULL)
+    );
   }
 
   #[test]
   fn windows_stop_at_a_neighbouring_change() {
     let days = idle_days("2026-10-01", "2026-11-30", 40.0);
 
-    let comparisons = derive_hardware_change_comparisons(
+    let comparisons = derive(
       &days,
       &[],
       // Out of order on purpose: the result is oldest first.
@@ -479,14 +536,14 @@ mod tests {
     );
     let middle = &comparisons[1];
     assert_eq!(
-      middle.before,
+      windows(middle).0,
       ChangeWindow {
         cut_by: Some(date("2026-10-20")),
         ..window("2026-10-21", "2026-10-23", 3)
       }
     );
     assert_eq!(
-      middle.after,
+      windows(middle).1,
       ChangeWindow {
         cut_by: Some(date("2026-10-27")),
         ..window("2026-10-25", "2026-10-26", 2)
@@ -501,15 +558,11 @@ mod tests {
   fn a_change_on_the_next_day_leaves_an_empty_window_that_is_final() {
     let days = idle_days("2026-10-01", "2026-11-30", 40.0);
 
-    let comparisons = derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24"), date("2026-10-25")],
-    );
+    let comparisons = derive(&days, &[], &[date("2026-10-24"), date("2026-10-25")]);
 
     let first = &comparisons[0];
     assert_eq!(
-      first.after,
+      windows(first).1,
       ChangeWindow {
         dates: None,
         recorded_days: 0,
@@ -525,48 +578,48 @@ mod tests {
   fn the_after_window_is_collecting_until_it_is_full() {
     let days = idle_days("2026-10-01", "2026-10-27", 40.0);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
-    assert_eq!(comparison.after, window("2026-10-25", "2026-10-27", 3));
-    assert_eq!(comparison.state, ChangeComparisonState::Collecting);
+    assert_eq!(
+      windows(&comparison).1,
+      window("2026-10-25", "2026-10-27", 3)
+    );
+    assert!(matches!(
+      comparison.state,
+      ChangeComparisonState::Collecting { .. }
+    ));
   }
 
   #[test]
   fn a_change_today_has_an_empty_after_window_that_is_collecting() {
     let days = idle_days("2026-10-01", "2026-10-23", 40.0);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
     assert_eq!(
-      comparison.after,
+      windows(&comparison).1,
       ChangeWindow {
         dates: None,
         recorded_days: 0,
         cut_by: None,
       }
     );
-    assert_eq!(comparison.state, ChangeComparisonState::Collecting);
+    assert!(matches!(
+      comparison.state,
+      ChangeComparisonState::Collecting { .. }
+    ));
   }
 
   #[test]
   fn history_that_starts_late_shortens_the_before_window_without_a_cut() {
     let days = idle_days("2026-10-21", "2026-11-30", 40.0);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
-    assert_eq!(comparison.before, window("2026-10-21", "2026-10-23", 3));
+    assert_eq!(
+      windows(&comparison).0,
+      window("2026-10-21", "2026-10-23", 3)
+    );
     assert!(matches!(
       comparison.state,
       ChangeComparisonState::Compared { .. }
@@ -581,11 +634,7 @@ mod tests {
     days[0].mid = band(60.0, ENOUGH);
     days[10].mid = band(55.0, ENOUGH - 1);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
     let (bands, _) = compared(&comparison);
     let mid = bands[2];
@@ -600,11 +649,7 @@ mod tests {
   fn without_ambient_data_there_is_no_ambient_reading() {
     let days = idle_days("2026-10-17", "2026-10-31", 40.0);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &[],
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &[], &[date("2026-10-24")]));
 
     assert_eq!(
       compared(&comparison).1,
@@ -620,11 +665,7 @@ mod tests {
     // The change day's ΔT is excluded like its temperature.
     deltas.push(delta_day(date("2026-10-24"), "Room", 99.0));
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &deltas,
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &deltas, &[date("2026-10-24")]));
 
     let ChangeAmbientReading::SameSource { source, bands } = compared(&comparison).1
     else {
@@ -654,11 +695,7 @@ mod tests {
       ..delta_day(date("2026-10-26"), "Room", 15.0)
     });
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &deltas,
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &deltas, &[date("2026-10-24")]));
 
     assert_eq!(
       compared(&comparison).1,
@@ -674,11 +711,7 @@ mod tests {
     let days = idle_days("2026-10-17", "2026-10-31", 40.0);
     let deltas = delta_days("2026-10-25", "2026-10-31", "Room", 11.0);
 
-    let comparison = only(derive_hardware_change_comparisons(
-      &days,
-      &deltas,
-      &[date("2026-10-24")],
-    ));
+    let comparison = only(derive(&days, &deltas, &[date("2026-10-24")]));
 
     assert_eq!(
       compared(&comparison).1,
@@ -686,6 +719,68 @@ mod tests {
         before: None,
         after: Some("Room".to_owned()),
       }
+    );
+  }
+
+  #[test]
+  fn a_change_whose_next_day_retention_no_longer_keeps_has_expired_evidence() {
+    // Rows a pinned baseline exempted survive cleanup on every day here.
+    let days = idle_days("2026-10-01", "2026-11-30", 40.0);
+    let oldest_kept = date("2026-10-26");
+
+    let comparisons = derive_hardware_change_comparisons(
+      &days,
+      &[],
+      &[date("2026-10-24"), date("2026-10-25")],
+      oldest_kept,
+    );
+
+    assert_eq!(comparisons[0].state, ChangeComparisonState::EvidenceExpired);
+    // The day after 10-25 is still kept, so its after window is the real
+    // one. The expired change still bounds its before window.
+    let (before, after) = windows(&comparisons[1]);
+    assert_eq!(
+      before,
+      ChangeWindow {
+        dates: None,
+        recorded_days: 0,
+        cut_by: Some(date("2026-10-24")),
+      }
+    );
+    assert_eq!(after, window("2026-10-26", "2026-11-01", FULL));
+  }
+
+  #[test]
+  fn rows_older_than_the_oldest_kept_day_never_fill_a_window() {
+    // Early-October rows a baseline exempts from cleanup, then a gap the
+    // cleanup deleted, then the days it keeps.
+    let mut days = idle_days("2026-10-01", "2026-10-05", 90.0);
+    days.extend(idle_days("2026-10-21", "2026-11-30", 40.0));
+
+    let comparison = only(derive_hardware_change_comparisons(
+      &days,
+      &[],
+      &[date("2026-10-24")],
+      date("2026-10-21"),
+    ));
+
+    assert_eq!(
+      windows(&comparison).0,
+      window("2026-10-21", "2026-10-23", 3)
+    );
+    assert_eq!(
+      idle(compared(&comparison).0).before.temperature_avg,
+      Some(40.0)
+    );
+  }
+
+  #[test]
+  fn the_oldest_kept_day_is_the_retention_period_before_today() {
+    let today = date("2026-12-14");
+
+    assert_eq!(
+      (today - oldest_kept_date(today)).num_days(),
+      i64::from(crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)
     );
   }
 
