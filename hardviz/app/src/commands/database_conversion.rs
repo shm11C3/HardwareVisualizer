@@ -200,11 +200,23 @@ mod imp {
         if let Err(error) =
           crate::services::system_service::restart_app(&app_for_task).await
         {
+          // `restart_app` fails before it stops anything, so this process
+          // would keep running without the startup services the restart is
+          // for. Fall back to Tauri's own restart, after the same shutdown,
+          // as before the shared handoff.
           log_error!(
-            "recovery restart could not start the replacement process",
+            "recovery restart could not start the replacement process; falling back to Tauri restart",
             "commands::database_conversion::start_database_conversion",
             Some(error)
           );
+          if let Err(error) = workers.terminate_all().await {
+            log_error!(
+              "native database shutdown reported an error before recovery restart",
+              "commands::database_conversion::start_database_conversion",
+              Some(error)
+            );
+          }
+          app_for_task.restart();
         }
       }
     });
