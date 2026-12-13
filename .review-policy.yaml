@@ -135,9 +135,12 @@ reviewers:
   claude-sonnet:
     adapter: anthropic
     model: claude-sonnet-5-5
+  # Started with the `coderabbit-review` label (see .coderabbit.yml): CodeRabbit did not act
+  # on an `@coderabbitai review` comment posted by github-actions[bot].
   coderabbit:
     adapter: coderabbit
-    trigger: comment
+    trigger: label
+    label: coderabbit-review
     budget: { max_per_head: 1, debounce_seconds: 180 }
   maintainers:
     adapter: human
