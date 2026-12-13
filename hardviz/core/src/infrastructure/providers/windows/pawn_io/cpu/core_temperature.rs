@@ -15,7 +15,6 @@ use windows::Win32::{
     },
   },
 };
-use windows::core::HRESULT;
 
 use super::{
   super::client::{PawnIoClient, PawnIoModule},
@@ -338,7 +337,7 @@ pub(crate) fn read_topology() -> Option<CoreTopology> {
   let mut length = 0;
   let error =
     unsafe { GetLogicalProcessorInformationEx(RelationAll, None, &mut length) }.err()?;
-  if error.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0)
+  if error.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult()
     || !(HEADER_SIZE..=MAX_TOPOLOGY_BYTES).contains(&(length as usize))
   {
     return None;

@@ -12,7 +12,6 @@ use windows::Win32::{
     SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
   },
 };
-use windows::core::HRESULT;
 
 use super::{
   super::client::{PawnIoClient, PawnIoError},
@@ -318,7 +317,7 @@ fn query_relationships(
   let mut length = 0;
   let error =
     unsafe { GetLogicalProcessorInformationEx(relationship, None, &mut length) }.err()?;
-  if error.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0)
+  if error.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult()
     || !(HEADER_SIZE..=MAX_PACKAGE_RECORD_BYTES).contains(&(length as usize))
   {
     return None;
