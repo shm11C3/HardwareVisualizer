@@ -14,7 +14,7 @@ reviews:
       - "develop"
     # No ignore_usernames: CodeRabbit applies that author filter before label matching, so it
     # would silently skip the labelled reviews review-orchestrator requests on Dependabot or
-    # app-authored PRs (e.g. L4 workflow updates). With automatic review off, nothing is
+    # app-authored PRs (e.g. a dependency update that triage raises to L3). With automatic review off, nothing is
     # reviewed without the label anyway.
 
   request_changes_workflow: true

@@ -8,11 +8,13 @@
 #   weight; triage raises it when a change carries more design than its paths suggest.
 # - require_human = whether a maintainer must approve, for sensitive areas (workflows,
 #   signing, capabilities, clean-room code, analytics, this policy) whatever the level,
-#   and wherever triage finds a change that needs a maintainer's judgment. Enforced: the review-gate check reports
-# success, pending or action_required, and develop requires it. The orchestrator starts
-# CodeRabbit (`@coderabbitai review`) only where a strategy asks for it; CodeRabbit's own
-# automatic review stays off (.coderabbit.yml). Downgrade classes stay in shadow until the
-# report supports trusting them.
+#   and wherever triage finds a change that needs a maintainer's judgment.
+#
+# Enforced: the review-gate check reports success, pending or action_required, and develop
+# requires it. The orchestrator starts CodeRabbit (with the `coderabbit-review` label) only
+# where a strategy asks for it; CodeRabbit's own automatic review stays off
+# (.coderabbit.yml). Downgrade classes stay in shadow until the report supports trusting
+# them.
 version: 1
 mode: enforce
 default_level: L2
