@@ -81,6 +81,10 @@ impl HttpTransport {
     endpoint: String,
     builder: reqwest::ClientBuilder,
   ) -> Result<Self, reqwest::Error> {
+    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
+    // exchange. ring stays because the updater already ships it; switching to
+    // aws-lc-rs here would add a second crypto library to the binary.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = builder
       .timeout(REQUEST_TIMEOUT)
