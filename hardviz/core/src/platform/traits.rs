@@ -56,7 +56,8 @@ pub trait GpuPlatform: Send + Sync {
   /// Collect per-GPU realtime metrics for the monitoring pipeline.
   async fn sample_gpus(&self) -> Vec<models::GpuSample>;
 
-  /// Read the latest platform-wide live power sample.
+  /// Read the latest platform-wide live power sample. May block, so make the
+  /// call off the async runtime, as the collector does.
   fn sample_power_draw(&self) -> models::PowerDraw {
     models::PowerDraw::default()
   }
@@ -127,9 +128,11 @@ pub trait SensorPlatform: Send + Sync {
   }
 
   /// Sample CPU and named temperature sensors, always in raw degrees Celsius.
+  /// May block, so make the call off the async runtime, as the collector does.
   fn sample_temperatures(&self) -> models::TemperatureSample;
 
-  /// Sample live motherboard temperature and fan readings.
+  /// Sample live motherboard temperature and fan readings. May block, so make
+  /// the call off the async runtime, as the collector does.
   fn sample_motherboard_sensors(&self) -> models::MotherboardSensorCollection;
 
   /// This platform's External Sensor Device providers, handed once to the

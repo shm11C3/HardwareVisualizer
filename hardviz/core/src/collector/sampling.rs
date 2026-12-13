@@ -16,6 +16,7 @@ use crate::models::{
 };
 use crate::platform::factory::PlatformHandle;
 use crate::platform::traits::Platform;
+use std::sync::Arc;
 
 pub struct SystemSample {
   pub cpu_usage: f32,
@@ -31,50 +32,118 @@ pub struct SystemSample {
 /// become unavailable with the initialization error as the reason, GPU
 /// samples stay empty, and power falls back to the default. Returns
 /// `None` only when the system sample itself is unavailable.
+///
+/// The synchronous part of the cycle runs on the blocking pool. Run on a
+/// runtime worker, it also held up tasks queued on that worker: under a
+/// saturating build the system refresh took up to 75 s, and the sensor
+/// service client the tick had just woken did not run until it returned,
+/// so its connection timed out (#1937, #2869).
 pub async fn collect_snapshot(
-  store: &HistoryStore,
+  store: &Arc<HistoryStore>,
   platform: &PlatformHandle,
   process_gpu: &ProcessGpuCollector,
 ) -> Option<MetricsSnapshot> {
-  let system_sample = sample_system(store, &process_gpu.take_background_usage())?;
+  let gpu_usage = process_gpu.take_background_usage();
+  let blocking_store = Arc::clone(store);
+  let blocking_platform = platform.clone();
+  let blocking = tokio::task::spawn_blocking(move || {
+    #[cfg(target_os = "windows")]
+    let _priority = AboveNormalThreadPriority::enter();
+    let system_sample = sample_system(&blocking_store, &gpu_usage)?;
+    Some((system_sample, sample_platform_sensors(&blocking_platform)))
+  });
+  let (system_sample, sensors) = match blocking.await {
+    Ok(sample) => sample?,
+    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+    // Only a runtime shutting down cancels a blocking task.
+    Err(_) => return None,
+  };
 
-  let (
-    gpu_samples,
-    power_draw,
-    cpu_power_support,
-    temperature_sample,
-    motherboard_collection,
-    optional_sensor_providers,
-  ) = match platform {
-    Ok(platform) => (
-      sample_gpu(store, platform.as_ref()).await,
-      platform.sample_power_draw(),
-      platform.cpu_power_support(),
-      platform.sample_temperatures(),
-      platform.sample_motherboard_sensors(),
-      platform.optional_sensor_provider_outcomes(),
-    ),
-    Err(error) => (
-      Vec::new(),
-      PowerDraw::default(),
-      crate::models::SensorSupport::Unknown,
-      TemperatureSample::unavailable(error.to_string()),
-      MotherboardSensorCollection::unavailable(error.to_string()),
-      OptionalSensorProviderOutcomes::default(),
-    ),
+  let gpu_samples = match platform {
+    Ok(platform) => sample_gpu(store, platform.as_ref()).await,
+    Err(_) => Vec::new(),
   };
 
   let mut snapshot = build_metrics_snapshot(
     system_sample,
     &gpu_samples,
-    power_draw,
-    cpu_power_support,
-    &temperature_sample,
-    &motherboard_collection,
-    &motherboard_collection.guidance_candidates,
+    sensors.power_draw,
+    sensors.cpu_power_support,
+    &sensors.temperature,
+    &sensors.motherboard,
+    &sensors.motherboard.guidance_candidates,
   );
-  snapshot.optional_sensor_providers = optional_sensor_providers;
+  snapshot.optional_sensor_providers = sensors.optional_sensor_providers;
   Some(snapshot)
+}
+
+/// The platform's synchronous sensor readings for one cycle.
+struct PlatformSensorSample {
+  power_draw: PowerDraw,
+  cpu_power_support: crate::models::SensorSupport,
+  temperature: TemperatureSample,
+  motherboard: MotherboardSensorCollection,
+  optional_sensor_providers: OptionalSensorProviderOutcomes,
+}
+
+/// Read the synchronous platform sensors. These calls may block, so the
+/// collector makes them on the blocking pool.
+fn sample_platform_sensors(platform: &PlatformHandle) -> PlatformSensorSample {
+  match platform {
+    Ok(platform) => PlatformSensorSample {
+      power_draw: platform.sample_power_draw(),
+      cpu_power_support: platform.cpu_power_support(),
+      temperature: platform.sample_temperatures(),
+      motherboard: platform.sample_motherboard_sensors(),
+      optional_sensor_providers: platform.optional_sensor_provider_outcomes(),
+    },
+    Err(error) => PlatformSensorSample {
+      power_draw: PowerDraw::default(),
+      cpu_power_support: crate::models::SensorSupport::Unknown,
+      temperature: TemperatureSample::unavailable(error.to_string()),
+      motherboard: MotherboardSensorCollection::unavailable(error.to_string()),
+      optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+    },
+  }
+}
+
+/// Runs the current thread above normal priority until dropped, then puts
+/// it back to normal, the priority blocking-pool threads start with.
+///
+/// The system refresh makes a wait per process. At normal priority each
+/// wake-up queues behind every busy thread of a build or game, so with
+/// 32 busy threads on 16 logical processors a refresh of about 600
+/// processes took up to 32 s, against 150 ms above normal. A
+/// compute-only loop of the same length stayed near 20 ms either way.
+/// The thread spends a few tens of milliseconds a second on the refresh,
+/// so the raised priority does not take time from the foreground work.
+#[cfg(target_os = "windows")]
+struct AboveNormalThreadPriority;
+
+#[cfg(target_os = "windows")]
+impl AboveNormalThreadPriority {
+  fn enter() -> Option<Self> {
+    use windows::Win32::System::Threading::{
+      GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    };
+
+    // SAFETY: the pseudo handle always names the calling thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) }
+      .ok()
+      .map(|()| Self)
+  }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for AboveNormalThreadPriority {
+  fn drop(&mut self) {
+    use windows::Win32::System::Threading::{
+      GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL,
+    };
+
+    // SAFETY: the pseudo handle always names the calling thread.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
+  }
 }
 
 /// Run one CPU / memory / process refresh and append samples to the
@@ -447,7 +516,7 @@ mod tests {
 
   #[tokio::test(flavor = "current_thread")]
   async fn collect_snapshot_uses_the_injected_platform() {
-    let store = HistoryStore::new();
+    let store = Arc::new(HistoryStore::new());
     let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
 
     let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
@@ -490,7 +559,7 @@ mod tests {
       "the platform has external readings"
     );
 
-    let store = HistoryStore::new();
+    let store = Arc::new(HistoryStore::new());
     let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
     let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
       .await
@@ -520,7 +589,7 @@ mod tests {
 
   #[tokio::test(flavor = "current_thread")]
   async fn collect_snapshot_degrades_when_the_platform_is_unavailable() {
-    let store = HistoryStore::new();
+    let store = Arc::new(HistoryStore::new());
     let platform: PlatformHandle = Err(PlatformError::initialization_failed("boom"));
 
     let snapshot = collect_snapshot(&store, &platform, &ProcessGpuCollector::new())
@@ -544,6 +613,60 @@ mod tests {
       snapshot.optional_sensor_providers,
       OptionalSensorProviderOutcomes::default()
     );
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn collect_snapshot_lets_other_tasks_run_while_its_refresh_blocks() {
+    let store = Arc::new(HistoryStore::new());
+    let platform: PlatformHandle = Ok(Arc::new(FakePlatform));
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = {
+      let store = Arc::clone(&store);
+      std::thread::spawn(move || {
+        let _system = store.system().unwrap().lock().unwrap();
+        locked_tx.send(()).unwrap();
+        release_rx
+          .recv_timeout(std::time::Duration::from_secs(5))
+          .is_ok()
+      })
+    };
+    locked_rx.recv().unwrap();
+
+    // The refresh waits for the lock the holder keeps until a task on this
+    // single-threaded runtime releases it.
+    let process_gpu = ProcessGpuCollector::new();
+    let (snapshot, ()) =
+      tokio::join!(collect_snapshot(&store, &platform, &process_gpu), async {
+        // A holder that already gave up has dropped its receiver.
+        let _ = release_tx.send(());
+      },);
+
+    assert!(
+      holder.join().unwrap(),
+      "the runtime stayed blocked until the holder gave up"
+    );
+    assert!(snapshot.is_some());
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn above_normal_thread_priority_lasts_until_dropped() {
+    use windows::Win32::System::Threading::{
+      GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+      THREAD_PRIORITY_NORMAL,
+    };
+
+    let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+    std::thread::spawn(move || {
+      assert_eq!(priority(), THREAD_PRIORITY_NORMAL.0);
+      let raised = AboveNormalThreadPriority::enter().expect("priority raised");
+      assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL.0);
+      drop(raised);
+      assert_eq!(priority(), THREAD_PRIORITY_NORMAL.0);
+    })
+    .join()
+    .unwrap();
   }
 
   fn make_sample(
