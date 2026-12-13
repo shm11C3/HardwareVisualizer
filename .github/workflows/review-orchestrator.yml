@@ -1,16 +1,18 @@
-# review-orchestrator (shadow trial): labels each pull request with a risk level and posts
-# a neutral review-gate check that records which reviewers the policy would require. In
-# shadow mode nothing is gated. Policy: .review-policy.yaml (read from the base branch).
+# review-orchestrator: routes each pull request to reviewers by its review level and gates
+# the merge with the review-gate check. Policy: .review-policy.yaml (read from the base
+# branch). The jobs, concurrency groups, fork guard and comment filters live in the
+# reusable workflow, so they change with the version pinned here.
 #
 # pull_request_target and issue_comment run with the base branch's workflow and a
 # write-capable token, so they also work for pull requests from forks. That is safe only
-# because nothing from the pull request is checked out or executed: the action reads
-# everything through the GitHub API. Do not add a checkout of the pull request head.
+# because nothing from the pull request is checked out or executed: the reusable workflow
+# checks out only review-orchestrator itself and reads the pull request through the API.
+# Do not add a checkout of the pull request head.
 name: Review Orchestrator
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   pull_request_review:
     types: [submitted, dismissed]
   # CodeRabbit reports a rate limit by posting or editing its own comment, and a maintainer
@@ -27,68 +29,24 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  pull-requests: write
-  checks: write
-  issues: write
+permissions: {}
 
 jobs:
-  # Pull request pushes and manual runs: the Claude reviewers call the Claude API through
-  # GitHub OIDC (Anthropic workload identity federation), with no stored API key. The
-  # Claude Console federation rule trusts only the subject
-  # repo:shm11C3/HardwareVisualizer:environment:review-orchestrator, and that environment's
-  # deployment branches are limited to develop, so only the base-branch workflow gets a
-  # Claude API token. The rule and organization IDs are variables of that environment.
-  orchestrate:
-    if: github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: review-orchestrator
+  # The Claude reviewers call the Claude API through GitHub OIDC (Anthropic workload
+  # identity federation), with no stored API key. The federation rule trusts only the
+  # subject repo:shm11C3/HardwareVisualizer:environment:review-orchestrator; that
+  # environment's deployment branches are limited to develop, and its variables hold the
+  # rule and organization IDs. No secrets are passed.
+  #
+  # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
+  review:
+    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@e66b6af01d0f07933343ca54839ef96241f0a447 # v0.8.0
     permissions:
       contents: read
       pull-requests: write
       checks: write
       issues: write
       id-token: write
-    concurrency:
-      # One run per pull request; a newer push cancels a running one. Review and comment
-      # events use the reevaluate job's own group, so they never cancel this run.
-      group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
-    steps:
-      - name: Route and gate the pull request
-        uses: shm11C3/review-orchestrator@v0.7.2
-        env:
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          check-claude-auth: ${{ inputs.check-claude-auth || 'false' }}
-
-  # Review events run from the pull request's merge ref, so they get no OIDC token; the
-  # comment re-checks (CodeRabbit, maintainer approval) need none. Both re-evaluate the
-  # recorded decision, and a Claude step they would start is marked unavailable, which hands
-  # it to CodeRabbit.
-  reevaluate:
-    # Review events on fork PRs get a read-only token and could not publish anything.
-    if: >-
-      (github.event_name == 'pull_request_review' &&
-        github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-        (github.event.comment.user.login == 'coderabbitai[bot]' ||
-          startsWith(github.event.comment.body, '/review-orchestrator approve ')))
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    concurrency:
-      # Its own group: GitHub cancels a queued job when another enters the same group, so
-      # sharing the orchestrate group let every review or comment event cancel the queued run
-      # that handles a push. The latest re-evaluation wins.
-      group: review-orchestrator-reevaluate-${{ github.event.pull_request.number || github.event.issue.number }}
-      cancel-in-progress: true
-    steps:
-      - name: Re-evaluate the pull request
-        uses: shm11C3/review-orchestrator@v0.7.2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+    with:
+      environment: review-orchestrator
+      check-claude-auth: ${{ inputs.check-claude-auth || false }}
