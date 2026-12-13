@@ -308,7 +308,7 @@ fn probe_collection(path: &[u16]) -> Option<bool> {
     ..Default::default()
   };
   // SAFETY: valid handle and a sized attributes struct.
-  if !unsafe { HidD_GetAttributes(handle.0, &mut attributes) } {
+  if unsafe { HidD_GetAttributes(handle.0, &mut attributes) } == 0 {
     return None;
   }
   if !rules::is_cooler_identity(attributes.VendorID, attributes.ProductID) {
@@ -317,7 +317,7 @@ fn probe_collection(path: &[u16]) -> Option<bool> {
 
   let mut preparsed = PHIDP_PREPARSED_DATA::default();
   // SAFETY: valid handle; the preparsed data is freed below.
-  if !unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } {
+  if unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } == 0 {
     return Some(false);
   }
   let mut caps = HIDP_CAPS::default();

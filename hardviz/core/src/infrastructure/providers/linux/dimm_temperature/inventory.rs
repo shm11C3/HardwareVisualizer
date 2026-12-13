@@ -45,6 +45,54 @@ impl<'a> Dimm<'a> {
   }
 }
 
+/// Class of a Type 17 `Size` value that is not unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Size {
+  /// `No Module Installed`: a known empty slot.
+  Empty,
+  /// A known nonzero size, in bytes.
+  Known(u128),
+}
+
+/// Unit spellings of a known nonzero `Size` value with their 1024-based
+/// exponent, matched with exact case. Up to dmidecode 3.6 the decoder prints
+/// the first four, from 3.7 the last four. Both name the same steps and both
+/// are accepted on every decoder version, never chosen from the preamble.
+const SIZE_UNITS: [(&str, u32); 8] = [
+  ("kB", 1),
+  ("MB", 2),
+  ("GB", 3),
+  ("TB", 4),
+  ("KiB", 1),
+  ("MiB", 2),
+  ("GiB", 3),
+  ("TiB", 4),
+];
+
+/// Classifies the value of the line named exactly `Size`, byte for byte and
+/// without trimming, as the "Size values" sections of the ODROID-H4 (rev 5),
+/// Protectli VP2430 (rev 3) and sole-module (rev 3) specifications define it.
+/// `No Module Installed` is an empty slot. A known nonzero size is a decimal
+/// integer from 1 to 2,147,483,647 without sign or leading zero, one space
+/// and one of [`SIZE_UNITS`]. `None` is an unknown size, which makes the
+/// record incomplete: `Unknown`, any `0` size, a missing line and every other
+/// value.
+pub(super) fn size(dimm: &Dimm<'_>) -> Option<Size> {
+  let value = dimm.size?;
+  if value == "No Module Installed" {
+    return Some(Size::Empty);
+  }
+  let (amount, unit) = value.split_once(' ')?;
+  if amount.starts_with('0') || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+    return None;
+  }
+  let amount = amount.parse::<i32>().ok().filter(|&amount| amount > 0)?;
+  let (_, exponent) = SIZE_UNITS.iter().find(|(name, _)| *name == unit)?;
+  Some(Size::Known(
+    u128::from(amount.unsigned_abs()) * 1024u128.pow(*exponent),
+  ))
+}
+
 /// A firmware string fit for a label: no surrounding whitespace, control
 /// characters or decoder replacement characters.
 pub(super) fn is_label_text(value: &str) -> bool {

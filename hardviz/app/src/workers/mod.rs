@@ -123,6 +123,12 @@ impl Default for WorkersState {
 }
 
 impl WorkersState {
+  /// Whether [`Self::terminate_all`] has run to completion, whatever its
+  /// result. The exit hook lets a process exit through only after this.
+  pub fn shutdown_finished(&self) -> bool {
+    self.shutdown_result.borrow().is_some()
+  }
+
   pub async fn terminate_all(&self) -> Result<(), String> {
     self.terminate_all_with(close_native_database_owner).await
   }
@@ -321,6 +327,28 @@ mod tests {
       .send(())
       .expect("cleanup should still be running");
     assert!(second.await.unwrap().is_ok());
+  }
+
+  /// #3067: the exit hook holds an exit back until this reads `true`, so it
+  /// must turn `true` once shutdown has finished, failed or not, and never
+  /// before.
+  #[tokio::test]
+  async fn shutdown_reads_finished_only_after_it_completes_whatever_its_result() {
+    let workers = WorkersState::default();
+    assert!(!workers.shutdown_finished());
+
+    let result = workers
+      .terminate_all_with(|| async { Err("injected native close failure".to_owned()) })
+      .await;
+
+    assert!(result.is_err());
+    assert!(workers.shutdown_finished());
+    // A second request is answered from the finished shutdown.
+    assert_eq!(
+      workers.terminate_all_with(|| async { Ok(()) }).await,
+      Err("injected native close failure".to_owned())
+    );
+    assert!(workers.shutdown_finished());
   }
 
   #[tokio::test]

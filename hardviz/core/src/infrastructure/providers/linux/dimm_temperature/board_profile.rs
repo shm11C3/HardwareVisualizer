@@ -1,5 +1,5 @@
-//! ODROID-H4 (`memory-ddr5-odroid-h4-spd5118.md` rev 3) and Protectli VP2430
-//! (`memory-ddr5-protectli-vp2430-spd5118.md` rev 1) board-profile routes.
+//! ODROID-H4 (`memory-ddr5-odroid-h4-spd5118.md` rev 5) and Protectli VP2430
+//! (`memory-ddr5-protectli-vp2430-spd5118.md` rev 3) board-profile routes.
 
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::sysfs::file_identity;
 use super::endpoint_attributes::{attribute, links_to, read_hwmon_attribute};
-use super::inventory::{self, Dimm, is_reported};
+use super::inventory::{self, Dimm, Size, is_reported};
 use super::{BoardRoute, decode_temperature};
 use crate::models::hardware::DimmTemperature;
 
@@ -17,6 +17,10 @@ pub(super) const BIOS_VERSION: &str = "Dasharo (coreboot+UEFI) v0.9.1";
 pub(super) const DIMM_PART: &str = "M425R1GB4BB0-CWMOD";
 pub(super) const CONTROLLER_ADDRESS: &str = "0000:00:1f.4";
 pub(super) const SPD_SERIAL_OFFSET: u64 = 517;
+/// The ODROID-H4 module's size, compared in bytes: the decoder prints it as
+/// `8 GB` through dmidecode 3.6 and `8 GiB` from 3.7 (spec rev 5, "Size
+/// values"), and `8192 MB` / `8192 MiB` name the same size.
+const DIMM_SIZE_BYTES: u128 = 8 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoardProfile {
@@ -113,13 +117,8 @@ fn qualify<'a>(
 }
 
 fn complete(dimm: &Dimm<'_>, profile: BoardProfile) -> Option<bool> {
-  let size = dimm.size?;
-  if size == "No Module Installed" {
+  if inventory::size(dimm)? == Size::Empty {
     return Some(false);
-  }
-  let (amount, unit) = size.split_once(' ')?;
-  if amount.parse::<u64>().ok()? == 0 || !matches!(unit, "kB" | "MB" | "GB" | "TB") {
-    return None;
   }
   for value in [dimm.form_factor?, dimm.memory_type?, dimm.locator?] {
     if !is_reported(value) {
@@ -138,7 +137,8 @@ fn supported(dimm: &Dimm<'_>, profile: BoardProfile) -> bool {
   dimm.form_factor == Some("SODIMM")
     && dimm.memory_type == Some("DDR5")
     && (profile == BoardProfile::ProtectliVp2430
-      || (matches!(dimm.size, Some("8 GB" | "8192 MB")) && dimm.part == Some(DIMM_PART)))
+      || (inventory::size(dimm) == Some(Size::Known(DIMM_SIZE_BYTES))
+        && dimm.part == Some(DIMM_PART)))
 }
 
 fn single_populated_dimm(raw: &str, profile: BoardProfile) -> Option<Dimm<'_>> {
@@ -684,5 +684,190 @@ Memory Device
       None
     );
     assert_eq!(fixture.collect(INVENTORY), available(41.0));
+  }
+
+  // Size fixtures below are synthetic: the first fixture row's records with
+  // the decoder `Size` line rewritten, not dumps from a real system. They
+  // follow the "Size values" sections and fixture rows of
+  // memory-ddr5-odroid-h4-spd5118.md rev 5 and
+  // memory-ddr5-protectli-vp2430-spd5118.md rev 3.
+
+  /// The first fixture row's records with the given `Size` value. `None`
+  /// removes the line.
+  fn with_size(size: Option<&str>) -> String {
+    let line = size.map_or_else(String::new, |value| format!("\tSize: {value}\n"));
+    INVENTORY.replace("\tSize: 8 GB\n", &line)
+  }
+
+  /// Renderings the specifications class as unknown, so the record is not
+  /// complete. `None` is a record without a `Size` line.
+  const UNKNOWN_SIZES: [Option<&str>; 25] = [
+    Some("Unknown"),
+    Some("0 KiB"),
+    Some("0 kB"),
+    Some("0 TiB"),
+    Some("0 TB"),
+    Some("8 gib"),
+    Some("8 GIB"),
+    Some("8 Gb"),
+    Some("8.0 GiB"),
+    Some("8GiB"),
+    Some("8  GiB"),
+    Some("08 GiB"),
+    Some("+8 GiB"),
+    Some("8 GiB "),
+    Some(" 8 GiB"),
+    Some("8 PiB"),
+    Some("8 bytes"),
+    Some("2147483648 MiB"),
+    Some("-8 GiB"),
+    Some("8 GiB 8"),
+    Some("8"),
+    Some(" "),
+    Some(""),
+    Some("No Module Installed "),
+    None,
+  ];
+
+  // ODROID-H4 rev 5 fixture rows: `8 GB` / `8 GiB` beside a `Volatile Size`
+  // line, and `8192 MB` / `8192 MiB`, all equal to 8 x 1024^3 bytes.
+  #[test]
+  fn odroid_accepts_eight_gib_in_either_unit_set() {
+    let fixture = Fixture::new();
+    fixture.add_client(7, "0052", 3);
+    for size in ["8 GB", "8 GiB", "8192 MB", "8192 MiB"] {
+      assert_eq!(
+        fixture.collect(&with_size(Some(size))),
+        available(40.25),
+        "{size:?}"
+      );
+    }
+    let volatile = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: 8 GiB\n\tVolatile Size: 8 GiB\n\tNon-Volatile Size: None\n",
+    );
+    assert_eq!(fixture.collect(&volatile), available(40.25));
+  }
+
+  // ODROID-H4 rev 5 fixture row: a known nonzero size other than 8 GiB is
+  // outside the scope, with no unsupported read.
+  #[test]
+  fn odroid_treats_another_known_size_as_unsupported() {
+    let fixture = Fixture::new();
+    fixture.add_client(7, "0052", 3);
+    for size in ["16 GB", "16 GiB", "4 GiB", "8191 MiB", "32767 MiB", "8 TiB"] {
+      assert_eq!(
+        fixture.collect(&with_size(Some(size))),
+        DimmTemperature::Unsupported,
+        "{size:?}"
+      );
+    }
+  }
+
+  // ODROID-H4 rev 5 fixture row: unknown renderings and a missing `Size`
+  // line leave the record incomplete and withhold the temperature.
+  #[test]
+  fn odroid_withholds_the_temperature_for_an_unknown_size() {
+    let fixture = Fixture::new();
+    fixture.add_client(7, "0052", 3);
+    for size in UNKNOWN_SIZES {
+      assert_eq!(
+        fixture.collect(&with_size(size)),
+        DimmTemperature::Unavailable,
+        "{size:?}"
+      );
+    }
+  }
+
+  // ODROID-H4 rev 5 fixture rows: a second declared device counts as a known
+  // empty slot only with exactly `No Module Installed`, and only the line
+  // named `Size` decides whether a record is populated.
+  #[test]
+  fn odroid_reads_empty_slots_only_from_the_size_line() {
+    let fixture = Fixture::new();
+    fixture.add_client(7, "0052", 3);
+    let two_slots =
+      with_size(Some("8 GiB")).replace("Number Of Devices: 1", "Number Of Devices: 2");
+    let second = |size: &str| {
+      format!(
+        "{two_slots}\nHandle 0x0011, DMI type 17, 92 bytes\nMemory Device\n\tArray Handle: 0x000F\n\tSize: {size}\n"
+      )
+    };
+    assert_eq!(
+      fixture.collect(&second("No Module Installed")),
+      available(40.25)
+    );
+    assert_eq!(
+      fixture.collect(&second("Unknown")),
+      DimmTemperature::Unavailable
+    );
+    let empty_with_volatile = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: No Module Installed\n\tVolatile Size: 8 GiB\n",
+    );
+    assert_eq!(
+      fixture.collect(&empty_with_volatile),
+      DimmTemperature::Unavailable
+    );
+  }
+
+  // Protectli VP2430 rev 3 fixture rows: any known nonzero size in either
+  // unit set passes the gate, including `8 GiB` beside a `Volatile Size` line.
+  #[test]
+  fn protectli_accepts_any_known_nonzero_size_in_either_unit_set() {
+    let fixture = Fixture::protectli();
+    fixture.add_client(7, "0050", 0);
+    for size in [
+      "8 GB",
+      "8 GiB",
+      "512 KiB",
+      "1536 MiB",
+      "16 GiB",
+      "32767 MiB",
+      "1536 GiB",
+      "2 TiB",
+      "512 kB",
+      "16 GB",
+      "2 TB",
+      "2147483647 TiB",
+    ] {
+      assert_eq!(
+        fixture.collect(&with_size(Some(size))),
+        available(40.25),
+        "{size:?}"
+      );
+    }
+    let volatile = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: 8 GiB\n\tVolatile Size: 8 GiB\n\tNon-Volatile Size: None\n",
+    );
+    assert_eq!(fixture.collect(&volatile), available(40.25));
+  }
+
+  // Protectli VP2430 rev 3 fixture rows: an empty slot, an unknown rendering
+  // or a missing `Size` line fails the gate, and a `Volatile Size` line never
+  // populates an empty slot.
+  #[test]
+  fn protectli_fails_the_gate_without_a_known_nonzero_size() {
+    let fixture = Fixture::protectli();
+    fixture.add_client(7, "0050", 0);
+    for size in UNKNOWN_SIZES
+      .into_iter()
+      .chain([Some("No Module Installed")])
+    {
+      assert_eq!(
+        fixture.collect(&with_size(size)),
+        DimmTemperature::Unavailable,
+        "{size:?}"
+      );
+    }
+    let empty_with_volatile = INVENTORY.replace(
+      "\tSize: 8 GB\n",
+      "\tSize: No Module Installed\n\tVolatile Size: 8 GiB\n",
+    );
+    assert_eq!(
+      fixture.collect(&empty_with_volatile),
+      DimmTemperature::Unavailable
+    );
   }
 }

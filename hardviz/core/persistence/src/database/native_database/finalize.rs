@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use duckdb::types::Value;
@@ -28,6 +29,7 @@ use super::compatibility::{
 use super::epoch::EpochMilliseconds;
 use super::paging::{PreparedPagedReader, ReadColumn};
 use super::publish::publish_without_replacing;
+use super::runtime::OpenClaim;
 use super::schema::{NativeIdentity, NativeIdentityMode, NativeSchemaDefinition};
 
 pub(super) const NATIVE_METADATA_TABLE: &str = "__hv_native_metadata";
@@ -187,11 +189,7 @@ fn finalize(
       open_database(candidate_path, AccessMode::ReadOnly, &candidate_spill)?;
     source_schema_sha256 = read_candidate_provenance(&candidate)?;
     require_every_candidate_table_is_declared(&candidate, &schema)?;
-    let destination_database = open_database_with_storage_version(
-      &database_path,
-      AccessMode::ReadWrite,
-      &destination_spill,
-    )?;
+    let destination_database = create_work_database(&database_path, &destination_spill)?;
     schema.create_all(&destination_database)?;
     destination_database
       .execute_batch(&format!(
@@ -1179,32 +1177,119 @@ pub(super) fn read_candidate_provenance(
   Ok(encode_hex(&digest))
 }
 
+/// A DuckDB connection opened under its file's in-process [`OpenClaim`].
+///
+/// The connection is declared before the claim so it closes first: the
+/// claim must outlive every connection to the file it covers (#3069).
+pub(super) struct ClaimedConnection {
+  connection: Connection,
+  _claim: OpenClaim,
+}
+
+impl Deref for ClaimedConnection {
+  type Target = Connection;
+
+  fn deref(&self) -> &Connection {
+    &self.connection
+  }
+}
+
+impl DerefMut for ClaimedConnection {
+  fn deref_mut(&mut self) -> &mut Connection {
+    &mut self.connection
+  }
+}
+
+/// Open an existing database file, claiming it first.
+///
+/// Fails with [`NativeDatabaseError::AlreadyOpen`] while any other instance
+/// in this process - the live owner included - holds the file, on every
+/// platform, instead of relying on DuckDB's lock, which does not refuse a
+/// second instance in the same process on Linux and macOS.
 pub(super) fn open_database(
   path: &Path,
   access_mode: AccessMode,
   spill: &Path,
-) -> Result<Connection, NativeDatabaseError> {
-  open_database_with_pin(path, access_mode, spill, false)
+) -> Result<ClaimedConnection, NativeDatabaseError> {
+  open_claimed(path, access_mode, spill, false)
 }
 
 pub(super) fn open_database_with_storage_version(
   path: &Path,
   access_mode: AccessMode,
   spill: &Path,
-) -> Result<Connection, NativeDatabaseError> {
-  open_database_with_pin(path, access_mode, spill, true)
+) -> Result<ClaimedConnection, NativeDatabaseError> {
+  open_claimed(path, access_mode, spill, true)
 }
 
-fn open_database_with_pin(
+/// Open an existing database file under a claim the caller already holds,
+/// for a caller that must keep the file claimed across more than one open.
+pub(super) fn open_database_under(
+  claim: &OpenClaim,
+  path: &Path,
+  access_mode: AccessMode,
+  spill: &Path,
+) -> Result<Connection, NativeDatabaseError> {
+  open_with_pin(claim, path, access_mode, spill, false)
+}
+
+pub(super) fn open_database_with_storage_version_under(
+  claim: &OpenClaim,
+  path: &Path,
+  access_mode: AccessMode,
+  spill: &Path,
+) -> Result<Connection, NativeDatabaseError> {
+  open_with_pin(claim, path, access_mode, spill, true)
+}
+
+/// Create a new database file inside a work directory this process made.
+///
+/// A claim needs an existing file to identify, and nothing else can know
+/// the path of a file that does not exist yet, so this is the one open that
+/// takes none. It refuses a path that already exists, a dangling link
+/// included, so it can never be used to reach a file another instance holds.
+pub(super) fn create_work_database(
+  path: &Path,
+  spill: &Path,
+) -> Result<Connection, NativeDatabaseError> {
+  if fs::symlink_metadata(path).is_ok() {
+    return Err(NativeDatabaseError::Verification {
+      message: format!(
+        "refusing to create {} because something already exists there",
+        path.display()
+      ),
+    });
+  }
+  let config = native_config(AccessMode::ReadWrite, true)?;
+  let connection = Connection::open_with_flags(path, config)
+    .map_err(|error| NativeDatabaseError::duckdb("create a work database", error))?;
+  super::configure_spill(&connection, spill)?;
+  Ok(connection)
+}
+
+fn open_claimed(
+  path: &Path,
+  access_mode: AccessMode,
+  spill: &Path,
+  pin_storage_version: bool,
+) -> Result<ClaimedConnection, NativeDatabaseError> {
+  let claim = OpenClaim::acquire(path)?;
+  let connection = open_with_pin(&claim, path, access_mode, spill, pin_storage_version)?;
+  Ok(ClaimedConnection {
+    connection,
+    _claim: claim,
+  })
+}
+
+fn open_with_pin(
+  claim: &OpenClaim,
   path: &Path,
   access_mode: AccessMode,
   spill: &Path,
   pin_storage_version: bool,
 ) -> Result<Connection, NativeDatabaseError> {
   let config = native_config(access_mode, pin_storage_version)?;
-  let connection = Connection::open_with_flags(path, config).map_err(|error| {
-    NativeDatabaseError::duckdb("open a finalization database", error)
-  })?;
+  let connection = claim.open(path, config, "open a finalization database")?;
   super::configure_spill(&connection, spill)?;
   Ok(connection)
 }

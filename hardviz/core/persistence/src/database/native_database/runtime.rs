@@ -386,7 +386,7 @@ impl NativeDatabase {
     // still opening, and a second owner could slip in beside them.
     let (writer, reader, spill, claim) = tokio::task::spawn_blocking(move || {
       let claim = OpenClaim::acquire(&path)?;
-      let (writer, reader, spill) = open_connections(&path, expected_version)?;
+      let (writer, reader, spill) = open_connections(&claim, &path, expected_version)?;
       Ok::<_, NativeDatabaseError>((writer, reader, spill, claim))
     })
     .await
@@ -634,6 +634,7 @@ fn injected_checkpoint_error() -> duckdb::Error {
 }
 
 fn open_connections(
+  claim: &OpenClaim,
   path: &Path,
   expected_version: u32,
 ) -> Result<(Connection, Connection, TempDir), NativeDatabaseError> {
@@ -658,8 +659,7 @@ fn open_connections(
       message: format!("failed to create native spill directory: {error}"),
     })?;
   let config = native_config(AccessMode::ReadWrite, true)?;
-  let writer = Connection::open_with_flags(path, config)
-    .map_err(|error| NativeDatabaseError::duckdb("open native database", error))?;
+  let writer = claim.open(path, config, "open native database")?;
   // DuckDB's writer lock now proves no other process owns this exact database.
   // The database-specific scope prevents cleanup from reaching another file's spill.
   discard_stale_runtime_spill_directories(&spill_parent, spill.path());
@@ -732,7 +732,7 @@ fn archive_unselected_native_for_rebuild_blocking(
   }
 
   require_normal_file(&paths.native_database, "native database")?;
-  let _claim = OpenClaim::acquire(&paths.native_database)?;
+  let claim = OpenClaim::acquire(&paths.native_database)?;
   let spill_parent = runtime_spill_parent(
     &canonical_parent,
     paths.native_database.file_name().ok_or_else(|| {
@@ -748,10 +748,11 @@ fn archive_unselected_native_for_rebuild_blocking(
       message: format!("failed to create native recovery spill directory: {error}"),
     })?;
   let config = native_config(AccessMode::ReadWrite, false)?;
-  let connection =
-    Connection::open_with_flags(&paths.native_database, config).map_err(|error| {
-      NativeDatabaseError::duckdb("open native database for explicit recovery", error)
-    })?;
+  let connection = claim.open(
+    &paths.native_database,
+    config,
+    "open native database for explicit recovery",
+  )?;
   // DuckDB's writer lock now proves no other process owns this exact file.
   // Clean only this database's previous runtime spills after that proof.
   discard_stale_runtime_spill_directories(&spill_parent, spill.path());
@@ -794,6 +795,10 @@ fn archive_unselected_native_for_rebuild_blocking(
 
   let backup_verification = (|| {
     drop(connection);
+    // The renamed file is the one the claim covers. Release it only now that
+    // no connection is left, so the verification below can claim the file
+    // again under its backup path, as every other open does.
+    drop(claim);
     sync_recovery_file(&backup_database)?;
     sync_recovery_directory(&canonical_parent)?;
     sync_recovery_directory(&backup_directory)?;
@@ -1262,6 +1267,29 @@ impl OpenClaim {
     }
     Ok(Self { identity })
   }
+
+  /// Open `path` as one DuckDB instance under this claim.
+  ///
+  /// Every DuckDB open of an existing native file goes through here, directly
+  /// or through [`super::finalize::open_database`], so no file is opened
+  /// without its claim held (#3069). DuckDB's own lock is process-scoped on
+  /// Linux and macOS and does not refuse a second instance in this process,
+  /// so the claim is the only thing that does. A path the claim does not
+  /// cover is refused before DuckDB sees it.
+  pub(super) fn open(
+    &self,
+    path: &Path,
+    config: duckdb::Config,
+    context: &'static str,
+  ) -> Result<Connection, NativeDatabaseError> {
+    if FileIdentity::of(path)? != self.identity {
+      return Err(NativeDatabaseError::Verification {
+        message: format!("the open claim does not cover {}", path.display()),
+      });
+    }
+    Connection::open_with_flags(path, config)
+      .map_err(|error| NativeDatabaseError::duckdb(context, error))
+  }
 }
 
 impl Drop for OpenClaim {
@@ -1499,6 +1527,100 @@ mod recovery_tests {
     assert!(matches!(error, NativeDatabaseError::AlreadyOpen { .. }));
     assert_eq!(fs::read(&paths.native_database).unwrap(), native_before);
     drop(claim);
+  }
+
+  /// #3069: every open of a native file goes through its claim, so a holder
+  /// in this process refuses the second instance on every platform, not only
+  /// where DuckDB's own lock happens to.
+  #[test]
+  fn a_held_claim_refuses_every_other_open_of_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = fixture(directory.path(), FINALIZED_UNSELECTED);
+    let spill = tempfile::tempdir().unwrap();
+    let claim = OpenClaim::acquire(&paths.native_database).unwrap();
+
+    for access_mode in [AccessMode::ReadOnly, AccessMode::ReadWrite] {
+      let error = super::super::finalize::open_database(
+        &paths.native_database,
+        access_mode,
+        spill.path(),
+      )
+      .err()
+      .expect("a second open beside the claim must be refused");
+      assert!(matches!(error, NativeDatabaseError::AlreadyOpen { .. }));
+    }
+    assert!(matches!(
+      super::super::finalize::open_database_with_storage_version(
+        &paths.native_database,
+        AccessMode::ReadWrite,
+        spill.path(),
+      )
+      .err(),
+      Some(NativeDatabaseError::AlreadyOpen { .. })
+    ));
+    assert!(matches!(
+      super::super::selection::repair_authority_marker(&paths),
+      Err(NativeDatabaseError::AlreadyOpen { .. })
+    ));
+    assert_eq!(
+      super::super::selection::observe_authority(&paths, 1).native_metadata,
+      super::super::selection::NativeMetadataFacts::Unreadable
+    );
+    // The holder itself still opens the file it claimed.
+    let config = native_config(AccessMode::ReadOnly, false).unwrap();
+    drop(
+      claim
+        .open(&paths.native_database, config, "open under the test claim")
+        .unwrap(),
+    );
+
+    drop(claim);
+    let reopened = super::super::finalize::open_database(
+      &paths.native_database,
+      AccessMode::ReadOnly,
+      spill.path(),
+    )
+    .unwrap();
+    let state: String = reopened
+      .query_row(
+        &format!("SELECT state FROM {NATIVE_METADATA_TABLE}"),
+        [],
+        |row| row.get(0),
+      )
+      .unwrap();
+    assert_eq!(state, FINALIZED_UNSELECTED);
+  }
+
+  #[test]
+  fn a_claim_refuses_to_open_a_file_it_does_not_cover() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = fixture(directory.path(), FINALIZED_UNSELECTED);
+    let other = directory.path().join("other.duckdb");
+    drop(Connection::open(&other).unwrap());
+    let claim = OpenClaim::acquire(&paths.native_database).unwrap();
+
+    let config = native_config(AccessMode::ReadOnly, false).unwrap();
+    let Err(error) = claim.open(&other, config, "open an unclaimed file") else {
+      panic!("a claim must not open another file");
+    };
+
+    assert!(matches!(error, NativeDatabaseError::Verification { .. }));
+  }
+
+  #[test]
+  fn creating_a_work_database_refuses_an_existing_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = fixture(directory.path(), FINALIZED_UNSELECTED);
+    let spill = tempfile::tempdir().unwrap();
+
+    let Err(error) =
+      super::super::finalize::create_work_database(&paths.native_database, spill.path())
+    else {
+      panic!("an existing file must not be created over");
+    };
+
+    assert!(matches!(error, NativeDatabaseError::Verification { .. }));
+    assert_eq!(read_probe(&paths.native_database), "preserved");
   }
 
   #[tokio::test]

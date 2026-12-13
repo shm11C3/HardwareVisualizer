@@ -57,7 +57,7 @@ use super::cell::quote_identifier;
 use super::compatibility::{require_storage_version_column, verify_storage_version};
 use super::finalize::{
   NATIVE_IDENTITY_TABLE, NATIVE_METADATA_TABLE, SELECTED, identity_maximum,
-  insert_identity, open_database_with_storage_version, require_no_wal,
+  insert_identity, open_database_with_storage_version_under, require_no_wal,
 };
 use super::runtime::OpenClaim;
 use super::schema::{
@@ -66,7 +66,7 @@ use super::schema::{
 use super::selection::{
   AuthorityFacts, AuthorityMarker, AuthorityPaths, AuthorityRecovery, AuthorityState,
   MARKER_VERSION, NativeMetadataFacts, NativeState, file_name_of, inspect_authority,
-  observe_authority, read_metadata_row, selection_spill, sync_file,
+  observe_authority_under, read_metadata_row, selection_spill, sync_file,
   write_marker_atomically,
 };
 
@@ -136,16 +136,17 @@ pub fn upgrade_selected_native_database_and_observe(
     return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), None);
   }
   // Claimed before observing: reading the metadata opens the file, and beside
-  // a live owner that read is refused on Windows and unsound elsewhere.
-  let _claim = match OpenClaim::acquire(&paths.native_database) {
+  // a live owner that read is refused. The claim is held through the upgrade,
+  // and both opens below go through it.
+  let claim = match OpenClaim::acquire(&paths.native_database) {
     Ok(claim) => claim,
     Err(error) => return (Err(NativeSchemaUpgradeError::Unclaimed(error)), None),
   };
-  let facts = observe_authority(paths, schema.version);
+  let facts = observe_authority_under(paths, schema.version, &claim);
   let Some(plan) = plan_upgrade(&facts, &schema) else {
     return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), Some(facts));
   };
-  match run_upgrade(paths, &schema, &plan) {
+  match run_upgrade(&claim, paths, &schema, &plan) {
     Ok(()) => (
       Ok(NativeSchemaUpgradeOutcome::Upgraded {
         from: plan.from,
@@ -166,6 +167,7 @@ pub fn upgrade_selected_native_database_and_observe(
 
 /// Carry out `plan` while the caller holds the file's open claim.
 fn run_upgrade(
+  claim: &OpenClaim,
   paths: &AuthorityPaths,
   schema: &NativeSchemaDefinition,
   plan: &UpgradePlan,
@@ -174,7 +176,8 @@ fn run_upgrade(
   // Scoped so every DuckDB handle on the file is released before the file is
   // synced and the marker is written, as in selection.
   {
-    let connection = open_database_with_storage_version(
+    let connection = open_database_with_storage_version_under(
+      claim,
       &paths.native_database,
       AccessMode::ReadWrite,
       spill.path(),
@@ -391,7 +394,9 @@ fn table_exists(
 
 #[cfg(test)]
 mod tests {
+  use super::super::finalize::open_database_with_storage_version;
   use super::super::selection::MarkerFacts;
+  use super::super::selection::observe_authority;
   use super::*;
   use crate::database::native_database::{
     AuthorityInconsistency, NativeCancellation, NativeDatabase, NativeDatabaseOptions,
@@ -550,7 +555,9 @@ mod tests {
     paths
   }
 
-  fn read_only(paths: &AuthorityPaths) -> (Connection, tempfile::TempDir) {
+  fn read_only(
+    paths: &AuthorityPaths,
+  ) -> (super::super::finalize::ClaimedConnection, tempfile::TempDir) {
     let spill = selection_spill().unwrap();
     let connection = super::super::finalize::open_database(
       &paths.native_database,

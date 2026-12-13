@@ -52,10 +52,12 @@ use super::compatibility::{
 };
 use super::finalize::{
   FINALIZED_UNSELECTED, NATIVE_IDENTITY_TABLE, NATIVE_METADATA_TABLE, SELECTED,
-  insert_identity, open_database, open_database_with_storage_version, require_no_wal,
+  create_work_database, insert_identity, open_database, open_database_under,
+  open_database_with_storage_version, require_no_wal,
 };
 use super::publish::publish_without_replacing;
 use super::reconcile::NativeReconciliationReport;
+use super::runtime::OpenClaim;
 use super::schema::NativeSchemaDefinition;
 
 /// The marker file name, resolved by the caller against the directory that
@@ -477,8 +479,7 @@ fn create_empty(
   })?;
 
   {
-    let connection =
-      open_database_with_storage_version(&database_path, AccessMode::ReadWrite, &spill)?;
+    let connection = create_work_database(&database_path, &spill)?;
     let storage_version = engine_storage_version(&connection)?;
     connection
       .execute_batch("BEGIN TRANSACTION")
@@ -840,17 +841,34 @@ fn sync_directory(directory: &Path) -> Result<(), NativeDatabaseError> {
 /// # Call this before the backend is opened, never beside it
 ///
 /// Reading the native metadata means opening the file as a second DuckDB
-/// instance beside the owner. On Windows DuckDB refuses that; on Linux and
-/// macOS its lock is process-scoped, so the read goes through against a file
-/// another connection is writing. Neither is a sound answer. Called while a
-/// [`super::NativeDatabase`] owner is live, this can therefore report the
-/// metadata as *unreadable* - which [`inspect_authority`] turns into
-/// `NativeMetadataUnreadable` rather than treating an existing file as
-/// partial conversion output. It belongs at startup, before any owner is
-/// opened, and after one has been closed.
+/// instance. Every such open claims the file in-process first, so beside a
+/// live [`super::NativeDatabase`] owner in this process the open is refused
+/// on every platform and the metadata reads as *unreadable* - which
+/// [`inspect_authority`] turns into `NativeMetadataUnreadable` rather than
+/// treating an existing file as partial conversion output. It belongs at
+/// startup, before any owner is opened, and after one has been closed.
 pub fn observe_authority(
   paths: &AuthorityPaths,
   expected_schema_version: u32,
+) -> AuthorityFacts {
+  observe_authority_with(paths, expected_schema_version, None)
+}
+
+/// [`observe_authority`] for a caller that already holds the native file's
+/// claim, so the metadata read opens under that claim instead of being
+/// refused by it.
+pub(super) fn observe_authority_under(
+  paths: &AuthorityPaths,
+  expected_schema_version: u32,
+  claim: &OpenClaim,
+) -> AuthorityFacts {
+  observe_authority_with(paths, expected_schema_version, Some(claim))
+}
+
+fn observe_authority_with(
+  paths: &AuthorityPaths,
+  expected_schema_version: u32,
+  claim: Option<&OpenClaim>,
 ) -> AuthorityFacts {
   let native_database_present = paths.native_database.is_file();
   let mut write_ahead_log = paths.native_database.as_os_str().to_os_string();
@@ -868,7 +886,7 @@ pub fn observe_authority(
     work_directory_present: work_directory_present(&paths.native_database),
     marker: observe_marker(&paths.marker),
     native_metadata: if native_database_present {
-      observe_native_metadata(&paths.native_database)
+      observe_native_metadata(&paths.native_database, claim)
     } else {
       NativeMetadataFacts::Absent
     },
@@ -937,16 +955,25 @@ fn observe_marker(path: &Path) -> MarkerFacts {
   }
 }
 
-fn observe_native_metadata(path: &Path) -> NativeMetadataFacts {
+fn observe_native_metadata(
+  path: &Path,
+  claim: Option<&OpenClaim>,
+) -> NativeMetadataFacts {
   let Ok(spill) = selection_spill() else {
     return NativeMetadataFacts::Unreadable;
   };
-  let Ok(connection) = open_database(path, AccessMode::ReadOnly, spill.path()) else {
-    return NativeMetadataFacts::Unreadable;
+  // A refused open - the live owner's claim included - is unreadable; only a
+  // query against a file that did open can show the metadata is invalid.
+  let read = match claim {
+    Some(claim) => open_database_under(claim, path, AccessMode::ReadOnly, spill.path())
+      .map(|connection| read_native_metadata(&connection)),
+    None => open_database(path, AccessMode::ReadOnly, spill.path())
+      .map(|connection| read_native_metadata(&connection)),
   };
-  match read_native_metadata(&connection) {
-    Ok(facts) => facts,
-    Err(error) => metadata_read_failure(&error),
+  match read {
+    Err(_) => NativeMetadataFacts::Unreadable,
+    Ok(Ok(facts)) => facts,
+    Ok(Err(error)) => metadata_read_failure(&error),
   }
 }
 
@@ -1555,24 +1582,24 @@ mod tests {
     let not_duckdb = directory.path().join("not-duckdb.duckdb");
     std::fs::write(&not_duckdb, b"not a duckdb database").unwrap();
     assert_eq!(
-      observe_native_metadata(&not_duckdb),
+      observe_native_metadata(&not_duckdb, None),
       NativeMetadataFacts::Unreadable
     );
 
     let foreign = directory.path().join("foreign.duckdb");
     let spill = directory.path().join("spill");
     std::fs::create_dir(&spill).unwrap();
-    open_database(&foreign, AccessMode::ReadWrite, &spill)
+    create_work_database(&foreign, &spill)
       .unwrap()
       .execute_batch("CREATE TABLE unrelated (id BIGINT)")
       .unwrap();
     assert_eq!(
-      observe_native_metadata(&foreign),
+      observe_native_metadata(&foreign, None),
       NativeMetadataFacts::Invalid
     );
 
     let empty_metadata = directory.path().join("empty-metadata.duckdb");
-    open_database(&empty_metadata, AccessMode::ReadWrite, &spill)
+    create_work_database(&empty_metadata, &spill)
       .unwrap()
       .execute_batch(&format!(
         "CREATE TABLE {} (state VARCHAR, schema_version BIGINT)",
@@ -1580,7 +1607,7 @@ mod tests {
       ))
       .unwrap();
     assert_eq!(
-      observe_native_metadata(&empty_metadata),
+      observe_native_metadata(&empty_metadata, None),
       NativeMetadataFacts::Invalid
     );
   }
