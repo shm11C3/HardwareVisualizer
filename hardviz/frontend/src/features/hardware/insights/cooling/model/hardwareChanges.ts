@@ -178,10 +178,31 @@ export type HardwareChangeComparisonRow = {
 const temperatureSuffix = (unit: TemperatureUnit) =>
   unit === "C" ? "°C" : "°F";
 
+/** How one metric's readings and their difference are written. */
+type RowFormat = {
+  value: (raw: number) => string;
+  delta: (raw: number) => string;
+};
+
+/** Temperature readings in the display unit; `toDisplay` converts one. */
+const temperatureFormat = (
+  unit: TemperatureUnit,
+  toDisplay: (celsius: number) => number,
+): RowFormat => {
+  const suffix = temperatureSuffix(unit);
+  return {
+    value: (celsius) => `${toDisplay(celsius).toFixed(1)}${suffix}`,
+    delta: (celsius) =>
+      formatSignedTemperatureDelta(
+        convertTemperatureDelta(celsius, unit),
+        suffix,
+      ),
+  };
+};
+
 /**
- * A band's row from its two readings in °C, `toDisplay` converting one
- * reading into the display unit. Withheld unless Core found the band
- * comparable and both readings exist.
+ * A band's row from its two readings, written by `format`. Withheld unless
+ * Core found the band comparable and both readings exist.
  */
 const comparisonRow = (
   band: CoolingLoadBand,
@@ -189,8 +210,7 @@ const comparisonRow = (
   after: { value: number | null; sampleMinutes: number },
   comparable: boolean,
   requiredMinutes: number,
-  unit: TemperatureUnit,
-  toDisplay: (celsius: number) => number,
+  format: RowFormat,
 ): HardwareChangeComparisonRow => {
   if (!comparable || before.value == null || after.value == null) {
     return {
@@ -203,17 +223,13 @@ const comparisonRow = (
       },
     };
   }
-  const suffix = temperatureSuffix(unit);
   return {
     band,
     cell: {
       kind: "compared",
-      before: `${toDisplay(before.value).toFixed(1)}${suffix}`,
-      after: `${toDisplay(after.value).toFixed(1)}${suffix}`,
-      delta: formatSignedTemperatureDelta(
-        convertTemperatureDelta(after.value - before.value, unit),
-        suffix,
-      ),
+      before: format.value(before.value),
+      after: format.value(after.value),
+      delta: format.delta(after.value - before.value),
     },
   };
 };
@@ -237,8 +253,10 @@ export const hardwareChangeTemperatureRows = (
       },
       entry.comparability === "comparable",
       requiredMinutes,
-      unit,
-      (celsius) => toDisplayTemperature(celsius, unit) ?? celsius,
+      temperatureFormat(
+        unit,
+        (celsius) => toDisplayTemperature(celsius, unit) ?? celsius,
+      ),
     ),
   );
 
@@ -265,7 +283,8 @@ export const hardwareChangeThermalDeltaRows = (
       },
       entry.comparability === "comparable",
       requiredMinutes,
-      unit,
-      (celsius) => convertTemperatureDelta(celsius, unit),
+      temperatureFormat(unit, (celsius) =>
+        convertTemperatureDelta(celsius, unit),
+      ),
     ),
   );
