@@ -25,6 +25,11 @@
 //! state a restart already knows how to resume or discard, so stopping
 //! between steps needs no extra bookkeeping here.
 //!
+//! Process shutdown is treated the same way (#3067): shutdown does not wait
+//! for the running step, and a step that finishes while shutdown runs stops
+//! at the next boundary (see [`check_cancelled`]). The next launch resumes
+//! or restarts the conversion from what is on disk.
+//!
 //! # What is paused
 //!
 //! Only the step between finalization and selection needs every SQLite
@@ -829,7 +834,7 @@ pub async fn run_conversion(
   }
 
   if let Some(outcome) =
-    check_cancelled(owner, cancellation, ConversionProgress::Preflight).await
+    check_cancelled(owner, workers, cancellation, ConversionProgress::Preflight).await
   {
     return Ok(outcome);
   }
@@ -866,8 +871,13 @@ pub async fn run_conversion(
       return Err(ConversionError::Candidate(error));
     }
 
-    if let Some(outcome) =
-      check_cancelled(owner, cancellation, ConversionProgress::BuildingCandidate).await
+    if let Some(outcome) = check_cancelled(
+      owner,
+      workers,
+      cancellation,
+      ConversionProgress::BuildingCandidate,
+    )
+    .await
     {
       return Ok(outcome);
     }
@@ -893,7 +903,7 @@ pub async fn run_conversion(
   }
 
   if let Some(outcome) =
-    check_cancelled(owner, cancellation, ConversionProgress::Finalizing).await
+    check_cancelled(owner, workers, cancellation, ConversionProgress::Finalizing).await
   {
     return Ok(outcome);
   }
@@ -903,8 +913,13 @@ pub async fn run_conversion(
       ConversionProgress::PausingProducers,
     ))
     .await;
-  if let Some(outcome) =
-    check_cancelled(owner, cancellation, ConversionProgress::PausingProducers).await
+  if let Some(outcome) = check_cancelled(
+    owner,
+    workers,
+    cancellation,
+    ConversionProgress::PausingProducers,
+  )
+  .await
   {
     return Ok(outcome);
   }
@@ -925,6 +940,7 @@ pub async fn run_conversion(
   // and that row would be absent from the selected database for good.
   let result = match reconcile_and_select(
     owner,
+    workers,
     &paths,
     expected_schema_version,
     cancellation,
@@ -1147,13 +1163,19 @@ fn start_missing_producers(workers: &WorkersState, resumers: ProducerResumers) {
 
 async fn reconcile_and_select(
   owner: &NativeLifecycleOwner,
+  workers: &WorkersState,
   paths: &hardviz_persistence::database::native_database::AuthorityPaths,
   expected_schema_version: u32,
   cancellation: &ConversionCancellation,
   handoff: SelectionHandoff,
 ) -> Result<ConversionOutcome, ConversionError> {
-  if let Some(outcome) =
-    check_cancelled(owner, cancellation, ConversionProgress::PausingProducers).await
+  if let Some(outcome) = check_cancelled(
+    owner,
+    workers,
+    cancellation,
+    ConversionProgress::PausingProducers,
+  )
+  .await
   {
     return Ok(outcome);
   }
@@ -1178,8 +1200,13 @@ async fn reconcile_and_select(
     }
   };
 
-  if let Some(outcome) =
-    check_cancelled(owner, cancellation, ConversionProgress::Reconciling).await
+  if let Some(outcome) = check_cancelled(
+    owner,
+    workers,
+    cancellation,
+    ConversionProgress::Reconciling,
+  )
+  .await
   {
     return Ok(outcome);
   }
@@ -1614,19 +1641,45 @@ async fn fail_open_and_refuse_dispatch(
   }
 }
 
+/// Stop before the next step when the user cancelled the attempt, or when
+/// the process has started shutting down (#3067).
+///
+/// Shutdown does not wait for the step already running: a Core step cannot
+/// be interrupted and can take minutes, and the process exits as soon as
+/// [`WorkersState::terminate_all`] has stopped the producers and closed the
+/// dispatch owner. What the step leaves on disk is what any interrupted
+/// attempt leaves - a work directory [`discard_stale_conversion_work`]
+/// sweeps, or a finalized file the next startup reports as
+/// `ConversionRecoverable { resumable: true }` - so the next launch resumes
+/// or restarts the conversion from there. This check only keeps a step that
+/// finished during shutdown from starting another one, which would pause
+/// producers that shutdown already took or reconcile against a source whose
+/// pool shutdown is closing.
 async fn check_cancelled(
   owner: &NativeLifecycleOwner,
+  workers: &WorkersState,
   cancellation: &ConversionCancellation,
   step: ConversionProgress,
 ) -> Option<ConversionOutcome> {
-  if !cancellation.is_cancelled() {
+  let shutting_down = workers
+    .shutting_down
+    .load(std::sync::atomic::Ordering::SeqCst);
+  if !shutting_down && !cancellation.is_cancelled() {
     return None;
   }
-  log_info!(
-    "native database conversion cancelled",
-    "app::native_conversion::check_cancelled",
-    None::<&str>
-  );
+  if shutting_down {
+    log_info!(
+      "native database conversion stopped for process shutdown; the next startup resumes it",
+      "app::native_conversion::check_cancelled",
+      Some(format!("{step:?}"))
+    );
+  } else {
+    log_info!(
+      "native database conversion cancelled",
+      "app::native_conversion::check_cancelled",
+      None::<&str>
+    );
+  }
   owner
     .set_state(DatabaseLifecycleState::ActionRequired(
       LifecycleIssue::ConversionCancelled { step },
@@ -2654,6 +2707,93 @@ mod tests {
     assert_eq!(
       inspect_startup_authority(&fixture.paths(), native_schema::NATIVE_SCHEMA_VERSION),
       DatabaseLifecycleState::SqliteAuthoritative
+    );
+  }
+
+  /// #3067: shutdown does not wait for the conversion. A driver that reaches
+  /// a step boundary after shutdown began stops there instead of starting
+  /// another step, and leaves nothing a restart cannot pick up.
+  #[tokio::test]
+  async fn shutdown_stops_the_conversion_before_its_first_step() {
+    let fixture = Fixture::new().await;
+    let owner = NativeLifecycleOwner::new();
+    let workers = WorkersState::default();
+    workers
+      .shutting_down
+      .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let outcome = run_conversion(
+      fixture.target(),
+      &owner,
+      &workers,
+      empty_resumers(tokio::runtime::Handle::current()),
+      &ConversionCancellation::new(),
+      SelectionHandoff::OwnerOnly,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(
+      outcome,
+      ConversionOutcome::Cancelled {
+        step: ConversionProgress::Preflight
+      }
+    ));
+    assert!(!fixture.paths().native_database.exists());
+    assert_eq!(
+      inspect_startup_authority(&fixture.paths(), native_schema::NATIVE_SCHEMA_VERSION),
+      DatabaseLifecycleState::SqliteAuthoritative
+    );
+  }
+
+  /// #3067: an attempt resuming from a finalized file stops before it pauses
+  /// the producers or reconciles once shutdown began, and the finalized file
+  /// stays resumable for the next launch.
+  #[tokio::test]
+  async fn shutdown_leaves_a_finalized_conversion_resumable_for_the_next_launch() {
+    let fixture = Fixture::new().await;
+    let candidate = fixture.directory.path().join("candidate.duckdb");
+    build_candidate_database(
+      &fixture.paths().source_database,
+      &candidate,
+      migration::get_migrations(),
+    )
+    .await
+    .unwrap();
+    finalize_candidate_database(
+      &candidate,
+      &fixture.paths().native_database,
+      native_schema::get_native_schema(),
+    )
+    .await
+    .unwrap();
+    std::fs::remove_file(&candidate).unwrap();
+
+    let owner = NativeLifecycleOwner::new();
+    let workers = WorkersState::default();
+    workers
+      .shutting_down
+      .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let outcome = run_conversion(
+      fixture.target(),
+      &owner,
+      &workers,
+      empty_resumers(tokio::runtime::Handle::current()),
+      &ConversionCancellation::new(),
+      SelectionHandoff::OwnerOnly,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, ConversionOutcome::Cancelled { .. }));
+    assert!(
+      workers.cooling_rollup.lock().unwrap().is_none(),
+      "no producer may be started during shutdown"
+    );
+    assert_eq!(
+      inspect_startup_authority(&fixture.paths(), native_schema::NATIVE_SCHEMA_VERSION),
+      DatabaseLifecycleState::ConversionRecoverable { resumable: true }
     );
   }
 
