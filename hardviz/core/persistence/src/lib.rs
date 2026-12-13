@@ -31,6 +31,7 @@ pub mod cooling_rollup;
 pub mod cooling_thermal_delta_rollup;
 pub mod cooling_trend;
 pub mod hardware_change;
+pub mod hardware_change_comparison;
 pub mod preflight;
 pub mod storage_health;
 pub mod volume_capacity;

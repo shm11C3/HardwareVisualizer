@@ -24,6 +24,7 @@ use hardviz_persistence::database::native_database::{
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
+use hardviz_persistence::hardware_change_comparison;
 use hardviz_persistence::volume_capacity::{
   VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
@@ -251,6 +252,21 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(
     hardware_change::list().await.unwrap(),
     dispatch::NativeOnly::Available(vec![cooler])
+  );
+  // The before/after comparison reads those records through the same
+  // boundary: a change recorded today has no day after it yet.
+  let dispatch::NativeOnly::Available(comparisons) =
+    hardware_change_comparison::load_hardware_change_comparisons()
+      .await
+      .unwrap()
+  else {
+    panic!("the selected native database answers the comparison");
+  };
+  assert_eq!(comparisons.len(), 1);
+  assert_eq!(comparisons[0].change_date, today);
+  assert_eq!(
+    comparisons[0].state,
+    hardware_change_comparison::ChangeComparisonState::Collecting
   );
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
