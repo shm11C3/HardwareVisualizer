@@ -71,6 +71,7 @@ function filterPatterns(name) {
   assert.ok(lines, `Missing filter: ${name}`);
   const patterns = [];
   for (const line of lines) {
+    if (/^ {14}#/.test(line)) continue;
     const match = line.match(/^ {14}- '(.+)'$/);
     if (!match) break;
     patterns.push(match[1]);
@@ -295,5 +296,41 @@ test("native acceleration keeps the existing driver cache and credential trust g
   assert.match(
     workflow,
     /R2_CACHE_ALLOWED:.*dependabot\[bot\].*head\.repo\.full_name == github\.repository/,
+  );
+});
+
+test("sensor-service is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
+  assert.ok(filterMatches("core", "hardviz/sensor-service/src/main.rs"));
+  assert.ok(filterMatches("tauri", "hardviz/sensor-service/src/main.rs"));
+  assert.ok(
+    filterMatches("windows-installer", "hardviz/sensor-service/src/main.rs"),
+  );
+  assert.equal(
+    filterMatches("unclassified", "hardviz/sensor-service/src/main.rs"),
+    false,
+  );
+
+  const lintCore = block("lint-core");
+  assert.match(lintCore, /-p hardviz-sensor-service\b/);
+  assert.match(
+    lintCore,
+    /if: matrix\.platform == 'windows-latest'\s*\n\s*run: cargo clippy -p hardviz-core --no-default-features --all-targets -- -D warnings/,
+  );
+
+  const codeql = readFileSync(
+    new URL("../../workflows/codeql.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    codeql,
+    /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/sensor-service\b/,
+  );
+});
+
+test("check-core-tauri-integration checks Windows, Linux, and macOS", () => {
+  const integration = block("check-core-tauri-integration");
+  assert.match(
+    integration,
+    /platform:\s*\["windows-latest",\s*"ubuntu-22\.04",\s*"macos-latest"\]/,
   );
 });

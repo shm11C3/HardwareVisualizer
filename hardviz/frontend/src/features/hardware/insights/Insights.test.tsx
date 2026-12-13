@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Insights } from "./Insights";
@@ -36,8 +36,12 @@ vi.mock("@/features/hardware/insights/hooks/useArchivePeriodOptions", () => ({
   useArchivePeriodOptions: () => [],
 }));
 vi.mock("@/features/hardware/insights/components/InsightChart", () => ({
-  InsightChart: () => null,
-  GpuInsightChart: () => null,
+  InsightChart: ({ offset }: { offset: number }) => (
+    <div data-testid="insight-chart" data-offset={offset} />
+  ),
+  GpuInsightChart: ({ offset }: { offset: number }) => (
+    <div data-testid="gpu-insight-chart" data-offset={offset} />
+  ),
 }));
 vi.mock("./components/RetentionNote", () => ({ RetentionNote: () => null }));
 vi.mock("./components/SelectPeriod", () => ({ SelectPeriod: () => null }));
@@ -141,5 +145,74 @@ describe("Insights product events", () => {
     expect(mocks.record.mock.calls.map(([event]) => event)).toEqual([
       { capability: { insightOpened: "gpu" } },
     ]);
+  });
+});
+
+describe("Insights chart navigation", () => {
+  beforeEach(() => {
+    mocks.gpuNames = ["GPU A"];
+    mocks.gpuNamesSettled = true;
+    mocks.target = "main";
+    mocks.pending = false;
+    mocks.setTarget.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    mocks.record.mockClear();
+  });
+
+  it("renders the GPU tab without duplicate React key warnings", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.target = "GPU A";
+
+    render(<Insights />);
+
+    expect(screen.getAllByTestId("gpu-insight-chart")).toHaveLength(9);
+    const duplicateKeyCalls = errorSpy.mock.calls.filter((args) =>
+      args.some(
+        (arg) =>
+          typeof arg === "string" &&
+          arg.includes("Encountered two children with the same key"),
+      ),
+    );
+    expect(duplicateKeyCalls).toHaveLength(0);
+    errorSpy.mockRestore();
+  });
+
+  it("disables the newer-offset button at 0 and never produces negative offsets", () => {
+    mocks.target = "main";
+    render(<Insights />);
+
+    const charts = screen.getAllByTestId("insight-chart");
+    expect(charts[0]).toHaveAttribute("data-offset", "0");
+
+    const buttons = screen.getAllByRole("button");
+    const olderButton = buttons[0];
+    const newerButton = buttons[1];
+
+    expect(newerButton).toBeDisabled();
+
+    fireEvent.click(olderButton);
+    expect(charts[0]).toHaveAttribute("data-offset", "1");
+    expect(newerButton).toBeEnabled();
+
+    fireEvent.click(newerButton);
+    expect(charts[0]).toHaveAttribute("data-offset", "0");
+    expect(newerButton).toBeDisabled();
+  });
+
+  it("clears an active scrub interval when unmounted while holding the button", () => {
+    vi.useFakeTimers();
+    mocks.target = "main";
+    const { unmount } = render(<Insights />);
+
+    const olderButton = screen.getAllByRole("button")[0];
+    fireEvent.mouseDown(olderButton);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

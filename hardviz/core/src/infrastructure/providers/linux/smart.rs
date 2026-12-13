@@ -357,4 +357,59 @@ mod tests {
     assert!(!is_nvme_namespace("nvme0"));
     assert!(!is_nvme_namespace("nvme0n1p1"));
   }
+
+  // ── the Dell Inspiron 5405 capture: one NVMe disk ──
+
+  #[test]
+  fn a_captured_laptop_reports_its_nvme_disk_from_the_scan() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+    let calls = RefCell::new(Vec::new());
+    let smartctl = |args: &[&str]| {
+      calls.borrow_mut().push(args.join(" "));
+      let argv: Vec<&str> = std::iter::once("smartctl")
+        .chain(args.iter().copied())
+        .collect();
+      capture
+        .stdout(&argv)
+        .map(|json| smartctl_output(&json))
+        .ok_or_else(|| format!("no captured `{}`", argv.join(" ")))
+    };
+
+    let outcome = get_smart_info_with_guidance_at(&capture.dev(), &smartctl);
+
+    assert_eq!(model_names(&outcome), ["BC511 NVMe SK hynix 256GB"]);
+    assert!(outcome.guidance_candidates.is_empty());
+    assert_eq!(
+      *calls.borrow(),
+      ["--scan-open -j", "-a -j -d nvme /dev/nvme0"]
+    );
+  }
+
+  #[test]
+  fn the_captured_dev_names_yield_the_nvme_namespace_alone() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+    let dev = capture.dev();
+
+    let candidates: Vec<_> = linux_device_candidates(&dev)
+      .into_iter()
+      .map(|device| (device.name, device.device_type))
+      .collect();
+
+    assert_eq!(
+      candidates,
+      [(read_name(&dev, "nvme0n1"), Some("nvme".to_string()))]
+    );
+  }
+
+  fn read_name(dev: &Path, name: &str) -> String {
+    dev.join(name).to_string_lossy().into_owned()
+  }
 }

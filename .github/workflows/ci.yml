@@ -219,6 +219,7 @@ jobs:
               - '!.github/tsconfig.json'
               - '!hardviz/frontend/tsconfig*.json'
               - '!hardviz/core/**'
+              - '!hardviz/sensor-service/**'
               - '!hardviz/app/**'
               - '!Cargo.*'
               - '!.cargo/**'
@@ -383,7 +384,11 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-sensor-service --all-targets -- -D warnings
+
+      - name: Check Core clippy (feature-off, Windows sensor-service surface)
+        if: matrix.platform == 'windows-latest'
+        run: cargo clippy -p hardviz-core --no-default-features --all-targets -- -D warnings
 
       # duckdb-archive is a default feature, so this is the only place that
       # still exercises the SQLite-only fallback kept until ADR 0025 removes
@@ -436,7 +441,7 @@ jobs:
 
       # Scheduling rules live in .config/nextest.toml.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-component-setup --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-sensor-service --profile ci
 
   #
   # hardviz-persistence tests (SQLite and DuckDB)
@@ -654,7 +659,11 @@ jobs:
   check-core-tauri-integration:
     needs: change-detection
     if: needs.change-detection.outputs.is-push != 'true' && needs.change-detection.outputs.core-changed == 'true' && needs.change-detection.outputs.tauri-changed != 'true' && needs.change-detection.outputs.backend-deps-changed != 'true'
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -663,6 +672,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust

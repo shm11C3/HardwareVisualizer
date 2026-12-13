@@ -348,4 +348,38 @@ mod tests {
 
     assert!(get_network_info_at(sysfs.path(), captured_ip).is_err());
   }
+
+  /// The Dell Inspiron 5405 capture: Wi-Fi is its only link besides `lo`.
+  /// The capture masked the addresses, keeping their family, scope and
+  /// prefix length.
+  #[test]
+  fn a_captured_laptop_lists_its_wifi_link_with_addresses_and_gateways() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+    let interfaces = by_name(
+      get_network_info_at(&capture.sys(), |args| {
+        let argv: Vec<&str> = std::iter::once("ip").chain(args.iter().copied()).collect();
+        capture
+          .stdout(&argv)
+          .ok_or_else(|| format!("no captured `{}`", argv.join(" ")))
+      })
+      .unwrap(),
+    );
+
+    let mut names: Vec<_> = interfaces.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["lo", "wlan0"]);
+    let wlan0 = &interfaces["wlan0"];
+    assert_eq!(wlan0.mac_address.as_deref(), Some("02:00:00:00:00:01"));
+    assert_eq!(wlan0.ipv4, ["192.0.2.2"]);
+    assert!(wlan0.ip_subnet.contains(&"192.0.2.2/24".to_string()));
+    assert_eq!(wlan0.ipv6, ["2001:db8::2"]);
+    assert_eq!(wlan0.link_local_ipv6, ["fe80::3"]);
+    assert_eq!(wlan0.default_ipv4_gateway, ["192.0.2.1"]);
+    assert_eq!(wlan0.default_ipv6_gateway, ["fe80::2"]);
+    assert!(interfaces["lo"].default_ipv4_gateway.is_empty());
+  }
 }

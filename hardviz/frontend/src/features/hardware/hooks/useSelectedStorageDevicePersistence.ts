@@ -1,5 +1,5 @@
 import { useAtom } from "jotai";
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { selectedStorageDeviceIdAtom } from "@/features/hardware/store/selection";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 
@@ -20,22 +20,26 @@ export const useSelectedStorageDevicePersistence = () => {
   const [selectedStorageDeviceId, setSelectedStorageDeviceId] = useAtom(
     selectedStorageDeviceIdAtom,
   );
-  const hydratedRef = useRef(false);
+  // State, not a ref: a ref flipped inside the hydration effect is already
+  // true when the write-back effect runs later in the *same* commit, where
+  // `selectedStorageDeviceId` is still null — so it would overwrite the
+  // restored choice on disk with null (DP-06).
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    if (isPending || hydratedRef.current) return;
+    if (isPending || hydrated) return;
     if (storedId) {
       setSelectedStorageDeviceId(storedId);
     }
-    hydratedRef.current = true;
-  }, [isPending, storedId, setSelectedStorageDeviceId]);
+    setHydrated(true);
+  }, [isPending, hydrated, storedId, setSelectedStorageDeviceId]);
 
   useEffect(() => {
     // A failed read settles `storedId` to null without knowing what is on
     // disk; writing the fallback selection back would replace the stored
     // intent for good (DP-06).
-    if (!hydratedRef.current || loadFailed) return;
+    if (!hydrated || loadFailed) return;
     if (selectedStorageDeviceId === storedId) return;
     setStoredId(selectedStorageDeviceId);
-  }, [loadFailed, selectedStorageDeviceId, storedId, setStoredId]);
+  }, [hydrated, loadFailed, selectedStorageDeviceId, storedId, setStoredId]);
 };

@@ -137,11 +137,12 @@ pub async fn get_nvidia_gpu_temperature()
       })?;
 
       // Some GPUs (e.g. headless / virtual NVIDIA devices) expose no thermal
-      // sensors, so the Vec can be empty — fall back to 0 instead of panicking.
-      let value = thermal_settings
-        .first()
-        .map(|t| t.current_temperature.0)
-        .unwrap_or(0);
+      // sensors, so skip them rather than fabricating 0 °C (DP-02).
+      let Some(value) =
+        first_sensor_reading(&thermal_settings, |t| t.current_temperature.0)
+      else {
+        continue;
+      };
 
       temperatures.push(models::hardware::NameValue {
         name: gpu.full_name().unwrap_or("Unknown".to_string()),
@@ -231,48 +232,51 @@ pub async fn get_nvidia_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>,
   })?
 }
 
+fn first_sensor_reading<T>(items: &[T], read: impl FnOnce(&T) -> i32) -> Option<i32> {
+  items.first().map(read)
+}
+
+fn compute_dedicated_memory_used_kb(dedicated: u32, available: u32) -> Option<u32> {
+  // NVAPI may transiently report `available > dedicated`; return None rather
+  // than fabricating 0 KB from inconsistent counters (DP-02).
+  dedicated.checked_sub(available)
+}
+
 ///
 /// Get GPU usage from `PhysicalGpu`
 ///
-pub fn get_gpu_usage_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> f32 {
+pub fn get_gpu_usage_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> Option<f32> {
   let usage = match gpu.usages() {
     Ok(usage) => usage,
     Err(e) => {
       log_error!("usages_failed", "get_gpu_usage", Some(e.to_string()));
-      return 0.0;
+      return None;
     }
   };
 
-  if let Some(gpu_usage) = usage.get(&UtilizationDomain::Graphics) {
-    let usage_f32 = gpu_usage.0 as f32;
-    return usage_f32;
-  }
-
-  0.0
+  usage
+    .get(&UtilizationDomain::Graphics)
+    .map(|gpu_usage| gpu_usage.0 as f32)
 }
 
 ///
 /// Get GPU temperature from `PhysicalGpu`
 ///
-pub fn get_gpu_temperature_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> i32 {
-  let thermal_settings = gpu.thermal_settings(None).map_err(|e| {
-    log_warn!(
-      "thermal_settings_failed",
-      "get_gpu_temperature",
-      Some(&format!("{e:?}"))
-    );
-    0
-  });
+pub fn get_gpu_temperature_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> Option<i32> {
+  let thermal_settings = match gpu.thermal_settings(None) {
+    Ok(thermal_settings) => thermal_settings,
+    Err(e) => {
+      log_warn!(
+        "thermal_settings_failed",
+        "get_gpu_temperature",
+        Some(&format!("{e:?}"))
+      );
+      return None;
+    }
+  };
 
-  if let Ok(thermal_settings) = thermal_settings {
-    // GPUs with no thermal sensor return an empty Vec; avoid indexing panic.
-    return thermal_settings
-      .first()
-      .map(|t| t.current_temperature.0)
-      .unwrap_or(0);
-  }
-
-  0
+  // GPUs with no thermal sensor return an empty Vec; return None instead of 0.
+  first_sensor_reading(&thermal_settings, |t| t.current_temperature.0)
 }
 
 ///
@@ -295,26 +299,39 @@ pub fn get_gpu_cooler_level_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> Optio
 ///
 /// Get GPU memory usage from `PhysicalGpu`
 ///
-pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> u32 {
+pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(
+  gpu: &nvapi::PhysicalGpu,
+) -> Option<u32> {
   let memory = match gpu.memory_info() {
     Ok(usage) => usage,
     Err(e) => {
       log_error!("usages_failed", "get_gpu_memory", Some(e.to_string()));
-      return 0;
+      return None;
     }
   };
 
-  // NVAPI may transiently report `available > dedicated`; saturating_sub
-  // avoids an unsigned underflow panic (debug) / wraparound (release).
-  memory
-    .dedicated
-    .0
-    .saturating_sub(memory.dedicated_available_current.0)
+  compute_dedicated_memory_used_kb(
+    memory.dedicated.0,
+    memory.dedicated_available_current.0,
+  )
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn test_first_sensor_reading_returns_none_when_empty() {
+    assert_eq!(first_sensor_reading::<i32>(&[], |v| *v), None);
+    assert_eq!(first_sensor_reading(&[42, 55], |v| *v), Some(42));
+  }
+
+  #[test]
+  fn test_compute_dedicated_memory_used_kb_returns_none_on_underflow() {
+    assert_eq!(compute_dedicated_memory_used_kb(8192, 2048), Some(6144));
+    assert_eq!(compute_dedicated_memory_used_kb(4096, 4096), Some(0));
+    assert_eq!(compute_dedicated_memory_used_kb(4096, 8192), None);
+  }
 
   #[test]
   fn test_rounded_kibibytes_display() {

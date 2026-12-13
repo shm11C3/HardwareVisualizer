@@ -1,7 +1,13 @@
 use std::io;
+use std::path::Path;
 
 pub fn get_mem_total_kb() -> io::Result<u64> {
-  parse_mem_total_kb(&std::fs::read_to_string("/proc/meminfo")?)
+  get_mem_total_kb_at(Path::new("/proc"))
+}
+
+/// The `MemTotal` of `{proc}/meminfo`, in kB.
+fn get_mem_total_kb_at(proc: &Path) -> io::Result<u64> {
+  parse_mem_total_kb(&std::fs::read_to_string(proc.join("meminfo"))?)
 }
 
 /// The `MemTotal` value of `/proc/meminfo` content, in kB.
@@ -25,15 +31,19 @@ fn parse_mem_total_kb(content: &str) -> io::Result<u64> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-  use super::parse_mem_total_kb;
+  use super::{get_mem_total_kb_at, parse_mem_total_kb};
   use std::io;
 
-  /// The first lines of `/proc/meminfo` on a Dell Inspiron 5405 (AMD Renoir,
-  /// 16 GB), Linux 7.3.8-arch1-1.
+  /// `/proc/meminfo` of the Dell Inspiron 5405 capture (AMD Renoir, 16 GB),
+  /// Linux 7.3.8-arch1-1.
   #[test]
-  fn parses_captured_meminfo() {
-    let content = "MemTotal:       15713140 kB\nMemFree:          367384 kB\nMemAvailable:   10412492 kB\n";
-    assert_eq!(parse_mem_total_kb(content).unwrap(), 15713140);
+  fn reads_captured_meminfo() {
+    use crate::infrastructure::providers::linux::captured::{
+      Capture, DELL_INSPIRON_5405,
+    };
+
+    let capture = Capture::load(DELL_INSPIRON_5405);
+    assert_eq!(get_mem_total_kb_at(&capture.proc()).unwrap(), 15713148);
   }
 
   #[test]

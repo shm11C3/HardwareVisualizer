@@ -58,6 +58,29 @@ describe("useSelectedStorageDevicePersistence", () => {
     const { result } = renderHook(() => useHarness(), { wrapper });
 
     expect(result.current.selected).toBe("disk-b");
+    expect(mocks.setStored).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a persisted selection with null when async hydration resolves", () => {
+    mocks.storeValue = null;
+    mocks.isPending = true;
+
+    const { result, rerender } = renderHook(() => useHarness(), { wrapper });
+    expect(result.current.selected).toBeNull();
+    expect(mocks.setStored).not.toHaveBeenCalled();
+
+    mocks.storeValue = "disk-b";
+    mocks.isPending = false;
+    rerender();
+
+    expect(result.current.selected).toBe("disk-b");
+    expect(mocks.setStored).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.setSelected("disk-c");
+    });
+
+    expect(mocks.setStored).toHaveBeenCalledWith("disk-c");
   });
 
   it("persists the selection when it changes", () => {

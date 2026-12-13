@@ -1,0 +1,224 @@
+Slot:	0000:00:00.0
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne Root Complex
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	00
+
+Slot:	0000:00:00.2
+Class:	IOMMU
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne IOMMU
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	00
+
+Slot:	0000:00:01.0
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir PCIe Dummy Host Bridge
+ProgIf:	00
+IOMMUGroup:	0
+
+Slot:	0000:00:01.2
+Class:	PCI bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne PCIe GPP Bridge
+SVendor:	Advanced Micro Devices, Inc. [AMD]
+SDevice:	Device 1453
+ProgIf:	00
+IOMMUGroup:	1
+
+Slot:	0000:00:02.0
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir PCIe Dummy Host Bridge
+ProgIf:	00
+IOMMUGroup:	2
+
+Slot:	0000:00:02.2
+Class:	PCI bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne PCIe GPP Bridge
+SVendor:	Advanced Micro Devices, Inc. [AMD]
+SDevice:	Device 1453
+ProgIf:	00
+IOMMUGroup:	3
+
+Slot:	0000:00:08.0
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir PCIe Dummy Host Bridge
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:00:08.1
+Class:	PCI bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Internal PCIe GPP Bridge to Bus
+SVendor:	Advanced Micro Devices, Inc. [AMD]
+SDevice:	Renoir Internal PCIe GPP Bridge to Bus
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:00:14.0
+Class:	SMBus
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	FCH SMBus Controller
+SVendor:	Dell
+SDevice:	Device 0a1d
+Rev:	51
+ProgIf:	00
+IOMMUGroup:	5
+
+Slot:	0000:00:14.3
+Class:	ISA bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	FCH LPC Bridge
+SVendor:	Dell
+SDevice:	Device 0a1d
+Rev:	51
+ProgIf:	00
+IOMMUGroup:	5
+
+Slot:	0000:00:18.0
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 0
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.1
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 1
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.2
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 2
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.3
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 3
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.4
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 4
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.5
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 5
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.6
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 6
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:00:18.7
+Class:	Host bridge
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir Device 24: Function 7
+ProgIf:	00
+IOMMUGroup:	6
+
+Slot:	0000:01:00.0
+Class:	Non-Volatile memory controller
+Vendor:	SK hynix
+Device:	BC511 NVMe SSD
+SVendor:	SK hynix
+SDevice:	Device 0000
+ProgIf:	02
+IOMMUGroup:	7
+
+Slot:	0000:02:00.0
+Class:	Network controller
+Vendor:	Qualcomm Atheros
+Device:	QCA6174 802.11ac Wireless Network Adapter
+SVendor:	Dell
+SDevice:	Device 0310
+Rev:	32
+ProgIf:	00
+IOMMUGroup:	8
+
+Slot:	0000:03:00.0
+Class:	VGA compatible controller
+Vendor:	Advanced Micro Devices, Inc. [AMD/ATI]
+Device:	Renoir [Radeon Vega Series / Radeon Vega Mobile Series]
+SVendor:	Dell
+SDevice:	Device 0a1d
+Rev:	c3
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:03:00.1
+Class:	Audio device
+Vendor:	Advanced Micro Devices, Inc. [AMD/ATI]
+Device:	Renoir/Cezanne HDMI/DP Audio Controller
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:03:00.2
+Class:	Encryption controller
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Raven/Raven2/FireFlight/Renoir/Cezanne Platform Security Processor
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:03:00.3
+Class:	USB controller
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne USB 3.1
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	30
+IOMMUGroup:	4
+
+Slot:	0000:03:00.4
+Class:	USB controller
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Renoir/Cezanne USB 3.1
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	30
+IOMMUGroup:	4
+
+Slot:	0000:03:00.5
+Class:	Multimedia controller
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Audio Coprocessor
+SVendor:	Dell
+SDevice:	Device 0a1d
+Rev:	01
+ProgIf:	00
+IOMMUGroup:	4
+
+Slot:	0000:03:00.6
+Class:	Audio device
+Vendor:	Advanced Micro Devices, Inc. [AMD]
+Device:	Ryzen HD Audio Controller
+SVendor:	Dell
+SDevice:	Device 0a1d
+ProgIf:	00
+IOMMUGroup:	4
+
