@@ -890,7 +890,7 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
       .map(utc_to_local_date),
   };
 
-  backfill_band_power_fan(band_backfill, yesterday).await?;
+  backfill_band_power_fan(band_backfill, last_summarized_date).await?;
   for date in days_to_roll_up(
     last_summarized_date,
     earliest_archived_local_date,
@@ -937,25 +937,46 @@ async fn band_power_fan_backfill_plan(
   Ok(band_power_fan_backfill(recorded, archived))
 }
 
-/// Fold and write only the per-band power and fan rows of the days `plan`
-/// names, through `yesterday`.
+/// The days the per-band power and fan backfill folds: those `plan` names,
+/// through `shared_cursor`. The shared pass rolls up every day after that
+/// cursor, per-band rows included, so going further would read and write
+/// those days twice; with no shared cursor the shared pass rolls up every
+/// archived day itself, and nothing is left for the backfill.
+/// `earliest_archived` is only read for `FromEarliestArchivedDay`.
+pub fn band_power_fan_backfill_days(
+  plan: ProjectionBackfill,
+  shared_cursor: Option<NaiveDate>,
+  earliest_archived: Option<NaiveDate>,
+) -> Vec<NaiveDate> {
+  let Some(last_day) = shared_cursor else {
+    return Vec::new();
+  };
+  match plan {
+    ProjectionBackfill::UpToDate => Vec::new(),
+    ProjectionBackfill::AfterDay(day) => days_to_roll_up(Some(day), None, last_day),
+    ProjectionBackfill::FromEarliestArchivedDay => {
+      days_to_roll_up(None, earliest_archived, last_day)
+    }
+  }
+}
+
+/// Fold and write only the per-band power and fan rows of the days
+/// [`band_power_fan_backfill_days`] names.
 async fn backfill_band_power_fan(
   plan: ProjectionBackfill,
-  yesterday: NaiveDate,
+  shared_cursor: Option<NaiveDate>,
 ) -> Result<(), crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  let (after, earliest) = match plan {
-    ProjectionBackfill::UpToDate => return Ok(()),
-    ProjectionBackfill::AfterDay(day) => (Some(day), None),
-    ProjectionBackfill::FromEarliestArchivedDay => (
-      None,
+  let earliest_archived = match (plan, shared_cursor) {
+    (ProjectionBackfill::FromEarliestArchivedDay, Some(_)) => {
       dispatch::cooling_daily_summary::earliest_archived_timestamp()
         .await?
-        .map(utc_to_local_date),
-    ),
+        .map(utc_to_local_date)
+    }
+    _ => None,
   };
-  for date in days_to_roll_up(after, earliest, yesterday) {
+  for date in band_power_fan_backfill_days(plan, shared_cursor, earliest_archived) {
     let (start, end) = local_day_utc_bounds(date);
     let minutes =
       dispatch::cooling_daily_summary::select_archive_minutes_for_range(&start, &end)
@@ -1656,6 +1677,49 @@ mod tests {
       last_covariate_daily_date: Some(day),
       last_covariate_archive_date: Some(day),
     }
+  }
+
+  #[test]
+  fn the_per_band_power_and_fan_backfill_stops_where_the_shared_pass_starts() {
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+
+    // The shared pass rolls up the days after 10-22 itself, so the backfill
+    // covers 10-20 to 10-22 only.
+    assert_eq!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::AfterDay(day(19)),
+        Some(day(22)),
+        None
+      ),
+      vec![day(20), day(21), day(22)]
+    );
+    // In steady state both cursors are the same day: nothing to backfill.
+    assert!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::AfterDay(day(22)),
+        Some(day(22)),
+        None
+      )
+      .is_empty()
+    );
+    // Empty tables: from the earliest archived day.
+    assert_eq!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::FromEarliestArchivedDay,
+        Some(day(3)),
+        Some(day(1))
+      ),
+      vec![day(1), day(2), day(3)]
+    );
+    // No shared cursor: the shared pass rolls up every archived day itself.
+    assert!(
+      band_power_fan_backfill_days(
+        ProjectionBackfill::FromEarliestArchivedDay,
+        None,
+        Some(day(1))
+      )
+      .is_empty()
+    );
   }
 
   #[test]
