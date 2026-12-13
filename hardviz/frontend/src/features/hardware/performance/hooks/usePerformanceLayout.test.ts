@@ -1,4 +1,3 @@
-import type { Platform } from "@tauri-apps/plugin-os";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
@@ -38,14 +37,9 @@ vi.mock("@/hooks/tauri/useTauriStore", () => ({
   useTauriStore: vi.fn(),
 }));
 
-const os = vi.hoisted(() => ({ current: "windows" as Platform }));
-
-vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => os.current }));
-
 describe("usePerformanceLayout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    os.current = "windows";
     view = "panels";
     customLayout = {
       order: [
@@ -240,33 +234,22 @@ describe("usePerformanceLayout", () => {
     expect(result.current.isPending).toBe(true);
   });
 
-  it.each([
-    ["linux", true],
-    ["windows", false],
-    ["macos", false],
-  ] as const)(
-    "seeds a fresh %s layout with the cooling and power devices panel visible: %s",
-    (platform, shown) => {
-      os.current = platform;
-      const { result } = renderHook(() => usePerformanceLayout());
+  it("seeds a fresh layout with the cooling and power devices panel visible", () => {
+    const { result } = renderHook(() => usePerformanceLayout());
 
-      const freshLayout = vi
-        .mocked(useTauriStore)
-        .mock.calls.find(([key]) => key === "performanceCustomLayout")?.[1] as
-        | PerformanceCustomLayout
-        | undefined;
-      expect(freshLayout?.order).toContain("externalSensorDevices");
-      expect(freshLayout?.visible.includes("externalSensorDevices")).toBe(
-        shown,
-      );
-      expect(
-        result.current.freshVisiblePanels.includes("externalSensorDevices"),
-      ).toBe(shown);
-    },
-  );
+    const freshLayout = vi
+      .mocked(useTauriStore)
+      .mock.calls.find(([key]) => key === "performanceCustomLayout")?.[1] as
+      | PerformanceCustomLayout
+      | undefined;
+    expect(freshLayout?.order).toContain("externalSensorDevices");
+    expect(freshLayout?.visible).toContain("externalSensorDevices");
+    expect(result.current.freshVisiblePanels).toContain(
+      "externalSensorDevices",
+    );
+  });
 
-  it("adds the cooling and power devices panel hidden to a stored layout on Linux", async () => {
-    os.current = "linux";
+  it("adds the cooling and power devices panel hidden to a stored layout", async () => {
     customLayout = {
       order: [
         "usageGraphs",

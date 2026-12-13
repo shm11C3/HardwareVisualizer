@@ -313,12 +313,9 @@ test.describe("Grouped navigation destinations", () => {
     await seedHardwareHistory(page);
 
     await page.getByTestId("performance-edit-toggle").click();
-    // A fresh Windows layout shows every panel but the cooling and power
-    // devices, so the strip lists only that one yet.
+    // A fresh layout shows every panel, so the strip offers none yet.
     const hiddenStrip = page.getByTestId("performance-hidden-panels");
-    await expect(hiddenStrip.getByRole("button")).toHaveText([
-      "Cooling and power devices",
-    ]);
+    await expect(hiddenStrip.getByRole("button")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Hide Usage graphs" }).click();
     await expect(
@@ -375,13 +372,16 @@ test.describe("Grouped navigation destinations", () => {
     await expect(
       page.getByTestId("performance-panel-motherboardSensors"),
     ).toHaveCount(0);
-    // A panel introduced after the layout was saved joins it hidden.
+    // Panels introduced after the layout was saved join it hidden.
     await expect(page.getByTestId("performance-panel-network")).toHaveCount(0);
+    await expect(
+      page.getByTestId("performance-panel-externalSensorDevices"),
+    ).toHaveCount(0);
 
     const toggle = page.getByTestId("performance-edit-toggle");
-    await expect(page.getByTestId("performance-edit-badge")).toHaveText("3");
+    await expect(page.getByTestId("performance-edit-badge")).toHaveText("4");
     await expect(toggle).toHaveAccessibleName(
-      "Edit panels (3 hidden panels not yet reviewed)",
+      "Edit panels (4 hidden panels not yet reviewed)",
     );
     await saveCapture(page, "performance-edit-badge-desktop");
 
@@ -450,22 +450,17 @@ test.describe("Grouped navigation destinations", () => {
     });
   });
 
-  test("leaves cooling and power devices out of a fresh Windows layout but offers them", async ({
+  test("shows cooling and power devices in a fresh Windows layout", async ({
     page,
   }) => {
     await gotoApp(page);
     await seedHardwareHistory(page);
 
     const panel = page.getByTestId("performance-panel-externalSensorDevices");
-    await expect(panel).toHaveCount(0);
-    // Not advertised by the discovery badge on a platform without support.
+    await expect(
+      panel.getByRole("heading", { name: "Cooling and power devices" }),
+    ).toBeVisible();
     await expect(page.getByTestId("performance-edit-badge")).toHaveCount(0);
-
-    await page.getByTestId("performance-edit-toggle").click();
-    await page
-      .getByRole("button", { name: "Show Cooling and power devices" })
-      .click();
-    await expect(panel).toBeVisible();
   });
 
   test("does not badge a panel the user hid on purpose", async ({ page }) => {

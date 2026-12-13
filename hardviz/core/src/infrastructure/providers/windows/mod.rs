@@ -6,6 +6,8 @@ pub mod device_io;
 pub mod directx;
 #[cfg(feature = "full")]
 pub mod nvapi_provider;
+#[cfg(feature = "full")]
+pub mod nzxt_kraken_elite_hid;
 pub mod pawn_io;
 #[cfg(feature = "full")]
 pub mod pdh_provider;

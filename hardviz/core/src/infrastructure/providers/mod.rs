@@ -9,6 +9,10 @@ pub mod external_sensor_device;
 // in every test build so they are checked on each host.
 #[cfg(all(feature = "full", any(target_os = "linux", test)))]
 pub(crate) mod nzxt_kraken2;
+// Platform-neutral rules of the Windows NZXT Kraken 2023 Elite provider,
+// compiled in every test build so they are checked on each host.
+#[cfg(all(feature = "full", any(target_os = "windows", test)))]
+pub(crate) mod nzxt_kraken_elite;
 #[cfg(feature = "full")]
 pub mod smartctl;
 #[cfg(feature = "full")]

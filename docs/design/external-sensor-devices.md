@@ -25,6 +25,7 @@ First consumers, both Experimental under
 | --- | --- | --- |
 | NZXT Kraken X42/X52/X62/X72, Linux `nzxt-kraken2` hwmon | [`cooler-nzxt-kraken-x42-x72.md`](../specs/sensors/cooler-nzxt-kraken-x42-x72.md) rev 2 | coolant temperature, fan RPM, pump RPM |
 | Corsair HXi/RMi PSU, Linux `corsair-psu` hwmon | [`psu-corsair-hxi-rmi-linux-hwmon.md`](../specs/sensors/psu-corsair-hxi-rmi-linux-hwmon.md) rev 1 | VRM and case temperature, fan RPM, AC input voltage, total output power, +12 V / +5 V / +3.3 V voltage, current and power |
+| NZXT Kraken 2023 Elite (`1E71:300C`), Windows passive HID read (added 2026-12-12) | [`cooler-nzxt-kraken-2023-elite-windows-hid.md`](../specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) rev 1 | coolant temperature, fan RPM, pump RPM, only while another program such as NZXT CAM polls the cooler |
 
 Later consumers reuse the model and add only the roles and quantities they
 need: [#2528](https://github.com/shm11C3/HardwareVisualizer/issues/2528)
@@ -36,7 +37,8 @@ controllers and probes (adds several fans or probes per device),
 [#2532](https://github.com/shm11C3/HardwareVisualizer/issues/2532) MSI PSU,
 [#2533](https://github.com/shm11C3/HardwareVisualizer/issues/2533) WireView.
 
-Out of scope: Windows and macOS providers (both specs keep them Unsupported),
+Out of scope: macOS providers, Windows providers other than the Kraken 2023
+Elite passive read,
 fan, pump or lighting control, history and archiving, alerts, the Tray
 Widget, Hardware Dashboard items and Product Analytics flags.
 
@@ -99,7 +101,7 @@ HID identity but fails a later gate is still listed with
 | `channels` | Role-tagged channels (next section). |
 
 The collection wraps the devices with `platform_support: SensorSupport`.
-`Unsupported` on Windows and macOS. On Linux it is `Supported` and an empty
+`Unsupported` on macOS. On Linux and Windows it is `Supported` and an empty
 device list means no matching device was found.
 
 Device unavailability reasons are an enum, not a string, so the frontend can
@@ -139,7 +141,8 @@ Identity contract (verify-identity-contracts step 1):
 | Source | Key shape | Shares a namespace with |
 | --- | --- | --- |
 | `get_external_sensor_devices` command, Linux | `linux-hid:<HID sysfs name>` | Nothing. Not motherboard fan names, not GPU ids. |
-| Same command, Windows and macOS | No devices | n/a |
+| Same command, Windows | `windows-hid:<lowercase HID device interface path>` | Nothing. |
+| Same command, macOS | No devices | n/a |
 
 There is one source, so no join exists. Fixtures must use the real shape and
 must include two devices of the same identity with different sequence
@@ -252,7 +255,8 @@ Core:
 
 - `SensorPlatform` gains a method that returns this platform's external
   device providers. Its default returns none, which the collector reports as
-  `platform_support: Unsupported`, so Windows and macOS need no code.
+  `platform_support: Unsupported`, so macOS needs no code. Windows returns
+  the Kraken 2023 Elite provider.
 - The collector is one instance per process, created at startup and held in
   App `WorkersState`, following `LiveStorageHealthCollector`. It owns the
   provider instances. A call within one second of the previous read returns
@@ -285,9 +289,8 @@ Frontend:
 
 One new Performance panel, `externalSensorDevices`, titled "Cooling and power
 devices". The layout normalizer adds it hidden on existing installs, as it
-does for any new panel. On fresh layouts it is visible only on Linux, the one
-platform whose collection can be `Supported`; on Windows and macOS fresh
-layouts leave it out, and a user can still add it.
+does for any new panel. Fresh layouts show it on every platform, as they show
+every panel; on macOS it says that the platform is not supported.
 
 - One group per device: display name, Source Label, and a device-level
   unavailable line when the device is unavailable.
@@ -315,9 +318,10 @@ Opening the report never starts a read. When the panel's read succeeds, the
 App service records presence evidence in `ReportEvidenceCache`, as the
 inventory and Storage Health reads already do. The report then adds:
 
-- under Sensor providers: `Linux nzxt-kraken2 hwmon` and
-  `Linux corsair-psu hwmon`, each `Available` when a device of that provider
-  was listed, otherwise `Not recorded`;
+- under Sensor providers: `Linux nzxt-kraken2 hwmon`,
+  `Linux corsair-psu hwmon` and `Windows NZXT Kraken Elite HID`, each
+  `Available` when a device of that provider was listed, otherwise
+  `Not recorded`;
 - under Readings available to the app: `External cooling device readings` and
   `External power device readings`, `Yes` when at least one channel had a
   value.
@@ -395,6 +399,8 @@ Maintainer decisions of 2026-12-01 on the open questions of the proposal:
    covers four models).
 2. Fresh layouts on Windows and macOS, where `platform_support` is
    `Unsupported`, leave the panel out. Linux fresh layouts show it.
+   Superseded by the maintainer on 2026-12-12: fresh layouts show every
+   panel on every platform, this one included.
 3. One "Cooling and power devices" panel for every kind, not one panel per
    kind.
 4. Poll interval: a fixed 2 seconds, not the user's monitor interval.

@@ -37,6 +37,9 @@ pub enum ExternalSensorDeviceProviderKind {
   LinuxNzxtKraken2Hwmon,
   /// Corsair HXi/RMi PSUs through the Linux `corsair-psu` hwmon driver.
   LinuxCorsairPsuHwmon,
+  /// NZXT Kraken 2023 Elite through a passive, shared read-only Windows HID
+  /// read of the status reports another program requests.
+  WindowsNzxtKrakenEliteHid,
 }
 
 /// What an External Sensor Device is. Variant order is the listing order.
