@@ -1376,8 +1376,10 @@ mod tests {
     )
     .unwrap();
 
-    let mut app = models::settings::Settings::default();
-    app.language = "ja".to_string();
+    let app = models::settings::Settings {
+      language: "ja".to_string(),
+      ..Default::default()
+    };
     let mut core = CoreSettings::default();
     core.hardware_archive.enabled = false;
 
