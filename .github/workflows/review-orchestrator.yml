@@ -52,8 +52,8 @@ jobs:
       issues: write
       id-token: write
     concurrency:
-      # One run per pull request. Only a new pull request event cancels a running one, so
-      # a review or comment run never cancels the run that handles a push.
+      # One run per pull request; a newer push cancels a running one. Review and comment
+      # events use the reevaluate job's own group, so they never cancel this run.
       group: review-orchestrator-${{ github.event.pull_request.number || github.event.inputs.pr-number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     steps:
@@ -82,8 +82,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: review-orchestrator-${{ github.event.pull_request.number || github.event.issue.number }}
-      cancel-in-progress: false
+      # Its own group: GitHub cancels a queued job when another enters the same group, so
+      # sharing the orchestrate group let every review or comment event cancel the queued run
+      # that handles a push. The latest re-evaluation wins.
+      group: review-orchestrator-reevaluate-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
     steps:
       - name: Re-evaluate the pull request
         uses: shm11C3/review-orchestrator@v0.5.0
