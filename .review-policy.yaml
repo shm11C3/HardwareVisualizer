@@ -126,7 +126,16 @@ strategies:
     reviewers: [claude-sonnet, coderabbit]
     escalate_on: { min_severity: high }
     block_on: { min_severity: high }
-  L4: { type: review, reviewers: [coderabbit], require_human: true }
+  # L4 always needs a maintainer, so CodeRabbit is only added when Claude finds a high or
+  # critical problem (or cannot review): small, routine L4 changes such as a few CI lines
+  # no longer spend a CodeRabbit review.
+  L4:
+    type: cascade
+    reviewers: [claude-sonnet, coderabbit]
+    escalate_on: { min_severity: high }
+    fallback: coderabbit
+    block_on: { min_severity: high }
+    require_human: true
 
 reviewers:
   claude-haiku:
