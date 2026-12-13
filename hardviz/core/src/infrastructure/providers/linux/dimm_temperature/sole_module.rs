@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use super::super::sysfs::file_identity;
 use super::decode_temperature;
 use super::endpoint_attributes::{attribute, links_to, read_hwmon_attribute};
-use super::inventory::{self, Dimm, Inventory, is_reported};
+use super::inventory::{self, Dimm, Inventory, Size, is_reported};
 use crate::models::hardware::DimmTemperature;
 
 const DRIVER: &str = "spd5118";
@@ -69,36 +69,6 @@ fn sample(
   })
 }
 
-enum Socket {
-  Empty,
-  Populated,
-}
-
-/// Unit spellings of a known nonzero `Size` value, matched with exact case.
-/// Up to dmidecode 3.6 the decoder prints the first four, from 3.7 the last
-/// four. Both name the same 1024-based steps and both are accepted on every
-/// decoder version (spec rev 3, "Size values").
-const SIZE_UNITS: [&str; 8] = ["kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"];
-
-/// Classifies the value of the line named exactly `Size`, byte for byte and
-/// without trimming. `No Module Installed` is an empty socket. A known nonzero
-/// size is a decimal integer from 1 to 2,147,483,647 without sign or leading
-/// zero, one space and one of [`SIZE_UNITS`]. `None` is an unknown size, which
-/// cannot be placed on either side: `Unknown`, any `0` size, a missing line
-/// and every other value.
-fn socket(dimm: &Dimm<'_>) -> Option<Socket> {
-  let size = dimm.size?;
-  if size == "No Module Installed" {
-    return Some(Socket::Empty);
-  }
-  let (amount, unit) = size.split_once(' ')?;
-  let known = !amount.starts_with('0')
-    && amount.bytes().all(|byte| byte.is_ascii_digit())
-    && amount.parse::<i32>().is_ok_and(|amount| amount > 0)
-    && SIZE_UNITS.contains(&unit);
-  known.then_some(Socket::Populated)
-}
-
 /// Across every array exactly one Type 17 is populated and the rest are empty.
 fn sole_ddr5_module<'i, 'a>(
   inventory: &'i Inventory<'a>,
@@ -108,9 +78,9 @@ fn sole_ddr5_module<'i, 'a>(
   }
   let mut populated = Vec::new();
   for dimm in &inventory.devices {
-    match socket(dimm).ok_or(DimmTemperature::Unavailable)? {
-      Socket::Empty => {}
-      Socket::Populated => populated.push(dimm),
+    match inventory::size(dimm).ok_or(DimmTemperature::Unavailable)? {
+      Size::Empty => {}
+      Size::Known(_) => populated.push(dimm),
     }
   }
   let [dimm] = populated[..] else {
