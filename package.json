@@ -95,7 +95,7 @@
     "lucide-react": "^1.86.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-error-boundary": "^6.1.6",
+    "react-error-boundary": "^6.1.7",
     "react-hook-form": "^7.93.0",
     "react-i18next": "^18.0.3",
     "recharts": "^3.11.3",
