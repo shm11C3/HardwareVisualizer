@@ -39,6 +39,14 @@ jobs:
   # rule and organization IDs. No secrets are passed.
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
+  #
+  # statuses: write lets the reusable workflow also publish review-gate as a commit
+  # status (shm11C3/review-orchestrator#59). A check run written with the workflow token
+  # lands in one of the commit's GitHub Actions check suites, and when that suite belongs
+  # to a cancelled run (for example a superseded PR Labeler run after a Dependabot
+  # rebase), the ruleset still reports review-gate as expected, so auto-merge never
+  # fires (#3139, #3142). The grant comes first because a called workflow that asks for
+  # more than its caller grants fails before any job runs.
   review:
     uses: shm11C3/review-orchestrator/.github/workflows/review.yml@deed83c8b3c5dc7b2130ad6c75740cc32eac4185 # v0.10.0
     permissions:
@@ -47,6 +55,7 @@ jobs:
       checks: write
       issues: write
       id-token: write
+      statuses: write
     with:
       environment: review-orchestrator
       check-claude-auth: ${{ inputs.check-claude-auth || false }}
