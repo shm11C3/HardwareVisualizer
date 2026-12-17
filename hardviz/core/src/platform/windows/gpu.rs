@@ -17,7 +17,7 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
   }
 
   // 2. ADL (AMD) – dedicated API for AMD GPUs
-  if infrastructure::providers::adl_provider::is_available() {
+  if infrastructure::providers::adl_provider::is_available().await {
     if let Ok(usage) = infrastructure::providers::adl_provider::get_amd_gpu_usage().await
     {
       return Ok((usage.round(), "ADL".to_string()));
@@ -412,45 +412,64 @@ mod inventory_tests {
 }
 
 pub async fn sample_gpus() -> Vec<GpuSample> {
-  use crate::infrastructure::providers::nvapi_provider;
-  use nvapi::PhysicalGpu;
+  let Some(mut gpu_metrics) = sample_off_runtime(sample_nvapi_gpus).await else {
+    return Vec::new();
+  };
 
-  let mut gpu_metrics: Vec<GpuSample> = Vec::new();
-
-  if let Some(nvapi_metrics) = PhysicalGpu::enumerate().ok().map(|gpus| {
-    gpus
-      .iter()
-      .map(|gpu| {
-        let name = gpu.full_name().unwrap_or_else(|_| "Unknown".to_string());
-        let usage = nvapi_provider::get_gpu_usage_from_physical_gpu(gpu);
-        let temperature =
-          nvapi_provider::get_gpu_temperature_from_physical_gpu(gpu).map(|t| t as f32);
-        let memory_usage =
-          nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu)
-            .map(|kb| kb as f32);
-        let cooler_level = nvapi_provider::get_gpu_cooler_level_from_physical_gpu(gpu);
-        GpuSample {
-          gpu_id: format!("nvapi:{}", gpu.gpu_id().unwrap_or(0)),
-          name,
-          usage,
-          temperature,
-          dedicated_memory_kb: memory_usage,
-          cooler_level,
-          source: "NVAPI".to_string(),
-        }
-      })
-      .collect::<Vec<_>>()
-  }) {
-    gpu_metrics.extend(nvapi_metrics);
-  }
-
-  if crate::infrastructure::providers::adl_provider::is_available() {
+  if crate::infrastructure::providers::adl_provider::is_available().await {
     sample_amd_gpus(&mut gpu_metrics).await;
   }
 
   sample_pdh_gpus(&mut gpu_metrics).await;
 
   gpu_metrics
+}
+
+/// Run a synchronous vendor read on the blocking pool. NVAPI calls are
+/// synchronous driver calls, and run on a runtime worker they also held
+/// up the tasks queued on that worker every tick (#1937). Returns `None`
+/// only when the runtime is shutting down; a panic in `read` is raised
+/// again here.
+async fn sample_off_runtime(read: fn() -> Vec<GpuSample>) -> Option<Vec<GpuSample>> {
+  match tokio::task::spawn_blocking(read).await {
+    Ok(samples) => Some(samples),
+    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+    // Only a runtime shutting down cancels a blocking task.
+    Err(_) => None,
+  }
+}
+
+/// One NVAPI sample per NVIDIA GPU. Blocks on driver calls.
+fn sample_nvapi_gpus() -> Vec<GpuSample> {
+  use crate::infrastructure::providers::nvapi_provider;
+  use nvapi::PhysicalGpu;
+
+  PhysicalGpu::enumerate()
+    .map(|gpus| {
+      gpus
+        .iter()
+        .map(|gpu| {
+          let name = gpu.full_name().unwrap_or_else(|_| "Unknown".to_string());
+          let usage = nvapi_provider::get_gpu_usage_from_physical_gpu(gpu);
+          let temperature =
+            nvapi_provider::get_gpu_temperature_from_physical_gpu(gpu).map(|t| t as f32);
+          let memory_usage =
+            nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu)
+              .map(|kb| kb as f32);
+          let cooler_level = nvapi_provider::get_gpu_cooler_level_from_physical_gpu(gpu);
+          GpuSample {
+            gpu_id: format!("nvapi:{}", gpu.gpu_id().unwrap_or(0)),
+            name,
+            usage,
+            temperature,
+            dedicated_memory_kb: memory_usage,
+            cooler_level,
+            source: "NVAPI".to_string(),
+          }
+        })
+        .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Build a lookup table that maps PCI BDF to DXGI device description
@@ -853,6 +872,54 @@ mod tests {
   use super::*;
 
   const AMD_VENDOR_ID: u32 = 0x1002;
+
+  static RELEASE_SLOW_READ: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>> =
+    std::sync::Mutex::new(None);
+
+  /// Stands in for a slow NVAPI read: it returns once a task on the
+  /// caller's runtime signals, or after 5 s if that task never runs.
+  fn slow_vendor_read() -> Vec<GpuSample> {
+    let release = RELEASE_SLOW_READ.lock().unwrap().take().unwrap();
+    let released = release
+      .recv_timeout(std::time::Duration::from_secs(5))
+      .is_ok();
+    vec![GpuSample {
+      gpu_id: "nvapi:1".into(),
+      name: "NVIDIA GeForce RTX 5080".into(),
+      usage: released.then_some(10.0),
+      temperature: None,
+      dedicated_memory_kb: None,
+      cooler_level: None,
+      source: "NVAPI".into(),
+    }]
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn vendor_read_lets_other_tasks_run_while_it_blocks() {
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    RELEASE_SLOW_READ.lock().unwrap().replace(release_rx);
+
+    let (samples, ()) = tokio::join!(sample_off_runtime(slow_vendor_read), async {
+      // A read that already gave up has dropped its receiver.
+      let _ = release_tx.send(());
+    });
+
+    let samples = samples.expect("the runtime is running");
+    assert_eq!(
+      samples[0].usage,
+      Some(10.0),
+      "the runtime stayed blocked until the read gave up"
+    );
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  #[should_panic(expected = "vendor read panicked")]
+  async fn vendor_read_panic_reaches_the_caller() {
+    fn panicking_read() -> Vec<GpuSample> {
+      panic!("vendor read panicked");
+    }
+    sample_off_runtime(panicking_read).await;
+  }
 
   #[test]
   fn resolve_gpu_name_returns_dxgi_name_on_bdf_hit() {

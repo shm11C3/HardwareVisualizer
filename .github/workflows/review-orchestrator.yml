@@ -40,12 +40,15 @@ jobs:
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
   review:
-    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@deed83c8b3c5dc7b2130ad6c75740cc32eac4185 # v0.10.0
+    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@9c89c1b4c28c7265fdd0565fba364554b2fef2ed # v0.11.0
     permissions:
       contents: read
       pull-requests: write
       checks: write
       issues: write
+      # review-gate is also published as a commit status: the develop ruleset requires it,
+      # and a check run made with the workflow token is not always seen by branch rules.
+      statuses: write
       id-token: write
     with:
       environment: review-orchestrator

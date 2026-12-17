@@ -280,6 +280,19 @@ test.describe("cooling hardware change comparison", () => {
     await expect(table).toContainText("37.8°C");
     await expect(table).toContainText("−3.4°C");
     await expect(table).toContainText("Withheld: not enough samples");
+    // Package power and the first paired fan, beside the temperature.
+    await expect(
+      page.getByTestId("hardware-change-comparison-power"),
+    ).toContainText("14.2 W");
+    await expect(
+      page.getByTestId("hardware-change-comparison-fan"),
+    ).toContainText("Fan speed (CPU_FAN)");
+    await expect(
+      page.getByTestId("hardware-change-comparison-fan"),
+    ).toContainText("−260 rpm");
+    await expect(comparison(page)).toContainText(
+      "Seen after the change only: PUMP.",
+    );
     await expect(
       page.getByTestId("hardware-change-comparison-no-ambient"),
     ).toBeVisible();
@@ -314,6 +327,9 @@ test.describe("cooling hardware change comparison", () => {
     );
     await expect(tables.last()).toContainText("CPU temperature");
     await expect(
+      page.getByTestId("hardware-change-comparison-delta-per-watt"),
+    ).toContainText("ΔT per watt (Room sensor)");
+    await expect(
       page.getByTestId("hardware-change-comparison-no-ambient"),
     ).toHaveCount(0);
     await comparison(page).scrollIntoViewIfNeeded();
@@ -341,6 +357,30 @@ test.describe("cooling hardware change comparison", () => {
     await saveCapture(
       page,
       "insights-cooling-hardware-change-comparison-source-differs",
+    );
+  });
+
+  test("a motherboard change lists each side's fans without pairing them", async ({
+    page,
+  }) => {
+    await openCoolingTab(page, "/?hardwareChanges=recorded");
+    await page.getByTestId("hardware-change-record-button").click();
+    await page.getByTestId("hardware-change-date").fill("2026-01-05");
+    await page.getByTestId("hardware-change-part-motherboard").click();
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+
+    await compareChange(page, /^1\/5\/2026/);
+    await expect(
+      page.getByTestId("hardware-change-comparison-fans-not-paired"),
+    ).toContainText("Before: CPU_FAN, SYS_FAN1. After: CPU_FAN, SYS_FAN2.");
+    await expect(
+      page.getByTestId("hardware-change-comparison-fan"),
+    ).toHaveCount(0);
+    await comparison(page).scrollIntoViewIfNeeded();
+    await saveCapture(
+      page,
+      "insights-cooling-hardware-change-comparison-motherboard",
     );
   });
 

@@ -41,6 +41,11 @@ vi.mock("@/rspc/bindings", () => ({
 
 const PREFIX = "pages.insights.cooling.hardwareChange.comparison";
 
+type ComparedState = Extract<
+  HardwareChangeComparison["state"],
+  { status: "compared" }
+>;
+
 const ok = <T,>(data: T) => ({ status: "ok" as const, data });
 
 const cooler: HardwareChange = {
@@ -66,6 +71,13 @@ const window = (
   recordedDays,
   cutBy,
 });
+
+/** A band whose ΔT per watt has no fit on either side. */
+const NO_FIT = {
+  before: null,
+  after: null,
+  comparability: "tooFewSampleMinutes",
+} as const;
 
 const BEFORE = window("2026-10-17", "2026-10-23");
 const AFTER = window("2026-10-25", "2026-10-31");
@@ -98,6 +110,8 @@ const compared = (
     bands,
     requiredSampleMinutes: 30,
     ambient,
+    power: { kind: "notArchived" },
+    fans: { kind: "notArchived" },
   },
 });
 
@@ -236,12 +250,14 @@ describe("HardwareChangeComparisonPanel", () => {
             kind: "sameSource",
             source: "Room",
             requiredSampleMinutes: 30,
+            deltaPerWattRequiredPairedMinutes: 60,
             bands: [
               {
                 band: "idle",
                 before: { deltaAvg: 15, sampleMinutes: 210 },
                 after: { deltaAvg: 11, sampleMinutes: 210 },
                 comparability: "comparable",
+                deltaPerWatt: NO_FIT,
               },
               // Too few paired minutes for the Thermal Delta, while the CPU
               // temperature of the same band is still compared.
@@ -250,6 +266,7 @@ describe("HardwareChangeComparisonPanel", () => {
                 before: { deltaAvg: 25, sampleMinutes: 20 },
                 after: { deltaAvg: 22, sampleMinutes: 210 },
                 comparability: "tooFewSampleMinutes",
+                deltaPerWatt: NO_FIT,
               },
             ],
           }),
@@ -358,6 +375,178 @@ describe("HardwareChangeComparisonPanel", () => {
       screen.getByTestId("hardware-change-comparison-select"),
     ).toBeTruthy();
     expect(screen.getByTestId("hardware-change-comparison-table")).toBeTruthy();
+  });
+
+  describe("power, fans and ΔT per watt", () => {
+    const metric = (
+      band: "idle" | "high",
+      before: number,
+      after: number,
+      minutes = 210,
+    ) => ({
+      band,
+      before: { avg: before, sampleMinutes: minutes },
+      after: { avg: after, sampleMinutes: minutes },
+      comparability: (minutes >= 30 ? "comparable" : "tooFewSampleMinutes") as
+        | "comparable"
+        | "tooFewSampleMinutes",
+    });
+
+    const withPowerAndFans = (
+      power: ComparedState["power"],
+      fans: ComparedState["fans"],
+      ambient: HardwareChangeAmbientReading = { kind: "noAmbientReading" },
+    ): HardwareChangeComparison => {
+      const base = compared(ambient);
+      return {
+        ...base,
+        state: { ...(base.state as ComparedState), power, fans },
+      };
+    };
+
+    it("compares package power and the first fan, and lists fans seen on one side", async () => {
+      mocks.getHardwareChangeComparisons.mockResolvedValue(
+        ok(
+          comparisons([
+            withPowerAndFans(
+              { kind: "compared", bands: [metric("idle", 20, 15)] },
+              {
+                kind: "paired",
+                fans: [
+                  { fanSource: "CPU_FAN", bands: [metric("idle", 1100, 850)] },
+                  { fanSource: "SYS_FAN1", bands: [metric("idle", 800, 790)] },
+                ],
+                beforeOnly: [],
+                afterOnly: ["PUMP"],
+              },
+            ),
+          ]),
+        ),
+      );
+
+      await renderPanel();
+
+      const power = screen.getByTestId("hardware-change-comparison-power");
+      expect(power.textContent).toContain(`${PREFIX}.powerTitle`);
+      expect(power.textContent).toContain("20.0 W");
+      expect(power.textContent).toContain("−5.0 W");
+      const fan = screen.getByTestId("hardware-change-comparison-fan");
+      expect(fan.textContent).toContain(
+        `${PREFIX}.fanTitle:${JSON.stringify({ fan: "CPU_FAN" })}`,
+      );
+      expect(fan.textContent).toContain("−250 rpm");
+      expect(
+        screen.getByTestId("hardware-change-comparison-fan-select"),
+      ).toBeTruthy();
+      expect(panel().textContent).toContain(
+        `${PREFIX}.fansAfterOnly:${JSON.stringify({ fans: "PUMP" })}`,
+      );
+    });
+
+    it("says power and fan speed were not archived rather than showing zero", async () => {
+      await renderPanel();
+
+      expect(
+        screen.getByTestId("hardware-change-comparison-power-not-archived"),
+      ).toBeTruthy();
+      expect(
+        screen.getByTestId("hardware-change-comparison-fans-not-archived"),
+      ).toBeTruthy();
+      expect(
+        screen.queryByTestId("hardware-change-comparison-power"),
+      ).toBeNull();
+    });
+
+    it("lists each side's fans without pairing them after a motherboard change", async () => {
+      mocks.getHardwareChangeComparisons.mockResolvedValue(
+        ok(
+          comparisons([
+            withPowerAndFans(
+              { kind: "notArchived" },
+              { kind: "notPaired", before: ["CPU_FAN"], after: [] },
+            ),
+          ]),
+        ),
+      );
+
+      await renderPanel();
+
+      expect(
+        screen.getByTestId("hardware-change-comparison-fans-not-paired")
+          .textContent,
+      ).toBe(
+        `${PREFIX}.fansNotPaired:${JSON.stringify({
+          before: "CPU_FAN",
+          after: `${PREFIX}.noFans`,
+        })}`,
+      );
+      expect(screen.queryByTestId("hardware-change-comparison-fan")).toBeNull();
+    });
+
+    it("adds ΔT per watt when one ambient source covers both windows", async () => {
+      mocks.getHardwareChangeComparisons.mockResolvedValue(
+        ok(
+          comparisons([
+            compared({
+              kind: "sameSource",
+              source: "Room",
+              requiredSampleMinutes: 30,
+              deltaPerWattRequiredPairedMinutes: 60,
+              bands: [
+                {
+                  band: "idle",
+                  before: { deltaAvg: 15, sampleMinutes: 210 },
+                  after: { deltaAvg: 11, sampleMinutes: 210 },
+                  comparability: "comparable",
+                  deltaPerWatt: {
+                    before: { slope: 0.5, pairedMinutes: 210 },
+                    after: { slope: 0.4, pairedMinutes: 210 },
+                    comparability: "comparable",
+                  },
+                },
+              ],
+            }),
+          ]),
+        ),
+      );
+
+      await renderPanel();
+
+      const table = screen.getByTestId(
+        "hardware-change-comparison-delta-per-watt",
+      );
+      expect(table.textContent).toContain(
+        `${PREFIX}.deltaPerWattTitle:${JSON.stringify({ source: "Room" })}`,
+      );
+      expect(table.textContent).toContain("−0.10 K/W");
+    });
+
+    it("puts package power before temperature after a CPU change", async () => {
+      mocks.getHardwareChanges.mockResolvedValue(
+        ok(records([{ ...cooler, parts: ["cpu"] }])),
+      );
+      mocks.getHardwareChangeComparisons.mockResolvedValue(
+        ok(
+          comparisons([
+            withPowerAndFans(
+              { kind: "compared", bands: [metric("idle", 20, 35)] },
+              { kind: "notArchived" },
+            ),
+          ]),
+        ),
+      );
+
+      await renderPanel();
+
+      const power = screen.getByTestId("hardware-change-comparison-power");
+      const temperature = screen.getByTestId(
+        "hardware-change-comparison-table",
+      );
+      expect(
+        power.compareDocumentPosition(temperature) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
   });
 
   it("reports a failed read in its place and retries it", async () => {

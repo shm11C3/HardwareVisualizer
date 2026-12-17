@@ -73,6 +73,7 @@ async fn seed(rows: &[ThermalDeltaDailySummary]) {
         bands: Vec::new(),
         fans: Vec::new(),
       },
+      &Default::default(),
     )
     .await
     .unwrap();

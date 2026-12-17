@@ -35,19 +35,28 @@
 //! ambient source dominates both windows (#2062). The pinned cooling
 //! baselines are not read or moved here (#2544).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 use chrono::NaiveDate;
 
 use crate::cooling_band_comparison::{
   BandComparability, BandDeltaWindowSummary, BandWindowSummary,
-  band_delta_window_summary, band_window_summary, dominant_delta_source,
+  COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES, band_delta_window_summary,
+  band_window_summary, dominant_delta_source,
+};
+use crate::cooling_band_power_fan_rollup::{
+  BandFanDailySummary, BandPowerDailySummary, BandPowerFanDaySummary,
 };
 use crate::cooling_baseline::COOLING_BASELINE_RECENT_WINDOW_DAYS;
+use crate::cooling_covariate_comparison::{
+  COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES, LeastSquaresFit,
+};
+use crate::cooling_covariate_rollup::{CovariateDailySummary, PairedFitStatistics};
 use crate::cooling_rollup::{CpuLoadBand, DailyCoolingSummary, oldest_kept_date};
 use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
 use crate::database::dispatch::{DispatchError, NativeOnly};
+use crate::hardware_change::{HardwareChange, HardwareChangePart};
 
 /// Recorded days in each full window. The same length as the load-band
 /// comparison's recent window, so a before/after delta and a
@@ -97,6 +106,87 @@ pub struct ChangeBandDeltaComparison {
   pub before: BandDeltaWindowSummary,
   pub after: BandDeltaWindowSummary,
   pub comparability: BandComparability,
+  /// The same band's ΔT per watt on each side, from the co-variate rollup's
+  /// fit of the Thermal Delta against package power over the same source
+  /// (#2068).
+  pub delta_per_watt: ChangeDeltaPerWatt,
+}
+
+/// One band's ΔT-per-watt fit on each side of a change. A side has no fit
+/// when it paired fewer than two minutes or its readings did not spread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChangeDeltaPerWatt {
+  pub before: Option<LeastSquaresFit>,
+  pub after: Option<LeastSquaresFit>,
+  /// Comparable only when both sides have a fit over at least
+  /// [`COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES`] paired minutes,
+  /// the bar the co-variate comparison holds its own fits to. A side
+  /// without a fit counts as too few.
+  pub comparability: BandComparability,
+}
+
+/// One side of a per-band power or fan comparison: the minute-weighted mean
+/// and how many minutes it covers. `avg` is `None` exactly when
+/// `sample_minutes` is zero.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MetricWindowSummary {
+  pub avg: Option<f32>,
+  pub sample_minutes: u32,
+}
+
+impl MetricWindowSummary {
+  fn is_comparable(&self) -> bool {
+    self.sample_minutes >= COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES
+  }
+}
+
+/// One band's package power (watts) or one fan's speed (rpm) before and
+/// after a change, under the same sample-minute gate as the temperature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChangeBandMetricComparison {
+  pub band: CpuLoadBand,
+  pub before: MetricWindowSummary,
+  pub after: MetricWindowSummary,
+  pub comparability: BandComparability,
+}
+
+/// The package power side of a comparison.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChangePower {
+  /// Neither window holds a single powered minute: the machine does not
+  /// report package power, or did not archive it then. Not zero watts.
+  NotArchived,
+  Compared(Box<[ChangeBandMetricComparison; 4]>),
+}
+
+/// One fan seen in both windows, compared per band.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeFanComparison {
+  /// The fan's stable channel-derived identifier, as archived.
+  pub fan_source: String,
+  pub bands: [ChangeBandMetricComparison; 4],
+}
+
+/// The fan side of a comparison. Fans listed by source are in source order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChangeFans {
+  /// Neither window holds a fan reading.
+  NotArchived,
+  /// The change includes the motherboard, so the fan sensor chip and its
+  /// headers changed: a fan with the same identifier before and after is a
+  /// different reading. Fans are only listed per side, never paired, and
+  /// no fan delta exists (DP-02).
+  NotPaired {
+    before: Vec<String>,
+    after: Vec<String>,
+  },
+  /// Every fan seen on both sides is compared; fans seen on one side only
+  /// are listed.
+  Paired {
+    fans: Vec<ChangeFanComparison>,
+    before_only: Vec<String>,
+    after_only: Vec<String>,
+  },
 }
 
 /// What the ambient sensor can add to one comparison.
@@ -144,7 +234,22 @@ pub enum ChangeComparisonState {
     /// array dwarfs the other variants.
     bands: Box<[ChangeBandComparison; 4]>,
     ambient: ChangeAmbientReading,
+    power: ChangePower,
+    fans: ChangeFans,
   },
+}
+
+/// The rollups a comparison reads, each a whole table. Rows need not arrive
+/// sorted.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ComparisonRollups<'a> {
+  pub days: &'a [DailyCoolingSummary],
+  pub delta_days: &'a [ThermalDeltaDailySummary],
+  /// The co-variate rollup's per-source band rows, for ΔT per watt.
+  pub covariates: &'a [CovariateDailySummary],
+  /// The native-only per-band power and fan rollup (#2543 slice 3).
+  pub band_power: &'a [BandPowerDailySummary],
+  pub band_fans: &'a [BandFanDailySummary],
 }
 
 /// The before/after comparison of one Hardware Change.
@@ -154,24 +259,35 @@ pub struct HardwareChangeComparison {
   pub state: ChangeComparisonState,
 }
 
-/// The comparison of every change in `change_dates`, oldest change first.
+/// The comparison of every change in `records`, oldest change first.
 ///
-/// `days` and `delta_days` are the whole cooling daily and Thermal Delta
-/// rollups; their rows need not arrive sorted. `oldest_kept_date` is the
-/// oldest day the rollup retention keeps ([`oldest_kept_date`]): a row before
-/// it is not read, whether or not cleanup has deleted it yet.
+/// `oldest_kept_date` is the oldest day the rollup retention keeps
+/// ([`oldest_kept_date`]): a row before it is not read, whether or not
+/// cleanup has deleted it yet.
 pub fn derive_hardware_change_comparisons(
-  days: &[DailyCoolingSummary],
-  delta_days: &[ThermalDeltaDailySummary],
-  change_dates: &[NaiveDate],
+  rollups: ComparisonRollups<'_>,
+  records: &[HardwareChange],
   oldest_kept_date: NaiveDate,
 ) -> Vec<HardwareChangeComparison> {
-  let recorded: BTreeSet<NaiveDate> = days
+  let recorded: BTreeSet<NaiveDate> = rollups
+    .days
     .iter()
     .map(|day| day.date)
     .filter(|date| *date >= oldest_kept_date)
     .collect();
-  let changes: BTreeSet<NaiveDate> = change_dates.iter().copied().collect();
+  let motherboard_changed: BTreeMap<NaiveDate, bool> = records
+    .iter()
+    .map(|record| {
+      (
+        record.date,
+        record
+          .parts
+          .iter()
+          .any(|part| part == HardwareChangePart::Motherboard),
+      )
+    })
+    .collect();
+  let changes: BTreeSet<NaiveDate> = motherboard_changed.keys().copied().collect();
 
   changes
     .iter()
@@ -215,8 +331,17 @@ pub fn derive_hardware_change_comparisons(
         ChangeComparisonState::Collecting { before, after }
       } else {
         ChangeComparisonState::Compared {
-          bands: Box::new(BANDS.map(|band| band_comparison(days, band, &before, &after))),
-          ambient: ambient_reading(delta_days, &before, &after),
+          bands: Box::new(
+            BANDS.map(|band| band_comparison(rollups.days, band, &before, &after)),
+          ),
+          ambient: ambient_reading(rollups, &before, &after),
+          power: power_reading(rollups.band_power, &before, &after),
+          fans: fan_reading(
+            rollups.band_fans,
+            &before,
+            &after,
+            motherboard_changed[&change_date],
+          ),
           before,
           after,
         }
@@ -274,10 +399,11 @@ fn band_comparison(
 /// dominates both windows, by the rule the load-band comparison reads its
 /// recent window with ([`dominant_delta_source`]).
 fn ambient_reading(
-  delta_days: &[ThermalDeltaDailySummary],
+  rollups: ComparisonRollups<'_>,
   before: &ChangeWindow,
   after: &ChangeWindow,
 ) -> ChangeAmbientReading {
+  let delta_days = rollups.delta_days;
   let source = |window: &ChangeWindow| {
     window
       .dates
@@ -293,18 +419,30 @@ fn ambient_reading(
             band_delta_window_summary(delta_days, before_source, band, start, end)
           })
       };
+      let fit = |window: &ChangeWindow, band| {
+        delta_per_watt_fit(rollups.covariates, before_source, band, window)
+      };
       ChangeAmbientReading::SameSource {
         source: before_source.to_owned(),
         bands: Box::new(BANDS.map(|band| {
-          let (before, after) = (summary(before, band), summary(after, band));
+          let (before_delta, after_delta) = (summary(before, band), summary(after, band));
+          let (before_fit, after_fit) = (fit(before, band), fit(after, band));
           ChangeBandDeltaComparison {
             band,
             comparability: BandComparability::from_sides(
-              before.is_comparable(),
-              after.is_comparable(),
+              before_delta.is_comparable(),
+              after_delta.is_comparable(),
             ),
-            before,
-            after,
+            before: before_delta,
+            after: after_delta,
+            delta_per_watt: ChangeDeltaPerWatt {
+              comparability: BandComparability::from_sides(
+                fit_is_comparable(before_fit),
+                fit_is_comparable(after_fit),
+              ),
+              before: before_fit,
+              after: after_fit,
+            },
           }
         })),
       }
@@ -313,6 +451,141 @@ fn ambient_reading(
       before: before.map(str::to_owned),
       after: after.map(str::to_owned),
     },
+  }
+}
+
+/// `source`'s ΔT-per-watt fit for `band` over `window`: the co-variate rows'
+/// sufficient statistics summed across the window's days, so the line is
+/// fitted over every paired minute in it.
+fn delta_per_watt_fit(
+  covariates: &[CovariateDailySummary],
+  source: &str,
+  band: CpuLoadBand,
+  window: &ChangeWindow,
+) -> Option<LeastSquaresFit> {
+  let mut statistics = PairedFitStatistics::default();
+  for row in covariates
+    .iter()
+    .filter(|row| row.source == source && row.band == band && in_window(window, row.date))
+  {
+    statistics.merge(&row.delta_per_watt);
+  }
+  LeastSquaresFit::from_statistics(&statistics)
+}
+
+fn fit_is_comparable(fit: Option<LeastSquaresFit>) -> bool {
+  fit.is_some_and(|fit| {
+    fit.paired_minutes >= COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES
+  })
+}
+
+fn in_window(window: &ChangeWindow, date: NaiveDate) -> bool {
+  window
+    .dates
+    .is_some_and(|(start, end)| date >= start && date <= end)
+}
+
+/// The minute-weighted mean of `(value, minutes)` rows.
+fn weighted_mean(rows: impl Iterator<Item = (f32, u32)>) -> MetricWindowSummary {
+  let (mut weighted_sum, mut sample_minutes) = (0.0f64, 0u64);
+  for (value, minutes) in rows {
+    weighted_sum += f64::from(value) * f64::from(minutes);
+    sample_minutes += u64::from(minutes);
+  }
+  MetricWindowSummary {
+    avg: (sample_minutes > 0).then(|| (weighted_sum / sample_minutes as f64) as f32),
+    sample_minutes: sample_minutes as u32,
+  }
+}
+
+fn metric_comparison(
+  band: CpuLoadBand,
+  before: MetricWindowSummary,
+  after: MetricWindowSummary,
+) -> ChangeBandMetricComparison {
+  ChangeBandMetricComparison {
+    band,
+    comparability: BandComparability::from_sides(
+      before.is_comparable(),
+      after.is_comparable(),
+    ),
+    before,
+    after,
+  }
+}
+
+fn power_reading(
+  rows: &[BandPowerDailySummary],
+  before: &ChangeWindow,
+  after: &ChangeWindow,
+) -> ChangePower {
+  if !rows
+    .iter()
+    .any(|row| in_window(before, row.date) || in_window(after, row.date))
+  {
+    return ChangePower::NotArchived;
+  }
+  let summary = |window: &ChangeWindow, band| {
+    weighted_mean(
+      rows
+        .iter()
+        .filter(|row| row.band == band && in_window(window, row.date))
+        .map(|row| (row.power_avg, row.power_minutes)),
+    )
+  };
+  ChangePower::Compared(Box::new(BANDS.map(|band| {
+    metric_comparison(band, summary(before, band), summary(after, band))
+  })))
+}
+
+fn fan_reading(
+  rows: &[BandFanDailySummary],
+  before: &ChangeWindow,
+  after: &ChangeWindow,
+  motherboard_changed: bool,
+) -> ChangeFans {
+  let seen = |window: &ChangeWindow| -> BTreeSet<&str> {
+    rows
+      .iter()
+      .filter(|row| in_window(window, row.date))
+      .map(|row| row.fan_source.as_str())
+      .collect()
+  };
+  let (seen_before, seen_after) = (seen(before), seen(after));
+  let owned = |fans: &mut dyn Iterator<Item = &&str>| -> Vec<String> {
+    fans.map(|fan| (*fan).to_owned()).collect()
+  };
+  if seen_before.is_empty() && seen_after.is_empty() {
+    return ChangeFans::NotArchived;
+  }
+  if motherboard_changed {
+    return ChangeFans::NotPaired {
+      before: owned(&mut seen_before.iter()),
+      after: owned(&mut seen_after.iter()),
+    };
+  }
+  let summary = |window: &ChangeWindow, fan: &str, band| {
+    weighted_mean(
+      rows
+        .iter()
+        .filter(|row| {
+          row.fan_source == fan && row.band == band && in_window(window, row.date)
+        })
+        .map(|row| (row.rpm_avg, row.rpm_minutes)),
+    )
+  };
+  ChangeFans::Paired {
+    fans: seen_before
+      .intersection(&seen_after)
+      .map(|fan| ChangeFanComparison {
+        fan_source: (*fan).to_owned(),
+        bands: BANDS.map(|band| {
+          metric_comparison(band, summary(before, fan, band), summary(after, fan, band))
+        }),
+      })
+      .collect(),
+    before_only: owned(&mut seen_before.difference(&seen_after)),
+    after_only: owned(&mut seen_after.difference(&seen_before)),
   }
 }
 
@@ -336,12 +609,27 @@ pub async fn load_hardware_change_comparisons()
   let delta_days =
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?;
-  let change_dates: Vec<_> = changes.iter().map(|change| change.date).collect();
+  let covariates =
+    dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
+      .await?;
+  // The records came from the native database, so this one answers too; a
+  // conversion that swapped the backend in between would leave the rows
+  // empty, which the comparison reports as not archived.
+  let band_power_fans =
+    match dispatch::cooling_band_power_fan_daily_summary::select_all().await? {
+      NativeOnly::Available(rows) => rows,
+      NativeOnly::NeedsNativeDatabase => BandPowerFanDaySummary::default(),
+    };
   let today = chrono::Local::now().date_naive();
   Ok(NativeOnly::Available(derive_hardware_change_comparisons(
-    &days,
-    &delta_days,
-    &change_dates,
+    ComparisonRollups {
+      days: &days,
+      delta_days: &delta_days,
+      covariates: &covariates,
+      band_power: &band_power_fans.power,
+      band_fans: &band_power_fans.fans,
+    },
+    &changes,
     oldest_kept_date(today),
   )))
 }
@@ -447,7 +735,36 @@ mod tests {
     delta_days: &[ThermalDeltaDailySummary],
     change_dates: &[NaiveDate],
   ) -> Vec<HardwareChangeComparison> {
-    derive_hardware_change_comparisons(days, delta_days, change_dates, date(KEPT_SINCE))
+    derive_kept(days, delta_days, change_dates, date(KEPT_SINCE))
+  }
+
+  /// A cooler change on each of `dates`.
+  fn cooler_changes(dates: &[NaiveDate]) -> Vec<HardwareChange> {
+    dates
+      .iter()
+      .map(|date| HardwareChange::new(*date, parts(&[HardwareChangePart::Cooler]), None))
+      .collect()
+  }
+
+  fn parts(parts: &[HardwareChangePart]) -> crate::hardware_change::HardwareChangeParts {
+    crate::hardware_change::HardwareChangeParts::new(parts.iter().copied()).unwrap()
+  }
+
+  fn derive_kept(
+    days: &[DailyCoolingSummary],
+    delta_days: &[ThermalDeltaDailySummary],
+    change_dates: &[NaiveDate],
+    oldest_kept: NaiveDate,
+  ) -> Vec<HardwareChangeComparison> {
+    derive_hardware_change_comparisons(
+      ComparisonRollups {
+        days,
+        delta_days,
+        ..ComparisonRollups::default()
+      },
+      &cooler_changes(change_dates),
+      oldest_kept,
+    )
   }
 
   /// The before and after windows of a comparison that has them.
@@ -728,7 +1045,7 @@ mod tests {
     let days = idle_days("2026-10-01", "2026-11-30", 40.0);
     let oldest_kept = date("2026-10-26");
 
-    let comparisons = derive_hardware_change_comparisons(
+    let comparisons = derive_kept(
       &days,
       &[],
       &[date("2026-10-24"), date("2026-10-25")],
@@ -757,7 +1074,7 @@ mod tests {
     let mut days = idle_days("2026-10-01", "2026-10-05", 90.0);
     days.extend(idle_days("2026-10-21", "2026-11-30", 40.0));
 
-    let comparison = only(derive_hardware_change_comparisons(
+    let comparison = only(derive_kept(
       &days,
       &[],
       &[date("2026-10-24")],
@@ -782,6 +1099,294 @@ mod tests {
       (today - oldest_kept_date(today)).num_days(),
       i64::from(crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)
     );
+  }
+
+  // ── power, fans and ΔT per watt (#2543 slice 3) ──
+
+  /// Calendar days `first..=last`.
+  fn each_day(first: &str, last: &str) -> impl Iterator<Item = NaiveDate> {
+    let last = date(last);
+    date(first).iter_days().take_while(move |day| *day <= last)
+  }
+
+  fn power_rows(
+    first: &str,
+    last: &str,
+    band: CpuLoadBand,
+    watts: f32,
+    minutes: u32,
+  ) -> Vec<BandPowerDailySummary> {
+    each_day(first, last)
+      .map(|date| BandPowerDailySummary {
+        date,
+        band,
+        power_avg: watts,
+        power_minutes: minutes,
+      })
+      .collect()
+  }
+
+  fn fan_rows(first: &str, last: &str, fan: &str, rpm: f32) -> Vec<BandFanDailySummary> {
+    each_day(first, last)
+      .map(|date| BandFanDailySummary {
+        date,
+        band: CpuLoadBand::Idle,
+        fan_source: fan.to_owned(),
+        rpm_avg: rpm,
+        rpm_minutes: ENOUGH,
+      })
+      .collect()
+  }
+
+  /// A full week on each side of a change on 2026-10-24.
+  fn two_full_weeks() -> Vec<DailyCoolingSummary> {
+    idle_days("2026-10-17", "2026-10-31", 40.0)
+  }
+
+  fn compare(
+    rollups: ComparisonRollups<'_>,
+    parts_changed: &[HardwareChangePart],
+  ) -> HardwareChangeComparison {
+    only(derive_hardware_change_comparisons(
+      rollups,
+      &[HardwareChange::new(
+        date("2026-10-24"),
+        parts(parts_changed),
+        None,
+      )],
+      date(KEPT_SINCE),
+    ))
+  }
+
+  fn power_and_fans(
+    comparison: &HardwareChangeComparison,
+  ) -> (&ChangePower, &ChangeFans) {
+    match &comparison.state {
+      ChangeComparisonState::Compared { power, fans, .. } => (power, fans),
+      _ => panic!("expected a final comparison"),
+    }
+  }
+
+  #[test]
+  fn power_is_compared_per_band_and_the_change_day_is_left_out() {
+    let days = two_full_weeks();
+    let mut power =
+      power_rows("2026-10-17", "2026-10-23", CpuLoadBand::Idle, 20.0, ENOUGH);
+    power.extend(power_rows(
+      "2026-10-24",
+      "2026-10-24",
+      CpuLoadBand::Idle,
+      99.0,
+      600,
+    ));
+    power.extend(power_rows(
+      "2026-10-25",
+      "2026-10-31",
+      CpuLoadBand::Idle,
+      15.0,
+      ENOUGH,
+    ));
+    // The mid band ran briefly before the change and not after it.
+    power.extend(power_rows(
+      "2026-10-20",
+      "2026-10-20",
+      CpuLoadBand::Mid,
+      55.0,
+      20,
+    ));
+
+    let comparison = compare(
+      ComparisonRollups {
+        days: &days,
+        band_power: &power,
+        ..ComparisonRollups::default()
+      },
+      &[HardwareChangePart::Cooler],
+    );
+
+    let ChangePower::Compared(bands) = power_and_fans(&comparison).0 else {
+      panic!("expected compared power");
+    };
+    assert_eq!(
+      bands[0],
+      ChangeBandMetricComparison {
+        band: CpuLoadBand::Idle,
+        before: MetricWindowSummary {
+          avg: Some(20.0),
+          sample_minutes: FULL * ENOUGH,
+        },
+        after: MetricWindowSummary {
+          avg: Some(15.0),
+          sample_minutes: FULL * ENOUGH,
+        },
+        comparability: BandComparability::Comparable,
+      }
+    );
+    assert_eq!(bands[2].before.sample_minutes, 20);
+    assert_eq!(bands[2].after, MetricWindowSummary::default());
+    assert_eq!(
+      bands[2].comparability,
+      BandComparability::TooFewSampleMinutes
+    );
+  }
+
+  #[test]
+  fn power_nobody_archived_is_not_archived_rather_than_zero() {
+    let days = two_full_weeks();
+    // Power only on the change day, which neither window reads.
+    let power = power_rows("2026-10-24", "2026-10-24", CpuLoadBand::Idle, 30.0, 600);
+
+    let comparison = compare(
+      ComparisonRollups {
+        days: &days,
+        band_power: &power,
+        ..ComparisonRollups::default()
+      },
+      &[HardwareChangePart::Cooler],
+    );
+
+    assert_eq!(
+      power_and_fans(&comparison),
+      (&ChangePower::NotArchived, &ChangeFans::NotArchived)
+    );
+  }
+
+  fn fans_on_both_sides() -> Vec<BandFanDailySummary> {
+    let mut fans = fan_rows("2026-10-17", "2026-10-23", "cpu_fan", 900.0);
+    fans.extend(fan_rows("2026-10-25", "2026-10-31", "cpu_fan", 700.0));
+    fans.extend(fan_rows("2026-10-17", "2026-10-23", "case_fan", 600.0));
+    fans.extend(fan_rows("2026-10-25", "2026-10-31", "pump", 2400.0));
+    fans
+  }
+
+  #[test]
+  fn fans_seen_on_both_sides_are_compared_and_the_rest_are_listed() {
+    let days = two_full_weeks();
+    let fans = fans_on_both_sides();
+
+    let comparison = compare(
+      ComparisonRollups {
+        days: &days,
+        band_fans: &fans,
+        ..ComparisonRollups::default()
+      },
+      &[HardwareChangePart::Cooler, HardwareChangePart::Fan],
+    );
+
+    let ChangeFans::Paired {
+      fans,
+      before_only,
+      after_only,
+    } = power_and_fans(&comparison).1
+    else {
+      panic!("expected paired fans");
+    };
+    assert_eq!(fans.len(), 1);
+    assert_eq!(fans[0].fan_source, "cpu_fan");
+    assert_eq!(fans[0].bands[0].before.avg, Some(900.0));
+    assert_eq!(fans[0].bands[0].after.avg, Some(700.0));
+    assert_eq!(
+      fans[0].bands[0].comparability,
+      BandComparability::Comparable
+    );
+    assert_eq!(
+      fans[0].bands[3].comparability,
+      BandComparability::TooFewSampleMinutes
+    );
+    assert_eq!(before_only, &vec!["case_fan".to_owned()]);
+    assert_eq!(after_only, &vec!["pump".to_owned()]);
+  }
+
+  #[test]
+  fn a_motherboard_change_lists_the_fans_of_each_side_without_pairing_them() {
+    let days = two_full_weeks();
+    let fans = fans_on_both_sides();
+
+    let comparison = compare(
+      ComparisonRollups {
+        days: &days,
+        band_fans: &fans,
+        ..ComparisonRollups::default()
+      },
+      &[HardwareChangePart::Motherboard, HardwareChangePart::Cpu],
+    );
+
+    assert_eq!(
+      power_and_fans(&comparison).1,
+      &ChangeFans::NotPaired {
+        before: vec!["case_fan".to_owned(), "cpu_fan".to_owned()],
+        after: vec!["cpu_fan".to_owned(), "pump".to_owned()],
+      }
+    );
+  }
+
+  /// One day of `source`'s co-variate row for `band`, its ΔT-power sums over
+  /// `minutes` paired minutes alternating 10 W and 20 W on the line
+  /// `ΔT = slope × W + 5`.
+  fn covariate_day(
+    day: NaiveDate,
+    band: CpuLoadBand,
+    slope: f64,
+    minutes: u32,
+  ) -> CovariateDailySummary {
+    let mut delta_per_watt = PairedFitStatistics::default();
+    for minute in 0..minutes {
+      let watts = if minute % 2 == 0 { 10.0 } else { 20.0 };
+      delta_per_watt.push(watts, slope * watts + 5.0);
+    }
+    CovariateDailySummary {
+      date: day,
+      source: "Room".to_owned(),
+      band,
+      sample_minutes: minutes,
+      band_share: 1.0,
+      ambient_temperature_median: 22.0,
+      delta_minutes: minutes,
+      delta_temperature_median: Some(12.0),
+      power_minutes: minutes,
+      cpu_power_median: Some(15.0),
+      delta_per_watt,
+    }
+  }
+
+  #[test]
+  fn delta_per_watt_is_fitted_on_each_side_of_one_ambient_source() {
+    let days = two_full_weeks();
+    let mut deltas = delta_days("2026-10-17", "2026-10-23", "Room", 15.0);
+    deltas.extend(delta_days("2026-10-25", "2026-10-31", "Room", 11.0));
+    let mut covariates: Vec<_> = each_day("2026-10-17", "2026-10-23")
+      .map(|day| covariate_day(day, CpuLoadBand::Idle, 0.5, 10))
+      .chain(
+        each_day("2026-10-25", "2026-10-31")
+          .map(|day| covariate_day(day, CpuLoadBand::Idle, 0.4, 10)),
+      )
+      .collect();
+    // Seven paired minutes on each side of the low band: under the bar.
+    covariates.push(covariate_day(date("2026-10-20"), CpuLoadBand::Low, 0.6, 7));
+    covariates.push(covariate_day(date("2026-10-27"), CpuLoadBand::Low, 0.6, 7));
+
+    let comparison = compare(
+      ComparisonRollups {
+        days: &days,
+        delta_days: &deltas,
+        covariates: &covariates,
+        ..ComparisonRollups::default()
+      },
+      &[HardwareChangePart::Cooler],
+    );
+
+    let ChangeAmbientReading::SameSource { bands, .. } = compared(&comparison).1 else {
+      panic!("expected a same-source reading");
+    };
+    let idle = bands[0].delta_per_watt;
+    assert_eq!(idle.comparability, BandComparability::Comparable);
+    assert!((idle.before.unwrap().slope - 0.5).abs() < 1e-4);
+    assert!((idle.after.unwrap().slope - 0.4).abs() < 1e-4);
+    assert_eq!(idle.before.unwrap().paired_minutes, 70);
+    let low = bands[1].delta_per_watt;
+    assert_eq!(low.before.unwrap().paired_minutes, 7);
+    assert_eq!(low.comparability, BandComparability::TooFewSampleMinutes);
+    assert_eq!(bands[3].delta_per_watt.before, None);
   }
 
   /// Nothing in this crate's unit tests selects a native database through
