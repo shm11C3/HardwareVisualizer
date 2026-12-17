@@ -898,10 +898,31 @@ pub async fn get_amd_gpu_usage() -> Result<f32, String> {
 }
 
 /// Check whether the ADL library is available (AMD driver installed).
-pub fn is_available() -> bool {
-  ADL_INSTANCE
-    .get_or_init(|| try_load_adl().map(Mutex::new))
-    .is_some()
+///
+/// The first call loads the driver DLL and creates the ADL context, so it
+/// runs on the blocking pool; later calls return the cached answer.
+pub async fn is_available() -> bool {
+  get_or_init_off_runtime(&ADL_INSTANCE, || try_load_adl().map(Mutex::new))
+    .await
+    .is_some_and(Option::is_some)
+}
+
+/// The value of `cell`, initialised by `init` on the blocking pool when it
+/// is still empty. Returns `None` only when the runtime is shutting down
+/// before `init` ran; a panic in `init` is raised again here.
+async fn get_or_init_off_runtime<T: Send + Sync>(
+  cell: &'static OnceLock<T>,
+  init: fn() -> T,
+) -> Option<&'static T> {
+  if let Some(value) = cell.get() {
+    return Some(value);
+  }
+  match spawn_blocking(move || cell.get_or_init(init)).await {
+    Ok(value) => Some(value),
+    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+    // Only a runtime shutting down cancels a blocking task.
+    Err(_) => None,
+  }
 }
 
 /// Per-adapter metric with PCI BDF for cross-API GPU identification.
@@ -1043,6 +1064,37 @@ pub async fn get_amd_gpu_temperatures_per_adapter()
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  static RELEASE_SLOW_INIT: Mutex<Option<std::sync::mpsc::Receiver<()>>> =
+    Mutex::new(None);
+
+  /// Stands in for a slow first DLL load: it returns once a task on the
+  /// caller's runtime signals, or after 5 s if that task never runs.
+  fn slow_init() -> bool {
+    let release = RELEASE_SLOW_INIT.lock().unwrap().take().unwrap();
+    release
+      .recv_timeout(std::time::Duration::from_secs(5))
+      .is_ok()
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn first_initialisation_lets_other_tasks_run_while_it_loads() {
+    static CELL: OnceLock<bool> = OnceLock::new();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    RELEASE_SLOW_INIT.lock().unwrap().replace(release_rx);
+
+    let (released, ()) = tokio::join!(get_or_init_off_runtime(&CELL, slow_init), async {
+      // An init that already gave up has dropped its receiver.
+      let _ = release_tx.send(());
+    });
+
+    assert_eq!(
+      released,
+      Some(&true),
+      "the runtime stayed blocked until the load gave up"
+    );
+    assert_eq!(get_or_init_off_runtime(&CELL, || false).await, Some(&true));
+  }
 
   #[test]
   fn adl_malloc_rejects_non_positive_and_returns_aligned_pointer() {
