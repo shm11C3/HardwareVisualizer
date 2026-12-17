@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::enums::error::PlatformError;
 use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
@@ -55,6 +55,28 @@ impl GpuTools for SystemGpuTools {
   }
 }
 
+/// Run a synchronous read on the blocking pool. A sysfs attribute read
+/// waits for the driver's handler (amdgpu answers a hwmon temperature read
+/// from its power-management firmware), and `lspci` is a child process the
+/// caller waits for. Run on a runtime worker, they also held up the tasks
+/// queued on that worker (#1937). Returns `None` only when the runtime is
+/// shutting down; a panic in `read` is raised again here.
+async fn off_runtime<T: Send + 'static>(
+  read: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+  match tokio::task::spawn_blocking(read).await {
+    Ok(value) => Some(value),
+    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+    // Only a runtime shutting down cancels a blocking task.
+    Err(_) => None,
+  }
+}
+
+/// The error a read reports when the runtime shut down before it ran.
+fn runtime_shut_down() -> PlatformError {
+  PlatformError::unavailable("The runtime shut down before the GPU read ran")
+}
+
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
   get_gpu_usage_at(Path::new(SYSFS), &SystemGpuTools).await
 }
@@ -104,33 +126,43 @@ async fn get_gpu_info_at(
 ) -> Result<Vec<models::hardware::GraphicInfo>, PlatformError> {
   use tokio::task::JoinSet;
 
-  let cards = drm_cards(sys);
-  let pci_only = pci_only_nvidia_addresses(
-    &cards,
-    nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
-  );
+  let (cards, pci_only) = {
+    let sys = sys.to_path_buf();
+    off_runtime(move || {
+      let cards = drm_cards(&sys);
+      let pci_only = pci_only_nvidia_addresses(
+        &cards,
+        nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
+      );
+      (cards, pci_only)
+    })
+    .await
+    .ok_or_else(runtime_shut_down)?
+  };
   let mut join_set = JoinSet::new();
 
+  // Each card waits for its own `lspci` run and sysfs reads.
   for card in cards {
     let sys = sys.to_path_buf();
     let tools = tools.clone();
-    join_set.spawn(async move {
-      match card.vendor {
-        GpuVendor::Amd => get_amd_graphic_info(&sys, &card, &tools).await.ok(),
-        GpuVendor::Intel => get_intel_graphic_info(card.id).await.ok(),
+    join_set.spawn_blocking(move || {
+      let info = match card.vendor {
+        GpuVendor::Amd => get_amd_graphic_info(&sys, &card, &tools),
+        GpuVendor::Intel => get_intel_graphic_info(card.id),
         // A named row with unsupported values, not a missing row.
-        GpuVendor::Nvidia | GpuVendor::Unknown => {
-          Some(get_generic_graphic_info(&card, &tools))
-        }
-      }
-      .map(|info| (card.id, info)) // Attach card_id for sorting
+        GpuVendor::Nvidia | GpuVendor::Unknown => get_generic_graphic_info(&card, &tools),
+      };
+      (card.id, info) // Attach card_id for sorting
     });
   }
 
   let mut infos: Vec<(u8, models::hardware::GraphicInfo)> = Vec::new();
   while let Some(res) = join_set.join_next().await {
-    if let Ok(Some((card_id, info))) = res {
-      infos.push((card_id, info));
+    match res {
+      Ok(entry) => infos.push(entry),
+      Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+      // Only a runtime shutting down cancels a blocking task.
+      Err(_) => return Err(runtime_shut_down()),
     }
   }
 
@@ -165,11 +197,11 @@ fn lspci_model(
   lspci::parse_gpu_model_by_bdf(&tools.lspci_output()?, address, with_vendor)
 }
 
-async fn get_amd_graphic_info(
+fn get_amd_graphic_info(
   sys: &Path,
   card: &DrmCard,
   tools: &impl GpuTools,
-) -> Result<models::hardware::GraphicInfo, PlatformError> {
+) -> models::hardware::GraphicInfo {
   let card_id = card.id;
   let lspci_model = card
     .pci_address
@@ -179,7 +211,7 @@ async fn get_amd_graphic_info(
 
   let memory_total = drm_sys::read_vram_total_bytes_at(sys, card_id).unwrap_or(0);
 
-  Ok(models::hardware::GraphicInfo {
+  models::hardware::GraphicInfo {
     id: format!("card{card_id}"),
     name: identity.name,
     vendor_name: identity.vendor_label.into(),
@@ -189,13 +221,11 @@ async fn get_amd_graphic_info(
     memory_size: crate::utils::formatter::format_size(memory_total, 1),
     memory_size_dedicated: crate::utils::formatter::format_size(memory_total, 1),
     core_count: None,
-  })
+  }
 }
 
-pub async fn get_intel_graphic_info(
-  card_id: u8,
-) -> Result<models::hardware::GraphicInfo, PlatformError> {
-  Ok(models::hardware::GraphicInfo {
+fn get_intel_graphic_info(card_id: u8) -> models::hardware::GraphicInfo {
+  models::hardware::GraphicInfo {
     id: format!("card{card_id}"),
     name: "Intel Integrated Graphics".into(),
     vendor_name: "Intel".into(),
@@ -203,7 +233,7 @@ pub async fn get_intel_graphic_info(
     memory_size: "N/A".into(),
     memory_size_dedicated: "N/A".into(),
     core_count: None,
-  })
+  }
 }
 
 /// Inventory entry for a generic DRM card, named through `lspci` like the AMD path, with
@@ -234,7 +264,15 @@ fn get_generic_graphic_info(
 /// the App-side boundary.
 pub async fn get_gpu_temperature()
 -> Result<Vec<models::hardware::NameValue>, PlatformError> {
-  get_gpu_temperature_at(Path::new(SYSFS))
+  gpu_temperature_off_runtime(PathBuf::from(SYSFS)).await
+}
+
+async fn gpu_temperature_off_runtime(
+  sys: PathBuf,
+) -> Result<Vec<models::hardware::NameValue>, PlatformError> {
+  off_runtime(move || get_gpu_temperature_at(&sys))
+    .await
+    .unwrap_or_else(|| Err(runtime_shut_down()))
 }
 
 fn get_gpu_temperature_at(
@@ -274,8 +312,16 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
   sample_gpus_at(Path::new(SYSFS), &SystemGpuTools).await
 }
 
-async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSample> {
-  let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
+/// The sysfs reads one sample makes, taken together on the blocking pool.
+struct SampleSysfs {
+  cards: Vec<DrmCard>,
+  nvml_addresses: Vec<String>,
+  pci_only: Vec<String>,
+  /// The headline hwmon temperature of each AMD card.
+  amd_temperatures: HashMap<u8, f32>,
+}
+
+fn read_sample_sysfs(sys: &Path) -> SampleSysfs {
   let drm_class = sys.join("class/drm");
   let cards = drm_cards(sys);
   let nvml_addresses = nvml_pci_addresses(&cards, |address| {
@@ -285,6 +331,36 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     &cards,
     nvml_provider::pci_display_addresses_at(&sys.join("bus/pci")),
   );
+  let amd_temperatures = cards
+    .iter()
+    .filter(|card| card.vendor == GpuVendor::Amd)
+    .filter_map(|card| {
+      let temps = hwmon::read_hwmon_temperatures_at(&drm_class, card.id).ok()?;
+      Some((card.id, select_headline_hwmon_temperature(&temps)?))
+    })
+    .collect();
+  SampleSysfs {
+    cards,
+    nvml_addresses,
+    pci_only,
+    amd_temperatures,
+  }
+}
+
+async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSample> {
+  let mut metrics: Vec<(u8, models::GpuSample)> = Vec::new();
+  let Some(SampleSysfs {
+    cards,
+    nvml_addresses,
+    pci_only,
+    amd_temperatures,
+  }) = ({
+    let sys = sys.to_path_buf();
+    off_runtime(move || read_sample_sysfs(&sys)).await
+  })
+  else {
+    return Vec::new();
+  };
 
   // Keep lspci on the existing DRM paths. PCI-only inventory is based on
   // cached kernel attributes and does not need a PCI configuration scan.
@@ -314,10 +390,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
           .await
           .map(|u| (u * 100.0) as f32)
           .ok();
-        let temperature = hwmon::read_hwmon_temperatures_at(&drm_class, card_id)
-          .ok()
-          .and_then(|temps| select_headline_hwmon_temperature(&temps));
-        (usage, temperature)
+        (usage, amd_temperatures.get(&card_id).copied())
       }
       GpuVendor::Intel => {
         let usage = tools
@@ -1035,6 +1108,171 @@ Device:\tAD107 [GeForce RTX 4060]
       without_amd.add_pci_function(&["pci0000:00", "0000:00:02.0"], INTEL, "active");
     without_amd.add_card(0, &intel);
     assert!(get_gpu_temperature_at(&without_amd.sys).is_err());
+  }
+
+  // ── reads that block stay off the async runtime (#1937) ──
+
+  /// How long a stand-in blocking read waits for a task on the caller's
+  /// runtime before it gives up.
+  const RUNTIME_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+  /// Replace `card1`'s edge temperature with a FIFO, so reading it blocks
+  /// until a writer opens it. Once the reader is waiting, a helper thread
+  /// reports `started` and writes 70 °C only if a task on the caller's
+  /// runtime answers on the returned sender within [`RUNTIME_WAIT`];
+  /// otherwise it closes without writing.
+  fn block_card1_edge_temperature(
+    tree: &SysfsTree,
+  ) -> (
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    std::sync::mpsc::Sender<()>,
+  ) {
+    let input = tree
+      .sys
+      .join("devices/pci0000:00/0000:00:01.1/0000:03:00.0/hwmon/hwmon4/temp1_input");
+    std::fs::remove_file(&input).unwrap();
+    let made = std::process::Command::new("mkfifo")
+      .arg(&input)
+      .status()
+      .unwrap();
+    assert!(made.success(), "mkfifo failed");
+
+    let (started_tx, started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      // Opening the write end waits for the reader.
+      let mut fifo = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&input)
+        .unwrap();
+      let _ = started_tx.send(());
+      if release_rx.recv_timeout(RUNTIME_WAIT).is_ok() {
+        use std::io::Write;
+        fifo.write_all(b"70000\n").unwrap();
+      }
+    });
+    (started_rx, release_tx)
+  }
+
+  /// Answer the helper of [`block_card1_edge_temperature`] from the runtime.
+  async fn release_when_started(
+    mut started: tokio::sync::mpsc::UnboundedReceiver<()>,
+    release: std::sync::mpsc::Sender<()>,
+  ) {
+    started.recv().await;
+    let _ = release.send(());
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn sample_gpus_lets_other_tasks_run_while_sysfs_blocks() {
+    let tree = mixed_gpu_tree();
+    let (started, release) = block_card1_edge_temperature(&tree);
+    let tools = RecordedTools::new();
+
+    let (samples, ()) = tokio::join!(
+      sample_gpus_at(&tree.sys, &tools),
+      release_when_started(started, release)
+    );
+
+    let amd = samples
+      .iter()
+      .find(|sample| sample.gpu_id == "pci:0000:03:00.0")
+      .unwrap();
+    assert_eq!(
+      amd.temperature,
+      Some(70.0),
+      "the runtime stayed blocked until the sysfs read gave up"
+    );
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn gpu_temperature_lets_other_tasks_run_while_sysfs_blocks() {
+    let tree = mixed_gpu_tree();
+    let (started, release) = block_card1_edge_temperature(&tree);
+
+    let (temperatures, ()) = tokio::join!(
+      gpu_temperature_off_runtime(tree.sys.clone()),
+      release_when_started(started, release)
+    );
+
+    let edge = temperatures
+      .unwrap()
+      .into_iter()
+      .find(|temperature| temperature.name == "card1 Edge")
+      .map(|temperature| temperature.value);
+    assert_eq!(
+      edge,
+      Some(70),
+      "the runtime stayed blocked until the sysfs read gave up"
+    );
+  }
+
+  /// [`RecordedTools`] whose `lspci` run reports `started` and then waits
+  /// until a task on the caller's runtime opens the gate, or gives up with
+  /// no output after [`RUNTIME_WAIT`].
+  #[derive(Clone)]
+  struct GatedLspciTools {
+    recorded: RecordedTools,
+    started: tokio::sync::mpsc::UnboundedSender<()>,
+    gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+  }
+
+  impl GpuTools for GatedLspciTools {
+    fn lspci_output(&self) -> Option<String> {
+      let _ = self.started.send(());
+      let (opened, signal) = &*self.gate;
+      let (opened, _) = signal
+        .wait_timeout_while(opened.lock().unwrap(), RUNTIME_WAIT, |opened| !*opened)
+        .unwrap();
+      (*opened).then(|| LSPCI.to_string())
+    }
+
+    async fn cached_lspci_output(&self) -> Option<&str> {
+      self.recorded.cached_lspci_output().await
+    }
+
+    async fn intel_gpu_usage(&self) -> Result<f64, String> {
+      self.recorded.intel_gpu_usage().await
+    }
+
+    async fn nvidia_readings(
+      &self,
+      pci_addresses: Vec<String>,
+      pci_only_addresses: &[String],
+    ) -> HashMap<String, NvidiaReadings> {
+      self
+        .recorded
+        .nvidia_readings(pci_addresses, pci_only_addresses)
+        .await
+    }
+  }
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn gpu_info_lets_other_tasks_run_while_lspci_runs() {
+    let tree = mixed_gpu_tree();
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let tools = GatedLspciTools {
+      recorded: RecordedTools::new(),
+      started: started_tx,
+      gate: Arc::clone(&gate),
+    };
+
+    let (inventory, ()) = tokio::join!(get_gpu_info_at(&tree.sys, &tools), async {
+      started_rx.recv().await;
+      *gate.0.lock().unwrap() = true;
+      gate.1.notify_all();
+    });
+
+    let amd = inventory
+      .unwrap()
+      .into_iter()
+      .find(|info| info.id == "card1")
+      .unwrap();
+    assert_eq!(
+      amd.name, "AMD Radeon RX 7900 XTX",
+      "the runtime stayed blocked until lspci gave up"
+    );
   }
 
   #[tokio::test]
