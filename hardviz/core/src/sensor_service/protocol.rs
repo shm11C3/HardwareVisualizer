@@ -2,11 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::hardware::SuperIoChipIdDiagnostics;
 use crate::models::{
-  CpuCcdTemperature, CpuCoreTemperature, MotherboardSensorCollection, SensorSupport,
-  TemperatureSample,
+  AttemptResult, CpuCcdTemperature, CpuCoreTemperature, CpuTemperatureNotAnswered,
+  MotherboardNotAnswered, MotherboardSensorCollection, SensorSupport, TemperatureSample,
 };
 
-pub const VERSION: u32 = 2;
+/// Version 3 adds the typed attempt results to `Snapshot`.
+pub const VERSION: u32 = 3;
 pub const MAX_FRAME: usize = 64 * 1024;
 pub const FRESHNESS_MS: u64 = 5_000;
 
@@ -66,6 +67,10 @@ pub struct Snapshot {
   pub temperature: Reading<TemperatureSample>,
   pub power: Reading<CpuPower>,
   pub motherboard: Reading<MotherboardSensorCollection>,
+  /// Whether each attempt answered, and why not, taken from the same attempt
+  /// as the reading of the same name and stamped with its acquisition time.
+  pub temperature_result: Reading<AttemptResult<CpuTemperatureNotAnswered>>,
+  pub motherboard_result: Reading<AttemptResult<MotherboardNotAnswered>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -107,28 +112,28 @@ mod tests {
     for bytes in [
       br#"{"operation":"Hello"}"#.as_slice(),
       br#"{"version":1,"operation":"Hello"}"#,
-      br#"{"version":2,"operation":{"Sample":{"families":7}}}"#,
-      br#"{"version":2,"operation":"Sample","path":"x.dll"}"#,
-      br#"{"version":2,"operation":{"Execute":{"register":0}}}"#,
+      br#"{"version":3,"operation":{"Sample":{"families":7}}}"#,
+      br#"{"version":3,"operation":"Sample","path":"x.dll"}"#,
+      br#"{"version":3,"operation":{"Execute":{"register":0}}}"#,
     ] {
       assert!(decode_request(bytes).is_err());
     }
     assert!(decode_request(&vec![b' '; MAX_FRAME + 1]).is_err());
-    let sample = decode_request(br#"{"version":2,"operation":"Sample"}"#).unwrap();
+    let sample = decode_request(br#"{"version":3,"operation":"Sample"}"#).unwrap();
     assert!(matches!(sample.operation, Operation::Sample));
   }
 
   #[test]
   fn cpu_core_request_is_typed_and_preserves_unavailable_siblings() {
     assert!(matches!(
-      decode_request(br#"{"version":2,"operation":"CpuCoreTemperatures"}"#)
+      decode_request(br#"{"version":3,"operation":"CpuCoreTemperatures"}"#)
         .unwrap()
         .operation,
       Operation::CpuCoreTemperatures
     ));
     assert!(
       decode_request(
-        br#"{"version":2,"operation":{"CpuCoreTemperatures":{"register":412}}}"#,
+        br#"{"version":3,"operation":{"CpuCoreTemperatures":{"register":412}}}"#,
       )
       .is_err()
     );
@@ -161,14 +166,14 @@ mod tests {
   #[test]
   fn ccd_request_keeps_slot_and_package_readings_independent() {
     assert!(matches!(
-      decode_request(br#"{"version":2,"operation":"CpuCcdTemperatures"}"#)
+      decode_request(br#"{"version":3,"operation":"CpuCcdTemperatures"}"#)
         .unwrap()
         .operation,
       Operation::CpuCcdTemperatures
     ));
     assert!(
       decode_request(
-        br#"{"version":2,"operation":{"CpuCcdTemperatures":{"register":366932}}}"#,
+        br#"{"version":3,"operation":{"CpuCcdTemperatures":{"register":366932}}}"#,
       )
       .is_err()
     );
@@ -254,6 +259,16 @@ mod tests {
         acquired_at_ms: 120,
         value: sample.clone(),
       },
+      temperature_result: Reading {
+        acquired_at_ms: 100,
+        value: AttemptResult::NotAnswered(CpuTemperatureNotAnswered::UnsupportedCpu),
+      },
+      motherboard_result: Reading {
+        acquired_at_ms: 120,
+        value: AttemptResult::NotAnswered(MotherboardNotAnswered::UnrecognizedChip(
+          crate::models::ConfigurationSequence::Ite,
+        )),
+      },
     };
 
     let bytes = serde_json::to_vec(&snapshot).unwrap();
@@ -263,6 +278,17 @@ mod tests {
     assert_eq!(decoded.motherboard.acquired_at_ms, 120);
     assert_eq!(decoded.motherboard.value, sample);
     assert_eq!(decoded.motherboard.value.sample.fan_speeds[0].rpm, None);
+    assert_eq!(
+      decoded.temperature_result.value,
+      AttemptResult::NotAnswered(CpuTemperatureNotAnswered::UnsupportedCpu)
+    );
+    assert_eq!(
+      decoded.motherboard_result.value,
+      AttemptResult::NotAnswered(MotherboardNotAnswered::UnrecognizedChip(
+        crate::models::ConfigurationSequence::Ite
+      ))
+    );
+    assert_eq!(decoded.motherboard_result.acquired_at_ms, 120);
   }
 
   #[test]

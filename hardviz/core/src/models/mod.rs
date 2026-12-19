@@ -4,6 +4,7 @@ pub mod external_component_guidance;
 pub mod external_sensor_device;
 pub mod hardware;
 mod metrics;
+mod provider_outcome;
 
 pub use external_component_guidance::{
   ExternalComponent, ExternalComponentGuidanceCandidate, ExternalComponentReasonKind,
@@ -21,6 +22,10 @@ pub use metrics::{
   GpuMetric, GpuSample, MetricsSnapshot, MotherboardFanSpeed,
   MotherboardSensorCollection, MotherboardSensorSample, MotherboardTemperature,
   MotherboardVoltage, OptionalSensorProviderOutcomes, PowerDraw, ProcessGpuUsageSpan,
-  ProcessSample, ProviderAttemptOutcome, SensorAvailability, SensorEnablement,
-  SensorSupport, SensorTemperature, SuperIoIdentification, TemperatureSample,
+  ProcessSample, SensorAvailability, SensorEnablement, SensorSupport, SensorTemperature,
+  SuperIoIdentification, TemperatureSample,
+};
+pub use provider_outcome::{
+  AttemptResult, ConfigurationSequence, CpuTemperatureNotAnswered,
+  MotherboardNotAnswered, ProviderAttemptOutcome,
 };

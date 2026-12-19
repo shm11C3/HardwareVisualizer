@@ -10,7 +10,7 @@ mod server;
 pub(crate) use client::collect;
 pub use client::{
   SampleError, cpu_ccd_temperatures, cpu_core_temperatures, diagnostics, motherboard,
-  power, status, temperature,
+  motherboard_result, power, status, temperature, temperature_result,
 };
 pub use host::run;
 

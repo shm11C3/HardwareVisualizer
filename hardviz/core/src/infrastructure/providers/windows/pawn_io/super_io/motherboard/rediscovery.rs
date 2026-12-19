@@ -37,14 +37,7 @@ pub(super) fn rediscovery_delay(failure_count: u32) -> Duration {
   (FIRST_REDISCOVERY_DELAY * (1_u32 << exponent)).min(MAX_REDISCOVERY_DELAY)
 }
 
-/// The configuration-mode key sequence a probe wrote to a slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum ConfigurationSequence {
-  /// Winbond/Nuvoton lineage: `0x87`, `0x87` to enter, `0xAA` to exit.
-  NuvotonLineage,
-  /// ITE MB PnP: the slot's four entry keys, then register `0x02` = `0x02`.
-  Ite,
-}
+pub(in super::super) use crate::models::ConfigurationSequence;
 
 impl ConfigurationSequence {
   fn enter(
@@ -156,7 +149,7 @@ fn clean_up_slot(
 
   // The remaining failures leave the chip possibly in configuration mode.
   let unconfirmed = |detail: String| {
-    MotherboardSensorError::Unclassified(failure(detail)).exit_unconfirmed()
+    MotherboardSensorError::AccessFailed(failure(detail)).exit_unconfirmed()
   };
   sequence
     .enter(client, slot, index_port)
@@ -542,6 +535,7 @@ mod tests {
   };
   use super::test_support::{BusEvent, TestBackend};
   use super::*;
+  use crate::models::{AttemptResult, MotherboardNotAnswered};
 
   // --- A slot-aware fake bus -------------------------------------------------
 
@@ -556,6 +550,9 @@ mod tests {
     fail_ite_entry: Cell<bool>,
     fail_ite_exit: Cell<bool>,
     fail_id_read: Cell<bool>,
+    /// The chip leaves the ID registers floating (absent) unless the ITE
+    /// entry sequence put it into configuration mode.
+    ite_only: Cell<bool>,
   }
 
   impl SlotChip {
@@ -569,6 +566,7 @@ mod tests {
         fail_ite_entry: Cell::new(false),
         fail_ite_exit: Cell::new(false),
         fail_id_read: Cell::new(false),
+        ite_only: Cell::new(false),
       }
     }
   }
@@ -582,6 +580,8 @@ mod tests {
     keys: RefCell<Vec<u8>>,
     /// Every hardware-monitor port access fails.
     fail_hm_ports: Cell<bool>,
+    /// The sequence that last completed on the selected slot.
+    entered: Cell<Option<ConfigurationSequence>>,
   }
 
   #[derive(Clone)]
@@ -607,6 +607,7 @@ mod tests {
       self.record(BusEvent::SelectSlot(slot));
       self.0.selected.set(Some(slot));
       self.0.keys.borrow_mut().clear();
+      self.0.entered.set(None);
       Ok(())
     }
 
@@ -650,6 +651,14 @@ mod tests {
         other => panic!("unexpected key sequence {other:02X?}"),
       };
       if complete {
+        match keys.as_slice() {
+          [0x87, 0x87] => self
+            .0
+            .entered
+            .set(Some(ConfigurationSequence::NuvotonLineage)),
+          [0x87, ..] => self.0.entered.set(Some(ConfigurationSequence::Ite)),
+          _ => {}
+        }
         keys.clear();
       }
       if fails {
@@ -667,6 +676,12 @@ mod tests {
       Ok(match register {
         0x20 | 0x21 if chip.fail_id_read.get() => {
           return Err(format!("simulated slot {slot} chip ID read failure"));
+        }
+        0x20 | 0x21
+          if chip.ite_only.get()
+            && self.0.entered.get() != Some(ConfigurationSequence::Ite) =>
+        {
+          0xFF
         }
         0x20 => id_high,
         0x21 => id_low,
@@ -710,6 +725,7 @@ mod tests {
         selected: Cell::new(None),
         keys: RefCell::new(Vec::new()),
         fail_hm_ports: Cell::new(false),
+        entered: Cell::new(None),
       });
       let shared_bus = Rc::clone(&bus);
       let backend =
@@ -1538,7 +1554,7 @@ mod tests {
   #[test]
   fn executor_open_failure_is_not_eligible() {
     let failure =
-      MotherboardSensorError::Unclassified("PawnIO.dll not found".to_string());
+      MotherboardSensorError::PawnIoUnavailable("PawnIO.dll not found".to_string());
     assert!(!failure.is_eligible_for_rediscovery());
 
     let mut state = RediscoveryState::new();
@@ -1568,8 +1584,8 @@ mod tests {
     assert!(wrapped_hardware.is_eligible_for_rediscovery());
     assert!(wrapped_hardware.to_string().contains("; exit failed: io"));
 
-    let unsupported = MotherboardSensorError::Unsupported
-      .with_exit_failure("; exit failed: io".to_string());
+    let unsupported =
+      MotherboardSensorError::NoChip.with_exit_failure("; exit failed: io".to_string());
     assert!(!unsupported.offers_pawnio_guidance());
     assert!(unsupported.is_eligible_for_rediscovery());
     assert!(unsupported.to_string().contains("; exit failed: io"));
@@ -1671,6 +1687,139 @@ mod tests {
     assert!(
       acquire_saw_unlocked.get(),
       "cadence lock must not be held during ISA mutex acquire"
+    );
+  }
+
+  // --- The reason an attempt did not answer ----------------------------------
+
+  /// Run one discovery attempt and return its failure.
+  fn first_failure(fixture: &Fixture) -> MotherboardSensorError {
+    let mut sampler = fixture.sampler();
+    fixture.request(&mut sampler, 0).unwrap_err()
+  }
+
+  #[test]
+  fn slots_with_only_absent_chip_ids_are_no_chip() {
+    let fixture = Fixture::new();
+
+    let failure = first_failure(&fixture);
+
+    assert_eq!(failure, MotherboardSensorError::NoChip);
+    assert!(failure.is_unsupported());
+    assert!(!failure.offers_pawnio_guidance());
+    assert_eq!(
+      failure.attempt_result(),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::NoChip)
+    );
+  }
+
+  #[test]
+  fn a_present_chip_without_a_profile_is_unrecognized_with_its_lineage() {
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(UNMATCHED);
+    let nuvoton = first_failure(&fixture);
+    assert_eq!(
+      nuvoton,
+      MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::NuvotonLineage)
+    );
+    // It reads and guides like an empty slot.
+    assert_eq!(
+      nuvoton.to_string(),
+      MotherboardSensorError::NoChip.to_string()
+    );
+    assert!(nuvoton.is_unsupported());
+    assert!(!nuvoton.offers_pawnio_guidance());
+
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(UNMATCHED);
+    fixture.slot(0).ite_only.set(true);
+    assert_eq!(
+      first_failure(&fixture),
+      MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::Ite)
+    );
+  }
+
+  #[test]
+  fn the_first_responder_in_probe_order_names_the_lineage() {
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(UNMATCHED);
+    fixture.slot(0).ite_only.set(true);
+    fixture.slot(1).chip_id.set(UNMATCHED);
+    assert_eq!(
+      first_failure(&fixture),
+      MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::Ite)
+    );
+
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(UNMATCHED);
+    fixture.slot(1).chip_id.set(UNMATCHED);
+    fixture.slot(1).ite_only.set(true);
+    assert_eq!(
+      first_failure(&fixture),
+      MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::NuvotonLineage)
+    );
+  }
+
+  #[test]
+  fn a_slot_one_ite_exit_withhold_counts_as_an_ite_responder() {
+    for protected_id in [0x8733_u16, 0x8790, 0x8695, 0x8883] {
+      let fixture = Fixture::new();
+      fixture.slot(1).chip_id.set(protected_id);
+
+      assert_eq!(
+        first_failure(&fixture),
+        MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::Ite),
+        "0x{protected_id:04X}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_failed_access_wins_over_an_unrecognized_responder() {
+    let fixture = Fixture::new();
+    fixture.slot(0).chip_id.set(UNMATCHED);
+    fixture.slot(1).fail_id_read.set(true);
+
+    let failure = first_failure(&fixture);
+
+    assert!(!failure.is_unsupported(), "{failure}");
+    assert_eq!(
+      failure.attempt_result(),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
+  }
+
+  #[test]
+  fn chip_id_read_entry_exit_and_mutex_failures_are_access_failures() {
+    let reason = |setup: &dyn Fn(&Fixture)| {
+      let fixture = Fixture::new();
+      setup(&fixture);
+      first_failure(&fixture).attempt_result()
+    };
+
+    assert_eq!(
+      reason(&|fixture| fixture.slot(0).fail_id_read.set(true)),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
+    assert_eq!(
+      reason(&|fixture| fixture.slot(0).fail_nuvoton_entry.set(true)),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
+    assert_eq!(
+      reason(&|fixture| fixture.slot(0).fail_nuvoton_exit.set(true)),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
+    assert_eq!(
+      reason(&|fixture| {
+        fixture.slot(0).chip_id.set(UNMATCHED);
+        fixture.slot(0).ite_only.set(true);
+        fixture.slot(0).fail_ite_exit.set(true);
+      }),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
+    assert_eq!(
+      reason(&|fixture| fixture.mutex_times_out(true)),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
   }
 }

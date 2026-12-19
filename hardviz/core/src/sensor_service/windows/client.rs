@@ -12,7 +12,8 @@ use super::{
 };
 use crate::enums::error::PlatformError;
 use crate::models::{
-  CpuCcdTemperature, CpuCoreTemperature, MotherboardSensorCollection, TemperatureSample,
+  AttemptResult, CpuCcdTemperature, CpuCoreTemperature, CpuTemperatureNotAnswered,
+  MotherboardNotAnswered, MotherboardSensorCollection, TemperatureSample,
   hardware::SuperIoChipIdDiagnostics,
 };
 use crate::sensor_service::protocol::*;
@@ -72,6 +73,18 @@ pub fn power() -> Result<CpuPower, SampleError> {
 
 pub fn motherboard() -> Result<MotherboardSensorCollection, SampleError> {
   sample(|v| &v.motherboard)
+}
+
+/// Whether the latest CPU temperature attempt answered, and why not.
+pub fn temperature_result()
+-> Result<AttemptResult<CpuTemperatureNotAnswered>, SampleError> {
+  sample(|v| &v.temperature_result)
+}
+
+/// Whether the latest Super I/O attempt answered, and why not.
+pub fn motherboard_result() -> Result<AttemptResult<MotherboardNotAnswered>, SampleError>
+{
+  sample(|v| &v.motherboard_result)
 }
 
 pub async fn cpu_core_temperatures() -> Result<Vec<CpuCoreTemperature>, PlatformError> {

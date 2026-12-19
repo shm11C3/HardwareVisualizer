@@ -16,8 +16,8 @@ use super::nuvoton::{
 };
 use super::nuvoton_supply_voltage::SupplyVoltageRuns;
 use crate::models::{
-  FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorSample, MotherboardTemperature,
-  SensorSupport, SuperIoIdentification,
+  AttemptResult, FanSpeedStatus, MotherboardFanSpeed, MotherboardNotAnswered,
+  MotherboardSensorSample, MotherboardTemperature, SensorSupport, SuperIoIdentification,
 };
 use crate::{log_debug, log_warn};
 
@@ -115,15 +115,26 @@ const ITE_FAN_ROUTE_REGISTERS: [(u8, u8); 2] = [
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum MotherboardSensorError {
   /// No scoped Nuvoton normal-HM, Fintek, Winbond or ITE Environment
-  /// Controller path exists.
+  /// Controller path exists, because every probed slot returned an absent
+  /// chip ID.
   #[error("No supported Super I/O hardware-monitor path found")]
-  Unsupported,
+  NoChip,
+  /// A chip answered a configuration sequence, but no scoped profile matched.
+  /// The sequence is the first responder in probe order. It reads like
+  /// `NoChip` and is unsupported like it.
+  #[error("No supported Super I/O hardware-monitor path found")]
+  UnrecognizedChip(ConfigurationSequence),
   #[error(transparent)]
   Mutex(#[from] MutexError),
-  /// A failure before a chip profile was selected, or one that keeps its
-  /// plain text (PawnIO initialization, chip-ID reads, an exit with no match).
+  /// The PawnIO driver or the `LpcIO` module could not be opened. It keeps
+  /// its plain text and offers PawnIO guidance.
   #[error("{0}")]
-  Unclassified(String),
+  PawnIoUnavailable(String),
+  /// A failure before a chip profile was selected, or one that keeps its
+  /// plain text: PawnIO port access, a slot selection, a chip-ID read or an
+  /// exit with no match.
+  #[error("{0}")]
+  AccessFailed(String),
   #[error(transparent)]
   Chip(#[from] ChipFailure),
   /// A failure after which an entry-key or exit write was not confirmed on a
@@ -144,13 +155,42 @@ pub(crate) enum MotherboardSensorError {
 
 impl From<String> for MotherboardSensorError {
   fn from(detail: String) -> Self {
-    Self::Unclassified(detail)
+    Self::AccessFailed(detail)
   }
 }
 
 impl MotherboardSensorError {
   pub(crate) const fn is_unsupported(&self) -> bool {
-    matches!(self, Self::Unsupported)
+    matches!(self, Self::NoChip | Self::UnrecognizedChip(_))
+  }
+
+  /// The attempt result the variant records. A path discarded without a
+  /// failure is pending: no attempt has run since the discard.
+  pub(crate) fn attempt_result(&self) -> AttemptResult<MotherboardNotAnswered> {
+    match self.not_answered() {
+      Some(reason) => AttemptResult::NotAnswered(reason),
+      None => AttemptResult::Pending,
+    }
+  }
+
+  fn not_answered(&self) -> Option<MotherboardNotAnswered> {
+    Some(match self {
+      Self::NoChip => MotherboardNotAnswered::NoChip,
+      Self::UnrecognizedChip(sequence) => {
+        MotherboardNotAnswered::UnrecognizedChip(*sequence)
+      }
+      Self::PawnIoUnavailable(_) => MotherboardNotAnswered::PawnIoUnavailable,
+      // Firmware or hardware state that PawnIO read successfully.
+      Self::Chip(ChipFailure {
+        hardware_state: true,
+        ..
+      }) => MotherboardNotAnswered::Refused,
+      Self::Chip(_)
+      | Self::Mutex(_)
+      | Self::AccessFailed(_)
+      | Self::ExitUnconfirmed { .. } => MotherboardNotAnswered::AccessFailed,
+      Self::RediscoveryPending => return None,
+    })
   }
 
   /// Whether PawnIO install or permission guidance may explain this failure.
@@ -161,7 +201,8 @@ impl MotherboardSensorError {
       Self::ExitUnconfirmed { source, .. } => source.offers_pawnio_guidance(),
       other => !matches!(
         other,
-        Self::Unsupported
+        Self::NoChip
+          | Self::UnrecognizedChip(_)
           | Self::RediscoveryPending
           | Self::Chip(ChipFailure {
             experimental: true,
@@ -189,7 +230,10 @@ impl MotherboardSensorError {
       }
       Self::Chip(failure) => failure.requires_rediscovery,
       Self::ExitUnconfirmed { .. } | Self::RediscoveryPending => true,
-      Self::Unsupported | Self::Unclassified(_) => false,
+      Self::NoChip
+      | Self::UnrecognizedChip(_)
+      | Self::PawnIoUnavailable(_)
+      | Self::AccessFailed(_) => false,
     }
   }
 
@@ -229,18 +273,24 @@ impl MotherboardSensorError {
         failure.detail.push_str(&suffix);
         Self::Chip(failure)
       }
-      Self::Unclassified(mut detail) => {
+      Self::AccessFailed(mut detail) => {
         detail.push_str(&suffix);
-        Self::Unclassified(detail)
+        Self::AccessFailed(detail)
+      }
+      Self::PawnIoUnavailable(mut detail) => {
+        detail.push_str(&suffix);
+        Self::PawnIoUnavailable(detail)
       }
       Self::ExitUnconfirmed {
         source,
         mut exit_suffix,
       } => match *source {
-        Self::Chip(_) | Self::Unclassified(_) => Self::ExitUnconfirmed {
-          source: Box::new(source.with_exit_failure(suffix)),
-          exit_suffix,
-        },
+        Self::Chip(_) | Self::AccessFailed(_) | Self::PawnIoUnavailable(_) => {
+          Self::ExitUnconfirmed {
+            source: Box::new(source.with_exit_failure(suffix)),
+            exit_suffix,
+          }
+        }
         other => {
           exit_suffix.get_or_insert_default().push_str(&suffix);
           Self::ExitUnconfirmed {
@@ -412,7 +462,7 @@ fn ite_failure(
   error: MotherboardSensorError,
 ) -> MotherboardSensorError {
   match error {
-    MotherboardSensorError::Unclassified(detail) => {
+    MotherboardSensorError::AccessFailed(detail) => {
       ChipFailure::ite(profile, detail).into()
     }
     other => other,
@@ -499,7 +549,7 @@ impl SuperIoBackend for PawnIoBackend {
   fn open_lpc_io(&self) -> Result<PawnIoClient, MotherboardSensorError> {
     PawnIoClient::open(PawnIoModule::LpcIo)
       .map(|(client, _discovery)| client)
-      .map_err(|error| MotherboardSensorError::Unclassified(error.reason))
+      .map_err(|error| MotherboardSensorError::PawnIoUnavailable(error.reason))
   }
 
   fn acquire_isa_bus(&self) -> Result<NamedMutex, MutexError> {
@@ -790,6 +840,10 @@ pub(super) enum SlotProbe<T> {
   /// configuration mode. The failure is eligible for rediscovery, and the
   /// slot owes cleanup with the probe's sequence.
   Unconfirmed(MotherboardSensorError),
+  /// A chip returned a present chip ID and exited configuration mode, but no
+  /// profile matched. It has no path, and its lineage is a fact about the
+  /// attempt.
+  Unrecognized,
   /// The owning specification withheld the exit on slot 1 under the slot-1
   /// exit withhold set. That is intentional and not a failure, but the chip
   /// is left in configuration mode, so no later probe writes to the slot in
@@ -806,6 +860,19 @@ impl<T> SlotProbe<T> {
     Self::Unconfirmed(reason.exit_unconfirmed())
   }
 
+  /// A probe that ended with the exit confirmed. `responded` is whether the
+  /// chip-ID read returned a present ID, so an empty result means a chip that
+  /// matched no profile rather than an empty slot.
+  fn exited_after_id(
+    result: Result<Option<T>, MotherboardSensorError>,
+    responded: bool,
+  ) -> Self {
+    match result {
+      Ok(None) if responded => Self::Unrecognized,
+      other => Self::Completed(other),
+    }
+  }
+
   const fn withheld_exit(&self) -> bool {
     matches!(self, Self::ExitWithheld)
   }
@@ -816,7 +883,7 @@ impl<T> SlotProbe<T> {
     match self {
       Self::Completed(result) => result,
       Self::Unconfirmed(reason) => Err(reason),
-      Self::ExitWithheld => Ok(None),
+      Self::Unrecognized | Self::ExitWithheld => Ok(None),
     }
   }
 
@@ -835,10 +902,19 @@ impl<T> SlotProbe<T> {
     sequence: ConfigurationSequence,
     owed: &mut OwedCleanup,
     last_error: &mut Option<MotherboardSensorError>,
+    first_responder: &mut Option<ConfigurationSequence>,
   ) -> Result<Option<T>, MotherboardSensorError> {
     match self {
       Self::Completed(Ok(found)) => Ok(found),
-      Self::ExitWithheld => Ok(None),
+      Self::Unrecognized => {
+        first_responder.get_or_insert(sequence);
+        Ok(None)
+      }
+      Self::ExitWithheld => {
+        // The withhold set names the ITE embedded-controller chip IDs.
+        first_responder.get_or_insert(ConfigurationSequence::Ite);
+        Ok(None)
+      }
       Self::Completed(Err(reason)) => {
         record_probe_failure(last_error, reason);
         Ok(None)
@@ -935,6 +1011,9 @@ fn probe_winbond_lineage_slot(
     return SlotProbe::ExitWithheld;
   }
 
+  let responded = id_bytes
+    .as_ref()
+    .is_ok_and(|&(id_high, id_low)| !is_absent_id(id_high, id_low));
   let result =
     id_bytes
       .map_err(MotherboardSensorError::from)
@@ -944,7 +1023,7 @@ fn probe_winbond_lineage_slot(
   let exit_result = exit_nuvoton(client, index_port);
 
   match (result, exit_result) {
-    (result, Ok(())) => SlotProbe::exited(result),
+    (result, Ok(())) => SlotProbe::exited_after_id(result, responded),
     (Ok(Some(detected)), Err(exit_error)) => {
       SlotProbe::unconfirmed(detected.exit_failure_error(exit_error))
     }
@@ -1004,12 +1083,15 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
   fn discover(client: C, owed: &mut OwedCleanup) -> Result<Self, MotherboardSensorError> {
     run_owed_cleanup(&client, owed)?;
     let mut last_error: Option<MotherboardSensorError> = None;
+    let mut first_responder: Option<ConfigurationSequence> = None;
 
     for slot in [0_u8, 1] {
       let winbond_lineage = probe_winbond_lineage_slot(&client, slot, owed);
       if winbond_lineage.withheld_exit() {
         // The chip was left in configuration mode on purpose, so no later
-        // probe writes to this slot in this attempt.
+        // probe writes to this slot in this attempt. Its ID is one of the
+        // ITE embedded-controller IDs, so an ITE-lineage chip responded.
+        first_responder.get_or_insert(ConfigurationSequence::Ite);
         continue;
       }
       if let Some(discovered) = winbond_lineage.settle(
@@ -1017,6 +1099,7 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
         ConfigurationSequence::NuvotonLineage,
         owed,
         &mut last_error,
+        &mut first_responder,
       )? {
         return Ok(match discovered {
           DetectedWinbondLineageSlot::Nuvoton(discovered) => {
@@ -1035,7 +1118,13 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
       }
 
       if let Some(discovered) = ActiveIteMotherboardSensors::probe_slot(&client, slot)
-        .settle(slot, ConfigurationSequence::Ite, owed, &mut last_error)?
+        .settle(
+          slot,
+          ConfigurationSequence::Ite,
+          owed,
+          &mut last_error,
+          &mut first_responder,
+        )?
       {
         return Ok(Self::Ite(ActiveIteMotherboardSensors::new(
           client, discovered,
@@ -1043,7 +1132,10 @@ impl<C: LpcIoOps> ActiveMotherboardSensors<C> {
       }
     }
 
-    Err(last_error.unwrap_or(MotherboardSensorError::Unsupported))
+    Err(last_error.unwrap_or(match first_responder {
+      Some(sequence) => MotherboardSensorError::UnrecognizedChip(sequence),
+      None => MotherboardSensorError::NoChip,
+    }))
   }
 }
 
@@ -1452,8 +1544,11 @@ impl<C: LpcIoOps> ActiveIteMotherboardSensors<C> {
       // `superio-access.md` rev 4 "Slot-1 ITE exit withhold rule": the exit
       // write is not issued for these IDs, and skipping it is not a failure.
       // None of them is the IT8728F, so there is no EC path on this slot.
-      return SlotProbe::exited(Ok(None));
+      return SlotProbe::Unrecognized;
     }
+    let responded = id_bytes
+      .as_ref()
+      .is_ok_and(|&(id_high, id_low)| !is_absent_id(id_high, id_low));
     let result = id_bytes
       .map_err(MotherboardSensorError::from)
       .and_then(|(id_high, id_low)| discover_ite_ec_base(client, slot, id_high, id_low));
@@ -1463,7 +1558,7 @@ impl<C: LpcIoOps> ActiveIteMotherboardSensors<C> {
       (Ok(Some(discovered)), Ok(())) => {
         SlotProbe::exited(Self::authorize_discovered(client, discovered).map(Some))
       }
-      (result, Ok(())) => SlotProbe::exited(result),
+      (result, Ok(())) => SlotProbe::exited_after_id(result, responded),
       (Ok(Some(discovered)), Err(exit_error)) => SlotProbe::unconfirmed(
         ChipFailure::ite(
           discovered.profile,
@@ -3625,13 +3720,85 @@ mod tests {
   }
 
   #[test]
+  fn motherboard_errors_map_to_the_reason_of_the_fact_they_record() {
+    let mutex = MotherboardSensorError::from(MutexError::Timeout {
+      name: ACCESS_ISABUS_MUTEX,
+    });
+    let cases = [
+      (
+        MotherboardSensorError::NoChip,
+        MotherboardNotAnswered::NoChip,
+      ),
+      (
+        MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::NuvotonLineage),
+        MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage),
+      ),
+      (
+        MotherboardSensorError::UnrecognizedChip(ConfigurationSequence::Ite),
+        MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite),
+      ),
+      (
+        MotherboardSensorError::PawnIoUnavailable("open failed".to_string()),
+        MotherboardNotAnswered::PawnIoUnavailable,
+      ),
+      (
+        MotherboardSensorError::AccessFailed("port".to_string()),
+        MotherboardNotAnswered::AccessFailed,
+      ),
+      // A profile matched and PawnIO read the state that refused it.
+      (
+        MotherboardSensorError::synthetic_nuvoton_failure(true, "CR28 locked"),
+        MotherboardNotAnswered::Refused,
+      ),
+      (
+        MotherboardSensorError::synthetic_ite_failure(true, "inactive LDN"),
+        MotherboardNotAnswered::Refused,
+      ),
+      // A profile matched, but the access itself failed.
+      (
+        MotherboardSensorError::synthetic_nuvoton_failure(false, "port"),
+        MotherboardNotAnswered::AccessFailed,
+      ),
+      (mutex.clone(), MotherboardNotAnswered::AccessFailed),
+      (
+        MotherboardSensorError::AccessFailed("exit".to_string()).exit_unconfirmed(),
+        MotherboardNotAnswered::AccessFailed,
+      ),
+      // An unconfirmed exit is an access failure even over a refusal.
+      (
+        MotherboardSensorError::synthetic_nuvoton_failure(true, "locked")
+          .exit_unconfirmed(),
+        MotherboardNotAnswered::AccessFailed,
+      ),
+    ];
+
+    for (error, expected) in cases {
+      assert_eq!(
+        error.attempt_result(),
+        AttemptResult::NotAnswered(expected),
+        "{error}"
+      );
+    }
+  }
+
+  /// A path discarded without a failure has had no attempt since, so it is
+  /// pending, not a not-answered attempt.
+  #[test]
+  fn a_discarded_path_without_a_failure_is_pending() {
+    assert_eq!(
+      MotherboardSensorError::RediscoveryPending.attempt_result(),
+      AttemptResult::Pending
+    );
+  }
+
+  #[test]
   fn probe_failures_keep_an_earlier_eligible_error() {
     let retryable = || {
       MotherboardSensorError::from(MutexError::Timeout {
         name: ACCESS_ISABUS_MUTEX,
       })
     };
-    let plain = |detail: &str| MotherboardSensorError::Unclassified(detail.to_string());
+    let plain = |detail: &str| MotherboardSensorError::AccessFailed(detail.to_string());
     let mut last_error = None;
 
     record_probe_failure(&mut last_error, plain("first"));
