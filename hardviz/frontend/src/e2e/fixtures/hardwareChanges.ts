@@ -48,6 +48,26 @@ const recordedFixture = (): HardwareChange[] => [
   },
 ];
 
+/**
+ * Records for `?hardwareChanges=adjacent`: three changes on consecutive days
+ * and one a day after a gap, all inside the 30-day view, so their labels
+ * would overlap if each sat beside its marker (#2969).
+ */
+const adjacentFixture = (): HardwareChange[] => [
+  { date: localDate(9), parts: ["cpu", "motherboard"], note: null },
+  { date: localDate(8), parts: ["cooler"], note: null },
+  { date: localDate(7), parts: ["thermalPaste"], note: null },
+  { date: localDate(5), parts: ["fan"], note: null },
+];
+
+/** Which records the mock starts with (`?hardwareChanges=`). */
+export type HardwareChangeScenario = "recorded" | "adjacent" | null;
+
+export const hardwareChangeScenario = (
+  value: string | null,
+): HardwareChangeScenario =>
+  value === "recorded" || value === "adjacent" ? value : null;
+
 /** Mutable Hardware Change records, answered by the Core rules: a record on
  * a date that already has one adds its parts and takes the new note, an edit
  * onto another record's date is refused, and dates outside the kept window
@@ -57,9 +77,14 @@ export type HardwareChangeMockState = {
 };
 
 export const createHardwareChangeMockState = (
-  scenario: "recorded" | null,
+  scenario: HardwareChangeScenario,
 ): HardwareChangeMockState => ({
-  changes: scenario === "recorded" ? recordedFixture() : [],
+  changes:
+    scenario === "recorded"
+      ? recordedFixture()
+      : scenario === "adjacent"
+        ? adjacentFixture()
+        : [],
 });
 
 const sorted = (changes: HardwareChange[]) =>

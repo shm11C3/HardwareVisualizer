@@ -1,16 +1,20 @@
-import type { KeyboardEvent } from "react";
-import { ReferenceLine } from "recharts";
+import { type KeyboardEvent, useLayoutEffect, useMemo } from "react";
+import { ReferenceLine, usePlotArea, useXAxisScale } from "recharts";
 import {
   formatHardwareChangeDate,
   type HardwareChangeMarker,
   hardwareChangeMarkerLabel,
+  placeMarkerLabels,
 } from "@/features/hardware/insights/cooling/model/hardwareChanges";
 import type { HardwareChange, HardwareChangePart } from "@/rspc/bindings";
 
 /** One accent for every marker: the marker looks the same whatever the parts. */
 const MARKER_COLOR = "var(--primary)";
 
-/** Room the labelled lane keeps above its plot area for the marker labels. */
+/**
+ * Room one tier of marker labels takes above the labelled lane's plot area.
+ * The lane keeps this much per tier in use.
+ */
 export const MARKER_LABEL_SPACE = 22;
 
 const LABEL_HEIGHT = 18;
@@ -36,49 +40,28 @@ export type MarkerCopy = {
   describe: (change: HardwareChange, date: string, parts: string) => string;
 };
 
-type LabelProps = {
-  viewBox?: { x?: number; y?: number } | undefined;
-};
-
 /**
- * The marker's label above the top lane: the part names (or a count), as a
- * button that opens the record. The full list and the note are its
- * accessible name and its native tooltip.
+ * One marker's label: the part names (or a count), as a button that opens
+ * the record. The full list and the note are its accessible name and its
+ * native tooltip.
  */
 const MarkerLabel = ({
-  viewBox,
-  marker,
-  side,
-  copy,
+  change,
+  text,
+  description,
+  left,
+  top,
+  width,
   onSelect,
-}: LabelProps & {
-  marker: HardwareChangeMarker;
-  side: "right" | "left";
-  copy: MarkerCopy;
+}: {
+  change: HardwareChange;
+  text: string;
+  description: string;
+  left: number;
+  top: number;
+  width: number;
   onSelect: (change: HardwareChange) => void;
 }) => {
-  const x = viewBox?.x;
-  const y = viewBox?.y;
-  if (x == null || y == null) {
-    return null;
-  }
-  const { change } = marker;
-  const text = hardwareChangeMarkerLabel(
-    change.parts,
-    copy.partName,
-    copy.partCount,
-  );
-  const description = copy.describe(
-    change,
-    formatHardwareChangeDate(change.date),
-    change.parts.map(copy.partName).join(", "),
-  );
-  const width = estimateTextWidth(text) + LABEL_PADDING_X * 2;
-  // A marker in the right half labels to its left, so the label never runs
-  // off the plot.
-  const left = side === "right" ? x : x - width;
-  const top = y - MARKER_LABEL_SPACE;
-
   const onKeyDown = (event: KeyboardEvent<SVGGElement>) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -123,21 +106,105 @@ const MarkerLabel = ({
 };
 
 /**
+ * The Hardware Change labels of the labelled lane, drawn above its plot
+ * area. Rendered inside the chart, where the X scale gives every marker's
+ * position, so the labels are placed together and never overlap (#2969):
+ * a label that would collide flips to the other side of its marker or moves
+ * up a tier. The number of tiers in use is reported through
+ * `onTierCountChange`, so the lane can keep room for them; the X scale does
+ * not depend on that room, so the second render settles.
+ *
+ * The labels are in date order, so the tab order runs through the records
+ * chronologically whatever their tiers.
+ */
+export const HardwareChangeLabels = ({
+  markers,
+  copy,
+  onSelect,
+  onTierCountChange,
+}: {
+  markers: readonly HardwareChangeMarker[];
+  copy: MarkerCopy;
+  onSelect: (change: HardwareChange) => void;
+  onTierCountChange: (tiers: number) => void;
+}) => {
+  const scale = useXAxisScale();
+  const plot = usePlotArea();
+
+  const labels = useMemo(() => {
+    if (scale == null || plot == null) {
+      return [];
+    }
+    const drawn = markers.flatMap((marker) => {
+      // The middle of a band, where the band scale draws the marker's line.
+      const x = scale(marker.rowKey, { position: "middle" });
+      if (x == null) {
+        return [];
+      }
+      const { change } = marker;
+      const text = hardwareChangeMarkerLabel(
+        change.parts,
+        copy.partName,
+        copy.partCount,
+      );
+      return [
+        {
+          change,
+          text,
+          description: copy.describe(
+            change,
+            formatHardwareChangeDate(change.date),
+            change.parts.map(copy.partName).join(", "),
+          ),
+          x,
+          width: estimateTextWidth(text) + LABEL_PADDING_X * 2,
+        },
+      ];
+    });
+    const placed = placeMarkerLabels(drawn, {
+      left: plot.x,
+      right: plot.x + plot.width,
+    });
+    return drawn.map((label, index) => ({ ...label, ...placed[index] }));
+  }, [markers, copy, scale, plot]);
+
+  const tierCount = Math.max(1, ...labels.map((label) => label.tier + 1));
+  useLayoutEffect(() => {
+    onTierCountChange(tierCount);
+  }, [tierCount, onTierCountChange]);
+
+  if (plot == null) {
+    return null;
+  }
+  return (
+    <g data-testid="hardware-change-labels">
+      {labels.map((label) => (
+        <MarkerLabel
+          key={label.change.date}
+          change={label.change}
+          text={label.text}
+          description={label.description}
+          left={label.left}
+          top={plot.y - (label.tier + 1) * MARKER_LABEL_SPACE}
+          width={label.width}
+          onSelect={onSelect}
+        />
+      ))}
+    </g>
+  );
+};
+
+/**
  * The Hardware Change markers of one lane: a vertical line per change, in
- * every lane so the change reads across the whole stack. Only the top lane
- * passes `label`, so each change has one label and one tab stop.
+ * every lane so the change reads across the whole stack. The labelled lane
+ * adds `HardwareChangeLabels`, so each change has one label and one tab
+ * stop.
  *
  * Returned as an array rather than a component: Recharts reads its
  * reference elements from the chart's children.
  */
 export const hardwareChangeMarkerLines = (
   markers: readonly HardwareChangeMarker[],
-  label?: {
-    rowCount: number;
-    rowIndex: ReadonlyMap<string, number>;
-    copy: MarkerCopy;
-    onSelect: (change: HardwareChange) => void;
-  },
 ) =>
   markers.map((marker) => (
     <ReferenceLine
@@ -147,20 +214,5 @@ export const hardwareChangeMarkerLines = (
       strokeWidth={1.5}
       strokeDasharray="4 3"
       ifOverflow="hidden"
-      {...(label != null && {
-        label: (props: LabelProps) => (
-          <MarkerLabel
-            viewBox={props.viewBox}
-            marker={marker}
-            side={
-              (label.rowIndex.get(marker.rowKey) ?? 0) >= label.rowCount / 2
-                ? "left"
-                : "right"
-            }
-            copy={label.copy}
-            onSelect={label.onSelect}
-          />
-        ),
-      })}
     />
   ));
