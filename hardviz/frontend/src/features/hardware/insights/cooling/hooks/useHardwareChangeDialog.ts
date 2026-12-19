@@ -1,6 +1,7 @@
 import { useSetAtom } from "jotai";
 import { useCallback } from "react";
 import {
+  baselinePeriodGenerationAtom,
   type HardwareChangeDialogTarget,
   hardwareChangeComparisonsAtom,
   hardwareChangeDialogAtom,
@@ -53,6 +54,20 @@ export const useRefreshHardwareChanges = () => {
   return useCallback(() => {
     write("refresh");
   }, [write]);
+};
+
+/**
+ * After a successful record, move or delete: re-reads the records, and every
+ * baseline, because the write can start, move or end a Baseline Period
+ * (#2544).
+ */
+export const useRefreshAfterHardwareChangeWrite = () => {
+  const refresh = useRefreshHardwareChanges();
+  const setGeneration = useSetAtom(baselinePeriodGenerationAtom);
+  return useCallback(() => {
+    refresh();
+    setGeneration((generation) => generation + 1);
+  }, [refresh, setGeneration]);
 };
 
 /** Re-reads the before/after comparisons, as the retry of a failed read. */

@@ -8,37 +8,69 @@ import type {
 import { type BaselineBand, resolveBaselineBand } from "./thermalTimeline";
 
 /**
- * The Hardware Change the current Baseline Period follows (#2544): the record
- * on the last period's change date. `null` for the period before the first
- * change, and while either read is not there yet.
+ * The date of the Hardware Change the current Baseline Period follows
+ * (#2544): the latest record on or before `today`, as Core's
+ * `BaselinePeriod::current` picks it. `null` before the first change.
+ */
+export const currentChangeDate = (
+  changes: readonly HardwareChange[],
+  today: string,
+): string | null => {
+  let latest: string | null = null;
+  for (const change of changes) {
+    // "YYYY-MM-DD" sorts lexicographically as chronologically.
+    if (change.date <= today && (latest == null || change.date > latest)) {
+      latest = change.date;
+    }
+  }
+  return latest;
+};
+
+/**
+ * The Hardware Change the current Baseline Period follows, or `null` before
+ * the first change.
  */
 export const currentPeriodChange = (
-  periods: readonly CoolingBaselinePeriod[] | null,
   changes: readonly HardwareChange[],
+  today: string,
 ): HardwareChange | null => {
-  const date = periods?.at(-1)?.changeDate;
+  const date = currentChangeDate(changes, today);
   return date == null
     ? null
     : (changes.find((change) => change.date === date) ?? null);
 };
 
 /**
- * What deleting the change on `date` hands the present back to: the period
- * before it, with the baseline it pinned, or `null` when that period never
- * established one. `undefined` when the periods are not known.
+ * What deleting the change on `date` does to the baselines.
+ *
+ * - `current`: the change starts the current period, so the present goes
+ *   back to the period before it, with the baseline that period pinned
+ *   (`null` when it never established one, `undefined` while the periods
+ *   are not known).
+ * - `earlier`: a later change starts the current period, so the current
+ *   baseline stays; only the days after this change join the period before.
  */
-export const baselineBeforeChange = (
+export type DeleteConsequence =
+  | { kind: "current"; before: CoolingPinnedBaseline | null | undefined }
+  | { kind: "earlier" };
+
+export const deleteConsequence = (
   periods: readonly CoolingBaselinePeriod[] | null,
+  changes: readonly HardwareChange[],
   date: string,
-): CoolingPinnedBaseline | null | undefined => {
+  today: string,
+): DeleteConsequence => {
+  if (currentChangeDate(changes, today) !== date) {
+    return { kind: "earlier" };
+  }
   if (periods == null) {
-    return undefined;
+    return { kind: "current", before: undefined };
   }
   const index = periods.findIndex((period) => period.changeDate === date);
-  // A change after today has no period yet: deleting it leaves the current
-  // period, the last one, as it is.
-  const before = index < 0 ? periods.at(-1) : periods[index - 1];
-  return before?.baseline ?? null;
+  return {
+    kind: "current",
+    before: index > 0 ? (periods[index - 1].baseline ?? null) : null,
+  };
 };
 
 /** One period's baseline band, drawn from row `x1` to row `x2`. */
@@ -82,31 +114,25 @@ const pinnedBand = (
  *
  * The current period's band is `current`, the baseline the comparisons read,
  * because it can establish before the periods read sees it pinned. The
- * earlier periods' bands are what they pinned. Without `periods` the whole
- * timeline belongs to the current period, as it did before periods existed.
+ * earlier periods' bands are what they pinned. While the periods are not
+ * known (still read, or the read failed), only the current period's rows,
+ * the days after `currentChange`, get a band: an earlier row's baseline is
+ * unknown, and today's must not stand in for it. While the changes are not
+ * known either (`currentChange` is `undefined`), no row gets one.
  */
 export const placeTimelineBaselines = (
   rows: readonly { key: string }[],
   rowDate: (key: string) => string,
   periods: readonly CoolingBaselinePeriod[] | null,
+  currentChange: string | null | undefined,
   current: CoolingBaselineState | null,
   unit: TemperatureUnit,
 ): TimelineBaselines => {
-  const known = periods != null && periods.length > 0 ? periods : null;
-  const lastIndex = known == null ? 0 : known.length - 1;
-  const bands = Array.from({ length: lastIndex + 1 }, (_, index) =>
-    index === lastIndex
-      ? resolveBaselineBand(current, unit)
-      : pinnedBand(known?.[index].baseline ?? null, unit),
-  );
+  const starts = periodStarts(periods, currentChange, current, unit);
   const periodOf = (date: string): number => {
-    if (known == null) {
-      return 0;
-    }
-    // "YYYY-MM-DD" sorts lexicographically as chronologically.
-    let index = 0;
-    for (const [candidate, period] of known.entries()) {
-      if (period.changeDate == null || period.changeDate < date) {
+    let index = -1;
+    for (const [candidate, start] of starts.entries()) {
+      if (start.after == null || start.after < date) {
         index = candidate;
       }
     }
@@ -127,7 +153,7 @@ export const placeTimelineBaselines = (
   const segments: BaselineSegment[] = [];
   const byRowKey = new Map<string, BaselineBand>();
   for (const [index, group] of groups.entries()) {
-    const band = bands[group.period];
+    const band = starts[group.period]?.band ?? null;
     if (band == null) {
       continue;
     }
@@ -141,6 +167,33 @@ export const placeTimelineBaselines = (
     }
   }
   return { segments, byRowKey };
+};
+
+/** Where each period starts (after which change date) and the band it draws. */
+const periodStarts = (
+  periods: readonly CoolingBaselinePeriod[] | null,
+  currentChange: string | null | undefined,
+  current: CoolingBaselineState | null,
+  unit: TemperatureUnit,
+): { after: string | null; band: BaselineBand | null }[] => {
+  const currentBand = resolveBaselineBand(current, unit);
+  if (periods != null && periods.length > 0) {
+    const lastIndex = periods.length - 1;
+    return periods.map((period, index) => ({
+      after: period.changeDate,
+      band:
+        index === lastIndex ? currentBand : pinnedBand(period.baseline, unit),
+    }));
+  }
+  if (currentChange === undefined) {
+    return [];
+  }
+  return currentChange == null
+    ? [{ after: null, band: currentBand }]
+    : [
+        { after: null, band: null },
+        { after: currentChange, band: currentBand },
+      ];
 };
 
 /** The local `YYYY-MM-DD` date of an instant in epoch milliseconds. */

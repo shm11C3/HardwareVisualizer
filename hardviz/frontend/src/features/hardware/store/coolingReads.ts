@@ -5,7 +5,7 @@ import {
   coolingArchiveMinutesAtom,
   coolingDailyTrendDaysAtom,
 } from "@/features/hardware/store/coolingPeriod";
-import { baselinePeriodKeyAtom } from "@/features/hardware/store/hardwareChanges";
+import { baselinePeriodGenerationAtom } from "@/features/hardware/store/hardwareChanges";
 import { createSharedRead } from "@/features/hardware/store/sharedRead";
 import {
   type AmbientArchiveSeries,
@@ -30,13 +30,13 @@ import { isError } from "@/types/result";
 
 /** The idle-baseline delta: the observation strip and the timeline's band. */
 export const coolingBaselineDeltaAtom = createSharedRead<
-  string,
+  number,
   CoolingBaselineDelta
 >({
   // The baseline is a Core-owned fact about the current state, not a range
   // the period selector drives. A Hardware Change starts a new Baseline
-  // Period (#2544), so the read is keyed by the recorded changes.
-  params: baselinePeriodKeyAtom,
+  // Period (#2544), so the read asks again after every Hardware Change write.
+  params: baselinePeriodGenerationAtom,
   fetch: async () => {
     const result = await commands.getCoolingBaselineDelta();
     if (isError(result)) {
@@ -55,10 +55,10 @@ export const coolingBaselineDeltaAtom = createSharedRead<
  * the change the current period follows.
  */
 export const coolingBaselinePeriodsAtom = createSharedRead<
-  string,
+  number,
   CoolingBaselinePeriod[]
 >({
-  params: baselinePeriodKeyAtom,
+  params: baselinePeriodGenerationAtom,
   fetch: async () => {
     const result = await commands.getCoolingBaselinePeriods();
     if (isError(result)) {

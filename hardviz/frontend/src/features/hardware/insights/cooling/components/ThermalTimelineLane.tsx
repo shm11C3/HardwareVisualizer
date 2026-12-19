@@ -14,6 +14,7 @@ import {
   computeAmbientDomain,
 } from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
+  currentChangeDate,
   localDateOf,
   placeTimelineBaselines,
 } from "@/features/hardware/insights/cooling/model/baselinePeriods";
@@ -97,8 +98,8 @@ export const ThermalTimelineLane = () => {
 
   const route = useAtomValue(coolingPeriodRouteAtom);
   const baselineState = useAtomValue(coolingBaselineDeltaAtom);
-  // Without the periods the timeline draws the current baseline across
-  // the whole window, as it did before Baseline Periods existed.
+  // Without the periods (still read, or the read failed) the timeline draws
+  // only the current period's baseline, over the days after its change.
   const baselinePeriodsState = useAtomValue(coolingBaselinePeriodsAtom);
   const dailyTrendState = useAtomValue(coolingDailyTrendAtom);
   // The fan rollup, the archive and the baseline are shared reads rather
@@ -182,6 +183,18 @@ export const ThermalTimelineLane = () => {
     );
   }, [route, series, stepMs, dailyTrend, temperatureUnit, routedAmbientSeries]);
 
+  // The change the current Baseline Period follows: `null` with no records
+  // (or no native database), `undefined` while the records are not known.
+  const currentChange = useMemo(() => {
+    if (hardwareChangesState.kind !== "ready") {
+      return undefined;
+    }
+    const answer = hardwareChangesState.data;
+    return answer.kind === "available"
+      ? currentChangeDate(answer.changes, answer.latestDate)
+      : null;
+  }, [hardwareChangesState]);
+
   // Each Baseline Period's baseline over its own rows (#2544). A row's date
   // is its key on the daily grid, and the local date its archive bucket
   // starts on otherwise.
@@ -193,10 +206,19 @@ export const ThermalTimelineLane = () => {
           ? (key) => localDateOf(Number(key) - stepMs)
           : (key) => key,
         baselinePeriods,
+        currentChange,
         baseline,
         temperatureUnit,
       ),
-    [rows, route.kind, stepMs, baselinePeriods, baseline, temperatureUnit],
+    [
+      rows,
+      route.kind,
+      stepMs,
+      baselinePeriods,
+      currentChange,
+      baseline,
+      temperatureUnit,
+    ],
   );
 
   const domain = useMemo(

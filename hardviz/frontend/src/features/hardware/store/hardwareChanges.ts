@@ -30,20 +30,13 @@ export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
 );
 
 /**
- * Which Hardware Changes divide history into Baseline Periods (#2544): their
- * dates, or `"none"` while there are none, while they are still being read,
- * or while the native database is not in use. Every read of a baseline is
- * keyed by it, so a write that adds, moves or deletes a record asks them
- * again: the current period, and with it every baseline, may have changed.
+ * How many Hardware Change writes this session has seen (#2544). A record,
+ * move or delete can start, move or end a Baseline Period, so every read of
+ * a baseline is keyed by it and asks again after a write. It is not keyed by
+ * the records themselves: Core already reads the current period on its own,
+ * so the first read of the records landing changes nothing to ask again for.
  */
-export const baselinePeriodKeyAtom = atom((get): string => {
-  const state = get(hardwareChangesAtom);
-  if (state.kind !== "ready" || state.data.kind !== "available") {
-    return "none";
-  }
-  const dates = state.data.changes.map((change) => change.date);
-  return dates.length === 0 ? "none" : dates.join(",");
-});
+export const baselinePeriodGenerationAtom = atom(0);
 
 /**
  * The dates of the recorded changes, as the comparison read's params: a

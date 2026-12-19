@@ -18,9 +18,10 @@ import {
   useCloseHardwareChangeDialog,
   useCloseHardwareChangeOpening,
   useOpenHardwareChangeDialog,
+  useRefreshAfterHardwareChangeWrite,
   useRefreshHardwareChanges,
 } from "@/features/hardware/insights/cooling/hooks/useHardwareChangeDialog";
-import { baselineBeforeChange } from "@/features/hardware/insights/cooling/model/baselinePeriods";
+import { deleteConsequence } from "@/features/hardware/insights/cooling/model/baselinePeriods";
 import {
   formatHardwareChangeDate,
   HARDWARE_CHANGE_PARTS,
@@ -115,29 +116,44 @@ export const HardwareChangeDialog = () => {
 };
 
 /**
- * What deleting the change on `date` does (#2544): the present goes back to
- * the Baseline Period before it, with the baseline that period pinned, and
- * the change's before/after comparison goes away. Said without the window
- * while the periods are not read or that period never established one.
+ * What deleting the change on `date` does (#2544). When it starts the
+ * current Baseline Period, the present goes back to the period before it,
+ * with the baseline that period pinned (said without the window while the
+ * periods are not read or that period never established one). When a later
+ * change starts the current period, the current baseline stays and only the
+ * two earlier periods join. Either way its before/after comparison goes.
  */
-const DeleteConsequence = ({ date }: { date: string }) => {
+const DeleteConsequence = ({
+  date,
+  available,
+}: {
+  date: string;
+  available: Available;
+}) => {
   const { t } = useTranslation();
   const periodsState = useAtomValue(coolingBaselinePeriodsAtom);
-  const before = baselineBeforeChange(
+  const consequence = deleteConsequence(
     periodsState.kind === "ready" ? periodsState.data : null,
+    available.changes,
     date,
+    // Core's today: the latest date a change can be recorded for.
+    available.latestDate,
   );
   return (
     <p
       className="text-xs text-muted-foreground"
       data-testid="hardware-change-delete-consequence"
     >
-      {before == null
-        ? t(`${PREFIX}.dialog.deleteConsequenceNoBaseline`)
-        : t(`${PREFIX}.dialog.deleteConsequence`, {
-            start: formatHardwareChangeDate(before.windowStartDate),
-            end: formatHardwareChangeDate(before.windowEndDate),
-          })}
+      {consequence.kind === "earlier"
+        ? t(`${PREFIX}.dialog.deleteConsequenceEarlier`)
+        : consequence.before == null
+          ? t(`${PREFIX}.dialog.deleteConsequenceNoBaseline`)
+          : t(`${PREFIX}.dialog.deleteConsequence`, {
+              start: formatHardwareChangeDate(
+                consequence.before.windowStartDate,
+              ),
+              end: formatHardwareChangeDate(consequence.before.windowEndDate),
+            })}
     </p>
   );
 };
@@ -155,6 +171,7 @@ const HardwareChangeForm = ({
 }) => {
   const { t } = useTranslation();
   const refresh = useRefreshHardwareChanges();
+  const refreshAfterWrite = useRefreshAfterHardwareChangeWrite();
   const open = useOpenHardwareChangeDialog();
   const ids = {
     date: useId(),
@@ -244,7 +261,7 @@ const HardwareChangeForm = ({
   ) => {
     switch (outcome) {
       case "saved":
-        refresh();
+        refreshAfterWrite();
         onSaved();
         return;
       case "dateTaken":
@@ -456,7 +473,7 @@ const HardwareChangeForm = ({
                 date: formatHardwareChangeDate(original.date),
               })}
             </p>
-            <DeleteConsequence date={original.date} />
+            <DeleteConsequence date={original.date} available={available} />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

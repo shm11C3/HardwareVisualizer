@@ -3,23 +3,23 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { currentPeriodChange } from "@/features/hardware/insights/cooling/model/baselinePeriods";
 import { formatHardwareChangeDate } from "@/features/hardware/insights/cooling/model/hardwareChanges";
-import { coolingBaselinePeriodsAtom } from "@/features/hardware/store/coolingReads";
 import { hardwareChangesAtom } from "@/features/hardware/store/hardwareChanges";
 import type { HardwareChange } from "@/rspc/bindings";
 
 /**
  * The Hardware Change the current Baseline Period follows (#2544), or `null`
- * before the first change and while either read is not there. Every
+ * before the first change and while the records are not read. Every
  * comparison reads only the days after it, so the panels name it.
  */
 export const useBaselinePeriodChange = (): HardwareChange | null => {
-  const periodsState = useAtomValue(coolingBaselinePeriodsAtom);
   const changesState = useAtomValue(hardwareChangesAtom);
+  if (changesState.kind !== "ready" || changesState.data.kind !== "available") {
+    return null;
+  }
+  // Core's today: the latest date a change can be recorded for.
   return currentPeriodChange(
-    periodsState.kind === "ready" ? periodsState.data : null,
-    changesState.kind === "ready" && changesState.data.kind === "available"
-      ? changesState.data.changes
-      : [],
+    changesState.data.changes,
+    changesState.data.latestDate,
   );
 };
 

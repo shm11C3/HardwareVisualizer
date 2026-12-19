@@ -749,6 +749,7 @@
             "deleteConfirm": "Delete the record for {{date}}? This cannot be undone.",
             "deleteConsequence": "The baseline goes back to the one from before this change ({{start}}–{{end}}). The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
             "deleteConsequenceNoBaseline": "The baseline goes back to the period before this change. The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
+            "deleteConsequenceEarlier": "A later change is still recorded, so the current baseline does not change. The days after this change join the period before it. The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
             "deleteConfirmButton": "Delete",
             "saveFailed": "Could not save the hardware change. Try again.",
             "deleteFailed": "Could not delete the hardware change. Try again.",
