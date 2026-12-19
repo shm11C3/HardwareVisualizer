@@ -71,6 +71,12 @@ impl BaselinePeriod {
     rows
   }
 
+  /// The first day of this period: the day after its change, or `None` for
+  /// the period from the start of history.
+  pub fn first_day(self) -> Option<NaiveDate> {
+    self.change_date().and_then(|change| change.succ_opt())
+  }
+
   /// The date of the Hardware Change that started this period, if any.
   pub fn change_date(self) -> Option<NaiveDate> {
     match self {
@@ -182,6 +188,15 @@ mod tests {
 
   fn day(text: &str) -> NaiveDate {
     text.parse().unwrap()
+  }
+
+  #[test]
+  fn a_period_after_a_change_starts_the_next_day() {
+    assert_eq!(BaselinePeriod::FromHistoryStart.first_day(), None);
+    assert_eq!(
+      BaselinePeriod::AfterChange(day("2026-10-24")).first_day(),
+      Some(day("2026-10-25"))
+    );
   }
 
   #[test]

@@ -654,6 +654,31 @@ CREATE TABLE cooling_period_delta_baseline (
   }
 
   #[tokio::test]
+  async fn a_pin_for_a_change_that_has_moved_away_is_not_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+
+    // A baseline derived for the period after 10/24 lands only after the
+    // change moved to 10/20: that period no longer exists.
+    update(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+      change("2026-10-20", &[Cooler], None),
+    )
+    .await
+    .unwrap();
+    pin_period(&database, "2026-10-24").await;
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+
+    // So recording a change on 10/24 again starts an unpinned period.
+    record_one(&database, change("2026-10-24", &[Fan], None)).await;
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
   async fn editing_a_change_in_place_keeps_its_periods_pins() {
     let directory = tempfile::tempdir().unwrap();
     let database = database(directory.path()).await;
