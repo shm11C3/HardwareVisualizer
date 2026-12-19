@@ -71,6 +71,7 @@ hardviz/app/src/
 │   └── native_maintenance.rs SQLite retirement + native artifact cleanup
 ├── lifecycle.rs          ← close-to-tray, second instance, and run-event policy
 ├── webview_memory.rs     ← Windows hidden-WebView suspend and resume lifecycle
+├── webview_recovery.rs   ← Windows WebView2 browser-crash restart
 ├── workers/              ← WorkersState — holds Core controller / adapter handles
 ├── tray/                 ← tray widget windows, surface helpers, and UI policy
 ├── infrastructure/       ← App identity, app data directory, and App-only DB code
