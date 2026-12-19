@@ -109,7 +109,7 @@ the archive off and the tray widget on".
 
 No release sends contract version 2 yet. A release that does will ask
 installations that agreed to version 1 again before sending anything under
-it. It changes three things.
+it. It changes two things.
 
 **You agree to data categories.** After you agree to version 2, the app
 asks you again only when a new category is added, when a category becomes
@@ -146,12 +146,16 @@ service was not reachable" or "no motherboard sensor chip answered". It is
 never a chip name, a chip identifier, or error text, so the
 [never-sent list](#what-is-never-sent) does not change.
 
-**Flag totals are kept per schema version.** Each flag's daily total is also
-split by the schema version of the batch that carried it, the same way the
-count of daily flag sets is. This lets a flag added in a later
-version be read only against batches that could carry it, instead of
-counting every older batch as "off". It adds no installation record and no
-combination of flags, and no figure is published per schema version.
+**One storage change applies to every batch.** From the release of the
+service that accepts version 2, each flag's daily total and the count of
+daily flag sets are split by the schema version of the batch that carried
+them. This lets a flag added in a later version be read only against batches
+that could carry it, instead of counting every older batch as "off". It
+applies to batches sent under version 1 too, without asking again: every
+such batch carries schema version 1, so its flags still land in one total
+per flag, day, and OS family, and nothing new is recorded about them. It
+adds no installation record and no combination of flags, and no figure is
+published per schema version.
 
 ## What is never sent
 

@@ -417,7 +417,10 @@ Flag rules:
   flags, or a flag with an app version, for one installation. The schema
   version is kept on the totals only so a rate can sum its numerator over
   the same schema versions as its census; no rate is published per schema
-  version. The request body is the
+  version. It applies to schema-1 batches too without a consent version
+  change: an installation at consent version 1 sends only schema 1, so its
+  flags still land in one total per flag, day, and OS family, and nothing new
+  is recorded about them. The public contract says so. The request body is the
   only place an installation's flags sit side by side, and it is neither
   logged nor stored. A cross such as "Archive off and Tray Widget on" is not
   answerable, by design; the question v1 answers is which features are
