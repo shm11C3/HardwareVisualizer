@@ -137,6 +137,51 @@ pub(crate) async fn load_change_dates() -> Result<Vec<NaiveDate>, DispatchError>
   })
 }
 
+/// One Baseline Period and the cooling baseline pinned for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PeriodBaseline {
+  pub period: BaselinePeriod,
+  /// The pinned cooling baseline, or `None` while the period has not
+  /// established one - the current period while it establishes, or an
+  /// earlier one that never had enough days before the next change.
+  pub baseline: Option<crate::cooling_baseline::EstablishedBaseline>,
+}
+
+/// Every Baseline Period up to today, oldest first, with the cooling
+/// baseline each one pinned. The last one is the current period. The
+/// timeline draws each period's baseline over its own days, and the delete
+/// confirmation names the baseline the present returns to.
+///
+/// Reads only: a period that has established but not pinned yet is pinned
+/// by the next comparison read or rollup pass, and reads as `None` here
+/// until then.
+pub async fn load_period_baselines() -> Result<Vec<PeriodBaseline>, DispatchError> {
+  use crate::database::dispatch;
+
+  let today = chrono::Local::now().date_naive();
+  let mut periods = vec![PeriodBaseline {
+    period: BaselinePeriod::FromHistoryStart,
+    baseline: dispatch::cooling_baseline::select_established_baseline().await?,
+  }];
+  for change_date in load_change_dates().await? {
+    if change_date > today {
+      continue;
+    }
+    let baseline =
+      match dispatch::cooling_period_baseline::select_established_baseline(change_date)
+        .await?
+      {
+        NativeOnly::Available(baseline) => baseline,
+        NativeOnly::NeedsNativeDatabase => None,
+      };
+    periods.push(PeriodBaseline {
+      period: BaselinePeriod::AfterChange(change_date),
+      baseline,
+    });
+  }
+  Ok(periods)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

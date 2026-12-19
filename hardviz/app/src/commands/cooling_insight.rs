@@ -9,8 +9,8 @@
 //! 90-day and 1-year windows the daily rollup backs.
 
 use crate::models::cooling_insight::{
-  CoolingBandComparison, CoolingBaselineDelta, CoolingCovariateComparison,
-  CoolingDailyTrendPoint, CoolingFanTrend, CoolingLoadBand,
+  CoolingBandComparison, CoolingBaselineDelta, CoolingBaselinePeriod,
+  CoolingCovariateComparison, CoolingDailyTrendPoint, CoolingFanTrend, CoolingLoadBand,
   CoolingLoadTemperatureExplorer,
 };
 use crate::models::hardware_change::{
@@ -123,6 +123,19 @@ pub async fn get_cooling_covariate_comparison(
   cooling_insight_service::fetch_cooling_covariate_comparison(band.into())
     .await
     .map(Into::into)
+}
+
+/// Get every Baseline Period up to today (#2544), oldest first: the date of the Hardware Change that started it, or null for the period before the first change, and the cooling baseline it pinned, or null while it has none. The last one is the current period, the one every comparison reads.
+#[command]
+#[specta::specta]
+pub async fn get_cooling_baseline_periods(
+  app: tauri::AppHandle,
+) -> Result<Vec<CoolingBaselinePeriod>, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::cooling_insight_service;
+
+  ensure_database_available(&app)?;
+  cooling_insight_service::fetch_cooling_baseline_periods().await
 }
 
 /// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
