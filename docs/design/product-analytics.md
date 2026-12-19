@@ -871,6 +871,13 @@ Further rules:
   means short sessions are under-represented in the rates. Coverage above 1
   is a data-quality signal.
 - A rate whose census is below `k` is withheld.
+- No two published rates may let a reader derive a population below `k` by
+  subtraction. The `ProviderNotAnswered` breakdown for a period is withheld
+  while its schema-1 Windows census (the summed Windows census minus the
+  schema-2-or-later census) is between 1 and `k - 1`; otherwise the
+  `ProviderAvailable` rate and the breakdown together would expose the
+  outcome of that small schema-1 group. The `ProviderAvailable` rate is kept,
+  because it is the continuous series.
 
 ### Data quality
 
@@ -1087,7 +1094,7 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
 | Reason classes are typed at the source | Core tests: all-absent slots are `no_chip`; an unmatched responder is `unrecognized_*` by entry sequence; a refused profile is `refused` and a port, mutex, or exit failure is `access_failed`; a client without a sample is `service_unavailable`; the reason survives the sensor service protocol round trip; a discarded Super I/O path awaiting rediscovery is `pending`, and no other case moves between `pending`, `answered`, and `notAnswered` |
 | One outcome per provider (schema 2) | App unit test: a Windows complete set holds exactly one of `provider_available.<p>` and one `provider_not_answered.<p>.*` per provider; macOS and Linux sets hold neither. Service-repository test: a schema-2 Windows set with none or two of them is rejected with `400`, and a schema-1 batch is still accepted |
 | Consent version only for category changes | Service test: `granted` at version 2 with a schema version raised inside a Data Category keeps uploading; contract review checklist in both repositories applies the Data Category test |
-| Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day, OS family, and schema version, a batch without it does not; a rate is flag total over the census summed over schema versions, and a `ProviderNotAnswered` rate is reason total over the schema-2-or-later census; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
+| Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day, OS family, and schema version, a batch without it does not; a rate is flag total over the census summed over schema versions, and a `ProviderNotAnswered` rate is reason total over the schema-2-or-later census and is withheld when the schema-1 Windows census for the same period is between 1 and `k - 1`; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
 | Metric definitions | Service-repository test: per-dimension Active Installation rows sum to the period total; a cohort below `k` publishes no retention row; a retention value above 1 is published unclamped; quality counters record accepted batches, repeated ids, and each rejection reason |
 | Flags never combined | Service-repository test: the schema has no table with a per-installation flag row, and ingesting a batch leaves only per-flag totals |
 | Retention derived without linking | Service-repository test: two cohorts across three months produce the expected matrix from tokens that differ every month |
