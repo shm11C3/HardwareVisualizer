@@ -67,7 +67,11 @@ pub async fn select_established_baseline(
 }
 
 /// Pin `baseline` for the period after the change on `change_date`, unless
-/// that period already has one.
+/// that period already has one. Nothing is pinned when no Hardware Change
+/// holds `change_date` by the time the write runs: a move or delete that ran
+/// after the baseline was derived has already ended that period, and a pin
+/// left under its date would come back if a change were recorded there
+/// again.
 pub async fn insert_established_baseline(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -93,7 +97,8 @@ pub async fn insert_established_baseline(
           .execute(
             "INSERT INTO cooling_period_baseline
                (change_date, window_start_date, window_end_date, idle_temperature_avg, sample_minutes, established_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+             SELECT ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM hardware_changes WHERE date = ?)
              ON CONFLICT DO NOTHING",
             params![
               change_date.as_str(),
@@ -101,7 +106,8 @@ pub async fn insert_established_baseline(
               window_end.as_str(),
               idle_temperature_avg,
               sample_minutes,
-              established_at.as_str()
+              established_at.as_str(),
+              change_date.as_str()
             ],
           )
           .map_err(|error| {
@@ -159,7 +165,9 @@ pub async fn select_established_delta_baseline(
 }
 
 /// Pin `baseline` as the Thermal Delta Baseline of the period after the
-/// change on `change_date`, unless that period already has one.
+/// change on `change_date`, unless that period already has one. As with the
+/// cooling baseline, nothing is pinned once no Hardware Change holds
+/// `change_date`.
 pub async fn insert_established_delta_baseline(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -186,7 +194,8 @@ pub async fn insert_established_delta_baseline(
           .execute(
             "INSERT INTO cooling_period_delta_baseline
                (change_date, source, window_start_date, window_end_date, delta_temperature_avg, sample_minutes, established_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+             SELECT ?, ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM hardware_changes WHERE date = ?)
              ON CONFLICT DO NOTHING",
             params![
               change_date.as_str(),
@@ -195,7 +204,8 @@ pub async fn insert_established_delta_baseline(
               window_end.as_str(),
               delta_temperature_avg,
               sample_minutes,
-              established_at.as_str()
+              established_at.as_str(),
+              change_date.as_str()
             ],
           )
           .map_err(|error| {
