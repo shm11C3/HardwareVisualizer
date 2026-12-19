@@ -46,6 +46,9 @@ vi.mock("recharts", () => ({
   ReferenceLine: () => null,
   XAxis: () => null,
   YAxis: () => null,
+  // Without a chart there is no scale, so the marker labels draw nothing.
+  useXAxisScale: () => undefined,
+  usePlotArea: () => undefined,
 }));
 
 const row = (overrides: Partial<ThermalTimelineRow>): ThermalTimelineRow => ({

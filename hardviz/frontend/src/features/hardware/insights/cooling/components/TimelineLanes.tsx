@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Area,
@@ -31,6 +31,7 @@ import {
 } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import type { HardwareChange, TemperatureUnit } from "@/rspc/bindings";
 import {
+  HardwareChangeLabels,
   hardwareChangeMarkerLines,
   MARKER_LABEL_SPACE,
   type MarkerCopy,
@@ -53,10 +54,11 @@ export type LoadLaneMode = "usage" | "composition";
  * every lane.
  */
 type MarkerLabelling = {
-  rowCount: number;
-  rowIndex: ReadonlyMap<string, number>;
   copy: MarkerCopy;
   onSelect: (change: HardwareChange) => void;
+  /** The labelled lane's margin, with room for every tier of labels. */
+  margin: ReturnType<typeof labelledLaneMargin>;
+  onTierCountChange: (tiers: number) => void;
 };
 
 /** Every lane shares this id so Recharts keeps their cursors in step. */
@@ -67,11 +69,14 @@ const SHARED_TOOLTIP_WRAPPER_STYLE = { zIndex: 10 };
 
 /** Identical on both charts so the two plot areas line up horizontally. */
 const LANE_MARGIN = { top: 8, right: 8, bottom: 0, left: 0 } as const;
-/** The top lane's margin while it carries Hardware Change labels. */
-const LABELLED_LANE_MARGIN = {
+/**
+ * The top lane's margin while it carries Hardware Change labels: room for
+ * every tier of labels above the plot area.
+ */
+const labelledLaneMargin = (tiers: number) => ({
   ...LANE_MARGIN,
-  top: LANE_MARGIN.top + MARKER_LABEL_SPACE,
-} as const;
+  top: LANE_MARGIN.top + tiers * MARKER_LABEL_SPACE,
+});
 const AXIS_WIDTH = 44;
 
 const LOAD_LANE_DOMAIN: [number, number] = [0, 100];
@@ -415,7 +420,7 @@ const TemperatureLaneChart = ({
       <ComposedChart
         data={rows}
         syncId={TIMELINE_SYNC_ID}
-        margin={markers.length > 0 ? LABELLED_LANE_MARGIN : LANE_MARGIN}
+        margin={markers.length > 0 ? markerLabelling.margin : LANE_MARGIN}
       >
         <CartesianGrid horizontal vertical={false} />
         <XAxis dataKey="key" scale={xScale} hide />
@@ -445,7 +450,13 @@ const TemperatureLaneChart = ({
             ifOverflow="hidden"
           />
         )}
-        {hardwareChangeMarkerLines(markers, markerLabelling)}
+        {hardwareChangeMarkerLines(markers)}
+        <HardwareChangeLabels
+          markers={markers}
+          copy={markerLabelling.copy}
+          onSelect={markerLabelling.onSelect}
+          onTierCountChange={markerLabelling.onTierCountChange}
+        />
         <ChartTooltip
           filterNull={false}
           wrapperStyle={SHARED_TOOLTIP_WRAPPER_STYLE}
@@ -835,31 +846,39 @@ export const TimelineLanes = ({
     [rows],
   );
   const formatTick = (key: string) => labelByKey.get(key) ?? "";
+  const markerCopy = useMemo<MarkerCopy>(
+    () => ({
+      partName: (part) =>
+        t(`pages.insights.cooling.hardwareChange.parts.${part}`),
+      partCount: (count) =>
+        t("pages.insights.cooling.hardwareChange.marker.partCount", {
+          count,
+        }),
+      describe: (change, date, parts) =>
+        change.note == null
+          ? t("pages.insights.cooling.hardwareChange.marker.describe", {
+              date,
+              parts,
+            })
+          : t("pages.insights.cooling.hardwareChange.marker.describeWithNote", {
+              date,
+              parts,
+              note: change.note,
+            }),
+    }),
+    [t],
+  );
+  // How many tiers the labels took in the last layout; the labelled lane
+  // keeps room for that many above its plot (#2969).
+  const [labelTiers, setLabelTiers] = useState(1);
   const markerLabelling = useMemo<MarkerLabelling>(
     () => ({
-      rowCount: rows.length,
-      rowIndex: new Map(rows.map((row, index) => [row.key, index])),
-      copy: {
-        partName: (part) =>
-          t(`pages.insights.cooling.hardwareChange.parts.${part}`),
-        partCount: (count) =>
-          t("pages.insights.cooling.hardwareChange.marker.partCount", {
-            count,
-          }),
-        describe: (change, date, parts) =>
-          change.note == null
-            ? t("pages.insights.cooling.hardwareChange.marker.describe", {
-                date,
-                parts,
-              })
-            : t(
-                "pages.insights.cooling.hardwareChange.marker.describeWithNote",
-                { date, parts, note: change.note },
-              ),
-      },
+      copy: markerCopy,
       onSelect: onSelectMarker,
+      margin: labelledLaneMargin(labelTiers),
+      onTierCountChange: setLabelTiers,
     }),
-    [rows, t, onSelectMarker],
+    [markerCopy, onSelectMarker, labelTiers],
   );
 
   return (
@@ -955,7 +974,7 @@ export const TimelineLanes = ({
           syncId={TIMELINE_SYNC_ID}
           margin={
             ownsSharedTooltip && markers.length > 0
-              ? LABELLED_LANE_MARGIN
+              ? markerLabelling.margin
               : LANE_MARGIN
           }
         >
@@ -981,9 +1000,14 @@ export const TimelineLanes = ({
           />
           {/* Labelled here only when the temperature lane is not shown,
               the same rule as the shared tooltip. */}
-          {hardwareChangeMarkerLines(
-            markers,
-            ownsSharedTooltip ? markerLabelling : undefined,
+          {hardwareChangeMarkerLines(markers)}
+          {ownsSharedTooltip && (
+            <HardwareChangeLabels
+              markers={markers}
+              copy={markerLabelling.copy}
+              onSelect={markerLabelling.onSelect}
+              onTierCountChange={markerLabelling.onTierCountChange}
+            />
           )}
           {/* The shared tooltip belongs to the topmost lane that is
               actually mounted. Normally that is the temperature lane
