@@ -8,8 +8,10 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useBaselinePeriodChange } from "@/features/hardware/insights/cooling/hooks/useBaselinePeriodChange";
 import { useRetryCoolingBaselineDelta } from "@/features/hardware/insights/cooling/hooks/useCoolingReadRetry";
 import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
+import { formatHardwareChangeDate } from "@/features/hardware/insights/cooling/model/hardwareChanges";
 import {
   daysInclusive,
   type ObservationDisplay,
@@ -22,8 +24,23 @@ import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type {
   CoolingBaselineDelta,
   CoolingBaselineState,
+  HardwareChange,
   TemperatureUnit,
 } from "@/rspc/bindings";
+
+/**
+ * How the strip names a Hardware Change: its date and every part, as the
+ * marker's tooltip names them.
+ */
+const useChangeCopy = () => {
+  const { t } = useTranslation();
+  return (change: HardwareChange) => ({
+    date: formatHardwareChangeDate(change.date),
+    parts: change.parts
+      .map((part) => t(`pages.insights.cooling.hardwareChange.parts.${part}`))
+      .join(", "),
+  });
+};
 
 const TONE_DOT_CLASSES: Record<ObservationDisplay["tone"], string> = {
   muted: "bg-muted-foreground",
@@ -47,6 +64,8 @@ export const ObservationStrip = () => {
     baselineDeltaState.kind === "ready" ? baselineDeltaState.data : null;
   const hasError = baselineDeltaState.kind === "failed";
   const lifecycle = resolveBaselineLifecycle(baselineDelta?.baseline ?? null);
+  const periodChange = useBaselinePeriodChange();
+  const changeCopy = useChangeCopy();
 
   return (
     <section
@@ -70,20 +89,45 @@ export const ObservationStrip = () => {
           <Skeleton className="mt-2 h-3 w-1/3" />
         </div>
       )}
-      {lifecycle.kind === "establishing" && (
-        <p className="text-sm text-muted-foreground">
-          {t("pages.insights.cooling.observationStrip.establishing", {
-            qualifyingDays: lifecycle.qualifyingDays,
-            requiredDays: lifecycle.requiredDays,
-          })}
-        </p>
-      )}
+      {lifecycle.kind === "establishing" &&
+        (periodChange == null ? (
+          <p className="text-sm text-muted-foreground">
+            {t("pages.insights.cooling.observationStrip.establishing", {
+              qualifyingDays: lifecycle.qualifyingDays,
+              requiredDays: lifecycle.requiredDays,
+            })}
+          </p>
+        ) : (
+          // A Hardware Change started the period over (#2544): name it,
+          // and say why there is no comparison with what it replaced.
+          <div
+            className="space-y-0.5"
+            data-testid="cooling-observation-strip-after-change"
+          >
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "pages.insights.cooling.observationStrip.establishingAfterChange",
+                {
+                  qualifyingDays: lifecycle.qualifyingDays,
+                  requiredDays: lifecycle.requiredDays,
+                  ...changeCopy(periodChange),
+                },
+              )}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "pages.insights.cooling.observationStrip.notComparedAfterChange",
+              )}
+            </p>
+          </div>
+        ))}
       {lifecycle.kind === "ready" &&
         baselineDelta != null &&
         baselineDelta.baseline.status === "established" && (
           <EstablishedObservation
             baselineDelta={baselineDelta}
             baseline={baselineDelta.baseline}
+            periodChange={periodChange}
             temperatureUnit={settings.temperatureUnit}
           />
         )}
@@ -174,13 +218,17 @@ const AmbientAdjustedObservation = ({
 const EstablishedObservation = ({
   baselineDelta,
   baseline,
+  periodChange,
   temperatureUnit,
 }: {
   baselineDelta: CoolingBaselineDelta;
   baseline: Extract<CoolingBaselineState, { status: "established" }>;
+  /** The Hardware Change the baseline's period follows, if any (#2544). */
+  periodChange: HardwareChange | null;
   temperatureUnit: TemperatureUnit;
 }) => {
   const { t } = useTranslation();
+  const changeCopy = useChangeCopy();
   const { observation, recent, delta, sustainedDays } = baselineDelta;
   const unitSuffix = temperatureUnit === "C" ? "°C" : "°F";
 
@@ -247,11 +295,27 @@ const EstablishedObservation = ({
           right above it - the windows were NOT compared in that state. */}
       {display.kind !== "notComparable" && (
         <p className="text-xs text-muted-foreground">
-          {t("pages.insights.cooling.observationStrip.comparisonWindow", {
-            days: daysInclusive(recent.windowStartDate, recent.windowEndDate),
-            startDate: baseline.windowStartDate,
-            endDate: baseline.windowEndDate,
-          })}
+          {periodChange == null
+            ? t("pages.insights.cooling.observationStrip.comparisonWindow", {
+                days: daysInclusive(
+                  recent.windowStartDate,
+                  recent.windowEndDate,
+                ),
+                startDate: baseline.windowStartDate,
+                endDate: baseline.windowEndDate,
+              })
+            : t(
+                "pages.insights.cooling.observationStrip.comparisonWindowAfterChange",
+                {
+                  days: daysInclusive(
+                    recent.windowStartDate,
+                    recent.windowEndDate,
+                  ),
+                  startDate: baseline.windowStartDate,
+                  endDate: baseline.windowEndDate,
+                  ...changeCopy(periodChange),
+                },
+              )}
         </p>
       )}
 

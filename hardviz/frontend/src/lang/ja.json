@@ -483,12 +483,15 @@
         },
         "observationStrip": {
           "establishing": "ベースライン確立中 ({{qualifyingDays}} / {{requiredDays}} 日)",
+          "establishingAfterChange": "{{date}}のハードウェア変更（{{parts}}）後のベースラインを確立中 ({{qualifyingDays}} / {{requiredDays}} 日)",
+          "notComparedAfterChange": "新しいベースラインができるまで、変更前の構成とは比べません。変更でどう変わったかは、下の前後比較で見られます。",
           "notComparable": "比較不能 — 直近のアイドルサンプルが不足しています",
           "withinRange": "ベースラインからの持続的な上昇はありません({{delta}})",
           "loadFailed": "ベースライン比較の取得に失敗しました。",
           "sustainedMildRise": "アイドル時温度がベースラインより {{delta}} 高い状態が {{days}} 日間続いています",
           "sustainedLargeRise": "アイドル時温度がベースラインより {{delta}} 大幅に高い状態が {{days}} 日間続いています",
           "comparisonWindow": "直近 {{days}} 日 vs ベースライン {{startDate}}–{{endDate}} · 同等負荷条件での比較",
+          "comparisonWindowAfterChange": "直近 {{days}} 日 vs ベースライン {{startDate}}–{{endDate}}（{{date}}のハードウェア変更（{{parts}}）後） · 同等負荷条件での比較",
           "disclaimer": "室温・電源プラン・BIOS 設定・ソフトウェア構成の変化でも同じ傾向は生じます。この表示だけで部品の劣化を断定することはできません。",
           "ambientAdjusted": {
             "establishing": "周囲温度で補正したベースラインを確立中 ({{qualifyingDays}} / {{requiredDays}} 日)",
@@ -650,6 +653,7 @@
         "dataState": {
           "title": "データ状態",
           "establishing": "ベースライン確立中 ({{qualifyingDays}} / {{requiredDays}} 日)",
+          "establishingAfterChange": "ベースライン確立中 ({{qualifyingDays}} / {{requiredDays}} 日) · {{date}}のハードウェア変更の翌日から",
           "sampleMinutes": "ベースライン: {{baseline}} 分 / 直近: {{recent}} 分",
           "sampleMinutesWithBaselineWindow": "ベースライン: {{baseline}} 分 ({{baselineStart}}–{{baselineEnd}}) / 直近: {{recent}} 分",
           "temperatureSource": {
@@ -729,11 +733,11 @@
           "dialog": {
             "recordTitle": "ハードウェア変更を記録",
             "editTitle": "ハードウェア変更を編集",
-            "consequence": "タイムラインのこの日付に印が付きます。これまでの記録はそのまま残ります。",
+            "consequence": "タイムラインのこの日付に印が付き、冷却のベースラインは翌日から取り直しになります。これまでの記録はそのまま残ります。",
             "date": "日付",
             "dateOutOfRange": "{{earliest}}から{{latest}}までの日付を選んでください。",
             "dateTaken": "{{date}}にはすでに記録があります（{{parts}}）。その記録を編集するか、別の日付を選んでください。",
-            "addsToExisting": "{{date}}にはすでに記録があります（{{parts}}）。同じ日の変更は1件にまとめるので、選んだパーツはその記録に追加されます。",
+            "addsToExisting": "{{date}}にはすでに記録があります（{{parts}}）。同じ日の変更は1件にまとめるので、選んだパーツはその記録に追加されます。日付は変わらないので、ベースラインは取り直しになりません。",
             "editExisting": "代わりにこの記録を編集・削除する",
             "parts": "交換・変更したパーツ",
             "partsHint": "1つ以上選んでください。組み直したときは、変えたパーツをすべて選びます。",
@@ -743,6 +747,9 @@
             "cancel": "キャンセル",
             "delete": "この記録を削除",
             "deleteConfirm": "{{date}}の記録を削除しますか？元に戻すことはできません。",
+            "deleteConsequence": "ベースラインはこの変更の前のもの（{{start}}–{{end}}）に戻ります。この変更の前後比較は表示されなくなります。記録した温度の履歴は消えません。",
+            "deleteConsequenceNoBaseline": "ベースラインはこの変更の前の期間のものに戻ります。この変更の前後比較は表示されなくなります。記録した温度の履歴は消えません。",
+            "deleteConsequenceEarlier": "これより後の変更が記録されているので、今のベースラインは変わりません。この変更の後の日々は、その前の期間に含まれるようになります。この変更の前後比較は表示されなくなります。記録した温度の履歴は消えません。",
             "deleteConfirmButton": "削除する",
             "saveFailed": "ハードウェア変更を保存できませんでした。もう一度お試しください。",
             "deleteFailed": "ハードウェア変更を削除できませんでした。もう一度お試しください。",

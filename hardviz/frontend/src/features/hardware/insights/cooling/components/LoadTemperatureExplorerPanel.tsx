@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useEstablishingBaselineText } from "@/features/hardware/insights/cooling/hooks/useBaselinePeriodChange";
 import { useCoolingLoadTemperatureExplorer } from "@/features/hardware/insights/cooling/hooks/useCoolingLoadTemperatureExplorer";
 import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
@@ -134,6 +135,7 @@ const ExplorerBody = ({
   onRetry: () => void;
 }) => {
   const { t } = useTranslation();
+  const establishingText = useEstablishingBaselineText();
   const lifecycle = resolveBaselineLifecycle(explorer);
 
   if (hasError) {
@@ -158,10 +160,7 @@ const ExplorerBody = ({
   if (lifecycle.kind === "establishing") {
     return (
       <p className="text-sm text-muted-foreground">
-        {t("pages.insights.cooling.dataState.establishing", {
-          qualifyingDays: lifecycle.qualifyingDays,
-          requiredDays: lifecycle.requiredDays,
-        })}
+        {establishingText(lifecycle.qualifyingDays, lifecycle.requiredDays)}
       </p>
     );
   }

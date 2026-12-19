@@ -1,4 +1,3 @@
-import { atom } from "jotai";
 import { chartConfig } from "@/consts/chart";
 import type { CoolingArchivePeriod } from "@/features/hardware/insights/cooling/model/coolingPeriodRoute";
 import type { ArchiveTimelineSeries } from "@/features/hardware/insights/cooling/model/thermalTimeline";
@@ -6,11 +5,13 @@ import {
   coolingArchiveMinutesAtom,
   coolingDailyTrendDaysAtom,
 } from "@/features/hardware/store/coolingPeriod";
+import { baselinePeriodGenerationAtom } from "@/features/hardware/store/hardwareChanges";
 import { createSharedRead } from "@/features/hardware/store/sharedRead";
 import {
   type AmbientArchiveSeries,
   type ArchiveSeriesPoint,
   type CoolingBaselineDelta,
+  type CoolingBaselinePeriod,
   type CoolingDailyTrendPoint,
   type CoolingFanTrend,
   commands,
@@ -29,17 +30,40 @@ import { isError } from "@/types/result";
 
 /** The idle-baseline delta: the observation strip and the timeline's band. */
 export const coolingBaselineDeltaAtom = createSharedRead<
-  "current",
+  number,
   CoolingBaselineDelta
 >({
   // The baseline is a Core-owned fact about the current state, not a range
-  // the period selector drives, so it has no keyed input.
-  params: atom<"current">("current"),
+  // the period selector drives. A Hardware Change starts a new Baseline
+  // Period (#2544), so the read asks again after every Hardware Change write.
+  params: baselinePeriodGenerationAtom,
   fetch: async () => {
     const result = await commands.getCoolingBaselineDelta();
     if (isError(result)) {
       throw new Error(
         `Failed to fetch cooling baseline delta: ${result.error}`,
+      );
+    }
+    return result.data;
+  },
+});
+
+/**
+ * Every Baseline Period up to today, oldest first, with the cooling baseline
+ * each one pinned (#2544): the timeline draws each period's baseline over
+ * its own days, and the strip, the panels and the delete confirmation name
+ * the change the current period follows.
+ */
+export const coolingBaselinePeriodsAtom = createSharedRead<
+  number,
+  CoolingBaselinePeriod[]
+>({
+  params: baselinePeriodGenerationAtom,
+  fetch: async () => {
+    const result = await commands.getCoolingBaselinePeriods();
+    if (isError(result)) {
+      throw new Error(
+        `Failed to fetch cooling baseline periods: ${result.error}`,
       );
     }
     return result.data;

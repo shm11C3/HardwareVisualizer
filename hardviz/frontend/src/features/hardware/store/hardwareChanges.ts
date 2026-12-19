@@ -30,6 +30,15 @@ export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
 );
 
 /**
+ * How many Hardware Change writes this session has seen (#2544). A record,
+ * move or delete can start, move or end a Baseline Period, so every read of
+ * a baseline is keyed by it and asks again after a write. It is not keyed by
+ * the records themselves: Core already reads the current period on its own,
+ * so the first read of the records landing changes nothing to ask again for.
+ */
+export const baselinePeriodGenerationAtom = atom(0);
+
+/**
  * The dates of the recorded changes, as the comparison read's params: a
  * write that adds, moves or deletes a record refreshes the records, and the
  * comparisons follow. `null`, so nothing is asked, until the records are

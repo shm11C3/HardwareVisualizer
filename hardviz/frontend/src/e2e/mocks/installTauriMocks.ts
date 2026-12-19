@@ -38,6 +38,7 @@ import {
   sysInfoFixture,
 } from "@/e2e/fixtures/hardware";
 import {
+  baselinePeriodsAnswer,
   createHardwareChangeMockState,
   deleteHardwareChange,
   type HardwareChangeAmbientScenario,
@@ -294,6 +295,7 @@ const ARCHIVE_READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_cooling_covariate_comparison",
   "get_cooling_load_temperature_explorer",
   "get_cooling_baseline_delta",
+  "get_cooling_baseline_periods",
   "get_volume_capacity_history",
   "get_hardware_changes",
 ]);
@@ -1044,6 +1046,8 @@ const buildInvokeHandlers = (
     fixtureOverrides.coolingBaselineEstablishing
       ? coolingLoadTemperatureExplorerEstablishingFixture
       : coolingLoadTemperatureExplorerFixture,
+  // One entry per Baseline Period (#2544), from the recorded changes.
+  get_cooling_baseline_periods: () => baselinePeriodsAnswer(hardwareChanges),
   get_cooling_baseline_delta: () => {
     if (fixtureOverrides.coolingBaselineEstablishing) {
       return coolingBaselineDeltaEstablishingFixture;

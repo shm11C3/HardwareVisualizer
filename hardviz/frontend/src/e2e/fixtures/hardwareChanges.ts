@@ -1,4 +1,5 @@
 import type {
+  CoolingBaselinePeriod,
   CoolingLoadBand,
   HardwareChange,
   HardwareChangeAmbientReading,
@@ -153,6 +154,52 @@ export const deleteHardwareChange = (
   if (index < 0) return "notFound";
   state.changes.splice(index, 1);
   return "saved";
+};
+
+/** Baseline the period before the first change pins; the same window the
+ * established `get_cooling_baseline_delta` fixture reports. */
+const FIRST_PERIOD_BASELINE = {
+  idleTemperatureAvg: 32,
+  windowStartDate: "2025-11-01",
+  windowEndDate: "2025-11-14",
+};
+
+/** Idle temperature each later period pins, one degree lower per change. */
+const AFTER_CHANGE_BASELINE_STEP = 1;
+
+/**
+ * `get_cooling_baseline_periods`: the period before the first change, then
+ * one per recorded change up to today. A period pins its baseline once the
+ * seven days after its change have passed; a newer one is still
+ * establishing.
+ */
+export const baselinePeriodsAnswer = (
+  state: HardwareChangeMockState,
+): CoolingBaselinePeriod[] => {
+  const today = dayNumber(localDate(0));
+  const changes = sorted(state.changes).filter(
+    (change) => dayNumber(change.date) <= today,
+  );
+  return [
+    { changeDate: null, baseline: FIRST_PERIOD_BASELINE },
+    ...changes.map((change, index) => {
+      const first = dayNumber(change.date) + 1;
+      const last = first + WINDOW_DAYS - 1;
+      return {
+        changeDate: change.date,
+        baseline:
+          last < today
+            ? {
+                idleTemperatureAvg:
+                  FIRST_PERIOD_BASELINE.idleTemperatureAvg -
+                  (index + 1) * AFTER_CHANGE_BASELINE_STEP,
+                windowStartDate: dayText(first),
+                windowEndDate: dayText(last),
+              }
+            : null,
+      };
+    }),
+  ];
 };
 
 /** Which ambient reading the mocked comparisons carry
