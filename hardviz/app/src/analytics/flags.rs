@@ -254,7 +254,6 @@ mod tests {
       MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite),
       MotherboardNotAnswered::Refused,
       MotherboardNotAnswered::AccessFailed,
-      MotherboardNotAnswered::RediscoveryPending,
     ];
 
     for cpu in cpu_reasons {

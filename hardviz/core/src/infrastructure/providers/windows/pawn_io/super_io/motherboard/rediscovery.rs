@@ -535,7 +535,7 @@ mod tests {
   };
   use super::test_support::{BusEvent, TestBackend};
   use super::*;
-  use crate::models::MotherboardNotAnswered;
+  use crate::models::{AttemptResult, MotherboardNotAnswered};
 
   // --- A slot-aware fake bus -------------------------------------------------
 
@@ -1707,7 +1707,10 @@ mod tests {
     assert_eq!(failure, MotherboardSensorError::NoChip);
     assert!(failure.is_unsupported());
     assert!(!failure.offers_pawnio_guidance());
-    assert_eq!(failure.not_answered(), MotherboardNotAnswered::NoChip);
+    assert_eq!(
+      failure.attempt_result(),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::NoChip)
+    );
   }
 
   #[test]
@@ -1780,7 +1783,10 @@ mod tests {
     let failure = first_failure(&fixture);
 
     assert!(!failure.is_unsupported(), "{failure}");
-    assert_eq!(failure.not_answered(), MotherboardNotAnswered::AccessFailed);
+    assert_eq!(
+      failure.attempt_result(),
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
+    );
   }
 
   #[test]
@@ -1788,20 +1794,20 @@ mod tests {
     let reason = |setup: &dyn Fn(&Fixture)| {
       let fixture = Fixture::new();
       setup(&fixture);
-      first_failure(&fixture).not_answered()
+      first_failure(&fixture).attempt_result()
     };
 
     assert_eq!(
       reason(&|fixture| fixture.slot(0).fail_id_read.set(true)),
-      MotherboardNotAnswered::AccessFailed
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
     assert_eq!(
       reason(&|fixture| fixture.slot(0).fail_nuvoton_entry.set(true)),
-      MotherboardNotAnswered::AccessFailed
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
     assert_eq!(
       reason(&|fixture| fixture.slot(0).fail_nuvoton_exit.set(true)),
-      MotherboardNotAnswered::AccessFailed
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
     assert_eq!(
       reason(&|fixture| {
@@ -1809,11 +1815,11 @@ mod tests {
         fixture.slot(0).ite_only.set(true);
         fixture.slot(0).fail_ite_exit.set(true);
       }),
-      MotherboardNotAnswered::AccessFailed
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
     assert_eq!(
       reason(&|fixture| fixture.mutex_times_out(true)),
-      MotherboardNotAnswered::AccessFailed
+      AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed)
     );
   }
 }

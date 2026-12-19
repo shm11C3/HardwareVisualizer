@@ -16,8 +16,8 @@ use super::nuvoton::{
 };
 use super::nuvoton_supply_voltage::SupplyVoltageRuns;
 use crate::models::{
-  FanSpeedStatus, MotherboardFanSpeed, MotherboardNotAnswered, MotherboardSensorSample,
-  MotherboardTemperature, SensorSupport, SuperIoIdentification,
+  AttemptResult, FanSpeedStatus, MotherboardFanSpeed, MotherboardNotAnswered,
+  MotherboardSensorSample, MotherboardTemperature, SensorSupport, SuperIoIdentification,
 };
 use crate::{log_debug, log_warn};
 
@@ -164,9 +164,17 @@ impl MotherboardSensorError {
     matches!(self, Self::NoChip | Self::UnrecognizedChip(_))
   }
 
-  /// Why the attempt did not answer, from the variant that recorded it.
-  pub(crate) fn not_answered(&self) -> MotherboardNotAnswered {
-    match self {
+  /// The attempt result the variant records. A path discarded without a
+  /// failure is pending: no attempt has run since the discard.
+  pub(crate) fn attempt_result(&self) -> AttemptResult<MotherboardNotAnswered> {
+    match self.not_answered() {
+      Some(reason) => AttemptResult::NotAnswered(reason),
+      None => AttemptResult::Pending,
+    }
+  }
+
+  fn not_answered(&self) -> Option<MotherboardNotAnswered> {
+    Some(match self {
       Self::NoChip => MotherboardNotAnswered::NoChip,
       Self::UnrecognizedChip(sequence) => {
         MotherboardNotAnswered::UnrecognizedChip(*sequence)
@@ -181,8 +189,8 @@ impl MotherboardSensorError {
       | Self::Mutex(_)
       | Self::AccessFailed(_)
       | Self::ExitUnconfirmed { .. } => MotherboardNotAnswered::AccessFailed,
-      Self::RediscoveryPending => MotherboardNotAnswered::RediscoveryPending,
-    }
+      Self::RediscoveryPending => return None,
+    })
   }
 
   /// Whether PawnIO install or permission guidance may explain this failure.
@@ -3762,15 +3770,25 @@ mod tests {
           .exit_unconfirmed(),
         MotherboardNotAnswered::AccessFailed,
       ),
-      (
-        MotherboardSensorError::RediscoveryPending,
-        MotherboardNotAnswered::RediscoveryPending,
-      ),
     ];
 
     for (error, expected) in cases {
-      assert_eq!(error.not_answered(), expected, "{error}");
+      assert_eq!(
+        error.attempt_result(),
+        AttemptResult::NotAnswered(expected),
+        "{error}"
+      );
     }
+  }
+
+  /// A path discarded without a failure has had no attempt since, so it is
+  /// pending, not a not-answered attempt.
+  #[test]
+  fn a_discarded_path_without_a_failure_is_pending() {
+    assert_eq!(
+      MotherboardSensorError::RediscoveryPending.attempt_result(),
+      AttemptResult::Pending
+    );
   }
 
   #[test]

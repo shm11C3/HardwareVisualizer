@@ -18,11 +18,13 @@ pub enum ProviderAttemptOutcome<R> {
   NotAnswered(R),
 }
 
-/// A finished attempt, as the sensor service reports it. It has no pending
-/// state: only the client, which has not heard from the service yet, is
-/// pending.
+/// An attempt as the sensor service reports it. `Pending` means no attempt
+/// has run since the sampler or its path was recreated, for example a path
+/// discarded without a failure while the next discovery is not due yet. The
+/// client is also pending before it has heard from the service at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttemptResult<R> {
+  Pending,
   Answered,
   NotAnswered(R),
 }
@@ -30,6 +32,7 @@ pub enum AttemptResult<R> {
 impl<R> From<AttemptResult<R>> for ProviderAttemptOutcome<R> {
   fn from(result: AttemptResult<R>) -> Self {
     match result {
+      AttemptResult::Pending => Self::Pending,
       AttemptResult::Answered => Self::Answered,
       AttemptResult::NotAnswered(reason) => Self::NotAnswered(reason),
     }
@@ -66,9 +69,6 @@ pub enum MotherboardNotAnswered {
   /// A profile matched or a chip answered, but PawnIO port access, the ISA
   /// mutex, a chip-ID read or a configuration exit failed.
   AccessFailed,
-  /// A path was discarded while the session had no failure, and the next
-  /// discovery attempt is not due yet. No failure was retained to classify.
-  RediscoveryPending,
 }
 
 /// Why the PawnIO CPU package temperature attempt did not answer.
@@ -81,6 +81,7 @@ pub enum CpuTemperatureNotAnswered {
   PawnIoUnavailable,
   /// No PawnIO CPU temperature path applies to this CPU.
   UnsupportedCpu,
-  /// A path applied, but a gate query or a register read failed.
+  /// A path applied or could not be ruled out, but a gate query or a register
+  /// read failed.
   AccessFailed,
 }

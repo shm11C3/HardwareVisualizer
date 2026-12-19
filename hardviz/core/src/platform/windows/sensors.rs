@@ -201,7 +201,7 @@ pub(crate) fn motherboard_attempt_result(
 ) -> AttemptResult<MotherboardNotAnswered> {
   match sample {
     Ok(_) => AttemptResult::Answered,
-    Err(error) => AttemptResult::NotAnswered(error.not_answered()),
+    Err(error) => error.attempt_result(),
   }
 }
 
@@ -364,6 +364,17 @@ mod tests {
   }
 
   #[test]
+  fn a_pending_service_result_is_a_pending_outcome() {
+    assert_eq!(
+      provider_attempt_outcome(
+        Ok(AttemptResult::<MotherboardNotAnswered>::Pending),
+        MotherboardNotAnswered::ServiceUnavailable,
+      ),
+      ProviderAttemptOutcome::Pending
+    );
+  }
+
+  #[test]
   fn a_service_result_reaches_the_outcome_unchanged() {
     let refused = AttemptResult::NotAnswered(MotherboardNotAnswered::Refused);
     assert_eq!(
@@ -411,6 +422,19 @@ mod tests {
 
     for attempt in attempts {
       let result = motherboard_attempt_result(&attempt);
+      // Only a path discarded without a failure is pending; every other
+      // error is a finished, not-answered attempt.
+      let discarded = matches!(attempt, Err(MotherboardSensorError::RediscoveryPending));
+      assert_eq!(
+        matches!(result, AttemptResult::Pending),
+        discarded,
+        "{result:?}"
+      );
+      assert_eq!(
+        matches!(result, AttemptResult::NotAnswered(_)),
+        attempt.is_err() && !discarded,
+        "{result:?}"
+      );
       let collection = motherboard_collection_from_readout(MotherboardSensorReadout {
         sample: attempt,
         fan_support: SensorSupport::Unknown,
