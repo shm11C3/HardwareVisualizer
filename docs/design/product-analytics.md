@@ -171,9 +171,12 @@ Transitions, all through the settings service:
 | `granted` with `consentVersion < CURRENT` | app start | treated as not granted: no upload, and the consent dialog asks again (its grant is the renew transition) |
 | `declined` with `consentVersion < CURRENT` | app start | stays declined and is not asked again |
 
-A declined installation is never re-prompted. A contract expansion widens what
-a granted user shares, so they must agree again; it does not change what a
-declined user shares, which is nothing. The Settings section stays available
+A declined installation is never re-prompted. A consent version change, which
+from version 2 means a new or finer Data Category or a change to the
+never-sent list or flag storage, widens what a granted user shares, so they
+must agree again; it does not change what a declined user shares, which is
+nothing. A value added inside an existing category keeps the consent version
+and asks no one again (see [Data Categories and versions](#data-categories-and-versions)). The Settings section stays available
 for both. This follows DP-06: the explicit choice survives until the user
 changes it.
 
