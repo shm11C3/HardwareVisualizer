@@ -116,7 +116,7 @@ _Avoid_: active installations (as a flag denominator), flag total, sample size
 | Consent enforcement, counters, State Flag sampling, tokens, batching, transport, lifecycle | App, new `hardviz/app/src/analytics/` module and one managed service | RFC section 3; Core stays Tauri-independent and never learns that analytics exists |
 | Product Event and State Flag vocabulary | App Rust enums; the event enum is exported through the generated bindings, the flag enum is App-internal | The enums are the allowlist; the frontend cannot invent a name and never sees flags |
 | Vendor-class and provider-availability mapping | App analytics module, reading App-side hardware DTOs and the optional sensor provider outcomes Core publishes in `MetricsSnapshot` | Hardware knowledge stays out of Core utilities; Core exposes facts, App classifies them for the wire |
-| Optional sensor provider attempt outcome | Core collector, one field of `MetricsSnapshot` | A hardware fact Core already computes before ACPI fallback and guidance suppression; see [Provider outcome source](#provider-outcome-source) |
+| Optional sensor provider attempt outcome and not-answered reason class | Core collector, one field of `MetricsSnapshot`; the reason class is determined where the failure occurs, in the sensor service or its client | A hardware fact Core already computes before ACPI fallback and guidance suppression; see [Provider outcome source](#provider-outcome-source) |
 | Recording a Product Event | Frontend app layer (screen views) and feature hooks (capabilities) through one shared hook | Features stay unaware of transport; ADR 0027 layers hold |
 | Consent surface | Frontend: one startup dialog in `hardviz/frontend/src/app/` and one Settings section | Same arbitration as the other first-run dialogs |
 | Data contract and privacy notice | `docs/user/product-analytics.md` and `.ja.md` | Published by the website; the consent surface links to it |
@@ -174,6 +174,41 @@ a granted user shares, so they must agree again; it does not change what a
 declined user shares, which is nothing. The Settings section stays available
 for both. This follows DP-06: the explicit choice survives until the user
 changes it.
+
+### Data Categories and versions
+
+From consent version 2, consent covers the Data Categories the public
+contract lists, not each value
+([ADR 0028](../adr/0028-opt-in-product-analytics.md), decision 2):
+
+| Data Category | Contents |
+| --- | --- |
+| Installation counting | Schema and consent versions, app version, OS family, CPU architecture, Consent Cohort, day and month tokens, batch id |
+| Screen and capability use | Product Event counters |
+| Settings in use | `FeatureOn`, `Navigation`, `PerformanceView` |
+| Hardware vendor class | `CpuVendor`, `GpuVendor` |
+| Sensor provider outcome | `ProviderAvailable`, and `ProviderNotAnswered` reason classes |
+
+The two version fields move separately:
+
+- `schemaVersion` rises with every contract change, including a value added
+  inside a Data Category. The Worker accepts each published schema version
+  that some supported release still sends, and validates a batch against its
+  own version.
+- `consentVersion` rises only when a Data Category is added or made finer,
+  or when the never-sent list or the flag storage rules change. A value is
+  inside a category when it is another unit variant of the same kind the
+  category already lists: a new screen, feature, vendor class, provider, or
+  reason class. A model name, version number, identifier, number, free text,
+  new batch field or dimension, or a cross between flags is finer and needs
+  renewed consent. A reviewer applies this test to every contract change,
+  in this repository and in the service repository.
+- A value inside a category is listed in the public contract's changelog,
+  in both languages, before any release sends it.
+
+`CURRENT_CONSENT_VERSION = 2` brings the category wording itself, so an
+installation granted at version 1, which was promised a new question for
+any addition, renews once and then follows the category rule.
 
 The seed never reaches the frontend. The wire DTO carries only
 `consent`, `consentVersion`, and `currentConsentVersion` (the same shape as
@@ -293,11 +328,36 @@ GpuVendor(GpuVendor)
   GpuVendor = Nvidia | Amd | Intel | Apple | Other
 ProviderAvailable(Provider)
   Provider = PawnIoCpu | SuperIo
+ProviderNotAnswered(NotAnswered)                      contract v2
+  NotAnswered = PawnIoCpu(CpuReason) | SuperIo(SuperIoReason)
+    CpuReason     = ServiceUnavailable | PawnIoUnavailable
+                  | UnsupportedCpu | AccessFailed
+    SuperIoReason = ServiceUnavailable | PawnIoUnavailable | NoChip
+                  | UnrecognizedNuvotonLineage | UnrecognizedIte
+                  | Refused | AccessFailed
 ```
 
 Wire names are `feature_on.<feature>`, `navigation.<layout>`,
 `view.performance.<view>`, `hardware.cpu_vendor.<vendor>`,
-`hardware.gpu_vendor.<vendor>`, and `provider_available.<provider>`.
+`hardware.gpu_vendor.<vendor>`, `provider_available.<provider>`, and
+`provider_not_answered.<provider>.<reason>`.
+
+Reason classes name the stage of the attempt that failed, never the chip:
+
+| Reason | Meaning |
+| --- | --- |
+| `service_unavailable` | No sample reached the client: the sensor service is not installed, not reachable, or speaks another protocol version |
+| `pawnio_unavailable` | The PawnIO driver or the module the provider needs is missing, cannot be opened, or is denied |
+| `unsupported_cpu` | No PawnIO CPU temperature path applies to this processor |
+| `no_chip` | Every Super I/O configuration slot returned an absent chip ID |
+| `unrecognized_nuvoton_lineage`, `unrecognized_ite` | A chip answered that configuration entry sequence, and no profile matched it |
+| `refused` | A profile matched, and firmware or hardware state read through PawnIO refused the path |
+| `access_failed` | A path applied, and port access, the ISA mutex, a chip-ID read, a configuration exit, or the read itself failed |
+
+The entry sequence is what Core observed, so `unrecognized_*` is a class of
+the configuration interface, not a vendor guess from the chip ID. There is no
+`unknown` reason: an older sensor service fails the protocol version check
+and is `service_unavailable`.
 
 Flag rules:
 
@@ -329,7 +389,9 @@ Flag rules:
   counted as "off".
 - Only `true` is reported, inside a complete set. Within a complete set an
   absent `FeatureOn` flag means "not on" and an absent `ProviderAvailable`
-  flag means "attempted and did not answer". `Navigation`, `PerformanceView`,
+  flag means "attempted and did not answer". From contract v2 a Windows set
+  carries, per provider, exactly one of `provider_available.<provider>` and
+  one `provider_not_answered.<provider>.<reason>`. `Navigation`, `PerformanceView`,
   and `CpuVendor` are exclusive groups: a complete set carries exactly one
   variant of each. `GpuVendor` is a multi-valued group: each vendor present
   on the machine is its own flag, so a machine with an integrated and a
@@ -352,9 +414,9 @@ Flag rules:
   logged nor stored. A cross such as "Archive off and Tray Widget on" is not
   answerable, by design; the question v1 answers is which features are
   unused, not which users combine them.
-- `ProviderAvailable` reports that a provider was attempted and answered.
-  It says nothing about which chip or which failure; that depth belongs to
-  the compatibility report.
+- `ProviderAvailable` reports that a provider was attempted and answered;
+  `ProviderNotAnswered` names the stage at which it did not. Neither says
+  which chip or which error; that depth belongs to the compatibility report.
 
 ### Provider outcome source
 
@@ -384,10 +446,13 @@ motherboard sensors, both Windows only), whether its latest attempt is
 `pending`, `answered`, or `notAnswered`. Core computes it where it already
 knows it, before the ACPI merge and before guidance suppression. `pending`
 covers a service connection in progress and a provider not sampled yet;
-`answered` means the attempt returned a reading; `notAnswered` covers a
-missing or incompatible service, a missing driver or module, and an
-unsupported chip alike. The Rust shape is settled in that slice with its
-tests.
+`answered` means the attempt returned a reading; `notAnswered` carries the
+provider's reason class from [Contract v1](#contract-v1-product-events-and-state-flags).
+The reason is typed where the failure occurs: the client knows
+`service_unavailable`, and the sensor service knows the rest and sends it
+over the sensor service protocol. No reason is derived from message text,
+and adding the reason does not move any attempt between `pending`,
+`answered`, and `notAnswered`.
 
 The App maps it: provider sources are settled when no provider is `pending`;
 `provider_available.pawnio_cpu` is set when CPU package temperature is
@@ -396,11 +461,12 @@ The App maps it: provider sources are settled when no provider is `pending`;
 
 No flag for the sensor service itself is added. The service is the only
 PawnIO path, so `ProviderAvailable` already reports whether the service,
-PawnIO, and the chip work together, and `feature_on.elevated_startup_mode`
-reports how many installations still start elevated, which is what the
-migration question needs. Telling "service missing" from "chip unsupported"
-would need either a service status read at seal time, which ADR 0029 keeps
-out of automatic paths, or a reason dimension the contract does not allow.
+PawnIO, and the chip work together, `provider_not_answered.*.service_unavailable`
+reports when the service is the missing piece, and
+`feature_on.elevated_startup_mode` reports how many installations still start
+elevated, which is what the migration question needs. The reason comes from
+the attempt Core already made, so no service status read is added at seal
+time, which ADR 0029 keeps out of automatic paths.
 
 ### Local aggregation and Installation Tokens
 
@@ -639,8 +705,9 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   published list, `day` within two days of the Worker's UTC date,
   `cohortMonth` not after `installation.month` and not before the service
   went live. A `flags` array must hold exactly one variant of each exclusive
-  group, and `provider_available.*` is valid only with
-  `osFamily = windows`. Every counter `count` is between 1 and a
+  group, and `provider_available.*` and `provider_not_answered.*` are valid
+  only with `osFamily = windows`; from schema version 2 a Windows set holds
+  exactly one of them per provider. Every counter `count` is between 1 and a
   published per-batch maximum. The body must be declared
   `application/json`: browsers send `text/plain`, form, and multipart bodies
   cross-origin without a preflight, so this keeps web pages from making their
@@ -747,9 +814,10 @@ persistent identifier ADR 0028 rejects:
 - Exit is anything that stops accepted uploads: uninstalling, not running in
   the month, opting out, a settings reset, a re-grant (which moves the
   installation to a new cohort), a blocked network, or a replaced machine.
-- A contract version change pauses every installation until it renews, and
-  installations that never renew leave their cohort. Months with a version
-  change are labeled in the retention table.
+- A consent version change pauses every installation until it renews, and
+  installations that never renew leave their cohort. Months with a consent
+  version change are labeled in the retention table. A schema version change
+  inside a Data Category pauses nothing.
 - The own month is partial, from the grant day; later months are whole.
 - The ratio is not clamped. A cohort whose own-month batch was lost can be
   counted later, so a value above 1 is possible in a small cohort and is
@@ -774,6 +842,7 @@ stores.
 | `Navigation`, `PerformanceView`, `CpuVendor` (exclusive) | Variant total / census; the shares sum to 1 | None; every census entry has exactly one variant |
 | `GpuVendor` (multi-valued) | Installations with at least one GPU of that vendor / census | `1 - rate` is "no GPU of that vendor"; the shares can sum to more than 1, and no "no GPU" share is derived |
 | `ProviderAvailable` (independent, Windows only) | Flag total / Windows census | `1 - rate` is "attempted and did not answer"; no rate exists for other OS families |
+| `ProviderNotAnswered` (per provider with `ProviderAvailable`, Windows only, schema 2) | Reason total / Windows census of schema-2 batches | With the provider's `ProviderAvailable` share the reasons sum to 1; schema-1 batches carry no reason, so their days are read only for `ProviderAvailable` |
 
 Active Installations are never the denominator. A day's count includes
 installations whose complete flag set never arrived: a session that ended
@@ -978,8 +1047,16 @@ which chips those are. Neither needs the other to ship.
   in Settings.
 - **`ProviderAvailable` for Linux `smartctl` and `intel_gpu_top`.** Rejected
   for v1. Their availability is decided per command rather than probed once,
-  so a daily sampled fact would not say what a reader expects. Adding them
-  later is a contract expansion with renewed consent.
+  so a daily sampled fact would not say what a reader expects. A provider is
+  a value inside the sensor provider outcome category, so adding them later
+  needs a changelog entry, not renewed consent.
+- **An `answered` value in the reason group, replacing `ProviderAvailable`.**
+  Rejected. It would rename a published series for no new information;
+  keeping `ProviderAvailable` and adding only not-answered reasons keeps the
+  v1 series continuous.
+- **An `unknown` reason for older sensor services.** Rejected. The sensor
+  service protocol version must match exactly, so an older service is
+  already `service_unavailable`.
 
 ## Verification
 
@@ -999,6 +1076,9 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
 | Flags once per day | Unit test: with a persisted `reportedDay`, a simulated restart in the same UTC day seals a batch without flags; the next UTC day seals them again; a clock earlier than `reportedDay` seals no flags; a failed `reportedDay` write seals the batch without flags |
 | Flag set complete or absent | Unit test: while a Windows provider outcome is `pending`, a sealed batch has no `flags` field and `reportedDay` is unchanged; once both are `answered` or `notAnswered`, the next batch carries exactly one variant of each exclusive group; on macOS and Linux no `provider_available` flag is ever sealed |
 | Provider outcome is a Core fact | Core test: a service still connecting reports `pending`; a missing service reports `notAnswered` for both providers even when ACPI supplies the headline CPU temperature; a recognized ITE chip with temperatures and unsupported fans reports motherboard `answered`; an acknowledged guidance key does not change the outcome |
+| Reason classes are typed at the source | Core tests: all-absent slots are `no_chip`; an unmatched responder is `unrecognized_*` by entry sequence; a refused profile is `refused` and a port, mutex, or exit failure is `access_failed`; a client without a sample is `service_unavailable`; the reason survives the sensor service protocol round trip; no existing case moves between `pending`, `answered`, and `notAnswered` |
+| One outcome per provider (schema 2) | App unit test: a Windows complete set holds exactly one of `provider_available.<p>` and one `provider_not_answered.<p>.*` per provider; macOS and Linux sets hold neither. Service-repository test: a schema-2 Windows set with none or two of them is rejected with `400`, and a schema-1 batch is still accepted |
+| Consent version only for category changes | Service test: `granted` at version 2 with a schema version raised inside a Data Category keeps uploading; contract review checklist in both repositories applies the Data Category test |
 | Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day and OS family, a batch without it does not; a rate is flag total over census; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
 | Metric definitions | Service-repository test: per-dimension Active Installation rows sum to the period total; a cohort below `k` publishes no retention row; a retention value above 1 is published unclamped; quality counters record accepted batches, repeated ids, and each rejection reason |
 | Flags never combined | Service-repository test: the schema has no table with a per-installation flag row, and ingesting a batch leaves only per-flag totals |

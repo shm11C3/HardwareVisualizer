@@ -6,6 +6,10 @@ RFC: [#2014](https://github.com/shm11C3/HardwareVisualizer/issues/2014).
 Design: [`docs/design/product-analytics.md`](../design/product-analytics.md).
 Hardware depth is handled separately by the Hardware Compatibility Report,
 [#2500](https://github.com/shm11C3/HardwareVisualizer/issues/2500).
+Amended for contract version 2
+([#3148](https://github.com/shm11C3/HardwareVisualizer/issues/3148)):
+consent covers published Data Categories (decision 2), and sensor provider
+outcomes carry a closed not-answered reason class (decisions 3 and 4).
 
 This record is the public decision and advance notice the RFC asks for. The
 merge date of the pull request that added this file is **T0**: 2026-11-03,
@@ -45,20 +49,36 @@ publicly reviewed exception rather than an implementation detail.
 2. **Consent is a versioned, App-owned Application Preference.** It is
    persisted in `settings.json` through typed Rust IPC. Grant and decline have
    equal visual weight, and closing the consent dialog without choosing counts
-   as decline. Widening the data contract requires a new consent version and
-   renewed explicit consent from granted installations; a declined
-   installation is never asked again, and the Settings switch stays available
-   to both. A generic announcement acknowledgement is never reused as consent.
+   as decline. A generic announcement acknowledgement is never reused as
+   consent. From consent version 2, consent covers the **Data Categories**
+   the public contract lists, not each enumerated value:
+   - Adding a value inside a published Data Category, for example a new
+     screen, feature, vendor class, provider, or not-answered reason class,
+     keeps the consent version. It raises the schema version and is listed
+     in the public contract's changelog before any release sends it.
+   - Adding a Data Category, making one finer, or changing what is never
+     sent or how flags are stored raises the consent version and asks
+     granted installations again. Finer means a new kind of value inside a
+     category, such as a model name, a version number, an identifier, a
+     number, free text, a new batch field or dimension, or a cross between
+     flags.
+   - A declined installation is never asked again, and the Settings switch
+     stays available to both.
+   An installation that granted consent version 1 agreed to be asked about
+   any addition, so the category rule applies to it only after it renews
+   at version 2.
 3. **Contract v1 sends aggregates only.** A batch carries the schema and
    consent versions, app version, OS family, CPU architecture, the Consent
    Cohort (the UTC month consent was granted), rotating per-UTC-day and
    per-UTC-month Installation Tokens, enumerated Product Event counters, and
    enumerated true-only daily State Flags (features switched on, navigation
    layout, Performance View, CPU and GPU vendor class, sensor provider
-   availability). It never carries names, hostnames, account identifiers, IP
-   as a payload field, MAC addresses, serial numbers, device IDs, model names,
-   process or window names, paths, logs, stack traces, free-form text, raw
-   hardware readings, exact timestamps, locale, or location. Tokens derive
+   availability, and from contract version 2 the closed reason class of a
+   sensor provider attempt that did not answer). It never carries names,
+   hostnames, account identifiers, IP as a payload field, MAC addresses,
+   serial numbers, device IDs, model names, process or window names, paths,
+   logs, stack traces, free-form text, raw hardware readings, exact
+   timestamps, locale, or location. Tokens derive
    from a random local seed generated at grant; the seed never leaves the
    machine, no token can be turned back into it or computed from another
    token, and there is no persistent installation identifier. The month token
@@ -71,9 +91,10 @@ publicly reviewed exception rather than an implementation detail.
    Product Events through generated Tauri commands; the App crate enforces
    consent on every event, owns aggregation, batching, transport, timeouts,
    and lifecycle. Core never learns that analytics exists; its only change is
-  to publish whether each optional sensor provider's attempt answered, a
-  hardware fact the State Flags classify (see the design's provider outcome
-  source).
+   to publish whether each optional sensor provider's attempt answered and,
+   when it did not, the closed reason class Core determined where the
+   failure occurred, a hardware fact the State Flags classify (see the
+   design's provider outcome source).
    Upload failure never blocks or fails startup, monitoring, shutdown, or any
    product capability.
 5. **The service is a separate public repository.** A Cloudflare Worker with
@@ -109,6 +130,16 @@ publicly reviewed exception rather than an implementation detail.
   The Hardware Compatibility Report (#2500) carries them in the open instead.
 - **Raw events from React.** Rejected by the RFC: it weakens consent
   enforcement and auditability.
+- **Renewed consent for every added value.** Replaced at consent version 2.
+  Each renewal pauses every granted installation until its user agrees again
+  and drops those who never do, so a new screen or a new reason class cost
+  more data than it gained. A value inside a published Data Category tells
+  the user nothing new about the kind of data sent; the changelog and schema
+  version keep each addition auditable.
+- **Chip identifiers or error text as the not-answered reason.** Rejected.
+  They are model-level depth and free text. The closed reason class says
+  which stage of the attempt failed; the Hardware Compatibility Report
+  carries the chip.
 
 ## Consequences
 
@@ -124,5 +155,10 @@ publicly reviewed exception rather than an implementation detail.
 - The README's "no telemetry" wording is replaced before any analytics-capable
   binary exists, so the notice period starts from documentation, not from a
   release.
-- Hardware depth (chip identifiers, failure detail) stays out of analytics by
-  design and is served by the user-posted Hardware Compatibility Report.
+- Hardware depth (chip identifiers, error text, which chip failed) stays out
+  of analytics by design and is served by the user-posted Hardware
+  Compatibility Report. The not-answered reason class is a closed enum of
+  attempt stages, not failure detail.
+- Consent version 2 pauses every installation granted at version 1 until it
+  renews; that month is labeled in the retention table. Later additions
+  inside a Data Category do not pause uploads.
