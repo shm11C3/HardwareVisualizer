@@ -176,6 +176,18 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
     panic!("the new period pinned its baseline");
   };
   assert_eq!(pinned.idle_temperature_avg, 32.0);
+  // Each period keeps its own pinned baseline, oldest first.
+  let periods = baseline_period::load_period_baselines().await.unwrap();
+  assert_eq!(
+    periods
+      .iter()
+      .map(|entry| (entry.period, entry.baseline.map(|b| b.idle_temperature_avg)))
+      .collect::<Vec<_>>(),
+    vec![
+      (BaselinePeriod::FromHistoryStart, Some(40.0)),
+      (BaselinePeriod::AfterChange(change_date), Some(32.0)),
+    ]
+  );
 
   // --- Deleting the change gives the present back to the first period,
   // with the baseline it pinned. ---
@@ -186,6 +198,13 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
     BaselinePeriod::FromHistoryStart
   );
   assert_eq!(established_temperature(&restored), Some(40.0));
+  assert_eq!(
+    baseline_period::load_period_baselines()
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
 
   // --- Moving a change re-derives its period from the new date. ---
   hardware_change::record(cooler_change(change_date))

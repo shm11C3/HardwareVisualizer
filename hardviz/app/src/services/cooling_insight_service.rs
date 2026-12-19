@@ -85,6 +85,23 @@ pub async fn fetch_cooling_baseline_delta() -> Result<CoolingBaselineDelta, Stri
     })
 }
 
+/// Every Baseline Period up to today (#2544), oldest first, each with the
+/// cooling baseline it pinned. The last one is the current period.
+pub async fn fetch_cooling_baseline_periods()
+-> Result<Vec<crate::models::cooling_insight::CoolingBaselinePeriod>, String> {
+  hardviz_persistence::baseline_period::load_period_baselines()
+    .await
+    .map(|periods| periods.into_iter().map(Into::into).collect())
+    .map_err(|e| {
+      cooling_read_failure(
+        "cooling_insight_service::fetch_cooling_baseline_periods",
+        "cooling baseline periods",
+        e,
+        "Failed to load cooling baseline periods",
+      )
+    })
+}
+
 pub async fn fetch_cooling_load_temperature_explorer(
   recent_days: u32,
 ) -> Result<CoolingLoadTemperatureExplorer, String> {
