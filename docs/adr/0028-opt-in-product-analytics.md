@@ -64,6 +64,7 @@ publicly reviewed exception rather than an implementation detail.
      flags.
    - A declined installation is never asked again, and the Settings switch
      stays available to both.
+
    An installation that granted consent version 1 agreed to be asked about
    any addition, so the category rule applies to it only after it renews
    at version 2.
