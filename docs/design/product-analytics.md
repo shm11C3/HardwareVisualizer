@@ -465,7 +465,10 @@ backoff bounds that state to seconds. No other attempt moves between
 The App maps it: provider sources are settled when no provider is `pending`;
 `provider_available.pawnio_cpu` is set when CPU package temperature is
 `answered`, and `provider_available.superio` when motherboard sensors are
-`answered`.
+`answered`. From contract v2, a `notAnswered` outcome with reason class `r`
+sets `provider_not_answered.<provider>.<r>` instead (`pawnio_cpu` for CPU
+package temperature, `superio` for motherboard sensors), so each provider
+contributes exactly one flag to a settled Windows set.
 
 No flag for the sensor service itself is added. The service is the only
 PawnIO path, so `ProviderAvailable` already reports whether the service,
