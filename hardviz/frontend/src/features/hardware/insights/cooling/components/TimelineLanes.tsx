@@ -58,6 +58,11 @@ type MarkerLabelling = {
   onSelect: (change: HardwareChange) => void;
   /** The labelled lane's margin, with room for every tier of labels. */
   margin: ReturnType<typeof labelledLaneMargin>;
+  /**
+   * How much taller the labelled lane grows for the tiers beyond the first,
+   * so the labels never take height from the plot.
+   */
+  extraHeight: number;
   onTierCountChange: (tiers: number) => void;
 };
 
@@ -77,6 +82,15 @@ const labelledLaneMargin = (tiers: number) => ({
   ...LANE_MARGIN,
   top: LANE_MARGIN.top + tiers * MARKER_LABEL_SPACE,
 });
+/**
+ * The labelled lane's height when its labels need tiers beyond the first:
+ * its class height (`spacing` units of the theme spacing) plus `extra`
+ * pixels, or the class height alone.
+ */
+const labelledLaneHeight = (extra: number, spacing: number) =>
+  extra > 0
+    ? { height: `calc(var(--spacing) * ${spacing} + ${extra}px)` }
+    : undefined;
 const AXIS_WIDTH = 44;
 
 const LOAD_LANE_DOMAIN: [number, number] = [0, 100];
@@ -414,6 +428,10 @@ const TemperatureLaneChart = ({
   return (
     <ChartContainer
       className="aspect-auto h-50 w-full"
+      style={labelledLaneHeight(
+        markers.length > 0 ? markerLabelling.extraHeight : 0,
+        50,
+      )}
       config={chartConfig}
       data-testid="cooling-temperature-lane"
     >
@@ -876,6 +894,7 @@ export const TimelineLanes = ({
       copy: markerCopy,
       onSelect: onSelectMarker,
       margin: labelledLaneMargin(labelTiers),
+      extraHeight: (labelTiers - 1) * MARKER_LABEL_SPACE,
       onTierCountChange: setLabelTiers,
     }),
     [markerCopy, onSelectMarker, labelTiers],
@@ -966,6 +985,12 @@ export const TimelineLanes = ({
 
       <ChartContainer
         className="aspect-auto h-22 w-full"
+        style={labelledLaneHeight(
+          ownsSharedTooltip && markers.length > 0
+            ? markerLabelling.extraHeight
+            : 0,
+          22,
+        )}
         config={chartConfig}
         data-testid="cooling-load-lane"
       >

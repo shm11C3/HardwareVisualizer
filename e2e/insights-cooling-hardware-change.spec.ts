@@ -154,6 +154,14 @@ test.describe("cooling hardware changes", () => {
     for (const box of boxes) {
       expect(box.bottom, box.date ?? "").toBeLessThanOrEqual(plotTop + 1);
     }
+    // The lane grows for each tier beyond the first, so the labels do not
+    // take height from the plot: 200 px plus 22 px per extra tier.
+    const tiers = new Set(boxes.map((box) => Math.round(box.top))).size;
+    expect(tiers).toBeGreaterThan(1);
+    const laneHeight = await page
+      .getByTestId("cooling-temperature-lane")
+      .evaluate((lane) => lane.getBoundingClientRect().height);
+    expect(laneHeight).toBeCloseTo(200 + 22 * (tiers - 1), 0);
     await saveCapture(page, "insights-cooling-hardware-change-adjacent-labels");
   });
 
