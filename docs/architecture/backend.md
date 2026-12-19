@@ -555,6 +555,24 @@ writes take the write permit like every other write: during a conversion they
 answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
 `NativeOnly::NeedsNativeDatabase`.
 
+Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
+are native-only too, added by native schema version 7. Each Hardware Change
+starts a period, and the cooling baseline and the Thermal Delta Baseline
+establish again from the days after it by the same rule. Every loader that
+reads a baseline first filters its rows to the current period
+(`baseline_period::load_current`, `BaselinePeriod::retain`), so neither a
+baseline nor a recent window reaches back across the latest change. The period
+before the first change keeps the single-row `cooling_baseline` and
+`cooling_delta_baseline`; each later period pins its own row in
+`cooling_period_baseline` and `cooling_period_delta_baseline`, keyed by the
+change's date and written once like the single rows. Moving a change deletes
+its rows in the same transaction, so its period re-derives from the new date;
+deleting a change deletes its rows, and the period before takes over the
+present with the baselines it pinned. The retention cleanup exempts every
+period's pinned windows and every period's per-source first qualifying days.
+While SQLite is authoritative there are no Hardware Changes, so every day
+belongs to the first period.
+
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean
 CPU package power per CPU-load band per day, and

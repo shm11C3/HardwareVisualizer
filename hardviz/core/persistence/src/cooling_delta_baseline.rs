@@ -82,6 +82,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 
+use crate::baseline_period::BaselinePeriod;
 use crate::cooling_band_comparison::dominant_delta_source;
 use crate::cooling_baseline::{
   BaselineWindow, COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS, DailyBaselineSample,
@@ -416,20 +417,42 @@ pub fn resolve_delta_baseline_for_window<'a>(
 /// windows), which keeps nothing a reader depends on but costs at most the
 /// gaps between one source's qualifying days.
 ///
+/// The spans are taken per Baseline Period (#2544): each period between
+/// `change_dates` derives its references from its own days, so each
+/// period's first qualifying days are kept. A period that becomes current
+/// again when the change after it is deleted merges with the next one; its
+/// first qualifying days are then among the first ones of the two parts,
+/// which are both kept.
+///
 /// `days` must be ordered by date ascending, as
-/// `select_all_thermal_delta_daily_summaries` returns them.
+/// `select_all_thermal_delta_daily_summaries` returns them. `change_dates`
+/// are the Hardware Change dates, in any order.
 pub fn retention_exempt_source_windows(
   days: &[ThermalDeltaDailySummary],
+  change_dates: &[NaiveDate],
 ) -> Vec<(NaiveDate, NaiveDate)> {
-  samples_by_source(days)
-    .values()
-    .filter_map(|samples| {
-      let window = first_qualifying_days(
-        samples,
-        COOLING_DELTA_BASELINE_QUALIFYING_MINUTES,
-        COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
-      );
-      Some((window.first()?.date, window.last()?.date))
+  crate::baseline_period::period_bounds(change_dates.iter().copied())
+    .into_iter()
+    .flat_map(|(after, through)| {
+      let period_days: Vec<ThermalDeltaDailySummary> = days
+        .iter()
+        .filter(|day| {
+          after.is_none_or(|after| day.date > after)
+            && through.is_none_or(|through| day.date <= through)
+        })
+        .cloned()
+        .collect();
+      samples_by_source(&period_days)
+        .values()
+        .filter_map(|samples| {
+          let window = first_qualifying_days(
+            samples,
+            COOLING_DELTA_BASELINE_QUALIFYING_MINUTES,
+            COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
+          );
+          Some((window.first()?.date, window.last()?.date))
+        })
+        .collect::<Vec<_>>()
     })
     .collect()
 }
@@ -485,15 +508,22 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
 }
 
 /// [`resolve_delta_baseline_state_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of an explicit pool. Every production caller
-/// (this module's own pinning, the band comparison, the baseline delta and
-/// the co-variate comparison) uses this, not the `_from_pool` variant.
+/// boundary (#2134) instead of an explicit pool, for the Baseline Period
+/// `period` (#2544). Every production caller (this module's own pinning, the
+/// band comparison, the baseline delta and the co-variate comparison) uses
+/// this, not the `_from_pool` variant.
+///
+/// `days` must already be `period`'s days ([`BaselinePeriod::retain`]), as
+/// for [`crate::cooling_baseline::resolve_baseline_state`]: the period after a
+/// Hardware Change establishes its own Thermal Delta Baseline, and pins it in
+/// its own row.
 pub(crate) async fn resolve_delta_baseline_state(
+  period: BaselinePeriod,
   days: &[ThermalDeltaDailySummary],
 ) -> Result<DeltaBaselineState, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match dispatch::cooling_delta_baseline::select_established_delta_baseline().await? {
+  match select_pinned_delta_baseline(period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_delta_baseline_state(days);
@@ -507,10 +537,7 @@ pub(crate) async fn resolve_delta_baseline_state(
           // failure must not turn a valid derivation into a read error.
           // Retried on the next resolution, same rule as the `_from_pool`
           // resolver above.
-          if let Err(e) =
-            dispatch::cooling_delta_baseline::insert_established_delta_baseline(&baseline)
-              .await
-          {
+          if let Err(e) = pin_delta_baseline(period, &baseline).await {
             hardviz_core::log_error!(
               "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
               "persistence::cooling_delta_baseline::resolve_delta_baseline_state",
@@ -520,6 +547,53 @@ pub(crate) async fn resolve_delta_baseline_state(
         }
       }
       Ok(derived)
+    }
+  }
+}
+
+/// The Thermal Delta Baseline pinned for `period`, if it has established.
+async fn select_pinned_delta_baseline(
+  period: BaselinePeriod,
+) -> Result<Option<EstablishedDeltaBaseline>, crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch::{self, NativeOnly};
+
+  match period {
+    BaselinePeriod::FromHistoryStart => {
+      dispatch::cooling_delta_baseline::select_established_delta_baseline().await
+    }
+    BaselinePeriod::AfterChange(change_date) => Ok(
+      match dispatch::cooling_period_baseline::select_established_delta_baseline(
+        change_date,
+      )
+      .await?
+      {
+        NativeOnly::Available(pinned) => pinned,
+        // A period after a change exists only on the native database.
+        NativeOnly::NeedsNativeDatabase => None,
+      },
+    ),
+  }
+}
+
+/// Pin `baseline` as `period`'s Thermal Delta Baseline, unless the period
+/// already has one.
+async fn pin_delta_baseline(
+  period: BaselinePeriod,
+  baseline: &EstablishedDeltaBaseline,
+) -> Result<(), crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch;
+
+  match period {
+    BaselinePeriod::FromHistoryStart => {
+      dispatch::cooling_delta_baseline::insert_established_delta_baseline(baseline).await
+    }
+    BaselinePeriod::AfterChange(change_date) => {
+      dispatch::cooling_period_baseline::insert_established_delta_baseline(
+        change_date,
+        baseline,
+      )
+      .await
+      .map(|_| ())
     }
   }
 }
@@ -535,10 +609,13 @@ pub(crate) async fn ensure_delta_baseline_pinned() {
   use crate::database::dispatch;
 
   let resolve = async {
-    let days =
+    let period = crate::baseline_period::load_current().await?;
+    let days = period.retain(
       dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
-        .await?;
-    resolve_delta_baseline_state(&days).await
+        .await?,
+      |day| day.date,
+    );
+    resolve_delta_baseline_state(period, &days).await
   };
 
   if let Err(e) = resolve.await {
@@ -1025,7 +1102,7 @@ mod tests {
     days.push(day(date(2026, 9, 12), "Hallway", None));
     days.sort_by_key(|row| row.date);
 
-    let windows = retention_exempt_source_windows(&days);
+    let windows = retention_exempt_source_windows(&days, &[]);
 
     assert_eq!(
       windows,
@@ -1034,6 +1111,22 @@ mod tests {
         (date(2026, 9, 10), date(2026, 9, 12)),
         (date(2026, 8, 1), date(2026, 8, 7)),
         (date(2026, 9, 4), date(2026, 9, 16)),
+      ]
+    );
+  }
+
+  #[test]
+  fn each_baseline_period_keeps_its_own_first_qualifying_days() {
+    // A Hardware Change on 08-10 starts a period (#2544): its references
+    // derive from 08-11 on, so those days are kept as well as the first
+    // period's. The change day itself belongs to the period before.
+    let days = qualifying_days("Desk", date(2026, 8, 1), 20, 15.0);
+
+    assert_eq!(
+      retention_exempt_source_windows(&days, &[date(2026, 8, 10)]),
+      vec![
+        (date(2026, 8, 1), date(2026, 8, 7)),
+        (date(2026, 8, 11), date(2026, 8, 17)),
       ]
     );
   }
@@ -1050,8 +1143,8 @@ mod tests {
       })
       .collect();
 
-    assert_eq!(retention_exempt_source_windows(&days), Vec::new());
-    assert_eq!(retention_exempt_source_windows(&[]), Vec::new());
+    assert_eq!(retention_exempt_source_windows(&days, &[]), Vec::new());
+    assert_eq!(retention_exempt_source_windows(&[], &[]), Vec::new());
   }
 
   /// #2271: same conversion-window guard as

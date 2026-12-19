@@ -78,6 +78,10 @@ _Avoid_: CPU/Memory Insight, live sensor panel, cooling dashboard
 A user-entered record that parts of the PC changed on a local calendar date, such as the CPU cooler, thermal paste, or fans, with an optional note. Cooling Insight marks it on the timeline and compares each CPU-load band over the recorded days just before it with those just after it, leaving out the change day itself. One date holds at most one Hardware Change; parts recorded later for the same date are added to it.
 _Avoid_: Maintenance log, configuration change, hardware event, upgrade
 
+**Baseline Period**:
+The stretch of days one configuration of the PC covers, from the start of history or from the day after a Hardware Change up to the next one. The cooling baseline and the Thermal Delta Baseline each establish once per period from that period's own days, and Cooling Insight compares the present only with the current period's baselines.
+_Avoid_: Baseline reset, re-baseline, calibration period, epoch
+
 **Process Insight**:
 A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager
@@ -227,7 +231,7 @@ How many of a day's archived minutes carried an Ambient Temperature Reading at a
 _Avoid_: Sample minutes, uptime, sensor availability
 
 **Thermal Delta Baseline**:
-The Thermal Delta a machine settles at when idle, fixed from its first qualifying days once enough of them carry paired readings; established over its own collection period rather than the cooling baseline's, because a machine's ambient sensor is often added long after it started running.
+The Thermal Delta a machine settles at when idle, fixed from the first qualifying days of its Baseline Period once enough of them carry paired readings; established over its own collection period rather than the cooling baseline's, because a machine's ambient sensor is often added long after it started running.
 _Avoid_: Cooling baseline, reference temperature, calibration
 
 ### Sensor Availability

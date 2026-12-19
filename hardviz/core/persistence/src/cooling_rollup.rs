@@ -1168,14 +1168,18 @@ pub(crate) fn retention_exempt_window(
 /// outlive retention the same way the pinned window does - and the
 /// co-variate tables, whose baseline side is read over the same window,
 /// get the same list.
+///
+/// Every Baseline Period after a Hardware Change (#2544) adds the same
+/// exemptions for its own pinned baselines and its own first qualifying
+/// days, because deleting a change makes the period before it current again.
 pub async fn cleanup_old_data() {
   use crate::cooling_delta_baseline::retention_exempt_source_windows;
-  use crate::database::dispatch;
+  use crate::database::dispatch::{self, NativeOnly};
 
   // Deleting without knowing a protected window could erase a baseline's
   // evidence irrecoverably, so either read failing skips this cleanup
   // pass entirely and lets the next boot retry rather than risk it.
-  let preserved_windows: Vec<_> =
+  let mut preserved_windows: Vec<_> =
     match dispatch::cooling_baseline::select_established_baseline().await {
       Ok(baseline) => baseline
         .map(|b| retention_exempt_window((b.window_start_date, b.window_end_date)))
@@ -1205,15 +1209,58 @@ pub async fn cleanup_old_data() {
         return;
       }
     };
-  // Every source's first qualifying days, pinned or not: the rows a
-  // derived-on-read ΔT reference is computed from. The pinned source's own
-  // span normally coincides with its pinned window and is skipped as a
-  // duplicate; where a re-rolled day has moved it, both ranges are kept.
+  // Every Baseline Period after a Hardware Change pins its own baselines
+  // (#2544), and their rows are kept for the same reason as the first
+  // period's: a period becomes current again when the change after it is
+  // deleted. Native-only, like the periods.
+  match dispatch::cooling_period_baseline::select_pinned_windows().await {
+    Ok(NativeOnly::Available(windows)) => {
+      for window in windows.cooling.into_iter().map(retention_exempt_window) {
+        if !preserved_windows.contains(&window) {
+          preserved_windows.push(window);
+        }
+      }
+      for window in windows
+        .thermal_delta
+        .into_iter()
+        .map(retention_exempt_window)
+      {
+        if !preserved_delta_windows.contains(&window) {
+          preserved_delta_windows.push(window);
+        }
+      }
+    }
+    Ok(NativeOnly::NeedsNativeDatabase) => {}
+    Err(e) => {
+      log_error!(
+        "Failed to read the pinned baselines of the Baseline Periods; skipping cooling rollup cleanup",
+        "persistence::cooling_rollup::cleanup_old_data",
+        Some(e.to_string())
+      );
+      return;
+    }
+  }
+  let change_dates = match crate::baseline_period::load_change_dates().await {
+    Ok(dates) => dates,
+    Err(e) => {
+      log_error!(
+        "Failed to read the Hardware Changes; skipping cooling rollup cleanup",
+        "persistence::cooling_rollup::cleanup_old_data",
+        Some(e.to_string())
+      );
+      return;
+    }
+  };
+  // Every source's first qualifying days in every Baseline Period, pinned
+  // or not: the rows a derived-on-read ΔT reference is computed from. The
+  // pinned source's own span normally coincides with its pinned window and
+  // is skipped as a duplicate; where a re-rolled day has moved it, both
+  // ranges are kept.
   match dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
         .await
     {
         Ok(days) => {
-            for window in retention_exempt_source_windows(&days)
+            for window in retention_exempt_source_windows(&days, &change_dates)
                 .into_iter()
                 .map(retention_exempt_window)
             {

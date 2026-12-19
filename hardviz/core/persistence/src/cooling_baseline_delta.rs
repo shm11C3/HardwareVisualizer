@@ -444,21 +444,28 @@ fn to_idle_sample(day: &DailyCoolingSummary) -> DailyIdleSample {
 }
 
 /// [`load_cooling_baseline_delta_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite pool.
+/// boundary (#2134) instead of Core's process-wide SQLite pool, over the
+/// current Baseline Period's days (#2544): the recent window never reaches
+/// back across the latest Hardware Change.
 pub async fn load_cooling_baseline_delta()
 -> Result<CoolingBaselineDelta, crate::database::dispatch::DispatchError> {
   use crate::cooling_baseline::resolve_baseline_state;
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let summaries =
-    dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?;
+  let period = crate::baseline_period::load_current().await?;
+  let summaries = period.retain(
+    dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?,
+    |day| day.date,
+  );
   let days: Vec<_> = summaries.iter().map(to_idle_sample).collect();
-  let baseline_state = resolve_baseline_state(&days).await?;
-  let delta_days =
-        dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
-            .await?;
-  let delta_baseline_state = resolve_delta_baseline_state(&delta_days).await?;
+  let baseline_state = resolve_baseline_state(period, &days).await?;
+  let delta_days = period.retain(
+    dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
+      .await?,
+    |day| day.date,
+  );
+  let delta_baseline_state = resolve_delta_baseline_state(period, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   Ok(derive_baseline_delta(
