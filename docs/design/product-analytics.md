@@ -352,7 +352,7 @@ Reason classes name the stage of the attempt that failed, never the chip:
 | `no_chip` | Every Super I/O configuration slot returned an absent chip ID |
 | `unrecognized_nuvoton_lineage`, `unrecognized_ite` | A chip answered that configuration entry sequence, and no profile matched it |
 | `refused` | A profile matched, and firmware or hardware state read through PawnIO refused the path |
-| `access_failed` | A path applied, and port access, the ISA mutex, a chip-ID read, a configuration exit, or the read itself failed |
+| `access_failed` | A path applied or could not be ruled out, and a gate query, port access, the ISA mutex, a chip-ID read, a configuration exit, or the read itself failed |
 
 The entry sequence is what Core observed, so `unrecognized_*` is a class of
 the configuration interface, not a vendor guess from the chip ID. There is no
@@ -450,9 +450,12 @@ covers a service connection in progress and a provider not sampled yet;
 provider's reason class from [Contract v1](#contract-v1-product-events-and-state-flags).
 The reason is typed where the failure occurs: the client knows
 `service_unavailable`, and the sensor service knows the rest and sends it
-over the sensor service protocol. No reason is derived from message text,
-and adding the reason does not move any attempt between `pending`,
-`answered`, and `notAnswered`.
+over the sensor service protocol. No reason is derived from message text.
+Adding the reason moves one case: a Super I/O path that was discarded
+without a failure and whose next discovery is not due yet is `pending`, not
+`notAnswered`, because no attempt has run since the discard. The rediscovery
+backoff bounds that state to seconds. No other attempt moves between
+`pending`, `answered`, and `notAnswered`.
 
 The App maps it: provider sources are settled when no provider is `pending`;
 `provider_available.pawnio_cpu` is set when CPU package temperature is
@@ -1076,7 +1079,7 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
 | Flags once per day | Unit test: with a persisted `reportedDay`, a simulated restart in the same UTC day seals a batch without flags; the next UTC day seals them again; a clock earlier than `reportedDay` seals no flags; a failed `reportedDay` write seals the batch without flags |
 | Flag set complete or absent | Unit test: while a Windows provider outcome is `pending`, a sealed batch has no `flags` field and `reportedDay` is unchanged; once both are `answered` or `notAnswered`, the next batch carries exactly one variant of each exclusive group; on macOS and Linux no `provider_available` flag is ever sealed |
 | Provider outcome is a Core fact | Core test: a service still connecting reports `pending`; a missing service reports `notAnswered` for both providers even when ACPI supplies the headline CPU temperature; a recognized ITE chip with temperatures and unsupported fans reports motherboard `answered`; an acknowledged guidance key does not change the outcome |
-| Reason classes are typed at the source | Core tests: all-absent slots are `no_chip`; an unmatched responder is `unrecognized_*` by entry sequence; a refused profile is `refused` and a port, mutex, or exit failure is `access_failed`; a client without a sample is `service_unavailable`; the reason survives the sensor service protocol round trip; no existing case moves between `pending`, `answered`, and `notAnswered` |
+| Reason classes are typed at the source | Core tests: all-absent slots are `no_chip`; an unmatched responder is `unrecognized_*` by entry sequence; a refused profile is `refused` and a port, mutex, or exit failure is `access_failed`; a client without a sample is `service_unavailable`; the reason survives the sensor service protocol round trip; a discarded Super I/O path awaiting rediscovery is `pending`, and no other case moves between `pending`, `answered`, and `notAnswered` |
 | One outcome per provider (schema 2) | App unit test: a Windows complete set holds exactly one of `provider_available.<p>` and one `provider_not_answered.<p>.*` per provider; macOS and Linux sets hold neither. Service-repository test: a schema-2 Windows set with none or two of them is rejected with `400`, and a schema-1 batch is still accepted |
 | Consent version only for category changes | Service test: `granted` at version 2 with a schema version raised inside a Data Category keeps uploading; contract review checklist in both repositories applies the Data Category test |
 | Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day and OS family, a batch without it does not; a rate is flag total over census; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
