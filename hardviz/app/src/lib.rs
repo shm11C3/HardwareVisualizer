@@ -718,6 +718,23 @@ pub fn run() {
     services::settings_service::SETTINGS_FILENAME,
   );
 
+  // Elevated Startup Mode hands off before the database below is opened or
+  // upgraded and before Tauri starts, so a relaunching process exits with
+  // nothing to close and the elevated child does the upgrade (#3067).
+  let app_settings = models::settings::Settings::new();
+  let elevated_startup_warning = if app_settings.elevated_startup_mode {
+    use services::system_service::ElevatedStartup;
+    match services::system_service::relaunch_for_elevated_startup_if_needed() {
+      ElevatedStartup::Relaunched => return,
+      ElevatedStartup::Continue => None,
+      ElevatedStartup::ContinueUnelevated(e) => Some(format!(
+        "Elevated Startup Mode could not restart as administrator: {e}"
+      )),
+    }
+  } else {
+    None
+  };
+
   // App resolves the native database, marker and spill paths beside the
   // SQLite file (Core cannot see the app-data directory) and is the single
   // reader of the authority decision those paths imply. See
@@ -751,8 +768,7 @@ pub fn run() {
     hardviz_core::settings::HardwareArchiveSettings::SQLITE_DEFAULT_RETENTION_DAYS,
   );
 
-  let app_state = settings::AppState::new(loaded_core_settings);
-  let elevated_startup_mode = app_state.settings.lock().unwrap().elevated_startup_mode;
+  let app_state = settings::AppState::new(app_settings, loaded_core_settings);
 
   // Core-owned shared sensor history. App-side commands and the collector
   // loop read/write through this store. Persistence no longer shares it; the
@@ -852,19 +868,8 @@ pub fn run() {
         log_info!(note, "lib::setup", None::<&str>);
       }
 
-      if elevated_startup_mode {
-        match services::system_service::relaunch_for_elevated_startup_if_needed(app.handle())
-        {
-          Ok(true) => return Ok(()),
-          Ok(false) => {}
-          Err(e) => {
-            log_warn!(
-              &format!("Elevated Startup Mode could not restart as administrator: {e}"),
-              "lib::setup",
-              None::<&str>
-            );
-          }
-        }
+      if let Some(warning) = &elevated_startup_warning {
+        log_warn!(warning, "lib::setup", None::<&str>);
       }
 
       // Initialize UI and real-time monitoring (independent of DB)
