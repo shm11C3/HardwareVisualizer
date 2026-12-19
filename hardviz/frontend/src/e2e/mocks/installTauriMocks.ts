@@ -43,8 +43,10 @@ import {
   deleteHardwareChange,
   type HardwareChangeAmbientScenario,
   type HardwareChangeMockState,
+  type HardwareChangeScenario,
   hardwareChangeAmbientScenario,
   hardwareChangeComparisonsAnswer,
+  hardwareChangeScenario,
   hardwareChangesAnswer,
   recordHardwareChange,
   updateHardwareChange,
@@ -122,8 +124,10 @@ type EventUnlistenArgs = { event: string; eventId?: number; id?: number };
 type FixtureOverrides = {
   storageDeviceCount: number | null;
   /** `?hardwareChanges=recorded` seeds three Hardware Changes (#2543) so the
-   * timeline markers and the edit dialog can be captured. */
-  hardwareChangesRecorded: boolean;
+   * timeline markers and the edit dialog can be captured;
+   * `?hardwareChanges=adjacent` seeds records on adjacent days, whose labels
+   * would overlap if placed side by side (#2969). */
+  hardwareChangeScenario: HardwareChangeScenario;
   /** `?hardwareChangeAmbient=sameSource|sourceDiffers` gives the mocked
    * before/after comparisons that ambient reading; none by default. */
   hardwareChangeAmbient: HardwareChangeAmbientScenario;
@@ -311,9 +315,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
       : Number.parseInt(rawStorageDeviceCount, 10);
 
   return {
-    hardwareChangesRecorded:
-      new URLSearchParams(window.location.search).get("hardwareChanges") ===
-      "recorded",
+    hardwareChangeScenario: hardwareChangeScenario(
+      new URLSearchParams(window.location.search).get("hardwareChanges"),
+    ),
     hardwareChangeAmbient: hardwareChangeAmbientScenario(
       new URLSearchParams(window.location.search).get("hardwareChangeAmbient"),
     ),
@@ -1183,9 +1187,7 @@ export const installTauriMocks = () => {
     databaseConversion,
     guidance,
     productAnalytics,
-    createHardwareChangeMockState(
-      fixtureOverrides.hardwareChangesRecorded ? "recorded" : null,
-    ),
+    createHardwareChangeMockState(fixtureOverrides.hardwareChangeScenario),
   );
   const invokeCounts = new Map<string, number>();
   let streamTimer: number | undefined;

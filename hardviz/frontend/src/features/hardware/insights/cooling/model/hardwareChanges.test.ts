@@ -17,6 +17,7 @@ import {
   hardwareChangeTemperatureRows,
   hardwareChangeThermalDeltaRows,
   placeHardwareChangeMarkers,
+  placeMarkerLabels,
   selectHardwareChangeComparison,
 } from "./hardwareChanges";
 
@@ -381,5 +382,49 @@ describe("power, fan and ΔT-per-watt rows", () => {
         60,
       )[0].cell,
     ).toEqual({ kind: "noFit" });
+  });
+});
+
+describe("placeMarkerLabels", () => {
+  const plot = { left: 0, right: 600 };
+  const box = (x: number, width = 40) => ({ x, width });
+
+  it("labels to the right in the left half and to the left in the right half", () => {
+    expect(placeMarkerLabels([box(100), box(500)], plot)).toEqual([
+      { left: 100, tier: 0 },
+      { left: 460, tier: 0 },
+    ]);
+  });
+
+  it("flips a colliding label to the other side when it fits there", () => {
+    // 290 would label to the right and run into the label of 300, which
+    // labels to its left; flipped, it sits clear on the left.
+    expect(placeMarkerLabels([box(300), box(310)], plot)).toEqual([
+      { left: 260, tier: 0 },
+      { left: 310, tier: 0 },
+    ]);
+  });
+
+  it("moves a label up a tier when neither side is free", () => {
+    expect(placeMarkerLabels([box(100), box(110), box(120)], plot)).toEqual([
+      { left: 100, tier: 0 },
+      { left: 110, tier: 1 },
+      { left: 120, tier: 2 },
+    ]);
+  });
+
+  it("never flips a label off the plot", () => {
+    // Flipped, the second label would start at -20.
+    expect(placeMarkerLabels([box(10), box(20)], plot)).toEqual([
+      { left: 10, tier: 0 },
+      { left: 20, tier: 1 },
+    ]);
+  });
+
+  it("answers in the order it was given", () => {
+    expect(placeMarkerLabels([box(500), box(100)], plot)).toEqual([
+      { left: 460, tier: 0 },
+      { left: 100, tier: 0 },
+    ]);
   });
 });

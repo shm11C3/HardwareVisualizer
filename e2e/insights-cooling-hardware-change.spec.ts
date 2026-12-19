@@ -106,6 +106,65 @@ test.describe("cooling hardware changes", () => {
     await expect(marker(page, "2025-12-06")).toBeVisible();
   });
 
+  test("labels of changes on adjacent days do not overlap", async ({
+    page,
+  }) => {
+    // 2026-01-06, 01-07 and 01-08 are adjacent; 01-10 follows a gap.
+    await openCoolingTab(page, "/?hardwareChanges=adjacent");
+    await choosePeriod(page, "30 Days");
+
+    const labels = page
+      .getByTestId("cooling-temperature-lane")
+      .getByTestId("hardware-change-marker");
+    await expect(labels).toHaveCount(4);
+    const boxes = await labels.evaluateAll((elements) =>
+      elements.map((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          date: element.getAttribute("data-date"),
+          left: box.left,
+          right: box.right,
+          top: box.top,
+          bottom: box.bottom,
+        };
+      }),
+    );
+    // Every record keeps its own label, in date order for the tab order.
+    expect(boxes.map((box) => box.date)).toEqual([
+      "2026-01-06",
+      "2026-01-07",
+      "2026-01-08",
+      "2026-01-10",
+    ]);
+    for (const [index, a] of boxes.entries()) {
+      for (const b of boxes.slice(index + 1)) {
+        const overlaps =
+          a.left < b.right &&
+          b.left < a.right &&
+          a.top < b.bottom &&
+          b.top < a.bottom;
+        expect(overlaps, `${a.date} and ${b.date}`).toBe(false);
+      }
+    }
+    // The labels stay above the plot: the lane kept room for every tier.
+    const plotTop = await page
+      .getByTestId("cooling-temperature-lane")
+      .locator(".recharts-cartesian-grid")
+      .evaluate((grid) => grid.getBoundingClientRect().top);
+    for (const box of boxes) {
+      expect(box.bottom, box.date ?? "").toBeLessThanOrEqual(plotTop + 1);
+    }
+    // The lane grows for each tier beyond the first, so the labels do not
+    // take height from the plot: 200 px plus 22 px per extra tier.
+    const tiers = new Set(boxes.map((box) => Math.round(box.top))).size;
+    expect(tiers).toBeGreaterThan(1);
+    const laneHeight = await page
+      .getByTestId("cooling-temperature-lane")
+      .evaluate((lane) => lane.getBoundingClientRect().height);
+    expect(laneHeight).toBeCloseTo(200 + 22 * (tiers - 1), 0);
+    await saveCapture(page, "insights-cooling-hardware-change-adjacent-labels");
+  });
+
   test("a change is marked at the same place in every lane", async ({
     page,
   }) => {

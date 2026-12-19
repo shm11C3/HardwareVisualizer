@@ -367,3 +367,70 @@ export const hardwareChangeDeltaPerWattRows = (
           ),
   );
 };
+
+/** A marker label to place: the marker's x and the label's width, in pixels. */
+export type MarkerLabelBox = { x: number; width: number };
+
+/**
+ * Where a marker label is drawn: its left edge, and its tier. Tier 0 sits
+ * right above the plot; each higher tier sits one label row above the last.
+ */
+export type PlacedMarkerLabel = { left: number; tier: number };
+
+/** The space kept between two labels on one tier, in pixels. */
+export const MARKER_LABEL_GAP = 4;
+
+/**
+ * Place the marker labels so that no two overlap (#2969), left to right.
+ *
+ * A label sits beside its marker: to the right in the plot's left half and
+ * to the left in its right half, so it never runs off the plot. Where that
+ * would overlap a label already placed, it flips to the other side if that
+ * side fits inside the plot, and otherwise moves up a tier and tries again.
+ * An isolated marker therefore keeps tier 0 and its usual side.
+ *
+ * Returns one placement per box, in the order of `boxes`.
+ */
+export const placeMarkerLabels = (
+  boxes: readonly MarkerLabelBox[],
+  plot: { left: number; right: number },
+): PlacedMarkerLabel[] => {
+  const middle = (plot.left + plot.right) / 2;
+  const tiers: { left: number; right: number }[][] = [];
+  const placed: PlacedMarkerLabel[] = new Array(boxes.length);
+  const order = boxes
+    .map((box, index) => ({ box, index }))
+    .sort((a, b) => a.box.x - b.box.x);
+
+  const fits = (tier: number, left: number, width: number) =>
+    (tiers[tier] ?? []).every(
+      (span) =>
+        left + width + MARKER_LABEL_GAP <= span.left ||
+        left >= span.right + MARKER_LABEL_GAP,
+    );
+
+  for (const { box, index } of order) {
+    const toRight = box.x;
+    const toLeft = box.x - box.width;
+    const [preferred, other] =
+      box.x >= middle ? [toLeft, toRight] : [toRight, toLeft];
+    const otherInsidePlot =
+      other >= plot.left && other + box.width <= plot.right;
+    for (let tier = 0; ; tier++) {
+      const left = fits(tier, preferred, box.width)
+        ? preferred
+        : otherInsidePlot && fits(tier, other, box.width)
+          ? other
+          : null;
+      if (left != null) {
+        tiers[tier] = [
+          ...(tiers[tier] ?? []),
+          { left, right: left + box.width },
+        ];
+        placed[index] = { left, tier };
+        break;
+      }
+    }
+  }
+  return placed;
+};
