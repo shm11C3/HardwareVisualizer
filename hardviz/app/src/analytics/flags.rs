@@ -131,17 +131,29 @@ fn available_providers(
   outcomes: &OptionalSensorProviderOutcomes,
 ) -> Option<Vec<Provider>> {
   let mut available = Vec::new();
-  for (provider, outcome) in [
-    (Provider::PawnIoCpu, outcomes.cpu_package_temperature),
-    (Provider::SuperIo, outcomes.motherboard_sensors),
+  for (provider, answered) in [
+    (
+      Provider::PawnIoCpu,
+      answered(outcomes.cpu_package_temperature)?,
+    ),
+    (Provider::SuperIo, answered(outcomes.motherboard_sensors)?),
   ] {
-    match outcome {
-      Some(ProviderAttemptOutcome::Pending) => return None,
-      Some(ProviderAttemptOutcome::Answered) => available.push(provider),
-      Some(ProviderAttemptOutcome::NotAnswered) | None => {}
+    if answered {
+      available.push(provider);
     }
   }
   Some(available)
+}
+
+/// Whether an attempt answered, or `None` while it is pending. A provider
+/// the platform lacks never answered and is never pending. The reason a
+/// not-answered attempt carries does not change the flag.
+fn answered<R>(outcome: Option<ProviderAttemptOutcome<R>>) -> Option<bool> {
+  match outcome {
+    Some(ProviderAttemptOutcome::Pending) => None,
+    Some(ProviderAttemptOutcome::Answered) => Some(true),
+    Some(ProviderAttemptOutcome::NotAnswered(_)) | None => Some(false),
+  }
 }
 
 /// Classifies a CPU vendor string from the App's CPU info. Every string the
@@ -170,7 +182,13 @@ pub(crate) fn gpu_vendor_class(vendor_name: &str) -> GpuVendor {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use ProviderAttemptOutcome::{Answered, NotAnswered, Pending};
+  use ProviderAttemptOutcome::{Answered, Pending};
+  use hardviz_core::models::{CpuTemperatureNotAnswered, MotherboardNotAnswered};
+
+  const CPU_NOT_ANSWERED: ProviderAttemptOutcome<CpuTemperatureNotAnswered> =
+    ProviderAttemptOutcome::NotAnswered(CpuTemperatureNotAnswered::UnsupportedCpu);
+  const BOARD_NOT_ANSWERED: ProviderAttemptOutcome<MotherboardNotAnswered> =
+    ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::NoChip);
 
   fn preferences() -> PreferenceFacts {
     PreferenceFacts {
@@ -181,8 +199,8 @@ mod tests {
   }
 
   fn settled(
-    cpu: Option<ProviderAttemptOutcome>,
-    motherboard: Option<ProviderAttemptOutcome>,
+    cpu: Option<ProviderAttemptOutcome<CpuTemperatureNotAnswered>>,
+    motherboard: Option<ProviderAttemptOutcome<MotherboardNotAnswered>>,
   ) -> FlagSources {
     FlagSources {
       preferences: Some(preferences()),
@@ -216,10 +234,53 @@ mod tests {
     ]
   }
 
+  /// A not-answered attempt never sets `provider_available.*`, whatever the
+  /// reason it carries; only an answer does.
+  #[test]
+  fn a_not_answered_attempt_sets_no_provider_flag_for_any_reason() {
+    use hardviz_core::models::ConfigurationSequence;
+
+    let cpu_reasons = [
+      CpuTemperatureNotAnswered::ServiceUnavailable,
+      CpuTemperatureNotAnswered::PawnIoUnavailable,
+      CpuTemperatureNotAnswered::UnsupportedCpu,
+      CpuTemperatureNotAnswered::AccessFailed,
+    ];
+    let board_reasons = [
+      MotherboardNotAnswered::ServiceUnavailable,
+      MotherboardNotAnswered::PawnIoUnavailable,
+      MotherboardNotAnswered::NoChip,
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage),
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite),
+      MotherboardNotAnswered::Refused,
+      MotherboardNotAnswered::AccessFailed,
+      MotherboardNotAnswered::RediscoveryPending,
+    ];
+
+    for cpu in cpu_reasons {
+      for board in board_reasons {
+        let flags = sample(
+          &settled(
+            Some(ProviderAttemptOutcome::NotAnswered(cpu)),
+            Some(ProviderAttemptOutcome::NotAnswered(board)),
+          ),
+          OsFamily::Windows,
+        )
+        .unwrap();
+        assert!(
+          !names(&flags)
+            .iter()
+            .any(|name| name.starts_with("provider_available.")),
+          "{cpu:?} / {board:?}"
+        );
+      }
+    }
+  }
+
   #[test]
   fn a_settled_windows_set_has_one_variant_per_exclusive_group() {
     let flags = sample(
-      &settled(Some(Answered), Some(NotAnswered)),
+      &settled(Some(Answered), Some(BOARD_NOT_ANSWERED)),
       OsFamily::Windows,
     )
     .unwrap();
@@ -264,7 +325,7 @@ mod tests {
     assert!(both.contains(&StateFlag::ProviderAvailable(Provider::SuperIo)));
 
     let neither = sample(
-      &settled(Some(NotAnswered), Some(NotAnswered)),
+      &settled(Some(CPU_NOT_ANSWERED), Some(BOARD_NOT_ANSWERED)),
       OsFamily::Windows,
     )
     .unwrap();
@@ -322,7 +383,7 @@ mod tests {
 
   #[test]
   fn no_enumerated_gpu_reports_no_gpu_flag_and_duplicates_collapse() {
-    let mut no_gpu = settled(Some(NotAnswered), Some(NotAnswered));
+    let mut no_gpu = settled(Some(CPU_NOT_ANSWERED), Some(BOARD_NOT_ANSWERED));
     no_gpu.gpu_vendors = Some(Vec::new());
     let flags = sample(&no_gpu, OsFamily::Windows).unwrap();
     assert!(

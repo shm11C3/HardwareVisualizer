@@ -8,9 +8,10 @@ use crate::infrastructure::providers::windows::pawn_io::super_io::motherboard::{
 };
 use crate::log_warn;
 use crate::models::{
-  ExternalComponentGuidanceCandidate, MotherboardSensorCollection,
-  OptionalSensorProviderOutcomes, PowerDraw, ProviderAttemptOutcome, SensorAvailability,
-  SensorSupport, SensorTemperature, TemperatureSample,
+  AttemptResult, CpuTemperatureNotAnswered, ExternalComponentGuidanceCandidate,
+  MotherboardNotAnswered, MotherboardSensorCollection, OptionalSensorProviderOutcomes,
+  PowerDraw, ProviderAttemptOutcome, SensorAvailability, SensorSupport,
+  SensorTemperature, TemperatureSample,
 };
 use crate::sensor_service::windows::SampleError;
 
@@ -150,31 +151,57 @@ pub fn cpu_power_support() -> SensorSupport {
     .unwrap_or(SensorSupport::Unknown)
 }
 
-/// Classify the service's latest PawnIO results before the ACPI merge and
+/// Classify the service's latest PawnIO attempts before the ACPI merge and
 /// guidance suppression, so a fallback reading or an acknowledged notice
 /// never reads as an answer or as a pending attempt. Reads the client's
 /// cached snapshot only; it sends no request.
 pub fn optional_sensor_provider_outcomes() -> OptionalSensorProviderOutcomes {
   OptionalSensorProviderOutcomes {
     cpu_package_temperature: Some(provider_attempt_outcome(
-      crate::sensor_service::windows::temperature().map(|sample| sample.availability),
+      crate::sensor_service::windows::temperature_result(),
+      CpuTemperatureNotAnswered::ServiceUnavailable,
     )),
     motherboard_sensors: Some(provider_attempt_outcome(
-      crate::sensor_service::windows::motherboard().map(|sample| sample.availability),
+      crate::sensor_service::windows::motherboard_result(),
+      MotherboardNotAnswered::ServiceUnavailable,
     )),
   }
 }
 
-fn provider_attempt_outcome(
-  result: Result<SensorAvailability, SampleError>,
-) -> ProviderAttemptOutcome {
+/// The client's view of one attempt. Whether it is pending, answered or not
+/// answered follows the service result alone; the reason is only added.
+fn provider_attempt_outcome<R>(
+  result: Result<AttemptResult<R>, SampleError>,
+  service_unavailable: R,
+) -> ProviderAttemptOutcome<R> {
   match result {
     Err(SampleError::Connecting) => ProviderAttemptOutcome::Pending,
-    Err(SampleError::Unavailable(_)) => ProviderAttemptOutcome::NotAnswered,
-    Ok(SensorAvailability::Available) => ProviderAttemptOutcome::Answered,
-    Ok(
-      SensorAvailability::Unsupported { .. } | SensorAvailability::Unavailable { .. },
-    ) => ProviderAttemptOutcome::NotAnswered,
+    Err(SampleError::Unavailable(_)) => {
+      ProviderAttemptOutcome::NotAnswered(service_unavailable)
+    }
+    Ok(result) => result.into(),
+  }
+}
+
+/// The service-side result of one CPU package temperature attempt. It
+/// answers exactly when the attempt produced a reading.
+pub(crate) fn temperature_attempt_result(
+  attempt: &Result<CpuPackageTemperature, CpuPackageTemperatureError>,
+) -> AttemptResult<CpuTemperatureNotAnswered> {
+  match attempt {
+    Ok(_) => AttemptResult::Answered,
+    Err(error) => AttemptResult::NotAnswered(error.not_answered()),
+  }
+}
+
+/// The service-side result of one Super I/O attempt. It answers exactly when
+/// the attempt produced a sample.
+pub(crate) fn motherboard_attempt_result(
+  sample: &Result<crate::models::MotherboardSensorSample, MotherboardSensorError>,
+) -> AttemptResult<MotherboardNotAnswered> {
+  match sample {
+    Ok(_) => AttemptResult::Answered,
+    Err(error) => AttemptResult::NotAnswered(error.not_answered()),
   }
 }
 
@@ -287,10 +314,27 @@ mod tests {
   use super::*;
   use crate::models::CpuPackageThermalStatus;
 
+  use crate::infrastructure::providers::windows::pawn_io::client::{
+    ACCESS_ISABUS_MUTEX, MutexError,
+  };
+  use crate::infrastructure::providers::windows::pawn_io::cpu::temperature::{
+    CpuTemperatureFailureCause, CpuTemperatureFallbackReason,
+  };
+  use crate::models::{ConfigurationSequence, MotherboardSensorSample};
+
+  /// The attempt classification before reasons existed, from the visible
+  /// availability: answered exactly when it is available.
+  fn answered_by_availability(availability: &SensorAvailability) -> bool {
+    matches!(availability, SensorAvailability::Available)
+  }
+
   #[test]
   fn provider_outcome_is_pending_while_the_service_connects() {
     assert_eq!(
-      provider_attempt_outcome(Err(SampleError::Connecting)),
+      provider_attempt_outcome::<MotherboardNotAnswered>(
+        Err(SampleError::Connecting),
+        MotherboardNotAnswered::ServiceUnavailable,
+      ),
       ProviderAttemptOutcome::Pending
     );
   }
@@ -311,36 +355,147 @@ mod tests {
     assert!(merged.guidance_candidates.is_empty());
     // ... but the provider outcome is taken from the service result.
     assert_eq!(
-      provider_attempt_outcome(Err(missing())),
-      ProviderAttemptOutcome::NotAnswered
+      provider_attempt_outcome(
+        Err(missing()),
+        CpuTemperatureNotAnswered::ServiceUnavailable
+      ),
+      ProviderAttemptOutcome::NotAnswered(CpuTemperatureNotAnswered::ServiceUnavailable)
     );
   }
 
   #[test]
-  fn readings_with_unsupported_fans_count_as_answered() {
-    let ite_like = MotherboardSensorCollection {
-      availability: SensorAvailability::Available,
-      fan_support: SensorSupport::Unsupported,
-      ..MotherboardSensorCollection::default()
-    };
-
+  fn a_service_result_reaches_the_outcome_unchanged() {
+    let refused = AttemptResult::NotAnswered(MotherboardNotAnswered::Refused);
     assert_eq!(
-      provider_attempt_outcome(Ok(ite_like.availability)),
+      provider_attempt_outcome(Ok(refused), MotherboardNotAnswered::ServiceUnavailable),
+      ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::Refused)
+    );
+    assert_eq!(
+      provider_attempt_outcome(
+        Ok(AttemptResult::<MotherboardNotAnswered>::Answered),
+        MotherboardNotAnswered::ServiceUnavailable,
+      ),
       ProviderAttemptOutcome::Answered
     );
   }
 
+  /// Adding reasons must not move any attempt between Pending, Answered and
+  /// NotAnswered: the service's result answers exactly when the visible
+  /// sample of the same attempt is available.
   #[test]
-  fn an_answered_service_without_readings_is_not_answered() {
-    for availability in [
-      SensorAvailability::unsupported("unsupported chip"),
-      SensorAvailability::unavailable("module missing"),
-    ] {
+  fn motherboard_result_answers_exactly_when_the_sample_is_available() {
+    let mutex = || {
+      MotherboardSensorError::from(MutexError::Timeout {
+        name: ACCESS_ISABUS_MUTEX,
+      })
+    };
+    let attempts: Vec<Result<MotherboardSensorSample, MotherboardSensorError>> = vec![
+      Ok(MotherboardSensorSample::default()),
+      Err(MotherboardSensorError::NoChip),
+      Err(MotherboardSensorError::UnrecognizedChip(
+        ConfigurationSequence::Ite,
+      )),
+      Err(MotherboardSensorError::PawnIoUnavailable(
+        "PawnIO.dll not found".to_string(),
+      )),
+      Err(MotherboardSensorError::AccessFailed(
+        "chip ID read failed".to_string(),
+      )),
+      Err(MotherboardSensorError::synthetic_nuvoton_failure(
+        true, "locked",
+      )),
+      Err(MotherboardSensorError::synthetic_ite_failure(false, "port")),
+      Err(mutex()),
+      Err(MotherboardSensorError::RediscoveryPending),
+    ];
+
+    for attempt in attempts {
+      let result = motherboard_attempt_result(&attempt);
+      let collection = motherboard_collection_from_readout(MotherboardSensorReadout {
+        sample: attempt,
+        fan_support: SensorSupport::Unknown,
+      });
       assert_eq!(
-        provider_attempt_outcome(Ok(availability)),
-        ProviderAttemptOutcome::NotAnswered
+        result == AttemptResult::Answered,
+        answered_by_availability(&collection.availability),
+        "{result:?} for {:?}",
+        collection.availability
       );
     }
+  }
+
+  #[test]
+  fn temperature_result_answers_exactly_when_the_sample_is_available() {
+    let unavailable = |cause| CpuPackageTemperatureError::Unavailable {
+      reason: "read failed".to_string(),
+      enablement: crate::models::SensorEnablement::Verified,
+      thermal_status: None,
+      cause,
+    };
+    let attempts = vec![
+      Ok(CpuPackageTemperature {
+        temperature_celsius: 50.0,
+        source: CpuTemperatureSource::IntelDtsPackageMsr,
+        thermal_status: None,
+      }),
+      Err(CpuPackageTemperatureError::Unsupported(
+        CpuTemperatureFallbackReason::IntelDtsUnavailable,
+      )),
+      Err(CpuPackageTemperatureError::Undetermined(
+        CpuTemperatureFallbackReason::IntelDtsUnavailable,
+      )),
+      Err(unavailable(CpuTemperatureFailureCause::PawnIoUnavailable)),
+      Err(unavailable(CpuTemperatureFailureCause::AccessFailed)),
+      Err(CpuPackageTemperatureError::Internal("state".to_string())),
+    ];
+
+    for attempt in attempts {
+      let result = temperature_attempt_result(&attempt);
+      let sample = build_temperature_sample(attempt, Vec::new());
+      assert_eq!(
+        result == AttemptResult::Answered,
+        answered_by_availability(&sample.availability),
+        "{result:?} for {:?}",
+        sample.availability
+      );
+    }
+  }
+
+  #[test]
+  fn cpu_temperature_errors_map_to_the_reason_of_the_fact_they_record() {
+    let unavailable = |cause| CpuPackageTemperatureError::Unavailable {
+      reason: "failed".to_string(),
+      enablement: crate::models::SensorEnablement::Verified,
+      thermal_status: None,
+      cause,
+    };
+
+    assert_eq!(
+      CpuPackageTemperatureError::Unsupported(
+        CpuTemperatureFallbackReason::IntelDtsUnavailable
+      )
+      .not_answered(),
+      CpuTemperatureNotAnswered::UnsupportedCpu
+    );
+    assert_eq!(
+      unavailable(CpuTemperatureFailureCause::PawnIoUnavailable).not_answered(),
+      CpuTemperatureNotAnswered::PawnIoUnavailable
+    );
+    assert_eq!(
+      unavailable(CpuTemperatureFailureCause::AccessFailed).not_answered(),
+      CpuTemperatureNotAnswered::AccessFailed
+    );
+    assert_eq!(
+      CpuPackageTemperatureError::Undetermined(
+        CpuTemperatureFallbackReason::IntelDtsUnavailable
+      )
+      .not_answered(),
+      CpuTemperatureNotAnswered::AccessFailed
+    );
+    assert_eq!(
+      CpuPackageTemperatureError::Internal("state".to_string()).not_answered(),
+      CpuTemperatureNotAnswered::AccessFailed
+    );
   }
 
   #[test]
@@ -399,7 +554,7 @@ mod tests {
   #[test]
   fn unsupported_super_io_path_is_unsupported_without_guidance() {
     let collection = motherboard_collection_from_readout(MotherboardSensorReadout {
-      sample: Err(MotherboardSensorError::Unsupported),
+      sample: Err(MotherboardSensorError::NoChip),
       fan_support: SensorSupport::Unknown,
     });
 
@@ -415,9 +570,10 @@ mod tests {
 
   #[test]
   fn motherboard_guidance_remains_for_pawnio_access_failure() {
-    let candidates = motherboard_guidance_candidates(
-      &MotherboardSensorError::Unclassified("pawnio_open failed: 0x80070005".to_string()),
-    );
+    let candidates =
+      motherboard_guidance_candidates(&MotherboardSensorError::PawnIoUnavailable(
+        "pawnio_open failed: 0x80070005".to_string(),
+      ));
 
     assert_eq!(candidates.len(), 1);
     assert_eq!(
@@ -505,7 +661,7 @@ mod tests {
   #[test]
   fn failed_sample_preserves_detected_provider_support() {
     let collection = motherboard_collection_from_readout(MotherboardSensorReadout {
-      sample: Err(MotherboardSensorError::Unclassified(
+      sample: Err(MotherboardSensorError::AccessFailed(
         "temporary fan read failure".to_string(),
       )),
       fan_support: SensorSupport::Supported,
@@ -621,6 +777,7 @@ mod tests {
         reason: "PawnIOLib.dll not found".to_string(),
         enablement: crate::models::SensorEnablement::Verified,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       vec![
         SensorTemperature {
@@ -645,6 +802,7 @@ mod tests {
         reason: "pawnio_open failed".to_string(),
         enablement: crate::models::SensorEnablement::Verified,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       Vec::new(),
     );
@@ -670,6 +828,7 @@ mod tests {
         reason: "CPU temperature decode failed".to_string(),
         enablement: crate::models::SensorEnablement::Verified,
         thermal_status: Some(thermal_status),
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       Vec::new(),
     );
@@ -685,6 +844,7 @@ mod tests {
         reason: "PawnIOLib.dll not found".to_string(),
         enablement: crate::models::SensorEnablement::Verified,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       Vec::new(),
     );
@@ -708,6 +868,7 @@ mod tests {
         reason: "CPU temperature decode failed".to_string(),
         enablement: crate::models::SensorEnablement::Experimental,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       Vec::new(),
     );
@@ -769,6 +930,7 @@ mod tests {
         reason: "PawnIOLib.dll not found".to_string(),
         enablement: crate::models::SensorEnablement::Verified,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }),
       vec![SensorTemperature {
         name: "CPUZ".into(),

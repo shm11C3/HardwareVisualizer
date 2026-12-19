@@ -10,11 +10,13 @@ use crate::infrastructure::providers::windows::pawn_io::{
   },
 };
 use crate::models::{
-  CpuCcdTemperature, MotherboardSensorCollection, SensorAvailability, SensorSupport,
-  TemperatureSample, hardware::SuperIoChipIdDiagnostics,
+  AttemptResult, CpuCcdTemperature, CpuTemperatureNotAnswered, MotherboardNotAnswered,
+  MotherboardSensorCollection, SensorAvailability, SensorSupport, TemperatureSample,
+  hardware::SuperIoChipIdDiagnostics,
 };
 use crate::platform::windows::sensors::{
-  build_temperature_sample, motherboard_collection_from_readout,
+  build_temperature_sample, motherboard_attempt_result,
+  motherboard_collection_from_readout, temperature_attempt_result,
 };
 use crate::sensor_service::protocol::*;
 
@@ -26,6 +28,30 @@ const MOTHERBOARD_INTERVAL_MS: u64 = 1_600;
 const REOPEN_FAILED_PROVIDER_MS: u64 = 30_000;
 const IDLE_RELEASE_MS: u64 = 15_000;
 const DIAGNOSTIC_INTERVAL_MS: u64 = 60_000;
+
+/// A reading together with whether its attempt answered. Both come from one
+/// attempt, so they are cached, expired and stamped together.
+#[derive(Clone)]
+struct Attempted<T, R> {
+  sample: T,
+  result: AttemptResult<R>,
+}
+
+impl<T, R> Reading<Attempted<T, R>> {
+  fn split(self) -> (Reading<T>, Reading<AttemptResult<R>>) {
+    let acquired_at_ms = self.acquired_at_ms;
+    (
+      Reading {
+        acquired_at_ms,
+        value: self.value.sample,
+      },
+      Reading {
+        acquired_at_ms,
+        value: self.value.result,
+      },
+    )
+  }
+}
 
 struct Slot<S, T> {
   sampler: Option<(u64, S)>,
@@ -72,11 +98,15 @@ impl<S, T: Clone> Slot<S, T> {
 }
 
 pub(super) struct Providers {
-  temperature: Slot<CpuTemperatureSampler, TemperatureSample>,
+  temperature:
+    Slot<CpuTemperatureSampler, Attempted<TemperatureSample, CpuTemperatureNotAnswered>>,
   ccd_reading: Option<(AmdCcdTarget, Reading<Vec<CpuCcdTemperature>>)>,
   last_ccd_request_ms: Option<u64>,
   power: Slot<CpuPowerSampler, CpuPower>,
-  motherboard: Slot<MotherboardSensorSampler, MotherboardSensorCollection>,
+  motherboard: Slot<
+    MotherboardSensorSampler,
+    Attempted<MotherboardSensorCollection, MotherboardNotAnswered>,
+  >,
   diagnostics: Option<(u64, SuperIoChipIdDiagnostics)>,
   last_sample_ms: Option<u64>,
 }
@@ -150,18 +180,41 @@ impl Providers {
 
     self.last_sample_ms = Some(now);
 
-    Snapshot {
-      temperature: self.temperature.sample(
+    let (temperature, temperature_result) = self
+      .temperature
+      .sample(
         now,
         CPU_INTERVAL_MS,
         CpuTemperatureSampler::new,
         |sampler| {
-          let value = build_temperature_sample(sampler.sample(), Vec::new());
+          let pawnio = sampler.sample();
+          let result = temperature_attempt_result(&pawnio);
+          let sample = build_temperature_sample(pawnio, Vec::new());
           let reopen =
-            matches!(value.availability, SensorAvailability::Unavailable { .. });
-          (value, reopen)
+            matches!(sample.availability, SensorAvailability::Unavailable { .. });
+          (Attempted { sample, result }, reopen)
         },
-      ),
+      )
+      .split();
+    let (motherboard, motherboard_result) = self
+      .motherboard
+      .sample(
+        now,
+        MOTHERBOARD_INTERVAL_MS,
+        MotherboardSensorSampler::new,
+        |sampler| {
+          let readout = sampler.readout();
+          let result = motherboard_attempt_result(&readout.sample);
+          let sample = motherboard_collection_from_readout(readout);
+          let reopen =
+            matches!(sample.availability, SensorAvailability::Unavailable { .. });
+          (Attempted { sample, result }, reopen)
+        },
+      )
+      .split();
+
+    Snapshot {
+      temperature,
       power: self
         .power
         .sample(now, CPU_INTERVAL_MS, CpuPowerSampler::new, |sampler| {
@@ -176,17 +229,9 @@ impl Providers {
 
           (CpuPower { watts, support }, reopen)
         }),
-      motherboard: self.motherboard.sample(
-        now,
-        MOTHERBOARD_INTERVAL_MS,
-        MotherboardSensorSampler::new,
-        |sampler| {
-          let value = motherboard_collection_from_readout(sampler.readout());
-          let reopen =
-            matches!(value.availability, SensorAvailability::Unavailable { .. });
-          (value, reopen)
-        },
-      ),
+      motherboard,
+      temperature_result,
+      motherboard_result,
     }
   }
 
@@ -273,9 +318,12 @@ mod tests {
       Some((now, CpuTemperatureSampler::synthetic_unavailable()));
     providers.temperature.reading = Some(Reading {
       acquired_at_ms: now,
-      value: TemperatureSample {
-        cpu_temperature: Some(63.0),
-        ..Default::default()
+      value: Attempted {
+        sample: TemperatureSample {
+          cpu_temperature: Some(63.0),
+          ..Default::default()
+        },
+        result: AttemptResult::Answered,
       },
     });
 
@@ -318,7 +366,7 @@ mod tests {
 
     let package = providers.temperature.reading.as_ref().unwrap();
     assert_eq!(package.acquired_at_ms, now);
-    assert_eq!(package.value.cpu_temperature, Some(63.0));
+    assert_eq!(package.value.sample.cpu_temperature, Some(63.0));
     assert!(providers.sample_ccd_temperatures(None, now).is_none());
     assert!(providers.ccd_reading.is_none());
   }
@@ -338,9 +386,12 @@ mod tests {
         Some((now, CpuTemperatureSampler::synthetic_unavailable()));
       providers.temperature.reading = Some(Reading {
         acquired_at_ms: now,
-        value: TemperatureSample {
-          cpu_temperature: Some(63.0),
-          ..Default::default()
+        value: Attempted {
+          sample: TemperatureSample {
+            cpu_temperature: Some(63.0),
+            ..Default::default()
+          },
+          result: AttemptResult::Answered,
         },
       });
 
@@ -351,7 +402,13 @@ mod tests {
       );
       assert!(providers.ccd_reading.is_none());
       assert_eq!(
-        providers.temperature.reading.unwrap().value.cpu_temperature,
+        providers
+          .temperature
+          .reading
+          .unwrap()
+          .value
+          .sample
+          .cpu_temperature,
         Some(63.0)
       );
     }

@@ -504,7 +504,9 @@ pub(crate) mod test_support {
         gpu_vendors: Some(vec![GpuVendor::Nvidia]),
         providers: Some(OptionalSensorProviderOutcomes {
           cpu_package_temperature: Some(ProviderAttemptOutcome::Answered),
-          motherboard_sensors: Some(ProviderAttemptOutcome::NotAnswered),
+          motherboard_sensors: Some(ProviderAttemptOutcome::NotAnswered(
+            hardviz_core::models::MotherboardNotAnswered::NoChip,
+          )),
         }),
       }))
     }
