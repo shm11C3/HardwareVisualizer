@@ -148,6 +148,26 @@ pub fn derive_load_temperature_explorer(
   window_end_date: NaiveDate,
   recent_days: u32,
 ) -> CoolingLoadTemperatureExplorer {
+  derive_load_temperature_explorer_in_period(
+    hours,
+    baseline_state,
+    window_end_date,
+    recent_days,
+    None,
+  )
+}
+
+/// [`derive_load_temperature_explorer`] inside a Baseline Period (#2544)
+/// whose first day is `period_first_day`: the recent window starts no
+/// earlier than that day, so the dates it reports never cross the Hardware
+/// Change that started the period.
+pub fn derive_load_temperature_explorer_in_period(
+  hours: &[HourlyCoolingSummary],
+  baseline_state: BaselineState,
+  window_end_date: NaiveDate,
+  recent_days: u32,
+  period_first_day: Option<NaiveDate>,
+) -> CoolingLoadTemperatureExplorer {
   let (baseline_start, baseline_end) = match baseline_state {
     BaselineState::Establishing {
       qualifying_days,
@@ -165,8 +185,10 @@ pub fn derive_load_temperature_explorer(
     } => (window_start_date, window_end_date),
   };
 
-  let recent_start =
+  let requested_start =
     window_end_date - Duration::days(clamp_recent_days(recent_days) as i64 - 1);
+  let recent_start =
+    period_first_day.map_or(requested_start, |first| requested_start.max(first));
 
   let baseline = build_window(hours, baseline_start, baseline_end);
   let recent = build_window(hours, recent_start, window_end_date);
@@ -376,11 +398,12 @@ pub async fn load_cooling_load_temperature_explorer(
     |hour| hour.hour_start.date(),
   );
 
-  Ok(derive_load_temperature_explorer(
+  Ok(derive_load_temperature_explorer_in_period(
     &hours,
     baseline_state,
     yesterday,
     recent_days,
+    period.first_day(),
   ))
 }
 
@@ -545,6 +568,31 @@ mod tests {
         .collect::<Vec<_>>(),
       vec![34.0, 35.0]
     );
+  }
+
+  #[test]
+  fn the_recent_window_starts_no_earlier_than_the_baseline_period() {
+    // A change on 08-10 started the period; its baseline is 08-11..08-17.
+    let first_day = date(2026, 8, 11);
+    let (_, recent, _) = established_result(derive_load_temperature_explorer_in_period(
+      &[],
+      established(first_day, date(2026, 8, 17)),
+      date(2026, 8, 20),
+      90,
+      Some(first_day),
+    ));
+    assert_eq!(recent.start_date, first_day);
+    assert_eq!(recent.end_date, date(2026, 8, 20));
+
+    // A requested start already inside the period is kept.
+    let (_, recent, _) = established_result(derive_load_temperature_explorer_in_period(
+      &[],
+      established(first_day, date(2026, 8, 17)),
+      date(2026, 8, 20),
+      7,
+      Some(first_day),
+    ));
+    assert_eq!(recent.start_date, date(2026, 8, 14));
   }
 
   #[test]
