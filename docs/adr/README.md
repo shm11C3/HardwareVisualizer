@@ -54,3 +54,4 @@ ADR status describes decision maturity, not implementation or release status.
 - [0031 Runtime Sensor Gates Follow the Hardware Mechanism](0031-runtime-sensor-gates-follow-hardware-mechanism.md)
 - [0032 Group Shipped Components Under One Source Root](0032-group-shipped-components-under-one-source-root.md)
 - [0033 Split Core into a Base Crate and Feature Crates](0033-split-core-into-base-and-feature-crates.md)
+- [0034 Baseline Periods After Hardware Changes](0034-baseline-periods-after-hardware-changes.md)

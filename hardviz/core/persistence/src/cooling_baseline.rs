@@ -31,10 +31,20 @@
 //!
 //! The recent window and its comparability are still derived on every
 //! read: those describe the present, not the fixed reference.
+//!
+//! A recorded Hardware Change ends the configuration the baseline
+//! describes, so it starts a new Baseline Period
+//! ([`crate::baseline_period`], #2544, ADR 0034). The baseline then
+//! establishes again from the days after the change, by the same rule, and
+//! the recent window reads only those days too. A pinned baseline is still
+//! never recomputed in place: the single-row table holds the baseline of the
+//! period before the first change, and each later period pins its own row.
 
 use std::collections::BTreeSet;
 
 use chrono::{Duration, NaiveDate};
+
+use crate::baseline_period::BaselinePeriod;
 
 /// Minimum idle-band sample minutes a completed local day must carry
 /// before it counts toward the baseline (a "qualifying day").
@@ -534,17 +544,26 @@ pub(crate) async fn resolve_baseline_state_from_pool(
 }
 
 /// [`resolve_baseline_state_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of an explicit pool. Every production caller
-/// (this module's own loader, the band comparison, the baseline delta and
-/// the load-temperature explorer) uses this, not the `_from_pool` variant -
-/// see the module doc on why every one of them must go through a resolver
-/// rather than [`derive_baseline_state`] directly.
+/// boundary (#2134) instead of an explicit pool, for the Baseline Period
+/// `period` (#2544). Every production caller (this module's own loader, the
+/// band comparison, the baseline delta and the load-temperature explorer)
+/// uses this, not the `_from_pool` variant - see the module doc on why every
+/// one of them must go through a resolver rather than
+/// [`derive_baseline_state`] directly.
+///
+/// `days` must already be `period`'s days ([`BaselinePeriod::retain`]): the
+/// period's baseline establishes from the days after the Hardware Change
+/// that started it, and never from the configuration before it. The period
+/// before the first change pins into `cooling_baseline`; every later period
+/// pins its own row, so deleting a change hands the present back to the
+/// period before it with the baseline it already had.
 pub(crate) async fn resolve_baseline_state(
+  period: BaselinePeriod,
   days: &[DailyIdleSample],
 ) -> Result<BaselineState, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match dispatch::cooling_baseline::select_established_baseline().await? {
+  match select_pinned_baseline(period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_baseline_state(days);
@@ -568,9 +587,7 @@ pub(crate) async fn resolve_baseline_state(
         if let Some(_permit) = dispatch::acquire_write_permit().await {
           // Same write-once, retry-on-failure bookkeeping as the
           // `_from_pool` resolver above.
-          if let Err(e) =
-            dispatch::cooling_baseline::insert_established_baseline(&baseline).await
-          {
+          if let Err(e) = pin_baseline(period, &baseline).await {
             hardviz_core::log_error!(
               "Failed to pin the established cooling baseline; retrying on the next resolution",
               "persistence::cooling_baseline::resolve_baseline_state",
@@ -580,6 +597,50 @@ pub(crate) async fn resolve_baseline_state(
         }
       }
       Ok(derived)
+    }
+  }
+}
+
+/// The baseline pinned for `period`, if it has established.
+async fn select_pinned_baseline(
+  period: BaselinePeriod,
+) -> Result<Option<EstablishedBaseline>, crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch::{self, NativeOnly};
+
+  match period {
+    BaselinePeriod::FromHistoryStart => {
+      dispatch::cooling_baseline::select_established_baseline().await
+    }
+    BaselinePeriod::AfterChange(change_date) => Ok(
+      match dispatch::cooling_period_baseline::select_established_baseline(change_date)
+        .await?
+      {
+        NativeOnly::Available(pinned) => pinned,
+        // A period after a change exists only on the native database.
+        NativeOnly::NeedsNativeDatabase => None,
+      },
+    ),
+  }
+}
+
+/// Pin `baseline` as `period`'s, unless the period already has one.
+async fn pin_baseline(
+  period: BaselinePeriod,
+  baseline: &EstablishedBaseline,
+) -> Result<(), crate::database::dispatch::DispatchError> {
+  use crate::database::dispatch;
+
+  match period {
+    BaselinePeriod::FromHistoryStart => {
+      dispatch::cooling_baseline::insert_established_baseline(baseline).await
+    }
+    BaselinePeriod::AfterChange(change_date) => {
+      dispatch::cooling_period_baseline::insert_established_baseline(
+        change_date,
+        baseline,
+      )
+      .await
+      .map(|_| ())
     }
   }
 }
@@ -617,18 +678,24 @@ pub(crate) async fn load_cooling_baseline_from_pool(
 }
 
 /// [`load_cooling_baseline_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite pool.
+/// boundary (#2134) instead of Core's process-wide SQLite pool, over the
+/// current Baseline Period's days (#2544): neither the baseline nor the
+/// recent window reaches back across the latest Hardware Change.
 pub async fn load_cooling_baseline()
 -> Result<CoolingBaseline, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
   let today = chrono::Local::now().date_naive();
-  let days = dispatch::cooling_daily_summary::select_daily_idle_samples().await?;
+  let period = crate::baseline_period::load_current().await?;
+  let days = period.retain(
+    dispatch::cooling_daily_summary::select_daily_idle_samples().await?,
+    |day| day.date,
+  );
   // The rollup only ever summarizes completed local days, so the newest day
   // that can carry a row is yesterday - see `load_cooling_baseline_from_pool`
   // for why the recent window ends there rather than at the newest row.
   let recent = summarize_recent_idle(&days, today - Duration::days(1));
-  let state = resolve_baseline_state(&days).await?;
+  let state = resolve_baseline_state(period, &days).await?;
 
   Ok(CoolingBaseline { state, recent })
 }

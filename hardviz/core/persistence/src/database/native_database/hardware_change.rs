@@ -17,6 +17,7 @@ use duckdb::{OptionalExt, params};
 
 use super::NativeDatabaseError;
 use super::archive_sql::date_key;
+use super::cooling_period_baseline;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use crate::hardware_change::{
   HardwareChange, HardwareChangePart, HardwareChangeParts, HardwareChangeRejection,
@@ -218,8 +219,11 @@ pub async fn update(
               HardwareChangeRejection::DateTaken,
             ));
           }
-          // The date is the key, so a move is a delete and an insert.
+          // The date is the key, so a move is a delete and an insert. The
+          // period the change starts moves with it, so its pinned baselines
+          // are derived again from the days after the new date (#2544).
           delete_row(transaction, &original)?;
+          cooling_period_baseline::delete_for_change(transaction, &original)?;
           insert(transaction, &change)?;
         }
         Ok(HardwareChangeWrite::Saved)
@@ -245,6 +249,9 @@ pub async fn delete(
           ));
         }
         delete_row(transaction, &date)?;
+        // The period this change started ends with it: the period before
+        // takes over the present with its own pinned baselines (#2544).
+        cooling_period_baseline::delete_for_change(transaction, &date)?;
         Ok(HardwareChangeWrite::Saved)
       })
     })
@@ -260,13 +267,32 @@ mod tests {
   };
   use HardwareChangePart::*;
 
-  /// The columns of the App's version 5 step. The production DDL itself is
-  /// written through dispatch in `tests/duckdb_dispatch.rs`.
+  /// The columns of the App's version 5 step, and the period baseline
+  /// tables of its version 7 step that the writes keep in step. The
+  /// production DDL itself is written through dispatch in
+  /// `tests/duckdb_dispatch.rs`.
   const SQL: &str = "
 CREATE TABLE hardware_changes (
   date VARCHAR PRIMARY KEY,
   parts VARCHAR NOT NULL CHECK (parts <> ''),
   note VARCHAR
+);
+CREATE TABLE cooling_period_baseline (
+  change_date VARCHAR PRIMARY KEY,
+  window_start_date VARCHAR NOT NULL,
+  window_end_date VARCHAR NOT NULL,
+  idle_temperature_avg DOUBLE NOT NULL,
+  sample_minutes BIGINT NOT NULL,
+  established_at VARCHAR NOT NULL
+);
+CREATE TABLE cooling_period_delta_baseline (
+  change_date VARCHAR PRIMARY KEY,
+  source VARCHAR NOT NULL,
+  window_start_date VARCHAR NOT NULL,
+  window_end_date VARCHAR NOT NULL,
+  delta_temperature_avg DOUBLE NOT NULL,
+  sample_minutes BIGINT NOT NULL,
+  established_at VARCHAR NOT NULL
 );";
 
   fn schema() -> NativeSchemaDefinition {
@@ -274,7 +300,11 @@ CREATE TABLE hardware_changes (
       version: 1,
       sql: SQL,
       tables: &[],
-      native_only_tables: &["hardware_changes"],
+      native_only_tables: &[
+        "hardware_changes",
+        "cooling_period_baseline",
+        "cooling_period_delta_baseline",
+      ],
       timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
@@ -487,6 +517,205 @@ CREATE TABLE hardware_changes (
       all(&database).await,
       vec![change("2026-11-20", &[Fan], None)]
     );
+    database.close().await.unwrap();
+  }
+
+  fn day(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+  }
+
+  /// Pin both baselines of the period after the change on `change_date`.
+  async fn pin_period(database: &NativeDatabase, change_date: &str) {
+    let start = day(change_date).succ_opt().unwrap();
+    let end = start + chrono::Duration::days(6);
+    cooling_period_baseline::insert_established_baseline(
+      database,
+      NativeCancellation::new(),
+      day(change_date),
+      &crate::cooling_baseline::EstablishedBaseline {
+        idle_temperature_avg: 38.0,
+        window_start_date: start,
+        window_end_date: end,
+        sample_minutes: 420,
+      },
+      chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+    cooling_period_baseline::insert_established_delta_baseline(
+      database,
+      NativeCancellation::new(),
+      day(change_date),
+      &crate::cooling_delta_baseline::EstablishedDeltaBaseline {
+        source: "Room sensor".to_owned(),
+        delta_temperature_avg: 14.0,
+        window_start_date: start,
+        window_end_date: end,
+        sample_minutes: 420,
+      },
+      chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+  }
+
+  /// Whether the period after the change on `change_date` has each pinned
+  /// baseline, as `(cooling, thermal delta)`.
+  async fn pinned(database: &NativeDatabase, change_date: &str) -> (bool, bool) {
+    (
+      cooling_period_baseline::select_established_baseline(
+        database,
+        NativeCancellation::new(),
+        day(change_date),
+      )
+      .await
+      .unwrap()
+      .is_some(),
+      cooling_period_baseline::select_established_delta_baseline(
+        database,
+        NativeCancellation::new(),
+        day(change_date),
+      )
+      .await
+      .unwrap()
+      .is_some(),
+    )
+  }
+
+  #[tokio::test]
+  async fn a_period_baseline_is_pinned_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+    pin_period(&database, "2026-10-24").await;
+
+    // A second pin for the same period changes nothing.
+    cooling_period_baseline::insert_established_baseline(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+      &crate::cooling_baseline::EstablishedBaseline {
+        idle_temperature_avg: 99.0,
+        window_start_date: day("2026-11-01"),
+        window_end_date: day("2026-11-07"),
+        sample_minutes: 999,
+      },
+      chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+
+    let baseline = cooling_period_baseline::select_established_baseline(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(baseline.idle_temperature_avg, 38.0);
+    assert_eq!(baseline.window_start_date, day("2026-10-25"));
+    assert_eq!(
+      cooling_period_baseline::select_pinned_windows(
+        &database,
+        NativeCancellation::new()
+      )
+      .await
+      .unwrap(),
+      crate::baseline_period::PinnedPeriodWindows {
+        cooling: vec![(day("2026-10-25"), day("2026-10-31"))],
+        thermal_delta: vec![(day("2026-10-25"), day("2026-10-31"))],
+      }
+    );
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn moving_a_change_drops_the_pins_of_the_period_it_started() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+    pin_period(&database, "2026-10-24").await;
+
+    let write = update(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+      change("2026-10-20", &[Cooler], None),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(write, HardwareChangeWrite::Saved);
+    // The period now starts after 10/20 and derives its baselines again.
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+    assert_eq!(pinned(&database, "2026-10-20").await, (false, false));
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_pin_for_a_change_that_has_moved_away_is_not_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+
+    // A baseline derived for the period after 10/24 lands only after the
+    // change moved to 10/20: that period no longer exists.
+    update(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+      change("2026-10-20", &[Cooler], None),
+    )
+    .await
+    .unwrap();
+    pin_period(&database, "2026-10-24").await;
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+
+    // So recording a change on 10/24 again starts an unpinned period.
+    record_one(&database, change("2026-10-24", &[Fan], None)).await;
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn editing_a_change_in_place_keeps_its_periods_pins() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+    pin_period(&database, "2026-10-24").await;
+
+    update(
+      &database,
+      NativeCancellation::new(),
+      day("2026-10-24"),
+      change("2026-10-24", &[Cooler, Fan], Some("and a fan")),
+    )
+    .await
+    .unwrap();
+    record_one(&database, change("2026-10-24", &[ThermalPaste], None)).await;
+
+    // The boundary did not move, so the period keeps its baselines.
+    assert_eq!(pinned(&database, "2026-10-24").await, (true, true));
+    database.close().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn deleting_a_change_drops_only_the_pins_of_its_period() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    record_one(&database, change("2026-09-02", &[Fan], None)).await;
+    record_one(&database, change("2026-10-24", &[Cooler], None)).await;
+    pin_period(&database, "2026-09-02").await;
+    pin_period(&database, "2026-10-24").await;
+
+    delete(&database, NativeCancellation::new(), day("2026-10-24"))
+      .await
+      .unwrap();
+
+    // The period before keeps its pins and takes over the present.
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+    assert_eq!(pinned(&database, "2026-09-02").await, (true, true));
     database.close().await.unwrap();
   }
 

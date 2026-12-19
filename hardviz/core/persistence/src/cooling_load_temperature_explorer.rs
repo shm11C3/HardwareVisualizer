@@ -148,6 +148,26 @@ pub fn derive_load_temperature_explorer(
   window_end_date: NaiveDate,
   recent_days: u32,
 ) -> CoolingLoadTemperatureExplorer {
+  derive_load_temperature_explorer_in_period(
+    hours,
+    baseline_state,
+    window_end_date,
+    recent_days,
+    None,
+  )
+}
+
+/// [`derive_load_temperature_explorer`] inside a Baseline Period (#2544)
+/// whose first day is `period_first_day`: the recent window starts no
+/// earlier than that day, so the dates it reports never cross the Hardware
+/// Change that started the period.
+pub fn derive_load_temperature_explorer_in_period(
+  hours: &[HourlyCoolingSummary],
+  baseline_state: BaselineState,
+  window_end_date: NaiveDate,
+  recent_days: u32,
+  period_first_day: Option<NaiveDate>,
+) -> CoolingLoadTemperatureExplorer {
   let (baseline_start, baseline_end) = match baseline_state {
     BaselineState::Establishing {
       qualifying_days,
@@ -165,8 +185,10 @@ pub fn derive_load_temperature_explorer(
     } => (window_start_date, window_end_date),
   };
 
-  let recent_start =
+  let requested_start =
     window_end_date - Duration::days(clamp_recent_days(recent_days) as i64 - 1);
+  let recent_start =
+    period_first_day.map_or(requested_start, |first| requested_start.max(first));
 
   let baseline = build_window(hours, baseline_start, baseline_end);
   let recent = build_window(hours, recent_start, window_end_date);
@@ -332,15 +354,21 @@ pub(crate) async fn load_cooling_load_temperature_explorer_from_pool(
 }
 
 /// [`load_cooling_load_temperature_explorer_from_pool`], routed through the
-/// dispatch boundary (#2134) instead of Core's process-wide SQLite pool.
+/// dispatch boundary (#2134) instead of Core's process-wide SQLite pool,
+/// over the current Baseline Period (#2544): the recent hours never reach
+/// back across the latest Hardware Change.
 pub async fn load_cooling_load_temperature_explorer(
   recent_days: u32,
 ) -> Result<CoolingLoadTemperatureExplorer, crate::database::dispatch::DispatchError> {
   use crate::cooling_baseline::resolve_baseline_state;
   use crate::database::dispatch;
 
-  let idle_samples = dispatch::cooling_daily_summary::select_daily_idle_samples().await?;
-  let baseline_state = resolve_baseline_state(&idle_samples).await?;
+  let period = crate::baseline_period::load_current().await?;
+  let idle_samples = period.retain(
+    dispatch::cooling_daily_summary::select_daily_idle_samples().await?,
+    |day| day.date,
+  );
+  let baseline_state = resolve_baseline_state(period, &idle_samples).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   let BaselineState::Established {
@@ -360,18 +388,22 @@ pub async fn load_cooling_load_temperature_explorer(
   // One read spanning both windows. They can be a year apart, but the
   // rows between them are narrow and bounded by the rollup's retention,
   // and a single range keeps this to one query.
-  let hours = dispatch::cooling_hourly_summary::select_hours_in_date_range(
-    window_start_date
-      .min(yesterday - Duration::days(clamp_recent_days(recent_days) as i64 - 1)),
-    yesterday,
-  )
-  .await?;
+  let hours = period.retain(
+    dispatch::cooling_hourly_summary::select_hours_in_date_range(
+      window_start_date
+        .min(yesterday - Duration::days(clamp_recent_days(recent_days) as i64 - 1)),
+      yesterday,
+    )
+    .await?,
+    |hour| hour.hour_start.date(),
+  );
 
-  Ok(derive_load_temperature_explorer(
+  Ok(derive_load_temperature_explorer_in_period(
     &hours,
     baseline_state,
     yesterday,
     recent_days,
+    period.first_day(),
   ))
 }
 
@@ -536,6 +568,31 @@ mod tests {
         .collect::<Vec<_>>(),
       vec![34.0, 35.0]
     );
+  }
+
+  #[test]
+  fn the_recent_window_starts_no_earlier_than_the_baseline_period() {
+    // A change on 08-10 started the period; its baseline is 08-11..08-17.
+    let first_day = date(2026, 8, 11);
+    let (_, recent, _) = established_result(derive_load_temperature_explorer_in_period(
+      &[],
+      established(first_day, date(2026, 8, 17)),
+      date(2026, 8, 20),
+      90,
+      Some(first_day),
+    ));
+    assert_eq!(recent.start_date, first_day);
+    assert_eq!(recent.end_date, date(2026, 8, 20));
+
+    // A requested start already inside the period is kept.
+    let (_, recent, _) = established_result(derive_load_temperature_explorer_in_period(
+      &[],
+      established(first_day, date(2026, 8, 17)),
+      date(2026, 8, 20),
+      7,
+      Some(first_day),
+    ));
+    assert_eq!(recent.start_date, date(2026, 8, 14));
   }
 
   #[test]

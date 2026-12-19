@@ -614,22 +614,32 @@ pub(crate) async fn load_cooling_covariate_comparison_from_pool(
 /// dispatch boundary (#2134) instead of Core's process-wide SQLite pool, for
 /// `band` - the App command names the band the observation strip compares
 /// under.
+///
+/// Reads only the current Baseline Period's days (#2544), so neither side of
+/// the comparison reaches back across the latest Hardware Change.
 pub async fn load_cooling_covariate_comparison(
   band: CpuLoadBand,
 ) -> Result<CoolingCovariateComparison, crate::database::dispatch::DispatchError> {
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let delta_days =
-        dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
-            .await?;
-  let delta_baseline_state = resolve_delta_baseline_state(&delta_days).await?;
-  let covariate_days =
+  let period = crate::baseline_period::load_current().await?;
+  let delta_days = period.retain(
+    dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
+      .await?,
+    |day| day.date,
+  );
+  let delta_baseline_state = resolve_delta_baseline_state(period, &delta_days).await?;
+  let covariate_days = period.retain(
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
-      .await?;
-  let fan_days =
+      .await?,
+    |day| day.date,
+  );
+  let fan_days = period.retain(
     dispatch::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries()
-      .await?;
+      .await?,
+    |day| day.date,
+  );
   // The hardware rollup's recorded days, for the recent window only (see
   // `derive_covariate_comparison`). The idle-sample projection is the
   // narrowest read of `cooling_daily_summary` that carries every date.
@@ -638,6 +648,7 @@ pub async fn load_cooling_covariate_comparison(
       .await?
       .iter()
       .map(|day| day.date)
+      .filter(|date| period.admits(*date))
       .collect();
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 

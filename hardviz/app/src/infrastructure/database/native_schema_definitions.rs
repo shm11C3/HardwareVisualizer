@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 6;
+pub const NATIVE_SCHEMA_VERSION: u32 = 7;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -138,6 +138,8 @@ pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
   "hardware_changes",
   "cooling_band_power_daily_summary",
   "cooling_band_fan_daily_summary",
+  "cooling_period_baseline",
+  "cooling_period_delta_baseline",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -196,6 +198,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 5,
     to: 6,
     sql: COOLING_BAND_POWER_FAN_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 6,
+    to: 7,
+    sql: COOLING_PERIOD_BASELINE_SQL,
   },
 ];
 
@@ -282,6 +289,37 @@ CREATE TABLE cooling_band_fan_daily_summary (
   rpm_avg DOUBLE NOT NULL,
   rpm_minutes BIGINT NOT NULL CHECK (rpm_minutes > 0),
   PRIMARY KEY (date, band, fan_source)
+);
+";
+
+/// Version 7 (#2544, ADR 0034): the pinned baselines of each Baseline Period
+/// after a Hardware Change.
+///
+/// One row per Hardware Change whose period has established that baseline,
+/// keyed by the change's local date, with the columns and the write-once rule
+/// of `cooling_baseline` and `cooling_delta_baseline`. Those single-row
+/// SQLite-sourced tables stay the baselines of the period before the first
+/// change, so these are separate native-only tables rather than a key column
+/// on them (ADR 0030 decision 3). The Hardware Change writes remove a
+/// change's rows when it moves or is deleted. Neither table has an `id`, so
+/// neither needs an identity.
+const COOLING_PERIOD_BASELINE_SQL: &str = "
+CREATE TABLE cooling_period_baseline (
+  change_date VARCHAR PRIMARY KEY,
+  window_start_date VARCHAR NOT NULL,
+  window_end_date VARCHAR NOT NULL,
+  idle_temperature_avg DOUBLE NOT NULL,
+  sample_minutes BIGINT NOT NULL,
+  established_at VARCHAR NOT NULL
+);
+CREATE TABLE cooling_period_delta_baseline (
+  change_date VARCHAR PRIMARY KEY,
+  source VARCHAR NOT NULL,
+  window_start_date VARCHAR NOT NULL,
+  window_end_date VARCHAR NOT NULL,
+  delta_temperature_avg DOUBLE NOT NULL,
+  sample_minutes BIGINT NOT NULL,
+  established_at VARCHAR NOT NULL
 );
 ";
 

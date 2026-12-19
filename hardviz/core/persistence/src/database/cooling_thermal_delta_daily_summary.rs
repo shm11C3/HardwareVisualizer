@@ -1109,7 +1109,7 @@ pub(crate) mod tests {
       .await
       .unwrap();
     let mut windows = vec![desk_window];
-    windows.extend(retention_exempt_source_windows(&all_rows));
+    windows.extend(retention_exempt_source_windows(&all_rows, &[]));
     assert_eq!(
       windows,
       vec![desk_window, desk_window, (ago(498), ago(492))],

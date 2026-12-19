@@ -17,6 +17,7 @@ pub mod cooling_daily_summary;
 pub mod cooling_delta_baseline;
 pub mod cooling_fan_daily_summary;
 pub mod cooling_hourly_summary;
+pub mod cooling_period_baseline;
 pub mod cooling_rollup;
 pub mod cooling_thermal_delta_daily_summary;
 pub mod data_archive;

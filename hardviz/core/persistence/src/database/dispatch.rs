@@ -3403,6 +3403,137 @@ pub mod cooling_delta_baseline {
   }
 }
 
+/// The pinned baselines of the periods after Hardware Changes (#2544):
+/// [`super::native_database::cooling_period_baseline`], native-only like the
+/// records that start the periods (ADR 0030). While SQLite is authoritative
+/// there is no such period, so these answer
+/// [`NativeOnly::NeedsNativeDatabase`].
+pub mod cooling_period_baseline {
+  use super::*;
+  use crate::baseline_period::PinnedPeriodWindows;
+
+  pub async fn select_established_baseline(
+    change_date: NaiveDate,
+  ) -> Result<NativeOnly<Option<EstablishedBaseline>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_period_baseline::select_established_baseline(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change_date,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = change_date;
+        match never {}
+      }
+    }
+  }
+
+  pub async fn insert_established_baseline(
+    change_date: NaiveDate,
+    baseline: &EstablishedBaseline,
+  ) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_period_baseline::insert_established_baseline(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change_date,
+          baseline,
+          Utc::now(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (change_date, baseline);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn select_established_delta_baseline(
+    change_date: NaiveDate,
+  ) -> Result<NativeOnly<Option<EstablishedDeltaBaseline>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_period_baseline::select_established_delta_baseline(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change_date,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = change_date;
+        match never {}
+      }
+    }
+  }
+
+  pub async fn insert_established_delta_baseline(
+    change_date: NaiveDate,
+    baseline: &EstablishedDeltaBaseline,
+  ) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_period_baseline::insert_established_delta_baseline(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          change_date,
+          baseline,
+          Utc::now(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (change_date, baseline);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn select_pinned_windows()
+  -> Result<NativeOnly<PinnedPeriodWindows>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::cooling_period_baseline::select_pinned_windows(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+}
+
 /// One rolled-up day's six cooling projections, in front of
 /// [`crate::cooling_rollup::persist_day_rollup_from_pool`]
 /// (SQLite) and [`super::native_database::cooling_rollup::persist_day_rollup`]
