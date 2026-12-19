@@ -9,6 +9,7 @@
 //! `cooling_daily_summary.date` is already stored and compared in Core.
 
 use chrono::NaiveDate;
+use hardviz_persistence::baseline_period::PeriodBaseline as CorePeriodBaseline;
 use hardviz_persistence::cooling_band_comparison::{
   AmbientAdjustedBandComparison as CoreAmbientAdjustedBandComparison,
   BandComparability as CoreBandComparability, BandComparison as CoreBandComparison,
@@ -635,6 +636,36 @@ impl From<CoreAmbientAdjustedBaselineDelta> for CoolingAmbientAdjustedBaselineDe
   }
 }
 
+/// A cooling baseline pinned for one Baseline Period: its idle temperature and the `%Y-%m-%d` collection window it was established over.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolingPinnedBaseline {
+  pub idle_temperature_avg: f32,
+  pub window_start_date: String,
+  pub window_end_date: String,
+}
+
+/// One Baseline Period (#2544): the `%Y-%m-%d` date of the Hardware Change that started it, or null for the period before the first change, and the cooling baseline it pinned, or null while it has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolingBaselinePeriod {
+  pub change_date: Option<String>,
+  pub baseline: Option<CoolingPinnedBaseline>,
+}
+
+impl From<CorePeriodBaseline> for CoolingBaselinePeriod {
+  fn from(value: CorePeriodBaseline) -> Self {
+    Self {
+      change_date: value.period.change_date().map(format_date),
+      baseline: value.baseline.map(|baseline| CoolingPinnedBaseline {
+        idle_temperature_avg: baseline.idle_temperature_avg,
+        window_start_date: format_date(baseline.window_start_date),
+        window_end_date: format_date(baseline.window_end_date),
+      }),
+    }
+  }
+}
+
 /// Cooling Insight's baseline delta card: the current drift, its
 /// classification, and the daily series that classification was derived
 /// from.
@@ -1176,6 +1207,37 @@ mod tests {
       json.get("baseline_window_start_date").is_none(),
       "must not also serialize the snake_case field name"
     );
+  }
+
+  #[test]
+  fn a_baseline_period_crosses_the_wire_with_its_change_date_and_pinned_window() {
+    use hardviz_persistence::baseline_period::BaselinePeriod;
+    use hardviz_persistence::cooling_baseline::EstablishedBaseline;
+
+    let first: CoolingBaselinePeriod = CorePeriodBaseline {
+      period: BaselinePeriod::FromHistoryStart,
+      baseline: Some(EstablishedBaseline {
+        idle_temperature_avg: 40.0,
+        window_start_date: date(2026, 9, 2),
+        window_end_date: date(2026, 9, 8),
+        sample_minutes: 420,
+      }),
+    }
+    .into();
+    let current: CoolingBaselinePeriod = CorePeriodBaseline {
+      period: BaselinePeriod::AfterChange(date(2026, 10, 24)),
+      baseline: None,
+    }
+    .into();
+
+    let first = serde_json::to_value(&first).unwrap();
+    assert_eq!(first["changeDate"], serde_json::Value::Null);
+    assert_eq!(first["baseline"]["idleTemperatureAvg"], 40.0);
+    assert_eq!(first["baseline"]["windowStartDate"], "2026-09-02");
+    assert_eq!(first["baseline"]["windowEndDate"], "2026-09-08");
+    let current = serde_json::to_value(&current).unwrap();
+    assert_eq!(current["changeDate"], "2026-10-24");
+    assert_eq!(current["baseline"], serde_json::Value::Null);
   }
 
   #[test]

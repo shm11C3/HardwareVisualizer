@@ -174,6 +174,8 @@ export const commands = {
 	getCoolingLoadTemperatureExplorer: (recentDays: number) => typedError<CoolingLoadTemperatureExplorer, string>(__TAURI_INVOKE("get_cooling_load_temperature_explorer", { recentDays })),
 	// Get the co-variate comparison of the Thermal Delta windows for `band` - which archived factors moved with the Thermal Delta and which stayed within range, with each window's ΔT-per-watt fit (#2068). `band` is the CPU-load band the observation strip compares under; the windows, the comparability gate, and every judgement are Core's.
 	getCoolingCovariateComparison: (band: CoolingLoadBand) => typedError<CoolingCovariateComparison, string>(__TAURI_INVOKE("get_cooling_covariate_comparison", { band })),
+	// Get every Baseline Period up to today (#2544), oldest first: the date of the Hardware Change that started it, or null for the period before the first change, and the cooling baseline it pinned, or null while it has none. The last one is the current period, the one every comparison reads.
+	getCoolingBaselinePeriods: () => typedError<CoolingBaselinePeriod[], string>(__TAURI_INVOKE("get_cooling_baseline_periods")),
 	// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
 	getHardwareChanges: () => typedError<HardwareChanges, string>(__TAURI_INVOKE("get_hardware_changes")),
 	// Get every Hardware Change's before/after comparison (#2543), oldest change first: per CPU-load band, the last recorded days before the change against the first recorded days after it, or `needsNativeDatabase` while the native database is not in use. The windows, the comparability gates, and the ambient-source rule are Core's.
@@ -690,6 +692,12 @@ export type CoolingBaselineDelta = {
 	ambientAdjusted: CoolingAmbientAdjustedBaselineDelta,
 };
 
+// One Baseline Period (#2544): the `%Y-%m-%d` date of the Hardware Change that started it, or null for the period before the first change, and the cooling baseline it pinned, or null while it has none.
+export type CoolingBaselinePeriod = {
+	changeDate: string | null,
+	baseline: CoolingPinnedBaseline | null,
+};
+
 /**
  *  Lifecycle of the idle cooling baseline (see
  *  `hardviz_persistence::cooling_baseline::BaselineState`).
@@ -893,6 +901,13 @@ export type CoolingLoadTemperaturePoint = {
 	cpuUsageAvg: number,
 	cpuTemperatureAvg: number,
 	sampleMinutes: number,
+};
+
+// A cooling baseline pinned for one Baseline Period: its idle temperature and the `%Y-%m-%d` collection window it was established over.
+export type CoolingPinnedBaseline = {
+	idleTemperatureAvg: number,
+	windowStartDate: string,
+	windowEndDate: string,
 };
 
 /**
