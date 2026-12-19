@@ -412,9 +412,12 @@ Flag rules:
 - `Other` absorbs every vendor the mapping does not name. A raw vendor string
   never reaches the wire.
 - **Flags are never stored in combination.** The service adds each flag to
-  its per-flag daily total by OS family at ingest and keeps no
-  per-installation flag row at all, so nothing persisted joins two flags, or
-  a flag with an app version, for one installation. The request body is the
+  its per-flag daily total by OS family and schema version at ingest and
+  keeps no per-installation flag row at all, so nothing persisted joins two
+  flags, or a flag with an app version, for one installation. The schema
+  version is kept on the totals only so a rate can sum its numerator over
+  the same schema versions as its census; no rate is published per schema
+  version. The request body is the
   only place an installation's flags sit side by side, and it is neither
   logged nor stored. A cross such as "Archive off and Tray Widget on" is not
   answerable, by design; the question v1 answers is which features are
@@ -735,7 +738,7 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   month-token rows three days after their month ends. Finalized Active
   Installation counts per
   `(period, cohort_month, os_family, cpu_arch, app_version)`, flag totals per
-  `(day, name, os_family)`, the Flag Census per `(day, os_family, schema_version)`, and event
+  `(day, name, os_family, schema_version)`, the Flag Census per `(day, os_family, schema_version)`, and event
   counters per `(day, name, os_family)` are kept as aggregate time series
   without tokens. An Active Installation's dimensions are those of its first
   accepted batch in the period, so the breakdown by any dimension sums to the
@@ -880,17 +883,22 @@ Further rules:
   value is read over the census summed over all schema versions. A breakdown
   of one exclusive or reason group whose values were introduced at different
   schema versions is read over the census of the latest of them, so its
-  shares still sum to 1. `ProviderNotAnswered`, introduced at schema 2, is
-  the first such value.
+  shares still sum to 1. A rate's numerator sums the flag totals of the same
+  schema versions as its census, so a breakdown read over a
+  schema-`N`-or-later census counts an older value only from batches of
+  schema `N` or later. `ProviderNotAnswered`, introduced at schema 2, is the
+  first such value.
 - No two published rates may let a reader derive a population below `k` by
-  subtraction. A rate read over a schema-`N`-or-later census is withheld for
-  a period whose census of earlier schema versions (the summed census minus
-  the schema-`N`-or-later census, for the same OS family) is between 1 and
-  `k - 1`; otherwise it and a rate read over the summed census would expose
-  the outcome of that small older group. The rate over the summed census is
-  kept, because it is the continuous series. For `ProviderNotAnswered` this
-  withholds the breakdown while the schema-1 Windows census is between 1 and
-  `k - 1`, and keeps `ProviderAvailable`.
+  subtraction. Each rate is read over a schema-`M`-or-later census, where
+  `M` is 1 for the summed census. For every pair of censuses that published
+  rates use for the same period and OS family, with `M` below `N`, the rate
+  over the schema-`N`-or-later census is withheld when the census of schema
+  versions `M` through `N - 1` is between 1 and `k - 1`; otherwise the two
+  rates together would expose the outcome of that small group. The rate over
+  the earlier census is kept, and the summed-census rate always is, because
+  it is the continuous series. For `ProviderNotAnswered` this withholds the
+  breakdown while the schema-1 Windows census is between 1 and `k - 1`, and
+  keeps `ProviderAvailable`.
 
 ### Data quality
 
@@ -1107,7 +1115,7 @@ Each claim maps to the narrowest evidence that proves it (DP-09):
 | Reason classes are typed at the source | Core tests: all-absent slots are `no_chip`; an unmatched responder is `unrecognized_*` by entry sequence; a refused profile is `refused` and a port, mutex, or exit failure is `access_failed`; a client without a sample is `service_unavailable`; the reason survives the sensor service protocol round trip; a discarded Super I/O path awaiting rediscovery is `pending`, and no other case moves between `pending`, `answered`, and `notAnswered` |
 | One outcome per provider (schema 2) | App unit test: a Windows complete set holds, per provider, exactly one flag among `provider_available.<p>` and the `provider_not_answered.<p>.*` flags; macOS and Linux sets hold neither. Service-repository test: a schema-2 Windows set with none or two of them is rejected with `400`, and a schema-1 batch is still accepted |
 | Consent version only for category changes | Service test: `granted` at version 2 with a schema version raised inside a Data Category keeps uploading; contract review checklist in both repositories applies the Data Category test |
-| Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day, OS family, and schema version, a batch without it does not; a rate is flag total over the census of the value's introducing schema version or later (summed over all versions for a contract v1 value), so a `ProviderNotAnswered` rate is reason total over the schema-2-or-later census; a rate over a schema-`N`-or-later census is withheld when the census of earlier versions for the same period is between 1 and `k - 1`; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
+| Flag rates use the Flag Census | Service-repository test: a batch with `flags` increments the census once for its day, OS family, and schema version, a batch without it does not; flag totals are stored per day, OS family, and schema version; a rate is flag total over the census of the value's introducing schema version or later (summed over all versions for a contract v1 value), with the numerator summed over the same schema versions as the census, so a `ProviderNotAnswered` rate is reason total over the schema-2-or-later census and a breakdown read over a schema-3-or-later census excludes older values from schema-1 and schema-2 batches; of two rates over schema-`M`-or-later and schema-`N`-or-later censuses for the same period (`M` below `N`), the later one is withheld when the census of versions `M` through `N - 1` is between 1 and `k - 1`; a `flags` array missing an exclusive group, or a provider flag from a non-Windows batch, is rejected with `400`; a rate below `k` is withheld |
 | Metric definitions | Service-repository test: per-dimension Active Installation rows sum to the period total; a cohort below `k` publishes no retention row; a retention value above 1 is published unclamped; quality counters record accepted batches, repeated ids, and each rejection reason |
 | Flags never combined | Service-repository test: the schema has no table with a per-installation flag row, and ingesting a batch leaves only per-flag totals |
 | Retention derived without linking | Service-repository test: two cohorts across three months produce the expected matrix from tokens that differ every month |
