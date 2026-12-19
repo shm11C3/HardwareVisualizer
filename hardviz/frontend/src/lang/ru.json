@@ -473,12 +473,15 @@
         },
         "observationStrip": {
           "establishing": "Формирование базовой линии ({{qualifyingDays}} / {{requiredDays}} дн.)",
+          "establishingAfterChange": "Формирование базовой линии после замены оборудования {{date}} ({{parts}}): {{qualifyingDays}} / {{requiredDays}} дн.",
+          "notComparedAfterChange": "Пока новая базовая линия не сформирована, сравнение с конфигурацией до замены не проводится. Что изменилось после замены, показывает сравнение «до и после» ниже.",
           "notComparable": "Сравнение недоступно — недостаточно данных простоя за последний период.",
           "withinRange": "Устойчивого роста относительно базовой линии нет ({{delta}}).",
           "loadFailed": "Не удалось загрузить сравнение с базовой линией.",
           "sustainedMildRise": "Температура простоя держится выше базовой линии на {{delta}} уже {{days}} дн.",
           "sustainedLargeRise": "Температура простоя держится значительно выше базовой линии ({{delta}}) уже {{days}} дн.",
           "comparisonWindow": "Последние {{days}} дн. по сравнению с базовой линией {{startDate}}–{{endDate}} · сравнение при сопоставимой нагрузке",
+          "comparisonWindowAfterChange": "Последние {{days}} дн. по сравнению с базовой линией {{startDate}}–{{endDate}}, после замены оборудования {{date}} ({{parts}}) · сравнение при сопоставимой нагрузке",
           "disclaimer": "Такая же картина может быть вызвана температурой в помещении, планом электропитания, настройками BIOS или изменениями ПО. Один этот показатель не подтверждает износ компонентов.",
           "ambientAdjusted": {
             "establishing": "Формирование базовой линии с поправкой на температуру окружающей среды ({{qualifyingDays}} / {{requiredDays}} дн.)",
@@ -640,6 +643,7 @@
         "dataState": {
           "title": "Состояние данных",
           "establishing": "Формирование базовой линии ({{qualifyingDays}} / {{requiredDays}} дн.)",
+          "establishingAfterChange": "Формирование базовой линии ({{qualifyingDays}} / {{requiredDays}} дн.) · по дням после замены оборудования {{date}}",
           "sampleMinutes": "Базовый период: {{baseline}} мин / недавний период: {{recent}} мин",
           "sampleMinutesWithBaselineWindow": "Базовый период: {{baseline}} мин ({{baselineStart}}–{{baselineEnd}}) / недавний период: {{recent}} мин",
           "temperatureSource": {

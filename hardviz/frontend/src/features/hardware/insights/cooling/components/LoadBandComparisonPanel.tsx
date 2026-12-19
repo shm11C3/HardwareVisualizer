@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useEstablishingBaselineText } from "@/features/hardware/insights/cooling/hooks/useBaselinePeriodChange";
 import { useCoolingBandComparison } from "@/features/hardware/insights/cooling/hooks/useCoolingBandComparison";
 import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
@@ -37,6 +38,7 @@ type EstablishedComparison = Extract<
  */
 export const LoadBandComparisonPanel = () => {
   const { t } = useTranslation();
+  const establishingText = useEstablishingBaselineText();
   const { settings } = useSettingsAtom();
   const temperatureUnit = settings.temperatureUnit;
   // Only this panel renders the band comparison, so it owns the read.
@@ -89,10 +91,7 @@ export const LoadBandComparisonPanel = () => {
         {!hasError && lifecycle.kind === "loading" && <PanelLoadingSkeleton />}
         {lifecycle.kind === "establishing" && (
           <p className="text-sm text-muted-foreground">
-            {t("pages.insights.cooling.dataState.establishing", {
-              qualifyingDays: lifecycle.qualifyingDays,
-              requiredDays: lifecycle.requiredDays,
-            })}
+            {establishingText(lifecycle.qualifyingDays, lifecycle.requiredDays)}
           </p>
         )}
         {lifecycle.kind === "ready" &&
@@ -124,10 +123,7 @@ export const LoadBandComparisonPanel = () => {
         {!hasError && lifecycle.kind === "loading" && <PanelLoadingSkeleton />}
         {lifecycle.kind === "establishing" && (
           <p className="text-sm text-muted-foreground">
-            {t("pages.insights.cooling.dataState.establishing", {
-              qualifyingDays: lifecycle.qualifyingDays,
-              requiredDays: lifecycle.requiredDays,
-            })}
+            {establishingText(lifecycle.qualifyingDays, lifecycle.requiredDays)}
           </p>
         )}
         {lifecycle.kind === "ready" &&
@@ -187,6 +183,7 @@ const ComparisonVariants = ({
   temperatureUnit: TemperatureUnit;
 }) => {
   const { t } = useTranslation();
+  const establishingText = useEstablishingBaselineText();
   const ambientBaseline = bandComparison.ambientAdjustedBaseline;
   // A band whose ΔT baseline side was read over a longer range than the
   // header's window (#2333) names that range, for the same reason the
@@ -238,10 +235,10 @@ const ComparisonVariants = ({
                 recentStart: bandComparison.recentWindowStartDate,
                 recentEnd: bandComparison.recentWindowEndDate,
               })
-            : t("pages.insights.cooling.dataState.establishing", {
-                qualifyingDays: ambientBaseline.qualifyingDays,
-                requiredDays: ambientBaseline.requiredDays,
-              })}
+            : establishingText(
+                ambientBaseline.qualifyingDays,
+                ambientBaseline.requiredDays,
+              )}
         </p>
         {extendedAmbientWindows.map(({ band, startDate, endDate }) => (
           <p

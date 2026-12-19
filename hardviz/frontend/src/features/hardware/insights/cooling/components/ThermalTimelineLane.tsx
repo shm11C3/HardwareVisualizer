@@ -14,6 +14,10 @@ import {
   computeAmbientDomain,
 } from "@/features/hardware/insights/cooling/model/ambientTimeline";
 import {
+  localDateOf,
+  placeTimelineBaselines,
+} from "@/features/hardware/insights/cooling/model/baselinePeriods";
+import {
   buildFanLaneRows,
   computeFanDomain,
   resolveFanSeries,
@@ -30,13 +34,13 @@ import {
   computePowerDomain,
   EMPTY_ARCHIVE_TIMELINE_SERIES,
   hasRecordedLoad,
-  resolveBaselineBand,
   type ThermalTimelineRow,
 } from "@/features/hardware/insights/cooling/model/thermalTimeline";
 import { coolingPeriodRouteAtom } from "@/features/hardware/store/coolingPeriod";
 import {
   coolingArchiveAtom,
   coolingBaselineDeltaAtom,
+  coolingBaselinePeriodsAtom,
   coolingDailyTrendAtom,
   coolingFanTrendAtom,
 } from "@/features/hardware/store/coolingReads";
@@ -93,6 +97,9 @@ export const ThermalTimelineLane = () => {
 
   const route = useAtomValue(coolingPeriodRouteAtom);
   const baselineState = useAtomValue(coolingBaselineDeltaAtom);
+  // Without the periods the timeline draws the current baseline across
+  // the whole window, as it did before Baseline Periods existed.
+  const baselinePeriodsState = useAtomValue(coolingBaselinePeriodsAtom);
   const dailyTrendState = useAtomValue(coolingDailyTrendAtom);
   // The fan rollup, the archive and the baseline are shared reads rather
   // than this lane's own: the sensor-status note beside the timeline reads
@@ -112,6 +119,8 @@ export const ThermalTimelineLane = () => {
 
   const baseline =
     baselineState.kind === "ready" ? baselineState.data.baseline : null;
+  const baselinePeriods =
+    baselinePeriodsState.kind === "ready" ? baselinePeriodsState.data : null;
   const dailyTrend =
     dailyTrendState.kind === "ready" ? dailyTrendState.data : null;
   const fanTrend =
@@ -173,9 +182,21 @@ export const ThermalTimelineLane = () => {
     );
   }, [route, series, stepMs, dailyTrend, temperatureUnit, routedAmbientSeries]);
 
-  const baselineBand = useMemo(
-    () => resolveBaselineBand(baseline, temperatureUnit),
-    [baseline, temperatureUnit],
+  // Each Baseline Period's baseline over its own rows (#2544). A row's date
+  // is its key on the daily grid, and the local date its archive bucket
+  // starts on otherwise.
+  const baselines = useMemo(
+    () =>
+      placeTimelineBaselines(
+        rows,
+        route.kind === "archive"
+          ? (key) => localDateOf(Number(key) - stepMs)
+          : (key) => key,
+        baselinePeriods,
+        baseline,
+        temperatureUnit,
+      ),
+    [rows, route.kind, stepMs, baselinePeriods, baseline, temperatureUnit],
   );
 
   const domain = useMemo(
@@ -183,10 +204,10 @@ export const ThermalTimelineLane = () => {
       computeAdaptiveTemperatureDomain(
         collectTemperatureDomainValues(
           rows,
-          baselineBand == null ? [] : [baselineBand.lower, baselineBand.upper],
+          baselines.segments.flatMap(({ band }) => [band.lower, band.upper]),
         ),
       ),
-    [rows, baselineBand],
+    [rows, baselines],
   );
 
   // Null here is the power lane's capability gate: no recorded watts in
@@ -299,7 +320,7 @@ export const ThermalTimelineLane = () => {
           fanDomain={fanDomain}
           ambientRows={ambientRows}
           ambientDomain={ambientDomain}
-          baseline={baselineBand}
+          baselines={baselines}
           loadMode={loadMode}
           temperatureUnit={temperatureUnit}
           markers={markers}

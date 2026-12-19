@@ -20,11 +20,13 @@ import {
   useOpenHardwareChangeDialog,
   useRefreshHardwareChanges,
 } from "@/features/hardware/insights/cooling/hooks/useHardwareChangeDialog";
+import { baselineBeforeChange } from "@/features/hardware/insights/cooling/model/baselinePeriods";
 import {
   formatHardwareChangeDate,
   HARDWARE_CHANGE_PARTS,
   hardwareChangeDateState,
 } from "@/features/hardware/insights/cooling/model/hardwareChanges";
+import { coolingBaselinePeriodsAtom } from "@/features/hardware/store/coolingReads";
 import {
   type HardwareChangeDialogTarget,
   hardwareChangeDialogAtom,
@@ -109,6 +111,34 @@ export const HardwareChangeDialog = () => {
         />
       )}
     </Dialog>
+  );
+};
+
+/**
+ * What deleting the change on `date` does (#2544): the present goes back to
+ * the Baseline Period before it, with the baseline that period pinned, and
+ * the change's before/after comparison goes away. Said without the window
+ * while the periods are not read or that period never established one.
+ */
+const DeleteConsequence = ({ date }: { date: string }) => {
+  const { t } = useTranslation();
+  const periodsState = useAtomValue(coolingBaselinePeriodsAtom);
+  const before = baselineBeforeChange(
+    periodsState.kind === "ready" ? periodsState.data : null,
+    date,
+  );
+  return (
+    <p
+      className="text-xs text-muted-foreground"
+      data-testid="hardware-change-delete-consequence"
+    >
+      {before == null
+        ? t(`${PREFIX}.dialog.deleteConsequenceNoBaseline`)
+        : t(`${PREFIX}.dialog.deleteConsequence`, {
+            start: formatHardwareChangeDate(before.windowStartDate),
+            end: formatHardwareChangeDate(before.windowEndDate),
+          })}
+    </p>
   );
 };
 
@@ -426,6 +456,7 @@ const HardwareChangeForm = ({
                 date: formatHardwareChangeDate(original.date),
               })}
             </p>
+            <DeleteConsequence date={original.date} />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

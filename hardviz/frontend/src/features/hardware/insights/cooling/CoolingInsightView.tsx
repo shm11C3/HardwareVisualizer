@@ -1,5 +1,6 @@
 import { useAtomValue } from "jotai";
 import { coolingInsightPeriodHydratedAtom } from "@/features/hardware/store/coolingPeriod";
+import { baselinePeriodKeyAtom } from "@/features/hardware/store/hardwareChanges";
 import { CoolingPeriodSelect } from "./components/CoolingPeriodSelect";
 import { CovariateComparisonPanel } from "./components/CovariateComparisonPanel";
 import { CoverageStrip } from "./components/CoverageStrip";
@@ -32,6 +33,9 @@ import { useCoolingInsightPeriodPersistence } from "./hooks/useCoolingInsightPer
 export const CoolingInsightView = () => {
   useCoolingInsightPeriodPersistence();
   const periodHydrated = useAtomValue(coolingInsightPeriodHydratedAtom);
+  // A Hardware Change starts a new Baseline Period (#2544), so the panels
+  // that read a baseline once per mount mount again when the changes do.
+  const baselinePeriodKey = useAtomValue(baselinePeriodKeyAtom);
 
   // The stored period has not landed yet; mounting the panels now would
   // flash, and fetch for, the default period.
@@ -52,9 +56,9 @@ export const CoolingInsightView = () => {
       <CoverageStrip />
       <HardwareChangeNotice />
       <HardwareChangeComparisonPanel />
-      <LoadBandComparisonPanel />
-      <CovariateComparisonPanel />
-      <LoadTemperatureExplorerPanel />
+      <LoadBandComparisonPanel key={`band-${baselinePeriodKey}`} />
+      <CovariateComparisonPanel key={`covariate-${baselinePeriodKey}`} />
+      <LoadTemperatureExplorerPanel key={`explorer-${baselinePeriodKey}`} />
       <HardwareChangeDialog />
     </div>
   );

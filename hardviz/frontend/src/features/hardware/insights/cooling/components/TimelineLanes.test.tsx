@@ -74,6 +74,8 @@ type FanFixture = {
   series: FanSeries[];
 };
 
+const NO_BASELINES = { segments: [], byRowKey: new Map() };
+
 const NO_FAN: FanFixture = { domain: null, values: {}, series: [] };
 
 const withFans = (values: Record<string, number | null>): FanFixture => ({
@@ -114,7 +116,7 @@ const renderLanes = (
       fanDomain={fan.domain}
       ambientRows={[{ key: hovered.key, label: hovered.label, ...ambient.row }]}
       ambientDomain={ambient.domain}
-      baseline={null}
+      baselines={NO_BASELINES}
       loadMode="usage"
       temperatureUnit="C"
       markers={[]}
@@ -189,7 +191,7 @@ describe("TimelineLanes shared tooltip", () => {
         fanDomain={null}
         ambientRows={[]}
         ambientDomain={null}
-        baseline={null}
+        baselines={NO_BASELINES}
         loadMode="usage"
         temperatureUnit="C"
         markers={[]}

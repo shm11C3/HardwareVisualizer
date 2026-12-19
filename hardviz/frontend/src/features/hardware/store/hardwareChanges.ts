@@ -30,6 +30,22 @@ export const hardwareChangesAtom = createSharedRead<"current", HardwareChanges>(
 );
 
 /**
+ * Which Hardware Changes divide history into Baseline Periods (#2544): their
+ * dates, or `"none"` while there are none, while they are still being read,
+ * or while the native database is not in use. Every read of a baseline is
+ * keyed by it, so a write that adds, moves or deletes a record asks them
+ * again: the current period, and with it every baseline, may have changed.
+ */
+export const baselinePeriodKeyAtom = atom((get): string => {
+  const state = get(hardwareChangesAtom);
+  if (state.kind !== "ready" || state.data.kind !== "available") {
+    return "none";
+  }
+  const dates = state.data.changes.map((change) => change.date);
+  return dates.length === 0 ? "none" : dates.join(",");
+});
+
+/**
  * The dates of the recorded changes, as the comparison read's params: a
  * write that adds, moves or deletes a record refreshes the records, and the
  * comparisons follow. `null`, so nothing is asked, until the records are

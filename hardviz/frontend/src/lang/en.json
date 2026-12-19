@@ -483,12 +483,15 @@
         },
         "observationStrip": {
           "establishing": "Establishing baseline ({{qualifyingDays}} / {{requiredDays}} days)",
+          "establishingAfterChange": "Establishing the baseline after the hardware change on {{date}} ({{parts}}): {{qualifyingDays}} / {{requiredDays}} days",
+          "notComparedAfterChange": "Not compared with the configuration before the change until the new baseline is established. The before/after comparison below shows what the change did.",
           "notComparable": "Not comparable — recent idle samples are insufficient.",
           "withinRange": "No sustained rise above the baseline ({{delta}}).",
           "loadFailed": "Failed to load the baseline comparison.",
           "sustainedMildRise": "Idle temperature has been {{delta}} above baseline for {{days}} days.",
           "sustainedLargeRise": "Idle temperature has been substantially higher than baseline ({{delta}}) for {{days}} days.",
           "comparisonWindow": "Last {{days}} days vs. baseline {{startDate}}–{{endDate}} · compared under similar load conditions",
+          "comparisonWindowAfterChange": "Last {{days}} days vs. baseline {{startDate}}–{{endDate}}, after the hardware change on {{date}} ({{parts}}) · compared under similar load conditions",
           "disclaimer": "Room temperature, power plan, BIOS settings, or software changes can produce the same pattern. This alone cannot confirm component wear.",
           "ambientAdjusted": {
             "establishing": "Establishing ambient-adjusted baseline ({{qualifyingDays}} / {{requiredDays}} days)",
@@ -650,6 +653,7 @@
         "dataState": {
           "title": "Data State",
           "establishing": "Establishing baseline ({{qualifyingDays}} / {{requiredDays}} days)",
+          "establishingAfterChange": "Establishing baseline ({{qualifyingDays}} / {{requiredDays}} days) · from the days after the hardware change on {{date}}",
           "sampleMinutes": "Baseline: {{baseline}} min / recent: {{recent}} min",
           "sampleMinutesWithBaselineWindow": "Baseline: {{baseline}} min ({{baselineStart}}–{{baselineEnd}}) / recent: {{recent}} min",
           "temperatureSource": {
@@ -729,11 +733,11 @@
           "dialog": {
             "recordTitle": "Record a hardware change",
             "editTitle": "Edit hardware change",
-            "consequence": "The change is marked on the timeline at this date. Your recorded history is kept as it is.",
+            "consequence": "The change is marked on the timeline at this date, and the cooling baseline starts over from the day after it. Your recorded history is kept as it is.",
             "date": "Date",
             "dateOutOfRange": "Choose a date from {{earliest}} to {{latest}}.",
             "dateTaken": "{{date}} already has a record ({{parts}}). Edit that record instead, or choose another date.",
-            "addsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it.",
+            "addsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it. The date does not move, so the baseline does not start over.",
             "editExisting": "Edit or delete this record instead",
             "parts": "Changed parts",
             "partsHint": "Select at least one. For a rebuild, select every part you changed.",
@@ -743,6 +747,8 @@
             "cancel": "Cancel",
             "delete": "Delete this record",
             "deleteConfirm": "Delete the record for {{date}}? This cannot be undone.",
+            "deleteConsequence": "The baseline goes back to the one from before this change ({{start}}–{{end}}). The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
+            "deleteConsequenceNoBaseline": "The baseline goes back to the period before this change. The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
             "deleteConfirmButton": "Delete",
             "saveFailed": "Could not save the hardware change. Try again.",
             "deleteFailed": "Could not delete the hardware change. Try again.",

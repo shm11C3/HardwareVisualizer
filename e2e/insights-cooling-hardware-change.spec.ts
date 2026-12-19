@@ -206,6 +206,13 @@ test.describe("cooling hardware changes", () => {
     await expect(
       page.getByTestId("hardware-change-delete-confirm"),
     ).toBeVisible();
+    // The present goes back to the period before this change, with the
+    // baseline the 2025-12-06 change's period pinned (#2544).
+    await expect(
+      page.getByTestId("hardware-change-delete-consequence"),
+    ).toHaveText(
+      "The baseline goes back to the one from before this change (12/7/2025–12/13/2025). The before/after comparison for this change will no longer be shown. Recorded temperature history is not deleted.",
+    );
     await dialog(page)
       .getByRole("button", { name: "Delete", exact: true })
       .click();
@@ -213,6 +220,26 @@ test.describe("cooling hardware changes", () => {
     await expect(dialog(page)).toBeHidden();
     await expect(marker(page, "2026-01-03")).toHaveCount(0);
     await expect(marker(page, "2026-01-15")).toBeVisible();
+  });
+
+  test("names the change the baseline is being established again after", async ({
+    page,
+  }) => {
+    await openCoolingTab(
+      page,
+      "/?hardwareChanges=recorded&coolingBaseline=establishing",
+    );
+
+    // Today's change starts the current Baseline Period (#2544), so the
+    // strip names it and says why nothing is compared yet.
+    const strip = page.getByTestId("cooling-observation-strip-after-change");
+    await expect(strip).toContainText(
+      "Establishing the baseline after the hardware change on 1/15/2026 (CPU cooler, Thermal paste)",
+    );
+    await expect(strip).toContainText(
+      "Not compared with the configuration before the change",
+    );
+    await saveCapture(page, "insights-cooling-baseline-after-change");
   });
 
   test("recording needs the native database", async ({ page }) => {

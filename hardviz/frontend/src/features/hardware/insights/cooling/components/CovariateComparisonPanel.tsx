@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useEstablishingBaselineText } from "@/features/hardware/insights/cooling/hooks/useBaselinePeriodChange";
 import { useCoolingCovariateComparison } from "@/features/hardware/insights/cooling/hooks/useCoolingCovariateComparison";
 import { resolveBaselineLifecycle } from "@/features/hardware/insights/cooling/model/baselineLifecycle";
 import {
@@ -67,6 +68,7 @@ const NOT_COMPARABLE_KEYS: Record<
  */
 export const CovariateComparisonPanel = () => {
   const { t } = useTranslation();
+  const establishingText = useEstablishingBaselineText();
   const { settings } = useSettingsAtom();
   const { data, hasError, retry } =
     useCoolingCovariateComparison(COMPARED_BAND);
@@ -111,10 +113,7 @@ export const CovariateComparisonPanel = () => {
       )}
       {lifecycle.kind === "establishing" && (
         <p className="text-sm text-muted-foreground">
-          {t("pages.insights.cooling.dataState.establishing", {
-            qualifyingDays: lifecycle.qualifyingDays,
-            requiredDays: lifecycle.requiredDays,
-          })}
+          {establishingText(lifecycle.qualifyingDays, lifecycle.requiredDays)}
         </p>
       )}
       {lifecycle.kind === "ready" && data?.status === "established" && (

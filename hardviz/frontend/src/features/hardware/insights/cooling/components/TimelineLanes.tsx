@@ -17,6 +17,7 @@ import {
   ChartTooltip,
 } from "@/components/ui/chart";
 import type { AmbientLaneRow } from "@/features/hardware/insights/cooling/model/ambientTimeline";
+import type { TimelineBaselines } from "@/features/hardware/insights/cooling/model/baselinePeriods";
 import {
   type FanLaneRow,
   type FanSeries,
@@ -210,14 +211,19 @@ const TimelineTooltipContent = ({
   active,
   payload,
   unitSuffix,
-  baseline,
+  baselineByRowKey,
   loadMode,
   fanSeries,
   fanValuesByRowKey,
   ambientByRowKey,
 }: TooltipRenderProps & {
   unitSuffix: string;
-  baseline: BaselineBand | null;
+  /**
+   * The baseline each row is compared against: its own Baseline Period's
+   * (#2544), so a row from before a Hardware Change is never compared with
+   * the baseline of the configuration that replaced it.
+   */
+  baselineByRowKey: ReadonlyMap<string, BaselineBand>;
   loadMode: LoadLaneMode;
   fanSeries: readonly FanSeries[];
   /**
@@ -258,6 +264,7 @@ const TimelineTooltipContent = ({
   const watts = (value: number | null) =>
     value == null ? null : `${value.toFixed(1)} W`;
 
+  const baseline = baselineByRowKey.get(row.key);
   const baselineDelta =
     baseline == null || row.idleTemperature == null
       ? null
@@ -382,7 +389,7 @@ const TimelineTooltipContent = ({
 const TemperatureLaneChart = ({
   rows,
   domain,
-  baseline,
+  baselines,
   temperatureUnit,
   loadMode,
   fanSeries,
@@ -395,7 +402,7 @@ const TemperatureLaneChart = ({
   markerLabelling: MarkerLabelling;
   rows: ThermalTimelineRow[];
   domain: [number, number];
-  baseline: BaselineBand | null;
+  baselines: TimelineBaselines;
   temperatureUnit: TemperatureUnit;
   loadMode: LoadLaneMode;
   fanSeries: readonly FanSeries[];
@@ -428,23 +435,32 @@ const TemperatureLaneChart = ({
           allowDecimals={false}
           unit={unitSuffix}
         />
-        {baseline != null && (
+        {/* One band per Baseline Period the window shows (#2544), each over
+            its own rows. */}
+        {baselines.segments.map((segment) => (
           <ReferenceArea
-            y1={baseline.lower}
-            y2={baseline.upper}
+            key={`area-${segment.x1}`}
+            x1={segment.x1}
+            x2={segment.x2}
+            y1={segment.band.lower}
+            y2={segment.band.upper}
             fill="var(--muted-foreground)"
             fillOpacity={0.12}
             ifOverflow="hidden"
           />
-        )}
-        {baseline != null && (
+        ))}
+        {baselines.segments.map((segment) => (
           <ReferenceLine
-            y={baseline.value}
+            key={`line-${segment.x1}`}
+            segment={[
+              { x: segment.x1, y: segment.band.value },
+              { x: segment.x2, y: segment.band.value },
+            ]}
             stroke="var(--muted-foreground)"
             strokeDasharray="4 4"
             ifOverflow="hidden"
           />
-        )}
+        ))}
         {hardwareChangeMarkerLines(markers, markerLabelling)}
         <ChartTooltip
           filterNull={false}
@@ -452,7 +468,7 @@ const TemperatureLaneChart = ({
           content={
             <TimelineTooltipContent
               unitSuffix={unitSuffix}
-              baseline={baseline}
+              baselineByRowKey={baselines.byRowKey}
               loadMode={loadMode}
               fanSeries={fanSeries}
               fanValuesByRowKey={fanValuesByRowKey}
@@ -740,7 +756,7 @@ export const TimelineLanes = ({
   fanDomain,
   ambientRows,
   ambientDomain,
-  baseline,
+  baselines,
   loadMode,
   temperatureUnit,
   markers,
@@ -794,7 +810,11 @@ export const TimelineLanes = ({
    * then not rendered at all rather than pinned at a fabricated reading.
    */
   ambientDomain: [number, number] | null;
-  baseline: BaselineBand | null;
+  /**
+   * The baseline of each Baseline Period the window shows, over its own
+   * rows (#2544); empty while no period has one.
+   */
+  baselines: TimelineBaselines;
   loadMode: LoadLaneMode;
   temperatureUnit: TemperatureUnit;
 }) => {
@@ -902,7 +922,7 @@ export const TimelineLanes = ({
                 color={seriesColor("idleTemperature")}
               />
             )}
-            {baseline != null && (
+            {baselines.segments.length > 0 && (
               <LegendSwatch
                 label={t("pages.insights.cooling.timeline.legend.baseline")}
                 color="var(--muted-foreground)"
@@ -914,7 +934,7 @@ export const TimelineLanes = ({
           <TemperatureLaneChart
             rows={rows}
             domain={domain}
-            baseline={baseline}
+            baselines={baselines}
             temperatureUnit={temperatureUnit}
             loadMode={loadMode}
             fanSeries={fanSeries}
@@ -998,7 +1018,7 @@ export const TimelineLanes = ({
               ownsSharedTooltip ? (
                 <TimelineTooltipContent
                   unitSuffix={unitSuffix}
-                  baseline={baseline}
+                  baselineByRowKey={baselines.byRowKey}
                   loadMode={loadMode}
                   fanSeries={fanSeries}
                   fanValuesByRowKey={fanValuesByRowKey}
