@@ -1,5 +1,6 @@
 import { CpuIcon, MemoryIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { LoadFailure } from "@/components/LoadFailure";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,6 +40,9 @@ interface SnapshotControlsProps {
   setAxis: (axis: SnapshotAxis) => void;
   /** Archived GPU subjects, each offering its own axes. */
   gpuNames: string[];
+  /** The GPU name read failed, so the picker lacks the GPU axes. */
+  gpuNamesHasError: boolean;
+  onRetryGpuNames: () => void;
   selectedMemoryMaxMB: number;
   memoryMaxOption:
     | "128MB"
@@ -145,6 +149,8 @@ export const SnapshotControls = ({
   axis,
   setAxis,
   gpuNames,
+  gpuNamesHasError,
+  onRetryGpuNames,
   selectedMemoryMaxMB,
   memoryMaxOption,
   setMemoryMaxOption,
@@ -353,6 +359,13 @@ export const SnapshotControls = ({
             ))}
           </SelectContent>
         </Select>
+        {gpuNamesHasError && (
+          <LoadFailure
+            className="mt-2 h-auto flex-row justify-start gap-3 py-0 text-left"
+            message={t("shared.snapshot.gpuAxesLoadFailed")}
+            onRetry={onRetryGpuNames}
+          />
+        )}
       </div>
     </div>
   );

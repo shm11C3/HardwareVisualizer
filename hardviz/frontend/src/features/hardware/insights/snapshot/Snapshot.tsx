@@ -38,9 +38,13 @@ export const Snapshot = () => {
   } = useSnapshot();
   const { settings } = useSettingsAtom();
   const { t } = useTranslation();
-  // A failed read only leaves the GPU axes out of the picker; the machine-wide
-  // axes still work.
-  const { gpuNames } = useGpuNames();
+  // A failed read leaves the GPU axes out of the picker and says so beside it;
+  // the machine-wide axes still work.
+  const {
+    gpuNames,
+    hasError: gpuNamesHasError,
+    retry: retryGpuNames,
+  } = useGpuNames();
 
   return (
     <div className="my-4 space-y-6">
@@ -65,6 +69,8 @@ export const Snapshot = () => {
               axis={axis}
               setAxis={setAxis}
               gpuNames={gpuNames}
+              gpuNamesHasError={gpuNamesHasError}
+              onRetryGpuNames={retryGpuNames}
               selectedMemoryMaxMB={selectedMemoryMaxMB}
               memoryMaxOption={memoryMaxOption}
               setMemoryMaxOption={setMemoryMaxOption}
