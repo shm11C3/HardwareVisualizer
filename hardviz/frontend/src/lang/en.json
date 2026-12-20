@@ -884,7 +884,7 @@
         "notRecorded": "—",
         "empty": "No Workload Periods in this range.",
         "needsNativeDatabase": "Workload Periods are read from GPU usage history, which is recorded only in the native database.",
-        "footnote": "A period joins the minutes in which the processes of one application, together, used a large share of the CPU or GPU, across short pauses. Usage counts only the processes recorded each minute, so it can read lower than the real use, and times are accurate to the minute."
+        "footnote": "A period joins the minutes in which the processes of one application, together, used a large share of the CPU or GPU, across short pauses. Usage counts only the processes recorded each minute, so it can read lower than the real use, and times are accurate to the minute. App GPU usage, as on the Process tab, averages only the time a GPU reading was recorded."
       },
       "snapshot": {
         "title": "Snapshot"
