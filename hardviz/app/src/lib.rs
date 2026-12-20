@@ -26,6 +26,7 @@ mod services;
 mod tray;
 mod utils;
 mod webview_memory;
+mod webview_recovery;
 #[cfg(target_os = "windows")]
 mod windows_activation;
 pub mod workers;
@@ -873,6 +874,10 @@ pub fn run() {
 
       // Match native opacity and vibrancy to the saved transparency preference.
       services::window_appearance_service::apply(app.handle());
+
+      if let Some(window) = app.get_webview_window("main") {
+        webview_recovery::restart_on_browser_process_exit(&window);
+      }
 
       // Real-time pipeline: collector publishes MetricsSnapshot to the
       // EventBus, WindowAdapter subscribes and emits HardwareMonitorUpdate.
