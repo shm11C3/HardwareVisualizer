@@ -39,14 +39,13 @@ pub async fn select_workload_periods(
       context.with_transaction(|transaction| {
         transaction.check_cancelled()?;
         let connection = transaction.connection();
-        let recorded_since = gpu_usage_recorded_since(connection)?;
-        let recorded_since_at = recorded_since
+        let recorded_since = gpu_usage_recorded_since(connection)?
           .as_deref()
           .map(|stamp| datetime("PROCESS_GPU_STATS", "timestamp", stamp))
           .transpose()?;
         let minutes = high_load_name_minutes(connection, &start, &end)?;
         transaction.check_cancelled()?;
-        let detected = detect_periods(minutes, recorded_since_at);
+        let detected = detect_periods(minutes, recorded_since);
         let mut systems = system_summaries(connection, &detected)?;
         let mut gpus = gpu_summaries(connection, &detected)?;
         let periods = detected
@@ -59,10 +58,7 @@ pub async fn select_workload_periods(
             )
           })
           .collect();
-        Ok(WorkloadPeriods {
-          periods,
-          gpu_usage_recorded_since: recorded_since,
-        })
+        Ok(WorkloadPeriods { periods })
       })
     })
     .await

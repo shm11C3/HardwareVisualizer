@@ -140,14 +140,13 @@ async fn select(database: &NativeDatabase) -> WorkloadPeriods {
 }
 
 #[tokio::test]
-async fn an_empty_archive_has_no_periods_and_no_gpu_recording() {
+async fn an_empty_archive_has_no_periods() {
   let directory = tempfile::tempdir().unwrap();
   let database = open_database(directory.path()).await;
 
   let periods = select(&database).await;
 
   assert!(periods.periods.is_empty());
-  assert_eq!(periods.gpu_usage_recorded_since, None);
   database.close().await.unwrap();
 }
 
@@ -193,10 +192,6 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
 
   let periods = select(&database).await;
 
-  assert_eq!(
-    periods.gpu_usage_recorded_since.as_deref(),
-    Some("2026-12-01T20:00:00.250+00:00")
-  );
   assert_eq!(periods.periods.len(), 2);
 
   let game = &periods.periods[0];

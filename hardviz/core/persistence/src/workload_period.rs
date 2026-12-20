@@ -134,13 +134,12 @@ pub struct WorkloadPeriod {
   pub gpus: Vec<GpuSummary>,
 }
 
-/// The Workload Periods of a range, oldest first.
+/// The Workload Periods of a range, oldest first. Whether GPU usage was
+/// recorded is carried per period (`gpu_usage_recorded`), as an instant
+/// comparison Core makes, so no stored stamp text reaches a caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkloadPeriods {
   pub periods: Vec<WorkloadPeriod>,
-  /// The earliest stored per-process GPU stamp in the whole archive, or
-  /// `None` while it holds none.
-  pub gpu_usage_recorded_since: Option<String>,
 }
 
 /// The Workload Periods whose high-load minutes lie between `start` and
