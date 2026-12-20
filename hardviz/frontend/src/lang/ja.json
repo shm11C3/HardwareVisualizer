@@ -877,6 +877,7 @@
           "average": "平均"
         },
         "openInSnapshot": "スナップショットで開く",
+        "openFailed": "スナップショットに切り替えられませんでした。",
         "genericRuntime": "汎用ランタイム: この名前は複数のプログラムを指す可能性があります",
         "gpuNotRecorded": "この区間の一部では GPU 使用率が記録されていません",
         "overlaps": "{{names}} と重なっています",

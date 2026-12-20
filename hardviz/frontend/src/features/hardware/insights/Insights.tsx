@@ -562,13 +562,21 @@ export const Insights = () => {
     init();
   }, [init]);
 
-  const requestSnapshotPeriod = useRequestSnapshotPeriod();
+  const snapshotRequest = useRequestSnapshotPeriod();
+  // Snapshot takes the request when it mounts, so the request comes first. A
+  // switch that fails withdraws it, so a later Snapshot visit does not take it,
+  // and rejects, so the row that asked can say so.
   const openInSnapshot = useCallback(
-    (period: SnapshotPeriod) => {
-      requestSnapshotPeriod(period);
-      void setDisplayTarget("snapshot");
+    async (period: SnapshotPeriod) => {
+      snapshotRequest.request(period);
+      try {
+        await setDisplayTarget("snapshot");
+      } catch (error) {
+        snapshotRequest.withdraw();
+        throw error;
+      }
     },
-    [requestSnapshotPeriod, setDisplayTarget],
+    [snapshotRequest, setDisplayTarget],
   );
 
   const insightsChild: {

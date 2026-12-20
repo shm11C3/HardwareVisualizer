@@ -1,13 +1,19 @@
 import { useAtom, useSetAtom } from "jotai";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import { snapshotPeriodRequestAtom } from "@/features/hardware/store/snapshotRequest";
 
-/** Ask Insight Snapshot to show `period` the next time it renders. */
+/**
+ * Ask Insight Snapshot to show a period the next time it renders, or withdraw
+ * a request it has not taken.
+ */
 export const useRequestSnapshotPeriod = () => {
   const setRequest = useSetAtom(snapshotPeriodRequestAtom);
-  return useCallback(
-    (period: SnapshotPeriod) => setRequest(period),
+  return useMemo(
+    () => ({
+      request: (period: SnapshotPeriod) => setRequest(period),
+      withdraw: () => setRequest(null),
+    }),
     [setRequest],
   );
 };

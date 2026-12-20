@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ActionFailure } from "@/components/ActionFailure";
 import { Button } from "@/components/ui/button";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import {
@@ -30,10 +32,12 @@ export const WorkloadPeriodTable = ({
   periods: WorkloadPeriod[];
   metric: WorkloadMetric;
   gpuName: string | null;
-  onOpenInSnapshot: (period: SnapshotPeriod) => void;
+  onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
 }) => {
   const { t } = useTranslation();
   const { settings } = useSettingsAtom();
+  // The row whose Open in Snapshot failed, so the failure shows under it.
+  const [openFailedKey, setOpenFailedKey] = useState<string | null>(null);
   const notRecorded = t("pages.insights.workload.notRecorded");
 
   return (
@@ -61,6 +65,7 @@ export const WorkloadPeriodTable = ({
       <tbody>
         {periods.map((period) => {
           const summary = workloadMetricSummary(period, metric, gpuName);
+          const rowKey = `${period.process_name}-${period.start}`;
           const notes = [
             period.generic_runtime &&
               t("pages.insights.workload.genericRuntime"),
@@ -74,7 +79,7 @@ export const WorkloadPeriodTable = ({
 
           return (
             <tr
-              key={`${period.process_name}-${period.start}`}
+              key={rowKey}
               className="border-b align-top last:border-b-0"
               data-testid="workload-period-row"
             >
@@ -111,12 +116,22 @@ export const WorkloadPeriodTable = ({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() =>
+                  onClick={() => {
                     onOpenInSnapshot({ start: period.start, end: period.end })
-                  }
+                      .then(() => setOpenFailedKey(null))
+                      .catch((error) => {
+                        console.error("Failed to open Insight Snapshot", error);
+                        setOpenFailedKey(rowKey);
+                      });
+                  }}
                 >
                   {t("pages.insights.workload.openInSnapshot")}
                 </Button>
+                {openFailedKey === rowKey && (
+                  <ActionFailure
+                    message={t("pages.insights.workload.openFailed")}
+                  />
+                )}
               </td>
             </tr>
           );

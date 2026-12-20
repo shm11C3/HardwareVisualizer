@@ -34,8 +34,12 @@ import {
 export const WorkloadInsight = ({
   onOpenInSnapshot,
 }: {
-  onOpenInSnapshot: (period: SnapshotPeriod) => void;
+  onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
 }) => {
+  // Kept here, above the loading state, so a new range keeps the reading and
+  // order the user chose.
+  const [metric, setMetric] = useState<WorkloadMetric>("processCpuUsage");
+  const [sort, setSort] = useState<WorkloadSort>(defaultWorkloadSort);
   const [range, setRange] = useTauriStore<WorkloadRange>(
     "periodWorkload",
     defaultWorkloadRange,
@@ -65,18 +69,32 @@ export const WorkloadInsight = ({
         )}
       </div>
       {range != null && (
-        <WorkloadArea range={range} onOpenInSnapshot={onOpenInSnapshot} />
+        <WorkloadArea
+          range={range}
+          choice={{ metric, setMetric, sort, setSort }}
+          onOpenInSnapshot={onOpenInSnapshot}
+        />
       )}
     </div>
   );
 };
 
+/** The reading and order the list shows, owned by the tab. */
+type WorkloadChoice = {
+  metric: WorkloadMetric;
+  setMetric: (metric: WorkloadMetric) => void;
+  sort: WorkloadSort;
+  setSort: (sort: WorkloadSort) => void;
+};
+
 const WorkloadArea = ({
   range,
+  choice,
   onOpenInSnapshot,
 }: {
   range: WorkloadRange;
-  onOpenInSnapshot: (period: SnapshotPeriod) => void;
+  choice: WorkloadChoice;
+  onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
 }) => {
   const { t } = useTranslation();
   const { read, retry } = useWorkloadPeriods(range);
@@ -99,6 +117,7 @@ const WorkloadArea = ({
   return (
     <WorkloadPeriodsView
       periods={read.periods.periods}
+      choice={choice}
       onOpenInSnapshot={onOpenInSnapshot}
     />
   );
@@ -106,14 +125,14 @@ const WorkloadArea = ({
 
 const WorkloadPeriodsView = ({
   periods,
+  choice: { metric, setMetric, sort, setSort },
   onOpenInSnapshot,
 }: {
   periods: WorkloadPeriod[];
-  onOpenInSnapshot: (period: SnapshotPeriod) => void;
+  choice: WorkloadChoice;
+  onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
 }) => {
   const { t } = useTranslation();
-  const [metric, setMetric] = useState<WorkloadMetric>("processCpuUsage");
-  const [sort, setSort] = useState<WorkloadSort>(defaultWorkloadSort);
   const [chosenGpuName, setChosenGpuName] = useTauriStore<string | null>(
     "workloadGpuName",
     null,

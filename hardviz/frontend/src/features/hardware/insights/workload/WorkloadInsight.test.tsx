@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
@@ -19,12 +20,44 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/rspc/bindings", () => ({
   commands: { getWorkloadPeriods: mocks.getWorkloadPeriods },
 }));
-vi.mock("@/hooks/tauri/useTauriStore", () => ({
-  useTauriStore: (_key: string, fallback: unknown) => [
-    fallback,
-    mocks.setStore,
-    false,
-  ],
+// A working store: the value changes once the write succeeds.
+vi.mock("@/hooks/tauri/useTauriStore", async () => {
+  const { useState } = await vi.importActual<typeof import("react")>("react");
+  return {
+    useTauriStore: <T,>(_key: string, fallback: T) => {
+      const [value, setValue] = useState(fallback);
+      const save = async (next: T) => {
+        await mocks.setStore(next);
+        setValue(next);
+      };
+      return [value, save, false];
+    },
+  };
+});
+// A native select, so a test can pick an option without a pointer.
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    children,
+    onValueChange,
+    value,
+  }: {
+    children: ReactNode;
+    onValueChange: (value: string) => void;
+    value: string;
+  }) => (
+    <select
+      onChange={(event) => onValueChange(event.currentTarget.value)}
+      value={value}
+    >
+      {children}
+    </select>
+  ),
+  SelectContent: ({ children }: { children: ReactNode }) => children,
+  SelectItem: ({ children, value }: { children: ReactNode; value: string }) => (
+    <option value={value}>{children}</option>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
 }));
 vi.mock("@/features/hardware/insights/components/SelectPeriod", () => ({
   SelectPeriod: ({ onChange }: { onChange: (range: number) => void }) => (
@@ -53,7 +86,11 @@ describe("WorkloadInsight", () => {
       status: "ok",
       data: buildWorkloadPeriods(END_AT),
     });
-    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
 
     const rows = await screen.findAllByTestId("workload-period-row");
     expect(
@@ -77,7 +114,7 @@ describe("WorkloadInsight", () => {
   it("opens Insight Snapshot on a period's own start and end", async () => {
     const read = buildWorkloadPeriods(END_AT);
     mocks.getWorkloadPeriods.mockResolvedValue({ status: "ok", data: read });
-    const onOpenInSnapshot = vi.fn();
+    const onOpenInSnapshot = vi.fn().mockResolvedValue(undefined);
     render(<WorkloadInsight onOpenInSnapshot={onOpenInSnapshot} />);
 
     const rows = await screen.findAllByTestId("workload-period-row");
@@ -104,7 +141,11 @@ describe("WorkloadInsight", () => {
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});
-    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "pick 30 days" }));
 
@@ -117,12 +158,72 @@ describe("WorkloadInsight", () => {
     consoleError.mockRestore();
   });
 
+  it("keeps the chosen reading when the range changes", async () => {
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: buildWorkloadPeriods(END_AT),
+    });
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await screen.findAllByTestId("workload-period-row");
+
+    const [metricSelect] = screen.getAllByRole("combobox");
+    fireEvent.change(metricSelect, { target: { value: "cpuTemperature" } });
+    fireEvent.click(screen.getByRole("button", { name: "pick 30 days" }));
+
+    // The new range is read again, and the list keeps the chosen reading.
+    await waitFor(() =>
+      expect(mocks.getWorkloadPeriods).toHaveBeenCalledTimes(2),
+    );
+    await screen.findAllByTestId("workload-period-row");
+    expect(
+      (screen.getAllByRole("combobox")[0] as HTMLSelectElement).value,
+    ).toBe("cpuTemperature");
+  });
+
+  it("says under the row when Snapshot could not be opened", async () => {
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: buildWorkloadPeriods(END_AT),
+    });
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi
+          .fn()
+          .mockRejectedValue(new Error("store write failed"))}
+      />,
+    );
+
+    const rows = await screen.findAllByTestId("workload-period-row");
+    fireEvent.click(
+      within(rows[2]).getByRole("button", { name: "Open in Snapshot" }),
+    );
+
+    expect(
+      await within(rows[2]).findByText("Could not switch to Snapshot."),
+    ).toBeTruthy();
+    expect(
+      within(rows[0]).queryByText("Could not switch to Snapshot."),
+    ).toBeNull();
+    consoleError.mockRestore();
+  });
+
   it("says the native database is needed instead of showing an empty list", async () => {
     mocks.getWorkloadPeriods.mockResolvedValue({
       status: "ok",
       data: { kind: "needsNativeDatabase" },
     });
-    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
 
     expect(
       await screen.findByTestId("workload-needs-native-database"),
@@ -135,7 +236,11 @@ describe("WorkloadInsight", () => {
       status: "ok",
       data: { kind: "available", periods: [], gpu_usage_recorded_since: null },
     });
-    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
 
     expect(await screen.findByTestId("workload-empty")).toBeTruthy();
   });
@@ -152,7 +257,11 @@ describe("WorkloadInsight", () => {
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});
-    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
 
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
 

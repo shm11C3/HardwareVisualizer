@@ -877,6 +877,7 @@
           "average": "Average"
         },
         "openInSnapshot": "Open in Snapshot",
+        "openFailed": "Could not switch to Snapshot.",
         "genericRuntime": "Generic runtime: this name can stand for several programs",
         "gpuNotRecorded": "GPU usage was not recorded for all of this period",
         "overlaps": "Overlaps with {{names}}",
