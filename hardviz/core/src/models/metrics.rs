@@ -1,4 +1,7 @@
-use super::ExternalComponentGuidanceCandidate;
+use super::{
+  CpuTemperatureNotAnswered, ExternalComponentGuidanceCandidate, MotherboardNotAnswered,
+  ProviderAttemptOutcome,
+};
 
 /// One GPU sample collected per physical GPU.
 ///
@@ -448,27 +451,15 @@ pub struct MetricsSnapshot {
   pub optional_sensor_providers: OptionalSensorProviderOutcomes,
 }
 
-/// Outcome of an optional sensor provider's latest attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderAttemptOutcome {
-  /// No attempt has finished yet, for example while the service connects.
-  Pending,
-  /// The attempt returned readings.
-  Answered,
-  /// The attempt finished without readings: a missing or incompatible
-  /// component, or unsupported hardware.
-  NotAnswered,
-}
-
 /// Attempt outcomes of the optional native sensor providers. `None` means
 /// the platform has no such provider; unlike guidance candidates, an
 /// outcome is neither cleared by a fallback nor suppressed by the user.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OptionalSensorProviderOutcomes {
   /// PawnIO CPU package temperature.
-  pub cpu_package_temperature: Option<ProviderAttemptOutcome>,
+  pub cpu_package_temperature: Option<ProviderAttemptOutcome<CpuTemperatureNotAnswered>>,
   /// Super I/O motherboard temperatures and fans.
-  pub motherboard_sensors: Option<ProviderAttemptOutcome>,
+  pub motherboard_sensors: Option<ProviderAttemptOutcome<MotherboardNotAnswered>>,
 }
 
 #[cfg(test)]

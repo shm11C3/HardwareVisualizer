@@ -382,16 +382,16 @@ fn super_io_identification(snapshot: &MetricsSnapshot) -> Option<&str> {
     })
 }
 
-fn provider(
+fn provider<R>(
   report: &mut String,
   label: &str,
-  outcome: Option<ProviderAttemptOutcome>,
+  outcome: Option<ProviderAttemptOutcome<R>>,
   reason: Option<ExternalComponentReasonKind>,
 ) {
   let status = match outcome {
     Some(ProviderAttemptOutcome::Answered) => "Available",
     Some(ProviderAttemptOutcome::Pending) => "Pending",
-    Some(ProviderAttemptOutcome::NotAnswered) => {
+    Some(ProviderAttemptOutcome::NotAnswered(_)) => {
       reason.map_or("Unavailable", reason_label)
     }
     None => "Not recorded",
@@ -509,7 +509,9 @@ mod tests {
         ),
       ],
       optional_sensor_providers: OptionalSensorProviderOutcomes {
-        cpu_package_temperature: Some(ProviderAttemptOutcome::NotAnswered),
+        cpu_package_temperature: Some(ProviderAttemptOutcome::NotAnswered(
+          hardviz_core::models::CpuTemperatureNotAnswered::UnsupportedCpu,
+        )),
         motherboard_sensors: Some(ProviderAttemptOutcome::Answered),
       },
     };

@@ -415,7 +415,9 @@ mod tests {
     fn optional_sensor_provider_outcomes(&self) -> OptionalSensorProviderOutcomes {
       OptionalSensorProviderOutcomes {
         cpu_package_temperature: Some(crate::models::ProviderAttemptOutcome::Answered),
-        motherboard_sensors: Some(crate::models::ProviderAttemptOutcome::NotAnswered),
+        motherboard_sensors: Some(crate::models::ProviderAttemptOutcome::NotAnswered(
+          crate::models::MotherboardNotAnswered::NoChip,
+        )),
       }
     }
   }
@@ -558,7 +560,9 @@ mod tests {
       snapshot.optional_sensor_providers,
       OptionalSensorProviderOutcomes {
         cpu_package_temperature: Some(crate::models::ProviderAttemptOutcome::Answered),
-        motherboard_sensors: Some(crate::models::ProviderAttemptOutcome::NotAnswered),
+        motherboard_sensors: Some(crate::models::ProviderAttemptOutcome::NotAnswered(
+          crate::models::MotherboardNotAnswered::NoChip,
+        )),
       }
     );
     // The fake GPU sample also landed in the history rings.

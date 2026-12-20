@@ -22,7 +22,9 @@ use super::temperature_decode::{
   decode_intel_package_temperature, decode_intel_package_thermal_status,
   decode_intel_temperature_target,
 };
-use crate::models::{CpuCcdTemperature, CpuPackageThermalStatus, SensorEnablement};
+use crate::models::{
+  CpuCcdTemperature, CpuPackageThermalStatus, CpuTemperatureNotAnswered, SensorEnablement,
+};
 use crate::{log_debug, log_warn};
 
 const MSR_TEMPERATURE_TARGET: u64 = 0x1a2;
@@ -128,8 +130,39 @@ pub enum CpuPackageTemperatureError {
     reason: String,
     enablement: SensorEnablement,
     thermal_status: Option<CpuPackageThermalStatus>,
+    cause: CpuTemperatureFailureCause,
   },
   Internal(String),
+}
+
+/// Where a selected CPU temperature path failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuTemperatureFailureCause {
+  /// PawnIO itself did not open: the library, the driver or the module.
+  PawnIoUnavailable,
+  /// PawnIO opened, but a register read or a gate after it failed.
+  AccessFailed,
+}
+
+impl CpuPackageTemperatureError {
+  /// Why the attempt did not answer, from the variant that recorded it.
+  pub(crate) const fn not_answered(&self) -> CpuTemperatureNotAnswered {
+    match self {
+      Self::Unsupported(_) => CpuTemperatureNotAnswered::UnsupportedCpu,
+      Self::Unavailable {
+        cause: CpuTemperatureFailureCause::PawnIoUnavailable,
+        ..
+      } => CpuTemperatureNotAnswered::PawnIoUnavailable,
+      // A gate that could not be evaluated yet, a failed read, or a sampler
+      // that has no recorded state: no path was read to an answer.
+      Self::Undetermined(_)
+      | Self::Unavailable {
+        cause: CpuTemperatureFailureCause::AccessFailed,
+        ..
+      }
+      | Self::Internal(_) => CpuTemperatureNotAnswered::AccessFailed,
+    }
+  }
 }
 
 impl CpuPackageTemperatureError {
@@ -445,6 +478,9 @@ impl CpuTemperatureSampler {
       },
       Err(error) => {
         let PawnIoInitError { discovery, reason } = error;
+        // The module loaded only when PawnIO opened; a failure after that is
+        // a gate or a register read on an open path.
+        let pawnio_opened = discovery.module_loadable;
         Self {
           diagnostics: CpuTemperatureDiagnostics {
             cpu,
@@ -460,6 +496,11 @@ impl CpuTemperatureSampler {
             reason,
             enablement: candidate.enablement,
             thermal_status: None,
+            cause: if pawnio_opened {
+              CpuTemperatureFailureCause::AccessFailed
+            } else {
+              CpuTemperatureFailureCause::PawnIoUnavailable
+            },
           }),
           sample_failure_logged: false,
         }
@@ -485,6 +526,7 @@ impl CpuTemperatureSampler {
           reason: error.to_string(),
           enablement,
           thermal_status: None,
+          cause: CpuTemperatureFailureCause::AccessFailed,
         })
         .and_then(|status| {
           decode_intel_package_temperature_sample(*target_celsius, status, enablement)
@@ -509,6 +551,7 @@ impl CpuTemperatureSampler {
           reason,
           enablement,
           thermal_status: None,
+          cause: CpuTemperatureFailureCause::AccessFailed,
         }),
       Some(ActiveCpuTemperatureSource::AmdFamily15h16h { client, group, .. }) => {
         sample_tctl(client, group.map)
@@ -521,6 +564,7 @@ impl CpuTemperatureSampler {
             reason: error.to_string(),
             enablement,
             thermal_status: None,
+            cause: CpuTemperatureFailureCause::AccessFailed,
           })
       }
       Some(ActiveCpuTemperatureSource::AmdFamily10h14h { client, group, .. }) => {
@@ -534,6 +578,7 @@ impl CpuTemperatureSampler {
             reason: error.to_string(),
             enablement,
             thermal_status: None,
+            cause: CpuTemperatureFailureCause::AccessFailed,
           })
       }
       None => Err(self.inactive_error.clone().unwrap_or_else(|| {
@@ -577,6 +622,7 @@ impl CpuTemperatureSampler {
         reason: "synthetic RyzenSMU load failure".into(),
         enablement: SensorEnablement::Verified,
         thermal_status: None,
+        cause: CpuTemperatureFailureCause::PawnIoUnavailable,
       }),
       sample_failure_logged: true,
     }
@@ -714,6 +760,7 @@ fn decode_intel_package_temperature_sample(
       reason: format_decode_error(error),
       enablement,
       thermal_status,
+      cause: CpuTemperatureFailureCause::AccessFailed,
     })
 }
 
@@ -1290,6 +1337,7 @@ mod tests {
       reason: "CPU temperature decode failed".to_string(),
       enablement: SensorEnablement::Experimental,
       thermal_status: None,
+      cause: CpuTemperatureFailureCause::AccessFailed,
     };
 
     assert_eq!(
@@ -1301,6 +1349,7 @@ mod tests {
       reason: "CPU temperature decode failed".to_string(),
       enablement: SensorEnablement::Verified,
       thermal_status: None,
+      cause: CpuTemperatureFailureCause::AccessFailed,
     };
     assert_eq!(verified_error.to_string(), "CPU temperature decode failed");
   }
@@ -1325,6 +1374,7 @@ mod tests {
           prochot_or_forcepr_asserted: true,
           power_limitation_status: true,
         }),
+        cause: CpuTemperatureFailureCause::AccessFailed,
       }
     );
   }
