@@ -176,12 +176,16 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
     .await;
   }
   // A parallel compile: no single rustc passes the CPU threshold, their sum
-  // does.
+  // does. It pauses at minute 23, a quiet minute inside the period.
   for offset in 20..27 {
+    let cpu_usage = if offset == 23 { 2.0 } else { 15.0 };
     write_minute(
       &database,
       offset,
-      vec![process(200, "rustc", 15.0), process(201, "rustc", 15.0)],
+      vec![
+        process(200, "rustc", cpu_usage),
+        process(201, "rustc", cpu_usage),
+      ],
       Vec::new(),
     )
     .await;
@@ -207,6 +211,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
     MetricSummary {
       avg: Some(40.0),
       max: Some(40.0),
+      recorded_minutes: 10,
     }
   );
   assert!(game.overlapping_process_names.is_empty());
@@ -216,6 +221,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
     MetricSummary {
       avg: Some(54.5),
       max: Some(69.0),
+      recorded_minutes: 10,
     }
   );
   assert_eq!(game.system.gpu_power, MetricSummary::default());
@@ -226,17 +232,22 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
     MetricSummary {
       avg: Some(74.5),
       max: Some(81.0),
+      recorded_minutes: 10,
     }
   );
 
   let compile = &periods.periods[1];
   assert_eq!(compile.process_name, "rustc");
-  assert_eq!(compile.high_load_minutes, 7);
+  assert_eq!(compile.high_load_minutes, 6);
+  // The machine-wide readings cover the whole span, the quiet minute too, so
+  // they record more minutes than the period has high-load minutes.
+  assert_eq!(compile.system.cpu_temperature.recorded_minutes, 7);
   assert_eq!(
     compile.process_cpu_usage,
     MetricSummary {
       avg: Some(30.0),
       max: Some(30.0),
+      recorded_minutes: 6,
     }
   );
   // GPU was being recorded; rustc had no GPU row, which is zero use.
@@ -245,6 +256,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
     MetricSummary {
       avg: Some(0.0),
       max: Some(0.0),
+      recorded_minutes: 6,
     }
   );
   database.close().await.unwrap();

@@ -74,6 +74,10 @@ pub fn is_generic_runtime(process_name: &str) -> bool {
 pub struct MetricSummary {
   pub avg: Option<f64>,
   pub max: Option<f64>,
+  /// How many archive minutes recorded the reading `avg` averages. A caller
+  /// combining several periods' averages weights each by this, not by the
+  /// period's length: a reading can be missing from some of its minutes.
+  pub recorded_minutes: u32,
 }
 
 /// The machine-wide `DATA_ARCHIVE` readings over a period: each minute's
@@ -319,6 +323,7 @@ mod detection {
     MetricSummary {
       avg: (count > 0).then(|| sum / f64::from(count)),
       max,
+      recorded_minutes: count,
     }
   }
 
@@ -475,6 +480,7 @@ mod tests {
       MetricSummary {
         avg: Some(48.0),
         max: Some(60.0),
+        recorded_minutes: 5,
       }
     );
     assert_eq!(
@@ -482,6 +488,7 @@ mod tests {
       MetricSummary {
         avg: Some(12.0),
         max: Some(40.0),
+        recorded_minutes: 5,
       }
     );
   }

@@ -177,11 +177,18 @@ fn period_bounds(periods: &[DetectedPeriod]) -> (String, Vec<Value>) {
   )
 }
 
-/// `AVG` of each minute's average and `MAX` of each minute's maximum.
+/// `AVG` of each minute's average, `MAX` of each minute's maximum, and how many
+/// minutes recorded the average.
 fn summary_columns(columns: &[(&str, &str)], value: fn(&str) -> String) -> String {
   columns
     .iter()
-    .map(|(avg, max)| format!("AVG({}), MAX({})", value(avg), value(max)))
+    .map(|(avg, max)| {
+      format!(
+        "AVG({avg}), MAX({max}), COUNT({avg})",
+        avg = value(avg),
+        max = value(max)
+      )
+    })
     .collect::<Vec<_>>()
     .join(", ")
 }
@@ -190,6 +197,8 @@ fn summary(row: &duckdb::Row<'_>, first_column: usize) -> duckdb::Result<MetricS
   Ok(MetricSummary {
     avg: row.get(first_column)?,
     max: row.get(first_column + 1)?,
+    recorded_minutes: u32::try_from(row.get::<_, i64>(first_column + 2)?)
+      .unwrap_or(u32::MAX),
   })
 }
 
@@ -230,12 +239,12 @@ fn system_summaries(
         row.get::<_, i64>(0)?,
         SystemSummary {
           cpu_usage: summary(row, 1)?,
-          memory_usage: summary(row, 3)?,
-          cpu_temperature: summary(row, 5)?,
-          cpu_power: summary(row, 7)?,
-          gpu_power: summary(row, 9)?,
-          ane_power: summary(row, 11)?,
-          package_power: summary(row, 13)?,
+          memory_usage: summary(row, 4)?,
+          cpu_temperature: summary(row, 7)?,
+          cpu_power: summary(row, 10)?,
+          gpu_power: summary(row, 13)?,
+          ane_power: summary(row, 16)?,
+          package_power: summary(row, 19)?,
         },
       ))
     })
@@ -289,8 +298,8 @@ fn gpu_summaries(
         GpuSummary {
           gpu_name: row.get(1)?,
           usage: summary(row, 2)?,
-          temperature: summary(row, 4)?,
-          dedicated_memory: summary(row, 6)?,
+          temperature: summary(row, 5)?,
+          dedicated_memory: summary(row, 8)?,
         },
       ))
     })
