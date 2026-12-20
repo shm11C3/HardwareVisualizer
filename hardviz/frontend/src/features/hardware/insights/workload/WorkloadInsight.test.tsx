@@ -13,6 +13,7 @@ import { WorkloadInsight } from "./WorkloadInsight";
 
 const mocks = vi.hoisted(() => ({
   getWorkloadPeriods: vi.fn(),
+  setStore: vi.fn(),
 }));
 
 vi.mock("@/rspc/bindings", () => ({
@@ -21,12 +22,16 @@ vi.mock("@/rspc/bindings", () => ({
 vi.mock("@/hooks/tauri/useTauriStore", () => ({
   useTauriStore: (_key: string, fallback: unknown) => [
     fallback,
-    vi.fn(),
+    mocks.setStore,
     false,
   ],
 }));
 vi.mock("@/features/hardware/insights/components/SelectPeriod", () => ({
-  SelectPeriod: () => null,
+  SelectPeriod: ({ onChange }: { onChange: (range: number) => void }) => (
+    <button type="button" onClick={() => onChange(43200)}>
+      pick 30 days
+    </button>
+  ),
 }));
 vi.mock("@/hooks/navigation/useDatabaseConversionSettings", () => ({
   useDatabaseConversionSettings: () => vi.fn(),
@@ -38,6 +43,8 @@ const END_AT = "2026-12-20T12:00:00.000Z";
 describe("WorkloadInsight", () => {
   beforeEach(() => {
     mocks.getWorkloadPeriods.mockReset();
+    mocks.setStore.mockReset();
+    mocks.setStore.mockResolvedValue(undefined);
   });
   afterEach(cleanup);
 
@@ -86,6 +93,28 @@ describe("WorkloadInsight", () => {
       start: rustc?.start,
       end: rustc?.end,
     });
+  });
+
+  it("says under the range picker when the range could not be saved", async () => {
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: buildWorkloadPeriods(END_AT),
+    });
+    mocks.setStore.mockRejectedValueOnce(new Error("store write failed"));
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "pick 30 days" }));
+
+    expect(
+      await screen.findByText(
+        "Could not save this setting. The previous value was restored.",
+      ),
+    ).toBeTruthy();
+    expect(mocks.setStore).toHaveBeenCalledWith(43200);
+    consoleError.mockRestore();
   });
 
   it("says the native database is needed instead of showing an empty list", async () => {

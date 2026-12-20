@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ActionFailure } from "@/components/ActionFailure";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SelectPeriod } from "@/features/hardware/insights/components/SelectPeriod";
@@ -40,11 +41,28 @@ export const WorkloadInsight = ({
     defaultWorkloadRange,
   );
   const options = useArchivePeriodOptions(workloadRanges);
+  const { t } = useTranslation();
+  const [rangeSaveFailed, setRangeSaveFailed] = useState(false);
+  const changeRange = (next: WorkloadRange) => {
+    setRange(next)
+      .then(() => setRangeSaveFailed(false))
+      .catch((error) => {
+        console.error("Failed to save the Workload Periods range", error);
+        setRangeSaveFailed(true);
+      });
+  };
 
   return (
     <div className="pb-6">
-      <div className="sticky top-[8px] z-40 mr-1 flex items-center justify-end">
-        <SelectPeriod options={options} selected={range} onChange={setRange} />
+      <div className="sticky top-[8px] z-40 mr-1 flex flex-col items-end gap-1">
+        <SelectPeriod
+          options={options}
+          selected={range}
+          onChange={changeRange}
+        />
+        {rangeSaveFailed && (
+          <ActionFailure message={t("shared.settingWriteFailed")} />
+        )}
       </div>
       {range != null && (
         <WorkloadArea range={range} onOpenInSnapshot={onOpenInSnapshot} />
@@ -101,6 +119,16 @@ const WorkloadPeriodsView = ({
     null,
   );
 
+  const [gpuSaveFailed, setGpuSaveFailed] = useState(false);
+  const chooseGpuName = (name: string) => {
+    setChosenGpuName(name)
+      .then(() => setGpuSaveFailed(false))
+      .catch((error) => {
+        console.error("Failed to save the Workload Periods GPU", error);
+        setGpuSaveFailed(true);
+      });
+  };
+
   const gpuNames = useMemo(() => workloadGpuNames(periods), [periods]);
   const gpuName = useMemo(
     () => resolveWorkloadGpuName(periods, chosenGpuName),
@@ -128,7 +156,8 @@ const WorkloadPeriodsView = ({
         onSortChange={setSort}
         gpuNames={gpuNames}
         gpuName={gpuName}
-        onGpuNameChange={setChosenGpuName}
+        onGpuNameChange={chooseGpuName}
+        gpuSaveFailed={gpuSaveFailed}
       />
       {sorted.length === 0 ? (
         <p

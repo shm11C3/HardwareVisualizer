@@ -149,12 +149,23 @@ export const buildProcessGpuStats = (endAt: string): ProcessGpuStats => ({
   ).toISOString(),
 });
 
+// `recorded_minutes` is filled in by `withRecordedMinutes` from the period's
+// high-load minutes.
 const summary = (
   avg: number | null,
   max: number | null,
 ): WorkloadMetricSummary => ({
   avg,
   max,
+  recorded_minutes: 0,
+});
+
+const recordedFor = (
+  minutes: number,
+  value: WorkloadMetricSummary,
+): WorkloadMetricSummary => ({
+  ...value,
+  recorded_minutes: value.avg == null ? 0 : minutes,
 });
 
 const notRecorded = summary(null, null);
@@ -204,6 +215,29 @@ const workloadPeriod = (
   };
 };
 
+/** Every summary of the period recorded each of its high-load minutes. */
+const withRecordedMinutes = (period: WorkloadPeriod): WorkloadPeriod => {
+  const minutes = period.high_load_minutes;
+  const system = Object.fromEntries(
+    Object.entries(period.system).map(([key, value]) => [
+      key,
+      recordedFor(minutes, value),
+    ]),
+  ) as WorkloadPeriod["system"];
+  return {
+    ...period,
+    process_cpu_usage: recordedFor(minutes, period.process_cpu_usage),
+    process_gpu_usage: recordedFor(minutes, period.process_gpu_usage),
+    system,
+    gpus: period.gpus.map((gpu) => ({
+      ...gpu,
+      usage: recordedFor(minutes, gpu.usage),
+      temperature: recordedFor(minutes, gpu.temperature),
+      dedicated_memory: recordedFor(minutes, gpu.dedicated_memory),
+    })),
+  };
+};
+
 /**
  * Workload Periods for the range ending at `endAt`: a long GPU-bound game, a
  * streaming encoder that overlaps it, a CPU-bound compile, and a Java program
@@ -245,7 +279,7 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
         process_gpu_usage: summary(24.0, 31.0),
         overlapping_process_names: ["fixture-game"],
       }),
-    ],
+    ].map(withRecordedMinutes),
     gpu_usage_recorded_since: new Date(
       new Date(endAt).getTime() - GPU_RECORDED_FOR_MS,
     ).toISOString(),

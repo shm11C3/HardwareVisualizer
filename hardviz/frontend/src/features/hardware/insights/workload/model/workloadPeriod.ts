@@ -60,7 +60,11 @@ export const isGpuWorkloadMetric = (metric: WorkloadMetric): boolean =>
   metric === "gpuTemperature" ||
   metric === "gpuDedicatedMemory";
 
-const notRecorded: WorkloadMetricSummary = { avg: null, max: null };
+const notRecorded: WorkloadMetricSummary = {
+  avg: null,
+  max: null,
+  recorded_minutes: 0,
+};
 
 /**
  * One period's summary for `metric`. A GPU metric reads `gpuName`; with no

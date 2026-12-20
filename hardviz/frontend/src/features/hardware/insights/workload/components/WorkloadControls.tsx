@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
+import { ActionFailure } from "@/components/ActionFailure";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -32,6 +33,7 @@ export const WorkloadControls = ({
   gpuNames,
   gpuName,
   onGpuNameChange,
+  gpuSaveFailed,
 }: {
   metric: WorkloadMetric;
   onMetricChange: (metric: WorkloadMetric) => void;
@@ -40,6 +42,8 @@ export const WorkloadControls = ({
   gpuNames: string[];
   gpuName: string | null;
   onGpuNameChange: (gpuName: string) => void;
+  /** Saving the chosen GPU failed; the choice did not stick. */
+  gpuSaveFailed: boolean;
 }) => {
   const { t } = useTranslation();
   const metricId = useId();
@@ -123,6 +127,9 @@ export const WorkloadControls = ({
                 ))}
               </SelectContent>
             </Select>
+            {gpuSaveFailed && (
+              <ActionFailure message={t("shared.settingWriteFailed")} />
+            )}
           </div>
         )}
     </div>

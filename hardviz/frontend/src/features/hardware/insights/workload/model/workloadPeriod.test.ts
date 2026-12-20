@@ -55,10 +55,11 @@ describe("workloadPeriod", () => {
     const [period] = periods();
     expect(
       workloadMetricSummary(period, "gpuUsage", "HV Fixture iGPU"),
-    ).toEqual({ avg: 4, max: 9 });
+    ).toEqual({ avg: 4, max: 9, recorded_minutes: 42 });
     expect(workloadMetricSummary(period, "gpuUsage", "Missing GPU")).toEqual({
       avg: null,
       max: null,
+      recorded_minutes: 0,
     });
   });
 
