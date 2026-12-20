@@ -280,8 +280,5 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
         overlapping_process_names: ["fixture-game"],
       }),
     ].map(withRecordedMinutes),
-    gpu_usage_recorded_since: new Date(
-      new Date(endAt).getTime() - GPU_RECORDED_FOR_MS,
-    ).toISOString(),
   };
 };

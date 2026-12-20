@@ -234,7 +234,7 @@ describe("WorkloadInsight", () => {
   it("shows an empty range as empty, not as a failure", async () => {
     mocks.getWorkloadPeriods.mockResolvedValue({
       status: "ok",
-      data: { kind: "available", periods: [], gpu_usage_recorded_since: null },
+      data: { kind: "available", periods: [] },
     });
     render(
       <WorkloadInsight
