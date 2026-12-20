@@ -183,7 +183,7 @@ describe("useSnapshot - Branch Coverage", () => {
     // The hook does not return the step; it is observable as the bucket width
     // requested from the archive.
     expect(mockGetArchivedRecord).toHaveBeenLastCalledWith(
-      "cpu",
+      { kind: "system", hardwareType: "cpu" },
       new Date("2023-01-01T10:00:00Z"),
       new Date("2023-01-01T10:00:00Z"),
       60_000,
@@ -211,7 +211,7 @@ describe("useSnapshot - Branch Coverage", () => {
     });
 
     expect(mockGetArchivedRecord).toHaveBeenLastCalledWith(
-      "cpu",
+      { kind: "system", hardwareType: "cpu" },
       start,
       end,
       60_001,

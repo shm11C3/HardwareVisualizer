@@ -107,7 +107,8 @@
         "7d": "7 Days"
       },
       "noDataMessage": "No processes found matching the specified criteria",
-      "adjustFiltersHint": "Try adjusting the filter conditions"
+      "adjustFiltersHint": "Try adjusting the filter conditions",
+      "powerAxis": "{{component}} power"
     },
     "other": "Other",
     "loading": "Loading...",

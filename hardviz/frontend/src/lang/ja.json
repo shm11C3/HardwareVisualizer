@@ -108,7 +108,8 @@
         "7d": "7日間"
       },
       "noDataMessage": "指定した条件に一致するプロセスが見つかりませんでした",
-      "adjustFiltersHint": "フィルター条件を緩めてみてください"
+      "adjustFiltersHint": "フィルター条件を緩めてみてください",
+      "powerAxis": "{{component}} 電力"
     },
     "other": "その他",
     "back": "戻る",
