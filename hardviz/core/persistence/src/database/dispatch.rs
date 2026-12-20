@@ -1331,6 +1331,62 @@ pub mod process_gpu_stats {
   }
 }
 
+/// Workload Periods (#3162), derived on read from the Process Stats and
+/// per-process GPU families and native-only for the reason the GPU family is
+/// (ADR 0030): `super::native_database::workload_period` is its only engine.
+/// While SQLite answers, and in builds without `duckdb-archive`, the read
+/// answers [`NativeOnly::NeedsNativeDatabase`].
+pub mod workload_period {
+  use super::*;
+  use crate::workload_period::WorkloadPeriods;
+
+  pub async fn select_workload_periods(
+    start: String,
+    end: String,
+  ) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::workload_period::select_workload_periods(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          start,
+          end,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (start, end);
+        match never {}
+      }
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    /// Nothing in this crate's unit tests selects a native database, so
+    /// SQLite answers in both builds and the read needs the native database.
+    #[tokio::test]
+    async fn while_sqlite_answers_workload_periods_need_the_native_database() {
+      assert_eq!(
+        select_workload_periods(
+          "2026-09-01T00:00:00+00:00".to_owned(),
+          "2026-09-02T00:00:00+00:00".to_owned(),
+        )
+        .await
+        .unwrap(),
+        NativeOnly::NeedsNativeDatabase
+      );
+    }
+  }
+}
+
 /// Volume capacity history (#2948), native-only (ADR 0030):
 /// `super::native_database::volume_capacity` is its only engine. While SQLite
 /// answers, and in builds without `duckdb-archive`, writes and cleanup are

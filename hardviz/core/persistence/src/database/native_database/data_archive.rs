@@ -52,7 +52,7 @@ pub(super) fn union_member_expression(column: &str) -> String {
 
 /// Every other DATA_ARCHIVE measurement column is single-class DOUBLE, which is
 /// already what `CAST(... AS REAL)` would produce.
-fn value_expression(column: &str) -> String {
+pub(super) fn value_expression(column: &str) -> String {
   if TAGGED_COLUMNS.contains(&column) {
     union_member_expression(column)
   } else {

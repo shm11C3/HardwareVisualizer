@@ -86,6 +86,10 @@ _Avoid_: Baseline reset, re-baseline, calibration period, epoch
 A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager
 
+**Workload Period**:
+A stretch of archived minutes in which the processes of one name, summed, kept the CPU or GPU above a fixed share, joined across short quiet gaps and process restarts. It is read from the Hardware Archive at minute resolution and is an observation, not a record of when a program ran; a generic runtime name such as `javaw.exe` can stand for several programs.
+_Avoid_: Session, play time, run history, game log
+
 **Storage Insight**:
 A historical view on the Insights Screen of Storage Health Records and volume capacity history.
 _Avoid_: Storage Health Display, disk history

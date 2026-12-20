@@ -1,0 +1,251 @@
+#![cfg(feature = "duckdb-archive")]
+//! Workload Periods (#3162) read from a native database built from App's own
+//! schema and written by the production archive writers.
+//!
+//! The joining rules themselves are unit-tested beside
+//! `hardviz_persistence::workload_period`; this proves the reads: per-name
+//! summing across processes, the coverage-weighted GPU minute, the start of
+//! GPU recording, and the machine-wide readings selected by each period's own
+//! stored stamps.
+
+mod native_support;
+
+use chrono::{DateTime, Duration, Utc};
+use hardviz_persistence::archive_data::{
+  GpuData, HardwareArchiveRow, HardwareData, ProcessGpuStatData, ProcessStatData,
+};
+use hardviz_persistence::database::native_database::{
+  AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, NativeCancellation, NativeDatabase,
+  NativeDatabaseOptions, create_empty_native_database, data_archive, gpu_archive,
+  process_gpu_stats, process_stats, workload_period,
+};
+use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriods};
+use native_support::app_native_schema;
+
+/// A stamp with a fractional second, as the archive's ticks carry.
+const BASE: &str = "2026-12-01T20:00:00.250Z";
+const RANGE_START: &str = "2026-12-01T19:00:00.000Z";
+const RANGE_END: &str = "2026-12-01T22:00:00.000Z";
+
+fn minute(offset: i64) -> DateTime<Utc> {
+  BASE.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(offset)
+}
+
+fn process(pid: i32, name: &str, cpu_usage: f32) -> ProcessStatData {
+  ProcessStatData {
+    pid,
+    process_name: name.to_owned(),
+    cpu_usage,
+    memory_usage: 1024,
+    execution_sec: 60,
+  }
+}
+
+fn reading(avg: f32, max: f32) -> HardwareData {
+  HardwareData {
+    avg: Some(avg),
+    max: Some(max),
+    min: Some(avg),
+  }
+}
+
+fn machine(offset: i64) -> HardwareArchiveRow {
+  let offset = offset as f32;
+  HardwareArchiveRow {
+    cpu: reading(40.0, 50.0),
+    memory: reading(60.0, 61.0),
+    cpu_temperature: reading(50.0 + offset, 60.0 + offset),
+    cpu_power: reading(30.0, 45.0),
+    gpu_power: HardwareData {
+      avg: None,
+      max: None,
+      min: None,
+    },
+    ane_power: HardwareData {
+      avg: None,
+      max: None,
+      min: None,
+    },
+    package_power: reading(80.0, 90.0),
+  }
+}
+
+fn gpu(name: &str, temperature: i32) -> GpuData {
+  GpuData {
+    gpu_id: None,
+    gpu_name: name.to_owned(),
+    usage_avg: Some(70.0),
+    usage_max: Some(95.0),
+    usage_min: Some(40.0),
+    temperature_avg: Some(temperature as f32),
+    temperature_max: Some(temperature + 2),
+    temperature_min: Some(temperature - 2),
+    dedicated_memory_avg: Some(4000),
+    dedicated_memory_max: Some(4500),
+    dedicated_memory_min: Some(3500),
+  }
+}
+
+async fn open_database(directory: &std::path::Path) -> NativeDatabase {
+  let paths = AuthorityPaths {
+    source_database: directory.join("hv-database.db"),
+    native_database: directory.join("hv-database.duckdb"),
+    marker: directory.join(AUTHORITY_MARKER_FILE_NAME),
+  };
+  create_empty_native_database(paths.clone(), app_native_schema::get_native_schema())
+    .await
+    .unwrap();
+  NativeDatabase::open(
+    &paths.native_database,
+    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+  )
+  .await
+  .unwrap()
+}
+
+/// Write one archive minute the way the archive worker writes it: every
+/// family stamped with the same tick.
+async fn write_minute(
+  database: &NativeDatabase,
+  offset: i64,
+  processes: Vec<ProcessStatData>,
+  gpu_rows: Vec<ProcessGpuStatData>,
+) {
+  let at = minute(offset);
+  data_archive::insert(database, NativeCancellation::new(), machine(offset), at)
+    .await
+    .unwrap();
+  for row in [gpu("Test GPU", 70 + offset as i32), gpu("Unknown", 99)] {
+    gpu_archive::insert(database, NativeCancellation::new(), row, at)
+      .await
+      .unwrap();
+  }
+  process_stats::insert(database, NativeCancellation::new(), processes, at)
+    .await
+    .unwrap();
+  process_gpu_stats::insert(database, NativeCancellation::new(), gpu_rows, at)
+    .await
+    .unwrap();
+}
+
+async fn select(database: &NativeDatabase) -> WorkloadPeriods {
+  workload_period::select_workload_periods(
+    database,
+    NativeCancellation::new(),
+    RANGE_START.to_owned(),
+    RANGE_END.to_owned(),
+  )
+  .await
+  .unwrap()
+}
+
+#[tokio::test]
+async fn an_empty_archive_has_no_periods_and_no_gpu_recording() {
+  let directory = tempfile::tempdir().unwrap();
+  let database = open_database(directory.path()).await;
+
+  let periods = select(&database).await;
+
+  assert!(periods.periods.is_empty());
+  assert_eq!(periods.gpu_usage_recorded_since, None);
+  database.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
+  let directory = tempfile::tempdir().unwrap();
+  let database = open_database(directory.path()).await;
+
+  // A GPU-bound game for ten minutes: low CPU, its GPU covering half of each
+  // minute at 80 %, which is a 40 % minute average.
+  for offset in 0..10 {
+    write_minute(
+      &database,
+      offset,
+      vec![
+        process(100, "game.exe", 5.0),
+        process(7, "explorer.exe", 1.0),
+      ],
+      vec![ProcessGpuStatData {
+        pid: 100,
+        process_name: "game.exe".to_owned(),
+        gpu_usage: 80.0,
+        covered_seconds: 30.0,
+      }],
+    )
+    .await;
+  }
+  // A parallel compile: no single rustc passes the CPU threshold, their sum
+  // does.
+  for offset in 20..27 {
+    write_minute(
+      &database,
+      offset,
+      vec![process(200, "rustc", 15.0), process(201, "rustc", 15.0)],
+      Vec::new(),
+    )
+    .await;
+  }
+
+  let periods = select(&database).await;
+
+  assert_eq!(
+    periods.gpu_usage_recorded_since.as_deref(),
+    Some("2026-12-01T20:00:00.250+00:00")
+  );
+  assert_eq!(periods.periods.len(), 2);
+
+  let game = &periods.periods[0];
+  assert_eq!(game.process_name, "game.exe");
+  assert!(!game.generic_runtime);
+  assert_eq!(game.start, minute(-1));
+  assert_eq!(game.end, minute(9));
+  assert_eq!(game.high_load_minutes, 10);
+  assert!(game.gpu_usage_recorded);
+  assert_eq!(
+    game.process_gpu_usage,
+    MetricSummary {
+      avg: Some(40.0),
+      max: Some(40.0),
+    }
+  );
+  assert!(game.overlapping_process_names.is_empty());
+  // Minutes 0-9 only: the compile's minutes are outside this period.
+  assert_eq!(
+    game.system.cpu_temperature,
+    MetricSummary {
+      avg: Some(54.5),
+      max: Some(69.0),
+    }
+  );
+  assert_eq!(game.system.gpu_power, MetricSummary::default());
+  assert_eq!(game.gpus.len(), 1, "'Unknown' names no adapter");
+  assert_eq!(game.gpus[0].gpu_name, "Test GPU");
+  assert_eq!(
+    game.gpus[0].temperature,
+    MetricSummary {
+      avg: Some(74.5),
+      max: Some(81.0),
+    }
+  );
+
+  let compile = &periods.periods[1];
+  assert_eq!(compile.process_name, "rustc");
+  assert_eq!(compile.high_load_minutes, 7);
+  assert_eq!(
+    compile.process_cpu_usage,
+    MetricSummary {
+      avg: Some(30.0),
+      max: Some(30.0),
+    }
+  );
+  // GPU was being recorded; rustc had no GPU row, which is zero use.
+  assert_eq!(
+    compile.process_gpu_usage,
+    MetricSummary {
+      avg: Some(0.0),
+      max: Some(0.0),
+    }
+  );
+  database.close().await.unwrap();
+}
