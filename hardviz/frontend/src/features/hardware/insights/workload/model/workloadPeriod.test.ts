@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
 import type { WorkloadPeriod } from "@/rspc/bindings";
 import {
+  compareWorkloadApplications,
   formatWorkloadValue,
   resolveWorkloadGpuName,
   sortWorkloadPeriods,
@@ -86,5 +87,67 @@ describe("workloadPeriod", () => {
     );
     expect(formatWorkloadValue("packagePower", 80.54, "C")).toBe("80.5 W");
     expect(formatWorkloadValue("cpuUsage", null, "C")).toBeNull();
+  });
+
+  describe("compareWorkloadApplications", () => {
+    // A second, shorter and hotter session of the game.
+    const withSecondGame = (): WorkloadPeriod[] => {
+      const list = periods();
+      const game = list.find((p) => p.process_name === "fixture-game");
+      if (!game) {
+        throw new Error("fixture must hold the game");
+      }
+      return [
+        ...list,
+        {
+          ...game,
+          start: "2026-12-20T10:00:00.000Z",
+          end: "2026-12-20T10:30:00.000Z",
+          high_load_minutes: 50,
+          system: {
+            ...game.system,
+            cpu_temperature: { avg: 91.3, max: 97.0 },
+          },
+        },
+      ];
+    };
+
+    it("sums an application's periods and weights its average by minutes", () => {
+      const game = compareWorkloadApplications(
+        withSecondGame(),
+        "cpuTemperature",
+        { kind: "start" },
+        null,
+      ).find((app) => app.processName === "fixture-game");
+
+      expect(game).toMatchObject({
+        periodCount: 2,
+        highLoadMinutes: 200,
+        lastEnd: "2026-12-20T10:30:00.000Z",
+        max: 97,
+      });
+      // (71.3 * 150 + 91.3 * 50) / 200
+      expect(game?.avg).toBeCloseTo(76.3, 5);
+    });
+
+    it("ranks applications by the metric, with an unrecorded one last", () => {
+      const ranked = compareWorkloadApplications(
+        withSecondGame(),
+        "processGpuUsage",
+        { kind: "metric", metric: "processGpuUsage", stat: "max" },
+        null,
+      );
+      expect(ranked.map((app) => app.processName)).toEqual([
+        "fixture-game",
+        "fixture-encoder",
+        "rustc",
+        "javaw.exe",
+      ]);
+      expect(ranked[3]).toMatchObject({
+        genericRuntime: true,
+        max: null,
+        avg: null,
+      });
+    });
   });
 });

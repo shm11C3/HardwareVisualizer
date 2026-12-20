@@ -849,6 +849,10 @@
         "title": "ワークロード",
         "heading": "ワークロード区間",
         "description": "1 つのアプリケーションが CPU や GPU を使い続けた時間帯です。ハードウェアの記録から読み出します。スナップショットで開くと、その時間帯の推移を確認できます。",
+        "view": {
+          "periods": "区間",
+          "applications": "アプリケーション"
+        },
         "metric": "比較する値",
         "sort": "並び順",
         "sortStart": "新しい順",
@@ -871,6 +875,7 @@
         },
         "columns": {
           "application": "アプリケーション",
+          "periods": "区間数",
           "time": "時間帯",
           "minutes": "高負荷の分数",
           "peak": "ピーク",
@@ -879,6 +884,7 @@
         "openInSnapshot": "スナップショットで開く",
         "openFailed": "スナップショットに切り替えられませんでした。",
         "genericRuntime": "汎用ランタイム: この名前は複数のプログラムを指す可能性があります",
+        "genericRuntimeCombined": "汎用ランタイム: 複数のプログラムが合算されている可能性があります",
         "gpuNotRecorded": "この区間の一部では GPU 使用率が記録されていません",
         "overlaps": "{{names}} と重なっています",
         "notRecorded": "—",
