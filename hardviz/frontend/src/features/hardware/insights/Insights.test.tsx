@@ -53,6 +53,9 @@ vi.mock("./storage/StorageInsightView", () => ({
 }));
 vi.mock("./process/ProcessInsight", () => ({ ProcessInsight: () => null }));
 vi.mock("./snapshot/Snapshot", () => ({ Snapshot: () => null }));
+vi.mock("./workload/WorkloadInsight", () => ({
+  WorkloadInsight: () => null,
+}));
 
 describe("Insights product events", () => {
   beforeEach(() => {
@@ -117,6 +120,22 @@ describe("Insights product events", () => {
     expect(mocks.record).toHaveBeenCalledTimes(1);
     expect(mocks.record).toHaveBeenCalledWith({
       capability: { insightOpened: "storage" },
+    });
+  });
+
+  it("records nothing for the Workload Periods tab, which the contract does not list yet", () => {
+    mocks.target = "workload";
+    render(<Insights />);
+
+    expect(screen.getByRole("tab", { name: "Workload" })).toBeTruthy();
+    expect(mocks.record).not.toHaveBeenCalled();
+
+    // Leaving it for a listed tab records that tab as usual.
+    cleanup();
+    mocks.target = "snapshot";
+    render(<Insights />);
+    expect(mocks.record).toHaveBeenCalledWith({
+      capability: { insightOpened: "snapshot" },
     });
   });
 

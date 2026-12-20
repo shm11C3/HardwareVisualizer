@@ -4,6 +4,7 @@ import {
   GearIcon,
   GraphicsCardIcon,
   HardDrivesIcon,
+  LightningIcon,
   MemoryIcon,
   ThermometerIcon,
 } from "@phosphor-icons/react";
@@ -21,6 +22,8 @@ import {
   InsightChart,
 } from "@/features/hardware/insights/components/InsightChart";
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
+import { useRequestSnapshotPeriod } from "@/features/hardware/insights/hooks/useSnapshotPeriodRequest";
+import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import type { DataStats } from "@/features/hardware/types/hardwareDataType";
 import { useProductEvent } from "@/hooks/analytics/useProductEvent";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
@@ -34,6 +37,7 @@ import { ProcessInsight } from "./process/ProcessInsight";
 import { Snapshot } from "./snapshot/Snapshot";
 import { StorageInsightView } from "./storage/StorageInsightView";
 import type { InsightType } from "./types/insight";
+import { WorkloadInsight } from "./workload/WorkloadInsight";
 
 const arrowButtonVariants = tv({
   base: "h-40 cursor-pointer text-zinc-500 disabled:pointer-events-none disabled:opacity-50 dark:text-zinc-400",
@@ -515,6 +519,7 @@ const Icon = ({ type }: { type: InsightType }) => {
     storage: <HardDrivesIcon size={32} />,
     gpu: <GraphicsCardIcon size={32} />,
     process: <GearIcon size={32} />,
+    workload: <LightningIcon size={32} />,
     snapshot: <SnapshotIcon size={32} color="currentColor" />,
   };
 
@@ -523,10 +528,20 @@ const Icon = ({ type }: { type: InsightType }) => {
 
 /**
  * The Product Event's Insight for a tab: `main` is `hardware`, and every GPU
- * tab is one `gpu`.
+ * tab is one `gpu`. The Workload Periods tab has no Insight in the published
+ * analytics contract yet, and the service rejects a batch naming an unknown
+ * event, so it records nothing until the contract and service list it.
  */
-const productInsight = (type: InsightType): Insight =>
-  type === "main" ? "hardware" : type;
+const productInsight = (type: InsightType): Insight | null => {
+  switch (type) {
+    case "main":
+      return "hardware";
+    case "workload":
+      return null;
+    default:
+      return type;
+  }
+};
 
 export const Insights = () => {
   const { t } = useTranslation();
@@ -546,6 +561,15 @@ export const Insights = () => {
   useEffect(() => {
     init();
   }, [init]);
+
+  const requestSnapshotPeriod = useRequestSnapshotPeriod();
+  const openInSnapshot = useCallback(
+    (period: SnapshotPeriod) => {
+      requestSnapshotPeriod(period);
+      void setDisplayTarget("snapshot");
+    },
+    [requestSnapshotPeriod, setDisplayTarget],
+  );
 
   const insightsChild: {
     type: InsightType;
@@ -582,6 +606,11 @@ export const Insights = () => {
       : []),
     { type: "process", name: "process", element: <ProcessInsight /> },
     {
+      type: "workload",
+      name: "workload",
+      element: <WorkloadInsight onOpenInSnapshot={openInSnapshot} />,
+    },
+    {
       type: "snapshot",
       name: "snapshot",
       element: <Snapshot />,
@@ -605,9 +634,10 @@ export const Insights = () => {
       return;
     }
     lastRecordedTab.current = activeName;
-    recordProductEvent({
-      capability: { insightOpened: productInsight(activeType) },
-    });
+    const insight = productInsight(activeType);
+    if (insight != null) {
+      recordProductEvent({ capability: { insightOpened: insight } });
+    }
   }, [isPending, gpuNamesSettled, activeName, activeType, recordProductEvent]);
 
   return (
@@ -629,6 +659,7 @@ export const Insights = () => {
                     "cooling",
                     "storage",
                     "process",
+                    "workload",
                     "snapshot",
                   ].includes(name)
                     ? t(`pages.insights.${name}.title`, {

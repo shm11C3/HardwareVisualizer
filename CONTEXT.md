@@ -67,7 +67,7 @@ A historical view of archived hardware performance metrics grouped by CPU, memor
 _Avoid_: History, live graph, dashboard graph
 
 **Insights Screen**:
-The app screen that groups historical views such as Hardware Insight, Cooling Insight, Storage Insight, Process Insight, and Insight Snapshot.
+The app screen that groups historical views such as Hardware Insight, Cooling Insight, Storage Insight, Process Insight, Workload Periods, and Insight Snapshot.
 _Avoid_: Hardware Insight, Storage Health Display, dashboard
 
 **Cooling Insight**:
