@@ -46,7 +46,9 @@ capability. It never contains your hardware readings.
   counts as a new one.
 - If a future version wants to send more than this page lists, the contract
   version increases and the app asks you again before sending anything new.
-  If you declined, you are not asked again.
+  If you declined, you are not asked again. Contract version 2, announced
+  below, narrows when you are asked again once you agree to it: see
+  [Contract version 2](#contract-version-2-announced-not-yet-sent).
 
 ## What is sent (contract version 1)
 
@@ -102,6 +104,58 @@ The service adds each flag to its own daily total as it receives the batch
 and keeps no record per installation, so nothing stored says which flags
 arrived together, and the data cannot say, for example, "installations with
 the archive off and the tray widget on".
+
+## Contract version 2 (announced, not yet sent)
+
+No release sends contract version 2 yet. A release that does will ask
+installations that agreed to version 1 again before sending anything under
+it. It changes two things.
+
+**You agree to data categories.** After you agree to version 2, the app
+asks you again only when a new category is added, when a category becomes
+more detailed, or when the list of what is never sent or the way flags are
+stored changes. A new value inside a category, such as a new screen or a new
+sensor provider, is listed in the [changelog](#changelog) before any
+release sends it, without asking again.
+
+| Category | What it covers |
+| --- | --- |
+| Installation counting | Versions, OS family, CPU architecture, consent month, day and month tokens, batch id |
+| Screen and capability use | Product Event counters |
+| Settings in use | `feature_on.*`, `navigation.*`, `view.performance.*` |
+| Hardware vendor class | `hardware.cpu_vendor.*`, `hardware.gpu_vendor.*` |
+| Sensor provider outcome | `provider_available.*` and `provider_not_answered.*` |
+
+"More detailed" means a new kind of value, such as a model name, a version
+number, an identifier, a number, free text, a new field, or a combination of
+flags. Those always ask you again.
+
+**Why a sensor provider did not answer.** On Windows, when a sensor provider
+was attempted and did not answer, the daily flag set names the stage that
+failed, instead of leaving the provider out:
+
+- `provider_not_answered.pawnio_cpu.service_unavailable`, `.pawnio_unavailable`,
+  `.unsupported_cpu`, `.access_failed`
+- `provider_not_answered.superio.service_unavailable`, `.pawnio_unavailable`,
+  `.no_chip`, `.unrecognized_nuvoton_lineage`, `.unrecognized_ite`,
+  `.refused`, `.access_failed`
+
+Each provider then has exactly one of `provider_available.<provider>` or one
+of these reasons. A reason is a fixed name for a stage, such as "the sensor
+service was not reachable" or "no motherboard sensor chip answered". It is
+never a chip name, a chip identifier, or error text, so the
+[never-sent list](#what-is-never-sent) does not change.
+
+**One storage change applies to every batch.** From the release of the
+service that accepts version 2, each flag's daily total and the count of
+daily flag sets are split by the schema version of the batch that carried
+them. This lets a flag added in a later version be read only against batches
+that could carry it, instead of counting every older batch as "off". It
+applies to batches sent under version 1 too, without asking again: every
+such batch carries schema version 1, so its flags still land in one total
+per flag, day, and OS family, and nothing new is recorded about them. It
+adds no installation record and no combination of flags, and no figure is
+published per schema version.
 
 ## What is never sent
 
@@ -216,3 +270,6 @@ never as a count of its users.
 
 - **Contract version 1** (notice published on 2026-11-03; first offered in
   v1.13.0): initial contract as listed on this page.
+- **Contract version 2** (announced; no release sends it yet): consent by
+  data category, and a not-answered reason for each Windows sensor provider;
+  see [Contract version 2](#contract-version-2-announced-not-yet-sent).

@@ -258,6 +258,10 @@ _Avoid_: telemetry, tracking, usage statistics, crash reporting, diagnostics
 The explicit, versioned Application Preference that enables Product Analytics for one installation. It is granted or declined with equal weight and is never implied by another acknowledgement.
 _Avoid_: announcement acknowledgement, terms acceptance, privacy setting
 
+**Data Category**:
+One kind of Product Analytics data the public contract lists, such as screen and capability use or sensor provider outcome. From consent version 2, Analytics Consent covers Data Categories: a new value inside one is announced in the contract changelog, while a new or finer category asks granted installations again. See ADR 0028.
+_Avoid_: data type, field, scope, permission
+
 **Active Installation**:
 One opted-in installation of HardwareVisualizer whose Product Analytics batch for a UTC day or month was accepted by the service. It means the app ran with Analytics Consent long enough to upload, not that a person used it, and it counts only installations that opted in. One person on two machines is two installations; a reset, reinstall, or re-grant after a decline may become a new one.
 _Avoid_: active user, user count, DAU, MAU, device, account, install base
@@ -271,7 +275,7 @@ One enumerated screen view or capability use that increments a local counter. It
 _Avoid_: log, event log, metric, telemetry event
 
 **State Flag**:
-An enumerated true-or-false fact about an installation on one UTC day, such as a feature being switched on, a navigation layout being in use, a CPU vendor class, or a sensor provider being available. It is reported once per day as a count of one and is never stored together with other flags.
+An enumerated true-or-false fact about an installation on one UTC day, such as a feature being switched on, a navigation layout being in use, a CPU vendor class, a sensor provider being available, or the reason class of a sensor provider that did not answer. It is reported once per day as a count of one and is never stored together with other flags.
 _Avoid_: setting value, property, dimension, fingerprint, hardware profile
 
 **Consent Cohort**:
@@ -283,7 +287,7 @@ For a Consent Cohort and a later month, the month's Active Installations that ca
 _Avoid_: retention rate, user retention, install retention, churn rate, continuation rate
 
 **Flag Census**:
-The number of accepted batches that carried a State Flag set for a UTC day and OS family. The client sends at most one such batch per installation per day, but the service counts batches and cannot verify that. It is the only denominator for State Flag rates.
+The number of accepted batches that carried a State Flag set for a UTC day and OS family, stored per schema version; the day's census is the sum over schema versions. The client sends at most one such batch per installation per day, but the service counts batches and cannot verify that. It is the only denominator for State Flag rates.
 _Avoid_: active installations (as a flag denominator), flag total, sample size
 
 **Hardware Compatibility Report**:
