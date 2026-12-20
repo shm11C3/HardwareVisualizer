@@ -367,14 +367,11 @@ impl From<CoreWorkloadPeriod> for WorkloadPeriod {
   }
 }
 
-/// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer; `gpu_usage_recorded_since` is the earliest per-process GPU record, or null before any exists.
+/// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WorkloadPeriods {
-  Available {
-    periods: Vec<WorkloadPeriod>,
-    gpu_usage_recorded_since: Option<String>,
-  },
+  Available { periods: Vec<WorkloadPeriod> },
   NeedsNativeDatabase,
 }
 
@@ -383,7 +380,6 @@ impl From<NativeOnly<CoreWorkloadPeriods>> for WorkloadPeriods {
     match periods {
       NativeOnly::Available(periods) => Self::Available {
         periods: periods.periods.into_iter().map(Into::into).collect(),
-        gpu_usage_recorded_since: periods.gpu_usage_recorded_since,
       },
       NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
     }
@@ -423,7 +419,6 @@ mod tests {
           dedicated_memory: CoreMetricSummary::default(),
         }],
       }],
-      gpu_usage_recorded_since: None,
     }));
 
     let json = serde_json::to_value(&periods).unwrap();

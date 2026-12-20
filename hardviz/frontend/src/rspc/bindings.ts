@@ -1707,8 +1707,8 @@ export type WorkloadPeriod = {
 	gpus: WorkloadGpuSummary[],
 };
 
-// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer; `gpu_usage_recorded_since` is the earliest per-process GPU record, or null before any exists.
-export type WorkloadPeriods = { kind: "available"; periods: WorkloadPeriod[]; gpu_usage_recorded_since: string | null } | { kind: "needsNativeDatabase" };
+// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
+export type WorkloadPeriods = { kind: "available"; periods: WorkloadPeriod[] } | { kind: "needsNativeDatabase" };
 
 // Machine-wide readings over a Workload Period: usage and memory in percent, temperature in degrees Celsius, power in watts.
 export type WorkloadSystemSummary = {
