@@ -4,6 +4,7 @@ use hardviz_persistence::database::archive_queries::{
   FanArchiveSeries, GpuArchiveColumn, ProcessGpuStats, ProcessStatRecord,
 };
 use hardviz_persistence::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::workload_period::{self, WorkloadPeriods};
 
 use crate::log_warn;
 
@@ -178,6 +179,22 @@ pub async fn fetch_process_gpu_stats(
         &format!("process_gpu_stats start={start:?} end={end:?}"),
         e,
         "Failed to fetch process GPU stats",
+      )
+    })
+}
+
+pub async fn fetch_workload_periods(
+  start: &str,
+  end: &str,
+) -> Result<NativeOnly<WorkloadPeriods>, String> {
+  workload_period::workload_periods(start.to_owned(), end.to_owned())
+    .await
+    .map_err(|e| {
+      archive_read_failure(
+        "archive_history_service::fetch_workload_periods",
+        &format!("workload_periods start={start:?} end={end:?}"),
+        e,
+        "Failed to fetch workload periods",
       )
     })
 }

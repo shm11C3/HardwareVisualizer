@@ -155,6 +155,8 @@ export const commands = {
 	getProcessGpuStats: (period: number, endAt: string) => typedError<ProcessGpuStats, string>(__TAURI_INVOKE("get_process_gpu_stats", { period, endAt })),
 	// ## Get archived process stats between two timestamps
 	getProcessStatsInPeriod: (start: string, end: string) => typedError<ProcessStatRecord[], string>(__TAURI_INVOKE("get_process_stats_in_period", { start, end })),
+	// ## Get the Workload Periods between two timestamps
+	getWorkloadPeriods: (start: string, end: string) => typedError<WorkloadPeriods, string>(__TAURI_INVOKE("get_workload_periods", { start, end })),
 	// ## Get GPU names that have archive records
 	getGpuArchiveNames: () => typedError<string[], string>(__TAURI_INVOKE("get_gpu_archive_names")),
 	// ## Get the long-range cooling trend (90-day / 1-year)
@@ -1673,6 +1675,49 @@ export type VolumeCapacitySampleSeries = {
 	isCurrent: boolean,
 	lastSampledAt: string | null,
 	samples: VolumeCapacitySample[],
+};
+
+// One archived GPU subject over a Workload Period, by its archived name: usage in percent, temperature in degrees Celsius, dedicated memory as archived.
+export type WorkloadGpuSummary = {
+	gpu_name: string,
+	usage: WorkloadMetricSummary,
+	temperature: WorkloadMetricSummary,
+	dedicated_memory: WorkloadMetricSummary,
+};
+
+// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero.
+export type WorkloadMetricSummary = {
+	avg: number | null,
+	max: number | null,
+};
+
+// One Workload Period (#3162): archived minutes in which the processes of one name kept the CPU or GPU busy, observed at minute resolution rather than a record of when a program ran. `start` and `end` are RFC 3339 instants; the process usages are summed over the archived processes of the name, so they can be lower than the real use; `gpu_usage_recorded` is false when per-process GPU usage was not recorded for the whole period.
+export type WorkloadPeriod = {
+	process_name: string,
+	generic_runtime: boolean,
+	start: string,
+	end: string,
+	high_load_minutes: number,
+	process_cpu_usage: WorkloadMetricSummary,
+	process_gpu_usage: WorkloadMetricSummary,
+	gpu_usage_recorded: boolean,
+	overlapping_process_names: string[],
+	system: WorkloadSystemSummary,
+	gpus: WorkloadGpuSummary[],
+};
+
+// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer; `gpu_usage_recorded_since` is the earliest per-process GPU record, or null before any exists.
+export type WorkloadPeriods = { kind: "available"; periods: WorkloadPeriod[]; gpu_usage_recorded_since: string | null } | { kind: "needsNativeDatabase" };
+
+// Machine-wide readings over a Workload Period: usage and memory in percent, temperature in degrees Celsius, power in watts.
+export type WorkloadSystemSummary = {
+	cpu_usage: WorkloadMetricSummary,
+	memory_usage: WorkloadMetricSummary,
+	cpu_temperature: WorkloadMetricSummary,
+	cpu_power: WorkloadMetricSummary,
+	gpu_power: WorkloadMetricSummary,
+	ane_power: WorkloadMetricSummary,
+	package_power: WorkloadMetricSummary,
 };
 
 /* Tauri Specta runtime */
