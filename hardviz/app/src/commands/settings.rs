@@ -18,12 +18,12 @@ pub struct AppState {
 }
 
 impl AppState {
-  /// `core_settings` is what
-  /// [`services::settings_service::load_core_settings`] returned for this
-  /// startup.
-  pub fn new(core_settings: CoreSettings) -> Self {
+  /// `settings` is what `models::settings::Settings::new` read for this
+  /// startup, and `core_settings` what
+  /// [`services::settings_service::load_core_settings`] returned.
+  pub fn new(settings: models::settings::Settings, core_settings: CoreSettings) -> Self {
     Self {
-      settings: std::sync::Mutex::from(models::settings::Settings::new()),
+      settings: std::sync::Mutex::from(settings),
       core_settings: std::sync::Mutex::from(core_settings),
     }
   }
