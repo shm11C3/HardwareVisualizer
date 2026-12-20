@@ -1685,10 +1685,11 @@ export type WorkloadGpuSummary = {
 	dedicated_memory: WorkloadMetricSummary,
 };
 
-// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero.
+// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero. `recorded_minutes` counts the minutes `avg` averages, the weight for combining several periods' averages.
 export type WorkloadMetricSummary = {
 	avg: number | null,
 	max: number | null,
+	recorded_minutes: number,
 };
 
 // One Workload Period (#3162): archived minutes in which the processes of one name kept the CPU or GPU busy, observed at minute resolution rather than a record of when a program ran. `start` and `end` are RFC 3339 instants; the process usages are summed over the archived processes of the name, so they can be lower than the real use; `gpu_usage_recorded` is false when per-process GPU usage was not recorded for the whole period.

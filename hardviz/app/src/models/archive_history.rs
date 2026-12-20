@@ -269,11 +269,12 @@ impl From<NativeOnly<CoreProcessGpuStats>> for ProcessGpuStats {
   }
 }
 
-/// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero.
+/// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero. `recorded_minutes` counts the minutes `avg` averages, the weight for combining several periods' averages.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
 pub struct WorkloadMetricSummary {
   pub avg: Option<f64>,
   pub max: Option<f64>,
+  pub recorded_minutes: u32,
 }
 
 impl From<CoreMetricSummary> for WorkloadMetricSummary {
@@ -281,6 +282,7 @@ impl From<CoreMetricSummary> for WorkloadMetricSummary {
     Self {
       avg: summary.avg,
       max: summary.max,
+      recorded_minutes: summary.recorded_minutes,
     }
   }
 }
@@ -397,6 +399,7 @@ mod tests {
     let summary = CoreMetricSummary {
       avg: Some(40.0),
       max: Some(60.0),
+      recorded_minutes: 10,
     };
     let periods = WorkloadPeriods::from(NativeOnly::Available(CoreWorkloadPeriods {
       periods: vec![CoreWorkloadPeriod {
@@ -431,9 +434,10 @@ mod tests {
     assert_eq!(period["generic_runtime"], true);
     assert_eq!(
       period["process_gpu_usage"],
-      serde_json::json!({"avg": null, "max": null})
+      serde_json::json!({"avg": null, "max": null, "recorded_minutes": 0})
     );
     assert_eq!(period["system"]["cpu_temperature"]["max"], 60.0);
+    assert_eq!(period["system"]["cpu_temperature"]["recorded_minutes"], 10);
     assert_eq!(period["gpus"][0]["gpu_name"], "Test GPU");
     assert_eq!(
       serde_json::to_value(WorkloadPeriods::from(NativeOnly::NeedsNativeDatabase))
