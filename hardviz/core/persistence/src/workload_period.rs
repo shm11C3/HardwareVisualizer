@@ -118,8 +118,11 @@ pub struct WorkloadPeriod {
   /// The name's own summed CPU usage over its high-load minutes, in percent
   /// of the whole CPU.
   pub process_cpu_usage: MetricSummary,
-  /// The name's own summed GPU usage over the high-load minutes recorded
-  /// after per-process GPU usage was first recorded.
+  /// The name's own summed GPU usage while GPU readings covered its
+  /// high-load minutes, averaged over the covered seconds the way Process
+  /// Insight averages a process's GPU usage. A minute without a GPU reading is
+  /// left out, not counted as zero, and `recorded_minutes` counts the minutes
+  /// that had one.
   pub process_gpu_usage: MetricSummary,
   /// Per-process GPU usage was being recorded for the whole period. When it
   /// was not, CPU alone could make a minute count.
@@ -150,7 +153,7 @@ pub async fn workload_periods(
 }
 
 #[cfg(feature = "duckdb-archive")]
-pub(crate) use detection::{DetectedPeriod, NameMinute, detect_periods};
+pub(crate) use detection::{DetectedPeriod, GpuMinute, NameMinute, detect_periods};
 
 /// Detection runs only where a native database can be read.
 #[cfg(feature = "duckdb-archive")]
@@ -181,9 +184,32 @@ mod detection {
     pub(crate) at: DateTime<Utc>,
     /// Percent of the whole CPU.
     pub(crate) cpu_usage: f64,
-    /// Minute-average GPU usage in percent, `None` when the minute has no GPU
-    /// row for the name.
-    pub(crate) gpu_usage: Option<f64>,
+    /// The name's GPU readings in the minute, `None` when it has no GPU row.
+    pub(crate) gpu: Option<GpuMinute>,
+  }
+
+  /// One name's GPU readings in one archive minute.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  pub(crate) struct GpuMinute {
+    /// `SUM(gpu_usage * covered_seconds)` over the name's processes.
+    pub(crate) weighted: f64,
+    /// The longest coverage among them: the seconds the name had a reading,
+    /// taking its processes as running side by side.
+    pub(crate) covered_seconds: f64,
+  }
+
+  impl GpuMinute {
+    /// Usage averaged over the whole archive minute, which is what makes a
+    /// minute count: a few seconds of heavy use are not a busy minute.
+    fn minute_usage(self) -> f64 {
+      self.weighted / HARDWARE_ARCHIVE_INTERVAL_SECONDS as f64
+    }
+
+    /// Usage while the readings covered the minute, the figure Process Insight
+    /// shows.
+    fn covered_usage(self) -> f64 {
+      self.weighted / self.covered_seconds
+    }
   }
 
   /// A detected period before the machine-wide readings are added.
@@ -232,8 +258,9 @@ mod detection {
   /// Turn name-minutes into Workload Periods, oldest first, each carrying the
   /// names of the periods it overlaps.
   ///
-  /// From `gpu_recorded_since` on, a minute without a GPU row for the name used
-  /// no recorded GPU, so it reads as zero; before it the GPU is unknown.
+  /// For the high-load test only, a minute from `gpu_recorded_since` on without
+  /// a GPU row for the name counts as zero GPU; before it only the CPU counts.
+  /// The GPU summary itself leaves minutes without a row out.
   pub(crate) fn detect_periods(
     minutes: Vec<NameMinute>,
     gpu_recorded_since: Option<DateTime<Utc>>,
@@ -242,10 +269,10 @@ mod detection {
       |at: DateTime<Utc>| gpu_recorded_since.is_some_and(|since| at >= since);
 
     let mut by_name: BTreeMap<String, Vec<NameMinute>> = BTreeMap::new();
-    for mut minute in minutes {
-      minute.gpu_usage =
-        gpu_recorded_at(minute.at).then(|| minute.gpu_usage.unwrap_or(0.0));
-      if is_high_load(minute.cpu_usage, minute.gpu_usage) {
+    for minute in minutes {
+      let gpu_usage = gpu_recorded_at(minute.at)
+        .then(|| minute.gpu.map_or(0.0, GpuMinute::minute_usage));
+      if is_high_load(minute.cpu_usage, gpu_usage) {
         by_name
           .entry(minute.process_name.clone())
           .or_default()
@@ -303,7 +330,7 @@ mod detection {
       end: last.at,
       high_load_minutes: count,
       process_cpu_usage: summarize(run.iter().map(|minute| Some(minute.cpu_usage))),
-      process_gpu_usage: summarize(run.iter().map(|minute| minute.gpu_usage)),
+      process_gpu_usage: summarize_gpu(run.iter().filter_map(|minute| minute.gpu)),
       gpu_usage_recorded: gpu_recorded_at(first.at),
       overlapping_process_names: Vec::new(),
     })
@@ -322,6 +349,28 @@ mod detection {
         });
     MetricSummary {
       avg: (count > 0).then(|| sum / f64::from(count)),
+      max,
+      recorded_minutes: count,
+    }
+  }
+
+  /// Process Insight's average: weighted usage over covered seconds, with only
+  /// the minutes that had a reading counted.
+  fn summarize_gpu(minutes: impl Iterator<Item = GpuMinute>) -> MetricSummary {
+    let (weighted, covered, count, max) = minutes.fold(
+      (0.0, 0.0, 0_u32, None::<f64>),
+      |(weighted, covered, count, max), minute| {
+        let usage = minute.covered_usage();
+        (
+          weighted + minute.weighted,
+          covered + minute.covered_seconds,
+          count + 1,
+          Some(max.map_or(usage, |max: f64| max.max(usage))),
+        )
+      },
+    );
+    MetricSummary {
+      avg: (covered > 0.0).then(|| weighted / covered),
       max,
       recorded_minutes: count,
     }
@@ -359,11 +408,12 @@ mod tests {
     BASE.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(offset)
   }
 
+  /// A name-minute, `gpu` being `(usage while covered, covered seconds)`.
   fn minute(
     name: &str,
     offset: i64,
     cpu_usage: f64,
-    gpu_usage: Option<f64>,
+    gpu: Option<(f64, f64)>,
   ) -> NameMinute {
     let at = at_minute(offset);
     NameMinute {
@@ -371,7 +421,10 @@ mod tests {
       stamp: at.to_rfc3339(),
       at,
       cpu_usage,
-      gpu_usage,
+      gpu: gpu.map(|(usage, covered_seconds)| GpuMinute {
+        weighted: usage * covered_seconds,
+        covered_seconds,
+      }),
     }
   }
 
@@ -464,12 +517,13 @@ mod tests {
   }
 
   #[test]
-  fn after_gpu_recording_gpu_usage_counts_and_a_missing_row_is_zero() {
+  fn after_gpu_recording_gpu_usage_counts_and_a_minute_without_a_row_is_left_out() {
     let since = at_minute(0);
     let mut minutes: Vec<NameMinute> = (0..4)
-      .map(|m| minute("game.exe", m, 5.0, Some(60.0)))
+      .map(|m| minute("game.exe", m, 5.0, Some((60.0, 60.0))))
       .collect();
-    // CPU-bound minute without a GPU row: it reads as zero GPU.
+    // CPU-bound minute without a GPU row: it counts by CPU, and the GPU
+    // summary leaves it out rather than reading it as zero.
     minutes.push(minute("game.exe", 4, 40.0, None));
     let periods = detect_periods(minutes, Some(since));
 
@@ -478,9 +532,9 @@ mod tests {
     assert_eq!(
       periods[0].process_gpu_usage,
       MetricSummary {
-        avg: Some(48.0),
+        avg: Some(60.0),
         max: Some(60.0),
-        recorded_minutes: 5,
+        recorded_minutes: 4,
       }
     );
     assert_eq!(
@@ -491,6 +545,32 @@ mod tests {
         recorded_minutes: 5,
       }
     );
+  }
+
+  #[test]
+  fn gpu_counts_over_the_whole_minute_but_shows_over_its_covered_seconds() {
+    let since = at_minute(0);
+    // 80 % for 30 s is a 40 % minute: busy enough to count.
+    let half_covered: Vec<NameMinute> = (0..5)
+      .map(|m| minute("game.exe", m, 5.0, Some((80.0, 30.0))))
+      .collect();
+    let periods = detect_periods(half_covered, Some(since));
+    assert_eq!(periods.len(), 1);
+    // Shown the way Process Insight shows it: usage while covered.
+    assert_eq!(
+      periods[0].process_gpu_usage,
+      MetricSummary {
+        avg: Some(80.0),
+        max: Some(80.0),
+        recorded_minutes: 5,
+      }
+    );
+
+    // 80 % for 10 s is a 13 % minute: a short burst does not count.
+    let burst: Vec<NameMinute> = (0..5)
+      .map(|m| minute("game.exe", m, 5.0, Some((80.0, 10.0))))
+      .collect();
+    assert!(detect_periods(burst, Some(since)).is_empty());
   }
 
   #[test]

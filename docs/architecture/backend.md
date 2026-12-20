@@ -544,7 +544,11 @@ Workload Periods (#3162) are derived on read and stored nowhere.
 `hardviz-persistence`'s `workload_period` module owns the rule: per archive
 minute it sums the `PROCESS_STATS` CPU usage and the coverage-weighted
 `PROCESS_GPU_STATS` usage of each process name, counts the minutes above the
-fixed thresholds, and joins one name's counted minutes across short gaps. The
+fixed thresholds, and joins one name's counted minutes across short gaps.
+That count averages GPU usage over the whole minute, so a few seconds of use do
+not make a busy minute, but a period shows its own GPU usage the way Process
+Insight does: averaged over the seconds the readings covered, leaving out a
+minute without a reading instead of counting it as zero. The
 native read then takes each period's machine-wide readings from
 `DATA_ARCHIVE` and `GPU_DATA_ARCHIVE` between the stored stamps of its first
 and last minute, in the same read transaction. Because the GPU family is

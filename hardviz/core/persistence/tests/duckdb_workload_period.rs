@@ -206,11 +206,13 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   assert_eq!(game.end, minute(9));
   assert_eq!(game.high_load_minutes, 10);
   assert!(game.gpu_usage_recorded);
+  // Each minute counted as 40 %, but the game is shown at the 80 % it used
+  // while its readings covered the minute, as Process Insight shows it.
   assert_eq!(
     game.process_gpu_usage,
     MetricSummary {
-      avg: Some(40.0),
-      max: Some(40.0),
+      avg: Some(80.0),
+      max: Some(80.0),
       recorded_minutes: 10,
     }
   );
@@ -250,14 +252,8 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
       recorded_minutes: 6,
     }
   );
-  // GPU was being recorded; rustc had no GPU row, which is zero use.
-  assert_eq!(
-    compile.process_gpu_usage,
-    MetricSummary {
-      avg: Some(0.0),
-      max: Some(0.0),
-      recorded_minutes: 6,
-    }
-  );
+  // GPU was being recorded, but rustc had no GPU reading: not recorded, as
+  // Process Insight shows it, rather than zero.
+  assert_eq!(compile.process_gpu_usage, MetricSummary::default());
   database.close().await.unwrap();
 }

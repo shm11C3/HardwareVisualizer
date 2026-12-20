@@ -22,8 +22,9 @@ use super::runtime::{NativeCancellation, NativeDatabase};
 use super::stored_text::datetime;
 use crate::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use crate::workload_period::{
-  DetectedPeriod, GpuSummary, MetricSummary, NameMinute, PROCESS_CPU_THRESHOLD_PERCENT,
-  PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary, WorkloadPeriods, detect_periods,
+  DetectedPeriod, GpuMinute, GpuSummary, MetricSummary, NameMinute,
+  PROCESS_CPU_THRESHOLD_PERCENT, PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary,
+  WorkloadPeriods, detect_periods,
 };
 
 /// The Workload Periods between `start` and `end`, both inclusive.
@@ -89,8 +90,10 @@ fn gpu_usage_recorded_since(
 /// A `PROCESS_GPU_STATS` row is the companion of the `PROCESS_STATS` row
 /// written for the same process in the same cycle, with the same stamp, so
 /// the two join on the stamp and name. Its `gpu_usage` averages the part of
-/// the minute its readings covered; weighting it by that coverage over the
-/// whole interval gives the minute's average, comparable to `cpu_usage`.
+/// the minute its readings covered, so the name keeps the coverage-weighted
+/// sum and its longest coverage: over the whole interval they give the
+/// minute's average, comparable to `cpu_usage`, and over the coverage the
+/// figure Process Insight shows.
 fn high_load_name_minutes(
   connection: &Connection,
   start: &str,
@@ -98,7 +101,8 @@ fn high_load_name_minutes(
 ) -> Result<Vec<NameMinute>, NativeDatabaseError> {
   let mut statement = connection
     .prepare(
-      "SELECT cpu.timestamp, cpu.process_name, cpu.cpu_usage, gpu.gpu_usage
+      "SELECT cpu.timestamp, cpu.process_name, cpu.cpu_usage,
+         gpu.gpu_weighted, gpu.gpu_covered_seconds
        FROM (
          SELECT timestamp, process_name, SUM(cpu_usage) AS cpu_usage
          FROM PROCESS_STATS
@@ -107,13 +111,14 @@ fn high_load_name_minutes(
        ) AS cpu
        LEFT JOIN (
          SELECT timestamp, process_name,
-           SUM(gpu_usage * covered_seconds) / ? AS gpu_usage
+           SUM(gpu_usage * covered_seconds) AS gpu_weighted,
+           MAX(covered_seconds) AS gpu_covered_seconds
          FROM PROCESS_GPU_STATS
          WHERE timestamp BETWEEN ? AND ?
          GROUP BY timestamp, process_name
        ) AS gpu
          ON gpu.timestamp = cpu.timestamp AND gpu.process_name = cpu.process_name
-       WHERE cpu.cpu_usage >= ? OR gpu.gpu_usage >= ?",
+       WHERE cpu.cpu_usage >= ? OR gpu.gpu_weighted / ? >= ?",
     )
     .map_err(|error| {
       NativeDatabaseError::duckdb("prepare the workload minute query", error)
@@ -123,10 +128,10 @@ fn high_load_name_minutes(
       params![
         start,
         end,
-        HARDWARE_ARCHIVE_INTERVAL_SECONDS as f64,
         start,
         end,
         PROCESS_CPU_THRESHOLD_PERCENT,
+        HARDWARE_ARCHIVE_INTERVAL_SECONDS as f64,
         PROCESS_GPU_THRESHOLD_PERCENT
       ],
       |row| {
@@ -135,6 +140,7 @@ fn high_load_name_minutes(
           row.get::<_, String>(1)?,
           row.get::<_, f64>(2)?,
           row.get::<_, Option<f64>>(3)?,
+          row.get::<_, Option<f64>>(4)?,
         ))
       },
     )
@@ -145,15 +151,22 @@ fn high_load_name_minutes(
     })?;
   rows
     .into_iter()
-    .map(|(stamp, process_name, cpu_usage, gpu_usage)| {
-      Ok(NameMinute {
-        at: datetime("PROCESS_STATS", "timestamp", &stamp)?,
-        stamp,
-        process_name,
-        cpu_usage,
-        gpu_usage,
-      })
-    })
+    .map(
+      |(stamp, process_name, cpu_usage, gpu_weighted, gpu_covered_seconds)| {
+        Ok(NameMinute {
+          at: datetime("PROCESS_STATS", "timestamp", &stamp)?,
+          stamp,
+          process_name,
+          cpu_usage,
+          gpu: gpu_weighted.zip(gpu_covered_seconds).map(
+            |(weighted, covered_seconds)| GpuMinute {
+              weighted,
+              covered_seconds,
+            },
+          ),
+        })
+      },
+    )
     .collect()
 }
 
