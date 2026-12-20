@@ -6,9 +6,11 @@
 # - Level = how much design judgment the change carries, which sets how deep the AI review
 #   goes (L0 none ... L4 the design itself changes). Path rules give each area its usual
 #   weight; triage raises it when a change carries more design than its paths suggest.
-# - require_human = whether a maintainer must approve, for sensitive areas (workflows,
-#   signing, capabilities, clean-room code, analytics, this policy) whatever the level,
-#   and wherever triage finds a change that needs a maintainer's judgment.
+# - require_human = whether a maintainer must approve, only for sensitive areas (workflows,
+#   signing, capabilities, clean-room code, analytics, this policy) whatever the level.
+#   Changes are decided with the maintainer before they are written, so neither triage
+#   nor the level asks for a second approval; the gate keeps it where the final diff
+#   itself needs a maintainer's look.
 #
 # Enforced: the review-gate check reports success, pending or action_required, and develop
 # requires it. The orchestrator starts CodeRabbit (with the `coderabbit-review` label) only
@@ -100,15 +102,15 @@ rules:
     require_human: true
 
 # Claude Sonnet (effort low) reads each pull request and may raise the path-rule level when the change
-# carries more design than its paths suggest, and may ask for a maintainer
-# (require_human). A lower proposal is only recorded (downgrade classes stay in shadow). It
-# authenticates like the reviewers, through GitHub OIDC; without a token the rule level
-# stands.
+# carries more design than its paths suggest. It never asks for a maintainer
+# (require_human: false). A lower proposal is only recorded (downgrade classes stay in
+# shadow). It authenticates like the reviewers, through GitHub OIDC; without a token the
+# rule level stands.
 triage:
   adapter: anthropic
   model: claude-sonnet-5-5
   effort: low
-  require_human: true
+  require_human: false
   prompt:
     levels:
       L0: "no design judgment: docs wording, comments, formatting, generated output."
@@ -126,22 +128,14 @@ triage:
       what coding agents do: merging, pushing, releasing, approving, or which checks and
       reviews they skip. Judge those like code: L2 inside an existing procedure, L3 when
       a procedure's conditions change. Wording that leaves what agents do unchanged stays L1.
-      Set requires_maintainer for changes that need the maintainer's judgment whatever their
-      level: unsafe code, FFI or Windows/Linux system calls; database schema, migrations or
-      retained data; what the app sends over the network (updater, product analytics, which is
-      opt-in and the only allowed outbound telemetry); new Tauri commands or capabilities;
-      process spawning; code signing, release packaging or credentials; agent skills or rules
-      that widen what an agent may do on its own, such as merging its own pull requests or
-      skipping a review.
 
 # Claude reviews first to save CodeRabbit quota. Every Claude call uses Opus, with the
 # effort rising with the level (#3094): L2 gets a medium-effort review; at L3 CodeRabbit runs
 # only when the high-effort review reports a high or critical finding or is unavailable. L4
-# changes the design itself, so the high-effort review and CodeRabbit both run and a
-# maintainer approves. The reviewer names carry the effort, so `report` keeps their precision
-# apart from the earlier Haiku and Sonnet reviewers. The Claude reviewers authenticate through
-# GitHub OIDC (see the workflow); without a token they are unavailable, which hands L2 and L3
-# to CodeRabbit. They post their
+# changes the design itself, so the high-effort review and CodeRabbit both run. The reviewer
+# names carry the effort, so `report` keeps their precision apart from the earlier Haiku and
+# Sonnet reviewers. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
+# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. They post their
 # review on the pull request. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
@@ -167,7 +161,6 @@ strategies:
     type: review
     reviewers: [claude-opus-high, coderabbit]
     block_on: { min_severity: high }
-    require_human: true
 
 reviewers:
   claude-opus-medium:
