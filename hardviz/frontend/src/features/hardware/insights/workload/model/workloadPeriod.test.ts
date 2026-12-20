@@ -106,13 +106,14 @@ describe("workloadPeriod", () => {
           high_load_minutes: 50,
           system: {
             ...game.system,
-            cpu_temperature: { avg: 91.3, max: 97.0 },
+            // Its CPU temperature was recorded for only five of its minutes.
+            cpu_temperature: { avg: 91.3, max: 97.0, recorded_minutes: 5 },
           },
         },
       ];
     };
 
-    it("sums an application's periods and weights its average by minutes", () => {
+    it("sums an application's periods and weights its average by recorded minutes", () => {
       const game = compareWorkloadApplications(
         withSecondGame(),
         "cpuTemperature",
@@ -126,8 +127,8 @@ describe("workloadPeriod", () => {
         lastEnd: "2026-12-20T10:30:00.000Z",
         max: 97,
       });
-      // (71.3 * 150 + 91.3 * 50) / 200
-      expect(game?.avg).toBeCloseTo(76.3, 5);
+      // (71.3 * 150 + 91.3 * 5) / 155, not weighted by the 50 high-load minutes.
+      expect(game?.avg).toBeCloseTo((71.3 * 150 + 91.3 * 5) / 155, 5);
     });
 
     it("ranks applications by the metric, with an unrecorded one last", () => {

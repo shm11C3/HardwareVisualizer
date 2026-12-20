@@ -196,8 +196,10 @@ export type WorkloadApplication = {
   /** The highest peak of the metric across its periods. */
   max: number | null;
   /**
-   * The metric's average over its periods, each weighted by its high-load
-   * minutes. Periods that did not record the metric are left out.
+   * The metric's average over its periods, each weighted by the minutes its
+   * average covered (`recorded_minutes`), so a period that recorded the
+   * metric for a few minutes counts for those minutes only. Periods that did
+   * not record the metric are left out.
    */
   avg: number | null;
 };
@@ -231,8 +233,8 @@ export const compareWorkloadApplications = (
           max = max == null ? summary.max : Math.max(max, summary.max);
         }
         if (summary.avg != null) {
-          weighted += summary.avg * period.high_load_minutes;
-          weight += period.high_load_minutes;
+          weighted += summary.avg * summary.recorded_minutes;
+          weight += summary.recorded_minutes;
         }
       }
       return {
