@@ -44,11 +44,12 @@ pub async fn collect_snapshot(
   process_gpu: &ProcessGpuCollector,
 ) -> Option<MetricsSnapshot> {
   let gpu_usage = process_gpu.take_background_usage();
+  let process_gpu_collected_seconds = gpu_usage.collected_seconds;
   let blocking_store = Arc::clone(store);
   let system_sample = run_blocking(move || {
     #[cfg(target_os = "windows")]
     let _priority = AboveNormalThreadPriority::enter();
-    sample_system(&blocking_store, &gpu_usage)
+    sample_system(&blocking_store, &gpu_usage.processes)
   })
   .await??;
 
@@ -72,6 +73,7 @@ pub async fn collect_snapshot(
     &sensors.motherboard.guidance_candidates,
   );
   snapshot.optional_sensor_providers = sensors.optional_sensor_providers;
+  snapshot.process_gpu_collected_seconds = process_gpu_collected_seconds;
   Some(snapshot)
 }
 
@@ -290,6 +292,7 @@ pub fn build_metrics_snapshot(
     power_draw,
     cpu_power_support,
     processes: system_sample.processes,
+    process_gpu_collected_seconds: 0.0,
     cpu_temperature: temperature_sample.cpu_temperature.map(|t| t.round()),
     cpu_package_thermal_status: temperature_sample.cpu_package_thermal_status,
     sensor_temperatures: temperature_sample

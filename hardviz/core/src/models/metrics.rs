@@ -425,6 +425,11 @@ pub struct MetricsSnapshot {
   /// Whether CPU package-power collection is supported by this hardware.
   pub cpu_power_support: SensorSupport,
   pub processes: Vec<ProcessSample>,
+  /// Seconds since the previous snapshot in which per-process GPU usage was
+  /// collected (`BackgroundGpuUsage::collected_seconds`). A process without
+  /// `gpu_usage` used no GPU only within these seconds; 0 when no background
+  /// consumer demands GPU usage or collection read nothing (#3169).
+  pub process_gpu_collected_seconds: f64,
   /// Headline CPU temperature in raw °C. `None` when no readable sensor
   /// exists on this platform (currently collected on Windows only).
   pub cpu_temperature: Option<f32>,

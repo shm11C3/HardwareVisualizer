@@ -20,6 +20,7 @@ fn snapshot(value: f32) -> MetricsSnapshot {
     processors_usage: vec![],
     gpus: vec![],
     processes: vec![],
+    process_gpu_collected_seconds: 0.0,
     cpu_temperature: None,
     cpu_package_thermal_status: None,
     sensor_temperatures: vec![],
