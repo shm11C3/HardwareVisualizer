@@ -95,6 +95,18 @@ rules:
     level: L1
     floor: L1
     require_human: true
+    # Dependabot's GitHub Actions bumps that only move existing actions to another ref
+    # (uses: lines and the matching actions.lock entries), with every commit Dependabot's
+    # own and verified, skip the maintainer approval. Needs review-orchestrator with
+    # waive_human. Starts in shadow: the check run records what it would have done; switch
+    # to trusted once those records look right. It lifts only this rule's requirement:
+    # another matching rule still needs a maintainer, and at L2 and above a high finding
+    # or a reviewer's request for changes still holds the gate. Triage never asks for a
+    # maintainer here (triage.require_human: false), but it can raise the level.
+    waive_human:
+      authors: ["dependabot[bot]"]
+      requires: [action_ref_only]
+      stage: shadow
   - name: policy-self
     paths: [".review-policy.yaml", ".coderabbit.yml"]
     level: L1
@@ -215,10 +227,13 @@ downgrade:
 # agent running under the maintainer's account, can approve the maintainer's own pull
 # requests. Other maintainers' comments still never approve policy changes.
 # bot: once review-gate passes, github-actions[bot] approves the head commit, and dismisses
-# that approval when a new commit is pushed or the requirements stop being met. It never
-# approves policy changes. This needs "Allow GitHub Actions to create and approve pull
-# requests" (enabled).
+# that approval when a new commit is pushed or the requirements stop being met. This needs
+# "Allow GitHub Actions to create and approve pull requests" (enabled).
+# bot_approves_policy_changes: the bot also approves a policy-self change, but only after
+# the maintainer has approved that head commit (policy-self requires it), so such a change
+# merges without bypassing the branch rules.
 approval:
   bot: when_gate_passes
+  bot_approves_policy_changes: true
   human: [review, comment]
   self: always
