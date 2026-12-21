@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
   getDataArchiveSeriesMock: vi.fn(),
+  getGpuArchiveSeriesMock: vi.fn(),
   getProcessStatsInPeriodMock: vi.fn(),
 }));
 
 vi.mock("@/rspc/bindings", () => ({
   commands: {
     getDataArchiveSeries: hoisted.getDataArchiveSeriesMock,
+    getGpuArchiveSeries: hoisted.getGpuArchiveSeriesMock,
     getProcessStatsInPeriod: hoisted.getProcessStatsInPeriodMock,
   },
 }));
@@ -35,7 +37,12 @@ describe("getArchivedRecord functions", () => {
       const { getArchivedRecord } = await import(
         "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
-      const result = await getArchivedRecord("cpu", start, end, 60_000);
+      const result = await getArchivedRecord(
+        { kind: "system", hardwareType: "cpu" },
+        start,
+        end,
+        60_000,
+      );
 
       expect(hoisted.getDataArchiveSeriesMock).toHaveBeenCalledWith(
         "cpu",
@@ -48,7 +55,7 @@ describe("getArchivedRecord functions", () => {
       expect(result).toEqual(mockRows);
     });
 
-    it("queries DATA_ARCHIVE for ram", async () => {
+    it("queries DATA_ARCHIVE for memory", async () => {
       hoisted.getDataArchiveSeriesMock.mockResolvedValue({
         status: "ok",
         data: [],
@@ -58,7 +65,7 @@ describe("getArchivedRecord functions", () => {
         "@/features/hardware/insights/snapshot/hooks/snapshotReads"
       );
       await getArchivedRecord(
-        "ram",
+        { kind: "system", hardwareType: "memory" },
         new Date("2023-06-01T00:00:00.000Z"),
         new Date("2023-06-01T01:00:00.000Z"),
         60_000,
@@ -74,6 +81,34 @@ describe("getArchivedRecord functions", () => {
       );
     });
 
+    it("queries the GPU archive by name for a GPU axis", async () => {
+      hoisted.getGpuArchiveSeriesMock.mockResolvedValue({
+        status: "ok",
+        data: [],
+      });
+
+      const { getArchivedRecord } = await import(
+        "@/features/hardware/insights/snapshot/hooks/snapshotReads"
+      );
+      await getArchivedRecord(
+        { kind: "gpu", gpuName: "Test GPU", dataType: "temp" },
+        new Date("2023-06-01T00:00:00.000Z"),
+        new Date("2023-06-01T01:00:00.000Z"),
+        60_000,
+      );
+
+      expect(hoisted.getGpuArchiveSeriesMock).toHaveBeenCalledWith(
+        "temp",
+        "avg",
+        "Test GPU",
+        "2023-06-01T00:00:00.000Z",
+        "2023-06-01T01:00:00.000Z",
+        60_000,
+        "start",
+      );
+      expect(hoisted.getDataArchiveSeriesMock).not.toHaveBeenCalled();
+    });
+
     it("throws when the archive command returns an error result", async () => {
       hoisted.getDataArchiveSeriesMock.mockResolvedValue({
         status: "error",
@@ -86,7 +121,7 @@ describe("getArchivedRecord functions", () => {
 
       await expect(
         getArchivedRecord(
-          "cpu",
+          { kind: "system", hardwareType: "cpu" },
           new Date("2023-06-01T00:00:00.000Z"),
           new Date("2023-06-01T01:00:00.000Z"),
           60_000,
