@@ -907,10 +907,12 @@ async fn write_process_rows<S, SF, G, GF, E>(
 {
   use hardviz_core::log_error;
 
-  if rows.stats.is_empty() {
-    return;
-  }
-  if let Err(e) = insert_stats(rows.stats).await {
+  // Coverage is a fact about the minute, not about its archived processes,
+  // so a minute in which no process passed the archive filter still records
+  // it. Its GPU rows are a subset of the ranked processes, so it has none.
+  if !rows.stats.is_empty()
+    && let Err(e) = insert_stats(rows.stats).await
+  {
     log_error!(
       "Failed to insert process stats data",
       "persistence::archive::write_archive",
@@ -1255,6 +1257,30 @@ mod tests {
       *written.borrow(),
       None,
       "nothing says the minute was covered"
+    );
+
+    let stats_written = std::cell::Cell::new(false);
+    write_process_rows(
+      ProcessArchiveRows {
+        stats: Vec::new(),
+        gpu: Vec::new(),
+        gpu_collected_seconds: 60.0,
+      },
+      |_| {
+        stats_written.set(true);
+        async { Ok::<(), &str>(()) }
+      },
+      |rows, collected_seconds| {
+        *written.borrow_mut() = Some((rows.len(), collected_seconds));
+        async { Ok(()) }
+      },
+    )
+    .await;
+    assert!(!stats_written.get(), "no process passed the archive filter");
+    assert_eq!(
+      *written.borrow(),
+      Some((0, 60.0)),
+      "the minute is covered even with no archived process"
     );
   }
 
