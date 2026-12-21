@@ -99,7 +99,10 @@ rules:
     # (uses: lines and the matching actions.lock entries), with every commit Dependabot's
     # own and verified, skip the maintainer approval. Needs review-orchestrator with
     # waive_human. Starts in shadow: the check run records what it would have done; switch
-    # to trusted once those records look right. Triage can still ask for a maintainer.
+    # to trusted once those records look right. It lifts only this rule's requirement:
+    # another matching rule still needs a maintainer, and at L2 and above a high finding
+    # or a reviewer's request for changes still holds the gate. Triage never asks for a
+    # maintainer here (triage.require_human: false), but it can raise the level.
     waive_human:
       authors: ["dependabot[bot]"]
       requires: [action_ref_only]
