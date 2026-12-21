@@ -214,6 +214,29 @@ describe("WorkloadInsight", () => {
     consoleError.mockRestore();
   });
 
+  it("compares applications when switched to the application view", async () => {
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: buildWorkloadPeriods(END_AT),
+    });
+    render(
+      <WorkloadInsight
+        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await screen.findAllByTestId("workload-period-row");
+    fireEvent.click(screen.getByRole("button", { name: "Applications" }));
+
+    const rows = screen.getAllByTestId("workload-application-row");
+    expect(rows).toHaveLength(4);
+    expect(screen.queryByTestId("workload-period-table")).toBeNull();
+    const javaw = rows.find((row) => row.textContent?.includes("javaw.exe"));
+    expect(javaw?.textContent).toContain(
+      "Generic runtime: may combine several programs",
+    );
+  });
+
   it("says the native database is needed instead of showing an empty list", async () => {
     mocks.getWorkloadPeriods.mockResolvedValue({
       status: "ok",

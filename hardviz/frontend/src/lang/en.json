@@ -849,6 +849,10 @@
         "title": "Workload",
         "heading": "Workload Periods",
         "description": "Stretches of time in which one application kept the CPU or GPU busy, read from the hardware archive. Open one in Snapshot to see its minutes.",
+        "view": {
+          "periods": "Periods",
+          "applications": "Applications"
+        },
         "metric": "Compare by",
         "sort": "Order",
         "sortStart": "Newest first",
@@ -871,6 +875,7 @@
         },
         "columns": {
           "application": "Application",
+          "periods": "Periods",
           "time": "Time",
           "minutes": "High-load minutes",
           "peak": "Peak",
@@ -879,6 +884,7 @@
         "openInSnapshot": "Open in Snapshot",
         "openFailed": "Could not switch to Snapshot.",
         "genericRuntime": "Generic runtime: this name can stand for several programs",
+        "genericRuntimeCombined": "Generic runtime: may combine several programs",
         "gpuNotRecorded": "GPU usage was not recorded for all of this period",
         "overlaps": "Overlaps with {{names}}",
         "notRecorded": "—",
