@@ -302,11 +302,15 @@ Capability(Capability)
              | ExternalComponentSetupStarted
              | InsightOpened(Insight)
     Insight = Hardware | Cooling | Gpu | Process | Snapshot | Storage
+            | Workload
 ```
 
 `Screen` mirrors `SelectedDisplayType`; `Insight` mirrors `InsightType`. The
 wire name is `screen_view.<screen>` or `capability.<name>` in snake case, so a
 reader of the public contract and a reader of the enum see the same list.
+`Workload` belongs to contract version 2: under version 1 the Workload Periods
+tab records nothing, because a version 1 grant covers only the values it
+listed.
 
 Counting rules:
 

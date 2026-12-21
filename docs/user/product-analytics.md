@@ -109,7 +109,7 @@ the archive off and the tray widget on".
 
 No release sends contract version 2 yet. A release that does will ask
 installations that agreed to version 1 again before sending anything under
-it. It changes two things.
+it. It changes three things.
 
 **You agree to data categories.** After you agree to version 2, the app
 asks you again only when a new category is added, when a category becomes
@@ -145,6 +145,10 @@ of these reasons. A reason is a fixed name for a stage, such as "the sensor
 service was not reachable" or "no motherboard sensor chip answered". It is
 never a chip name, a chip identifier, or error text, so the
 [never-sent list](#what-is-never-sent) does not change.
+
+**One more Insights tab.** Opening the Workload Periods tab on the Insights
+screen counts as `capability.insight_opened.workload`, a new value in the
+Screen and capability use category. Version 1 does not send it.
 
 **One storage change applies to every batch.** From the release of the
 service that accepts version 2, each flag's daily total and the count of
@@ -271,5 +275,6 @@ never as a count of its users.
 - **Contract version 1** (notice published on 2026-11-03; first offered in
   v1.13.0): initial contract as listed on this page.
 - **Contract version 2** (announced; no release sends it yet): consent by
-  data category, and a not-answered reason for each Windows sensor provider;
-  see [Contract version 2](#contract-version-2-announced-not-yet-sent).
+  data category, a not-answered reason for each Windows sensor provider, and
+  the `capability.insight_opened.workload` Product Event for the Insights
+  Workload Periods tab; see [Contract version 2](#contract-version-2-announced-not-yet-sent).
