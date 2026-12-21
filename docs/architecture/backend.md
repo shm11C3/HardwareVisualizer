@@ -540,6 +540,24 @@ Period and the same byte-wise timestamp rule. While SQLite is authoritative,
 the dispatch family's writes are no-ops, `available()` is false, and its read
 answers `NativeOnly::NeedsNativeDatabase`.
 
+Workload Periods (#3162) are derived on read and stored nowhere.
+`hardviz-persistence`'s `workload_period` module owns the rule: per archive
+minute it sums the `PROCESS_STATS` CPU usage and the coverage-weighted
+`PROCESS_GPU_STATS` usage of each process name, counts the minutes above the
+fixed thresholds, and joins one name's counted minutes across short gaps.
+That count averages GPU usage over the whole minute, so a few seconds of use do
+not make a busy minute, but a period shows its own GPU usage the way Process
+Insight does: averaged over the seconds the readings covered, leaving out a
+minute without a reading instead of counting it as zero. The
+native read then takes each period's machine-wide readings from
+`DATA_ARCHIVE` and `GPU_DATA_ARCHIVE` between the stored stamps of its first
+and last minute, in the same read transaction. Because the GPU family is
+native-only, so is this read. Before per-process GPU usage was first
+recorded, CPU usage alone can make a minute count, and each period says
+whether GPU usage was recorded for all of it. A period inherits Process
+Insight's limits: it is an observation at minute resolution, not a process
+lifetime, and the summed usage covers only the archived top processes.
+
 Hardware Change records (#2543) are native-only too, added by native schema
 version 5. `hardware_changes` holds at most one row per local calendar date:
 the changed parts as comma-joined keys and an optional note. The date is the

@@ -41,6 +41,7 @@ pub mod storage_health;
 mod stored_text;
 mod upgrade;
 pub mod volume_capacity;
+pub mod workload_period;
 mod write_stamp;
 
 use std::path::Path;
