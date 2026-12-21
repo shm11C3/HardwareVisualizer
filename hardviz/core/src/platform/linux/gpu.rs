@@ -6,7 +6,7 @@ use crate::enums::error::PlatformError;
 use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
 use crate::infrastructure::providers::nvml_provider::{self, NvidiaReadings};
 use crate::infrastructure::providers::{hwmon, lspci};
-use crate::models;
+use crate::models::{self, GpuClocks};
 
 /// The sysfs mount the public entries read. Each passes it to an `_at`
 /// function that takes the sysfs root, so tests and captured trees can
@@ -383,6 +383,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
     let mut dedicated_memory_kb = None;
+    let mut clocks = GpuClocks::default();
 
     let (usage, temperature) = match vendor {
       GpuVendor::Amd => {
@@ -406,6 +407,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
         {
           source = "NVML";
           dedicated_memory_kb = readings.dedicated_memory_kb;
+          clocks = readings.clocks;
           (readings.usage, readings.temperature)
         } else {
           (None, None)
@@ -423,6 +425,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
         temperature,
         dedicated_memory_kb,
         cooler_level: None,
+        clocks,
         source: source.to_string(),
       },
     ));
@@ -572,6 +575,7 @@ fn pci_only_nvidia_sample(
     temperature: readings.temperature,
     dedicated_memory_kb: readings.dedicated_memory_kb,
     cooler_level: None,
+    clocks: readings.clocks,
     source: source.into(),
   }
 }
@@ -775,9 +779,11 @@ Device:\tAD107 [GeForce RTX 4060]
             usage: Some(40.0),
             temperature: Some(55.0),
             dedicated_memory_kb: Some(1024.0),
+            clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
           }),
           "0000:41:00.0" => Some(NvidiaReadings {
             temperature: Some(50.0),
+            clocks: GpuClocks::from_driver_mhz(Some(1230), None),
             ..NvidiaReadings::default()
           }),
           // Answers for a suspended card too; the entry must not ask.
@@ -937,6 +943,7 @@ Device:\tAD107 [GeForce RTX 4060]
       temperature,
       dedicated_memory_kb,
       cooler_level: None,
+      clocks: GpuClocks::default(),
       source: source.into(),
     }
   }
@@ -983,22 +990,28 @@ Device:\tAD107 [GeForce RTX 4060]
           None,
           "DRM"
         ),
-        sample(
-          "pci:0000:02:00.0",
-          "NVIDIA GeForce RTX 3060",
-          Some(40.0),
-          Some(55.0),
-          Some(1024.0),
-          "NVML"
-        ),
-        sample(
-          "pci:0000:41:00.0",
-          "NVIDIA GPU (0000:41:00.0)",
-          None,
-          Some(50.0),
-          None,
-          "NVML"
-        ),
+        models::GpuSample {
+          clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
+          ..sample(
+            "pci:0000:02:00.0",
+            "NVIDIA GeForce RTX 3060",
+            Some(40.0),
+            Some(55.0),
+            Some(1024.0),
+            "NVML"
+          )
+        },
+        models::GpuSample {
+          clocks: GpuClocks::from_driver_mhz(Some(1230), None),
+          ..sample(
+            "pci:0000:41:00.0",
+            "NVIDIA GPU (0000:41:00.0)",
+            None,
+            Some(50.0),
+            None,
+            "NVML"
+          )
+        },
       ]
     );
     assert_eq!(

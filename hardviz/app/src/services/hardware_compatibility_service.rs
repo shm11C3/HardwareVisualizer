@@ -440,7 +440,7 @@ mod tests {
   use super::*;
   use crate::models::hardware::{CpuInfo, GraphicInfo, MotherboardInfo};
   use hardviz_core::models::{
-    ExternalComponentGuidanceCandidate, GpuMetric, MotherboardTemperature,
+    ExternalComponentGuidanceCandidate, GpuClocks, GpuMetric, MotherboardTemperature,
     OptionalSensorProviderOutcomes, PowerDraw,
   };
 
@@ -488,6 +488,7 @@ mod tests {
         gpu_source: "NVAPI".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       power_draw: PowerDraw { cpu_watts: Some(78.91), ..Default::default() },
       cpu_power_support: Default::default(),

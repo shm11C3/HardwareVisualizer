@@ -268,6 +268,7 @@ fn convert_temperature(celsius: f32, unit: &TemperatureUnit) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use hardviz_core::models::GpuClocks;
 
   fn make_metric(gpu_id: &str, name: &str) -> GpuMetric {
     GpuMetric {
@@ -278,6 +279,7 @@ mod tests {
       gpu_source: "Test".to_string(),
       gpu_dedicated_memory_usage_kb: Some(1024.0),
       gpu_cooler_level: Some(40),
+      gpu_clocks: GpuClocks::default(),
     }
   }
 
@@ -404,6 +406,7 @@ mod tests {
         gpu_source: "Test".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,
@@ -436,6 +439,7 @@ mod tests {
         gpu_source: "Test".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,
@@ -468,6 +472,7 @@ mod tests {
         gpu_source: "x".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,

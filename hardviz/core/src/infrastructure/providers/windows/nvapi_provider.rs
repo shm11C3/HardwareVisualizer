@@ -2,6 +2,7 @@ use crate::models;
 use crate::{log_debug, log_error, log_warn};
 use nvapi;
 use nvapi::{Kibibytes, UtilizationDomain};
+use std::collections::BTreeMap;
 use std::fmt;
 use tokio::task::JoinError;
 use tokio::task::spawn_blocking;
@@ -297,6 +298,38 @@ pub fn get_gpu_cooler_level_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> Optio
 }
 
 ///
+/// Get the current core and memory clocks from `PhysicalGpu`
+///
+pub fn get_gpu_clocks_from_physical_gpu(gpu: &nvapi::PhysicalGpu) -> models::GpuClocks {
+  match gpu.clock_frequencies(nvapi::ClockFrequencyType::Current) {
+    Ok(frequencies) => gpu_clocks(&frequencies),
+    Err(e) => {
+      log_debug!(
+        "clock_frequencies_failed",
+        "get_gpu_clocks",
+        Some(&format!("{e:?}"))
+      );
+      models::GpuClocks::default()
+    }
+  }
+}
+
+/// NVAPI lists only the clock domains the GPU has, in kHz.
+fn gpu_clocks(
+  frequencies: &BTreeMap<nvapi::ClockDomain, nvapi::Kilohertz>,
+) -> models::GpuClocks {
+  let mhz = |domain| {
+    frequencies
+      .get(&domain)
+      .map(|&nvapi::Kilohertz(khz)| (f64::from(khz) / 1000.0).round() as u32)
+  };
+  models::GpuClocks::from_driver_mhz(
+    mhz(nvapi::ClockDomain::Graphics),
+    mhz(nvapi::ClockDomain::Memory),
+  )
+}
+
+///
 /// Get GPU memory usage from `PhysicalGpu`
 ///
 pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(
@@ -319,6 +352,26 @@ pub fn get_gpu_dedicated_memory_usage_from_physical_gpu(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn gpu_clocks_convert_khz_and_keep_a_missing_domain_unavailable() {
+    use nvapi::{ClockDomain, Kilohertz};
+
+    let clocks = gpu_clocks(&BTreeMap::from([
+      (ClockDomain::Graphics, Kilohertz(2_617_500)),
+      (ClockDomain::Memory, Kilohertz(405_000)),
+      (ClockDomain::Video, Kilohertz(1_200_000)),
+    ]));
+    assert_eq!(clocks.core_mhz, Some(2618));
+    assert_eq!(clocks.memory_mhz, Some(405));
+
+    let core_only = gpu_clocks(&BTreeMap::from([(
+      ClockDomain::Graphics,
+      Kilohertz(555_000),
+    )]));
+    assert_eq!(core_only.core_mhz, Some(555));
+    assert_eq!(core_only.memory_mhz, None);
+  }
 
   #[test]
   fn test_first_sensor_reading_returns_none_when_empty() {
