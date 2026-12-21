@@ -4,4 +4,5 @@ export type InsightType =
   | "storage"
   | "gpu"
   | "process"
+  | "workload"
   | "snapshot";

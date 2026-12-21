@@ -3,6 +3,9 @@ import type {
   ArchiveSeriesPoint,
   ProcessGpuStats,
   ProcessStatRecord,
+  WorkloadMetricSummary,
+  WorkloadPeriod,
+  WorkloadPeriods,
 } from "@/rspc/bindings";
 
 export type ArchiveSeriesOptions = {
@@ -145,3 +148,137 @@ export const buildProcessGpuStats = (endAt: string): ProcessGpuStats => ({
     new Date(endAt).getTime() - GPU_RECORDED_FOR_MS,
   ).toISOString(),
 });
+
+// `recorded_minutes` is filled in by `withRecordedMinutes` from the period's
+// high-load minutes.
+const summary = (
+  avg: number | null,
+  max: number | null,
+): WorkloadMetricSummary => ({
+  avg,
+  max,
+  recorded_minutes: 0,
+});
+
+const recordedFor = (
+  minutes: number,
+  value: WorkloadMetricSummary,
+): WorkloadMetricSummary => ({
+  ...value,
+  recorded_minutes: value.avg == null ? 0 : minutes,
+});
+
+const notRecorded = summary(null, null);
+
+const workloadPeriod = (
+  endAt: string,
+  hoursAgo: number,
+  minutes: number,
+  overrides: Partial<WorkloadPeriod>,
+): WorkloadPeriod => {
+  const end = new Date(new Date(endAt).getTime() - hoursAgo * 60 * 60 * 1000);
+  const start = new Date(end.getTime() - minutes * 60 * 1000);
+  return {
+    process_name: "fixture-game",
+    generic_runtime: false,
+    start: start.toISOString(),
+    end: end.toISOString(),
+    high_load_minutes: minutes,
+    process_cpu_usage: summary(18.4, 31.2),
+    process_gpu_usage: summary(71.5, 96.0),
+    gpu_usage_recorded: true,
+    overlapping_process_names: [],
+    system: {
+      cpu_usage: summary(42.1, 63.8),
+      memory_usage: summary(58.2, 61.0),
+      cpu_temperature: summary(71.3, 84.0),
+      cpu_power: summary(48.2, 71.9),
+      gpu_power: notRecorded,
+      ane_power: notRecorded,
+      package_power: summary(55.0, 80.5),
+    },
+    gpus: [
+      {
+        gpu_name: "HV Fixture GPU 8GB",
+        usage: summary(88.0, 99.0),
+        temperature: summary(74.6, 81.0),
+        dedicated_memory: summary(5_242_880, 6_291_456),
+      },
+      {
+        gpu_name: "HV Fixture iGPU",
+        usage: summary(4.0, 9.0),
+        temperature: notRecorded,
+        dedicated_memory: summary(262_144, 524_288),
+      },
+    ],
+    ...overrides,
+  };
+};
+
+/** Every summary of the period recorded each of its high-load minutes. */
+const withRecordedMinutes = (period: WorkloadPeriod): WorkloadPeriod => {
+  const minutes = period.high_load_minutes;
+  const system = Object.fromEntries(
+    Object.entries(period.system).map(([key, value]) => [
+      key,
+      recordedFor(minutes, value),
+    ]),
+  ) as WorkloadPeriod["system"];
+  return {
+    ...period,
+    process_cpu_usage: recordedFor(minutes, period.process_cpu_usage),
+    process_gpu_usage: recordedFor(minutes, period.process_gpu_usage),
+    system,
+    gpus: period.gpus.map((gpu) => ({
+      ...gpu,
+      usage: recordedFor(minutes, gpu.usage),
+      temperature: recordedFor(minutes, gpu.temperature),
+      dedicated_memory: recordedFor(minutes, gpu.dedicated_memory),
+    })),
+  };
+};
+
+/**
+ * Workload Periods for the range ending at `endAt`: a long GPU-bound game, a
+ * streaming encoder that overlaps it, a CPU-bound compile, and a Java program
+ * whose name is a generic runtime, recorded before GPU recording began.
+ */
+export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
+  const game = workloadPeriod(endAt, 3, 150, {
+    overlapping_process_names: ["fixture-encoder"],
+  });
+  return {
+    kind: "available",
+    periods: [
+      workloadPeriod(endAt, 50, 42, {
+        process_name: "javaw.exe",
+        generic_runtime: true,
+        gpu_usage_recorded: false,
+        process_cpu_usage: summary(27.5, 35.0),
+        process_gpu_usage: notRecorded,
+        system: {
+          ...game.system,
+          cpu_temperature: summary(66.2, 73.0),
+        },
+      }),
+      workloadPeriod(endAt, 26, 18, {
+        process_name: "rustc",
+        process_cpu_usage: summary(81.3, 97.4),
+        process_gpu_usage: summary(0, 0),
+        system: {
+          ...game.system,
+          cpu_usage: summary(88.0, 99.0),
+          cpu_temperature: summary(86.4, 95.0),
+          cpu_power: summary(112.0, 140.2),
+        },
+      }),
+      game,
+      workloadPeriod(endAt, 3.5, 60, {
+        process_name: "fixture-encoder",
+        process_cpu_usage: summary(12.0, 22.0),
+        process_gpu_usage: summary(24.0, 31.0),
+        overlapping_process_names: ["fixture-game"],
+      }),
+    ].map(withRecordedMinutes),
+  };
+};

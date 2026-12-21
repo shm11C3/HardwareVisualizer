@@ -3,6 +3,7 @@ import {
   buildArchiveSeries,
   buildProcessGpuStats,
   buildProcessStats,
+  buildWorkloadPeriods,
 } from "@/e2e/fixtures/archive";
 import {
   buildAmbientArchiveSeriesFixture,
@@ -289,6 +290,7 @@ const ARCHIVE_READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_process_stats",
   "get_process_gpu_stats",
   "get_process_stats_in_period",
+  "get_workload_periods",
   "get_cooling_trend",
   "get_cooling_fan_trend",
   "get_cooling_band_comparison",
@@ -971,6 +973,12 @@ const buildInvokeHandlers = (
     databaseConversion.current.kind !== "nativeAuthoritative"
       ? { kind: "needsNativeDatabase" }
       : buildProcessGpuStats((args as { endAt: string }).endAt),
+  // Derived from GPU history, so native-only in the same way.
+  get_workload_periods: (args) =>
+    databaseConversion.scenario != null &&
+    databaseConversion.current.kind !== "nativeAuthoritative"
+      ? { kind: "needsNativeDatabase" }
+      : buildWorkloadPeriods((args as { end: string }).end),
 
   // --- cooling insight commands (#2018) ---
   get_cooling_trend: (args) =>

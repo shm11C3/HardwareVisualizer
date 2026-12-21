@@ -84,6 +84,59 @@ test.describe("insights captures", () => {
     await expect(page.getByRole("option", { name: "90 days" })).toHaveCount(0);
   });
 
+  test("workload tab lists Workload Periods and opens one in Snapshot", async ({
+    page,
+  }) => {
+    await gotoApp(page);
+    await navigateTo(page, "insights");
+
+    const workloadTab = page.getByRole("tab", { name: "Workload" });
+    await expect(workloadTab).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    await workloadTab.click();
+
+    const rows = page.getByTestId("workload-period-row");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(3)).toContainText("javaw.exe");
+    await expect(rows.nth(3)).toContainText("Generic runtime");
+    await saveCapture(page, "insights-workload");
+
+    // The compile is the hottest period by CPU temperature.
+    await page.getByLabel("Compare by").click();
+    await page.getByRole("option", { name: "CPU temperature" }).click();
+    await page.getByLabel("Order").click();
+    await page.getByRole("option", { name: "Highest peak" }).click();
+    await expect(rows.first()).toContainText("rustc");
+    await expect(rows.first()).toContainText("95.0 °C");
+
+    await rows
+      .first()
+      .getByRole("button", { name: "Open in Snapshot" })
+      .click();
+    await expect(page.getByRole("tab", { name: "Snapshot" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // The fixture compile ran 26.3 to 26 hours before the pinned clock.
+    await expect(
+      page.locator('input[type="datetime-local"]').first(),
+    ).toHaveValue("2026-01-14T09:41");
+  });
+
+  test("workload tab says the native database is needed on SQLite", async ({
+    page,
+  }) => {
+    await gotoApp(page, {
+      path: "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
+    });
+    await navigateTo(page, "insights");
+
+    await page.getByRole("tab", { name: "Workload" }).click();
+    await expect(
+      page.getByTestId("workload-needs-native-database"),
+    ).toBeVisible();
+    await expect(page.getByTestId("workload-period-row")).toHaveCount(0);
+  });
+
   test("insights cooling tab renders the new layout with default period", async ({
     page,
   }) => {

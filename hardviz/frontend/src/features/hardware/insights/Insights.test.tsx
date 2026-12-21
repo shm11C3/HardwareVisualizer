@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import { snapshotPeriodRequestAtom } from "@/features/hardware/store/snapshotRequest";
 import { Insights } from "./Insights";
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   target: "main",
   pending: false,
   setTarget: vi.fn(),
+  openInSnapshot: null as
+    | ((period: { start: string; end: string }) => Promise<void>)
+    | null,
 }));
 
 vi.mock("@/hooks/analytics/useProductEvent", () => ({
@@ -53,6 +58,17 @@ vi.mock("./storage/StorageInsightView", () => ({
 }));
 vi.mock("./process/ProcessInsight", () => ({ ProcessInsight: () => null }));
 vi.mock("./snapshot/Snapshot", () => ({ Snapshot: () => null }));
+// Exposes the tab's Open in Snapshot callback so a test can call it.
+vi.mock("./workload/WorkloadInsight", () => ({
+  WorkloadInsight: ({
+    onOpenInSnapshot,
+  }: {
+    onOpenInSnapshot: (period: { start: string; end: string }) => Promise<void>;
+  }) => {
+    mocks.openInSnapshot = onOpenInSnapshot;
+    return null;
+  },
+}));
 
 describe("Insights product events", () => {
   beforeEach(() => {
@@ -117,6 +133,22 @@ describe("Insights product events", () => {
     expect(mocks.record).toHaveBeenCalledTimes(1);
     expect(mocks.record).toHaveBeenCalledWith({
       capability: { insightOpened: "storage" },
+    });
+  });
+
+  it("records nothing for the Workload Periods tab, which the contract does not list yet", () => {
+    mocks.target = "workload";
+    render(<Insights />);
+
+    expect(screen.getByRole("tab", { name: "Workload" })).toBeTruthy();
+    expect(mocks.record).not.toHaveBeenCalled();
+
+    // Leaving it for a listed tab records that tab as usual.
+    cleanup();
+    mocks.target = "snapshot";
+    render(<Insights />);
+    expect(mocks.record).toHaveBeenCalledWith({
+      capability: { insightOpened: "snapshot" },
     });
   });
 
@@ -214,5 +246,49 @@ describe("Insights chart navigation", () => {
 
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("Insights opening Snapshot from the Workload tab", () => {
+  beforeEach(() => {
+    mocks.target = "workload";
+    mocks.pending = false;
+    mocks.setTarget.mockReset();
+  });
+  afterEach(cleanup);
+
+  const period = {
+    start: "2026-12-20T09:00:00.000Z",
+    end: "2026-12-20T10:00:00.000Z",
+  };
+
+  it("requests the period, then switches to the Snapshot tab", async () => {
+    mocks.setTarget.mockResolvedValue(undefined);
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <Insights />
+      </Provider>,
+    );
+
+    await mocks.openInSnapshot?.(period);
+
+    expect(mocks.setTarget).toHaveBeenCalledWith("snapshot");
+    expect(store.get(snapshotPeriodRequestAtom)).toEqual(period);
+  });
+
+  it("withdraws the request and rejects when the switch cannot be saved", async () => {
+    mocks.setTarget.mockRejectedValue(new Error("store write failed"));
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <Insights />
+      </Provider>,
+    );
+
+    await expect(mocks.openInSnapshot?.(period)).rejects.toThrow(
+      "store write failed",
+    );
+    expect(store.get(snapshotPeriodRequestAtom)).toBeNull();
   });
 });

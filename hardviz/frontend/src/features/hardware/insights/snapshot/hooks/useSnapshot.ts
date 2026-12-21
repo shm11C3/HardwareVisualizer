@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAtom";
+import { useSnapshotPeriodRequest } from "@/features/hardware/insights/hooks/useSnapshotPeriodRequest";
 import {
   defaultSnapshotAxis,
   displaySnapshotValue,
@@ -39,10 +40,23 @@ export const useSnapshot = () => {
     return 32768; // Default 32GB
   }, [hardwareInfo.memory]);
 
-  const [period, setPeriod] = useState<SnapshotPeriod>({
-    start: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    end: new Date().toISOString(),
-  });
+  // Another tab (a Workload Period) can ask for the period to show. It is
+  // taken once: on mount through the initial state, or, while Snapshot is
+  // already mounted, by the effect below.
+  const { request, clearRequest } = useSnapshotPeriodRequest();
+  const [period, setPeriod] = useState<SnapshotPeriod>(
+    () =>
+      request ?? {
+        start: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        end: new Date().toISOString(),
+      },
+  );
+  useEffect(() => {
+    if (request != null) {
+      setPeriod(request);
+      clearRequest();
+    }
+  }, [request, clearRequest]);
   const [cpuRange, setCpuRange] = useState<UsageRange>({
     type: "cpu",
     value: [0, 100],
