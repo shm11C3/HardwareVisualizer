@@ -67,7 +67,7 @@ A historical view of archived hardware performance metrics grouped by CPU, memor
 _Avoid_: History, live graph, dashboard graph
 
 **Insights Screen**:
-The app screen that groups historical views such as Hardware Insight, Cooling Insight, Storage Insight, Process Insight, and Insight Snapshot.
+The app screen that groups historical views such as Hardware Insight, Cooling Insight, Storage Insight, Process Insight, Workload Periods, and Insight Snapshot.
 _Avoid_: Hardware Insight, Storage Health Display, dashboard
 
 **Cooling Insight**:
@@ -85,6 +85,10 @@ _Avoid_: Baseline reset, re-baseline, calibration period, epoch
 **Process Insight**:
 A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager
+
+**Workload Period**:
+A stretch of archived minutes in which the processes of one name, summed, kept the CPU or GPU above a fixed share, joined across short quiet gaps and process restarts. It is read from the Hardware Archive at minute resolution and is an observation, not a record of when a program ran; a generic runtime name such as `javaw.exe` can stand for several programs.
+_Avoid_: Session, play time, run history, game log
 
 **Storage Insight**:
 A historical view on the Insights Screen of Storage Health Records and volume capacity history.

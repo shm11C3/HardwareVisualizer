@@ -1,0 +1,598 @@
+//! Workload Periods (#3162): stretches of time in which one piece of
+//! software kept this machine busy, derived from the Process Insight archive.
+//!
+//! Nothing new is collected or stored. A period is read out of the archived
+//! `PROCESS_STATS` and `PROCESS_GPU_STATS` minutes each time it is asked for:
+//!
+//! - **A high-load minute** is an archive minute in which the processes of one
+//!   name, summed, used at least [`PROCESS_CPU_THRESHOLD_PERCENT`] of the
+//!   whole CPU or [`PROCESS_GPU_THRESHOLD_PERCENT`] GPU. Summing by name is
+//!   what lets a parallel compile (many `rustc` or `cl` processes) or a
+//!   multi-process application count. Before per-process GPU usage was first
+//!   recorded only the CPU can make a minute count.
+//! - **A period** joins one name's high-load minutes while each gap between
+//!   them is at most [`MAX_GAP_MINUTES`], across process restarts, and keeps
+//!   the run once it holds [`MIN_HIGH_LOAD_MINUTES`].
+//!
+//! A period is an observation of the archive, not a record of when a program
+//! ran: ADR 0019 keeps process records as `(pid, process_name)` observations
+//! and infers no process lifetime. The archive also keeps only the top
+//! processes of each ranking per minute, so a summed usage can be lower than
+//! what the machine really used. Both limits are the caller's to show.
+//!
+//! The family is native-only (ADR 0030): it reads `PROCESS_GPU_STATS`, which
+//! has no SQLite counterpart, so while SQLite is authoritative the answer is
+//! [`NativeOnly::NeedsNativeDatabase`].
+
+use chrono::{DateTime, Utc};
+
+use crate::database::dispatch::{self, DispatchError, NativeOnly};
+
+/// The share of the whole CPU, summed over every archived process of one
+/// name, that makes a minute count. Provisional until real recordings
+/// confirm it (#3162).
+pub const PROCESS_CPU_THRESHOLD_PERCENT: f64 = 25.0;
+
+/// The GPU usage, summed over every archived process of one name and every
+/// GPU and engine, that makes a minute count. Provisional, as above; video
+/// decode counts toward it.
+pub const PROCESS_GPU_THRESHOLD_PERCENT: f64 = 20.0;
+
+/// The longest run of quiet minutes (a loading screen, a menu) that still
+/// joins two stretches of high load into one period.
+pub const MAX_GAP_MINUTES: i64 = 5;
+
+/// The fewest high-load minutes a period holds.
+pub const MIN_HIGH_LOAD_MINUTES: u32 = 5;
+
+/// Process names that host many unrelated programs, so the name alone cannot
+/// say which program used the machine. Other tools that identify software by
+/// its executable name keep this kind of list too, and none of them tells
+/// these hosts apart without the command line or image path, which the
+/// archive does not keep (#3162).
+const GENERIC_RUNTIMES: [&str; 9] = [
+  "java", "javaw", "python", "pythonw", "node", "dotnet", "svchost", "rundll32",
+  "dllhost",
+];
+
+/// Whether `process_name` is a host such as `javaw.exe` or `python3.12` whose
+/// name does not identify the program it ran. A trailing `.exe` and a version
+/// suffix are ignored.
+pub fn is_generic_runtime(process_name: &str) -> bool {
+  let lowered = process_name.to_ascii_lowercase();
+  let stem = lowered.strip_suffix(".exe").unwrap_or(&lowered);
+  let unversioned = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+  GENERIC_RUNTIMES
+    .iter()
+    .any(|runtime| *runtime == stem || *runtime == unversioned)
+}
+
+/// An average and a peak over a period's archive minutes. Either is `None`
+/// when no minute of the period recorded the reading, which is "not
+/// recorded", never zero.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MetricSummary {
+  pub avg: Option<f64>,
+  pub max: Option<f64>,
+  /// How many archive minutes recorded the reading `avg` averages. A caller
+  /// combining several periods' averages weights each by this, not by the
+  /// period's length: a reading can be missing from some of its minutes.
+  pub recorded_minutes: u32,
+}
+
+/// The machine-wide `DATA_ARCHIVE` readings over a period: each minute's
+/// average feeds `avg` and each minute's maximum feeds `max`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SystemSummary {
+  pub cpu_usage: MetricSummary,
+  pub memory_usage: MetricSummary,
+  pub cpu_temperature: MetricSummary,
+  pub cpu_power: MetricSummary,
+  pub gpu_power: MetricSummary,
+  pub ane_power: MetricSummary,
+  pub package_power: MetricSummary,
+}
+
+/// One archived GPU subject's readings over a period. GPUs stay name-based,
+/// the subject key `GPU_DATA_ARCHIVE` keeps (ADR 0019).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuSummary {
+  pub gpu_name: String,
+  pub usage: MetricSummary,
+  pub temperature: MetricSummary,
+  pub dedicated_memory: MetricSummary,
+}
+
+/// One Workload Period.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkloadPeriod {
+  pub process_name: String,
+  /// The name hosts unrelated programs ([`is_generic_runtime`]).
+  pub generic_runtime: bool,
+  /// When the first high-load minute began: its archive stamp less one
+  /// archive interval.
+  pub start: DateTime<Utc>,
+  /// The archive stamp of the last high-load minute.
+  pub end: DateTime<Utc>,
+  pub high_load_minutes: u32,
+  /// The name's own summed CPU usage over its high-load minutes, in percent
+  /// of the whole CPU.
+  pub process_cpu_usage: MetricSummary,
+  /// The name's own summed GPU usage while GPU readings covered its
+  /// high-load minutes, averaged over the covered seconds the way Process
+  /// Insight averages a process's GPU usage. A minute without a GPU reading is
+  /// left out, not counted as zero, and `recorded_minutes` counts the minutes
+  /// that had one.
+  pub process_gpu_usage: MetricSummary,
+  /// Per-process GPU usage was being recorded for the whole period. When it
+  /// was not, CPU alone could make a minute count.
+  pub gpu_usage_recorded: bool,
+  /// Names of other periods that overlap this one in time. Machine-wide
+  /// readings in an overlap belong to no single name.
+  pub overlapping_process_names: Vec<String>,
+  pub system: SystemSummary,
+  pub gpus: Vec<GpuSummary>,
+}
+
+/// The Workload Periods of a range, oldest first. Whether GPU usage was
+/// recorded is carried per period (`gpu_usage_recorded`), as an instant
+/// comparison Core makes, so no stored stamp text reaches a caller.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkloadPeriods {
+  pub periods: Vec<WorkloadPeriod>,
+}
+
+/// The Workload Periods whose high-load minutes lie between `start` and
+/// `end`. A period running across a bound is cut at it.
+pub async fn workload_periods(
+  start: String,
+  end: String,
+) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
+  dispatch::workload_period::select_workload_periods(start, end).await
+}
+
+#[cfg(feature = "duckdb-archive")]
+pub(crate) use detection::{DetectedPeriod, GpuMinute, NameMinute, detect_periods};
+
+/// Detection runs only where a native database can be read.
+#[cfg(feature = "duckdb-archive")]
+mod detection {
+  use std::collections::BTreeMap;
+
+  use chrono::{DateTime, Duration, Utc};
+
+  use super::*;
+  use crate::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
+
+  /// The archive writes one minute per interval, but a tick can land a little
+  /// late. Half an interval of slack keeps a late tick from splitting a period
+  /// without letting a whole extra quiet minute in.
+  fn join_spacing() -> Duration {
+    let interval = HARDWARE_ARCHIVE_INTERVAL_SECONDS as i64;
+    Duration::seconds(interval * (MAX_GAP_MINUTES + 1) + interval / 2)
+  }
+
+  /// One name's archived usage in one archive minute, summed over every
+  /// recorded process of that name.
+  #[derive(Debug, Clone, PartialEq)]
+  pub(crate) struct NameMinute {
+    pub(crate) process_name: String,
+    /// The stored archive stamp, kept as text so the machine-wide readings can
+    /// be selected by the bytes the archive compares.
+    pub(crate) stamp: String,
+    pub(crate) at: DateTime<Utc>,
+    /// Percent of the whole CPU.
+    pub(crate) cpu_usage: f64,
+    /// The name's GPU readings in the minute, `None` when it has no GPU row.
+    pub(crate) gpu: Option<GpuMinute>,
+  }
+
+  /// One name's GPU readings in one archive minute.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  pub(crate) struct GpuMinute {
+    /// `SUM(gpu_usage * covered_seconds)` over the name's processes.
+    pub(crate) weighted: f64,
+    /// The longest coverage among them: the seconds the name had a reading,
+    /// taking its processes as running side by side.
+    pub(crate) covered_seconds: f64,
+  }
+
+  impl GpuMinute {
+    /// Usage averaged over the whole archive minute, which is what makes a
+    /// minute count: a few seconds of heavy use are not a busy minute.
+    fn minute_usage(self) -> f64 {
+      self.weighted / HARDWARE_ARCHIVE_INTERVAL_SECONDS as f64
+    }
+
+    /// Usage while the readings covered the minute, the figure Process Insight
+    /// shows.
+    fn covered_usage(self) -> f64 {
+      self.weighted / self.covered_seconds
+    }
+  }
+
+  /// A detected period before the machine-wide readings are added.
+  #[derive(Debug, Clone, PartialEq)]
+  pub(crate) struct DetectedPeriod {
+    pub(crate) process_name: String,
+    pub(crate) first_stamp: String,
+    pub(crate) last_stamp: String,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) high_load_minutes: u32,
+    pub(crate) process_cpu_usage: MetricSummary,
+    pub(crate) process_gpu_usage: MetricSummary,
+    pub(crate) gpu_usage_recorded: bool,
+    pub(crate) overlapping_process_names: Vec<String>,
+  }
+
+  impl DetectedPeriod {
+    pub(crate) fn into_period(
+      self,
+      system: SystemSummary,
+      gpus: Vec<GpuSummary>,
+    ) -> WorkloadPeriod {
+      WorkloadPeriod {
+        generic_runtime: is_generic_runtime(&self.process_name),
+        process_name: self.process_name,
+        start: self.start,
+        end: self.end,
+        high_load_minutes: self.high_load_minutes,
+        process_cpu_usage: self.process_cpu_usage,
+        process_gpu_usage: self.process_gpu_usage,
+        gpu_usage_recorded: self.gpu_usage_recorded,
+        overlapping_process_names: self.overlapping_process_names,
+        system,
+        gpus,
+      }
+    }
+  }
+
+  /// Whether a name's summed usage makes its minute count.
+  pub(crate) fn is_high_load(cpu_usage: f64, gpu_usage: Option<f64>) -> bool {
+    cpu_usage >= PROCESS_CPU_THRESHOLD_PERCENT
+      || gpu_usage.is_some_and(|gpu| gpu >= PROCESS_GPU_THRESHOLD_PERCENT)
+  }
+
+  /// Turn name-minutes into Workload Periods, oldest first, each carrying the
+  /// names of the periods it overlaps.
+  ///
+  /// For the high-load test only, a minute from `gpu_recorded_since` on without
+  /// a GPU row for the name counts as zero GPU; before it only the CPU counts.
+  /// The GPU summary itself leaves minutes without a row out.
+  pub(crate) fn detect_periods(
+    minutes: Vec<NameMinute>,
+    gpu_recorded_since: Option<DateTime<Utc>>,
+  ) -> Vec<DetectedPeriod> {
+    let gpu_recorded_at =
+      |at: DateTime<Utc>| gpu_recorded_since.is_some_and(|since| at >= since);
+
+    let mut by_name: BTreeMap<String, Vec<NameMinute>> = BTreeMap::new();
+    for minute in minutes {
+      let gpu_usage = gpu_recorded_at(minute.at)
+        .then(|| minute.gpu.map_or(0.0, GpuMinute::minute_usage));
+      if is_high_load(minute.cpu_usage, gpu_usage) {
+        by_name
+          .entry(minute.process_name.clone())
+          .or_default()
+          .push(minute);
+      }
+    }
+
+    let mut periods = Vec::new();
+    for (process_name, mut minutes) in by_name {
+      minutes.sort_by_key(|minute| minute.at);
+      let mut run: Vec<NameMinute> = Vec::new();
+      for minute in minutes {
+        if run
+          .last()
+          .is_some_and(|last| minute.at - last.at > join_spacing())
+        {
+          periods.extend(close_run(
+            &process_name,
+            std::mem::take(&mut run),
+            &gpu_recorded_at,
+          ));
+        }
+        run.push(minute);
+      }
+      periods.extend(close_run(&process_name, run, &gpu_recorded_at));
+    }
+
+    periods.sort_by(|a, b| (a.start, &a.process_name).cmp(&(b.start, &b.process_name)));
+    let overlaps: Vec<Vec<String>> = periods
+      .iter()
+      .map(|period| overlapping_names(period, &periods))
+      .collect();
+    for (period, names) in periods.iter_mut().zip(overlaps) {
+      period.overlapping_process_names = names;
+    }
+    periods
+  }
+
+  fn close_run(
+    process_name: &str,
+    run: Vec<NameMinute>,
+    gpu_recorded_at: &impl Fn(DateTime<Utc>) -> bool,
+  ) -> Option<DetectedPeriod> {
+    let count = u32::try_from(run.len()).unwrap_or(u32::MAX);
+    if count < MIN_HIGH_LOAD_MINUTES {
+      return None;
+    }
+    let first = run.first()?;
+    let last = run.last()?;
+    Some(DetectedPeriod {
+      process_name: process_name.to_owned(),
+      first_stamp: first.stamp.clone(),
+      last_stamp: last.stamp.clone(),
+      start: first.at - Duration::seconds(HARDWARE_ARCHIVE_INTERVAL_SECONDS as i64),
+      end: last.at,
+      high_load_minutes: count,
+      process_cpu_usage: summarize(run.iter().map(|minute| Some(minute.cpu_usage))),
+      process_gpu_usage: summarize_gpu(run.iter().filter_map(|minute| minute.gpu)),
+      gpu_usage_recorded: gpu_recorded_at(first.at),
+      overlapping_process_names: Vec::new(),
+    })
+  }
+
+  fn summarize(values: impl Iterator<Item = Option<f64>>) -> MetricSummary {
+    let (sum, count, max) =
+      values
+        .flatten()
+        .fold((0.0, 0_u32, None::<f64>), |(sum, count, max), value| {
+          (
+            sum + value,
+            count + 1,
+            Some(max.map_or(value, |max| max.max(value))),
+          )
+        });
+    MetricSummary {
+      avg: (count > 0).then(|| sum / f64::from(count)),
+      max,
+      recorded_minutes: count,
+    }
+  }
+
+  /// Process Insight's average: weighted usage over covered seconds, with only
+  /// the minutes that had a reading counted.
+  fn summarize_gpu(minutes: impl Iterator<Item = GpuMinute>) -> MetricSummary {
+    let (weighted, covered, count, max) = minutes.fold(
+      (0.0, 0.0, 0_u32, None::<f64>),
+      |(weighted, covered, count, max), minute| {
+        let usage = minute.covered_usage();
+        (
+          weighted + minute.weighted,
+          covered + minute.covered_seconds,
+          count + 1,
+          Some(max.map_or(usage, |max: f64| max.max(usage))),
+        )
+      },
+    );
+    MetricSummary {
+      avg: (covered > 0.0).then(|| weighted / covered),
+      max,
+      recorded_minutes: count,
+    }
+  }
+
+  fn overlapping_names(
+    period: &DetectedPeriod,
+    periods: &[DetectedPeriod],
+  ) -> Vec<String> {
+    let mut names: Vec<String> = periods
+      .iter()
+      .filter(|other| {
+        other.process_name != period.process_name
+          && other.start < period.end
+          && period.start < other.end
+      })
+      .map(|other| other.process_name.clone())
+      .collect();
+    names.sort();
+    names.dedup();
+    names
+  }
+}
+
+#[cfg(all(test, feature = "duckdb-archive"))]
+mod tests {
+  use chrono::Duration;
+
+  use super::detection::is_high_load;
+  use super::*;
+
+  const BASE: &str = "2026-12-01T20:00:00Z";
+
+  fn at_minute(offset: i64) -> DateTime<Utc> {
+    BASE.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(offset)
+  }
+
+  /// A name-minute, `gpu` being `(usage while covered, covered seconds)`.
+  fn minute(
+    name: &str,
+    offset: i64,
+    cpu_usage: f64,
+    gpu: Option<(f64, f64)>,
+  ) -> NameMinute {
+    let at = at_minute(offset);
+    NameMinute {
+      process_name: name.to_owned(),
+      stamp: at.to_rfc3339(),
+      at,
+      cpu_usage,
+      gpu: gpu.map(|(usage, covered_seconds)| GpuMinute {
+        weighted: usage * covered_seconds,
+        covered_seconds,
+      }),
+    }
+  }
+
+  /// `count` consecutive minutes from `first`, each above the CPU threshold.
+  fn busy(name: &str, first: i64, count: i64) -> Vec<NameMinute> {
+    (first..first + count)
+      .map(|offset| minute(name, offset, 30.0, None))
+      .collect()
+  }
+
+  #[test]
+  fn either_threshold_makes_a_minute_count() {
+    assert!(is_high_load(PROCESS_CPU_THRESHOLD_PERCENT, None));
+    assert!(is_high_load(0.0, Some(PROCESS_GPU_THRESHOLD_PERCENT)));
+    assert!(!is_high_load(24.9, Some(19.9)));
+    assert!(!is_high_load(24.9, None));
+  }
+
+  #[test]
+  fn five_high_load_minutes_make_a_period_and_four_do_not() {
+    let periods = detect_periods(busy("game.exe", 0, 5), None);
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0].high_load_minutes, 5);
+    assert_eq!(periods[0].start, at_minute(-1));
+    assert_eq!(periods[0].end, at_minute(4));
+
+    assert!(detect_periods(busy("game.exe", 0, 4), None).is_empty());
+  }
+
+  #[test]
+  fn a_gap_of_five_quiet_minutes_joins_and_six_splits() {
+    // Minutes 0-4 busy, 5-9 quiet, 10-14 busy: one period.
+    let mut joined = busy("game.exe", 0, 5);
+    joined.extend(busy("game.exe", 10, 5));
+    let periods = detect_periods(joined, None);
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0].high_load_minutes, 10);
+    assert_eq!(periods[0].end, at_minute(14));
+
+    // One more quiet minute splits it.
+    let mut split = busy("game.exe", 0, 5);
+    split.extend(busy("game.exe", 11, 5));
+    assert_eq!(detect_periods(split, None).len(), 2);
+  }
+
+  #[test]
+  fn a_late_tick_does_not_split_a_period() {
+    let mut minutes = busy("game.exe", 0, 5);
+    let mut late = minute("game.exe", 10, 30.0, None);
+    late.at += Duration::seconds(20);
+    minutes.push(late);
+    minutes.extend(busy("game.exe", 11, 4));
+    assert_eq!(detect_periods(minutes, None).len(), 1);
+  }
+
+  #[test]
+  fn quiet_minutes_neither_count_nor_extend_a_period() {
+    let mut minutes = busy("game.exe", 0, 5);
+    minutes.push(minute("game.exe", 5, 10.0, None));
+    let periods = detect_periods(minutes, None);
+    assert_eq!(periods[0].high_load_minutes, 5);
+    assert_eq!(periods[0].end, at_minute(4));
+  }
+
+  #[test]
+  fn names_are_detected_apart_and_overlaps_are_named() {
+    let mut minutes = busy("game.exe", 0, 10);
+    minutes.extend(busy("obs64.exe", 5, 10));
+    minutes.extend(busy("rustc", 60, 5));
+    let periods = detect_periods(minutes, None);
+
+    let names: Vec<&str> = periods.iter().map(|p| p.process_name.as_str()).collect();
+    assert_eq!(names, ["game.exe", "obs64.exe", "rustc"]);
+    assert_eq!(periods[0].overlapping_process_names, ["obs64.exe"]);
+    assert_eq!(periods[1].overlapping_process_names, ["game.exe"]);
+    assert!(periods[2].overlapping_process_names.is_empty());
+  }
+
+  #[test]
+  fn before_gpu_recording_only_the_cpu_counts() {
+    let since = at_minute(100);
+    // GPU-bound minutes before recording began carry no GPU row at all.
+    let before: Vec<NameMinute> =
+      (0..5).map(|m| minute("game.exe", m, 5.0, None)).collect();
+    assert!(detect_periods(before, Some(since)).is_empty());
+
+    let periods = detect_periods(busy("game.exe", 0, 5), Some(since));
+    assert!(!periods[0].gpu_usage_recorded);
+    assert_eq!(periods[0].process_gpu_usage, MetricSummary::default());
+  }
+
+  #[test]
+  fn after_gpu_recording_gpu_usage_counts_and_a_minute_without_a_row_is_left_out() {
+    let since = at_minute(0);
+    let mut minutes: Vec<NameMinute> = (0..4)
+      .map(|m| minute("game.exe", m, 5.0, Some((60.0, 60.0))))
+      .collect();
+    // CPU-bound minute without a GPU row: it counts by CPU, and the GPU
+    // summary leaves it out rather than reading it as zero.
+    minutes.push(minute("game.exe", 4, 40.0, None));
+    let periods = detect_periods(minutes, Some(since));
+
+    assert_eq!(periods.len(), 1);
+    assert!(periods[0].gpu_usage_recorded);
+    assert_eq!(
+      periods[0].process_gpu_usage,
+      MetricSummary {
+        avg: Some(60.0),
+        max: Some(60.0),
+        recorded_minutes: 4,
+      }
+    );
+    assert_eq!(
+      periods[0].process_cpu_usage,
+      MetricSummary {
+        avg: Some(12.0),
+        max: Some(40.0),
+        recorded_minutes: 5,
+      }
+    );
+  }
+
+  #[test]
+  fn gpu_counts_over_the_whole_minute_but_shows_over_its_covered_seconds() {
+    let since = at_minute(0);
+    // 80 % for 30 s is a 40 % minute: busy enough to count.
+    let half_covered: Vec<NameMinute> = (0..5)
+      .map(|m| minute("game.exe", m, 5.0, Some((80.0, 30.0))))
+      .collect();
+    let periods = detect_periods(half_covered, Some(since));
+    assert_eq!(periods.len(), 1);
+    // Shown the way Process Insight shows it: usage while covered.
+    assert_eq!(
+      periods[0].process_gpu_usage,
+      MetricSummary {
+        avg: Some(80.0),
+        max: Some(80.0),
+        recorded_minutes: 5,
+      }
+    );
+
+    // 80 % for 10 s is a 13 % minute: a short burst does not count.
+    let burst: Vec<NameMinute> = (0..5)
+      .map(|m| minute("game.exe", m, 5.0, Some((80.0, 10.0))))
+      .collect();
+    assert!(detect_periods(burst, Some(since)).is_empty());
+  }
+
+  #[test]
+  fn a_period_crossing_the_start_of_gpu_recording_is_not_wholly_recorded() {
+    let periods = detect_periods(busy("game.exe", 0, 10), Some(at_minute(5)));
+    assert_eq!(periods.len(), 1);
+    assert!(!periods[0].gpu_usage_recorded);
+  }
+
+  #[test]
+  fn generic_runtimes_are_recognised_by_stem_and_version() {
+    for name in [
+      "javaw.exe",
+      "JAVA",
+      "python3.12",
+      "python3",
+      "node.exe",
+      "svchost.exe",
+    ] {
+      assert!(is_generic_runtime(name), "{name}");
+    }
+    for name in ["game.exe", "javascript", "nodemon", "rustc"] {
+      assert!(!is_generic_runtime(name), "{name}");
+    }
+  }
+}

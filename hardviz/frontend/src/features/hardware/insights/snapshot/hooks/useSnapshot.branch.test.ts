@@ -1,7 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
+import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getArchivedRecord } from "@/features/hardware/insights/snapshot/hooks/snapshotReads";
 import { useSnapshot } from "@/features/hardware/insights/snapshot/hooks/useSnapshot";
+import { snapshotPeriodRequestAtom } from "@/features/hardware/store/snapshotRequest";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -38,6 +41,40 @@ describe("useSnapshot - Branch Coverage", () => {
     mockMemorySize = "32 GB";
     mockGetArchivedRecord.mockResolvedValue([]);
     mockGetProcessStatsInPeriod.mockResolvedValue([]);
+  });
+
+  it("takes a period another tab requested, once", async () => {
+    const store = createStore();
+    const requested = {
+      start: "2026-12-20T09:00:00.000Z",
+      end: "2026-12-20T11:30:00.000Z",
+    };
+    store.set(snapshotPeriodRequestAtom, requested);
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(Provider, { store }, children);
+
+    const { result } = renderHook(() => useSnapshot(), { wrapper });
+    await act(async () => {});
+
+    expect(result.current.period).toEqual(requested);
+    expect(store.get(snapshotPeriodRequestAtom)).toBeNull();
+    expect(mockGetArchivedRecord).toHaveBeenLastCalledWith(
+      { kind: "system", hardwareType: "cpu" },
+      new Date(requested.start),
+      new Date(requested.end),
+      90_000,
+    );
+
+    // A request made while Snapshot is mounted replaces the shown period.
+    const later = {
+      start: "2026-12-20T13:00:00.000Z",
+      end: "2026-12-20T14:00:00.000Z",
+    };
+    act(() => {
+      store.set(snapshotPeriodRequestAtom, later);
+    });
+    expect(result.current.period).toEqual(later);
+    expect(store.get(snapshotPeriodRequestAtom)).toBeNull();
   });
 
   it("should preserve null points returned by the archive series", async () => {
@@ -183,7 +220,7 @@ describe("useSnapshot - Branch Coverage", () => {
     // The hook does not return the step; it is observable as the bucket width
     // requested from the archive.
     expect(mockGetArchivedRecord).toHaveBeenLastCalledWith(
-      "cpu",
+      { kind: "system", hardwareType: "cpu" },
       new Date("2023-01-01T10:00:00Z"),
       new Date("2023-01-01T10:00:00Z"),
       60_000,
@@ -211,7 +248,7 @@ describe("useSnapshot - Branch Coverage", () => {
     });
 
     expect(mockGetArchivedRecord).toHaveBeenLastCalledWith(
-      "cpu",
+      { kind: "system", hardwareType: "cpu" },
       start,
       end,
       60_001,

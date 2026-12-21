@@ -4,7 +4,7 @@ use crate::models;
 use crate::models::archive_history::{
   AmbientArchiveSeries, ArchiveBucketTimestamp, ArchiveDataStats, ArchiveSeriesPoint,
   DataArchiveHardwareType, FanArchiveSeries, GpuArchiveDataType, ProcessGpuStats,
-  ProcessStatRecord,
+  ProcessStatRecord, WorkloadPeriods,
 };
 use crate::models::hardware::{NetworkInfo, ProcessInfo, SysInfo};
 use crate::services::external_component_guidance_service::ExternalComponentGuidanceState;
@@ -706,6 +706,30 @@ pub async fn get_process_stats_in_period(
   archive_history_service::fetch_process_stats_in_period(&start, &end)
     .await
     .map(|records| records.into_iter().map(Into::into).collect())
+}
+
+// Derived from per-process GPU history, which exists only on the native
+// database (ADR 0030), so the answer may be `needsNativeDatabase`.
+///
+/// ## Get the Workload Periods between two timestamps
+///
+#[command]
+#[specta::specta]
+pub async fn get_workload_periods(
+  app: tauri::AppHandle,
+  start: String,
+  end: String,
+) -> Result<WorkloadPeriods, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::archive_history_service;
+
+  ensure_database_available(&app)?;
+  let start = normalize_datetime_string(&start)?;
+  let end = normalize_datetime_string(&end)?;
+
+  archive_history_service::fetch_workload_periods(&start, &end)
+    .await
+    .map(Into::into)
 }
 
 ///

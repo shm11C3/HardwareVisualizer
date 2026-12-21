@@ -1,16 +1,33 @@
 import { CpuIcon, MemoryIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { LoadFailure } from "@/components/LoadFailure";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import {
+  gpuSnapshotDataTypes,
+  parseSnapshotAxisKey,
+  type SnapshotAxis,
+  snapshotAxisKey,
+  systemSnapshotHardwareTypes,
+} from "@/features/hardware/insights/model/snapshotAxis";
 import type {
   SnapshotPeriod,
   UsageRange,
 } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { SelectMemoryMaxOption } from "./SnapshotForm";
+import { snapshotAxisLabel } from "./snapshotAxisLabel";
 
 interface SnapshotControlsProps {
   period: SnapshotPeriod;
@@ -19,8 +36,13 @@ interface SnapshotControlsProps {
   setCpuRange: (range: UsageRange) => void;
   memoryRange: UsageRange;
   setMemoryRange: (range: UsageRange) => void;
-  selectedDataType: "cpu" | "memory";
-  setSelectedDataType: (type: "cpu" | "memory") => void;
+  axis: SnapshotAxis;
+  setAxis: (axis: SnapshotAxis) => void;
+  /** Archived GPU subjects, each offering its own axes. */
+  gpuNames: string[];
+  /** The GPU name read failed, so the picker lacks the GPU axes. */
+  gpuNamesHasError: boolean;
+  onRetryGpuNames: () => void;
   selectedMemoryMaxMB: number;
   memoryMaxOption:
     | "128MB"
@@ -117,35 +139,6 @@ const RangeControl = ({
   );
 };
 
-const DataTypeOption = ({
-  value,
-  icon,
-  label,
-  color,
-}: {
-  value: string;
-  icon: React.ReactNode;
-  label: string;
-  color: string;
-}) => (
-  <Label className="flex cursor-pointer items-center gap-3 rounded-lg border border-transparent p-3 transition-colors hover:border-border hover:bg-muted/50">
-    <RadioGroupItem
-      value={value}
-      className="h-4 w-4"
-      aria-describedby={`${value}-description`}
-    />
-    <div className="flex items-center gap-2">
-      <div style={{ color: `rgb(${color})` }} aria-hidden="true">
-        {icon}
-      </div>
-      <span className="font-medium">{label}</span>
-    </div>
-    <span id={`${value}-description`} className="sr-only">
-      View {label} usage data in the chart
-    </span>
-  </Label>
-);
-
 export const SnapshotControls = ({
   period,
   setPeriod,
@@ -153,8 +146,11 @@ export const SnapshotControls = ({
   setCpuRange,
   memoryRange,
   setMemoryRange,
-  selectedDataType,
-  setSelectedDataType,
+  axis,
+  setAxis,
+  gpuNames,
+  gpuNamesHasError,
+  onRetryGpuNames,
   selectedMemoryMaxMB,
   memoryMaxOption,
   setMemoryMaxOption,
@@ -312,26 +308,64 @@ export const SnapshotControls = ({
         <Label className="mb-3 block text-sm font-medium">
           {t("shared.snapshot.dataType")}
         </Label>
-        <RadioGroup
-          className="flex flex-col gap-2 sm:flex-row sm:gap-6"
-          value={selectedDataType}
-          onValueChange={(value) =>
-            setSelectedDataType(value as "cpu" | "memory")
-          }
+        <Select
+          value={snapshotAxisKey(axis)}
+          onValueChange={(key) => {
+            const next = parseSnapshotAxisKey(key);
+            if (next) {
+              setAxis(next);
+            }
+          }}
         >
-          <DataTypeOption
-            value="cpu"
-            icon={<CpuIcon size={20} />}
-            label="CPU"
-            color={settings.lineGraphColor.cpu}
+          <SelectTrigger
+            className="w-full sm:w-80"
+            aria-label={t("shared.snapshot.dataType")}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {systemSnapshotHardwareTypes.map((hardwareType) => {
+                const option: SnapshotAxis = { kind: "system", hardwareType };
+                return (
+                  <SelectItem
+                    key={hardwareType}
+                    value={snapshotAxisKey(option)}
+                  >
+                    {snapshotAxisLabel(option, t)}
+                  </SelectItem>
+                );
+              })}
+            </SelectGroup>
+            {gpuNames.map((gpuName) => (
+              <SelectGroup key={gpuName}>
+                <SelectLabel>{gpuName}</SelectLabel>
+                {gpuSnapshotDataTypes.map((dataType) => {
+                  const option: SnapshotAxis = {
+                    kind: "gpu",
+                    gpuName,
+                    dataType,
+                  };
+                  return (
+                    <SelectItem
+                      key={snapshotAxisKey(option)}
+                      value={snapshotAxisKey(option)}
+                    >
+                      {snapshotAxisLabel(option, t)}
+                    </SelectItem>
+                  );
+                })}
+              </SelectGroup>
+            ))}
+          </SelectContent>
+        </Select>
+        {gpuNamesHasError && (
+          <LoadFailure
+            className="mt-2 h-auto flex-row justify-start gap-3 py-0 text-left"
+            message={t("shared.snapshot.gpuAxesLoadFailed")}
+            onRetry={onRetryGpuNames}
           />
-          <DataTypeOption
-            value="memory"
-            icon={<MemoryIcon size={20} />}
-            label="RAM"
-            color={settings.lineGraphColor.memory}
-          />
-        </RadioGroup>
+        )}
       </div>
     </div>
   );

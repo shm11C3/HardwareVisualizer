@@ -39,12 +39,10 @@ vi.mock("react-i18next", () => ({
 describe("useSnapshot - Label Formatting", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetArchivedRecord.mockImplementation(
-      async (_hardwareType, start, end) => [
-        { value: 50, timestamp: start.getTime() },
-        { value: 60, timestamp: end.getTime() },
-      ],
-    );
+    mockGetArchivedRecord.mockImplementation(async (_axis, start, end) => [
+      { value: 50, timestamp: start.getTime() },
+      { value: 60, timestamp: end.getTime() },
+    ]);
 
     // Mock process data
     const mockProcessData = [

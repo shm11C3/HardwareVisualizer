@@ -1,3 +1,4 @@
+use chrono::SecondsFormat;
 use hardviz_persistence::database::archive_queries::{
   AmbientArchiveBucket as CoreAmbientArchiveBucket,
   AmbientArchiveSeries as CoreAmbientArchiveSeries,
@@ -8,6 +9,11 @@ use hardviz_persistence::database::archive_queries::{
   ProcessGpuStats as CoreProcessGpuStats, ProcessStatRecord as CoreProcessStatRecord,
 };
 use hardviz_persistence::database::dispatch::NativeOnly;
+use hardviz_persistence::workload_period::{
+  GpuSummary as CoreGpuSummary, MetricSummary as CoreMetricSummary,
+  SystemSummary as CoreSystemSummary, WorkloadPeriod as CoreWorkloadPeriod,
+  WorkloadPeriods as CoreWorkloadPeriods,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -263,9 +269,177 @@ impl From<NativeOnly<CoreProcessGpuStats>> for ProcessGpuStats {
   }
 }
 
+/// The average and the peak of one reading over a Workload Period's archive minutes; either is null when no minute recorded the reading, which is never zero. `recorded_minutes` counts the minutes `avg` averages, the weight for combining several periods' averages.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+pub struct WorkloadMetricSummary {
+  pub avg: Option<f64>,
+  pub max: Option<f64>,
+  pub recorded_minutes: u32,
+}
+
+impl From<CoreMetricSummary> for WorkloadMetricSummary {
+  fn from(summary: CoreMetricSummary) -> Self {
+    Self {
+      avg: summary.avg,
+      max: summary.max,
+      recorded_minutes: summary.recorded_minutes,
+    }
+  }
+}
+
+/// Machine-wide readings over a Workload Period: usage and memory in percent, temperature in degrees Celsius, power in watts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+pub struct WorkloadSystemSummary {
+  pub cpu_usage: WorkloadMetricSummary,
+  pub memory_usage: WorkloadMetricSummary,
+  pub cpu_temperature: WorkloadMetricSummary,
+  pub cpu_power: WorkloadMetricSummary,
+  pub gpu_power: WorkloadMetricSummary,
+  pub ane_power: WorkloadMetricSummary,
+  pub package_power: WorkloadMetricSummary,
+}
+
+impl From<CoreSystemSummary> for WorkloadSystemSummary {
+  fn from(summary: CoreSystemSummary) -> Self {
+    Self {
+      cpu_usage: summary.cpu_usage.into(),
+      memory_usage: summary.memory_usage.into(),
+      cpu_temperature: summary.cpu_temperature.into(),
+      cpu_power: summary.cpu_power.into(),
+      gpu_power: summary.gpu_power.into(),
+      ane_power: summary.ane_power.into(),
+      package_power: summary.package_power.into(),
+    }
+  }
+}
+
+/// One archived GPU subject over a Workload Period, by its archived name: usage in percent, temperature in degrees Celsius, dedicated memory as archived.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct WorkloadGpuSummary {
+  pub gpu_name: String,
+  pub usage: WorkloadMetricSummary,
+  pub temperature: WorkloadMetricSummary,
+  pub dedicated_memory: WorkloadMetricSummary,
+}
+
+impl From<CoreGpuSummary> for WorkloadGpuSummary {
+  fn from(summary: CoreGpuSummary) -> Self {
+    Self {
+      gpu_name: summary.gpu_name,
+      usage: summary.usage.into(),
+      temperature: summary.temperature.into(),
+      dedicated_memory: summary.dedicated_memory.into(),
+    }
+  }
+}
+
+/// One Workload Period (#3162): archived minutes in which the processes of one name kept the CPU or GPU busy, observed at minute resolution rather than a record of when a program ran. `start` and `end` are RFC 3339 instants; the process usages are summed over the archived processes of the name, so they can be lower than the real use; `gpu_usage_recorded` is false when per-process GPU usage was not recorded for the whole period.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct WorkloadPeriod {
+  pub process_name: String,
+  pub generic_runtime: bool,
+  pub start: String,
+  pub end: String,
+  pub high_load_minutes: u32,
+  pub process_cpu_usage: WorkloadMetricSummary,
+  pub process_gpu_usage: WorkloadMetricSummary,
+  pub gpu_usage_recorded: bool,
+  pub overlapping_process_names: Vec<String>,
+  pub system: WorkloadSystemSummary,
+  pub gpus: Vec<WorkloadGpuSummary>,
+}
+
+impl From<CoreWorkloadPeriod> for WorkloadPeriod {
+  fn from(period: CoreWorkloadPeriod) -> Self {
+    Self {
+      process_name: period.process_name,
+      generic_runtime: period.generic_runtime,
+      start: period.start.to_rfc3339_opts(SecondsFormat::Millis, true),
+      end: period.end.to_rfc3339_opts(SecondsFormat::Millis, true),
+      high_load_minutes: period.high_load_minutes,
+      process_cpu_usage: period.process_cpu_usage.into(),
+      process_gpu_usage: period.process_gpu_usage.into(),
+      gpu_usage_recorded: period.gpu_usage_recorded,
+      overlapping_process_names: period.overlapping_process_names,
+      system: period.system.into(),
+      gpus: period.gpus.into_iter().map(Into::into).collect(),
+    }
+  }
+}
+
+/// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WorkloadPeriods {
+  Available { periods: Vec<WorkloadPeriod> },
+  NeedsNativeDatabase,
+}
+
+impl From<NativeOnly<CoreWorkloadPeriods>> for WorkloadPeriods {
+  fn from(periods: NativeOnly<CoreWorkloadPeriods>) -> Self {
+    match periods {
+      NativeOnly::Available(periods) => Self::Available {
+        periods: periods.periods.into_iter().map(Into::into).collect(),
+      },
+      NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn workload_periods_serialize_with_a_kind_tag_and_utc_instants() {
+    let summary = CoreMetricSummary {
+      avg: Some(40.0),
+      max: Some(60.0),
+      recorded_minutes: 10,
+    };
+    let periods = WorkloadPeriods::from(NativeOnly::Available(CoreWorkloadPeriods {
+      periods: vec![CoreWorkloadPeriod {
+        process_name: "javaw.exe".into(),
+        generic_runtime: true,
+        start: "2026-12-01T19:59:00.250Z".parse().unwrap(),
+        end: "2026-12-01T20:09:00.250Z".parse().unwrap(),
+        high_load_minutes: 10,
+        process_cpu_usage: summary,
+        process_gpu_usage: CoreMetricSummary::default(),
+        gpu_usage_recorded: false,
+        overlapping_process_names: vec!["obs64.exe".into()],
+        system: CoreSystemSummary {
+          cpu_temperature: summary,
+          ..CoreSystemSummary::default()
+        },
+        gpus: vec![CoreGpuSummary {
+          gpu_name: "Test GPU".into(),
+          usage: summary,
+          temperature: summary,
+          dedicated_memory: CoreMetricSummary::default(),
+        }],
+      }],
+    }));
+
+    let json = serde_json::to_value(&periods).unwrap();
+    assert_eq!(json["kind"], "available");
+    let period = &json["periods"][0];
+    assert_eq!(period["start"], "2026-12-01T19:59:00.250Z");
+    assert_eq!(period["end"], "2026-12-01T20:09:00.250Z");
+    assert_eq!(period["generic_runtime"], true);
+    assert_eq!(
+      period["process_gpu_usage"],
+      serde_json::json!({"avg": null, "max": null, "recorded_minutes": 0})
+    );
+    assert_eq!(period["system"]["cpu_temperature"]["max"], 60.0);
+    assert_eq!(period["system"]["cpu_temperature"]["recorded_minutes"], 10);
+    assert_eq!(period["gpus"][0]["gpu_name"], "Test GPU");
+    assert_eq!(
+      serde_json::to_value(WorkloadPeriods::from(NativeOnly::NeedsNativeDatabase))
+        .unwrap(),
+      serde_json::json!({"kind": "needsNativeDatabase"})
+    );
+  }
 
   #[test]
   fn process_gpu_stats_keep_needs_native_database_apart_from_an_empty_period() {

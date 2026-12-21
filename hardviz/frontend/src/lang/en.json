@@ -107,7 +107,9 @@
         "7d": "7 Days"
       },
       "noDataMessage": "No processes found matching the specified criteria",
-      "adjustFiltersHint": "Try adjusting the filter conditions"
+      "adjustFiltersHint": "Try adjusting the filter conditions",
+      "powerAxis": "{{component}} power",
+      "gpuAxesLoadFailed": "GPU readings could not be loaded, so they are missing from this list."
     },
     "other": "Other",
     "loading": "Loading...",
@@ -842,6 +844,53 @@
           "recordedSince": "GPU usage has been recorded since {{date}}, so the earlier part of this period has no GPU values.",
           "notRecordedYet": "No GPU usage has been recorded yet."
         }
+      },
+      "workload": {
+        "title": "Workload",
+        "heading": "Workload Periods",
+        "description": "Stretches of time in which one application kept the CPU or GPU busy, read from the hardware archive. Open one in Snapshot to see its minutes.",
+        "view": {
+          "periods": "Periods",
+          "applications": "Applications"
+        },
+        "metric": "Compare by",
+        "sort": "Order",
+        "sortStart": "Newest first",
+        "sortMax": "Highest peak",
+        "sortAvg": "Highest average",
+        "gpu": "GPU",
+        "metrics": {
+          "processCpuUsage": "App CPU usage",
+          "processGpuUsage": "App GPU usage",
+          "cpuUsage": "CPU usage",
+          "memoryUsage": "Memory usage",
+          "cpuTemperature": "CPU temperature",
+          "cpuPower": "CPU power",
+          "gpuPower": "GPU power",
+          "anePower": "ANE power",
+          "packagePower": "Package power",
+          "gpuUsage": "GPU usage",
+          "gpuTemperature": "GPU temperature",
+          "gpuDedicatedMemory": "GPU dedicated memory"
+        },
+        "columns": {
+          "application": "Application",
+          "periods": "Periods",
+          "time": "Time",
+          "minutes": "High-load minutes",
+          "peak": "Peak",
+          "average": "Average"
+        },
+        "openInSnapshot": "Open in Snapshot",
+        "openFailed": "Could not switch to Snapshot.",
+        "genericRuntime": "Generic runtime: this name can stand for several programs",
+        "genericRuntimeCombined": "Generic runtime: may combine several programs",
+        "gpuNotRecorded": "GPU usage was not recorded for all of this period",
+        "overlaps": "Overlaps with {{names}}",
+        "notRecorded": "—",
+        "empty": "No Workload Periods in this range.",
+        "needsNativeDatabase": "Workload Periods are read from GPU usage history, which is recorded only in the native database.",
+        "footnote": "A period joins the minutes in which the processes of one application, together, used a large share of the CPU or GPU, across short pauses. Usage counts only the processes recorded each minute, so it can read lower than the real use, and times are accurate to the minute. App GPU usage, as on the Process tab, averages only the time a GPU reading was recorded."
       },
       "snapshot": {
         "title": "Snapshot"

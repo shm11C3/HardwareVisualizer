@@ -35,7 +35,7 @@ const TABLE: &str = "GPU_DATA_ARCHIVE";
 const TAGGED_COLUMNS: [&str; 4] =
   ["usage_avg", "usage_max", "usage_min", "temperature_avg"];
 
-fn value_expression(column: &str) -> String {
+pub(super) fn value_expression(column: &str) -> String {
   if TAGGED_COLUMNS.contains(&column) {
     union_member_expression(column)
   } else {

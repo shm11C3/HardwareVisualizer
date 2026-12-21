@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAtom";
+import { useSnapshotPeriodRequest } from "@/features/hardware/insights/hooks/useSnapshotPeriodRequest";
+import {
+  defaultSnapshotAxis,
+  displaySnapshotValue,
+  type SnapshotAxis,
+} from "@/features/hardware/insights/model/snapshotAxis";
 import {
   getArchivedRecord,
   getProcessStatsInPeriod,
@@ -9,10 +15,12 @@ import type {
   UsageRange,
 } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
+import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type { ArchiveSeriesPoint } from "@/rspc/bindings";
 
 export const useSnapshot = () => {
   const { hardwareInfo } = useHardwareInfoAtom();
+  const { settings } = useSettingsAtom();
 
   // Calculate total memory in MB
   const totalMemoryMB = useMemo(() => {
@@ -32,18 +40,34 @@ export const useSnapshot = () => {
     return 32768; // Default 32GB
   }, [hardwareInfo.memory]);
 
-  const [period, setPeriod] = useState<SnapshotPeriod>({
-    start: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    end: new Date().toISOString(),
-  });
+  // Another tab (a Workload Period) can ask for the period to show. It is
+  // taken once: on mount through the initial state, or, while Snapshot is
+  // already mounted, by the effect below.
+  const { request, clearRequest } = useSnapshotPeriodRequest();
+  const [period, setPeriod] = useState<SnapshotPeriod>(
+    () =>
+      request ?? {
+        start: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        end: new Date().toISOString(),
+      },
+  );
+  useEffect(() => {
+    if (request != null) {
+      setPeriod(request);
+      clearRequest();
+    }
+  }, [request, clearRequest]);
   const [cpuRange, setCpuRange] = useState<UsageRange>({
     type: "cpu",
     value: [0, 100],
   });
-  const [selectedDataType, setSelectedDataType] = useState<"cpu" | "memory">(
-    "cpu",
-  );
-  const [archivedData, setArchivedData] = useState<ArchiveSeriesPoint[]>([]);
+  const [axis, setAxis] = useState<SnapshotAxis>(defaultSnapshotAxis);
+  // The points keep the axis they were read for, so a chart never converts
+  // one axis's points in another axis's unit while the next read is pending.
+  const [archived, setArchived] = useState<{
+    axis: SnapshotAxis;
+    points: ArchiveSeriesPoint[];
+  }>({ axis: defaultSnapshotAxis, points: [] });
   const [processData, setProcessData] = useState<ProcessStat[]>([]);
   const [hasError, setHasError] = useState(false);
   const [memoryMaxOption, setMemoryMaxOption] = useState<
@@ -111,10 +135,8 @@ export const useSnapshot = () => {
     const endDate = new Date(period.end);
 
     try {
-      // Get hardware data
-      const hardwareType = selectedDataType === "memory" ? "ram" : "cpu";
       const archivedResult = await getArchivedRecord(
-        hardwareType,
+        axis,
         startDate,
         endDate,
         step,
@@ -124,18 +146,18 @@ export const useSnapshot = () => {
       if (requestIdRef.current !== requestId) {
         return;
       }
-      setArchivedData(archivedResult);
+      setArchived({ axis, points: archivedResult });
       setProcessData(processResult);
       setHasError(false);
     } catch (err) {
       console.error(err);
       if (requestIdRef.current === requestId) {
-        setArchivedData([]);
+        setArchived({ axis, points: [] });
         setProcessData([]);
         setHasError(true);
       }
     }
-  }, [period, selectedDataType, step]);
+  }, [period, axis, step]);
 
   useEffect(() => {
     void load();
@@ -213,14 +235,22 @@ export const useSnapshot = () => {
     }
 
     return {
-      filledLabels: archivedData.map((point) =>
+      filledLabels: archived.points.map((point) =>
         dateFormatter.format(new Date(point.timestamp)),
       ),
-      filledChartData: archivedData.map((point) =>
-        point.value == null ? null : Math.round(point.value * 100) / 100,
+      filledChartData: archived.points.map((point) =>
+        point.value == null
+          ? null
+          : Math.round(
+              displaySnapshotValue(
+                archived.axis,
+                point.value,
+                settings.temperatureUnit,
+              ) * 100,
+            ) / 100,
       ),
     };
-  }, [archivedData, period, dateFormatter]);
+  }, [archived, period, dateFormatter, settings.temperatureUnit]);
 
   return {
     period,
@@ -229,8 +259,11 @@ export const useSnapshot = () => {
     setCpuRange,
     memoryRange,
     setMemoryRange,
-    selectedDataType,
-    setSelectedDataType,
+    axis,
+    setAxis,
+    // The axis the chart data was read for, which trails `axis` while a read
+    // is pending.
+    chartAxis: archived.axis,
     filledLabels,
     filledChartData,
     processData,

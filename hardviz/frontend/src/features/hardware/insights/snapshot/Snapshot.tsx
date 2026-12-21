@@ -7,10 +7,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import type { ChartConfig } from "@/components/ui/chart";
+import { useGpuNames } from "@/features/hardware/hooks/useGpuNames";
 import { SnapshotIcon } from "@/features/hardware/insights/icons/SnapshotIcon";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { ChartDataType } from "@/types/chart";
 import { ProcessHistoryTable } from "./components/ProcessHistoryTable";
 import { SnapshotChart } from "./components/SnapshotChart";
 import { SnapshotControls } from "./components/SnapshotControls";
@@ -24,8 +23,9 @@ export const Snapshot = () => {
     setCpuRange,
     memoryRange,
     setMemoryRange,
-    selectedDataType,
-    setSelectedDataType,
+    axis,
+    setAxis,
+    chartAxis,
     filledLabels,
     filledChartData,
     filteredProcessData,
@@ -38,20 +38,13 @@ export const Snapshot = () => {
   } = useSnapshot();
   const { settings } = useSettingsAtom();
   const { t } = useTranslation();
-
-  const chartConfig: Record<
-    Exclude<ChartDataType, "gpu">,
-    { label: string; color: string }
-  > = {
-    cpu: {
-      label: "CPU",
-      color: settings.lineGraphColor.cpu,
-    },
-    memory: {
-      label: "RAM",
-      color: settings.lineGraphColor.memory,
-    },
-  } satisfies ChartConfig;
+  // A failed read leaves the GPU axes out of the picker and says so beside it;
+  // the machine-wide axes still work.
+  const {
+    gpuNames,
+    hasError: gpuNamesHasError,
+    retry: retryGpuNames,
+  } = useGpuNames();
 
   return (
     <div className="my-4 space-y-6">
@@ -73,8 +66,11 @@ export const Snapshot = () => {
               setCpuRange={setCpuRange}
               memoryRange={memoryRange}
               setMemoryRange={setMemoryRange}
-              selectedDataType={selectedDataType}
-              setSelectedDataType={setSelectedDataType}
+              axis={axis}
+              setAxis={setAxis}
+              gpuNames={gpuNames}
+              gpuNamesHasError={gpuNamesHasError}
+              onRetryGpuNames={retryGpuNames}
               selectedMemoryMaxMB={selectedMemoryMaxMB}
               memoryMaxOption={memoryMaxOption}
               setMemoryMaxOption={setMemoryMaxOption}
@@ -90,8 +86,7 @@ export const Snapshot = () => {
           <SnapshotChart
             labels={filledLabels}
             chartData={filledChartData}
-            selectedDataType={selectedDataType}
-            chartConfig={chartConfig}
+            axis={chartAxis}
             settings={settings}
             hasError={hasError}
             onRetry={retry}

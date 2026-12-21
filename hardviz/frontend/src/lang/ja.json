@@ -108,7 +108,9 @@
         "7d": "7日間"
       },
       "noDataMessage": "指定した条件に一致するプロセスが見つかりませんでした",
-      "adjustFiltersHint": "フィルター条件を緩めてみてください"
+      "adjustFiltersHint": "フィルター条件を緩めてみてください",
+      "powerAxis": "{{component}} 電力",
+      "gpuAxesLoadFailed": "GPU の値を読み込めなかったため、一覧に含まれていません。"
     },
     "other": "その他",
     "back": "戻る",
@@ -842,6 +844,53 @@
           "recordedSince": "GPU 使用率は {{date}} から記録されているため、この期間のそれより前の部分には GPU の値がありません。",
           "notRecordedYet": "GPU 使用率はまだ記録されていません。"
         }
+      },
+      "workload": {
+        "title": "ワークロード",
+        "heading": "ワークロード区間",
+        "description": "1 つのアプリケーションが CPU や GPU を使い続けた時間帯です。ハードウェアの記録から読み出します。スナップショットで開くと、その時間帯の推移を確認できます。",
+        "view": {
+          "periods": "区間",
+          "applications": "アプリケーション"
+        },
+        "metric": "比較する値",
+        "sort": "並び順",
+        "sortStart": "新しい順",
+        "sortMax": "ピークが高い順",
+        "sortAvg": "平均が高い順",
+        "gpu": "GPU",
+        "metrics": {
+          "processCpuUsage": "アプリの CPU 使用率",
+          "processGpuUsage": "アプリの GPU 使用率",
+          "cpuUsage": "CPU 使用率",
+          "memoryUsage": "メモリ使用率",
+          "cpuTemperature": "CPU 温度",
+          "cpuPower": "CPU 電力",
+          "gpuPower": "GPU 電力",
+          "anePower": "ANE 電力",
+          "packagePower": "パッケージ電力",
+          "gpuUsage": "GPU 使用率",
+          "gpuTemperature": "GPU 温度",
+          "gpuDedicatedMemory": "GPU 専用メモリ"
+        },
+        "columns": {
+          "application": "アプリケーション",
+          "periods": "区間数",
+          "time": "時間帯",
+          "minutes": "高負荷の分数",
+          "peak": "ピーク",
+          "average": "平均"
+        },
+        "openInSnapshot": "スナップショットで開く",
+        "openFailed": "スナップショットに切り替えられませんでした。",
+        "genericRuntime": "汎用ランタイム: この名前は複数のプログラムを指す可能性があります",
+        "genericRuntimeCombined": "汎用ランタイム: 複数のプログラムが合算されている可能性があります",
+        "gpuNotRecorded": "この区間の一部では GPU 使用率が記録されていません",
+        "overlaps": "{{names}} と重なっています",
+        "notRecorded": "—",
+        "empty": "この期間にワークロード区間はありません。",
+        "needsNativeDatabase": "ワークロード区間は GPU 使用率の履歴から読み出します。この履歴はネイティブデータベースにのみ記録されます。",
+        "footnote": "区間は、1 つのアプリケーションのプロセスが合わせて CPU や GPU を大きく使った分を、短い中断をまたいでつないだものです。使用率は毎分記録されたプロセスだけを数えるため、実際より低く出ることがあります。時刻の精度は 1 分単位です。アプリの GPU 使用率は、プロセスタブと同じく、GPU の値が記録された時間だけで平均します。"
       },
       "snapshot": {
         "title": "スナップショット"
