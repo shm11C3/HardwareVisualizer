@@ -2,8 +2,8 @@ use crate::enums::error::PlatformError;
 use crate::infrastructure;
 use crate::infrastructure::providers::adl_provider::AdlAdapterMetric;
 use crate::infrastructure::providers::directx::{AdapterDiscovery, InventoryAdapter};
-use crate::models::GpuSample;
 use crate::models::hardware::GraphicInfo;
+use crate::models::{GpuClocks, GpuSample};
 use crate::{log_error, log_warn};
 
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
@@ -464,6 +464,7 @@ fn sample_nvapi_gpus() -> Vec<GpuSample> {
             temperature,
             dedicated_memory_kb: memory_usage,
             cooler_level,
+            clocks: nvapi_provider::get_gpu_clocks_from_physical_gpu(gpu),
             source: "NVAPI".to_string(),
           }
         })
@@ -566,6 +567,7 @@ async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
       temperature: adapter.temperature,
       dedicated_memory_kb: None,
       cooler_level: None,
+      clocks: GpuClocks::default(),
       source: "ADL".to_string(),
     });
   }
@@ -705,6 +707,7 @@ async fn sample_pdh_gpus(gpu_metrics: &mut Vec<GpuSample>) {
         temperature: None,
         dedicated_memory_kb: None,
         cooler_level: None,
+        clocks: GpuClocks::default(),
         source: "PDH".to_string(),
       }),
     }
@@ -890,6 +893,7 @@ mod tests {
       temperature: None,
       dedicated_memory_kb: None,
       cooler_level: None,
+      clocks: GpuClocks::default(),
       source: "NVAPI".into(),
     }]
   }
@@ -1235,6 +1239,7 @@ mod tests {
       temperature: Some(55.0),
       dedicated_memory_kb: None,
       cooler_level: None,
+      clocks: GpuClocks::default(),
       source: "ADL".to_string(),
     }
   }

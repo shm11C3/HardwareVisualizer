@@ -265,6 +265,7 @@ fn build_gpu_metrics(gpu_samples: &[GpuSample]) -> Vec<GpuMetric> {
       gpu_source: s.source.clone(),
       gpu_dedicated_memory_usage_kb: s.dedicated_memory_kb,
       gpu_cooler_level: s.cooler_level,
+      gpu_clocks: s.clocks,
     })
     .collect()
 }
@@ -336,7 +337,7 @@ mod tests {
     ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
     ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
     ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
-    MotherboardSensorSample, SensorAvailability,
+    GpuClocks, MotherboardSensorSample, SensorAvailability,
   };
   use crate::platform::traits::{
     ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
@@ -395,6 +396,7 @@ mod tests {
         temperature: Some(55.6),
         dedicated_memory_kb: None,
         cooler_level: None,
+        clocks: GpuClocks::default(),
         source: "Fake".to_string(),
       }]
     }
@@ -718,6 +720,7 @@ mod tests {
       temperature: temp,
       dedicated_memory_kb: Some(4096.0),
       cooler_level: Some(60),
+      clocks: GpuClocks::default(),
       source: "Test".to_string(),
     }
   }
@@ -851,7 +854,9 @@ mod tests {
 
   #[test]
   fn build_gpus_from_single_sample() {
-    let samples = vec![make_sample("gpu:0", "RTX 4090", Some(75.3), Some(65.0))];
+    let clocks = GpuClocks::from_driver_mhz(Some(2610), Some(1188));
+    let mut samples = vec![make_sample("gpu:0", "RTX 4090", Some(75.3), Some(65.0))];
+    samples[0].clocks = clocks;
     let result = build_gpu_metrics(&samples);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].gpu_id, "gpu:0");
@@ -860,6 +865,7 @@ mod tests {
     assert_eq!(result[0].gpu_temperature, Some(65.0));
     assert_eq!(result[0].gpu_dedicated_memory_usage_kb, Some(4096.0));
     assert_eq!(result[0].gpu_cooler_level, Some(60));
+    assert_eq!(result[0].gpu_clocks, clocks);
   }
 
   #[test]

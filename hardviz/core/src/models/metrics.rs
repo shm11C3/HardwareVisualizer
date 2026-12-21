@@ -14,7 +14,29 @@ pub struct GpuSample {
   pub temperature: Option<f32>,
   pub dedicated_memory_kb: Option<f32>,
   pub cooler_level: Option<u32>,
+  pub clocks: GpuClocks,
   pub source: String,
+}
+
+/// One GPU's current clocks in MHz, as its driver reports them.
+///
+/// `None` means the driver gave no reading for that clock domain.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuClocks {
+  /// The graphics (core) clock.
+  pub core_mhz: Option<u32>,
+  pub memory_mhz: Option<u32>,
+}
+
+impl GpuClocks {
+  /// A driver that answers 0 MHz has no reading, so 0 becomes `None` instead
+  /// of being shown as a stopped clock.
+  pub fn from_driver_mhz(core: Option<u32>, memory: Option<u32>) -> Self {
+    Self {
+      core_mhz: core.filter(|&mhz| mhz > 0),
+      memory_mhz: memory.filter(|&mhz| mhz > 0),
+    }
+  }
 }
 
 /// One CCD slot in the current single-package topology. Slot numbers are
@@ -91,6 +113,7 @@ pub struct GpuMetric {
   pub gpu_source: String,
   pub gpu_dedicated_memory_usage_kb: Option<f32>,
   pub gpu_cooler_level: Option<u32>,
+  pub gpu_clocks: GpuClocks,
 }
 
 /// Availability state for best-effort live sensor sampling.
@@ -465,6 +488,17 @@ pub struct OptionalSensorProviderOutcomes {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_zero_clock_is_no_reading_and_leaves_the_other_domain_alone() {
+    assert_eq!(
+      GpuClocks::from_driver_mhz(Some(0), Some(405)),
+      GpuClocks {
+        core_mhz: None,
+        memory_mhz: Some(405),
+      }
+    );
+  }
 
   fn collection(
     temperature: &str,

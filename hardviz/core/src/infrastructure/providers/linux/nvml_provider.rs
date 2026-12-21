@@ -1,6 +1,6 @@
 use nvml_wrapper::{
   Device, Nvml,
-  enum_wrappers::device::TemperatureSensor,
+  enum_wrappers::device::{Clock, TemperatureSensor},
   error::{NvmlError, nvml_try},
 };
 use std::collections::HashMap;
@@ -13,6 +13,7 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::{Instant, timeout_at};
 
 use super::drm_sys;
+use crate::models::GpuClocks;
 
 const PCI_SYSFS: &str = "/sys/bus/pci";
 // Leave the rest of the one-second collector cycle time for other providers.
@@ -61,6 +62,7 @@ pub(crate) struct NvidiaReadings {
   pub(crate) usage: Option<f32>,
   pub(crate) temperature: Option<f32>,
   pub(crate) dedicated_memory_kb: Option<f32>,
+  pub(crate) clocks: GpuClocks,
 }
 
 impl NvidiaReadings {
@@ -68,6 +70,7 @@ impl NvidiaReadings {
     usage_percent: Option<u32>,
     temperature_c: Option<u32>,
     memory_bytes: Option<(u64, u64)>,
+    clocks: GpuClocks,
   ) -> Option<Self> {
     let readings = Self {
       usage: usage_percent
@@ -79,6 +82,7 @@ impl NvidiaReadings {
       dedicated_memory_kb: memory_bytes
         .filter(|&(used, total)| total > 0 && used <= total)
         .map(|(used, _)| used as f32 / 1024.0),
+      clocks,
     };
     (readings != Self::default()).then_some(readings)
   }
@@ -131,6 +135,10 @@ pub(crate) async fn sample(
             device.utilization_rates().ok().map(|value| value.gpu),
             device.temperature(TemperatureSensor::Gpu).ok(),
             read_memory(&device),
+            GpuClocks::from_driver_mhz(
+              device.clock_info(Clock::Graphics).ok(),
+              device.clock_info(Clock::Memory).ok(),
+            ),
           )
         },
       )
@@ -394,7 +402,7 @@ mod tests {
         if address == first {
           let _ = blocked.lock().unwrap().recv();
         }
-        NvidiaReadings::from_nvml(Some(17), None, None)
+        NvidiaReadings::from_nvml(Some(17), None, None, GpuClocks::default())
       })
       .await;
 
@@ -406,7 +414,7 @@ mod tests {
 
     let next = WORKERS
       .sample(addresses(), Instant::now() + budget, |_| {
-        NvidiaReadings::from_nvml(Some(18), None, None)
+        NvidiaReadings::from_nvml(Some(18), None, None, GpuClocks::default())
       })
       .await;
     assert_eq!(next.len(), 2);
@@ -424,7 +432,7 @@ mod tests {
     drop(permit);
     let samples = WORKERS
       .sample(addresses(), Instant::now() + budget, |_| {
-        NvidiaReadings::from_nvml(Some(19), None, None)
+        NvidiaReadings::from_nvml(Some(19), None, None, GpuClocks::default())
       })
       .await;
     assert_eq!(samples.len(), 3);
@@ -459,7 +467,7 @@ mod tests {
     let samples = WORKERS
       .sample(addresses(), Instant::now() + budget, |_| {
         STARTED.fetch_add(1, Ordering::Relaxed);
-        NvidiaReadings::from_nvml(Some(1), None, None)
+        NvidiaReadings::from_nvml(Some(1), None, None, GpuClocks::default())
       })
       .await;
     assert!(samples.is_empty());
@@ -470,36 +478,56 @@ mod tests {
   #[test]
   fn keeps_partial_readings_and_distinguishes_idle_from_unavailable() {
     assert_eq!(
-      NvidiaReadings::from_nvml(Some(0), None, Some((4096, 8192))),
+      NvidiaReadings::from_nvml(Some(0), None, Some((4096, 8192)), GpuClocks::default()),
       Some(NvidiaReadings {
         usage: Some(0.0),
         temperature: None,
         dedicated_memory_kb: Some(4.0),
+        clocks: GpuClocks::default(),
       })
     );
     assert_eq!(
-      NvidiaReadings::from_nvml(None, Some(68), Some((0, 8192))),
+      NvidiaReadings::from_nvml(None, Some(68), Some((0, 8192)), GpuClocks::default()),
       Some(NvidiaReadings {
         usage: None,
         temperature: Some(68.0),
         dedicated_memory_kb: Some(0.0),
+        clocks: GpuClocks::default(),
       })
     );
-    assert_eq!(NvidiaReadings::from_nvml(None, None, None), None);
+    assert_eq!(
+      NvidiaReadings::from_nvml(None, None, None, GpuClocks::default()),
+      None
+    );
+
+    let clocks = GpuClocks::from_driver_mhz(Some(210), Some(405));
+    assert_eq!(
+      NvidiaReadings::from_nvml(None, None, None, clocks),
+      Some(NvidiaReadings {
+        clocks,
+        ..NvidiaReadings::default()
+      })
+    );
   }
 
   #[test]
   fn rejects_out_of_range_and_unavailable_values_independently() {
     assert_eq!(
-      NvidiaReadings::from_nvml(Some(101), Some(u32::MAX), Some((9, 8))),
+      NvidiaReadings::from_nvml(
+        Some(101),
+        Some(u32::MAX),
+        Some((9, 8)),
+        GpuClocks::default()
+      ),
       None
     );
     assert_eq!(
-      NvidiaReadings::from_nvml(Some(100), Some(0), Some((0, 0))),
+      NvidiaReadings::from_nvml(Some(100), Some(0), Some((0, 0)), GpuClocks::default()),
       Some(NvidiaReadings {
         usage: Some(100.0),
         temperature: Some(0.0),
         dedicated_memory_kb: None,
+        clocks: GpuClocks::default(),
       })
     );
   }
@@ -516,8 +544,12 @@ mod tests {
           .to_vec(),
         Instant::now() + Duration::from_secs(2),
         |address| match address {
-          "0000:01:00.0" => NvidiaReadings::from_nvml(Some(12), Some(51), None),
-          "0000:01:00.1" => NvidiaReadings::from_nvml(None, Some(62), None),
+          "0000:01:00.0" => {
+            NvidiaReadings::from_nvml(Some(12), Some(51), None, GpuClocks::default())
+          }
+          "0000:01:00.1" => {
+            NvidiaReadings::from_nvml(None, Some(62), None, GpuClocks::default())
+          }
           "0001:01:00.0" => None,
           _ => unreachable!(),
         },
@@ -543,7 +575,7 @@ mod tests {
       |_| false,
       |address| {
         assert_eq!(address, "0000:02:00.0");
-        NvidiaReadings::from_nvml(Some(12), None, None)
+        NvidiaReadings::from_nvml(Some(12), None, None, GpuClocks::default())
       },
     );
     assert_eq!(active.unwrap().usage, Some(12.0));

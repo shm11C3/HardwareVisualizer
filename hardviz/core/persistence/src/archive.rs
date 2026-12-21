@@ -1091,7 +1091,7 @@ impl StatsCalculator {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::GpuMetric;
+  use hardviz_core::models::{GpuClocks, GpuMetric};
 
   pub(super) fn make_snapshot(
     cpu: f32,
@@ -1627,6 +1627,7 @@ mod tests {
         gpu_source: "Test".into(),
         gpu_dedicated_memory_usage_kb: Some(2048.0),
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,
@@ -1883,6 +1884,7 @@ mod tests {
         gpu_source: "Test".into(),
         gpu_dedicated_memory_usage_kb: Some(4096.0),
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,
@@ -1922,6 +1924,7 @@ mod tests {
           gpu_source: "PDH".into(),
           gpu_dedicated_memory_usage_kb: Some(100.0),
           gpu_cooler_level: None,
+          gpu_clocks: GpuClocks::default(),
         },
         GpuMetric {
           gpu_id: "pdh:instance:adapter-b".into(),
@@ -1931,6 +1934,7 @@ mod tests {
           gpu_source: "PDH".into(),
           gpu_dedicated_memory_usage_kb: Some(300.0),
           gpu_cooler_level: None,
+          gpu_clocks: GpuClocks::default(),
         },
       ],
       processes: vec![],
@@ -1959,6 +1963,7 @@ mod tests {
         gpu_source: "PDH".into(),
         gpu_dedicated_memory_usage_kb: Some(200.0),
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       processes: vec![],
       cpu_temperature: None,
@@ -2108,7 +2113,7 @@ mod tests {
 mod legacy_gpu_name_tests {
   use super::*;
   use crate::database::{archive_queries, db, gpu_archive};
-  use hardviz_core::models::GpuMetric;
+  use hardviz_core::models::{GpuClocks, GpuMetric};
 
   // The v1.13.1 name and the v1.13.2 name of an AMD Renoir laptop's GPU,
   // with its live id and the ids sysfs reports for it.
@@ -2197,6 +2202,7 @@ mod legacy_gpu_name_tests {
         gpu_source: "DRM (AMD)".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
       }],
       ..super::tests::make_snapshot(0.0, 0.0, 1)
     }

@@ -57,6 +57,7 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
     temperature: None,
     dedicated_memory_kb: memory_kb,
     cooler_level: None,
+    clocks: models::GpuClocks::default(),
     source: "IOKit".to_string(),
   }]
 }

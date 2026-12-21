@@ -19,7 +19,7 @@ pub use external_sensor_device::{
 };
 pub use metrics::{
   CpuCcdTemperature, CpuCoreTemperature, CpuPackageThermalStatus, FanSpeedStatus,
-  GpuMetric, GpuSample, MetricsSnapshot, MotherboardFanSpeed,
+  GpuClocks, GpuMetric, GpuSample, MetricsSnapshot, MotherboardFanSpeed,
   MotherboardSensorCollection, MotherboardSensorSample, MotherboardTemperature,
   MotherboardVoltage, OptionalSensorProviderOutcomes, PowerDraw, ProcessGpuUsageSpan,
   ProcessSample, SensorAvailability, SensorEnablement, SensorSupport, SensorTemperature,
