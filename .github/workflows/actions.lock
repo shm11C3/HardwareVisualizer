@@ -55,7 +55,7 @@ workflows:
         - 'davelosert/vitest-coverage-report-action@v2.13.2'
         - 'dorny/paths-filter@v4.0.3'
         - 'ilammy/msvc-dev-cmd@v1.13.0'
-        - 'marocchino/sticky-pull-request-comment@v3.0.5'
+        - 'marocchino/sticky-pull-request-comment@v4.0.2'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.90.17'
@@ -201,9 +201,9 @@ dependencies:
         commit: 'sha1-0b201ec74fa43914dc39ae48a89fd1d8cb592756'
         owner_id: 1256587
         repo_id: 212181767
-    'marocchino/sticky-pull-request-comment@v3.0.5':
-        ref: 'v3.0.5'
-        commit: 'sha1-5770ad5eb8f42dd2c4f34da00c94c5381e49af88'
+    'marocchino/sticky-pull-request-comment@v4.0.2':
+        ref: 'v4.0.2'
+        commit: 'sha1-c3e6139e1aa911ef0265c0fbefdcf036f68acdfe'
         owner_id: 128431
         repo_id: 223043916
     'mozilla-actions/sccache-action@v0.0.11':
