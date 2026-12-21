@@ -540,6 +540,17 @@ Period and the same byte-wise timestamp rule. While SQLite is authoritative,
 the dispatch family's writes are no-ops, `available()` is false, and its read
 answers `NativeOnly::NeedsNativeDatabase`.
 
+A process with no `PROCESS_GPU_STATS` row had no reading, which alone does not
+say whether it used no GPU or collection was not working. Native schema version
+8 (#3169) adds `PROCESS_GPU_COVERAGE`: one row per archive minute in which
+per-process GPU collection read at least one process, holding the seconds it
+did, in the same transaction and under the same stamp as that minute's GPU
+rows. Within a minute that has a coverage row, an archived process without a
+GPU row used no GPU; a minute without one leaves GPU use unknown. The collector
+reports those seconds with each snapshot
+(`BackgroundGpuUsage::collected_seconds`), counting only refresh intervals that
+read a process. The coverage rows expire with `PROCESS_GPU_STATS`.
+
 Workload Periods (#3162) are derived on read and stored nowhere.
 `hardviz-persistence`'s `workload_period` module owns the rule: per archive
 minute it sums the `PROCESS_STATS` CPU usage and the coverage-weighted

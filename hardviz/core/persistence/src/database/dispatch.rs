@@ -1221,11 +1221,14 @@ pub mod process_gpu_stats {
     ))
   }
 
+  /// One write cycle's GPU rows and how long collection read at least one
+  /// process in it (#3169), written together.
   pub async fn insert(
     rows: Vec<ProcessGpuStatData>,
+    collected_seconds: f64,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    if rows.is_empty() {
+    if rows.is_empty() && collected_seconds <= 0.0 {
       return Ok(());
     }
     match super::native_only_backend().await? {
@@ -1236,6 +1239,7 @@ pub mod process_gpu_stats {
           &database,
           super::super::native_database::NativeCancellation::new(),
           rows,
+          collected_seconds,
           timestamp,
         )
         .await
@@ -1243,7 +1247,7 @@ pub mod process_gpu_stats {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (rows, timestamp);
+        let _ = (rows, collected_seconds, timestamp);
         match never {}
       }
     }
@@ -1316,7 +1320,7 @@ pub mod process_gpu_stats {
       let stamp = "2026-09-01T00:00:00Z".parse().unwrap();
 
       assert!(!available().await.unwrap());
-      insert(vec![row], stamp).await.unwrap();
+      insert(vec![row], 60.0, stamp).await.unwrap();
       delete_old_data(30).await.unwrap();
       assert_eq!(
         select_process_gpu_stats(

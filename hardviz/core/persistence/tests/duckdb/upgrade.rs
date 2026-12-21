@@ -2,12 +2,13 @@
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
 //! through the production conversion against App's own schema definition.
 //!
-//! Production is at version 7. Its first step adds the native-only
+//! Production is at version 8. Its first step adds the native-only
 //! `PROCESS_GPU_STATS` (#2720), its third the two native-only volume
 //! capacity tables (#2948), its fourth the native-only Hardware Change
 //! records (#2543), its fifth the native-only per-band power and fan
 //! rollups (#2543 slice 3), and its sixth the native-only pinned baselines
-//! of the Baseline Periods after Hardware Changes (#2544). A database a version 1 build selected is
+//! of the Baseline Periods after Hardware Changes (#2544), and its seventh the
+//! native-only per-minute GPU collection coverage (#3169). A database a version 1 build selected is
 //! reproduced with [`v1`], the production definition before that step.
 //! Nothing here hand-writes a native file.
 
@@ -28,7 +29,7 @@ use sqlx::{Executor, SqlitePool};
 
 const NATIVE_ONLY_TABLE: &str = "PROCESS_GPU_STATS";
 /// The native-only tables without an `id`, so without an identity.
-const ID_LESS_TABLES: [&str; 7] = [
+const ID_LESS_TABLES: [&str; 8] = [
   "volume_capacity_samples",
   "volume_capacity_daily_records",
   "hardware_changes",
@@ -36,11 +37,12 @@ const ID_LESS_TABLES: [&str; 7] = [
   "cooling_band_fan_daily_summary",
   "cooling_period_baseline",
   "cooling_period_delta_baseline",
+  "PROCESS_GPU_COVERAGE",
 ];
 
 fn production() -> NativeSchemaDefinition {
   let schema = app_native_schema::get_native_schema();
-  assert_eq!(schema.version, 7);
+  assert_eq!(schema.version, 8);
   assert_eq!(
     schema.native_only_tables,
     &[
@@ -51,7 +53,8 @@ fn production() -> NativeSchemaDefinition {
       ID_LESS_TABLES[3],
       ID_LESS_TABLES[4],
       ID_LESS_TABLES[5],
-      ID_LESS_TABLES[6]
+      ID_LESS_TABLES[6],
+      ID_LESS_TABLES[7]
     ]
   );
   schema
@@ -204,17 +207,17 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
 
   assert_eq!(
     upgrade_selected_native_database(&paths, production()).unwrap(),
-    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 7 }
+    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 8 }
   );
 
-  assert_eq!(recorded_version(&fixture.finalized), 7);
+  assert_eq!(recorded_version(&fixture.finalized), 8);
   assert_eq!(
-    inspect_authority(&observe_authority(&paths, 7)),
+    inspect_authority(&observe_authority(&paths, 8)),
     AuthorityState::NativeSelected
   );
   let upgraded_marker: serde_json::Value =
     serde_json::from_slice(&std::fs::read(&paths.marker).unwrap()).unwrap();
-  assert_eq!(upgraded_marker["schema_version"], 7);
+  assert_eq!(upgraded_marker["schema_version"], 8);
   assert_eq!(upgraded_marker["total_rows"], marker.total_rows);
   assert_eq!(count(&fixture.finalized, "PROCESS_STATS"), process_rows);
   assert_eq!(count(&fixture.finalized, "DATA_ARCHIVE"), archive_rows);
@@ -260,7 +263,7 @@ async fn converting_creates_process_gpu_stats_empty() {
 
   let report = fixture.finalize().await;
 
-  assert_eq!(report.schema_version, 7);
+  assert_eq!(report.schema_version, 8);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert!(
     report
@@ -269,7 +272,7 @@ async fn converting_creates_process_gpu_stats_empty() {
       .all(|table| table.name != NATIVE_ONLY_TABLE)
   );
   assert_eq!(report.total_rows, 4);
-  assert_eq!(recorded_version(&fixture.finalized), 7);
+  assert_eq!(recorded_version(&fixture.finalized), 8);
   for table in ID_LESS_TABLES {
     assert_eq!(count(&fixture.finalized, table), 0, "{table}");
   }
@@ -305,13 +308,14 @@ async fn reconciliation_leaves_native_only_rows_alone() {
        ('2026-09-01', '2026-09-02', '2026-09-08', 38.0, 420, '2026-09-09 00:00:00'); \
        INSERT INTO cooling_period_delta_baseline VALUES \
        ('2026-09-01', 'Room', '2026-09-02', '2026-09-08', 14.0, 420, '2026-09-09 00:00:00'); \
+       INSERT INTO PROCESS_GPU_COVERAGE VALUES ('2026-09-01T00:00:00+00:00', 60.0); \
        CHECKPOINT",
     )
     .unwrap();
 
   let (report, _verified) = fixture.try_reconcile().await.unwrap();
 
-  assert_eq!(report.schema_version, 7);
+  assert_eq!(report.schema_version, 8);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert_eq!(report.total_rows, finalized.total_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 1);

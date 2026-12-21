@@ -80,6 +80,7 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert!(!dispatch::process_gpu_stats::available().await.unwrap());
   dispatch::process_gpu_stats::insert(
     vec![gpu(1, "sqlite-proc", 25.0)],
+    60.0,
     at("2026-09-01T00:00:00Z"),
   )
   .await
@@ -168,6 +169,7 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert!(dispatch::process_gpu_stats::available().await.unwrap());
   dispatch::process_gpu_stats::insert(
     vec![gpu(2, "native-proc", 40.0)],
+    60.0,
     at("2026-09-01T00:05:00Z"),
   )
   .await

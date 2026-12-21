@@ -123,7 +123,7 @@ async fn write_minute(
   process_stats::insert(database, NativeCancellation::new(), processes, at)
     .await
     .unwrap();
-  process_gpu_stats::insert(database, NativeCancellation::new(), gpu_rows, at)
+  process_gpu_stats::insert(database, NativeCancellation::new(), gpu_rows, 0.0, at)
     .await
     .unwrap();
 }

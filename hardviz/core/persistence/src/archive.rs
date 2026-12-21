@@ -374,6 +374,10 @@ struct ArchiveTracker {
   /// reading re-archived every minute.
   fan_rpm_histories: HashMap<String, VecDeque<Option<u32>>>,
   processes: HashMap<u32, ProcessAccumulator>,
+  /// Seconds since the previous write cycle in which per-process GPU usage was
+  /// collected (#3169). Within them an archived process without a GPU row used
+  /// no GPU; a cycle with none leaves its GPU use unknown.
+  process_gpu_collected_seconds: f64,
   /// Monotonic counter incremented on every `ingest` call. Used to age
   /// out vanished processes via [`PROCESS_GRACE_TICKS`].
   tick_counter: u64,
@@ -510,6 +514,7 @@ impl ArchiveTracker {
 
     self.ingest_fan_speeds(&snapshot.motherboard_fan_speeds);
     self.update_process_accumulators(&snapshot.processes);
+    self.process_gpu_collected_seconds += snapshot.process_gpu_collected_seconds;
   }
 
   /// Fold one snapshot's live fan readings into the per-fan rolling
@@ -688,7 +693,9 @@ impl ArchiveTracker {
     write_process_rows(
       process_rows,
       |stats| database::process_stats::insert(stats, tick_timestamp),
-      |gpu| database::process_gpu_stats::insert(gpu, tick_timestamp),
+      |gpu, collected_seconds| {
+        database::process_gpu_stats::insert(gpu, collected_seconds, tick_timestamp)
+      },
     )
     .await;
 
@@ -865,19 +872,22 @@ impl ArchiveTracker {
     ProcessArchiveRows {
       stats: ranked.into_iter().map(|candidate| candidate.stat).collect(),
       gpu,
+      gpu_collected_seconds: self.process_gpu_collected_seconds,
     }
   }
 
   /// Starts the next minute's GPU usage from nothing. Usage is a per-minute
   /// figure, unlike the rolling CPU and memory windows.
   fn clear_process_gpu_usage(&mut self) {
+    self.process_gpu_collected_seconds = 0.0;
     for acc in self.processes.values_mut() {
       acc.gpu_usage = ProcessGpuUsageSpan::default();
     }
   }
 }
 
-/// Writes one cycle's process rows, then their GPU rows.
+/// Writes one cycle's process rows, then their GPU rows and collection
+/// coverage.
 ///
 /// A GPU row is the companion of the `PROCESS_STATS` row written for the
 /// same process in the same cycle, so GPU rows are written only after those
@@ -891,7 +901,7 @@ async fn write_process_rows<S, SF, G, GF, E>(
 ) where
   S: FnOnce(Vec<ProcessStatData>) -> SF,
   SF: std::future::Future<Output = Result<(), E>>,
-  G: FnOnce(Vec<ProcessGpuStatData>) -> GF,
+  G: FnOnce(Vec<ProcessGpuStatData>, f64) -> GF,
   GF: std::future::Future<Output = Result<(), E>>,
   E: std::fmt::Display,
 {
@@ -908,8 +918,8 @@ async fn write_process_rows<S, SF, G, GF, E>(
     );
     return;
   }
-  if !rows.gpu.is_empty()
-    && let Err(e) = insert_gpu(rows.gpu).await
+  if (!rows.gpu.is_empty() || rows.gpu_collected_seconds > 0.0)
+    && let Err(e) = insert_gpu(rows.gpu, rows.gpu_collected_seconds).await
   {
     log_error!(
       "Failed to insert process GPU stats data",
@@ -925,6 +935,8 @@ async fn write_process_rows<S, SF, G, GF, E>(
 struct ProcessArchiveRows {
   stats: Vec<ProcessStatData>,
   gpu: Vec<ProcessGpuStatData>,
+  /// How long per-process GPU usage was collected this cycle (#3169).
+  gpu_collected_seconds: f64,
 }
 
 /// A process's GPU usage over one archive minute: the time-weighted average
@@ -1173,6 +1185,7 @@ mod tests {
         gpu_usage: 50.0,
         covered_seconds: 60.0,
       }],
+      gpu_collected_seconds: 60.0,
     }
   }
 
@@ -1182,7 +1195,7 @@ mod tests {
     write_process_rows(
       one_process_with_gpu(),
       |_| async { Err("process insert rolled back") },
-      |_| async {
+      |_, _| async {
         gpu_written.set(true);
         Ok(())
       },
@@ -1193,13 +1206,71 @@ mod tests {
     write_process_rows(
       one_process_with_gpu(),
       |_| async { Ok::<(), &str>(()) },
-      |_| async {
+      |_, _| async {
         gpu_written.set(true);
         Ok(())
       },
     )
     .await;
     assert!(gpu_written.get());
+  }
+
+  #[tokio::test]
+  async fn coverage_is_written_for_a_minute_whose_processes_had_no_gpu_reading() {
+    let written = std::cell::RefCell::new(None);
+    write_process_rows(
+      ProcessArchiveRows {
+        stats: vec![make_process_stat(1, 1.0, 1, 60)],
+        gpu: Vec::new(),
+        gpu_collected_seconds: 60.0,
+      },
+      |_| async { Ok::<(), &str>(()) },
+      |rows, collected_seconds| {
+        *written.borrow_mut() = Some((rows.len(), collected_seconds));
+        async { Ok(()) }
+      },
+    )
+    .await;
+    assert_eq!(
+      *written.borrow(),
+      Some((0, 60.0)),
+      "the archived process used no GPU in a covered minute"
+    );
+
+    *written.borrow_mut() = None;
+    write_process_rows(
+      ProcessArchiveRows {
+        stats: vec![make_process_stat(1, 1.0, 1, 60)],
+        gpu: Vec::new(),
+        gpu_collected_seconds: 0.0,
+      },
+      |_| async { Ok::<(), &str>(()) },
+      |rows, collected_seconds| {
+        *written.borrow_mut() = Some((rows.len(), collected_seconds));
+        async { Ok(()) }
+      },
+    )
+    .await;
+    assert_eq!(
+      *written.borrow(),
+      None,
+      "nothing says the minute was covered"
+    );
+  }
+
+  #[test]
+  fn collected_seconds_add_up_over_a_minute_and_start_again_after_it() {
+    let mut t = ArchiveTracker::new();
+    for collected_seconds in [10.0, 0.0, 10.0] {
+      t.ingest(MetricsSnapshot {
+        process_gpu_collected_seconds: collected_seconds,
+        ..snapshot_with(vec![process_sample(7, 1.0, None)])
+      });
+    }
+    assert_eq!(t.collect_process_rows().gpu_collected_seconds, 20.0);
+
+    t.clear_process_gpu_usage();
+    assert_eq!(t.collect_process_rows().gpu_collected_seconds, 0.0);
   }
 
   #[test]

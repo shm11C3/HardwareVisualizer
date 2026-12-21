@@ -1,4 +1,5 @@
-//! Per-process GPU usage, the first native-only family (ADR 0030, #2720).
+//! Per-process GPU usage, the first native-only family (ADR 0030, #2720),
+//! and how long it was collected in each minute (`PROCESS_GPU_COVERAGE`, #3169).
 //!
 //! `PROCESS_GPU_STATS` has no SQLite counterpart: while SQLite is
 //! authoritative the dispatch boundary answers
@@ -22,16 +23,25 @@ use crate::archive_data::ProcessGpuStatData;
 use crate::database::archive_queries::{ProcessGpuStatRecord, ProcessGpuStats};
 
 const TABLE: &str = "PROCESS_GPU_STATS";
+const COVERAGE_TABLE: &str = "PROCESS_GPU_COVERAGE";
 
-/// Insert one write cycle's GPU rows, all stamped with the cycle's own
-/// `timestamp`, in a single transaction.
+/// Insert one write cycle's GPU rows and its collection coverage, all stamped
+/// with the cycle's own `timestamp`, in a single transaction.
+///
+/// `collected_seconds` is how long collection read at least one process in
+/// the cycle (#3169). It is stored only when positive: a cycle in which
+/// collection read nothing leaves its GPU use unknown. Two cycles that render
+/// the same stamp add their coverage to one row, as their GPU rows sit beside
+/// each other under that stamp.
 pub async fn insert(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
   rows: Vec<ProcessGpuStatData>,
+  collected_seconds: f64,
   timestamp: DateTime<Utc>,
 ) -> Result<(), NativeDatabaseError> {
-  if rows.is_empty() {
+  let collected = collected_seconds > 0.0;
+  if rows.is_empty() && !collected {
     return Ok(());
   }
   let stamp = sqlite_timestamp_text(&timestamp);
@@ -39,6 +49,25 @@ pub async fn insert(
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
         let connection = transaction.connection();
+        if collected {
+          connection
+            .execute(
+              "INSERT INTO PROCESS_GPU_COVERAGE (timestamp, collected_seconds) \
+               VALUES (?, ?) \
+               ON CONFLICT (timestamp) DO UPDATE \
+               SET collected_seconds = collected_seconds + excluded.collected_seconds",
+              params![
+                stamp.as_str(),
+                required_real(COVERAGE_TABLE, "collected_seconds", collected_seconds)?
+              ],
+            )
+            .map_err(|error| {
+              NativeDatabaseError::duckdb("insert a process GPU coverage row", error)
+            })?;
+        }
+        if rows.is_empty() {
+          return Ok(());
+        }
         let mut statement = connection
           .prepare(
             "INSERT INTO PROCESS_GPU_STATS \
@@ -71,12 +100,13 @@ pub async fn insert(
     .await
 }
 
-/// Delete rows older than the Retention Period, returning how many went.
+/// Delete GPU rows and coverage rows older than the Retention Period,
+/// returning how many GPU rows went.
 ///
 /// The bound is rendered and compared exactly as
 /// [`super::process_stats::delete_old_data`] does - byte-wise on the stored
-/// text - so a minute's GPU rows expire together with its `PROCESS_STATS`
-/// rows.
+/// text - so a minute's GPU rows and coverage expire together with its
+/// `PROCESS_STATS` rows.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -95,14 +125,22 @@ async fn delete_before(
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
-        let deleted = transaction
-          .connection()
+        let connection = transaction.connection();
+        let deleted = connection
           .execute(
             "DELETE FROM PROCESS_GPU_STATS WHERE timestamp < ?",
             params![bound.as_str()],
           )
           .map_err(|error| {
             NativeDatabaseError::duckdb("delete expired process GPU stats rows", error)
+          })?;
+        connection
+          .execute(
+            "DELETE FROM PROCESS_GPU_COVERAGE WHERE timestamp < ?",
+            params![bound.as_str()],
+          )
+          .map_err(|error| {
+            NativeDatabaseError::duckdb("delete expired process GPU coverage rows", error)
           })?;
         Ok(deleted as u64)
       })
@@ -206,9 +244,11 @@ mod tests {
       version: 1,
       sql: "CREATE TABLE PROCESS_GPU_STATS (id BIGINT PRIMARY KEY, pid BIGINT NOT NULL, \
             process_name VARCHAR NOT NULL, gpu_usage DOUBLE NOT NULL, \
-            covered_seconds DOUBLE NOT NULL, timestamp VARCHAR NOT NULL)",
+            covered_seconds DOUBLE NOT NULL, timestamp VARCHAR NOT NULL); \
+            CREATE TABLE PROCESS_GPU_COVERAGE (timestamp VARCHAR PRIMARY KEY, \
+            collected_seconds DOUBLE NOT NULL CHECK (collected_seconds > 0))",
       tables: &[],
-      native_only_tables: &[TABLE],
+      native_only_tables: &[TABLE, COVERAGE_TABLE],
       timestamp_columns: &[],
       identities: IDENTITIES,
       upgrades: &[],
@@ -271,6 +311,78 @@ mod tests {
       .unwrap()
   }
 
+  async fn coverage(database: &NativeDatabase) -> Vec<(String, f64)> {
+    database
+      .request_read(NativeCancellation::new(), |context| {
+        let mut statement = context
+          .connection()
+          .prepare(
+            "SELECT timestamp, collected_seconds FROM PROCESS_GPU_COVERAGE \
+             ORDER BY timestamp",
+          )
+          .unwrap();
+        Ok(
+          statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        )
+      })
+      .await
+      .unwrap()
+  }
+
+  #[tokio::test]
+  async fn coverage_is_stored_per_minute_only_when_collection_read_something() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+
+    // Collection read processes, but none of the archived ones had a reading:
+    // the minute is still covered, so they used no GPU.
+    insert(
+      &database,
+      NativeCancellation::new(),
+      Vec::new(),
+      58.5,
+      at("2026-09-01T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+    // Collection read nothing: no row, so the minute's GPU use stays unknown.
+    insert(
+      &database,
+      NativeCancellation::new(),
+      Vec::new(),
+      0.0,
+      at("2026-09-01T00:01:00Z"),
+    )
+    .await
+    .unwrap();
+    // Two cycles that render the same stamp add up.
+    for collected_seconds in [50.0, 10.0] {
+      insert(
+        &database,
+        NativeCancellation::new(),
+        vec![row(1, "renderer", 30.0, collected_seconds)],
+        collected_seconds,
+        at("2026-09-01T00:02:00Z"),
+      )
+      .await
+      .unwrap();
+    }
+
+    assert_eq!(
+      coverage(&database).await,
+      vec![
+        ("2026-09-01T00:00:00+00:00".to_owned(), 58.5),
+        ("2026-09-01T00:02:00+00:00".to_owned(), 60.0),
+      ]
+    );
+    assert_eq!(count(&database).await, 2);
+    database.close().await.unwrap();
+  }
+
   #[tokio::test]
   async fn an_empty_table_has_no_records_and_no_recorded_since() {
     let directory = tempfile::tempdir().unwrap();
@@ -316,7 +428,7 @@ mod tests {
         vec![row(42, "renderer", 10.0, 60.0)],
       ),
     ] {
-      insert(&database, NativeCancellation::new(), rows, at(stamp))
+      insert(&database, NativeCancellation::new(), rows, 60.0, at(stamp))
         .await
         .unwrap();
     }
@@ -385,6 +497,7 @@ mod tests {
         &database,
         NativeCancellation::new(),
         vec![row(1, "process", 5.0, 60.0)],
+        60.0,
         at(stamp),
       )
       .await
@@ -401,6 +514,11 @@ mod tests {
 
     assert_eq!(deleted, 1);
     assert_eq!(count(&database).await, 2);
+    assert_eq!(
+      coverage(&database).await.len(),
+      2,
+      "coverage expires with its minute"
+    );
     let stats = select(
       &database,
       "2026-09-01T00:00:00+00:00",
@@ -421,6 +539,7 @@ mod tests {
       2
     );
     assert_eq!(count(&database).await, 0);
+    assert!(coverage(&database).await.is_empty());
     database.close().await.unwrap();
   }
 
@@ -432,6 +551,7 @@ mod tests {
       &database,
       NativeCancellation::new(),
       vec![row(1, "a", 1.0, 60.0), row(2, "b", 2.0, 60.0)],
+      60.0,
       at("2026-09-01T00:00:00Z"),
     )
     .await
@@ -466,6 +586,7 @@ mod tests {
       &database,
       NativeCancellation::new(),
       vec![row(1, "a", 1.0, 60.0), row(2, "b", f64::NAN, 60.0)],
+      60.0,
       at("2026-09-01T00:00:00Z"),
     )
     .await
@@ -479,6 +600,10 @@ mod tests {
       }
     ));
     assert_eq!(count(&database).await, 0);
+    assert!(
+      coverage(&database).await.is_empty(),
+      "the coverage row rolls back with the GPU rows"
+    );
     database.close().await.unwrap();
   }
 }
