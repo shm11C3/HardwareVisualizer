@@ -49,6 +49,7 @@ const live = (
     temperatures: {},
     fanSpeeds: {},
     dedicatedMemoryKb: {},
+    clocks: {},
     ...maps,
   }) as GpuLiveMaps;
 

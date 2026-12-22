@@ -72,12 +72,13 @@ export const gpuFanSpeedAtom = atom<NameValues>((get) =>
 
 // ── Derived atoms: the effective adapter and its values ──
 
-/** The four live maps together, as the identity helpers expect them. */
+/** The live maps together, as the identity helpers expect them. */
 const gpuLiveMapsAtom = atom<GpuLiveMaps>((get) => ({
   usageHistories: get(gpuUsageHistoriesAtom),
   temperatures: get(gpuTempMapAtom),
   fanSpeeds: get(gpuFanSpeedMapAtom),
   dedicatedMemoryKb: get(gpuDedicatedMemoryKbMapAtom),
+  clocks: get(gpuClocksMapAtom),
 }));
 
 /**

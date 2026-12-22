@@ -82,7 +82,7 @@ export type GpuAdapter = {
  *
  * They are populated independently — an adapter can report a fan speed with no
  * usage, or VRAM with no temperature — so anything that asks "did this adapter
- * report" has to ask all four. Asking a subset is what turns a partially
+ * report" has to ask all of them. Asking a subset is what turns a partially
  * reporting adapter into a silent one.
  */
 export type GpuLiveMaps = {
@@ -90,6 +90,10 @@ export type GpuLiveMaps = {
   temperatures: Record<LiveGpuId, { name: string; value: number }>;
   fanSpeeds: Record<LiveGpuId, { name: string; value: number }>;
   dedicatedMemoryKb: Record<LiveGpuId, number | null>;
+  clocks: Record<
+    LiveGpuId,
+    { coreMhz: number | null; memoryMhz: number | null }
+  >;
 };
 
 /** `Object.keys` erases the brand; these two restate what the maps guarantee. */
@@ -103,13 +107,16 @@ const liveMapsInOrder = (live: GpuLiveMaps) => [
   live.temperatures,
   live.fanSpeeds,
   live.dedicatedMemoryKb,
+  live.clocks,
 ];
 
 const hasCurrentGpuReading = (gpuId: LiveGpuId, live: GpuLiveMaps) =>
   live.usageHistories[gpuId]?.at(-1) != null ||
   live.temperatures[gpuId] != null ||
   live.fanSpeeds[gpuId] != null ||
-  live.dedicatedMemoryKb[gpuId] != null;
+  live.dedicatedMemoryKb[gpuId] != null ||
+  live.clocks[gpuId]?.coreMhz != null ||
+  live.clocks[gpuId]?.memoryMhz != null;
 
 /**
  * Vendor words that every adapter of a given brand repeats, so they carry no
