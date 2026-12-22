@@ -462,7 +462,10 @@
       "expandCompact": "Expand",
       "exitCompactFullScreen": "Exit full screen",
       "substats": {
-        "fan": "fan {{value}}%"
+        "fan": "fan {{value}}%",
+        "gpuCoreClock": "core {{value}} MHz",
+        "gpuMemoryClock": "memory {{value}} MHz",
+        "gpuClockUnsupported": "clocks not supported"
       }
     },
     "usage": {

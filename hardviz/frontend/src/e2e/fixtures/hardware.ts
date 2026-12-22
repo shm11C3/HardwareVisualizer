@@ -262,6 +262,9 @@ export const buildHardwareUpdateSeries = (
         gpuSource: "fixture",
         gpuDedicatedMemoryUsageKb: 4_194_304,
         gpuCoolerLevel: 42,
+        gpuCoreClockMhz: Math.round(2400 + 200 * Math.sin(i / 3 + 2)),
+        gpuMemoryClockMhz: 1188,
+        gpuClockSupport: "supported",
       },
       {
         gpuId: GPU_FIXTURES[1].liveId,
@@ -271,6 +274,9 @@ export const buildHardwareUpdateSeries = (
         gpuSource: "fixture",
         gpuDedicatedMemoryUsageKb: 1_048_576,
         gpuCoolerLevel: 30,
+        gpuCoreClockMhz: null,
+        gpuMemoryClockMhz: null,
+        gpuClockSupport: "unsupported",
       },
     ],
     processorsUsage: Array.from({ length: 8 }, (_, core) =>

@@ -452,7 +452,10 @@
       "expandCompact": "Развернуть",
       "exitCompactFullScreen": "Выйти из полноэкранного режима",
       "substats": {
-        "fan": "вент. {{value}}%"
+        "fan": "вент. {{value}}%",
+        "gpuCoreClock": "ядро {{value}} МГц",
+        "gpuMemoryClock": "память {{value}} МГц",
+        "gpuClockUnsupported": "частоты не поддерживаются"
       }
     },
     "usage": {

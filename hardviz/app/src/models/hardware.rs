@@ -64,6 +64,10 @@ pub struct GpuMonitorData {
   pub gpu_source: String,
   pub gpu_dedicated_memory_usage_kb: Option<f32>,
   pub gpu_cooler_level: Option<u32>,
+  /// Current clocks in MHz. `None` is no reading; `gpu_clock_support` says why.
+  pub gpu_core_clock_mhz: Option<u32>,
+  pub gpu_memory_clock_mhz: Option<u32>,
+  pub gpu_clock_support: SensorSupport,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
@@ -190,6 +194,9 @@ mod tests {
       gpu_source: "NVAPI".to_string(),
       gpu_dedicated_memory_usage_kb: Some(4096.0),
       gpu_cooler_level: Some(60),
+      gpu_core_clock_mhz: Some(2610),
+      gpu_memory_clock_mhz: Some(1188),
+      gpu_clock_support: SensorSupport::Supported,
     }
   }
 
@@ -219,6 +226,9 @@ mod tests {
     assert_eq!(json["gpuSource"], "NVAPI");
     assert_eq!(json["gpuDedicatedMemoryUsageKb"], 4096.0);
     assert_eq!(json["gpuCoolerLevel"], 60);
+    assert_eq!(json["gpuCoreClockMhz"], 2610);
+    assert_eq!(json["gpuMemoryClockMhz"], 1188);
+    assert_eq!(json["gpuClockSupport"], "supported");
   }
 
   #[test]
@@ -231,12 +241,18 @@ mod tests {
       gpu_source: "PDH".to_string(),
       gpu_dedicated_memory_usage_kb: None,
       gpu_cooler_level: None,
+      gpu_core_clock_mhz: None,
+      gpu_memory_clock_mhz: None,
+      gpu_clock_support: SensorSupport::Unsupported,
     };
     let json = serde_json::to_value(&data).unwrap();
     assert!(json["gpuUsage"].is_null());
     assert!(json["gpuTemperature"].is_null());
     assert!(json["gpuDedicatedMemoryUsageKb"].is_null());
     assert!(json["gpuCoolerLevel"].is_null());
+    assert!(json["gpuCoreClockMhz"].is_null());
+    assert!(json["gpuMemoryClockMhz"].is_null());
+    assert_eq!(json["gpuClockSupport"], "unsupported");
   }
 
   #[test]

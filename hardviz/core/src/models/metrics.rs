@@ -20,21 +20,38 @@ pub struct GpuSample {
 
 /// One GPU's current clocks in MHz, as its driver reports them.
 ///
-/// `None` means the driver gave no reading for that clock domain.
+/// `None` means the driver gave no reading for that clock domain. `support`
+/// tells a GPU whose clocks this app cannot read from one that has not
+/// answered yet.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpuClocks {
+  pub support: SensorSupport,
   /// The graphics (core) clock.
   pub core_mhz: Option<u32>,
   pub memory_mhz: Option<u32>,
 }
 
 impl GpuClocks {
+  /// A GPU sampled through a source that cannot read clocks.
+  pub const UNSUPPORTED: Self = Self {
+    support: SensorSupport::Unsupported,
+    core_mhz: None,
+    memory_mhz: None,
+  };
+
   /// A driver that answers 0 MHz has no reading, so 0 becomes `None` instead
-  /// of being shown as a stopped clock.
+  /// of being shown as a stopped clock. Only a reading proves support.
   pub fn from_driver_mhz(core: Option<u32>, memory: Option<u32>) -> Self {
+    let core_mhz = core.filter(|&mhz| mhz > 0);
+    let memory_mhz = memory.filter(|&mhz| mhz > 0);
     Self {
-      core_mhz: core.filter(|&mhz| mhz > 0),
-      memory_mhz: memory.filter(|&mhz| mhz > 0),
+      support: if core_mhz.is_some() || memory_mhz.is_some() {
+        SensorSupport::Supported
+      } else {
+        SensorSupport::Unknown
+      },
+      core_mhz,
+      memory_mhz,
     }
   }
 }
@@ -494,9 +511,15 @@ mod tests {
     assert_eq!(
       GpuClocks::from_driver_mhz(Some(0), Some(405)),
       GpuClocks {
+        support: SensorSupport::Supported,
         core_mhz: None,
         memory_mhz: Some(405),
       }
+    );
+    assert_eq!(
+      GpuClocks::from_driver_mhz(Some(0), None),
+      GpuClocks::default(),
+      "no reading does not prove that clocks are unsupported"
     );
   }
 

@@ -271,11 +271,16 @@ test.describe("Grouped navigation destinations", () => {
     await expect(primary).toHaveAttribute("aria-pressed", "true");
     await expect(secondary).toHaveAttribute("aria-pressed", "false");
     await expect(gpuInstrument).toContainText("VRAM 4.0/8 GB");
+    await expect(gpuInstrument).toContainText(/core \d+ MHz/);
+    await expect(gpuInstrument).toContainText("memory 1188 MHz");
 
     await secondary.click();
     await expect(secondary).toHaveAttribute("aria-pressed", "true");
     await expect(gpuInstrument).toContainText("VRAM 1.0/2 GB");
     await expect(gpuInstrument).not.toContainText("VRAM 4.0/8 GB");
+    // A GPU whose clocks cannot be read says so instead of showing 0 MHz.
+    await expect(gpuInstrument).toContainText("clocks not supported");
+    await expect(gpuInstrument).not.toContainText("MHz");
 
     await saveCapture(page, "performance-gpu-selector-desktop");
 
