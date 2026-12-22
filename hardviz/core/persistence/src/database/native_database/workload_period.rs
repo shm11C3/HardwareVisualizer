@@ -22,7 +22,7 @@ use super::runtime::{NativeCancellation, NativeDatabase};
 use super::stored_text::datetime;
 use crate::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use crate::workload_period::{
-  DetectedPeriod, GpuMinute, GpuSummary, MetricSummary, NameMinute,
+  DetectedPeriod, GpuMinute, GpuRecording, GpuSummary, MetricSummary, NameMinute,
   PROCESS_CPU_THRESHOLD_PERCENT, PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary,
   WorkloadPeriods, detect_periods,
 };
@@ -39,13 +39,10 @@ pub async fn select_workload_periods(
       context.with_transaction(|transaction| {
         transaction.check_cancelled()?;
         let connection = transaction.connection();
-        let recorded_since = gpu_usage_recorded_since(connection)?
-          .as_deref()
-          .map(|stamp| datetime("PROCESS_GPU_STATS", "timestamp", stamp))
-          .transpose()?;
+        let recording = gpu_recording(connection)?;
         let minutes = high_load_name_minutes(connection, &start, &end)?;
         transaction.check_cancelled()?;
-        let detected = detect_periods(minutes, recorded_since);
+        let detected = detect_periods(minutes, recording);
         let mut systems = system_summaries(connection, &detected)?;
         let mut gpus = gpu_summaries(connection, &detected)?;
         let periods = detected
@@ -64,17 +61,30 @@ pub async fn select_workload_periods(
     .await
 }
 
-fn gpu_usage_recorded_since(
+/// When the archive first stored a GPU row and a coverage row (#3169).
+fn gpu_recording(connection: &Connection) -> Result<GpuRecording, NativeDatabaseError> {
+  Ok(GpuRecording {
+    rows_since: earliest_stamp(connection, "PROCESS_GPU_STATS")?,
+    coverage_since: earliest_stamp(connection, "PROCESS_GPU_COVERAGE")?,
+  })
+}
+
+fn earliest_stamp(
   connection: &Connection,
-) -> Result<Option<String>, NativeDatabaseError> {
+  table: &'static str,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, NativeDatabaseError> {
   // An aggregate always yields one row; it is NULL for an empty table.
-  connection
-    .query_row("SELECT MIN(timestamp) FROM PROCESS_GPU_STATS", [], |row| {
+  let stamp = connection
+    .query_row(&format!("SELECT MIN(timestamp) FROM {table}"), [], |row| {
       row.get::<_, Option<String>>(0)
     })
     .map_err(|error| {
       NativeDatabaseError::duckdb("read when process GPU usage was first recorded", error)
-    })
+    })?;
+  stamp
+    .as_deref()
+    .map(|stamp| datetime(table, "timestamp", stamp))
+    .transpose()
 }
 
 /// The name-minutes in the range that could count, summed per stamp and name.
@@ -90,6 +100,9 @@ fn gpu_usage_recorded_since(
 /// sum and its longest coverage: over the whole interval they give the
 /// minute's average, comparable to `cpu_usage`, and over the coverage the
 /// figure Process Insight shows.
+///
+/// A `PROCESS_GPU_COVERAGE` row under the same stamp says collection covered
+/// the minute, so a name without a GPU row in it used no GPU (#3169).
 fn high_load_name_minutes(
   connection: &Connection,
   start: &str,
@@ -98,7 +111,8 @@ fn high_load_name_minutes(
   let mut statement = connection
     .prepare(
       "SELECT cpu.timestamp, cpu.process_name, cpu.cpu_usage,
-         gpu.gpu_weighted, gpu.gpu_covered_seconds
+         gpu.gpu_weighted, gpu.gpu_covered_seconds,
+         coverage.timestamp IS NOT NULL AS gpu_collected
        FROM (
          SELECT timestamp, process_name, SUM(cpu_usage) AS cpu_usage
          FROM PROCESS_STATS
@@ -114,6 +128,8 @@ fn high_load_name_minutes(
          GROUP BY timestamp, process_name
        ) AS gpu
          ON gpu.timestamp = cpu.timestamp AND gpu.process_name = cpu.process_name
+       LEFT JOIN PROCESS_GPU_COVERAGE AS coverage
+         ON coverage.timestamp = cpu.timestamp
        WHERE cpu.cpu_usage >= ? OR gpu.gpu_weighted / ? >= ?",
     )
     .map_err(|error| {
@@ -137,6 +153,7 @@ fn high_load_name_minutes(
           row.get::<_, f64>(2)?,
           row.get::<_, Option<f64>>(3)?,
           row.get::<_, Option<f64>>(4)?,
+          row.get::<_, bool>(5)?,
         ))
       },
     )
@@ -148,7 +165,14 @@ fn high_load_name_minutes(
   rows
     .into_iter()
     .map(
-      |(stamp, process_name, cpu_usage, gpu_weighted, gpu_covered_seconds)| {
+      |(
+        stamp,
+        process_name,
+        cpu_usage,
+        gpu_weighted,
+        gpu_covered_seconds,
+        gpu_collected,
+      )| {
         Ok(NameMinute {
           at: datetime("PROCESS_STATS", "timestamp", &stamp)?,
           stamp,
@@ -160,6 +184,7 @@ fn high_load_name_minutes(
               covered_seconds,
             },
           ),
+          gpu_collected,
         })
       },
     )

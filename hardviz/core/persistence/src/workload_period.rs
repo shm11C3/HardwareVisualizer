@@ -8,8 +8,10 @@
 //!   name, summed, used at least [`PROCESS_CPU_THRESHOLD_PERCENT`] of the
 //!   whole CPU or [`PROCESS_GPU_THRESHOLD_PERCENT`] GPU. Summing by name is
 //!   what lets a parallel compile (many `rustc` or `cl` processes) or a
-//!   multi-process application count. Before per-process GPU usage was first
-//!   recorded only the CPU can make a minute count.
+//!   multi-process application count. Only the CPU can make a minute count
+//!   when the minute's GPU use is unknown: before per-process GPU usage was
+//!   first recorded, or, once the archive records collection coverage
+//!   (`PROCESS_GPU_COVERAGE`, #3169), in a minute collection did not cover.
 //! - **A period** joins one name's high-load minutes while each gap between
 //!   them is at most [`MAX_GAP_MINUTES`], across process restarts, and keeps
 //!   the run once it holds [`MIN_HIGH_LOAD_MINUTES`].
@@ -124,8 +126,10 @@ pub struct WorkloadPeriod {
   /// left out, not counted as zero, and `recorded_minutes` counts the minutes
   /// that had one.
   pub process_gpu_usage: MetricSummary,
-  /// Per-process GPU usage was being recorded for the whole period. When it
-  /// was not, CPU alone could make a minute count.
+  /// The GPU use of every high-load minute in the period is known: GPU usage
+  /// was being recorded, and per-process collection covered the minute
+  /// (#3169). When it was not, CPU alone could make a minute count, and a
+  /// minute without a GPU row may have used the GPU unseen.
   pub gpu_usage_recorded: bool,
   /// Names of other periods that overlap this one in time. Machine-wide
   /// readings in an overlap belong to no single name.
@@ -152,7 +156,9 @@ pub async fn workload_periods(
 }
 
 #[cfg(feature = "duckdb-archive")]
-pub(crate) use detection::{DetectedPeriod, GpuMinute, NameMinute, detect_periods};
+pub(crate) use detection::{
+  DetectedPeriod, GpuMinute, GpuRecording, NameMinute, detect_periods,
+};
 
 /// Detection runs only where a native database can be read.
 #[cfg(feature = "duckdb-archive")]
@@ -185,6 +191,9 @@ mod detection {
     pub(crate) cpu_usage: f64,
     /// The name's GPU readings in the minute, `None` when it has no GPU row.
     pub(crate) gpu: Option<GpuMinute>,
+    /// The minute has a `PROCESS_GPU_COVERAGE` row: per-process GPU collection
+    /// read at least one process in it (#3169).
+    pub(crate) gpu_collected: bool,
   }
 
   /// One name's GPU readings in one archive minute.
@@ -248,6 +257,35 @@ mod detection {
     }
   }
 
+  /// When per-process GPU usage was recorded, as the archive shows it.
+  #[derive(Debug, Clone, Copy, Default, PartialEq)]
+  pub(crate) struct GpuRecording {
+    /// The earliest `PROCESS_GPU_STATS` row.
+    pub(crate) rows_since: Option<DateTime<Utc>>,
+    /// The earliest `PROCESS_GPU_COVERAGE` row (#3169).
+    pub(crate) coverage_since: Option<DateTime<Utc>>,
+  }
+
+  impl GpuRecording {
+    /// Whether the name's GPU use in the minute is known, so that a minute
+    /// without a GPU row means it used none.
+    ///
+    /// From the first coverage row on, a minute is known only when collection
+    /// covered it, so a collection outage stays unknown instead of reading as
+    /// zero. Before it, the archive recorded no coverage, and every minute from
+    /// the first GPU row on counts as known, the rule those minutes were
+    /// always read by. A minute with a GPU row is known either way.
+    pub(crate) fn known(&self, minute: &NameMinute) -> bool {
+      if minute.gpu.is_some() {
+        return true;
+      }
+      match self.coverage_since {
+        Some(since) if minute.at >= since => minute.gpu_collected,
+        _ => self.rows_since.is_some_and(|since| minute.at >= since),
+      }
+    }
+  }
+
   /// Whether a name's summed usage makes its minute count.
   pub(crate) fn is_high_load(cpu_usage: f64, gpu_usage: Option<f64>) -> bool {
     cpu_usage >= PROCESS_CPU_THRESHOLD_PERCENT
@@ -257,19 +295,18 @@ mod detection {
   /// Turn name-minutes into Workload Periods, oldest first, each carrying the
   /// names of the periods it overlaps.
   ///
-  /// For the high-load test only, a minute from `gpu_recorded_since` on without
-  /// a GPU row for the name counts as zero GPU; before it only the CPU counts.
-  /// The GPU summary itself leaves minutes without a row out.
+  /// For the high-load test only, a minute whose GPU use is known
+  /// ([`GpuRecording::known`]) and that has no GPU row for the name counts as
+  /// zero GPU; in any other minute only the CPU counts. The GPU summary itself
+  /// leaves minutes without a row out.
   pub(crate) fn detect_periods(
     minutes: Vec<NameMinute>,
-    gpu_recorded_since: Option<DateTime<Utc>>,
+    recording: GpuRecording,
   ) -> Vec<DetectedPeriod> {
-    let gpu_recorded_at =
-      |at: DateTime<Utc>| gpu_recorded_since.is_some_and(|since| at >= since);
-
     let mut by_name: BTreeMap<String, Vec<NameMinute>> = BTreeMap::new();
     for minute in minutes {
-      let gpu_usage = gpu_recorded_at(minute.at)
+      let gpu_usage = recording
+        .known(&minute)
         .then(|| minute.gpu.map_or(0.0, GpuMinute::minute_usage));
       if is_high_load(minute.cpu_usage, gpu_usage) {
         by_name
@@ -291,12 +328,12 @@ mod detection {
           periods.extend(close_run(
             &process_name,
             std::mem::take(&mut run),
-            &gpu_recorded_at,
+            recording,
           ));
         }
         run.push(minute);
       }
-      periods.extend(close_run(&process_name, run, &gpu_recorded_at));
+      periods.extend(close_run(&process_name, run, recording));
     }
 
     periods.sort_by(|a, b| (a.start, &a.process_name).cmp(&(b.start, &b.process_name)));
@@ -313,7 +350,7 @@ mod detection {
   fn close_run(
     process_name: &str,
     run: Vec<NameMinute>,
-    gpu_recorded_at: &impl Fn(DateTime<Utc>) -> bool,
+    recording: GpuRecording,
   ) -> Option<DetectedPeriod> {
     let count = u32::try_from(run.len()).unwrap_or(u32::MAX);
     if count < MIN_HIGH_LOAD_MINUTES {
@@ -330,7 +367,7 @@ mod detection {
       high_load_minutes: count,
       process_cpu_usage: summarize(run.iter().map(|minute| Some(minute.cpu_usage))),
       process_gpu_usage: summarize_gpu(run.iter().filter_map(|minute| minute.gpu)),
-      gpu_usage_recorded: gpu_recorded_at(first.at),
+      gpu_usage_recorded: run.iter().all(|minute| recording.known(minute)),
       overlapping_process_names: Vec::new(),
     })
   }
@@ -424,6 +461,16 @@ mod tests {
         weighted: usage * covered_seconds,
         covered_seconds,
       }),
+      gpu_collected: false,
+    }
+  }
+
+  /// An archive written before GPU coverage was recorded, whose first GPU row
+  /// is at `since`.
+  fn rows_since(since: DateTime<Utc>) -> GpuRecording {
+    GpuRecording {
+      rows_since: Some(since),
+      coverage_since: None,
     }
   }
 
@@ -444,13 +491,13 @@ mod tests {
 
   #[test]
   fn five_high_load_minutes_make_a_period_and_four_do_not() {
-    let periods = detect_periods(busy("game.exe", 0, 5), None);
+    let periods = detect_periods(busy("game.exe", 0, 5), GpuRecording::default());
     assert_eq!(periods.len(), 1);
     assert_eq!(periods[0].high_load_minutes, 5);
     assert_eq!(periods[0].start, at_minute(-1));
     assert_eq!(periods[0].end, at_minute(4));
 
-    assert!(detect_periods(busy("game.exe", 0, 4), None).is_empty());
+    assert!(detect_periods(busy("game.exe", 0, 4), GpuRecording::default()).is_empty());
   }
 
   #[test]
@@ -458,7 +505,7 @@ mod tests {
     // Minutes 0-4 busy, 5-9 quiet, 10-14 busy: one period.
     let mut joined = busy("game.exe", 0, 5);
     joined.extend(busy("game.exe", 10, 5));
-    let periods = detect_periods(joined, None);
+    let periods = detect_periods(joined, GpuRecording::default());
     assert_eq!(periods.len(), 1);
     assert_eq!(periods[0].high_load_minutes, 10);
     assert_eq!(periods[0].end, at_minute(14));
@@ -466,7 +513,7 @@ mod tests {
     // One more quiet minute splits it.
     let mut split = busy("game.exe", 0, 5);
     split.extend(busy("game.exe", 11, 5));
-    assert_eq!(detect_periods(split, None).len(), 2);
+    assert_eq!(detect_periods(split, GpuRecording::default()).len(), 2);
   }
 
   #[test]
@@ -476,14 +523,14 @@ mod tests {
     late.at += Duration::seconds(20);
     minutes.push(late);
     minutes.extend(busy("game.exe", 11, 4));
-    assert_eq!(detect_periods(minutes, None).len(), 1);
+    assert_eq!(detect_periods(minutes, GpuRecording::default()).len(), 1);
   }
 
   #[test]
   fn quiet_minutes_neither_count_nor_extend_a_period() {
     let mut minutes = busy("game.exe", 0, 5);
     minutes.push(minute("game.exe", 5, 10.0, None));
-    let periods = detect_periods(minutes, None);
+    let periods = detect_periods(minutes, GpuRecording::default());
     assert_eq!(periods[0].high_load_minutes, 5);
     assert_eq!(periods[0].end, at_minute(4));
   }
@@ -493,7 +540,7 @@ mod tests {
     let mut minutes = busy("game.exe", 0, 10);
     minutes.extend(busy("obs64.exe", 5, 10));
     minutes.extend(busy("rustc", 60, 5));
-    let periods = detect_periods(minutes, None);
+    let periods = detect_periods(minutes, GpuRecording::default());
 
     let names: Vec<&str> = periods.iter().map(|p| p.process_name.as_str()).collect();
     assert_eq!(names, ["game.exe", "obs64.exe", "rustc"]);
@@ -508,9 +555,9 @@ mod tests {
     // GPU-bound minutes before recording began carry no GPU row at all.
     let before: Vec<NameMinute> =
       (0..5).map(|m| minute("game.exe", m, 5.0, None)).collect();
-    assert!(detect_periods(before, Some(since)).is_empty());
+    assert!(detect_periods(before, rows_since(since)).is_empty());
 
-    let periods = detect_periods(busy("game.exe", 0, 5), Some(since));
+    let periods = detect_periods(busy("game.exe", 0, 5), rows_since(since));
     assert!(!periods[0].gpu_usage_recorded);
     assert_eq!(periods[0].process_gpu_usage, MetricSummary::default());
   }
@@ -524,7 +571,7 @@ mod tests {
     // CPU-bound minute without a GPU row: it counts by CPU, and the GPU
     // summary leaves it out rather than reading it as zero.
     minutes.push(minute("game.exe", 4, 40.0, None));
-    let periods = detect_periods(minutes, Some(since));
+    let periods = detect_periods(minutes, rows_since(since));
 
     assert_eq!(periods.len(), 1);
     assert!(periods[0].gpu_usage_recorded);
@@ -553,7 +600,7 @@ mod tests {
     let half_covered: Vec<NameMinute> = (0..5)
       .map(|m| minute("game.exe", m, 5.0, Some((80.0, 30.0))))
       .collect();
-    let periods = detect_periods(half_covered, Some(since));
+    let periods = detect_periods(half_covered, rows_since(since));
     assert_eq!(periods.len(), 1);
     // Shown the way Process Insight shows it: usage while covered.
     assert_eq!(
@@ -569,14 +616,91 @@ mod tests {
     let burst: Vec<NameMinute> = (0..5)
       .map(|m| minute("game.exe", m, 5.0, Some((80.0, 10.0))))
       .collect();
-    assert!(detect_periods(burst, Some(since)).is_empty());
+    assert!(detect_periods(burst, rows_since(since)).is_empty());
   }
 
   #[test]
   fn a_period_crossing_the_start_of_gpu_recording_is_not_wholly_recorded() {
-    let periods = detect_periods(busy("game.exe", 0, 10), Some(at_minute(5)));
+    let periods = detect_periods(busy("game.exe", 0, 10), rows_since(at_minute(5)));
     assert_eq!(periods.len(), 1);
     assert!(!periods[0].gpu_usage_recorded);
+  }
+
+  /// `minute` with a `PROCESS_GPU_COVERAGE` row.
+  fn collected(minute: NameMinute) -> NameMinute {
+    NameMinute {
+      gpu_collected: true,
+      ..minute
+    }
+  }
+
+  #[test]
+  fn a_collected_minute_without_a_gpu_row_is_zero_gpu() {
+    let recording = GpuRecording {
+      rows_since: Some(at_minute(0)),
+      coverage_since: Some(at_minute(0)),
+    };
+    let minutes = busy("compiler", 0, 5).into_iter().map(collected).collect();
+
+    let periods = detect_periods(minutes, recording);
+
+    assert_eq!(periods.len(), 1);
+    assert!(periods[0].gpu_usage_recorded);
+    assert_eq!(periods[0].process_gpu_usage, MetricSummary::default());
+  }
+
+  #[test]
+  fn a_minute_collection_did_not_cover_is_unknown_not_zero() {
+    let recording = GpuRecording {
+      rows_since: Some(at_minute(0)),
+      coverage_since: Some(at_minute(0)),
+    };
+    // A CPU-bound run in which GPU collection stopped for minute 2.
+    let minutes = busy("compiler", 0, 5)
+      .into_iter()
+      .map(|minute| {
+        if minute.at == at_minute(2) {
+          minute
+        } else {
+          collected(minute)
+        }
+      })
+      .collect();
+
+    let periods = detect_periods(minutes, recording);
+
+    assert_eq!(periods.len(), 1, "the CPU still makes every minute count");
+    assert!(
+      !periods[0].gpu_usage_recorded,
+      "the outage minute must not read as measured zero GPU"
+    );
+
+    // A minute with a GPU row is known even if its coverage row is missing.
+    let with_row = vec![minute("game.exe", 0, 5.0, Some((60.0, 60.0)))];
+    let mut minutes: Vec<NameMinute> =
+      busy("game.exe", 1, 4).into_iter().map(collected).collect();
+    minutes.extend(with_row);
+    assert!(detect_periods(minutes, recording)[0].gpu_usage_recorded);
+  }
+
+  #[test]
+  fn minutes_before_coverage_was_recorded_keep_the_earlier_rule() {
+    // GPU rows from minute 0, coverage rows only from minute 10: minutes 0-4
+    // were archived before coverage existed, so a minute without a GPU row
+    // there still reads as zero GPU.
+    let recording = GpuRecording {
+      rows_since: Some(at_minute(0)),
+      coverage_since: Some(at_minute(10)),
+    };
+    let periods = detect_periods(busy("compiler", 0, 5), recording);
+    assert!(periods[0].gpu_usage_recorded);
+
+    // Before the first GPU row only the CPU counts, as before.
+    let recording = GpuRecording {
+      rows_since: Some(at_minute(3)),
+      coverage_since: Some(at_minute(10)),
+    };
+    assert!(!detect_periods(busy("compiler", 0, 5), recording)[0].gpu_usage_recorded);
   }
 
   #[test]

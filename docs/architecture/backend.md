@@ -563,9 +563,12 @@ minute without a reading instead of counting it as zero. The
 native read then takes each period's machine-wide readings from
 `DATA_ARCHIVE` and `GPU_DATA_ARCHIVE` between the stored stamps of its first
 and last minute, in the same read transaction. Because the GPU family is
-native-only, so is this read. Before per-process GPU usage was first
-recorded, CPU usage alone can make a minute count, and each period says
-whether GPU usage was recorded for all of it. A period inherits Process
+native-only, so is this read. In a minute whose GPU use is unknown, CPU usage
+alone can make it count, and each period says whether the GPU use of all its
+minutes was known. A minute is unknown before per-process GPU usage was first
+recorded and, from the first `PROCESS_GPU_COVERAGE` row on, when it has no
+coverage row; minutes archived before coverage existed keep the earlier rule,
+under which every minute from the first GPU row on is known. A period inherits Process
 Insight's limits: it is an observation at minute resolution, not a process
 lifetime, and the summed usage covers only the archived top processes.
 

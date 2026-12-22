@@ -5,7 +5,7 @@
 //! The joining rules themselves are unit-tested beside
 //! `hardviz_persistence::workload_period`; this proves the reads: per-name
 //! summing across processes, the coverage-weighted GPU minute, the start of
-//! GPU recording, and the machine-wide readings selected by each period's own
+//! GPU recording, the minutes GPU collection did not cover (#3169), and the machine-wide readings selected by each period's own
 //! stored stamps.
 
 mod native_support;
@@ -110,6 +110,7 @@ async fn write_minute(
   offset: i64,
   processes: Vec<ProcessStatData>,
   gpu_rows: Vec<ProcessGpuStatData>,
+  gpu_collected_seconds: f64,
 ) {
   let at = minute(offset);
   data_archive::insert(database, NativeCancellation::new(), machine(offset), at)
@@ -123,9 +124,15 @@ async fn write_minute(
   process_stats::insert(database, NativeCancellation::new(), processes, at)
     .await
     .unwrap();
-  process_gpu_stats::insert(database, NativeCancellation::new(), gpu_rows, 0.0, at)
-    .await
-    .unwrap();
+  process_gpu_stats::insert(
+    database,
+    NativeCancellation::new(),
+    gpu_rows,
+    gpu_collected_seconds,
+    at,
+  )
+  .await
+  .unwrap();
 }
 
 async fn select(database: &NativeDatabase) -> WorkloadPeriods {
@@ -171,6 +178,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
         gpu_usage: 80.0,
         covered_seconds: 30.0,
       }],
+      60.0,
     )
     .await;
   }
@@ -186,6 +194,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
         process(201, "rustc", cpu_usage),
       ],
       Vec::new(),
+      60.0,
     )
     .await;
   }
@@ -247,8 +256,79 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
       recorded_minutes: 6,
     }
   );
-  // GPU was being recorded, but rustc had no GPU reading: not recorded, as
-  // Process Insight shows it, rather than zero.
+  // Collection covered every minute and rustc had no GPU reading, so it used
+  // no GPU. The summary still shows no reading, as Process Insight does,
+  // rather than a figure of zero.
+  assert!(compile.gpu_usage_recorded);
   assert_eq!(compile.process_gpu_usage, MetricSummary::default());
+  database.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_gpu_collection_outage_is_not_read_as_zero_gpu() {
+  let directory = tempfile::tempdir().unwrap();
+  let database = open_database(directory.path()).await;
+
+  // A renderer's GPU row starts GPU recording and coverage at minute 0.
+  write_minute(
+    &database,
+    0,
+    vec![process(100, "renderer", 1.0)],
+    vec![ProcessGpuStatData {
+      pid: 100,
+      process_name: "renderer".to_owned(),
+      gpu_usage: 50.0,
+      covered_seconds: 60.0,
+    }],
+    60.0,
+  )
+  .await;
+  // A CPU-bound encoder runs from minute 10 to 19. GPU collection read nothing
+  // in minutes 13 and 14, so its GPU use there is unknown.
+  for offset in 10..20 {
+    let collected_seconds = if (13..15).contains(&offset) {
+      0.0
+    } else {
+      60.0
+    };
+    write_minute(
+      &database,
+      offset,
+      vec![process(300, "encoder", 40.0)],
+      Vec::new(),
+      collected_seconds,
+    )
+    .await;
+  }
+  // A CPU-bound compile from minute 30, with collection covering every minute.
+  for offset in 30..35 {
+    write_minute(
+      &database,
+      offset,
+      vec![process(400, "compiler", 40.0)],
+      Vec::new(),
+      60.0,
+    )
+    .await;
+  }
+
+  let periods = select(&database).await;
+
+  let encoder = periods
+    .periods
+    .iter()
+    .find(|period| period.process_name == "encoder")
+    .unwrap();
+  assert_eq!(encoder.high_load_minutes, 10);
+  assert!(
+    !encoder.gpu_usage_recorded,
+    "the outage minutes must not read as measured zero GPU"
+  );
+  let compiler = periods
+    .periods
+    .iter()
+    .find(|period| period.process_name == "compiler")
+    .unwrap();
+  assert!(compiler.gpu_usage_recorded);
   database.close().await.unwrap();
 }
