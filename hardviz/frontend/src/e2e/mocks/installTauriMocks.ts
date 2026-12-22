@@ -249,10 +249,7 @@ type DatabaseConversionScenario =
   | "actionRequired"
   | null;
 type CoolingObservationOverride =
-  | "notComparable"
-  | "sustainedMildRise"
-  | "sustainedLargeRise"
-  | null;
+  "notComparable" | "sustainedMildRise" | "sustainedLargeRise" | null;
 type TauriInternalsWindow = Window & {
   __TAURI_INTERNALS__?: {
     runCallback?: (id: number, data: unknown) => void;

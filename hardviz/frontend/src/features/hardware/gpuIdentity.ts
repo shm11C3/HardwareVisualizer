@@ -32,8 +32,7 @@ export const asLiveGpuId = (id: string): LiveGpuId => id as LiveGpuId;
  * to `live` once the stream names the adapter.
  */
 export type GpuSelection =
-  | { kind: "live"; id: LiveGpuId }
-  | { kind: "unresolved"; id: string };
+  { kind: "live"; id: LiveGpuId } | { kind: "unresolved"; id: string };
 
 export const liveGpuSelection = (id: LiveGpuId): GpuSelection => ({
   kind: "live",

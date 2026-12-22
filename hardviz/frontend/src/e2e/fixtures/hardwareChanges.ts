@@ -206,9 +206,7 @@ export const baselinePeriodsAnswer = (
  * (`?hardwareChangeAmbient=`): none by default, one source on both sides, or
  * a different source on each side. */
 export type HardwareChangeAmbientScenario =
-  | "none"
-  | "sameSource"
-  | "sourceDiffers";
+  "none" | "sameSource" | "sourceDiffers";
 
 /** Recorded days in a full window, as Core's
  * `HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS`. */

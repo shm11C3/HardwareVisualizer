@@ -1,8 +1,2 @@
 export type InsightType =
-  | "main"
-  | "cooling"
-  | "storage"
-  | "gpu"
-  | "process"
-  | "workload"
-  | "snapshot";
+  "main" | "cooling" | "storage" | "gpu" | "process" | "workload" | "snapshot";

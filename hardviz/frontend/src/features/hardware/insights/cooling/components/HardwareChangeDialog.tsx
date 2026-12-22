@@ -50,10 +50,7 @@ type Available = {
 
 /** Why the last save or delete did not happen, as translated copy keys. */
 type WriteFailure =
-  | "saveFailed"
-  | "deleteFailed"
-  | "notFound"
-  | "needsNativeDatabase";
+  "saveFailed" | "deleteFailed" | "notFound" | "needsNativeDatabase";
 
 const PREFIX = "pages.insights.cooling.hardwareChange";
 

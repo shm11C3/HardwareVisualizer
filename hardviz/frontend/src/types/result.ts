@@ -1,6 +1,5 @@
 export type Result<T, E> =
-  | { status: "ok"; data: T }
-  | { status: "error"; error: E };
+  { status: "ok"; data: T } | { status: "error"; error: E };
 
 export const isResult = <T, E>(unknown: unknown): unknown is Result<T, E> => {
   if (typeof unknown !== "object" || unknown === null) {

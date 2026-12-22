@@ -78,8 +78,7 @@ export const hardwareChangeComparisonsAtom = createSharedRead<
  * an existing record. UI-local state, never a preference.
  */
 export type HardwareChangeDialogTarget =
-  | { mode: "record" }
-  | { mode: "edit"; change: HardwareChange };
+  { mode: "record" } | { mode: "edit"; change: HardwareChange };
 
 /**
  * An open dialog: its target, and which opening it is. A save that lands

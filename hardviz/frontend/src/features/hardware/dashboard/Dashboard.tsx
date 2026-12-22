@@ -38,13 +38,7 @@ import { useSortableDashboard } from "./hooks/useSortableDashboard";
 import type { DashboardItemType } from "./types/dashboardItem";
 
 type DataTypeKey =
-  | "cpu"
-  | "memory"
-  | "storage"
-  | "gpu"
-  | "network"
-  | "process"
-  | "motherboard";
+  "cpu" | "memory" | "storage" | "gpu" | "network" | "process" | "motherboard";
 
 export const Dashboard = () => {
   const { hardwareInfo, inventoryLoadFailed } = useHardwareInfoAtom();

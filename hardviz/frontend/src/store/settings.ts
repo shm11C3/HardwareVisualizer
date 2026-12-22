@@ -80,8 +80,7 @@ export const navigationMutationPendingAtom = atom(false);
  * setting (`"hardwareArchive.retentionDays"`).
  */
 export type SettingWriteAction =
-  | keyof ClientSettings
-  | `${keyof ClientSettings}.${string}`;
+  keyof ClientSettings | `${keyof ClientSettings}.${string}`;
 
 /**
  * Failed Application Preference writes, held per action. The value is the
