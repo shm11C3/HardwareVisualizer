@@ -26,7 +26,7 @@ export const useKeydown = ({
     };
 
     const handleKeyDown = async (event: KeyboardEvent) => {
-      if (event.key === "F11") handleDecoration();
+      if (event.key === "F11") void handleDecoration();
     };
 
     window.addEventListener("keydown", handleKeyDown, { passive: true });

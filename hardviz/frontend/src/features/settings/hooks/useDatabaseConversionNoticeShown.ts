@@ -36,21 +36,34 @@ export const useDatabaseConversionNoticeShown = (): [
     }
     loadStarted.current = true;
 
-    (async () => {
-      const store = await getStoreInstance();
-      const stored = (await store.has(
-        DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY,
-      ))
-        ? await store.get<boolean>(DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY)
-        : null;
+    const load = async () => {
+      let stored: boolean | null | undefined = null;
 
-      if (stored == null) {
-        await store.set(DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY, false);
-        await store.save();
+      try {
+        const store = await getStoreInstance();
+        if (await store.has(DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY)) {
+          stored = await store.get<boolean>(
+            DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY,
+          );
+        }
+
+        if (stored == null) {
+          await store.set(DATABASE_CONVERSION_NOTICE_SHOWN_STORE_KEY, false);
+          await store.save();
+        }
+      } catch (error) {
+        // A failed store read must still settle, as in `useTauriStore`:
+        // staying pending would hide the notice for the whole session.
+        console.error(
+          "Failed to read whether the conversion notice was shown:",
+          error,
+        );
       }
 
       setShownAtom(stored ?? false);
-    })();
+    };
+
+    void load();
   }, [shown, setShownAtom]);
 
   const setShown = async (value: boolean) => {

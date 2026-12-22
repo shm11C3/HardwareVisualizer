@@ -65,7 +65,7 @@ export const useTauriStore = <T>(
       setIsPending(false);
     };
 
-    fetchValue();
+    void fetchValue();
 
     return () => {
       isCancelled = true;

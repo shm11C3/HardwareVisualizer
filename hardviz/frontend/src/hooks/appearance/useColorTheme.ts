@@ -24,13 +24,13 @@ export const useColorTheme = (theme: Theme) => {
   }, []);
 
   useEffect(() => {
-    getCurrentWindow()
+    void getCurrentWindow()
       .theme()
       .then((t) => setSystemTheme(t === "dark" ? "dark" : "light"));
 
     const cleanup = listenTheme();
     return () => {
-      cleanup.then((f) => f());
+      void cleanup.then((f) => f());
     };
   }, [listenTheme]);
 

@@ -23,7 +23,7 @@ export const AboutSection = ({
   const [surveyFailed, setSurveyFailed] = useState(false);
 
   useEffect(() => {
-    getVersion().then((v) => setVersion(v));
+    void getVersion().then((v) => setVersion(v));
   }, []);
 
   // Read the version at click time so an early click still carries it.

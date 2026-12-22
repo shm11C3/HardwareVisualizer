@@ -34,13 +34,13 @@ export const BurnInShiftOptionInputs = () => {
     inputValue: string,
   ) => {
     if (inputValue === "") {
-      updateBurnInShiftOption(field, null);
+      void updateBurnInShiftOption(field, null);
       return;
     }
 
     const numValue = Number(inputValue);
     if (!Number.isNaN(numValue)) {
-      updateBurnInShiftOption(field, numValue);
+      void updateBurnInShiftOption(field, numValue);
     }
   };
 
@@ -48,7 +48,7 @@ export const BurnInShiftOptionInputs = () => {
     const currentAmplitude = settings.burnInShiftOptions?.amplitudePx || [0, 0];
 
     if (inputValue === "") {
-      updateBurnInShiftOption("amplitudePx", null);
+      void updateBurnInShiftOption("amplitudePx", null);
       return;
     }
 
@@ -56,7 +56,7 @@ export const BurnInShiftOptionInputs = () => {
     if (!Number.isNaN(numValue)) {
       const newAmplitude: [number, number] = [...currentAmplitude];
       newAmplitude[axis] = numValue;
-      updateBurnInShiftOption("amplitudePx", newAmplitude);
+      void updateBurnInShiftOption("amplitudePx", newAmplitude);
     }
   };
 

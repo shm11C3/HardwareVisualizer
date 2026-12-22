@@ -80,7 +80,7 @@ export const useBackgroundImage = () => {
 
       clearFailure("upload");
       updateSettingAtom("selectedBackgroundImg", fileId.data);
-      initBackgroundImages();
+      void initBackgroundImages();
       return true;
     } catch (err) {
       recordFailure("upload", err);
@@ -150,7 +150,7 @@ export const useBackgroundImageList = () => {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: This effect runs only once to initialize the background images
   useEffect(() => {
-    initBackgroundImages();
+    void initBackgroundImages();
   }, []);
 
   return { backgroundImageList, initBackgroundImages, setBackgroundImageList };
