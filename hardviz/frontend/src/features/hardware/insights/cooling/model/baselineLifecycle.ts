@@ -13,8 +13,7 @@ type EstablishingLifecycle = {
 type EstablishedLifecycle = { status: "established" };
 
 export type BaselineLifecycleSource =
-  | EstablishingLifecycle
-  | EstablishedLifecycle;
+  EstablishingLifecycle | EstablishedLifecycle;
 
 export type BaselineLifecycleState =
   /** Not fetched yet. */

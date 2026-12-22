@@ -25,9 +25,7 @@ export const counterSignals = [
 export type CurrentValueSignal = (typeof currentValueSignals)[number];
 export type CounterSignal = (typeof counterSignals)[number];
 export type StorageSignal =
-  | "percentageUsed"
-  | CurrentValueSignal
-  | CounterSignal;
+  "percentageUsed" | CurrentValueSignal | CounterSignal;
 
 /** Every signal Storage Insight shows, in display order. */
 const displayedSignals: StorageSignal[] = [

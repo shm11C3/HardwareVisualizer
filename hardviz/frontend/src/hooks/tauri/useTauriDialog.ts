@@ -9,12 +9,7 @@ import { useTranslation } from "react-i18next";
 
 type Kind = "info" | "warning" | "error";
 type TitleType =
-  | "info"
-  | "confirm"
-  | "success"
-  | "warning"
-  | "error"
-  | "unexpected";
+  "info" | "confirm" | "success" | "warning" | "error" | "unexpected";
 
 export const useTauriDialog = () => {
   const { t } = useTranslation();

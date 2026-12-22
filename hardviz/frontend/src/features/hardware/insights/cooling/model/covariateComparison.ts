@@ -33,11 +33,7 @@ export type CovariateTag =
   | "atMatchedPower";
 
 export type CovariateFactorKind =
-  | "thermalDelta"
-  | "packagePower"
-  | "fan"
-  | "loadBandShare"
-  | "ambient";
+  "thermalDelta" | "packagePower" | "fan" | "loadBandShare" | "ambient";
 
 export type CovariateRow = {
   key: string;

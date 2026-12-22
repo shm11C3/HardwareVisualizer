@@ -31,10 +31,7 @@ const REPO_URL = "https://github.com/shm11c3/HardwareVisualizer";
 const DOC_BASE = `${REPO_URL}/blob/develop/docs/user`;
 
 export type ProductAnalyticsLinkKey =
-  | "dataContract"
-  | "privacyNotice"
-  | "clientSource"
-  | "serviceSource";
+  "dataContract" | "privacyNotice" | "clientSource" | "serviceSource";
 
 /** Link order is the display order. */
 export const productAnalyticsLinkKeys: readonly ProductAnalyticsLinkKey[] = [
