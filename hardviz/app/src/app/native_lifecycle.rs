@@ -24,6 +24,7 @@
 
 use std::sync::Mutex;
 
+use hardviz_core::utils::sync::lock_unpoisoned;
 use hardviz_persistence::database::native_database::{
   AuthorityFacts, AuthorityInconsistency, AuthorityPaths, AuthorityRecovery,
   AuthorityState, MarkerFacts, NativeDatabase, NativeMetadataFacts,
@@ -549,7 +550,7 @@ impl NativeLifecycleOwner {
   /// The gate value this owner's last transition applied, if any.
   #[cfg(test)]
   fn applied_gate(&self) -> Option<bool> {
-    *self.applied_gate.lock().unwrap()
+    *lock_unpoisoned(&self.applied_gate)
   }
 
   /// Not read anywhere yet outside this module's own tests: the #2136
@@ -558,7 +559,7 @@ impl NativeLifecycleOwner {
   /// land in stacked changes.
   #[allow(dead_code)]
   pub fn state(&self) -> DatabaseLifecycleState {
-    self.state.lock().unwrap().clone()
+    lock_unpoisoned(&self.state).clone()
   }
 
   /// `async` since #2271: after the (synchronous, unchanged) state write,
@@ -622,7 +623,7 @@ impl NativeLifecycleOwner {
     // between (#3069).
     let _transition = self.transitions.lock().await;
     let gate_writable = {
-      let mut guard = self.state.lock().unwrap();
+      let mut guard = lock_unpoisoned(&self.state);
       if predicate(&guard) {
         let was_writable = database_writable(&guard);
         let gate_writable = gate_writable_after_transition(was_writable, &next);
@@ -636,7 +637,7 @@ impl NativeLifecycleOwner {
       hardviz_persistence::database::dispatch::set_writable(gate_writable).await;
       #[cfg(test)]
       {
-        *self.applied_gate.lock().unwrap() = Some(gate_writable);
+        *lock_unpoisoned(&self.applied_gate) = Some(gate_writable);
       }
       true
     } else {
@@ -653,11 +654,11 @@ impl NativeLifecycleOwner {
   // boundary lands.
   #[allow(dead_code)]
   pub fn selected_database(&self) -> Option<NativeDatabase> {
-    self.selected.lock().unwrap().clone()
+    lock_unpoisoned(&self.selected).clone()
   }
 
   pub fn set_selected_database(&self, database: NativeDatabase) {
-    self.selected.lock().unwrap().replace(database);
+    lock_unpoisoned(&self.selected).replace(database);
   }
 
   /// Take (and clear) whatever this owner currently holds, so a caller can
@@ -666,7 +667,7 @@ impl NativeLifecycleOwner {
   /// `native_conversion::adopt_selected_database_via_dispatch`, the `//
   /// #2134 seam:`.
   pub fn take_selected_database(&self) -> Option<NativeDatabase> {
-    self.selected.lock().unwrap().take()
+    lock_unpoisoned(&self.selected).take()
   }
 }
 

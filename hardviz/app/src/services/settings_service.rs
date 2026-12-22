@@ -5,6 +5,7 @@ use crate::services::external_component_guidance_service::normalize_external_com
 use crate::utils;
 use crate::{log_error, log_info};
 use hardviz_core::settings::CoreSettings;
+use hardviz_core::utils::sync::lock_unpoisoned;
 use std::io::Write;
 use std::path::Path;
 
@@ -104,9 +105,7 @@ where
 {
   // A writer that panicked left the file either as it was or fully
   // replaced (the replace is a rename), so the lock guards no broken state.
-  let _guard = SETTINGS_FILE_WRITE
-    .lock()
-    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let _guard = lock_unpoisoned(&SETTINGS_FILE_WRITE);
 
   let mut document = read_existing_settings_document(path)?;
   apply(&mut document)?;

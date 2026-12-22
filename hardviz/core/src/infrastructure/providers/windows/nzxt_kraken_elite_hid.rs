@@ -49,6 +49,7 @@ use crate::infrastructure::providers::nzxt_kraken_elite::{
 };
 use crate::log_warn;
 use crate::models::ExternalSensorDevice;
+use crate::utils::sync::lock_unpoisoned;
 
 /// How often the provider enumerates HID interfaces while it is sampled.
 /// Equal to the retry delay, so a removed cooler disappears and a plugged-in
@@ -138,7 +139,7 @@ impl ExternalSensorDeviceProvider for NzxtKrakenEliteHidProvider {
     for (path, endpoint) in &self.endpoints {
       let reading = if endpoint.qualified {
         let (start_reader, readings) = {
-          let mut control = endpoint.shared.control.lock().unwrap();
+          let mut control = lock_unpoisoned(&endpoint.shared.control);
           (control.request(now), control.publishable(now))
         };
         if start_reader {
@@ -343,7 +344,7 @@ fn spawn_reader(path: String, shared: Arc<Shared>) {
       move || {
         let reason = read_until_closed(&path, &shared);
         let now = unbiased_now().unwrap_or_default();
-        shared.control.lock().unwrap().closed(reason, now);
+        lock_unpoisoned(&shared.control).closed(reason, now);
       }
     });
   if let Err(e) = spawned {
@@ -353,11 +354,7 @@ fn spawn_reader(path: String, shared: Arc<Shared>) {
       Some(e)
     );
     let now = unbiased_now().unwrap_or_default();
-    shared
-      .control
-      .lock()
-      .unwrap()
-      .closed(CloseReason::ReadFailed, now);
+    lock_unpoisoned(&shared.control).closed(CloseReason::ReadFailed, now);
   }
 }
 
@@ -434,7 +431,7 @@ fn read_until_closed(path: &str, shared: &Shared) -> CloseReason {
     }
     let report = &buffer[..(transferred as usize).min(buffer.len())];
     if let Some(set) = session.accept(report, issued, completed) {
-      shared.control.lock().unwrap().store(set);
+      lock_unpoisoned(&shared.control).store(set);
     }
   }
 }
@@ -474,7 +471,7 @@ fn close_reason(
   if shared.stop.load(Ordering::Acquire) {
     return Some(CloseReason::NotRequested);
   }
-  shared.control.lock().unwrap().close_reason(session, now)
+  lock_unpoisoned(&shared.control).close_reason(session, now)
 }
 
 /// Cancels the pending read and waits until the cancellation is observed,

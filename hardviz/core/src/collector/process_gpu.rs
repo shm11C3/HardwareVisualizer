@@ -45,12 +45,8 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-  mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -58,6 +54,7 @@ use crate::collector::HistoryStore;
 use crate::models::ProcessGpuUsageSpan;
 use crate::models::hardware::ProcessInfo;
 use crate::utils::rounding;
+use crate::utils::sync::lock_unpoisoned;
 
 /// Minimum interval between GPU refreshes. Calls inside the window return
 /// the cached reading.

@@ -18,6 +18,7 @@ use hardviz_core::external_component_setup::{
 use hardviz_core::models::ExternalComponent;
 use hardviz_core::platform::factory::PlatformFactory;
 use hardviz_core::platform::traits::{ElevatedProcessRun, ProcessElevationPlatform};
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 use crate::cli::{EXTERNAL_COMPONENT_SETUP_FLAG, component_cli_id};
 use crate::log_warn;
@@ -37,9 +38,7 @@ struct InFlightGuard(DropGuard<ExternalComponent, fn(ExternalComponent)>);
 
 impl InFlightGuard {
   fn acquire(component: ExternalComponent) -> Result<Self, String> {
-    let mut in_flight = IN_FLIGHT
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut in_flight = lock_unpoisoned(&IN_FLIGHT);
     if in_flight.contains(&component) {
       return Err(format!(
         "External Component Setup for {} is already running",
@@ -59,9 +58,7 @@ impl InFlightGuard {
   }
 
   fn release(component: ExternalComponent) {
-    let mut in_flight = IN_FLIGHT
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut in_flight = lock_unpoisoned(&IN_FLIGHT);
     in_flight.retain(|held| *held != component);
   }
 }

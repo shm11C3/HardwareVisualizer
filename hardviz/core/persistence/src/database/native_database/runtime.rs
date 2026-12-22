@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use duckdb::{AccessMode, Connection, OptionalExt, Transaction, params};
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tempfile::TempDir;
 use tokio::sync::{Mutex as AsyncMutex, RwLock, mpsc, oneshot};
 
@@ -88,11 +89,7 @@ impl NativeCancellation {
 
   pub fn cancel(&self) {
     self.inner.cancelled.store(true, Ordering::Release);
-    let interrupt = self
-      .inner
-      .interrupt
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let interrupt = lock_unpoisoned(&self.inner.interrupt);
     if let Some(interrupt) = interrupt.as_ref() {
       interrupt.interrupt();
     }
@@ -1257,9 +1254,7 @@ pub(super) struct OpenClaim {
 impl OpenClaim {
   pub(super) fn acquire(path: &Path) -> Result<Self, NativeDatabaseError> {
     let identity = FileIdentity::of(path)?;
-    let mut open = OPEN_NATIVE_DATABASES
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut open = lock_unpoisoned(&OPEN_NATIVE_DATABASES);
     if !open.insert(identity.clone()) {
       return Err(NativeDatabaseError::AlreadyOpen {
         path: path.to_owned(),
@@ -1287,17 +1282,18 @@ impl OpenClaim {
         message: format!("the open claim does not cover {}", path.display()),
       });
     }
-    Connection::open_with_flags(path, config)
-      .map_err(|error| NativeDatabaseError::duckdb(context, error))
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "this is the claimed open itself: the path was just matched against this claim"
+    )]
+    let connection = Connection::open_with_flags(path, config);
+    connection.map_err(|error| NativeDatabaseError::duckdb(context, error))
   }
 }
 
 impl Drop for OpenClaim {
   fn drop(&mut self) {
-    OPEN_NATIVE_DATABASES
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner())
-      .remove(&self.identity);
+    lock_unpoisoned(&OPEN_NATIVE_DATABASES).remove(&self.identity);
   }
 }
 
@@ -1324,11 +1320,7 @@ fn run_lane(
       break;
     };
     {
-      let mut active = cancellation
-        .inner
-        .interrupt
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+      let mut active = lock_unpoisoned(&cancellation.inner.interrupt);
       if !cancellation.is_cancelled() {
         *active = Some(Arc::clone(&interrupt));
       }
@@ -1340,11 +1332,7 @@ fn run_lane(
     };
     operation(&mut context);
     let healthy = context.healthy;
-    *cancellation
-      .inner
-      .interrupt
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock_unpoisoned(&cancellation.inner.interrupt) = None;
     if !healthy {
       break;
     }

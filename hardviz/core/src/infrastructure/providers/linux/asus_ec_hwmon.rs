@@ -15,10 +15,11 @@ use crate::models::{
   FanSpeedStatus, MotherboardFanSpeed, MotherboardSensorCollection,
   MotherboardSensorSample, MotherboardTemperature, SensorAvailability, SensorSupport,
 };
+use crate::utils::sync::lock_unpoisoned;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const ASUS_VENDOR: &str = "ASUSTeK COMPUTER INC.";
@@ -190,7 +191,7 @@ impl Sampler {
   }
 
   fn lock(&self) -> MutexGuard<'_, SamplerState> {
-    self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    lock_unpoisoned(&self.state)
   }
 
   /// Returns the DMI result directly on a board outside the profiles.

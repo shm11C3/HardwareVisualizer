@@ -3,6 +3,11 @@ name = "perf-monitor"
 version = "0.1.0"
 edition = "2024"
 
+# Clippy finds the root `clippy.toml` from here too, but its method rules point
+# to helpers in crates this standalone tool does not depend on.
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dependencies]
 sysinfo = "0.40.5"
 serde = { version = "1", features = ["derive"] }

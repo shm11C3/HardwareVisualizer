@@ -9,6 +9,7 @@ use hardviz_core::enums::error::PlatformError;
 use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{CpuCcdTemperature, CpuCoreTemperature};
 use hardviz_core::platform::factory::PlatformFactory;
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 ///
 /// Collect hardware information in aggregate
@@ -23,11 +24,7 @@ pub async fn collect_hardware_info(store: &HistoryStore) -> Result<SysInfo, Stri
   let cpu_result = store
     .system()
     .map_err(|error| format!("Failed to initialize system information: {error}"))
-    .and_then(|system| {
-      system
-        .lock()
-        .map_err(|error| format!("HistoryStore.system lock poisoned: {error}"))
-    })
+    .map(lock_unpoisoned)
     .and_then(sysinfo_provider::get_cpu_info);
   let cpu = match cpu_result {
     Ok(v) => Some(v.into()),

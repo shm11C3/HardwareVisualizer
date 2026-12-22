@@ -95,6 +95,10 @@ impl CandidateSink {
     fs::create_dir(&spill_path)
       .map_err(|error| candidate_error("create candidate spill directory", error))?;
     let config = candidate_config(AccessMode::ReadWrite)?;
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "creates the candidate inside the private temporary directory made just above, so no other instance can hold it"
+    )]
     let connection = Connection::open_with_flags(&database_path, config)
       .map_err(|error| candidate_error("open DuckDB candidate", error))?;
     configure_spill(&connection, &spill_path)?;
@@ -255,6 +259,10 @@ impl CandidateSink {
 
     let spill_path = self.directory.path().join("spill");
     let config = candidate_config(AccessMode::ReadOnly)?;
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "reopens the candidate in its private temporary directory, after the only connection to it was dropped"
+    )]
     let reopened = Connection::open_with_flags(&self.database_path, config)
       .map_err(|error| candidate_error("reopen candidate read-only", error))?;
     configure_spill(&reopened, &spill_path)?;

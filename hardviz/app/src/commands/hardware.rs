@@ -11,6 +11,7 @@ use crate::services::external_component_guidance_service::ExternalComponentGuida
 use crate::services::hardware_compatibility_service::{self, ReportEvidenceCache};
 use chrono::{DateTime, SecondsFormat, Utc};
 use hardviz_core::collector::{HistoryStore, ProcessGpuCollector, live_process_list};
+use hardviz_core::utils::sync::lock_unpoisoned;
 use hardviz_persistence::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use std::sync::Arc;
 use tauri::{Manager, command};
@@ -70,12 +71,7 @@ pub fn get_cpu_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> i32 {
 pub async fn get_cpu_detail_temperatures(
   state: tauri::State<'_, settings::AppState>,
 ) -> Result<models::hardware::CpuDetailTemperatures, String> {
-  let temperature_unit = state
-    .settings
-    .lock()
-    .map_err(|_| "settings lock was poisoned".to_string())?
-    .temperature_unit
-    .clone();
+  let temperature_unit = lock_unpoisoned(&state.settings).temperature_unit.clone();
 
   crate::services::hardware_service::fetch_cpu_detail_temperatures(temperature_unit)
     .await
@@ -135,12 +131,7 @@ pub async fn save_hardware_compatibility_report(
 pub async fn get_memory_info_detail(
   state: tauri::State<'_, settings::AppState>,
 ) -> Result<models::hardware::MemoryDetails, String> {
-  let temperature_unit = state
-    .settings
-    .lock()
-    .map_err(|_| "settings lock was poisoned".to_string())?
-    .temperature_unit
-    .clone();
+  let temperature_unit = lock_unpoisoned(&state.settings).temperature_unit.clone();
   crate::services::memory_service::fetch_memory_detail(temperature_unit)
     .await
     .map_err(|error| error.to_string())
@@ -185,7 +176,7 @@ pub async fn get_gpu_temperature(
   use crate::services::gpu_service;
 
   let temperature_unit = {
-    let config = state.settings.lock().unwrap();
+    let config = lock_unpoisoned(&state.settings);
     config.temperature_unit.clone()
   };
 
@@ -384,12 +375,12 @@ pub async fn get_live_storage_health(
 ) -> Result<Vec<models::hardware::LiveStorageHealth>, String> {
   use crate::services::hardware_service;
 
-  let enabled = state.core_settings.lock().unwrap().storage_health.enabled;
+  let enabled = lock_unpoisoned(&state.core_settings).storage_health.enabled;
   if !enabled {
     return Ok(Vec::new());
   }
 
-  let collector = workers.live_storage_health.lock().unwrap().clone();
+  let collector = lock_unpoisoned(&workers.live_storage_health).clone();
   hardware_service::get_live_storage_health(collector)
     .await
     .map(|signals| signals.into_iter().map(Into::into).collect())
@@ -405,13 +396,8 @@ pub async fn get_external_sensor_devices(
 ) -> Result<models::external_sensor_device::ExternalSensorDeviceCollection, String> {
   use crate::services::external_sensor_device_service;
 
-  let temperature_unit = state
-    .settings
-    .lock()
-    .map_err(|_| "settings lock was poisoned".to_string())?
-    .temperature_unit
-    .clone();
-  let collector = workers.external_sensor_devices.lock().unwrap().clone();
+  let temperature_unit = lock_unpoisoned(&state.settings).temperature_unit.clone();
+  let collector = lock_unpoisoned(&workers.external_sensor_devices).clone();
 
   external_sensor_device_service::get_external_sensor_devices(
     collector,
@@ -457,7 +443,7 @@ pub async fn refresh_storage_devices(
   ensure_database_writable(&app)?;
 
   let (retention_days, identity_hash_key) = {
-    let settings = state.core_settings.lock().unwrap();
+    let settings = lock_unpoisoned(&state.core_settings);
     if !settings.storage_health.enabled {
       return Ok(Vec::new());
     }
@@ -465,7 +451,7 @@ pub async fn refresh_storage_devices(
     (settings.storage_health.retention_days, identity_hash_key)
   };
 
-  let collector = workers.live_storage_health.lock().unwrap().clone();
+  let collector = lock_unpoisoned(&workers.live_storage_health).clone();
   let guidance_state = Arc::clone(guidance_state.inner());
   let guidance_sink: hardviz_persistence::ExternalComponentGuidanceSink =
     Arc::new(move |candidates| {

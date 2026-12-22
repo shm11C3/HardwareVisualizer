@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tokio::sync::Notify;
 
 use super::batch::{LocalAggregate, ReportedPeriods, SealedBatch};
@@ -114,7 +115,7 @@ impl AnalyticsService {
   /// Counts an event while consent is effective; otherwise does nothing.
   /// It never fails and never tells the caller whether analytics is on.
   pub(crate) fn record(&self, event: ProductEvent) {
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     if state.consent.is_some() {
       let now = self.ports.clock.now();
       state.aggregate.record(event, now);
@@ -141,7 +142,7 @@ impl AnalyticsService {
     match decision {
       ProductAnalyticsDecision::Declined => {
         {
-          let mut state = self.state.lock().unwrap();
+          let mut state = lock_unpoisoned(&self.state);
           state.generation += 1;
           state.consent = None;
           state.aggregate.clear();
@@ -154,7 +155,7 @@ impl AnalyticsService {
       ProductAnalyticsDecision::Granted => {
         self.persist_decision(decision).await?;
         {
-          let mut state = self.state.lock().unwrap();
+          let mut state = lock_unpoisoned(&self.state);
           // Loaded under the state lock so a concurrent seal's reported
           // day or month cannot be overwritten by an older read.
           let consent = GrantedConsent::from_settings(&self.ports.store.load());
@@ -206,7 +207,7 @@ impl AnalyticsService {
       self.gates.before_admission.pass().await;
 
       let send = {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state);
         if state.generation != generation {
           return;
         }
@@ -226,7 +227,7 @@ impl AnalyticsService {
       #[cfg(test)]
       self.gates.after_delivery.pass().await;
 
-      let mut state = self.state.lock().unwrap();
+      let mut state = lock_unpoisoned(&self.state);
       if state.generation != generation {
         // A stale completion must not repopulate a cleared queue.
         return;
@@ -244,7 +245,7 @@ impl AnalyticsService {
   /// Seals one batch and returns the generation it belongs to.
   async fn seal(&self) -> Option<u64> {
     let (generation, wants_flags) = {
-      let state = self.state.lock().unwrap();
+      let state = lock_unpoisoned(&self.state);
       let consent = state.consent.as_ref()?;
       let today = self.ports.clock.now().date_naive();
       (
@@ -260,7 +261,7 @@ impl AnalyticsService {
       None
     };
 
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     if state.generation != generation {
       return None;
     }
@@ -278,7 +279,7 @@ impl AnalyticsService {
   /// The head batch to send, after dropping heads whose day the Worker
   /// would refuse anyway.
   fn next_batch(&self, generation: u64) -> Option<SealedBatch> {
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     if state.generation != generation {
       return None;
     }
@@ -295,12 +296,12 @@ impl AnalyticsService {
 
   #[cfg(test)]
   fn queued(&self) -> Vec<SealedBatch> {
-    self.state.lock().unwrap().aggregate.queued()
+    lock_unpoisoned(&self.state).aggregate.queued()
   }
 
   #[cfg(test)]
   fn is_admitting(&self) -> bool {
-    self.state.lock().unwrap().consent.is_some()
+    lock_unpoisoned(&self.state).consent.is_some()
   }
 }
 

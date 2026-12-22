@@ -8,6 +8,7 @@ use hardviz_core::collector::HistoryStore;
 use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{MetricsSnapshot, OptionalSensorProviderOutcomes};
 use hardviz_core::platform::factory::PlatformFactory;
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 use tokio::sync::broadcast;
@@ -37,19 +38,19 @@ pub(crate) struct AppConsentStore {
 impl ConsentStore for AppConsentStore {
   fn load(&self) -> ProductAnalyticsSettings {
     let state = self.app.state::<AppState>();
-    let settings = state.settings.lock().unwrap();
+    let settings = lock_unpoisoned(&state.settings);
     settings.product_analytics.clone()
   }
 
   fn persist_decision(&self, decision: ProductAnalyticsDecision) -> Result<(), String> {
     let state = self.app.state::<AppState>();
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
     settings.set_product_analytics_consent(decision)
   }
 
   fn persist_reported_periods(&self, periods: ReportedPeriods) -> Result<(), String> {
     let state = self.app.state::<AppState>();
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
     settings.set_product_analytics_reported_periods(
       periods.day,
       periods.month.map(|month| month.first_day()),
@@ -71,8 +72,8 @@ impl AppFlagSources {
   fn preferences(&self) -> Option<PreferenceFacts> {
     let performance_view = self.performance_view()?;
     let state = self.app.state::<AppState>();
-    let settings = state.settings.lock().unwrap().clone();
-    let core_settings = state.core_settings.lock().unwrap().clone();
+    let settings = lock_unpoisoned(&state.settings).clone();
+    let core_settings = lock_unpoisoned(&state.core_settings).clone();
     Some(PreferenceFacts::from_settings(
       &settings,
       &core_settings,
@@ -103,7 +104,7 @@ impl AppFlagSources {
 
   fn cpu_vendor(&self) -> Option<super::vocabulary::CpuVendor> {
     let store = self.app.state::<Arc<HistoryStore>>();
-    let system = store.system().ok()?.lock().ok()?;
+    let system = lock_unpoisoned(store.system().ok()?);
     let cpu = sysinfo_provider::get_cpu_info(system).ok()?;
     Some(flags::cpu_vendor_class(&cpu.vendor))
   }
@@ -127,7 +128,7 @@ impl FlagSourceReader for AppFlagSources {
       preferences: self.preferences(),
       cpu_vendor: self.cpu_vendor(),
       gpu_vendors: self.gpu_vendors().await,
-      providers: *self.latest_providers.lock().unwrap(),
+      providers: *lock_unpoisoned(&self.latest_providers),
     }
   }
 }
@@ -170,7 +171,7 @@ async fn flush_loop(
       received = next_snapshot(&mut snapshots) => {
         match received {
           Ok(snapshot) => {
-            *latest_providers.lock().unwrap() = Some(snapshot.optional_sensor_providers);
+            *lock_unpoisoned(&latest_providers) = Some(snapshot.optional_sensor_providers);
           }
           Err(broadcast::error::RecvError::Lagged(_)) => {}
           Err(broadcast::error::RecvError::Closed) => snapshots = None,

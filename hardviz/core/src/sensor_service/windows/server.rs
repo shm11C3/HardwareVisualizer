@@ -274,6 +274,10 @@ async fn connection(
         let owner = Arc::clone(&providers);
         tokio::task::spawn_blocking(move || {
           let _gate_permit = gate_permit;
+          #[expect(
+            clippy::disallowed_methods,
+            reason = "a panic may have interrupted a device or driver session, so poisoned providers are no longer sampled"
+          )]
           let mut providers = owner.lock().map_err(|_| "Sensor sampler unavailable")?;
 
           if INVALIDATE.swap(false, Ordering::AcqRel) {

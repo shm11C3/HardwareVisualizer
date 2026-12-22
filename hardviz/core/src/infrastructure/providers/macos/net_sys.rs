@@ -99,6 +99,10 @@ fn ensure_interface_entry<'a>(
 /// Although this function is safe to call, it dereferences raw pointers stored in
 /// `ifa`. The caller must ensure `ifa` originates from the active `getifaddrs`
 /// list and remains valid for the duration of this call.
+#[expect(
+  clippy::cast_ptr_alignment,
+  reason = "getifaddrs returns each address aligned for its own sockaddr type"
+)]
 fn apply_sockaddr_to_raw_interface(ifa: &libc::ifaddrs, entry: &mut RawInterface) {
   let Some(sa) = (unsafe { ifa.ifa_addr.as_ref() }) else {
     return;
@@ -549,6 +553,11 @@ fn roundup(len: usize) -> usize {
 mod tests {
   use super::*;
 
+  fn write_msglen(message: &mut [u8], msglen: u16) {
+    let offset = std::mem::offset_of!(libc::rt_msghdr, rtm_msglen);
+    message[offset..offset + 2].copy_from_slice(&msglen.to_ne_bytes());
+  }
+
   #[test]
   /// Ensures PF_ROUTE sockaddr alignment helper rounds up to 4-byte (`u32`) boundaries.
   fn roundup_aligns_to_u32() {
@@ -620,10 +629,7 @@ mod tests {
 
       // Fix msglen
       let msglen = bytes.len() as u16;
-      (bytes.as_mut_ptr() as *mut libc::rt_msghdr)
-        .as_mut()
-        .unwrap()
-        .rtm_msglen = msglen;
+      write_msglen(&mut bytes, msglen);
 
       let mut out = HashMap::<u32, Vec<Ipv4Addr>>::new();
       parse_default_gateways_from_route_dump_v4(&bytes, &mut out);
@@ -676,10 +682,7 @@ mod tests {
       ]);
 
       let msglen = bytes.len() as u16;
-      (bytes.as_mut_ptr() as *mut libc::rt_msghdr)
-        .as_mut()
-        .unwrap()
-        .rtm_msglen = msglen;
+      write_msglen(&mut bytes, msglen);
 
       let mut out = HashMap::<u32, Vec<Ipv4Addr>>::new();
       parse_default_gateways_from_route_dump_v4(&bytes, &mut out);
@@ -747,10 +750,7 @@ mod tests {
       ]);
 
       let msglen = bytes.len() as u16;
-      (bytes.as_mut_ptr() as *mut libc::rt_msghdr)
-        .as_mut()
-        .unwrap()
-        .rtm_msglen = msglen;
+      write_msglen(&mut bytes, msglen);
 
       let mut out = HashMap::<u32, Vec<Ipv6Addr>>::new();
       parse_default_gateways_from_route_dump_v6(&bytes, &mut out);
@@ -816,10 +816,7 @@ mod tests {
       ]);
 
       let msglen = bytes.len() as u16;
-      (bytes.as_mut_ptr() as *mut libc::rt_msghdr)
-        .as_mut()
-        .unwrap()
-        .rtm_msglen = msglen;
+      write_msglen(&mut bytes, msglen);
 
       let mut out = HashMap::<u32, Vec<Ipv4Addr>>::new();
       parse_default_gateways_from_route_dump_v4(&bytes, &mut out);
@@ -888,10 +885,7 @@ mod tests {
       ]);
 
       let msglen = bytes.len() as u16;
-      (bytes.as_mut_ptr() as *mut libc::rt_msghdr)
-        .as_mut()
-        .unwrap()
-        .rtm_msglen = msglen;
+      write_msglen(&mut bytes, msglen);
 
       let mut out = HashMap::<u32, Vec<Ipv6Addr>>::new();
       parse_default_gateways_from_route_dump_v6(&bytes, &mut out);

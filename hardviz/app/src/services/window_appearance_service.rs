@@ -23,6 +23,7 @@ pub fn apply(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 fn apply_on_main_thread(app: &tauri::AppHandle) -> Result<(), String> {
   use crate::commands::settings::AppState;
+  use hardviz_core::utils::sync::lock_unpoisoned;
   use objc2_app_kit::{NSColor, NSWindow};
   use std::ptr::NonNull;
   use tauri::Manager;
@@ -32,7 +33,7 @@ fn apply_on_main_thread(app: &tauri::AppHandle) -> Result<(), String> {
   // reapply an older transparency/blur snapshot after a newer preference.
   let (transparent_ui, glass_blur) = {
     let state = app.state::<AppState>();
-    let settings = state.settings.lock().unwrap();
+    let settings = lock_unpoisoned(&state.settings);
     (settings.transparent_ui, settings.glass_blur)
   };
   let window = app

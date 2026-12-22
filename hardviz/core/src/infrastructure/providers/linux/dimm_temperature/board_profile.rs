@@ -169,7 +169,7 @@ fn decode_serial(value: &str) -> Option<[u8; 4]> {
 
   let mut serial = [0; 4];
   for (index, byte) in serial.iter_mut().enumerate() {
-    *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    *byte = u8::from_str_radix(value.get(index * 2..index * 2 + 2)?, 16).ok()?;
   }
   (serial != [0; 4] && serial != [u8::MAX; 4]).then_some(serial)
 }

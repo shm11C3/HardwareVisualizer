@@ -26,6 +26,7 @@ use wmi::WMIConnection;
 
 use crate::infrastructure::providers::acpi_thermal_zone as thermal;
 use crate::models::SensorTemperature;
+use crate::utils::sync::lock_unpoisoned;
 use crate::{log_debug, log_error};
 
 /// Cadence of the sampler thread. Thermal zones change slowly compared to
@@ -93,16 +94,13 @@ pub fn init_thermal_zone_sampler() {
 pub fn read_thermal_zones_cached() -> Vec<SensorTemperature> {
   LATEST_ZONES
     .get()
-    .and_then(|m| m.lock().ok())
-    .map(|zones| zones.clone())
+    .map(|zones| lock_unpoisoned(zones).clone())
     .unwrap_or_default()
 }
 
 fn store_zones(zones: Vec<SensorTemperature>) {
-  if let Some(latest) = LATEST_ZONES.get()
-    && let Ok(mut guard) = latest.lock()
-  {
-    *guard = zones;
+  if let Some(latest) = LATEST_ZONES.get() {
+    *lock_unpoisoned(latest) = zones;
   }
 }
 

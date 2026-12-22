@@ -72,8 +72,13 @@ fn device_handle(device_id: &str) -> String {
     .filter(|c| c.is_ascii_alphanumeric())
     .collect();
 
-  let start = compact.len().saturating_sub(DEVICE_HANDLE_LEN);
-  compact[start..].to_ascii_lowercase()
+  // `compact` is ASCII, so its byte length is its character count.
+  let skipped = compact.len().saturating_sub(DEVICE_HANDLE_LEN);
+  compact
+    .chars()
+    .skip(skipped)
+    .map(|c| c.to_ascii_lowercase())
+    .collect()
 }
 
 /// What the provider did with an observed frame.

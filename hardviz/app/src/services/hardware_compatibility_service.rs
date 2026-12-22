@@ -7,6 +7,7 @@ use hardviz_core::models::{
   ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
   FanSpeedStatus, MetricsSnapshot, ProviderAttemptOutcome, SuperIoIdentification,
 };
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri_plugin_dialog::DialogExt as _;
 
 use crate::models::hardware::SysInfo;
@@ -132,28 +133,23 @@ impl ReportEvidenceCache {
     &self,
     collection: &ExternalSensorDeviceCollection,
   ) {
-    if let Ok(mut cached) = self.0.lock() {
-      let seen = ExternalSensorDeviceEvidence::from(collection);
-      cached.external_sensor_devices = match collection.enumeration {
-        ExternalSensorDeviceEnumeration::Complete => seen,
-        ExternalSensorDeviceEnumeration::Partial => {
-          cached.external_sensor_devices.union(seen)
-        }
-        ExternalSensorDeviceEnumeration::Failed => cached.external_sensor_devices,
-      };
-    }
+    let mut cached = lock_unpoisoned(&self.0);
+    let seen = ExternalSensorDeviceEvidence::from(collection);
+    cached.external_sensor_devices = match collection.enumeration {
+      ExternalSensorDeviceEnumeration::Complete => seen,
+      ExternalSensorDeviceEnumeration::Partial => {
+        cached.external_sensor_devices.union(seen)
+      }
+      ExternalSensorDeviceEnumeration::Failed => cached.external_sensor_devices,
+    };
   }
 
   pub(crate) fn record_inventory(&self, inventory: &SysInfo) {
-    if let Ok(mut cached) = self.0.lock() {
-      cached.inventory = inventory.into();
-    }
+    lock_unpoisoned(&self.0).inventory = inventory.into();
   }
 
   pub(crate) fn record_storage(&self, available: bool) {
-    if let Ok(mut cached) = self.0.lock() {
-      cached.storage_records = Some(available);
-    }
+    lock_unpoisoned(&self.0).storage_records = Some(available);
   }
 }
 
@@ -171,24 +167,17 @@ pub(crate) fn build(
   workers: &WorkersState,
   guidance: &ExternalComponentGuidanceState,
 ) -> Result<String, String> {
-  let snapshot = workers
-    .window_adapter
-    .lock()
-    .map_err(|_| "Monitor snapshot is unavailable".to_owned())?
+  let snapshot = lock_unpoisoned(&workers.window_adapter)
     .as_ref()
     .and_then(|adapter| adapter.latest_snapshot());
   #[cfg(target_os = "windows")]
   let (thermal_zones, switchbot) = {
     use hardviz_core::infrastructure::providers::windows::thermal_zone::read_thermal_zones_cached;
 
-    let switchbot = workers
-      .switchbot_provider
-      .lock()
-      .ok()
+    let switchbot = lock_unpoisoned(&workers.switchbot_provider)
+      .as_ref()
       .is_some_and(|provider| {
-        provider.as_ref().is_some_and(|provider| {
-          !provider.discovered_sensors(chrono::Utc::now()).is_empty()
-        })
+        !provider.discovered_sensors(chrono::Utc::now()).is_empty()
       });
     (!read_thermal_zones_cached().is_empty(), switchbot)
   };
@@ -200,11 +189,7 @@ pub(crate) fn build(
     switchbot,
   };
 
-  let cached = evidence
-    .0
-    .lock()
-    .map(|cached| cached.clone())
-    .unwrap_or_default();
+  let cached = lock_unpoisoned(&evidence.0).clone();
   Ok(render(version, &cached, snapshot.as_deref(), providers))
 }
 

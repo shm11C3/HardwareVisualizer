@@ -12,6 +12,7 @@
 //!   collector's history bag; that decoupling is the point of #1407.
 
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 pub mod database;
 

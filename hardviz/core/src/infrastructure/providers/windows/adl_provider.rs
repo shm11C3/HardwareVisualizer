@@ -8,9 +8,10 @@
 ///   OD5 → ODN (OD ≥ 7) → PMLog / OD8 (OD ≥ 8 or !supported)
 ///
 use crate::models::hardware::NameValue;
+use crate::utils::sync::lock_unpoisoned;
 use crate::{log_debug, log_error};
 use std::ffi::c_void;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use tokio::task::spawn_blocking;
 use windows::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
 
@@ -388,7 +389,7 @@ fn lock_adl() -> Option<MutexGuard<'static, AdlLibrary>> {
   ADL_INSTANCE
     .get_or_init(|| try_load_adl().map(Mutex::new))
     .as_ref()
-    .map(|mtx| mtx.lock().unwrap_or_else(PoisonError::into_inner))
+    .map(|mtx| lock_unpoisoned(mtx))
 }
 
 fn adapter_info_buffer_size(count: usize) -> Option<i32> {

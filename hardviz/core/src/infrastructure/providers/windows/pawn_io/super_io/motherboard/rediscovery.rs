@@ -22,6 +22,7 @@ use super::{
   CHIP_ID_HIGH_REGISTER, CHIP_ID_LOW_REGISTER, LpcIoOps, MotherboardSensorError,
   MotherboardSensorSample, enter_ite, enter_nuvoton, exit_ite, exit_nuvoton,
 };
+use crate::utils::sync::lock_unpoisoned;
 
 /// R2: the first backoff delay, `D(1)`.
 const FIRST_REDISCOVERY_DELAY: Duration = Duration::from_secs(2);
@@ -334,17 +335,11 @@ impl SharedRediscovery {
   }
 
   pub(super) fn lock(&self) -> MutexGuard<'_, RediscoveryState> {
-    self
-      .state
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock_unpoisoned(&self.state)
   }
 
   pub(in super::super) fn lock_owed_cleanup(&self) -> MutexGuard<'_, OwedCleanup> {
-    self
-      .owed_cleanup
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock_unpoisoned(&self.owed_cleanup)
   }
 
   #[cfg(test)]

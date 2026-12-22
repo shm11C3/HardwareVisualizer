@@ -281,11 +281,9 @@ fn is_valid_pdh_value(raw: f64) -> bool {
 /// Extract the [`GpuEngineType`] from a PDH instance name such as
 /// `pid_1234_luid_0x00_0x0000_phys_0_eng_1_engtype_3D`.
 ///
-/// Uses `rfind` so that only the **last** `engtype_` tag is considered.
+/// Uses `rsplit_once` so that only the **last** `engtype_` tag is considered.
 fn parse_engine_type_from_instance(name: &str) -> Option<GpuEngineType> {
-  let engtype_tag = "engtype_";
-  let pos = name.rfind(engtype_tag)?;
-  let suffix = &name[pos + engtype_tag.len()..];
+  let (_, suffix) = name.rsplit_once("engtype_")?;
   let suffix = suffix.split('_').next().unwrap_or(suffix);
   GpuEngineType::from_pdh_suffix(suffix)
 }
@@ -295,9 +293,7 @@ fn parse_engine_type_from_instance(name: &str) -> Option<GpuEngineType> {
 ///
 /// The LUID is encoded as two hex values: `luid_0x<high>_0x<low>`.
 fn parse_luid_from_instance(name: &str) -> Option<(i32, u32)> {
-  let luid_tag = "luid_";
-  let pos = name.find(luid_tag)?;
-  let after = &name[pos + luid_tag.len()..];
+  let (_, after) = name.split_once("luid_")?;
 
   // Split remaining by '_' and take the two hex parts: "0xHH" and "0xLL"
   let mut parts = after.split('_');
@@ -360,6 +356,10 @@ fn aggregate_engine_usage_per_luid(
 // ---------------------------------------------------------------------------
 
 /// Acquire the global PDH slot mutex.
+#[expect(
+  clippy::disallowed_methods,
+  reason = "a panic may have interrupted the PDH query session, so a poisoned slot is no longer used"
+)]
 fn lock_pdh_slot()
 -> Result<std::sync::MutexGuard<'static, PdhSlot>, Box<dyn Error + Send>> {
   PDH_STATE

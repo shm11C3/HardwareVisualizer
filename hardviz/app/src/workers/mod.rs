@@ -8,6 +8,7 @@ use std::{
 use tokio::sync::watch;
 
 use hardviz_core::monitoring::MonitoringState;
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 use crate::adapters::tray::TrayAdapter;
 use crate::adapters::window::WindowAdapter;
@@ -182,7 +183,7 @@ impl WorkersState {
 }
 
 fn take_unpoisoned<T>(slot: &Mutex<Option<T>>) -> Option<T> {
-  slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+  lock_unpoisoned(slot).take()
 }
 
 async fn terminate_workers<Close, CloseFuture>(

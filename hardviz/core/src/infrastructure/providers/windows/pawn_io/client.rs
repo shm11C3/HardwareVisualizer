@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::utils::sync::lock_unpoisoned;
 use libloading::Library;
 use windows::Win32::Foundation::{
   CloseHandle, ERROR_SUCCESS, HANDLE, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0,
@@ -386,7 +387,7 @@ static SHARED_INTEL_MSR: Mutex<Option<(Instant, SharedIntelMsr)>> = Mutex::new(N
 /// Open the IntelMSR module once and share its executor handle across CPU
 /// temperature and power providers.
 pub(crate) fn open_shared_intel_msr() -> SharedIntelMsr {
-  let mut shared = SHARED_INTEL_MSR.lock().unwrap_or_else(|p| p.into_inner());
+  let mut shared = lock_unpoisoned(&SHARED_INTEL_MSR);
 
   if shared
     .as_ref()
@@ -408,6 +409,10 @@ pub(crate) fn open_shared_intel_msr() -> SharedIntelMsr {
 }
 
 /// Read one MSR through the shared IntelMSR executor.
+#[expect(
+  clippy::disallowed_methods,
+  reason = "a panic may have interrupted the driver session, so a poisoned executor is no longer used"
+)]
 pub(crate) fn read_shared_msr(
   client: &Mutex<PawnIoClient>,
   msr: u64,
@@ -422,7 +427,7 @@ pub(crate) fn read_shared_msr(
 /// A later demand must reprobe repaired components rather than cache a failure
 /// or retain an executor forever while no application needs readings.
 pub(crate) fn release_shared_intel_msr() {
-  *SHARED_INTEL_MSR.lock().unwrap_or_else(|p| p.into_inner()) = None;
+  *lock_unpoisoned(&SHARED_INTEL_MSR) = None;
 }
 
 impl Drop for PawnIoClient {

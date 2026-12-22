@@ -1261,6 +1261,10 @@ pub(super) fn create_work_database(
     });
   }
   let config = native_config(AccessMode::ReadWrite, true)?;
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "the file does not exist yet, so there is no identity an `OpenClaim` could cover"
+  )]
   let connection = Connection::open_with_flags(path, config)
     .map_err(|error| NativeDatabaseError::duckdb("create a work database", error))?;
   super::configure_spill(&connection, spill)?;

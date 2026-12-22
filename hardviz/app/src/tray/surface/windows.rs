@@ -17,6 +17,7 @@ use crate::analytics::{AnalyticsService, Capability, ProductEvent};
 use crate::tray::TRAY_WIDGET_FLYOUT_LABEL;
 use crate::tray::widget::{MetricState, TrayFrame, TrayFrameItem, TrayMetric};
 use crate::{log_debug, log_warn};
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 use super::TraySurface;
 
@@ -86,12 +87,7 @@ impl WindowsTraySurface {
 impl TraySurface for WindowsTraySurface {
   fn apply_frame(&self, frame: &TrayFrame) {
     let flyout_frame = WindowsFlyoutFrame::from_frame(frame);
-    self
-      .state
-      .latest_frame
-      .lock()
-      .unwrap()
-      .replace(flyout_frame.clone());
+    lock_unpoisoned(&self.state.latest_frame).replace(flyout_frame.clone());
     emit_flyout_frame(&self.app_handle, &flyout_frame);
 
     if let Err(e) = self.tray.set_tooltip(Some(frame.tooltip.as_str())) {
@@ -102,7 +98,7 @@ impl TraySurface for WindowsTraySurface {
       );
     }
 
-    let icon = self.state.cache.lock().unwrap().image_for_frame(frame);
+    let icon = lock_unpoisoned(&self.state.cache).image_for_frame(frame);
 
     if let Err(e) = self.tray.set_icon(Some(icon)) {
       log_warn!(
@@ -188,10 +184,7 @@ fn handle_tray_event(
 }
 
 fn has_visible_flyout_frame(state: &WindowsTrayState) -> bool {
-  state
-    .latest_frame
-    .lock()
-    .unwrap()
+  lock_unpoisoned(&state.latest_frame)
     .as_ref()
     .is_some_and(|frame| !frame.items.is_empty())
 }
@@ -265,7 +258,7 @@ fn toggle_flyout_window(
 
   crate::webview_memory::resume(&window);
 
-  if let Some(frame) = state.latest_frame.lock().unwrap().clone() {
+  if let Some(frame) = lock_unpoisoned(&state.latest_frame).clone() {
     emit_flyout_frame_to_window(&window, &frame);
   }
 

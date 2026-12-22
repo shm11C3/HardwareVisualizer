@@ -16,6 +16,7 @@ use crate::models::{
 };
 use crate::platform::factory::PlatformHandle;
 use crate::platform::traits::Platform;
+use crate::utils::sync::lock_unpoisoned;
 use std::sync::Arc;
 
 pub struct SystemSample {
@@ -166,11 +167,7 @@ pub fn sample_system(
   gpu_usage: &ProcessGpuUsage,
 ) -> Option<SystemSample> {
   let (cpu_usage, memory_usage, processors_usage, processes, process_history_input) = {
-    let mut sys = store
-      .system()
-      .ok()?
-      .lock()
-      .unwrap_or_else(|e| e.into_inner());
+    let mut sys = lock_unpoisoned(store.system().ok()?);
     sys.refresh_cpu_usage();
     sys.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
     // Keep sysinfo's default task enumeration so Linux process membership

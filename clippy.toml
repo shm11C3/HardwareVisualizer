@@ -1,0 +1,11 @@
+# Methods that production code reaches only through the function that owns the
+# rule behind them. A justified direct call carries an `#[expect]` with a reason.
+disallowed-methods = [
+  # One panic under a lock would otherwise panic every later caller. Plain
+  # `unwrap` stays allowed; this is only about poisoning.
+  { path = "std::sync::Mutex::lock", reason = "use `hardviz_core::utils::sync::lock_unpoisoned`" },
+  # DuckDB's file lock is process-scoped on Linux and macOS, so only `OpenClaim`
+  # refuses a second open of a live native database in this process (#3069).
+  { path = "duckdb::Connection::open", reason = "open through `OpenClaim::open` or `finalize::open_database`" },
+  { path = "duckdb::Connection::open_with_flags", reason = "open through `OpenClaim::open` or `finalize::open_database`" },
+]

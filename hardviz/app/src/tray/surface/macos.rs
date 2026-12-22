@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use hardviz_core::utils::sync::lock_unpoisoned;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -53,7 +54,7 @@ impl MacosTraySurface {
   {
     let state = Arc::clone(&self.state);
     if let Err(e) = self.app_handle.run_on_main_thread(move || {
-      if let Some(item) = state.item.lock().unwrap().as_mut() {
+      if let Some(item) = lock_unpoisoned(&state.item).as_mut() {
         task(item);
       }
     }) {
@@ -75,7 +76,7 @@ impl TraySurface for MacosTraySurface {
   fn close(&self) {
     let state = Arc::clone(&self.state);
     if let Err(e) = self.app_handle.run_on_main_thread(move || {
-      state.item.lock().unwrap().take();
+      lock_unpoisoned(&state.item).take();
     }) {
       log_warn!(
         &format!("failed to schedule macOS tray removal: {e}"),

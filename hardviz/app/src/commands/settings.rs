@@ -37,6 +37,7 @@ pub mod commands {
   };
   use crate::tray::widget::TrayWidgetSettings;
   use hardviz_core::settings::environmental_sensors::normalize_device_id;
+  use hardviz_core::utils::sync::lock_unpoisoned;
   use serde_json::json;
   use std::sync::Arc;
   use tauri::{Emitter, EventTarget, Manager, Window};
@@ -76,8 +77,8 @@ pub mod commands {
   pub async fn get_settings(
     state: tauri::State<'_, AppState>,
   ) -> Result<models::settings::ClientSettings, String> {
-    let settings = state.settings.lock().unwrap().clone();
-    let core_settings = state.core_settings.lock().unwrap().clone();
+    let settings = lock_unpoisoned(&state.settings).clone();
+    let core_settings = lock_unpoisoned(&state.core_settings).clone();
 
     // Convert to comma-separated string for easier handling in frontend
     let color_strings = models::settings::LineGraphColorStringSettings {
@@ -164,7 +165,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_language: String,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_language(new_language) {
       emit_error(&window)?;
@@ -181,7 +182,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_theme: enums::settings::Theme,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_theme(new_theme) {
       emit_error(&window)?;
@@ -198,7 +199,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_layout: enums::settings::NavigationLayout,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_navigation_layout(new_layout) {
       emit_error(&window)?;
@@ -214,7 +215,7 @@ pub mod commands {
     window: Window,
     state: tauri::State<'_, AppState>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.acknowledge_navigation_restructure_announcement() {
       emit_error(&window)?;
@@ -231,7 +232,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_targets: Vec<enums::hardware::HardwareType>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_display_targets(new_targets) {
       emit_error(&window)?;
@@ -247,7 +248,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_targets: Vec<enums::hardware::PowerDisplayTarget>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
     if let Err(e) =
       settings.set_power_display_targets(normalize_power_display_targets(new_targets))
     {
@@ -275,7 +276,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_size: enums::settings::GraphSize,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_graph_size(new_size) {
       emit_error(&window)?;
@@ -291,7 +292,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_graph_fit_to_window(new_value) {
       emit_error(&window)?;
@@ -307,7 +308,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: u32,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_graph_margin_px(new_value) {
       emit_error(&window)?;
@@ -323,7 +324,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_type: enums::settings::LineGraphType,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_type(new_type) {
       emit_error(&window)?;
@@ -339,7 +340,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_border(new_value) {
       emit_error(&window)?;
@@ -355,7 +356,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_fill(new_value) {
       emit_error(&window)?;
@@ -372,7 +373,7 @@ pub mod commands {
     target: enums::hardware::HardwareType,
     new_color: String,
   ) -> Result<String, String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     match settings.set_line_graph_color(target, new_color) {
       Ok(result) => Ok(result),
@@ -390,7 +391,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_mix(new_value) {
       emit_error(&window)?;
@@ -406,7 +407,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_show_legend(new_value) {
       emit_error(&window)?;
@@ -422,7 +423,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_show_scale(new_value) {
       emit_error(&window)?;
@@ -438,7 +439,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_line_graph_show_tooltip(new_value) {
       emit_error(&window)?;
@@ -454,7 +455,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: u8,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_background_img_opacity(new_value) {
       emit_error(&window)?;
@@ -470,7 +471,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     file_id: Option<String>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_selected_background_img(file_id) {
       emit_error(&window)?;
@@ -487,7 +488,7 @@ pub mod commands {
     new_value: bool,
   ) -> Result<(), String> {
     {
-      let mut settings = state.settings.lock().unwrap();
+      let mut settings = lock_unpoisoned(&state.settings);
 
       if let Err(e) = settings.set_transparent_ui(new_value) {
         emit_error(&window)?;
@@ -506,7 +507,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: u8,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_window_opacity(new_value) {
       emit_error(&window)?;
@@ -523,7 +524,7 @@ pub mod commands {
     new_value: u8,
   ) -> Result<(), String> {
     {
-      let mut settings = state.settings.lock().unwrap();
+      let mut settings = lock_unpoisoned(&state.settings);
 
       if let Err(e) = settings.set_glass_blur(new_value) {
         emit_error(&window)?;
@@ -542,7 +543,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_unit: enums::settings::TemperatureUnit,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_temperature_unit(new_unit) {
       emit_error(&window)?;
@@ -567,7 +568,7 @@ pub mod commands {
   where
     F: FnOnce(&mut CoreSettings),
   {
-    let mut core_settings = state.core_settings.lock().unwrap();
+    let mut core_settings = lock_unpoisoned(&state.core_settings);
     let mut next = core_settings.clone();
     mutate(&mut next);
     let path = infrastructure::app_data_dir::get_app_data_dir(
@@ -634,11 +635,7 @@ pub mod commands {
       rebind_live_ambient_provider(&workers, None)?;
       #[cfg(target_os = "windows")]
       {
-        let scan = workers
-          .switchbot_scan
-          .lock()
-          .unwrap_or_else(|e| e.into_inner())
-          .take();
+        let scan = lock_unpoisoned(&workers.switchbot_scan).take();
         if let Some(scan) = scan {
           scan.terminate().await;
         }
@@ -658,11 +655,7 @@ pub mod commands {
   ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-      let provider = workers
-        .switchbot_provider
-        .lock()
-        .map_err(|_| "ambient provider lock was poisoned".to_string())?
-        .clone();
+      let provider = lock_unpoisoned(&workers.switchbot_provider).clone();
       if let Some(provider) = provider {
         provider.rebind(device_id);
       }
@@ -764,7 +757,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_burn_in_shift(new_value) {
       emit_error(&window)?;
@@ -780,7 +773,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: enums::settings::BurnInShiftMode,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_burn_in_shift_mode(new_value) {
       emit_error(&window)?;
@@ -796,7 +789,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: enums::settings::BurnInShiftPreset,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_burn_in_shift_preset(new_value) {
       emit_error(&window)?;
@@ -812,7 +805,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_burn_in_shift_idle_only(new_value) {
       emit_error(&window)?;
@@ -828,7 +821,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: Option<models::settings::BurnInShiftOptions>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_burn_in_shift_options(new_value) {
       emit_error(&window)?;
@@ -844,7 +837,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_text_selectable(new_value) {
       emit_error(&window)?;
@@ -860,7 +853,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: TrayWidgetSettings,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_tray_widget_settings(new_value) {
       emit_error(&window)?;
@@ -877,7 +870,7 @@ pub mod commands {
     state: tauri::State<'_, AppState>,
     new_value: bool,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.set_close_to_tray_preference(new_value) {
       emit_error(&window)?;
@@ -894,7 +887,7 @@ pub mod commands {
     window: Window,
     state: tauri::State<'_, AppState>,
   ) -> Result<(), String> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.dismiss_nsis_migration_notice() {
       emit_error(&window)?;
@@ -913,7 +906,7 @@ pub mod commands {
     key: String,
   ) -> Result<(), String> {
     let key = normalize_external_component_guidance_key(&key)?;
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock_unpoisoned(&state.settings);
 
     if let Err(e) = settings.acknowledge_external_component_guidance_key(key.clone()) {
       emit_error(&window)?;
@@ -949,7 +942,7 @@ pub mod commands {
     new_value: bool,
   ) -> Result<(), String> {
     {
-      let mut settings = state.settings.lock().unwrap();
+      let mut settings = lock_unpoisoned(&state.settings);
 
       if let Err(e) = settings.set_elevated_startup_mode(new_value) {
         emit_error(&window)?;
@@ -961,7 +954,7 @@ pub mod commands {
       let is_elevated = match crate::services::system_service::is_process_elevated() {
         Ok(is_elevated) => is_elevated,
         Err(e) => {
-          let mut settings = state.settings.lock().unwrap();
+          let mut settings = lock_unpoisoned(&state.settings);
           if let Err(save_err) = settings.set_elevated_startup_mode(false) {
             emit_error(&window)?;
             return Err(format!(
@@ -976,7 +969,7 @@ pub mod commands {
         match crate::services::system_service::restart_app_elevated(&app_handle).await {
           Ok(()) => {}
           Err(e) => {
-            let mut settings = state.settings.lock().unwrap();
+            let mut settings = lock_unpoisoned(&state.settings);
             if let Err(save_err) = settings.set_elevated_startup_mode(false) {
               emit_error(&window)?;
               return Err(format!(

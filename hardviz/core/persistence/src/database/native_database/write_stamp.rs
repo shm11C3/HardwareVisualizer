@@ -22,6 +22,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Utc};
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 use super::NativeDatabaseError;
 use super::epoch::EpochMilliseconds;
@@ -62,9 +63,7 @@ fn pure_rust_epoch_milliseconds(timestamp: &DateTime<Utc>) -> Option<i64> {
 
 fn oracle_epoch_milliseconds(text: &str) -> Result<i64, NativeDatabaseError> {
   let mutex = BOUNDARY_ORACLE.get_or_init(|| Mutex::new(None));
-  let mut guard = mutex
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  let mut guard = lock_unpoisoned(mutex);
   if guard.is_none() {
     *guard = Some(EpochMilliseconds::open()?);
   }

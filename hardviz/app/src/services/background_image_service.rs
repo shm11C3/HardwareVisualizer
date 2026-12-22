@@ -95,11 +95,9 @@ pub async fn save_background_image(image_data: &str) -> Result<String, String> {
   }
 
   // Remove Base64 data prefix
-  let image_data = if let Some(index) = image_data.find(",") {
-    &image_data[(index + 1)..]
-  } else {
-    image_data
-  };
+  let image_data = image_data
+    .split_once(',')
+    .map_or(image_data, |(_, data)| data);
 
   // Remove newlines and extra whitespace
   let cleaned_data = image_data.replace("\n", "").replace("\r", "");

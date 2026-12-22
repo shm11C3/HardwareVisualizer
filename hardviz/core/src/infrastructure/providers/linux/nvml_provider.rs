@@ -14,6 +14,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::drm_sys;
 use crate::models::GpuClocks;
+use crate::utils::sync::lock_unpoisoned;
 
 const PCI_SYSFS: &str = "/sys/bus/pci";
 // Leave the rest of the one-second collector cycle time for other providers.
@@ -187,7 +188,7 @@ impl DeviceWorkers {
   }
 
   fn claim<'a>(&'a self, address: &'a str) -> Option<ActiveDevice<'a>> {
-    let mut active = self.active.lock().ok()?;
+    let mut active = lock_unpoisoned(&self.active);
     if active.iter().any(|candidate| candidate == address) {
       return None;
     }
@@ -204,10 +205,9 @@ impl DeviceWorkers {
     deadline: Instant,
     read: impl Fn(&str) -> Option<NvidiaReadings> + Send + Sync + 'static,
   ) -> HashMap<String, NvidiaReadings> {
-    if let Ok(active) = self.active.lock() {
+    {
+      let active = lock_unpoisoned(&self.active);
       addresses.retain(|address| !active.contains(address));
-    } else {
-      return HashMap::new();
     }
     let worker_count = addresses.len().min(DEVICE_WORKER_LIMIT);
     let addresses = Arc::new(Mutex::new(addresses.into_iter()));
@@ -227,7 +227,7 @@ impl DeviceWorkers {
         .spawn(move || {
           let _permit = permit;
           while !sender.is_closed() && Instant::now() < deadline {
-            let address = addresses.lock().ok().and_then(|mut pending| pending.next());
+            let address = lock_unpoisoned(&addresses).next();
             let Some(address) = address else { break };
             let readings = {
               let Some(_device) = self.claim(&address) else {
@@ -259,9 +259,7 @@ struct ActiveDevice<'a> {
 
 impl Drop for ActiveDevice<'_> {
   fn drop(&mut self) {
-    if let Ok(mut devices) = self.devices.lock() {
-      devices.retain(|address| address != self.address);
-    }
+    lock_unpoisoned(self.devices).retain(|address| address != self.address);
   }
 }
 

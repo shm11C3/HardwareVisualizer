@@ -309,6 +309,10 @@ fn open_power_source(
   match candidate.source {
     CpuPowerSource::IntelRaplPackageMsr => {
       let (client, mut discovery) = open_shared_intel_msr()?;
+      #[expect(
+        clippy::disallowed_methods,
+        reason = "a panic may have interrupted the driver session, so a poisoned executor is no longer used"
+      )]
       let sampler = match client.lock() {
         Ok(client) => RuntimePowerSampler::from_probe(
           &client,

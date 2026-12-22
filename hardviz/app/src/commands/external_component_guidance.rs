@@ -5,6 +5,7 @@ use crate::models;
 use crate::services::external_component_guidance_service::{
   ExternalComponentGuidanceState, normalize_external_component_guidance_key,
 };
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::command;
 
 #[command]
@@ -16,10 +17,7 @@ pub async fn get_external_component_guidance_candidates(
   Vec<models::external_component_guidance::ExternalComponentGuidanceCandidate>,
   String,
 > {
-  let acknowledged_keys = state
-    .settings
-    .lock()
-    .map_err(|_| "settings state lock poisoned".to_string())?
+  let acknowledged_keys = lock_unpoisoned(&state.settings)
     .external_component_guidance
     .acknowledged_keys
     .clone();

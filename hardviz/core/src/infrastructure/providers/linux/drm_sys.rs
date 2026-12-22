@@ -1,8 +1,9 @@
+use crate::utils::sync::lock_unpoisoned;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The sysfs mount [`pci_runtime_suspended`] reads. The other entries take
@@ -221,7 +222,7 @@ impl StreamingUsageMonitor {
   }
 
   fn lock(&self) -> MutexGuard<'_, MonitorState> {
-    self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    lock_unpoisoned(&self.state)
   }
 
   fn reading(
