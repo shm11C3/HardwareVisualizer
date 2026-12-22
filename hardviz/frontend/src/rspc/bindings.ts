@@ -1186,6 +1186,10 @@ export type GpuMonitorData = {
 	gpuSource: string,
 	gpuDedicatedMemoryUsageKb: number | null,
 	gpuCoolerLevel: number | null,
+	// Current clocks in MHz. `None` is no reading; `gpu_clock_support` says why.
+	gpuCoreClockMhz: number | null,
+	gpuMemoryClockMhz: number | null,
+	gpuClockSupport: SensorSupport,
 };
 
 export type GpuUsageResult = {

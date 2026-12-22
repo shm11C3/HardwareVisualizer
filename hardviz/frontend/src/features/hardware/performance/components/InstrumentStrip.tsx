@@ -11,6 +11,7 @@ import { DoughnutChart } from "@/components/charts/DoughnutChart";
 import { useGpuAdapters } from "@/features/hardware/hooks/useGpuAdapters";
 import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAtom";
 import {
+  gpuClocksAtom,
   gpuDedicatedMemoryKbAtom,
   gpuFanSpeedValueAtom,
   gpuTemperatureValueAtom,
@@ -147,6 +148,7 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
   const gpuTemperature = useAtomValue(gpuTemperatureValueAtom);
   const gpuDedicatedMemoryKb = useAtomValue(gpuDedicatedMemoryKbAtom);
   const gpuFanSpeed = useAtomValue(gpuFanSpeedValueAtom);
+  const gpuClocks = useAtomValue(gpuClocksAtom);
   const threadCount = useAtomValue(latestProcessorCountAtom);
   const {
     adapters: gpuAdapters,
@@ -228,6 +230,28 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
 
   const gpuSubstats = useMemo<Substat[]>(() => {
     const substats: Substat[] = [];
+    if (gpuClocks?.coreMhz != null) {
+      substats.push({
+        key: "coreClock",
+        text: t("pages.performance.substats.gpuCoreClock", {
+          value: gpuClocks.coreMhz,
+        }),
+      });
+    }
+    if (gpuClocks?.memoryMhz != null) {
+      substats.push({
+        key: "memoryClock",
+        text: t("pages.performance.substats.gpuMemoryClock", {
+          value: gpuClocks.memoryMhz,
+        }),
+      });
+    }
+    if (gpuClocks?.support === "unsupported") {
+      substats.push({
+        key: "clockUnsupported",
+        text: t("pages.performance.substats.gpuClockUnsupported"),
+      });
+    }
     // Both readings are the effective adapter's own, and null when there is
     // no effective adapter.
     if (gpuDedicatedMemoryKb != null) {
@@ -274,6 +298,7 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
     }
     return substats;
   }, [
+    gpuClocks,
     gpuDedicatedMemoryKb,
     gpuFanSpeed,
     effectiveGpuAdapter,

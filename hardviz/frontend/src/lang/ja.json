@@ -462,7 +462,10 @@
       "expandCompact": "拡大",
       "exitCompactFullScreen": "全画面を終了",
       "substats": {
-        "fan": "ファン {{value}}%"
+        "fan": "ファン {{value}}%",
+        "gpuCoreClock": "コア {{value}} MHz",
+        "gpuMemoryClock": "メモリ {{value}} MHz",
+        "gpuClockUnsupported": "クロック非対応"
       }
     },
     "usage": {

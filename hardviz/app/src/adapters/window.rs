@@ -233,6 +233,9 @@ fn to_gpu_monitor_data(g: &GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitor
     gpu_source: g.gpu_source.clone(),
     gpu_dedicated_memory_usage_kb: g.gpu_dedicated_memory_usage_kb,
     gpu_cooler_level: g.gpu_cooler_level,
+    gpu_core_clock_mhz: g.gpu_clocks.core_mhz,
+    gpu_memory_clock_mhz: g.gpu_clocks.memory_mhz,
+    gpu_clock_support: g.gpu_clocks.support.into(),
   }
 }
 
@@ -279,7 +282,7 @@ mod tests {
       gpu_source: "Test".to_string(),
       gpu_dedicated_memory_usage_kb: Some(1024.0),
       gpu_cooler_level: Some(40),
-      gpu_clocks: GpuClocks::default(),
+      gpu_clocks: GpuClocks::from_driver_mhz(Some(2610), Some(1188)),
     }
   }
 
@@ -392,6 +395,12 @@ mod tests {
     assert_eq!(update.gpus[0].gpu_source, "Test");
     assert_eq!(update.gpus[0].gpu_dedicated_memory_usage_kb, Some(1024.0));
     assert_eq!(update.gpus[0].gpu_cooler_level, Some(40));
+    assert_eq!(update.gpus[0].gpu_core_clock_mhz, Some(2610));
+    assert_eq!(update.gpus[0].gpu_memory_clock_mhz, Some(1188));
+    assert_eq!(
+      update.gpus[0].gpu_clock_support,
+      crate::models::hardware::SensorSupport::Supported
+    );
     assert_eq!(update.gpus[1].gpu_id, "pci:0:3.0");
   }
 

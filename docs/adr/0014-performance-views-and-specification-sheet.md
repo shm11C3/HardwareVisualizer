@@ -145,6 +145,16 @@ Consequences:
   Edit panels label; the toolbar now wraps, so the view switcher moves to a
   second row instead of being clipped.
 
+## Revision: GPU clocks state when they are unsupported (#2980)
+
+Reason: clocks are read only through some vendor paths, so on a mixed-vendor
+machine a missing clock could mean either an unsupported GPU or a failed read.
+
+Decision: the GPU instrument shows the selected adapter's core and memory
+clocks, and says that clocks are not supported when the sampling path cannot
+read them. This is the one exception to rendering a secondary reading only when
+the platform reports it. While support is unknown, it shows nothing.
+
 ## Consequences
 
 ### Positive

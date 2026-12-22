@@ -9,6 +9,7 @@ import {
   effectiveGpuAdapterAtom,
   effectiveGpuIdAtom,
   gpuAdaptersAtom,
+  gpuClocksMapAtom,
   gpuDedicatedMemoryKbAtom,
   gpuDedicatedMemoryKbMapAtom,
   gpuFanSpeedMapAtom,
@@ -209,6 +210,40 @@ describe("GPU identity atoms stay stable between samples", () => {
     store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("pci:0:2:0")));
     expect(store.get(effectiveGpuIdAtom)).toBe("pci:0:2:0");
     expect(store.get(gpuHasNoReadingsAtom)).toBe(true);
+  });
+
+  it("counts a clock as a live reading, but not a missing or unsupported one", () => {
+    const store = seeded();
+    store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("pci:0:2:0")));
+
+    store.set(
+      gpuClocksMapAtom,
+      liveMap({
+        "pci:0:2:0": { coreMhz: null, memoryMhz: null, support: "unsupported" },
+      }),
+    );
+    expect(store.get(gpuHasNoReadingsAtom)).toBe(true);
+
+    store.set(
+      gpuClocksMapAtom,
+      liveMap({
+        "pci:0:2:0": { coreMhz: null, memoryMhz: 405, support: "supported" },
+      }),
+    );
+    expect(store.get(gpuHasNoReadingsAtom)).toBe(false);
+  });
+
+  it("falls back to an adapter whose clocks are its only reading", () => {
+    const store = createStore();
+    store.set(
+      gpuClocksMapAtom,
+      liveMap({
+        "pci:0:2:0": { coreMhz: null, memoryMhz: null, support: "unsupported" },
+        "nvapi:1": { coreMhz: 2610, memoryMhz: null, support: "supported" },
+      }),
+    );
+
+    expect(store.get(effectiveGpuIdAtom)).toBe("nvapi:1");
   });
 
   it("is silent before the first sample", () => {

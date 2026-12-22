@@ -11,6 +11,7 @@ import {
 import { selectedGpuIdAtom } from "@/features/hardware/store/selection";
 import type { NameValues } from "@/features/hardware/types/hardwareDataType";
 import { shallowEqualArray, shallowEqualRecord } from "@/lib/shallowEqual";
+import type { SensorSupport } from "@/rspc/bindings";
 
 // ── Multi-GPU state ──
 
@@ -49,6 +50,16 @@ export const gpuFanSpeedMapAtom = atom<
   Record<LiveGpuId, { name: string; value: number }>
 >({});
 
+/** One GPU's current clocks. A null clock is "no reading"; `support` says why. */
+export type GpuClocks = {
+  coreMhz: number | null;
+  memoryMhz: number | null;
+  support: SensorSupport;
+};
+
+/** Per-GPU clocks keyed by gpuId */
+export const gpuClocksMapAtom = atom<Record<LiveGpuId, GpuClocks>>({});
+
 /** All GPUs temperature as NameValues */
 export const gpuTempAtom = atom<NameValues>((get) =>
   Object.values(get(gpuTempMapAtom)),
@@ -61,12 +72,13 @@ export const gpuFanSpeedAtom = atom<NameValues>((get) =>
 
 // ── Derived atoms: the effective adapter and its values ──
 
-/** The four live maps together, as the identity helpers expect them. */
+/** The live maps together, as the identity helpers expect them. */
 const gpuLiveMapsAtom = atom<GpuLiveMaps>((get) => ({
   usageHistories: get(gpuUsageHistoriesAtom),
   temperatures: get(gpuTempMapAtom),
   fanSpeeds: get(gpuFanSpeedMapAtom),
   dedicatedMemoryKb: get(gpuDedicatedMemoryKbMapAtom),
+  clocks: get(gpuClocksMapAtom),
 }));
 
 /**
@@ -169,4 +181,10 @@ export const gpuFanSpeedValueAtom = atom<number | null>((get) => {
   return effective != null
     ? (get(gpuFanSpeedMapAtom)[effective]?.value ?? null)
     : null;
+});
+
+/** Resolves to the effective GPU's clocks. Stable while they do not change. */
+export const gpuClocksAtom = atom<GpuClocks | null>((get) => {
+  const effective = get(effectiveGpuIdAtom);
+  return effective != null ? (get(gpuClocksMapAtom)[effective] ?? null) : null;
 });

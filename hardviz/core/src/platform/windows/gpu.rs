@@ -567,7 +567,7 @@ async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
       temperature: adapter.temperature,
       dedicated_memory_kb: None,
       cooler_level: None,
-      clocks: GpuClocks::default(),
+      clocks: GpuClocks::UNSUPPORTED,
       source: "ADL".to_string(),
     });
   }
@@ -707,7 +707,7 @@ async fn sample_pdh_gpus(gpu_metrics: &mut Vec<GpuSample>) {
         temperature: None,
         dedicated_memory_kb: None,
         cooler_level: None,
-        clocks: GpuClocks::default(),
+        clocks: GpuClocks::UNSUPPORTED,
         source: "PDH".to_string(),
       }),
     }

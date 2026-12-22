@@ -8,6 +8,7 @@ import {
   liveGpuSelection,
 } from "@/features/hardware/gpuIdentity";
 import {
+  gpuClocksMapAtom,
   gpuDedicatedMemoryKbMapAtom,
   gpuNamesAtom,
   gpuTempMapAtom,
@@ -619,6 +620,65 @@ describe("Performance", () => {
       "GeForce RTX 4080",
     );
     expect(screen.queryByTestId("performance-gpu-selector")).toBeNull();
+  });
+
+  it("shows the selected GPU's own clocks and says when they are unsupported", () => {
+    const store = createStore();
+    store.set(
+      gpuNamesAtom,
+      liveMap({ "nvapi:1": "GeForce", "pci:3:0:0": "Radeon" }),
+    );
+    store.set(
+      gpuUsageHistoriesAtom,
+      liveMap({ "nvapi:1": [25], "pci:3:0:0": [10] }),
+    );
+    store.set(
+      gpuClocksMapAtom,
+      liveMap({
+        "nvapi:1": { coreMhz: 2610, memoryMhz: 1188, support: "supported" },
+        "pci:3:0:0": { coreMhz: null, memoryMhz: null, support: "unsupported" },
+      }),
+    );
+    store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("nvapi:1")));
+
+    render(
+      <Provider store={store}>
+        <Performance />
+      </Provider>,
+    );
+
+    const gpu = screen.getByTestId("performance-metric-gpu");
+    expect(gpu).toHaveTextContent("substats.gpuCoreClock 2610");
+    expect(gpu).toHaveTextContent("substats.gpuMemoryClock 1188");
+    expect(gpu).not.toHaveTextContent("gpuClockUnsupported");
+
+    act(() =>
+      store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("pci:3:0:0"))),
+    );
+    expect(gpu).toHaveTextContent("substats.gpuClockUnsupported");
+    expect(gpu).not.toHaveTextContent("gpuCoreClock");
+    expect(gpu).not.toHaveTextContent("gpuMemoryClock");
+  });
+
+  it("claims nothing about clocks while support is unknown", () => {
+    const store = createStore();
+    store.set(gpuUsageHistoriesAtom, liveMap({ "nvapi:1": [25] }));
+    store.set(
+      gpuClocksMapAtom,
+      liveMap({
+        "nvapi:1": { coreMhz: null, memoryMhz: null, support: "unknown" },
+      }),
+    );
+
+    render(
+      <Provider store={store}>
+        <Performance />
+      </Provider>,
+    );
+
+    expect(screen.getByTestId("performance-metric-gpu")).not.toHaveTextContent(
+      /Clock/,
+    );
   });
 
   it("drops the VRAM total when the inventory name cannot pick out one card", () => {

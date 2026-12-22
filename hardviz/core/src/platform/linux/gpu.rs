@@ -383,7 +383,10 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
     let mut dedicated_memory_kb = None;
-    let mut clocks = GpuClocks::default();
+    let mut clocks = match vendor {
+      GpuVendor::Nvidia => GpuClocks::default(),
+      GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Unknown => GpuClocks::UNSUPPORTED,
+    };
 
     let (usage, temperature) = match vendor {
       GpuVendor::Amd => {
@@ -943,7 +946,7 @@ Device:\tAD107 [GeForce RTX 4060]
       temperature,
       dedicated_memory_kb,
       cooler_level: None,
-      clocks: GpuClocks::default(),
+      clocks: GpuClocks::UNSUPPORTED,
       source: source.into(),
     }
   }
@@ -974,14 +977,18 @@ Device:\tAD107 [GeForce RTX 4060]
           None,
           "DRM (AMD)"
         ),
-        sample(
-          "pci:0001:01:00.0",
-          "NVIDIA GeForce RTX 4060",
-          None,
-          None,
-          None,
-          "DRM"
-        ),
+        // Suspended, so its clocks are unknown rather than unsupported.
+        models::GpuSample {
+          clocks: GpuClocks::default(),
+          ..sample(
+            "pci:0001:01:00.0",
+            "NVIDIA GeForce RTX 4060",
+            None,
+            None,
+            None,
+            "DRM"
+          )
+        },
         sample(
           "pci:0000:06:00.0",
           "ASPEED Technology, Inc. ASPEED Graphics Family",
