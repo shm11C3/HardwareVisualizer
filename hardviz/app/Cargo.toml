@@ -16,7 +16,7 @@ workspace = true
 [build-dependencies]
 quote = "1.0.45"
 syn = { version = "3.0.2", features = ["full"] }
-tauri-build = { version = "2.8.0", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 
 [dependencies]
@@ -25,7 +25,7 @@ hardviz-persistence = { path = "../core/persistence", default-features = false }
 hardviz-component-setup = { path = "../core/component-setup" }
 serde_json = "1.0.150"
 serde = { version = "1.0.228", features = ["derive"] }
-tauri = { version = "2.13.0", features = ["macos-private-api", "tray-icon"] }
+tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 sysinfo = "0.40.5"
 tauri-plugin-window-state = { version = "2.5.1" }
 tokio = { version = "1.52.3", features = [
@@ -159,7 +159,7 @@ crate-type = ["rlib"]
 [dev-dependencies]
 # Paused-clock tests for the Product Analytics flush cadence.
 tokio = { version = "1.52.3", features = ["test-util"] }
-tauri = { version = "2.13.0", features = ["test"] }
+tauri = { version = "2.13.1", features = ["test"] }
 mockall = "0.15"
 sqlx = { version = "0.9.1", features = [
     "sqlite",
