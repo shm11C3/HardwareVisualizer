@@ -543,6 +543,19 @@ impl models::settings::Settings {
     key: enums::hardware::HardwareType,
     new_color: String,
   ) -> Result<String, String> {
+    self
+      .set_line_graph_color_with_writer(key, new_color, |settings| settings.write_file())
+  }
+
+  fn set_line_graph_color_with_writer<F>(
+    &mut self,
+    key: enums::hardware::HardwareType,
+    new_color: String,
+    write_file: F,
+  ) -> Result<String, String>
+  where
+    F: FnOnce(&Self) -> Result<(), String>,
+  {
     let new_color = match utils::color::hex_to_rgb(&new_color) {
       Ok(rgb) => rgb,
       Err(e) => {
@@ -551,48 +564,25 @@ impl models::settings::Settings {
       }
     };
 
-    match key {
-      enums::hardware::HardwareType::Cpu => {
-        self.line_graph_color.cpu = new_color;
-      }
-      enums::hardware::HardwareType::Memory => {
-        self.line_graph_color.memory = new_color;
-      }
-      enums::hardware::HardwareType::Gpu => {
-        self.line_graph_color.gpu = new_color;
-      }
+    let slot = self.line_graph_color_mut(&key);
+    let previous_color = std::mem::replace(slot, new_color);
+
+    if let Err(error) = write_file(self) {
+      *self.line_graph_color_mut(&key) = previous_color;
+      return Err(error);
     }
 
-    let _ = self.write_file();
+    Ok(new_color.map(|c| c.to_string()).join(","))
+  }
 
+  fn line_graph_color_mut(
+    &mut self,
+    key: &enums::hardware::HardwareType,
+  ) -> &mut [u8; 3] {
     match key {
-      enums::hardware::HardwareType::Cpu => Ok(
-        self
-          .line_graph_color
-          .cpu
-          .iter()
-          .map(|&c| c.to_string())
-          .collect::<Vec<String>>()
-          .join(","),
-      ),
-      enums::hardware::HardwareType::Memory => Ok(
-        self
-          .line_graph_color
-          .memory
-          .iter()
-          .map(|&c| c.to_string())
-          .collect::<Vec<String>>()
-          .join(","),
-      ),
-      enums::hardware::HardwareType::Gpu => Ok(
-        self
-          .line_graph_color
-          .gpu
-          .iter()
-          .map(|&c| c.to_string())
-          .collect::<Vec<String>>()
-          .join(","),
-      ),
+      enums::hardware::HardwareType::Cpu => &mut self.line_graph_color.cpu,
+      enums::hardware::HardwareType::Memory => &mut self.line_graph_color.memory,
+      enums::hardware::HardwareType::Gpu => &mut self.line_graph_color.gpu,
     }
   }
 
@@ -1110,6 +1100,23 @@ mod tests {
 
     assert_eq!(error, "write failed");
     assert!(!settings.graph_fit_to_window);
+  }
+
+  #[test]
+  fn set_line_graph_color_restores_value_when_writer_fails() {
+    let mut settings = models::settings::Settings::default();
+    let previous_color = settings.line_graph_color.cpu;
+
+    let error = settings
+      .set_line_graph_color_with_writer(
+        enums::hardware::HardwareType::Cpu,
+        "#010203".to_string(),
+        |_| Err("write failed".to_string()),
+      )
+      .unwrap_err();
+
+    assert_eq!(error, "write failed");
+    assert_eq!(settings.line_graph_color.cpu, previous_color);
   }
 
   #[test]
