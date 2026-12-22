@@ -13,14 +13,14 @@ export const useErrorModalListener = () => {
         message: string;
       };
 
-      message(errorMessage, {
+      void message(errorMessage, {
         title: title,
         kind: "error",
       });
     });
 
     return () => {
-      unListen.then((off) => off());
+      void unListen.then((off) => off());
     };
   }, []);
 };

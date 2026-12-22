@@ -198,7 +198,7 @@ const AppContent = () => {
       }
     };
 
-    initialize();
+    void initialize();
 
     return () => {
       isCancelled = true;

@@ -35,6 +35,12 @@
         "useExpect": "error"
       },
       "nursery": {
+        // Only nursery rules that catch bugs; they may change in a patch release.
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
+        "noTailwindConflictingClasses": "error",
+        "useAwaitThenable": "error",
+        "useExhaustiveSwitchCases": "error",
         "useTailwindSortedClasses": {
           "level": "error",
           "fix": "safe",

@@ -102,7 +102,7 @@ export const TrayWidgetSettings = () => {
       }
     };
 
-    checkAvailability();
+    void checkAvailability();
   }, []);
 
   const updateSettings = async (patch: Partial<TrayWidgetStore>) => {

@@ -74,7 +74,7 @@ export const CloseToTrayFirstRunDialog = ({
       }
     };
 
-    setupListener();
+    void setupListener();
 
     return () => {
       isCancelled = true;

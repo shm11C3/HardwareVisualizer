@@ -70,6 +70,19 @@ describe("useDatabaseConversionNoticeShown", () => {
     expect(result.current[0]).toBe(true);
   });
 
+  it("settles as not shown when the store cannot be read", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    fakeStore.has = vi.fn(() => Promise.reject(new Error("store read failed")));
+    const { result } = renderHook(() => useDatabaseConversionNoticeShown());
+
+    await waitFor(() => expect(result.current[2]).toBe(false));
+    expect(result.current[0]).toBe(false);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    consoleError.mockRestore();
+  });
+
   it("setShown updates the value and persists it", async () => {
     const { result } = renderHook(() => useDatabaseConversionNoticeShown());
     await waitFor(() => expect(result.current[2]).toBe(false));

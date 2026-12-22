@@ -34,7 +34,7 @@ export const CloseToTrayToggle = () => {
       }
     };
 
-    checkAvailability();
+    void checkAvailability();
   }, []);
 
   const updateCloseToTray = async (value: boolean) => {
