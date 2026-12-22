@@ -87,6 +87,21 @@ pub type ProcessGpuReadings = HashMap<ProcessGpuKey, f32>;
 /// GPU usage accumulated per process over refresh intervals.
 pub type ProcessGpuUsage = HashMap<ProcessGpuKey, ProcessGpuUsageSpan>;
 
+/// What a background consumer takes: the usage accumulated per process, and
+/// how long per-process GPU usage was collected at all (#3169).
+///
+/// A process absent from `processes` had no reading. Whether that means it
+/// used no GPU depends on `collected_seconds`: an interval counts there only
+/// when its refresh read at least one process, so an interval in which
+/// collection read nothing, because it failed or because no process was a
+/// GPU client, claims no process was at 0.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BackgroundGpuUsage {
+  pub processes: ProcessGpuUsage,
+  /// Seconds of the counted refresh intervals that read at least one process.
+  pub collected_seconds: f64,
+}
+
 struct CollectorState {
   /// `None` when sysinfo could not initialize; every read is then empty.
   system: Option<System>,
@@ -109,7 +124,7 @@ struct BackgroundAccumulator {
   /// whenever any refresh completes (or checks `last_refresh`) so the 1 Hz
   /// collector loop skips `spawn_blocking` until the interval elapses.
   next_refresh_due: Option<Instant>,
-  usage: ProcessGpuUsage,
+  usage: BackgroundGpuUsage,
 }
 
 /// Owner of the per-process GPU usage refresh state. Never touches the
@@ -186,7 +201,7 @@ impl ProcessGpuCollector {
         *background = Some(BackgroundAccumulator {
           since: now,
           next_refresh_due: None,
-          usage: ProcessGpuUsage::new(),
+          usage: BackgroundGpuUsage::default(),
         });
       }
       (false, true) => *background = None,
@@ -251,7 +266,7 @@ impl ProcessGpuCollector {
 
   /// Takes the usage accumulated since the previous call. Empty while no
   /// background consumer demands it. Never waits for a refresh in progress.
-  pub fn take_background_usage(&self) -> ProcessGpuUsage {
+  pub fn take_background_usage(&self) -> BackgroundGpuUsage {
     lock_unpoisoned(&self.background)
       .as_mut()
       .map(|background| std::mem::take(&mut background.usage))
@@ -326,9 +341,13 @@ impl CollectorState {
         && start >= background.since
       {
         let seconds = completed_at.duration_since(start).as_secs_f64();
+        if !readings.is_empty() {
+          background.usage.collected_seconds += seconds;
+        }
         for (key, usage) in &readings {
           background
             .usage
+            .processes
             .entry(*key)
             .or_default()
             .add(*usage, seconds);
@@ -589,20 +608,50 @@ mod tests {
     collector.read_with(|| t2, |_, _| HashMap::from([((1, 1), 60.0), ((2, 2), 0.0)]));
 
     let usage = collector.take_background_usage();
-    let first = usage[&(1, 1)];
+    assert_eq!(usage.collected_seconds, 15.0);
+    let first = usage.processes[&(1, 1)];
     assert_eq!(first.covered_seconds, 15.0);
     assert_eq!(
       first.average_percent(),
       Some((30.0 * 10.0 + 60.0 * 5.0) / 15.0)
     );
     assert_eq!(
-      usage[&(2, 2)].average_percent(),
+      usage.processes[&(2, 2)].average_percent(),
       Some(0.0),
       "a reading of 0 is kept as 0"
     );
     assert!(
-      collector.take_background_usage().is_empty(),
+      collector.take_background_usage().processes.is_empty(),
       "taking drains what was accumulated"
+    );
+  }
+
+  #[test]
+  fn an_interval_that_read_no_process_is_not_collected() {
+    let collector = demanded_collector();
+    let t0 = Instant::now();
+    let t1 = t0 + BACKGROUND_REFRESH_INTERVAL;
+    let t2 = t1 + BACKGROUND_REFRESH_INTERVAL;
+
+    collector.refresh_background_with(|| t0, |_, _| HashMap::from([((1, 1), 5.0)]));
+    // Collection read nothing for this interval, so no process is known to
+    // have been at 0 in it.
+    collector.refresh_background_with(|| t1, |_, _| HashMap::new());
+    collector.refresh_background_with(|| t2, |_, _| HashMap::from([((1, 1), 0.0)]));
+
+    let usage = collector.take_background_usage();
+    assert_eq!(
+      usage.collected_seconds,
+      BACKGROUND_REFRESH_INTERVAL.as_secs_f64()
+    );
+    assert_eq!(
+      usage.processes[&(1, 1)].covered_seconds,
+      BACKGROUND_REFRESH_INTERVAL.as_secs_f64()
+    );
+    assert_eq!(
+      collector.take_background_usage(),
+      BackgroundGpuUsage::default(),
+      "taking drains the collected seconds too"
     );
   }
 
@@ -618,7 +667,7 @@ mod tests {
     );
 
     assert!(collector.begin_background_refresh().is_none());
-    assert!(collector.take_background_usage().is_empty());
+    assert!(collector.take_background_usage().processes.is_empty());
   }
 
   #[test]
@@ -632,7 +681,10 @@ mod tests {
       |_, _| HashMap::from([((1, 1), 7.0)]),
     );
 
-    assert!(collector.take_background_usage().is_empty());
+    assert_eq!(
+      collector.take_background_usage(),
+      BackgroundGpuUsage::default()
+    );
   }
 
   #[test]
@@ -699,7 +751,7 @@ mod tests {
     collector.set_background_demand(false);
     collector.set_background_demand(true);
 
-    assert!(collector.take_background_usage().is_empty());
+    assert!(collector.take_background_usage().processes.is_empty());
   }
 
   #[test]
@@ -715,13 +767,13 @@ mod tests {
     collector.set_background_demand_at(true, t0 + Duration::from_secs(9));
     collector.refresh_background_with(|| t1, |_, _| reading());
     assert!(
-      collector.take_background_usage().is_empty(),
+      collector.take_background_usage().processes.is_empty(),
       "nine of these ten seconds passed without demand"
     );
 
     collector.refresh_background_with(|| t2, |_, _| reading());
     assert_eq!(
-      collector.take_background_usage()[&(1, 1)].covered_seconds,
+      collector.take_background_usage().processes[&(1, 1)].covered_seconds,
       BACKGROUND_REFRESH_INTERVAL.as_secs_f64()
     );
 
@@ -729,7 +781,7 @@ mod tests {
     collector.set_background_demand_at(true, t2 + LIVE_READ_MIN_INTERVAL);
     collector.refresh_background_with(|| t3, |_, _| reading());
     assert!(
-      collector.take_background_usage().is_empty(),
+      collector.take_background_usage().processes.is_empty(),
       "re-enabling demand starts a new baseline too"
     );
   }
@@ -770,7 +822,7 @@ mod tests {
 
     // Both calls the loop makes on its async worker return while the live
     // read still holds the refresh state.
-    assert!(collector.take_background_usage().is_empty());
+    assert!(collector.take_background_usage().processes.is_empty());
     assert!(collector.begin_background_refresh().is_some());
 
     release_tx.send(()).unwrap();
