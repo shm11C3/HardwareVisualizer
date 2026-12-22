@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 7;
+pub const NATIVE_SCHEMA_VERSION: u32 = 8;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -140,6 +140,7 @@ pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
   "cooling_band_fan_daily_summary",
   "cooling_period_baseline",
   "cooling_period_delta_baseline",
+  "PROCESS_GPU_COVERAGE",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -203,6 +204,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 6,
     to: 7,
     sql: COOLING_PERIOD_BASELINE_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 7,
+    to: 8,
+    sql: PROCESS_GPU_COVERAGE_SQL,
   },
 ];
 
@@ -320,6 +326,26 @@ CREATE TABLE cooling_period_delta_baseline (
   delta_temperature_avg DOUBLE NOT NULL,
   sample_minutes BIGINT NOT NULL,
   established_at VARCHAR NOT NULL
+);
+";
+
+/// Version 8 (#3169): how long per-process GPU usage was collected in each
+/// archive minute.
+///
+/// `PROCESS_GPU_STATS` holds a row only for a process that had a GPU reading,
+/// so on its own it cannot tell a process that used no GPU from a minute in
+/// which collection read nothing. One row per minute in which collection read
+/// at least one process, written in the same transaction as that minute's
+/// `PROCESS_GPU_STATS` rows and stamped with the same timestamp text, so a
+/// reader pairs them by the stamp. Within a minute that has a row, an archived
+/// process without a GPU row used no GPU; a minute without one leaves its GPU
+/// use unknown. `collected_seconds` is how much of the minute collection
+/// covered, never 0: a minute with no coverage has no row. Expired with
+/// `PROCESS_GPU_STATS`. The table has no `id`, so it needs no identity.
+const PROCESS_GPU_COVERAGE_SQL: &str = "
+CREATE TABLE PROCESS_GPU_COVERAGE (
+  timestamp VARCHAR PRIMARY KEY,
+  collected_seconds DOUBLE NOT NULL CHECK (collected_seconds > 0)
 );
 ";
 
