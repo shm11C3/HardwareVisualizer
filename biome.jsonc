@@ -17,6 +17,7 @@
         "useLiteralKeys": "off"
       },
       "correctness": {
+        "noNestedComponentDefinitions": "error",
         "noUndeclaredDependencies": "error"
       },
       "performance": {
@@ -24,7 +25,14 @@
         "noReExportAll": "error"
       },
       "suspicious": {
-        "noImportCycles": "error"
+        "noConstantBinaryExpressions": "error",
+        "noEmptySource": "error",
+        "noImportCycles": "error",
+        "noPlaywrightForceOption": "error",
+        "noPlaywrightNetworkidle": "error",
+        "noPlaywrightPagePause": "error",
+        "noSkippedTests": "error",
+        "useExpect": "error"
       },
       "nursery": {
         "useTailwindSortedClasses": {
@@ -40,6 +48,7 @@
         "useEnumInitializers": "error",
         "useSelfClosingElements": "error",
         "useSingleVarDeclarator": "error",
+        "useThrowOnlyError": "error",
         "noUnusedTemplateLiteral": "error",
         "useNumberNamespace": "error",
         "noInferrableTypes": "error",
