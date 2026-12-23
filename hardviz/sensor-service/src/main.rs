@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 fn main() {
   #[cfg(target_os = "windows")]

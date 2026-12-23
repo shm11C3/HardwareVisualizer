@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::enums::error::PlatformError;
 use crate::platform::traits::Platform;
+use crate::utils::sync::lock_unpoisoned;
 
 /// Outcome of resolving the shared platform once: the process-wide
 /// instance, or the initialization error that consumers report on each
@@ -32,9 +33,7 @@ impl PlatformFactory {
     }
 
     // A panicking constructor must not permanently poison resolution.
-    let _guard = INIT_LOCK
-      .lock()
-      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_unpoisoned(&INIT_LOCK);
     if let Some(platform) = SHARED.get() {
       return Ok(Arc::clone(platform));
     }

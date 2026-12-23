@@ -9,6 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, PWSTR};
 
 use super::SERVICE_NAME;
+use crate::utils::sync::lock_unpoisoned;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static STOP_SIGNAL: Mutex<Option<watch::Sender<bool>>> = Mutex::new(None);
@@ -58,7 +59,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
     Ok(runtime) => {
       let (stop_tx, stop_rx) = watch::channel(STOP.load(Ordering::Acquire));
       {
-        let mut slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock_unpoisoned(&STOP_SIGNAL);
         *slot = Some(stop_tx.clone());
       }
       if STOP.load(Ordering::Acquire) {
@@ -68,7 +69,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
       let result =
         runtime.block_on(super::server::serve(stop_rx, || status(SERVICE_RUNNING, 0)));
       {
-        let mut slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock_unpoisoned(&STOP_SIGNAL);
         *slot = None;
       }
       runtime.shutdown_timeout(Duration::from_secs(3));
@@ -103,7 +104,7 @@ unsafe extern "system" fn control(
   match event {
     SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
       STOP.store(true, Ordering::Release);
-      let slot = STOP_SIGNAL.lock().unwrap_or_else(|e| e.into_inner());
+      let slot = lock_unpoisoned(&STOP_SIGNAL);
       if let Some(tx) = slot.as_ref() {
         let _ = tx.send(true);
       }

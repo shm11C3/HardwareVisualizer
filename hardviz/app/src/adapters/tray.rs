@@ -40,6 +40,7 @@ use crate::tray::widget::{
 };
 
 use hardviz_core::models::MetricsSnapshot;
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 use crate::commands::settings;
 use crate::enums::settings::TemperatureUnit;
@@ -134,13 +135,7 @@ fn spawn_widget_updater(
 fn current_widget_settings(app_handle: &AppHandle) -> TrayWidgetSettings {
   app_handle
     .try_state::<settings::AppState>()
-    .and_then(|state| {
-      state
-        .settings
-        .lock()
-        .ok()
-        .map(|settings| settings.tray_widget.clone())
-    })
+    .map(|state| lock_unpoisoned(&state.settings).tray_widget.clone())
     .unwrap_or_default()
     .normalized()
 }
@@ -148,13 +143,7 @@ fn current_widget_settings(app_handle: &AppHandle) -> TrayWidgetSettings {
 fn current_temperature_unit(app_handle: &AppHandle) -> TemperatureUnit {
   app_handle
     .try_state::<settings::AppState>()
-    .and_then(|state| {
-      state
-        .settings
-        .lock()
-        .ok()
-        .map(|s| s.temperature_unit.clone())
-    })
+    .map(|state| lock_unpoisoned(&state.settings).temperature_unit.clone())
     .unwrap_or(TemperatureUnit::Celsius)
 }
 

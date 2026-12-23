@@ -13,6 +13,7 @@
 //! App's setup command-line mode or an installer custom action.
 
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 use hardviz_core::external_component_setup::{
   ExternalComponentSetupPlan, ExternalComponentSetupResult, ExternalComponentSetupStatus,

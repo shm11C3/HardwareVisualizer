@@ -11,6 +11,7 @@ Licensed under the MIT License. See THIRD_PARTY_NOTICES.md for the full text.
 
 pub mod app_updates {
   use crate::{log_debug, log_error, log_info};
+  use hardviz_core::utils::sync::lock_unpoisoned;
   use serde::Serialize;
   use specta;
   use std::future::Future;
@@ -79,7 +80,7 @@ pub mod app_updates {
     // Avoid updater popups/noise during development.
     // In debug builds we skip the updater check entirely.
     if cfg!(debug_assertions) {
-      *pending.0.lock().unwrap() = None;
+      *lock_unpoisoned(&pending.0) = None;
       return Ok(None);
     }
 
@@ -98,7 +99,7 @@ pub mod app_updates {
       meta.as_ref().map(|m| format!("{:?}", m)).as_deref()
     );
 
-    *pending.0.lock().unwrap() = update;
+    *lock_unpoisoned(&pending.0) = update;
     Ok(meta)
   }
 
@@ -114,7 +115,7 @@ pub mod app_updates {
   ) -> Result<(), UpdaterError> {
     log_info!("start", "install_update", None::<&str>);
 
-    let Some(update) = pending_update.0.lock().unwrap().take() else {
+    let Some(update) = lock_unpoisoned(&pending_update.0).take() else {
       log_error!("no_pending_update", "install_update", None::<&str>);
       return Err(UpdaterError::NoPendingUpdate);
     };

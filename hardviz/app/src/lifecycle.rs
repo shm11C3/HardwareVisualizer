@@ -13,6 +13,7 @@ use std::{
   },
 };
 
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::{AppHandle, Emitter, Manager, Window};
 
 use crate::analytics::AnalyticsService;
@@ -204,14 +205,7 @@ fn emit_latest_window_snapshot(app: &AppHandle) {
     return;
   };
 
-  let Ok(adapter) = workers.window_adapter.lock() else {
-    log_warn!(
-      "failed to lock window adapter while restoring app window",
-      "lifecycle::emit_latest_window_snapshot",
-      None::<&str>
-    );
-    return;
-  };
+  let adapter = lock_unpoisoned(&workers.window_adapter);
 
   if let Some(adapter) = adapter.as_ref() {
     adapter.emit_latest_if_visible(app);
@@ -331,15 +325,12 @@ struct CloseToTraySettings {
 fn read_close_to_tray_settings(app: &AppHandle) -> CloseToTraySettings {
   app
     .try_state::<crate::commands::settings::AppState>()
-    .and_then(|state| {
-      state
-        .settings
-        .lock()
-        .ok()
-        .map(|settings| CloseToTraySettings {
-          close_to_tray: settings.close_to_tray,
-          choice_made: settings.close_to_tray_choice_made,
-        })
+    .map(|state| {
+      let settings = lock_unpoisoned(&state.settings);
+      CloseToTraySettings {
+        close_to_tray: settings.close_to_tray,
+        choice_made: settings.close_to_tray_choice_made,
+      }
     })
     .unwrap_or(CloseToTraySettings {
       close_to_tray: false,
@@ -403,11 +394,7 @@ async fn prepare_for_process_shutdown(app: &AppHandle) -> Result<(), String> {
   // The state-machine error here means another caller already moved
   // us to Stopped; the workers terminate guard handles double-call
   // safety, so we don't need to short-circuit on it.
-  let _ = ws
-    .monitoring_state
-    .lock()
-    .unwrap_or_else(|e| e.into_inner())
-    .stop();
+  let _ = lock_unpoisoned(&ws.monitoring_state).stop();
   ws.terminate_all().await
 }
 

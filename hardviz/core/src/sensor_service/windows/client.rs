@@ -17,6 +17,7 @@ use crate::models::{
   hardware::SuperIoChipIdDiagnostics,
 };
 use crate::sensor_service::protocol::*;
+use crate::utils::sync::lock_unpoisoned;
 
 enum State {
   Connecting,
@@ -44,9 +45,7 @@ impl std::fmt::Display for SampleError {
 fn sample<T: Clone>(
   select: impl FnOnce(&Snapshot) -> &Reading<T>,
 ) -> Result<T, SampleError> {
-  let state = CLIENT
-    .lock()
-    .map_err(|_| SampleError::Unavailable("Sensor service client unavailable".into()))?;
+  let state = lock_unpoisoned(&CLIENT);
 
   match &*state {
     State::Connecting => Err(SampleError::Connecting),
@@ -269,7 +268,7 @@ pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
     }
     .await;
 
-    let mut state = CLIENT.lock().unwrap_or_else(|error| error.into_inner());
+    let mut state = lock_unpoisoned(&CLIENT);
     match result {
       Ok(snapshot) => {
         *state = State::Connected(snapshot);
@@ -293,7 +292,7 @@ pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
     }
   }
 
-  *CLIENT.lock().unwrap_or_else(|error| error.into_inner()) = State::Connecting;
+  *lock_unpoisoned(&CLIENT) = State::Connecting;
 }
 
 #[cfg(test)]

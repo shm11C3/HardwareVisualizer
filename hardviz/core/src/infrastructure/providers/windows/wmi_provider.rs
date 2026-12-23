@@ -2,6 +2,7 @@ use crate::log_debug;
 use crate::models::hardware::{MemoryInfo, MotherboardInfo, NetworkInfo};
 use crate::utils;
 use crate::utils::formatter;
+use crate::utils::sync::lock_unpoisoned;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -57,10 +58,7 @@ impl<T> SingleFlightQuery<T> {
     start: impl FnOnce() -> Receiver<QueryResult<T>>,
     timeout: Duration,
   ) -> QueryResult<T> {
-    let mut pending = self
-      .pending
-      .lock()
-      .map_err(|_| "WMI query state is poisoned".to_string())?;
+    let mut pending = lock_unpoisoned(&self.pending);
     let receiver = pending.take().unwrap_or_else(start);
     match receiver.recv_timeout(timeout) {
       Ok(result) => result,
@@ -353,11 +351,12 @@ pub fn query_motherboard_info() -> Result<MotherboardInfo, String> {
 
 /// Format WMI datetime string (e.g. "20230101000000.000000+000") to "YYYY-MM-DD"
 fn format_wmi_datetime(s: &str) -> Option<String> {
-  if s.len() >= 8 {
-    Some(format!("{}-{}-{}", &s[0..4], &s[4..6], &s[6..8]))
-  } else {
-    None
-  }
+  Some(format!(
+    "{}-{}-{}",
+    s.get(0..4)?,
+    s.get(4..6)?,
+    s.get(6..8)?
+  ))
 }
 
 ///
@@ -529,6 +528,11 @@ mod tests {
   fn format_wmi_datetime_too_short() {
     let result = format_wmi_datetime("2023");
     assert!(result.is_none());
+  }
+
+  #[test]
+  fn format_wmi_datetime_multi_byte_across_a_field_boundary() {
+    assert!(format_wmi_datetime("202\u{e9}0101").is_none());
   }
 
   #[test]

@@ -16,6 +16,19 @@ exclude = ["perf-monitor"]
 # would fail thin `[[bin]]` shims and `tests/*.rs` integration test targets.
 [workspace.lints.rust]
 
+# Clippy's default groups stay on; these change single lints, and CI's
+# `-D warnings` makes a warning an error.
+#
+# `disallowed_methods` (configured in `clippy.toml`) and `string_slice` hold for
+# production code only, so each crate root turns them on with
+# `#![cfg_attr(not(test), warn(...))]`, for the same reason as above.
+[workspace.lints.clippy]
+cast_ptr_alignment = "warn"
+dbg_macro = "warn"
+disallowed_methods = "allow"
+todo = "warn"
+unimplemented = "warn"
+
 [profile.dev]
 opt-level = 0
 # Line tables are enough for panics, backtraces and test failures. Full

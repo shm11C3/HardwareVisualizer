@@ -8,6 +8,7 @@
   all(not(test), any(feature = "full", target_os = "windows")),
   deny(unused_crate_dependencies)
 )]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 #[cfg(feature = "full")]
 pub mod collector;

@@ -380,6 +380,10 @@ pub(crate) struct CpuTemperatureSampler {
 
 static CPU_TEMPERATURE_SAMPLER: OnceLock<Mutex<CpuTemperatureSampler>> = OnceLock::new();
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "a panic may have interrupted the driver session, so a poisoned sampler reports itself unavailable"
+)]
 pub fn cpu_temperature_diagnostics() -> CpuTemperatureDiagnostics {
   let sampler = CPU_TEMPERATURE_SAMPLER.get_or_init(|| {
     let sampler = CpuTemperatureSampler::new();

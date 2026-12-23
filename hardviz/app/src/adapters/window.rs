@@ -4,6 +4,7 @@ use hardviz_core::models::{
   ExternalComponentGuidanceCandidate, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
   MotherboardTemperature, SensorTemperature,
 };
+use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::Manager as _;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio::sync::watch;
@@ -38,13 +39,11 @@ struct LatestWindowSnapshot {
 
 impl LatestWindowSnapshot {
   fn store(&self, snapshot: Arc<MetricsSnapshot>) {
-    if let Ok(mut latest) = self.inner.lock() {
-      latest.replace(snapshot);
-    }
+    lock_unpoisoned(&self.inner).replace(snapshot);
   }
 
   fn load(&self) -> Option<Arc<MetricsSnapshot>> {
-    self.inner.lock().ok().and_then(|latest| latest.clone())
+    lock_unpoisoned(&self.inner).clone()
   }
 }
 
@@ -151,19 +150,19 @@ fn should_emit_for_main_window(state: Option<MainWindowState>) -> bool {
 }
 
 /// Read presentation preferences and guidance acknowledgements together.
-/// Early startup or a poisoned settings lock must not stop snapshot forwarding.
+/// Early startup, before the settings are managed, must not stop snapshot
+/// forwarding.
 fn current_window_preferences(
   app_handle: &tauri::AppHandle,
 ) -> (TemperatureUnit, Vec<String>) {
   app_handle
     .try_state::<settings::AppState>()
-    .and_then(|state| {
-      state.settings.lock().ok().map(|s| {
-        (
-          s.temperature_unit.clone(),
-          s.external_component_guidance.acknowledged_keys.clone(),
-        )
-      })
+    .map(|state| {
+      let s = lock_unpoisoned(&state.settings);
+      (
+        s.temperature_unit.clone(),
+        s.external_component_guidance.acknowledged_keys.clone(),
+      )
     })
     .unwrap_or((TemperatureUnit::Celsius, Vec::new()))
 }

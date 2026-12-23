@@ -23,6 +23,7 @@ use crate::log_warn;
 use crate::models::hardware::{LiveStorageHealth, SmartDiskInfo};
 use crate::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use crate::storage_health::{attr_value_f32, attr_value_u64, storage_device_id};
+use crate::utils::sync::lock_unpoisoned;
 
 #[cfg(target_os = "windows")]
 use crate::infrastructure::providers::windows::device_io::{self, NvmeHealthLogReader};
@@ -142,7 +143,7 @@ impl LiveStorageHealthCollector {
   }
 
   fn apply_enumeration(&self, devices: Vec<LiveStorageDevice>) {
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
     state.devices = devices;
     // Signals must not outlive the device list they were read from.
     state.last_reading = None;
@@ -156,7 +157,7 @@ impl LiveStorageHealthCollector {
     // The lock is held across the device reads on purpose: concurrent
     // callers serialize here, and whoever loses the race finds a fresh
     // reading inside the interval guard instead of re-collecting.
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
 
     if let Some((collected_at, reading)) = &state.last_reading
       && now.duration_since(*collected_at) < LIVE_READ_MIN_INTERVAL

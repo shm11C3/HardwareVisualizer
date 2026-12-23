@@ -117,6 +117,7 @@ jobs:
               - 'hardviz/core/src/settings/**'
               - 'hardviz/core/src/storage_health.rs'
               - 'hardviz/core/src/utils/logger.rs'
+              - 'hardviz/core/src/utils/sync.rs'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'

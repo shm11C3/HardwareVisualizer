@@ -8,6 +8,7 @@ use hardviz_core::models::external_component_guidance::{
 use hardviz_core::models::{
   ExternalComponent, ExternalComponentGuidanceCandidate, ExternalComponentReasonKind,
 };
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 /// Every guidance key a component can produce. Core forms the keys as
 /// `<component>:<usage>:v1`; the mapping stays here because only the App
@@ -41,10 +42,7 @@ pub struct ExternalComponentGuidanceState {
 
 impl ExternalComponentGuidanceState {
   pub(crate) fn recorded_storage_reason(&self) -> Option<ExternalComponentReasonKind> {
-    self
-      .pending
-      .lock()
-      .ok()?
+    lock_unpoisoned(&self.pending)
       .get(SMARTCTL_STORAGE_HEALTH_KEY)
       .map(|candidate| candidate.reason_kind)
   }
@@ -53,9 +51,7 @@ impl ExternalComponentGuidanceState {
     &self,
     candidates: impl IntoIterator<Item = ExternalComponentGuidanceCandidate>,
   ) {
-    let Ok(mut pending) = self.pending.lock() else {
-      return;
-    };
+    let mut pending = lock_unpoisoned(&self.pending);
 
     for candidate in candidates {
       if candidate.key.trim().is_empty() {
@@ -69,10 +65,7 @@ impl ExternalComponentGuidanceState {
     &self,
     acknowledged_keys: &[String],
   ) -> Vec<ExternalComponentGuidanceCandidate> {
-    let candidates = match self.pending.lock() {
-      Ok(pending) => pending.values().cloned().collect(),
-      Err(_) => return Vec::new(),
-    };
+    let candidates = lock_unpoisoned(&self.pending).values().cloned().collect();
     self.unsuppressed_candidates(candidates, acknowledged_keys)
   }
 
@@ -83,11 +76,7 @@ impl ExternalComponentGuidanceState {
   ) -> Vec<ExternalComponentGuidanceCandidate> {
     let acknowledged: BTreeSet<&str> =
       acknowledged_keys.iter().map(String::as_str).collect();
-    let deferred = self
-      .deferred_for_session
-      .lock()
-      .map(|keys| keys.clone())
-      .unwrap_or_default();
+    let deferred = lock_unpoisoned(&self.deferred_for_session).clone();
     candidates
       .into_iter()
       .filter(|candidate| !acknowledged.contains(candidate.key.as_str()))
@@ -96,9 +85,7 @@ impl ExternalComponentGuidanceState {
   }
 
   pub fn defer_for_session(&self, key: &str) {
-    if let Ok(mut deferred) = self.deferred_for_session.lock() {
-      deferred.insert(key.to_string());
-    }
+    lock_unpoisoned(&self.deferred_for_session).insert(key.to_string());
   }
 
   /// Hide every guidance key of `component` until the process restarts.
@@ -112,12 +99,8 @@ impl ExternalComponentGuidanceState {
   }
 
   pub fn remove_key(&self, key: &str) {
-    if let Ok(mut pending) = self.pending.lock() {
-      pending.remove(key);
-    }
-    if let Ok(mut deferred) = self.deferred_for_session.lock() {
-      deferred.remove(key);
-    }
+    lock_unpoisoned(&self.pending).remove(key);
+    lock_unpoisoned(&self.deferred_for_session).remove(key);
   }
 }
 

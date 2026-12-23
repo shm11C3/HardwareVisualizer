@@ -8,6 +8,8 @@
 #[cfg(any(target_os = "windows", test))]
 use crate::enums::settings::TemperatureUnit;
 use crate::models::environmental_sensors::AmbientSensorCandidate;
+#[cfg(target_os = "windows")]
+use hardviz_core::utils::sync::lock_unpoisoned;
 
 /// Every SwitchBot device heard within the last few minutes, in a stable device-id order, each with its reading in the preferred temperature unit; a device that has gone quiet drops out rather than showing an old reading as current. Returns an empty list on a machine where the ambient source is off, where no adapter exists, or where nothing has advertised yet - all of which look the same from here and are equally honest as "nothing to choose from".
 #[tauri::command]
@@ -19,23 +21,12 @@ pub async fn get_ambient_sensor_candidates(
 ) -> Result<Vec<AmbientSensorCandidate>, String> {
   #[cfg(target_os = "windows")]
   {
-    let provider = {
-      let guard = workers
-        .switchbot_provider
-        .lock()
-        .map_err(|_| "ambient provider lock was poisoned".to_string())?;
-      guard.clone()
-    };
+    let provider = lock_unpoisoned(&workers.switchbot_provider).clone();
     let Some(provider) = provider else {
       return Ok(Vec::new());
     };
 
-    let temperature_unit = settings
-      .settings
-      .lock()
-      .map_err(|_| "settings lock was poisoned".to_string())?
-      .temperature_unit
-      .clone();
+    let temperature_unit = lock_unpoisoned(&settings.settings).temperature_unit.clone();
 
     let selected = provider.bound_device();
     Ok(

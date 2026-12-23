@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
   infrastructure::providers::io_kit::io_report::GpuUsageIOReport, log_debug, log_warn,
-  models::PowerDraw,
+  models::PowerDraw, utils::sync::lock_unpoisoned,
 };
 
 /// Store the `f32` as raw bits so it can be kept inside an `AtomicU32`.
@@ -79,10 +79,8 @@ pub fn init_gpu_usage_sampler_thread() -> Result<(), String> {
         // Power is a per-tick reading: missing or invalid intervals must
         // publish None rather than repeating a stale wattage. The frontend
         // latches capability separately so these gaps do not reflow the UI.
-        if let Some(power) = POWER_DRAW.get()
-          && let Ok(mut cached) = power.lock()
-        {
-          *cached = sample.power;
+        if let Some(power) = POWER_DRAW.get() {
+          *lock_unpoisoned(power) = sample.power;
         }
       }
     });
@@ -103,7 +101,7 @@ pub fn init_gpu_usage_sampler_thread() -> Result<(), String> {
 pub fn read_power_draw_cached() -> PowerDraw {
   POWER_DRAW
     .get()
-    .and_then(|power| power.lock().ok().map(|value| *value))
+    .map(|power| *lock_unpoisoned(power))
     .unwrap_or_default()
 }
 

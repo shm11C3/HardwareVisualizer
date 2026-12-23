@@ -51,6 +51,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hardviz_core::utils::sync::lock_unpoisoned;
 use hardviz_persistence::database::candidate_database::build_candidate_database;
 use hardviz_persistence::database::native_database::{
   LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX, NativeDatabaseError,
@@ -178,10 +179,10 @@ pub struct ProducerResumers {
 /// are gone (the `Mutex`es hold `None`) until [`resume_producers`] restarts
 /// them; nothing else may read or write through them meanwhile.
 pub async fn pause_and_drain_producers(workers: &WorkersState) {
-  let hw_archive = workers.hw_archive.lock().unwrap().take();
-  let cooling_rollup = workers.cooling_rollup.lock().unwrap().take();
-  let storage_health = workers.storage_health.lock().unwrap().take();
-  let scheduled_cleanup = workers.scheduled_cleanup.lock().unwrap().take();
+  let hw_archive = lock_unpoisoned(&workers.hw_archive).take();
+  let cooling_rollup = lock_unpoisoned(&workers.cooling_rollup).take();
+  let storage_health = lock_unpoisoned(&workers.storage_health).take();
+  let scheduled_cleanup = lock_unpoisoned(&workers.scheduled_cleanup).take();
 
   if let Some(hw_archive) = hw_archive {
     hw_archive.terminate().await;
@@ -294,11 +295,11 @@ impl ConversionRuntime {
   /// creates it - the same bus `WindowAdapter`, `TrayAdapter` and every
   /// database producer subscribe to.
   pub fn set_bus(&self, bus: hardviz_core::event_bus::EventBus) {
-    self.bus.lock().unwrap().replace(bus);
+    lock_unpoisoned(&self.bus).replace(bus);
   }
 
   pub fn bus(&self) -> Option<hardviz_core::event_bus::EventBus> {
-    self.bus.lock().unwrap().clone()
+    lock_unpoisoned(&self.bus).clone()
   }
 
   /// Record, once at startup, that this build's SQLite compatibility
@@ -312,17 +313,13 @@ impl ConversionRuntime {
   /// a new `DatabaseLifecycleState`: SQLite is still the authoritative
   /// engine, and reads keep answering exactly as they did before.
   pub fn refuse_for_unverified_sqlite_source(&self, diagnostic: String) {
-    self
-      .unverified_sqlite_source
-      .lock()
-      .unwrap()
-      .replace(diagnostic);
+    lock_unpoisoned(&self.unverified_sqlite_source).replace(diagnostic);
   }
 
   /// The preflight diagnostic [`Self::refuse_for_unverified_sqlite_source`]
   /// recorded, if startup could not verify the SQLite source this session.
   pub fn unverified_sqlite_source(&self) -> Option<String> {
-    self.unverified_sqlite_source.lock().unwrap().clone()
+    lock_unpoisoned(&self.unverified_sqlite_source).clone()
   }
 
   /// Claim the right to run one conversion attempt now, returning a fresh
@@ -338,11 +335,7 @@ impl ConversionRuntime {
       return None;
     }
     let cancellation = ConversionCancellation::new();
-    self
-      .cancellation
-      .lock()
-      .unwrap()
-      .replace(cancellation.clone());
+    lock_unpoisoned(&self.cancellation).replace(cancellation.clone());
     Some(cancellation)
   }
 
@@ -451,7 +444,7 @@ impl ConversionRuntime {
   /// Release the claim [`Self::begin_attempt`] took, once `run_conversion`
   /// has returned - whatever the outcome.
   pub fn end_attempt(&self) {
-    self.cancellation.lock().unwrap().take();
+    lock_unpoisoned(&self.cancellation).take();
     self
       .in_progress
       .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -460,7 +453,7 @@ impl ConversionRuntime {
   /// Signal cancellation to whichever attempt is currently running.
   /// Returns `false` (and signals nothing) if no attempt is in flight.
   pub fn cancel_current(&self) -> bool {
-    match self.cancellation.lock().unwrap().as_ref() {
+    match lock_unpoisoned(&self.cancellation).as_ref() {
       Some(cancellation) => {
         cancellation.cancel();
         true
@@ -496,12 +489,12 @@ pub fn build_producer_resumers(
 ) -> ProducerResumers {
   use tauri::Manager;
 
-  let core_settings = app
-    .state::<crate::commands::settings::AppState>()
-    .core_settings
-    .lock()
-    .unwrap()
-    .clone();
+  let core_settings = lock_unpoisoned(
+    &app
+      .state::<crate::commands::settings::AppState>()
+      .core_settings,
+  )
+  .clone();
 
   let hw_archive: Option<Box<dyn FnOnce() -> ArchiveController + Send>> =
     if core_settings.hardware_archive.enabled {
@@ -751,7 +744,7 @@ pub async fn run_conversion(
             // and from a startup that refused to start them. The cooling
             // rollup restarts unconditionally, so its absence is what says
             // nothing is running; never start a second set beside a live one.
-            let producers_stopped = workers.cooling_rollup.lock().unwrap().is_none();
+            let producers_stopped = lock_unpoisoned(&workers.cooling_rollup).is_none();
             if matches!(outcome, ConversionOutcome::AlreadySelected) && producers_stopped
             {
               resume_producers(workers, resumers);
@@ -989,7 +982,7 @@ pub async fn run_conversion(
 /// state it left behind. Returns the conversion's own result, or `None` when
 /// the task did not return one.
 ///
-/// A panic (a poisoned lock, a resumer closure, an `unreachable!`) otherwise
+/// A panic (a resumer closure, an `unreachable!`) otherwise
 /// leaves the owner reporting `Converting(step)` for good, and a panic after
 /// the pause leaves the producers stopped (#2266). The step alone does not
 /// say which database is authoritative: the claim marks `Converting` before
@@ -1130,7 +1123,7 @@ fn start_missing_producers(workers: &WorkersState, resumers: ProducerResumers) {
   // before taking those same mutexes: an earlier start is then collected by
   // shutdown, while a later one leaves the slot empty for it to drain.
   if let Some(make) = resumers.hw_archive {
-    let mut slot = workers.hw_archive.lock().unwrap();
+    let mut slot = lock_unpoisoned(&workers.hw_archive);
     if !workers
       .shutting_down
       .load(std::sync::atomic::Ordering::SeqCst)
@@ -1140,7 +1133,7 @@ fn start_missing_producers(workers: &WorkersState, resumers: ProducerResumers) {
     }
   }
   {
-    let mut slot = workers.cooling_rollup.lock().unwrap();
+    let mut slot = lock_unpoisoned(&workers.cooling_rollup);
     if !workers
       .shutting_down
       .load(std::sync::atomic::Ordering::SeqCst)
@@ -1150,7 +1143,7 @@ fn start_missing_producers(workers: &WorkersState, resumers: ProducerResumers) {
     }
   }
   if let Some(make) = resumers.storage_health {
-    let mut slot = workers.storage_health.lock().unwrap();
+    let mut slot = lock_unpoisoned(&workers.storage_health);
     if !workers
       .shutting_down
       .load(std::sync::atomic::Ordering::SeqCst)
@@ -3448,7 +3441,7 @@ mod tests {
   }
 
   /// A stand-in for `run_conversion` that pauses the producers, reports
-  /// `step`, and then panics the way a poisoned lock or `unreachable!` would.
+  /// `step`, and then panics the way an `unreachable!` would.
   async fn panicking_conversion(
     owner: std::sync::Arc<NativeLifecycleOwner>,
     workers: std::sync::Arc<WorkersState>,

@@ -23,6 +23,7 @@ use crate::log_warn;
 use crate::models::{
   ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration, SensorSupport,
 };
+use crate::utils::sync::lock_unpoisoned;
 
 /// Minimum interval between collection passes. Calls inside the window
 /// return the cached collection instead of sampling the providers.
@@ -69,7 +70,7 @@ impl ExternalSensorDeviceCollector {
     // The lock is held across the provider reads on purpose: concurrent
     // callers serialize here, and whoever loses the race finds a fresh
     // collection inside the interval guard instead of re-sampling.
-    let mut state = self.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&self.state);
 
     if state.providers.is_empty() {
       return ExternalSensorDeviceCollection::unsupported();

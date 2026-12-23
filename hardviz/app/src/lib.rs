@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![cfg_attr(all(not(test), debug_assertions), deny(unused_crate_dependencies))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 // Re-export the logging macros from `hardviz_core` so existing
 // `use crate::{log_internal, log_warn};` sites keep compiling. The macros
@@ -46,6 +47,7 @@ use commands::system;
 use commands::ui;
 use commands::updater::app_updates;
 use hardviz_core::collector::HistoryStore;
+use hardviz_core::utils::sync::lock_unpoisoned;
 use services::external_component_guidance_service::ExternalComponentGuidanceState;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -549,20 +551,11 @@ pub(crate) fn setup_environmental_sensors(
     ));
 
     let scan = SwitchBotScanController::setup(runtime.clone(), Arc::clone(&provider));
-    app
-      .state::<workers::WorkersState>()
-      .switchbot_scan
-      .lock()
-      .unwrap()
-      .replace(scan);
+    lock_unpoisoned(&app.state::<workers::WorkersState>().switchbot_scan).replace(scan);
     // Kept beside the registry so the settings screen can list what the
     // radio is hearing right now, which is the only way a user can tell
     // their sensors apart.
-    app
-      .state::<workers::WorkersState>()
-      .switchbot_provider
-      .lock()
-      .unwrap()
+    lock_unpoisoned(&app.state::<workers::WorkersState>().switchbot_provider)
       .replace(Arc::clone(&provider));
     registry.register(provider);
   }
@@ -646,7 +639,7 @@ fn setup_product_analytics(
   // receive every snapshot just to ignore it.
   let snapshots = (analytics::OS_FAMILY_HAS_OPTIONAL_PROVIDERS).then(|| bus.subscribe());
   let workers = app.state::<workers::WorkersState>();
-  let mut slot = workers.analytics_flush.lock().unwrap();
+  let mut slot = lock_unpoisoned(&workers.analytics_flush);
   if workers
     .shutting_down
     .load(std::sync::atomic::Ordering::SeqCst)
@@ -779,7 +772,7 @@ pub fn run() {
   let external_component_guidance_state =
     Arc::new(ExternalComponentGuidanceState::default());
 
-  let core_settings = app_state.core_settings.lock().unwrap().clone();
+  let core_settings = lock_unpoisoned(&app_state.core_settings).clone();
 
   // An unresolved native authority disagreement — including a selected
   // database that failed to open — blocks every SQLite operation below
@@ -913,8 +906,8 @@ pub fn run() {
       );
       {
         let ws = app.state::<workers::WorkersState>();
-        ws.monitor.lock().unwrap().replace(monitor);
-        ws.window_adapter.lock().unwrap().replace(window_adapter);
+        lock_unpoisoned(&ws.monitor).replace(monitor);
+        lock_unpoisoned(&ws.window_adapter).replace(window_adapter);
       }
 
       // External Sensor Devices: one on-demand collector per process owns
@@ -927,9 +920,7 @@ pub fn run() {
             platform.external_sensor_device_providers(),
           );
           let ws = app.state::<workers::WorkersState>();
-          ws.external_sensor_devices
-            .lock()
-            .unwrap()
+          lock_unpoisoned(&ws.external_sensor_devices)
             .replace(Arc::new(collector));
         }
         Err(e) => {
@@ -947,7 +938,7 @@ pub fn run() {
       match adapters::tray::TrayAdapter::setup(app, bus.subscribe()) {
         Ok(tray) => {
           let ws = app.state::<workers::WorkersState>();
-          ws.tray.lock().unwrap().replace(tray);
+          lock_unpoisoned(&ws.tray).replace(tray);
         }
         Err(e) => {
           app
@@ -1045,7 +1036,7 @@ pub fn run() {
             );
           {
             let ws = app.state::<workers::WorkersState>();
-            ws.hw_archive.lock().unwrap().replace(hw_archive);
+            lock_unpoisoned(&ws.hw_archive).replace(hw_archive);
           }
         }
 
@@ -1060,7 +1051,7 @@ pub fn run() {
           let (cooling_rollup, first_catch_up) =
             hardviz_persistence::CoolingRollupController::setup(runtime_handle.clone());
           let ws = app.state::<workers::WorkersState>();
-          ws.cooling_rollup.lock().unwrap().replace(cooling_rollup);
+          lock_unpoisoned(&ws.cooling_rollup).replace(cooling_rollup);
           first_catch_up
         };
 
@@ -1090,10 +1081,8 @@ pub fn run() {
               );
               {
                 let ws = app.state::<workers::WorkersState>();
-                ws.storage_health.lock().unwrap().replace(storage_health);
-                ws.live_storage_health
-                  .lock()
-                  .unwrap()
+                lock_unpoisoned(&ws.storage_health).replace(storage_health);
+                lock_unpoisoned(&ws.live_storage_health)
                   .replace(Arc::clone(&live_storage_health));
               }
               tauri::async_runtime::spawn_blocking(move || {
@@ -1144,11 +1133,7 @@ pub fn run() {
               );
             }
           });
-          app
-            .state::<workers::WorkersState>()
-            .scheduled_cleanup
-            .lock()
-            .unwrap()
+          lock_unpoisoned(&app.state::<workers::WorkersState>().scheduled_cleanup)
             .replace(cleanup);
         }
       } else {

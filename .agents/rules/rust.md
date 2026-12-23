@@ -23,6 +23,17 @@ level-named macros over calling `log_internal!` directly.
 log_warn!("something happened", "my_function", None::<&str>);
 ```
 
+## Mutexes and unwrap
+
+- Lock a `std::sync::Mutex` through `hardviz_core::utils::sync::lock_unpoisoned`.
+  `clippy.toml` rejects a direct `lock()` in production code, because one panic
+  under a lock would otherwise panic every later caller.
+- Where a panic may have left a device or driver session half done, fail closed
+  instead: keep the direct `lock()`, return the error, and state the reason in
+  `#[expect(clippy::disallowed_methods, reason = "...")]`.
+- `unwrap` itself is allowed where the code just above it guarantees the value
+  and it reads simpler than the alternative.
+
 ## Crate ownership
 
 Crate ownership and dependency direction are owned by

@@ -14,20 +14,17 @@
 //! not share this store — the archive worker subscribes to the EventBus.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use sysinfo::System;
 
 use crate::models::hardware::ProcessInfo;
 use crate::utils::rounding;
+use crate::utils::sync::lock_unpoisoned;
 
 pub const HARDWARE_HISTORY_BUFFER_SIZE: usize = 60;
 pub const MAX_HISTORY_QUERY_DURATION_SECONDS: u32 = 3600;
 const PROCESS_AVG_WINDOW: usize = 5;
-
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-  mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Backing storage for [`HistoryStore`]. Each ring is wrapped in
 /// `Arc<Mutex<...>>` so the collector loop and history readers can
