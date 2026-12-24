@@ -157,7 +157,7 @@ export const ProductAnalyticsConsentDialog = ({
             {t("productAnalyticsConsent.title")}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-3 text-left text-sm leading-relaxed text-muted-foreground">
+            <div className="space-y-3 text-left text-sm leading-normal text-muted-foreground">
               <p>{t("productAnalyticsConsent.intro")}</p>
               <div className="space-y-1">
                 <div className="font-medium text-foreground">
