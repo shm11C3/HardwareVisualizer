@@ -1,4 +1,4 @@
-//! Contract v1 vocabulary: the only names Product Analytics can send.
+//! Contract vocabulary: the only names Product Analytics can send.
 //!
 //! Every wire name is spelled out in a `match` instead of being derived from
 //! the variant name, so the strings a reader finds here are exactly the ones
@@ -51,6 +51,7 @@ pub enum Insight {
   Process,
   Snapshot,
   Storage,
+  Workload,
 }
 
 impl ProductEvent {
@@ -78,6 +79,7 @@ impl ProductEvent {
           Insight::Process => "capability.insight_opened.process",
           Insight::Snapshot => "capability.insight_opened.snapshot",
           Insight::Storage => "capability.insight_opened.storage",
+          Insight::Workload => "capability.insight_opened.workload",
         },
       },
     }
@@ -94,6 +96,7 @@ pub(crate) enum StateFlag {
   CpuVendor(CpuVendor),
   GpuVendor(GpuVendor),
   ProviderAvailable(Provider),
+  ProviderNotAnswered(NotAnswered),
 }
 
 /// An Application Preference a user switches on or off.
@@ -146,6 +149,33 @@ pub(crate) enum Provider {
   SuperIo,
 }
 
+/// The stage at which a provider's attempt failed. It never names a chip or
+/// carries error text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum NotAnswered {
+  PawnIoCpu(CpuReason),
+  SuperIo(SuperIoReason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum CpuReason {
+  ServiceUnavailable,
+  PawnIoUnavailable,
+  UnsupportedCpu,
+  AccessFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum SuperIoReason {
+  ServiceUnavailable,
+  PawnIoUnavailable,
+  NoChip,
+  UnrecognizedNuvotonLineage,
+  UnrecognizedIte,
+  Refused,
+  AccessFailed,
+}
+
 impl StateFlag {
   pub(crate) fn wire_name(self) -> &'static str {
     match self {
@@ -185,6 +215,35 @@ impl StateFlag {
         Provider::PawnIoCpu => "provider_available.pawnio_cpu",
         Provider::SuperIo => "provider_available.superio",
       },
+      Self::ProviderNotAnswered(not_answered) => match not_answered {
+        NotAnswered::PawnIoCpu(reason) => match reason {
+          CpuReason::ServiceUnavailable => {
+            "provider_not_answered.pawnio_cpu.service_unavailable"
+          }
+          CpuReason::PawnIoUnavailable => {
+            "provider_not_answered.pawnio_cpu.pawnio_unavailable"
+          }
+          CpuReason::UnsupportedCpu => "provider_not_answered.pawnio_cpu.unsupported_cpu",
+          CpuReason::AccessFailed => "provider_not_answered.pawnio_cpu.access_failed",
+        },
+        NotAnswered::SuperIo(reason) => match reason {
+          SuperIoReason::ServiceUnavailable => {
+            "provider_not_answered.superio.service_unavailable"
+          }
+          SuperIoReason::PawnIoUnavailable => {
+            "provider_not_answered.superio.pawnio_unavailable"
+          }
+          SuperIoReason::NoChip => "provider_not_answered.superio.no_chip",
+          SuperIoReason::UnrecognizedNuvotonLineage => {
+            "provider_not_answered.superio.unrecognized_nuvoton_lineage"
+          }
+          SuperIoReason::UnrecognizedIte => {
+            "provider_not_answered.superio.unrecognized_ite"
+          }
+          SuperIoReason::Refused => "provider_not_answered.superio.refused",
+          SuperIoReason::AccessFailed => "provider_not_answered.superio.access_failed",
+        },
+      },
     }
   }
 }
@@ -211,7 +270,7 @@ impl OsFamily {
     b"windows" => Self::Windows,
     b"macos" => Self::Macos,
     b"linux" => Self::Linux,
-    _ => panic!("Product Analytics contract v1 has no osFamily for this target OS"),
+    _ => panic!("the Product Analytics contract has no osFamily for this target OS"),
   };
 }
 
@@ -230,7 +289,7 @@ impl CpuArch {
     b"x86_64" => Self::X86_64,
     b"aarch64" => Self::Aarch64,
     _ => {
-      panic!("Product Analytics contract v1 has no cpuArch for this target architecture")
+      panic!("the Product Analytics contract has no cpuArch for this target architecture")
     }
   };
 }
@@ -248,13 +307,14 @@ mod tests {
     Screen::Insights,
     Screen::Settings,
   ];
-  const INSIGHTS: [Insight; 6] = [
+  const INSIGHTS: [Insight; 7] = [
     Insight::Hardware,
     Insight::Cooling,
     Insight::Gpu,
     Insight::Process,
     Insight::Snapshot,
     Insight::Storage,
+    Insight::Workload,
   ];
 
   fn all_events() -> Vec<ProductEvent> {
@@ -317,6 +377,27 @@ mod tests {
     );
     flags
       .extend([Provider::PawnIoCpu, Provider::SuperIo].map(StateFlag::ProviderAvailable));
+    flags.extend(
+      [
+        CpuReason::ServiceUnavailable,
+        CpuReason::PawnIoUnavailable,
+        CpuReason::UnsupportedCpu,
+        CpuReason::AccessFailed,
+      ]
+      .map(|reason| StateFlag::ProviderNotAnswered(NotAnswered::PawnIoCpu(reason))),
+    );
+    flags.extend(
+      [
+        SuperIoReason::ServiceUnavailable,
+        SuperIoReason::PawnIoUnavailable,
+        SuperIoReason::NoChip,
+        SuperIoReason::UnrecognizedNuvotonLineage,
+        SuperIoReason::UnrecognizedIte,
+        SuperIoReason::Refused,
+        SuperIoReason::AccessFailed,
+      ]
+      .map(|reason| StateFlag::ProviderNotAnswered(NotAnswered::SuperIo(reason))),
+    );
     flags
   }
 
@@ -346,6 +427,7 @@ mod tests {
         "capability.insight_opened.process",
         "capability.insight_opened.snapshot",
         "capability.insight_opened.storage",
+        "capability.insight_opened.workload",
       ]
     );
   }
@@ -381,6 +463,17 @@ mod tests {
         "hardware.gpu_vendor.other",
         "provider_available.pawnio_cpu",
         "provider_available.superio",
+        "provider_not_answered.pawnio_cpu.service_unavailable",
+        "provider_not_answered.pawnio_cpu.pawnio_unavailable",
+        "provider_not_answered.pawnio_cpu.unsupported_cpu",
+        "provider_not_answered.pawnio_cpu.access_failed",
+        "provider_not_answered.superio.service_unavailable",
+        "provider_not_answered.superio.pawnio_unavailable",
+        "provider_not_answered.superio.no_chip",
+        "provider_not_answered.superio.unrecognized_nuvoton_lineage",
+        "provider_not_answered.superio.unrecognized_ite",
+        "provider_not_answered.superio.refused",
+        "provider_not_answered.superio.access_failed",
       ]
     );
   }

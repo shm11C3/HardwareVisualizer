@@ -151,7 +151,8 @@ one atomic write:
   upgraded installations alike, is `undecided`: the key is absent in every
   existing `settings.json`.
 - `consentVersion` is the contract version the user saw when they decided.
-  `CURRENT_CONSENT_VERSION` is a constant in the App crate and starts at `1`.
+  `CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION` is a constant in the App crate
+  and is `2`.
 - `seed` is 32 random bytes (`getrandom`, already a Core dependency and added
   to App) as lowercase hex, present only while `consent` is `granted`.
 - `cohortMonth` is the UTC month (`YYYY-MM`) of the grant, present only while
@@ -211,7 +212,7 @@ The two version fields move separately:
 - A value inside a category is listed in the public contract's changelog,
   in both languages, before any release sends it.
 
-`CURRENT_CONSENT_VERSION = 2` brings the category wording itself, so an
+Consent version 2 brings the category wording itself, so an
 installation granted at version 1, which was promised a new question for
 any addition, renews once and then follows the category rule.
 
@@ -250,10 +251,13 @@ gate consent: they stay visible behind the dialog and after it closes, so
 nothing is lost, and gating on them would defer consent indefinitely for an
 installation whose notice reappears every launch. Its two
 buttons have the same visual weight and no default emphasis. The description
-names in plain words what is sent (screen and capability counts, which
-features are switched on, CPU and GPU vendor class, whether a sensor provider
-works, app version, OS family, CPU architecture, the month consent was given,
-rotating per-day and per-month tokens) and what is never sent (hardware
+names in plain words what is sent, one line per Data Category (screen and
+capability counts; which features, navigation, and Performance view are in
+use; CPU and GPU vendor class; whether each Windows sensor provider works and,
+if not, which step failed; app version, OS family, CPU architecture, the month
+consent was given, and rotating per-day and per-month tokens). It says when
+the user is asked again and that a new item of the same kind is only listed in
+the changelog. It names what is never sent (hardware
 readings, device model names, serial numbers, persistent device or user
 identifiers, error text), and links to the contract,
 the privacy notice, the client source directory, and the service repository.
@@ -556,12 +560,12 @@ also carries the State Flags; `reportedMonth` and `reportedDay` are written
 when those batches are
 sealed. A sealed batch that is retried keeps whatever it carried.
 
-Payload (contract v1):
+Payload (contract v2):
 
 ```json
 {
-  "schemaVersion": 1,
-  "consentVersion": 1,
+  "schemaVersion": 2,
+  "consentVersion": 2,
   "batchId": "0f2d1a7c-....",
   "appVersion": "1.12.0",
   "osFamily": "windows",
@@ -579,7 +583,8 @@ Payload (contract v1):
     "view.performance.panels",
     "hardware.cpu_vendor.amd",
     "hardware.gpu_vendor.nvidia",
-    "provider_available.pawnio_cpu"
+    "provider_available.pawnio_cpu",
+    "provider_not_answered.superio.no_chip"
   ],
   "counters": [
     { "day": "2026-11-03", "name": "screen_view.performance", "count": 12 }
@@ -773,8 +778,9 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   ratio is too noisy to read and is withheld, not shown as zero. Raw events,
   tokens, batch ids, request metadata, flag combinations, and rare
   combinations are never exposed.
-- The repository ships the JSON Schema for contract v1 and example payloads;
-  HardwareVisualizer's client tests serialize the same examples. Keeping the
+- The repository ships a JSON Schema and example payloads for each contract
+  version; HardwareVisualizer's client tests serialize the version 2 examples
+  from copies in `hardviz/app/src/analytics/examples/v2/`. Keeping the
   two in step is a manual review step named in both repositories' checklists.
 
 The existing public `hardwarevisualizer-download-dashboard` repository (Hono on

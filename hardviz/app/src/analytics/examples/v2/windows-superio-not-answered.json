@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "consentVersion": 2,
+  "batchId": "9b3e5d27-4a1c-4e86-8f02-7c6a1d94b0e8",
+  "appVersion": "1.14.0",
+  "osFamily": "windows",
+  "cpuArch": "x86_64",
+  "cohortMonth": "2026-12",
+  "installation": {
+    "day": "2026-12-10",
+    "dayToken": "3333333333333333cccccccccccccccc",
+    "month": "2026-12",
+    "monthToken": "4444444444444444dddddddddddddddd"
+  },
+  "flags": [
+    "feature_on.hardware_archive",
+    "navigation.grouped",
+    "view.performance.panels",
+    "hardware.cpu_vendor.amd",
+    "hardware.gpu_vendor.nvidia",
+    "provider_available.pawnio_cpu",
+    "provider_not_answered.superio.no_chip"
+  ],
+  "counters": [
+    {
+      "day": "2026-12-10",
+      "name": "screen_view.dashboard",
+      "count": 2
+    },
+    {
+      "day": "2026-12-10",
+      "name": "screen_view.system_specifications",
+      "count": 1
+    },
+    {
+      "day": "2026-12-10",
+      "name": "screen_view.insights",
+      "count": 1
+    },
+    {
+      "day": "2026-12-10",
+      "name": "capability.insight_opened.workload",
+      "count": 1
+    }
+  ]
+}

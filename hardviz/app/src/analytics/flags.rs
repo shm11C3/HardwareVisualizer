@@ -5,11 +5,14 @@
 //! sample is `None`, so the day is missing from the Flag Census instead of
 //! being counted as "off".
 
-use hardviz_core::models::{OptionalSensorProviderOutcomes, ProviderAttemptOutcome};
+use hardviz_core::models::{
+  ConfigurationSequence, CpuTemperatureNotAnswered, MotherboardNotAnswered,
+  OptionalSensorProviderOutcomes, ProviderAttemptOutcome,
+};
 
 use super::vocabulary::{
-  CpuVendor, Feature, GpuVendor, Navigation, OsFamily, PerformanceView, Provider,
-  StateFlag,
+  CpuReason, CpuVendor, Feature, GpuVendor, Navigation, NotAnswered, OsFamily,
+  PerformanceView, Provider, StateFlag, SuperIoReason,
 };
 use crate::enums::settings::NavigationLayout;
 
@@ -95,7 +98,7 @@ pub(crate) struct FlagSources {
 /// Samples the day's complete flag set, or `None` while a source is
 /// undetermined.
 ///
-/// Provider flags exist only on Windows, the one OS family where the v1
+/// Provider flags exist only on Windows, the one OS family where the
 /// providers do; elsewhere their outcomes are neither waited for nor read.
 pub(crate) fn sample(
   sources: &FlagSources,
@@ -105,8 +108,8 @@ pub(crate) fn sample(
   let cpu_vendor = sources.cpu_vendor?;
   let gpu_vendors = sources.gpu_vendors.as_ref()?;
   let providers = match os_family {
-    OsFamily::Windows => available_providers(sources.providers.as_ref()?)?,
-    OsFamily::Macos | OsFamily::Linux => Vec::new(),
+    OsFamily::Windows => Some(provider_flags(sources.providers.as_ref()?)?),
+    OsFamily::Macos | OsFamily::Linux => None,
   };
 
   let mut flags: Vec<StateFlag> = preferences
@@ -119,40 +122,72 @@ pub(crate) fn sample(
   flags.push(StateFlag::PerformanceView(preferences.performance_view));
   flags.push(StateFlag::CpuVendor(cpu_vendor));
   flags.extend(gpu_vendors.iter().copied().map(StateFlag::GpuVendor));
-  flags.extend(providers.into_iter().map(StateFlag::ProviderAvailable));
+  flags.extend(providers.into_iter().flatten());
   flags.sort_unstable();
   flags.dedup();
   Some(flags)
 }
 
-/// The providers whose latest attempt answered, or `None` while one is
-/// still pending. A provider the platform lacks (`None`) is never pending.
-fn available_providers(
-  outcomes: &OptionalSensorProviderOutcomes,
-) -> Option<Vec<Provider>> {
-  let mut available = Vec::new();
-  for (provider, answered) in [
-    (
+/// The outcome of each provider's latest attempt as exactly one flag per
+/// provider, or `None` while one is undetermined.
+///
+/// Core reports an outcome for both providers on Windows. An absent one is
+/// undetermined, not a flag to leave out: the service rejects a Windows set
+/// that lacks a provider's outcome.
+fn provider_flags(outcomes: &OptionalSensorProviderOutcomes) -> Option<[StateFlag; 2]> {
+  Some([
+    outcome_flag(
+      outcomes.cpu_package_temperature?,
       Provider::PawnIoCpu,
-      answered(outcomes.cpu_package_temperature)?,
-    ),
-    (Provider::SuperIo, answered(outcomes.motherboard_sensors)?),
-  ] {
-    if answered {
-      available.push(provider);
-    }
-  }
-  Some(available)
+      |r| NotAnswered::PawnIoCpu(r.into()),
+    )?,
+    outcome_flag(outcomes.motherboard_sensors?, Provider::SuperIo, |r| {
+      NotAnswered::SuperIo(r.into())
+    })?,
+  ])
 }
 
-/// Whether an attempt answered, or `None` while it is pending. A provider
-/// the platform lacks never answered and is never pending. The reason a
-/// not-answered attempt carries does not change the flag.
-fn answered<R>(outcome: Option<ProviderAttemptOutcome<R>>) -> Option<bool> {
+/// The flag one settled attempt sets, or `None` while it is pending.
+fn outcome_flag<R>(
+  outcome: ProviderAttemptOutcome<R>,
+  provider: Provider,
+  not_answered: impl FnOnce(R) -> NotAnswered,
+) -> Option<StateFlag> {
   match outcome {
-    Some(ProviderAttemptOutcome::Pending) => None,
-    Some(ProviderAttemptOutcome::Answered) => Some(true),
-    Some(ProviderAttemptOutcome::NotAnswered(_)) | None => Some(false),
+    ProviderAttemptOutcome::Pending => None,
+    ProviderAttemptOutcome::Answered => Some(StateFlag::ProviderAvailable(provider)),
+    ProviderAttemptOutcome::NotAnswered(reason) => {
+      Some(StateFlag::ProviderNotAnswered(not_answered(reason)))
+    }
+  }
+}
+
+impl From<CpuTemperatureNotAnswered> for CpuReason {
+  fn from(reason: CpuTemperatureNotAnswered) -> Self {
+    match reason {
+      CpuTemperatureNotAnswered::ServiceUnavailable => Self::ServiceUnavailable,
+      CpuTemperatureNotAnswered::PawnIoUnavailable => Self::PawnIoUnavailable,
+      CpuTemperatureNotAnswered::UnsupportedCpu => Self::UnsupportedCpu,
+      CpuTemperatureNotAnswered::AccessFailed => Self::AccessFailed,
+    }
+  }
+}
+
+impl From<MotherboardNotAnswered> for SuperIoReason {
+  fn from(reason: MotherboardNotAnswered) -> Self {
+    match reason {
+      MotherboardNotAnswered::ServiceUnavailable => Self::ServiceUnavailable,
+      MotherboardNotAnswered::PawnIoUnavailable => Self::PawnIoUnavailable,
+      MotherboardNotAnswered::NoChip => Self::NoChip,
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage) => {
+        Self::UnrecognizedNuvotonLineage
+      }
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite) => {
+        Self::UnrecognizedIte
+      }
+      MotherboardNotAnswered::Refused => Self::Refused,
+      MotherboardNotAnswered::AccessFailed => Self::AccessFailed,
+    }
   }
 }
 
@@ -183,7 +218,6 @@ pub(crate) fn gpu_vendor_class(vendor_name: &str) -> GpuVendor {
 mod tests {
   use super::*;
   use ProviderAttemptOutcome::{Answered, Pending};
-  use hardviz_core::models::{CpuTemperatureNotAnswered, MotherboardNotAnswered};
 
   const CPU_NOT_ANSWERED: ProviderAttemptOutcome<CpuTemperatureNotAnswered> =
     ProviderAttemptOutcome::NotAnswered(CpuTemperatureNotAnswered::UnsupportedCpu);
@@ -234,30 +268,68 @@ mod tests {
     ]
   }
 
-  /// A not-answered attempt never sets `provider_available.*`, whatever the
-  /// reason it carries; only an answer does.
-  #[test]
-  fn a_not_answered_attempt_sets_no_provider_flag_for_any_reason() {
-    use hardviz_core::models::ConfigurationSequence;
+  fn provider_names(flags: &[StateFlag]) -> Vec<&'static str> {
+    names(flags)
+      .into_iter()
+      .filter(|name| name.starts_with("provider_"))
+      .collect()
+  }
 
+  /// Each provider contributes its reason and never `provider_available.*`,
+  /// whatever the other provider's reason is.
+  #[test]
+  fn a_not_answered_attempt_sets_only_its_reason_flag() {
     let cpu_reasons = [
-      CpuTemperatureNotAnswered::ServiceUnavailable,
-      CpuTemperatureNotAnswered::PawnIoUnavailable,
-      CpuTemperatureNotAnswered::UnsupportedCpu,
-      CpuTemperatureNotAnswered::AccessFailed,
+      (
+        CpuTemperatureNotAnswered::ServiceUnavailable,
+        "provider_not_answered.pawnio_cpu.service_unavailable",
+      ),
+      (
+        CpuTemperatureNotAnswered::PawnIoUnavailable,
+        "provider_not_answered.pawnio_cpu.pawnio_unavailable",
+      ),
+      (
+        CpuTemperatureNotAnswered::UnsupportedCpu,
+        "provider_not_answered.pawnio_cpu.unsupported_cpu",
+      ),
+      (
+        CpuTemperatureNotAnswered::AccessFailed,
+        "provider_not_answered.pawnio_cpu.access_failed",
+      ),
     ];
     let board_reasons = [
-      MotherboardNotAnswered::ServiceUnavailable,
-      MotherboardNotAnswered::PawnIoUnavailable,
-      MotherboardNotAnswered::NoChip,
-      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage),
-      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite),
-      MotherboardNotAnswered::Refused,
-      MotherboardNotAnswered::AccessFailed,
+      (
+        MotherboardNotAnswered::ServiceUnavailable,
+        "provider_not_answered.superio.service_unavailable",
+      ),
+      (
+        MotherboardNotAnswered::PawnIoUnavailable,
+        "provider_not_answered.superio.pawnio_unavailable",
+      ),
+      (
+        MotherboardNotAnswered::NoChip,
+        "provider_not_answered.superio.no_chip",
+      ),
+      (
+        MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage),
+        "provider_not_answered.superio.unrecognized_nuvoton_lineage",
+      ),
+      (
+        MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite),
+        "provider_not_answered.superio.unrecognized_ite",
+      ),
+      (
+        MotherboardNotAnswered::Refused,
+        "provider_not_answered.superio.refused",
+      ),
+      (
+        MotherboardNotAnswered::AccessFailed,
+        "provider_not_answered.superio.access_failed",
+      ),
     ];
 
-    for cpu in cpu_reasons {
-      for board in board_reasons {
+    for (cpu, cpu_name) in cpu_reasons {
+      for (board, board_name) in board_reasons {
         let flags = sample(
           &settled(
             Some(ProviderAttemptOutcome::NotAnswered(cpu)),
@@ -266,12 +338,7 @@ mod tests {
           OsFamily::Windows,
         )
         .unwrap();
-        assert!(
-          !names(&flags)
-            .iter()
-            .any(|name| name.starts_with("provider_available.")),
-          "{cpu:?} / {board:?}"
-        );
+        assert_eq!(provider_names(&flags), [cpu_name, board_name]);
       }
     }
   }
@@ -294,14 +361,17 @@ mod tests {
         "hardware.gpu_vendor.nvidia",
         "hardware.gpu_vendor.amd",
         "provider_available.pawnio_cpu",
+        "provider_not_answered.superio.no_chip",
       ]
     );
     assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
   }
 
   #[test]
-  fn a_pending_windows_provider_leaves_the_set_absent() {
+  fn an_undetermined_windows_provider_leaves_the_set_absent() {
     for outcomes in [
+      (None, Some(Answered)),
+      (Some(Answered), None),
       (Some(Pending), Some(Answered)),
       (Some(Answered), Some(Pending)),
       (Some(Pending), Some(Pending)),
@@ -317,23 +387,37 @@ mod tests {
   }
 
   #[test]
-  fn provider_flags_follow_answered_outcomes_only() {
-    let both =
-      sample(&settled(Some(Answered), Some(Answered)), OsFamily::Windows).unwrap();
-    assert!(both.contains(&StateFlag::ProviderAvailable(Provider::PawnIoCpu)));
-    assert!(both.contains(&StateFlag::ProviderAvailable(Provider::SuperIo)));
-
-    let neither = sample(
-      &settled(Some(CPU_NOT_ANSWERED), Some(BOARD_NOT_ANSWERED)),
-      OsFamily::Windows,
-    )
-    .unwrap();
-    assert!(
-      !neither
-        .iter()
-        .any(|flag| matches!(flag, StateFlag::ProviderAvailable(_)))
-    );
-    assert_eq!(exclusive_group_counts(&neither), [1, 1, 1]);
+  fn each_windows_provider_contributes_exactly_one_flag() {
+    for (cpu, board, expected) in [
+      (
+        Answered,
+        Answered,
+        [
+          "provider_available.pawnio_cpu",
+          "provider_available.superio",
+        ],
+      ),
+      (
+        Answered,
+        BOARD_NOT_ANSWERED,
+        [
+          "provider_available.pawnio_cpu",
+          "provider_not_answered.superio.no_chip",
+        ],
+      ),
+      (
+        CPU_NOT_ANSWERED,
+        Answered,
+        [
+          "provider_available.superio",
+          "provider_not_answered.pawnio_cpu.unsupported_cpu",
+        ],
+      ),
+    ] {
+      let flags = sample(&settled(Some(cpu), Some(board)), OsFamily::Windows).unwrap();
+      assert_eq!(provider_names(&flags), expected);
+      assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
+    }
   }
 
   #[test]
@@ -344,17 +428,14 @@ mod tests {
         Some(OptionalSensorProviderOutcomes::default()),
         settled(Some(Pending), Some(Pending)).providers,
         settled(Some(Answered), Some(Answered)).providers,
+        settled(Some(CPU_NOT_ANSWERED), Some(BOARD_NOT_ANSWERED)).providers,
       ] {
         let sources = FlagSources {
           providers,
           ..settled(None, None)
         };
         let flags = sample(&sources, os_family).unwrap();
-        assert!(
-          !flags
-            .iter()
-            .any(|flag| matches!(flag, StateFlag::ProviderAvailable(_)))
-        );
+        assert!(provider_names(&flags).is_empty());
         assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
       }
     }

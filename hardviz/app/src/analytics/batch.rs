@@ -15,7 +15,10 @@ use super::consent::GrantedConsent;
 use super::period::{UtcMonth, serialize_day};
 use super::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
 
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+/// The contract version a batch follows. It rises with every contract change;
+/// the consent version rises only when a Data Category changes (ADR 0028).
+/// The service accepts schema 2 only with consent version 2.
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 /// Unsent batches kept in memory; the oldest is dropped beyond this.
 pub(crate) const MAX_QUEUED_BATCHES: usize = 8;
 /// Sent when the app's own version does not fit the contract's
@@ -55,7 +58,7 @@ fn contract_app_version(version: &str) -> String {
   }
 }
 
-/// One contract v1 batch, serialized exactly as it is sent.
+/// One contract v2 batch, serialized exactly as it is sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SealedBatch {
@@ -341,9 +344,9 @@ mod tests {
     assert_eq!(json["cohortMonth"], "2026-11");
   }
 
-  /// The payload shape of the design's contract v1 example.
+  /// The payload shape of the design's contract v2 example.
   #[test]
-  fn sealed_batch_serializes_to_the_contract_v1_shape() {
+  fn sealed_batch_serializes_to_the_contract_v2_shape() {
     let mut aggregate = LocalAggregate::default();
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(
@@ -358,8 +361,8 @@ mod tests {
     assert_eq!(
       json,
       serde_json::json!({
-        "schemaVersion": 1,
-        "consentVersion": 1,
+        "schemaVersion": 2,
+        "consentVersion": 2,
         "batchId": batch.id().to_string(),
         "appVersion": contract_app_version(&crate::infrastructure::app_identity::get_app_version()),
         "osFamily": std::env::consts::OS,
@@ -382,6 +385,112 @@ mod tests {
       })
     );
     assert_eq!(batch.id().get_version_num(), 4);
+  }
+
+  /// The service's `examples/v2/`, copied unchanged from
+  /// `shm11C3/hardviz-product-analytics`. Its tests check the same files
+  /// against the published schema, so a client that serializes them sends
+  /// batches the service accepts.
+  mod service_examples {
+    use super::*;
+    use crate::analytics::flags::{FlagSources, PreferenceFacts, sample};
+    use crate::analytics::vocabulary::{Feature, GpuVendor};
+    use hardviz_core::models::{
+      MotherboardNotAnswered, OptionalSensorProviderOutcomes, ProviderAttemptOutcome,
+    };
+
+    /// Serializes `events` and the flag set of `sources` with the random and
+    /// seed-derived values of `example`, and compares the whole document.
+    fn assert_serializes_to(
+      example: &str,
+      os_family: OsFamily,
+      cpu_arch: CpuArch,
+      sources: &FlagSources,
+      events: &[(ProductEvent, u32)],
+    ) {
+      let example: serde_json::Value = serde_json::from_str(example).unwrap();
+      let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+      let installation = &example["installation"];
+      let day = parse_day(&text(&installation["day"]).unwrap()).unwrap();
+      let batch = SealedBatch {
+        schema_version: SCHEMA_VERSION,
+        consent_version: consent().consent_version,
+        batch_id: text(&example["batchId"]).unwrap().parse().unwrap(),
+        app_version: "1.14.0",
+        os_family,
+        cpu_arch,
+        cohort_month: UtcMonth::parse("2026-12").unwrap(),
+        installation: Installation {
+          day,
+          day_token: text(&installation["dayToken"]).unwrap(),
+          month: UtcMonth::of(day),
+          month_token: text(&installation["monthToken"]),
+        },
+        flags: sample(sources, os_family),
+        counters: events
+          .iter()
+          .map(|(event, count)| Counter {
+            day,
+            name: event.wire_name(),
+            count: *count,
+          })
+          .collect(),
+      };
+      assert_eq!(serde_json::to_value(&batch).unwrap(), example);
+    }
+
+    #[test]
+    fn windows_superio_not_answered() {
+      assert_serializes_to(
+        include_str!("examples/v2/windows-superio-not-answered.json"),
+        OsFamily::Windows,
+        CpuArch::X86_64,
+        &FlagSources {
+          preferences: Some(PreferenceFacts {
+            features_on: vec![Feature::HardwareArchive],
+            navigation: Navigation::Grouped,
+            performance_view: PerformanceView::Panels,
+          }),
+          cpu_vendor: Some(CpuVendor::Amd),
+          gpu_vendors: Some(vec![GpuVendor::Nvidia]),
+          providers: Some(OptionalSensorProviderOutcomes {
+            cpu_package_temperature: Some(ProviderAttemptOutcome::Answered),
+            motherboard_sensors: Some(ProviderAttemptOutcome::NotAnswered(
+              MotherboardNotAnswered::NoChip,
+            )),
+          }),
+        },
+        &[
+          (ProductEvent::ScreenView(Screen::Dashboard), 2),
+          (ProductEvent::ScreenView(Screen::SystemSpecifications), 1),
+          (ProductEvent::ScreenView(Screen::Insights), 1),
+          (
+            ProductEvent::Capability(Capability::InsightOpened(Insight::Workload)),
+            1,
+          ),
+        ],
+      );
+    }
+
+    #[test]
+    fn macos_no_provider_flags() {
+      assert_serializes_to(
+        include_str!("examples/v2/macos-no-provider-flags.json"),
+        OsFamily::Macos,
+        CpuArch::Aarch64,
+        &FlagSources {
+          preferences: Some(PreferenceFacts {
+            features_on: vec![Feature::TrayWidget],
+            navigation: Navigation::Classic,
+            performance_view: PerformanceView::Compact,
+          }),
+          cpu_vendor: Some(CpuVendor::Apple),
+          gpu_vendors: Some(vec![GpuVendor::Apple]),
+          providers: None,
+        },
+        &[(PERFORMANCE, 4)],
+      );
+    }
   }
 
   /// Release builds stamp only `tauri.conf.json`; `CARGO_PKG_VERSION` stays

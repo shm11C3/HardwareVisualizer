@@ -275,11 +275,12 @@
     "sentTitle": "What is sent",
     "sent": {
       "usage": "Daily counts of which screens and capabilities are used",
-      "features": "Which features are switched on",
-      "hardware": "CPU and GPU vendor class, and whether a sensor provider works",
-      "build": "App version, OS family, and CPU architecture",
-      "tokens": "The month you turned this on, and tokens that change every day and every month"
+      "settings": "Which features are switched on, and which navigation and Performance view you use",
+      "hardware": "CPU and GPU vendor class",
+      "sensors": "On Windows, whether each sensor provider works and, if not, which step failed",
+      "installation": "App version, OS family, CPU architecture, the month you turned this on, and tokens that change every day and every month"
     },
+    "scope": "You are asked again before a new kind of data is added, before any of these becomes more detailed, or before the never-sent list changes. New items of the same kinds, such as a new screen, are listed in the data contract's changelog before they are sent, without asking again.",
     "neverSent": "Never sent: hardware readings, device model names, serial numbers, persistent device or user identifiers, or error text.",
     "links": {
       "dataContract": "Data contract",

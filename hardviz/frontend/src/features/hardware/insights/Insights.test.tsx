@@ -136,20 +136,14 @@ describe("Insights product events", () => {
     });
   });
 
-  it("records nothing for the Workload Periods tab, which the contract does not list yet", () => {
+  it("records the Workload Periods tab as workload", () => {
     mocks.target = "workload";
     render(<Insights />);
 
     expect(screen.getByRole("tab", { name: "Workload" })).toBeTruthy();
-    expect(mocks.record).not.toHaveBeenCalled();
-
-    // Leaving it for a listed tab records that tab as usual.
-    cleanup();
-    mocks.target = "snapshot";
-    render(<Insights />);
-    expect(mocks.record).toHaveBeenCalledWith({
-      capability: { insightOpened: "snapshot" },
-    });
+    expect(mocks.record.mock.calls.map(([event]) => event)).toEqual([
+      { capability: { insightOpened: "workload" } },
+    ]);
   });
 
   it("records the tab a stored target resolves to, not the stored name", () => {

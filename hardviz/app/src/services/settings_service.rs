@@ -16,9 +16,11 @@ const MAX_WINDOW_OPACITY: u8 = 100;
 const MIN_GLASS_BLUR: u8 = 0;
 const MAX_GLASS_BLUR: u8 = 30;
 const MAX_GRAPH_MARGIN_PX: u32 = 200;
-/// Product Analytics contract version. A bump requires renewed explicit
-/// consent from granted installations (ADR 0028).
-pub const CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION: u32 = 1;
+/// Analytics Consent version. From version 2 consent covers the public
+/// contract's Data Categories, so it rises only when a category is added or
+/// made finer, or the never-sent list or flag storage rules change. A bump
+/// asks granted installations again (ADR 0028).
+pub const CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION: u32 = 2;
 const PRODUCT_ANALYTICS_SEED_BYTES: usize = 32;
 
 /// Load the Core-owned settings from `settings_path` at startup, generating
@@ -1672,6 +1674,21 @@ mod tests {
       .unwrap();
 
       assert_eq!(renewed, Some(granted(SEED_A)));
+    }
+
+    /// A version 1 grant did not agree to the Data Categories, so upgrading
+    /// must neither renew it nor discard its seed and cohort.
+    #[test]
+    fn a_version_1_grant_loads_unchanged_and_waits_for_renewal() {
+      let version_1 = ProductAnalyticsSettings {
+        consent_version: 1,
+        ..granted(SEED_A)
+      };
+
+      let loaded = read(&section_json(&version_1)).product_analytics;
+
+      assert_eq!(loaded, version_1);
+      assert!(loaded.consent_version < CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION);
     }
 
     #[test]

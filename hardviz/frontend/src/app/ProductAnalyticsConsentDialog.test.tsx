@@ -28,7 +28,7 @@ vi.mock("@/rspc/bindings", () => ({
 const undecided: ProductAnalyticsClientSettings = {
   consent: "undecided",
   consentVersion: 0,
-  currentConsentVersion: 1,
+  currentConsentVersion: 2,
 };
 
 const renderDialog = (
@@ -117,19 +117,33 @@ describe("ProductAnalyticsConsentDialog", () => {
     expect(screen.queryByRole("button", { name: /close/i })).toBeNull();
   });
 
-  it("scrolls inside the dialog so the choices stay reachable in a compact window", async () => {
+  it("scrolls the text but not the choices in a compact window", async () => {
     renderDialog();
-    expect(await screen.findByRole("alertdialog")).toHaveClass(
-      "max-h-[calc(100dvh-2rem)]",
-      "overflow-y-auto",
-    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveClass("max-h-[calc(100dvh-2rem)]");
+
+    const scrollArea = screen.getByRole("heading").parentElement;
+    expect(scrollArea).toHaveClass("min-h-0", "overflow-y-auto");
+    expect(scrollArea).toContainElement(screen.getByText(/^Never sent:/));
+    expect(scrollArea).not.toContainElement(share());
+    expect(scrollArea).not.toContainElement(decline());
   });
 
   it("names what is sent and what is never sent, with the four documents", async () => {
     renderDialog();
     await screen.findByRole("alertdialog");
 
-    expect(screen.getByText(/Daily counts of which screens/)).toBeVisible();
+    // One line per Data Category, because consent covers the categories.
+    expect(
+      screen.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Daily counts of which screens/),
+      expect.stringMatching(/^Which features are switched on/),
+      expect.stringMatching(/^CPU and GPU vendor class/),
+      expect.stringMatching(/sensor provider works .* which step failed/),
+      expect.stringMatching(/^App version, .* tokens/),
+    ]);
+    expect(screen.getByText(/^You are asked again before/)).toBeVisible();
     expect(screen.getByText(/Never sent: hardware readings/)).toBeVisible();
     for (const name of [
       "Data contract",
@@ -164,7 +178,7 @@ describe("ProductAnalyticsConsentDialog", () => {
     expect(mocks.setProductAnalyticsConsent).toHaveBeenCalledWith("granted");
     expect(store.get(settingsAtom).productAnalytics).toMatchObject({
       consent: "granted",
-      consentVersion: 1,
+      consentVersion: 2,
     });
     expect(onRequestChange).toHaveBeenLastCalledWith(false);
   });

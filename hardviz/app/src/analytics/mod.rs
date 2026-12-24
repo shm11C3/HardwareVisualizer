@@ -24,7 +24,8 @@ pub(crate) use transport::{LoggingTransport, build_transport};
 pub(crate) use vocabulary::Capability;
 pub use vocabulary::ProductEvent;
 
-/// Whether this OS family has the v1 optional sensor providers, whose
-/// outcomes feed `provider_available.*`. Only Windows does.
+/// Whether this OS family has the optional sensor providers, whose outcomes
+/// feed `provider_available.*` and `provider_not_answered.*`. Only Windows
+/// does.
 pub(crate) const OS_FAMILY_HAS_OPTIONAL_PROVIDERS: bool =
   matches!(vocabulary::OsFamily::CURRENT, vocabulary::OsFamily::Windows);
