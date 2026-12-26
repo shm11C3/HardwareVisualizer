@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hardviz_core::collector::HistoryStore;
-use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{MetricsSnapshot, OptionalSensorProviderOutcomes};
 use hardviz_core::platform::factory::PlatformFactory;
 use hardviz_core::utils::sync::lock_unpoisoned;
@@ -19,7 +18,7 @@ use super::service::{AnalyticsService, ConsentStore, FlagSourceReader};
 use super::vocabulary::PerformanceView;
 use crate::commands::settings::AppState;
 use crate::models::settings::{ProductAnalyticsDecision, ProductAnalyticsSettings};
-use crate::services::ui_service;
+use crate::services::{hardware_service, ui_service};
 
 /// The first flush waits so the upload never competes with startup
 /// collection and the first window paint.
@@ -102,10 +101,9 @@ impl AppFlagSources {
     }
   }
 
-  fn cpu_vendor(&self) -> Option<super::vocabulary::CpuVendor> {
+  async fn cpu_vendor(&self) -> Option<super::vocabulary::CpuVendor> {
     let store = self.app.state::<Arc<HistoryStore>>();
-    let system = lock_unpoisoned(store.system().ok()?);
-    let cpu = sysinfo_provider::get_cpu_info(system).ok()?;
+    let cpu = hardware_service::fetch_cpu_info(store.inner()).await.ok()?;
     Some(flags::cpu_vendor_class(&cpu.vendor))
   }
 
@@ -126,7 +124,7 @@ impl FlagSourceReader for AppFlagSources {
   async fn read(&self) -> FlagSources {
     FlagSources {
       preferences: self.preferences(),
-      cpu_vendor: self.cpu_vendor(),
+      cpu_vendor: self.cpu_vendor().await,
       gpu_vendors: self.gpu_vendors().await,
       providers: *lock_unpoisoned(&self.latest_providers),
     }

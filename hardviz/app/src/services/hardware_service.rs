@@ -10,6 +10,7 @@ use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{CpuCcdTemperature, CpuCoreTemperature};
 use hardviz_core::platform::factory::PlatformFactory;
 use hardviz_core::utils::sync::lock_unpoisoned;
+use std::sync::Arc;
 
 ///
 /// Collect hardware information in aggregate
@@ -18,32 +19,28 @@ use hardviz_core::utils::sync::lock_unpoisoned;
 /// - Continue with None (or empty) for individual failures
 /// - Return Err if all of CPU / GPU / Memory cannot be obtained
 ///
-pub async fn collect_hardware_info(store: &HistoryStore) -> Result<SysInfo, String> {
+pub async fn collect_hardware_info(store: &Arc<HistoryStore>) -> Result<SysInfo, String> {
+  let platform =
+    PlatformFactory::shared().map_err(|e| format!("Failed to create platform: {e}"))?;
+
+  // Execute CPU / GPU / Memory / Storage / Motherboard in parallel
+  let (cpu_res, gpus_res, memory_res, storage_res, motherboard_res) = tokio::join!(
+    fetch_cpu_info(store),
+    platform.get_gpu_info(),
+    platform.get_memory_info(),
+    read_off_runtime(sysinfo_provider::get_storage_info),
+    motherboard_service::fetch_motherboard_info(),
+  );
+
   // CPU follows the same "log and continue" rule as the GPU / memory /
   // motherboard branches below so the remaining hardware stays visible.
-  let cpu_result = store
-    .system()
-    .map_err(|error| format!("Failed to initialize system information: {error}"))
-    .map(lock_unpoisoned)
-    .and_then(sysinfo_provider::get_cpu_info);
-  let cpu = match cpu_result {
+  let cpu = match cpu_res {
     Ok(v) => Some(v.into()),
     Err(e) => {
       log_error!("cpu_info_failed", "collect_hardware_info", Some(e));
       None
     }
   };
-
-  let platform =
-    PlatformFactory::shared().map_err(|e| format!("Failed to create platform: {e}"))?;
-
-  // Execute GPU / Memory / Storage / Motherboard in parallel
-  let (gpus_res, memory_res, storage_res, motherboard_res) = tokio::join!(
-    platform.get_gpu_info(),
-    platform.get_memory_info(),
-    async { sysinfo_provider::get_storage_info() },
-    motherboard_service::fetch_motherboard_info(),
-  );
 
   let gpus = match gpus_res {
     Ok(v) => Some(v.into_iter().map(Into::into).collect()),
@@ -102,6 +99,32 @@ pub async fn collect_hardware_info(store: &HistoryStore) -> Result<SysInfo, Stri
     storage,
     motherboard,
   })
+}
+
+/// Read the CPU identity from the `System` the collector refreshes. The
+/// collector holds its lock for a whole process refresh, which can take
+/// seconds on a loaded machine (#1937).
+pub async fn fetch_cpu_info(
+  store: &Arc<HistoryStore>,
+) -> Result<hardviz_core::models::hardware::CpuInfo, String> {
+  let store = Arc::clone(store);
+  read_off_runtime(move || {
+    let system = store
+      .system()
+      .map_err(|error| format!("Failed to initialize system information: {error}"))?;
+    sysinfo_provider::get_cpu_info(lock_unpoisoned(system))
+  })
+  .await
+}
+
+/// Run a blocking hardware read on the blocking pool. A panicking read is
+/// reported as a failed one, so the other hardware stays visible.
+async fn read_off_runtime<T: Send + 'static>(
+  read: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+  tokio::task::spawn_blocking(read)
+    .await
+    .map_err(|error| format!("Failed to join hardware read: {error}"))?
 }
 
 pub async fn fetch_cpu_detail_temperatures(
@@ -314,7 +337,43 @@ pub async fn refresh_storage_devices(
 mod tests {
   use super::*;
   use hardviz_core::collector::LiveStorageHealthCollector;
-  use std::sync::Arc;
+  use std::time::Duration;
+
+  #[tokio::test(flavor = "current_thread")]
+  async fn cpu_info_lets_other_tasks_run_while_it_waits_for_the_collector() {
+    let store = Arc::new(HistoryStore::new());
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    // Stands in for the collector refresh: it keeps the lock until a task on
+    // this single-threaded runtime releases it.
+    let holder = {
+      let store = Arc::clone(&store);
+      std::thread::spawn(move || {
+        let _system = lock_unpoisoned(store.system().unwrap());
+        locked_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).is_ok()
+      })
+    };
+    locked_rx.recv().unwrap();
+
+    let (cpu, ()) = tokio::join!(fetch_cpu_info(&store), async {
+      // A holder that already gave up has dropped its receiver.
+      let _ = release_tx.send(());
+    });
+
+    assert!(
+      holder.join().unwrap(),
+      "the runtime stayed blocked until the holder gave up"
+    );
+    cpu.expect("CPU information must be available in tests");
+  }
+
+  #[tokio::test]
+  async fn panicking_hardware_read_is_reported_as_failed() {
+    let result = read_off_runtime(|| -> Result<(), String> { panic!("boom") }).await;
+
+    assert!(result.unwrap_err().contains("boom"));
+  }
 
   #[test]
   fn cpu_core_temperature_wire_values_preserve_ids_and_missing_readings() {
