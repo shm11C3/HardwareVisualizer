@@ -8,6 +8,7 @@ import { ExternalComponentGuidanceDialog } from "./ExternalComponentGuidanceDial
 const mocks = vi.hoisted(() => ({
   acknowledgeExternalComponentGuidanceKey: vi.fn(),
   deferExternalComponentGuidanceForSession: vi.fn(),
+  getHardwareCompatibilityReport: vi.fn(),
   error: vi.fn(),
   getExternalComponentGuidanceCandidates: vi.fn(),
   openURL: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@/rspc/bindings", () => ({
       mocks.deferExternalComponentGuidanceForSession,
     getExternalComponentGuidanceCandidates:
       mocks.getExternalComponentGuidanceCandidates,
+    getHardwareCompatibilityReport: mocks.getHardwareCompatibilityReport,
   },
 }));
 
@@ -114,6 +116,31 @@ describe("ExternalComponentGuidanceDialog", () => {
       "elevatedStartupMode",
       true,
     );
+  });
+
+  it("offers the compatibility report without requiring it or dismissing guidance", async () => {
+    mocks.getHardwareCompatibilityReport.mockResolvedValue({
+      status: "ok",
+      data: "# Hardware Compatibility Report",
+    });
+    render(<ExternalComponentGuidanceDialog displayTarget="dashboard" />);
+    expect(
+      await screen.findByText(/You can optionally share which sensors work/),
+    ).toBeInTheDocument();
+    expect(mocks.getHardwareCompatibilityReport).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hardware Compatibility Report" }),
+    );
+    expect(await screen.findByLabelText("Full Markdown report")).toHaveValue(
+      "# Hardware Compatibility Report",
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Full Markdown report")).toBeNull();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(
+      mocks.deferExternalComponentGuidanceForSession,
+    ).not.toHaveBeenCalled();
   });
 
   it("leaves sensor guidance to the monitor stream rather than a modal", async () => {
