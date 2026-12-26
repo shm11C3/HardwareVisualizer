@@ -102,7 +102,9 @@ export type WorkloadDriver = "cpu" | "gpu";
 
 /**
  * A period whose CPU usage never reached the rule can only be here for its
- * GPU usage. When the CPU did reach it, the larger average decides.
+ * GPU usage. When the CPU did reach it, the larger average decides. The GPU
+ * average leaves out minutes without a reading, so it is spread over the whole
+ * period first: one busy GPU minute does not outweigh an hour of CPU work.
  */
 export const workloadDriver = (
   period: WorkloadPeriod,
@@ -112,5 +114,8 @@ export const workloadDriver = (
   if ((cpu.max ?? 0) < rule.cpu_percent) {
     return "gpu";
   }
-  return (period.process_gpu_usage.avg ?? 0) > (cpu.avg ?? 0) ? "gpu" : "cpu";
+  const gpu = period.process_gpu_usage;
+  const gpuOverPeriod =
+    ((gpu.avg ?? 0) * gpu.recorded_minutes) / period.high_load_minutes;
+  return gpuOverPeriod > (cpu.avg ?? 0) ? "gpu" : "cpu";
 };

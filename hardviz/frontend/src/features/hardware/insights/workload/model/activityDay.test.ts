@@ -104,4 +104,16 @@ describe("activityDay", () => {
     // The game reached both and used the GPU more.
     expect(driver("fixture-game")).toBe("gpu");
   });
+
+  it("does not let a brief GPU reading outweigh a period of CPU work", () => {
+    const period = (gpuMinutes: number): WorkloadPeriod => ({
+      ...periods[0],
+      high_load_minutes: 60,
+      process_cpu_usage: { avg: 60, max: 80, recorded_minutes: 60 },
+      process_gpu_usage: { avg: 70, max: 70, recorded_minutes: gpuMinutes },
+    });
+
+    expect(workloadDriver(period(1), rule)).toBe("cpu");
+    expect(workloadDriver(period(60), rule)).toBe("gpu");
+  });
 });
