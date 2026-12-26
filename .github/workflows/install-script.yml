@@ -71,8 +71,9 @@ jobs:
             kind: rpm
             prepare: zypper --non-interactive install curl
           - image: archlinux:latest
-            kind: appimage
-            prepare: "true"
+            kind: pacman
+            # makepkg refuses to run as root.
+            prepare: pacman -Syu --noconfirm sudo && useradd -m installer && echo 'installer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/installer
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -84,12 +85,33 @@ jobs:
           PREPARE: ${{ matrix.prepare }}
         run: sh -c "$PREPARE"
 
+      # v1.14.0 is the first release with a PKGBUILD. Remove this step and its
+      # conditions once it is published.
+      - name: Check that the latest release has a pacman package
+        id: release
+        if: matrix.kind == 'pacman'
+        run: |
+          status=$(curl -sIL -o /dev/null -w '%{http_code}' https://github.com/shm11C3/HardwareVisualizer/releases/latest/download/PKGBUILD)
+          if [ "$status" = 404 ]; then
+            echo "::notice::The latest release has no PKGBUILD; skipping the Arch Linux install."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run install.sh
-        run: sh scripts/install/install.sh
+        if: steps.release.outputs.skip != 'true'
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          if [ "$KIND" = pacman ]; then
+            su installer -c 'sh -s' < scripts/install/install.sh
+          else
+            sh scripts/install/install.sh
+          fi
 
       # The container cannot start the GUI, so check that the package is
       # registered and that the binary's shared libraries all resolve.
       - name: Check the installed app
+        if: steps.release.outputs.skip != 'true'
         env:
           KIND: ${{ matrix.kind }}
         run: |
@@ -103,17 +125,15 @@ jobs:
               rpm -q hardware-visualizer
               bin=/usr/bin/hardware-visualizer
               ;;
-            appimage)
-              bin="$HOME/.local/bin/hardware-visualizer"
-              test -f "$HOME/.local/share/applications/hardware-visualizer.desktop"
+            pacman)
+              pacman -Q hardware-visualizer-bin
+              bin=/usr/bin/hardware-visualizer
               ;;
           esac
           test -x "$bin"
-          if [ "$KIND" != appimage ]; then
-            missing=$(ldd "$bin" | grep 'not found' || true)
-            if [ -n "$missing" ]; then
-              echo "$missing"
-              exit 1
-            fi
+          missing=$(ldd "$bin" | grep 'not found' || true)
+          if [ -n "$missing" ]; then
+            echo "$missing"
+            exit 1
           fi
           echo "Installed: $bin"

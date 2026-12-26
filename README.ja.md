@@ -119,7 +119,8 @@ curl -fsSL https://github.com/shm11C3/HardwareVisualizer/releases/latest/downloa
 
 スクリプトは、お使いのディストリビューション向けの最新リリースをダウンロードし、
 `SHA256SUMS.txt` で検証してから `apt`、`dnf`、`zypper` でインストールします。
-Arch Linux などそれ以外のディストリビューションでは、AppImage を `~/.local/bin` に配置します。
+Arch Linux と Manjaro では `makepkg` を使います。
+それ以外のディストリビューションでは、AppImage を `~/.local/bin` に配置します。
 実行前にスクリプトの内容を確認したい場合は、先にダウンロードしてから `sh install.sh` で実行してください。
 スクリプトの検証方法は [Linux インストールスクリプト](docs/download-verification.ja.md#linux-インストールスクリプト) を参照してください。
 
@@ -128,6 +129,7 @@ Arch Linux などそれ以外のディストリビューションでは、AppIma
 1. ダウンロードページから、以下のいずれかのパッケージをダウンロードします。
    - Debian / Ubuntu: `HardwareVisualizer_x.x.x_amd64.deb`
    - Fedora / RHEL / openSUSE: `HardwareVisualizer-x.x.x-1.x86_64.rpm`
+   - Arch Linux / Manjaro: `PKGBUILD`
    - その他のディストリビューション: `HardwareVisualizer_x.x.x_amd64.AppImage`
 2. パッケージをインストールします。
 
@@ -135,12 +137,16 @@ Arch Linux などそれ以外のディストリビューションでは、AppIma
    sudo apt install ./HardwareVisualizer_*.deb   # Debian / Ubuntu
    sudo dnf install ./HardwareVisualizer-*.rpm   # Fedora / RHEL
    sudo zypper install ./HardwareVisualizer-*.rpm   # openSUSE
+   makepkg -si   # Arch Linux / Manjaro（PKGBUILD を置いたフォルダで実行）
    ```
 
    deb と rpm のパッケージは、`smartmontools`（ストレージの健康状態）、
    `pciutils`（GPU 名）、`intel-gpu-tools`（Intel GPU の使用率）を推奨パッケージとして指定しています。
    推奨パッケージのインストールを無効にしていなければ、パッケージマネージャーが自動でインストールします。
-   AppImage を使う場合、これらのデータが必要なら各自でインストールしてください。
+   AppImage を使う場合や Arch Linux では、これらのデータが必要なら各自でインストールしてください。
+
+   Arch Linux では、アプリは自動更新されません。更新するには、インストールスクリプトを
+   再実行するか、新しい `PKGBUILD` で同じ手順を繰り返してください。
 
    AppImage を使う場合は、実行権限を付けて直接起動します。
 
