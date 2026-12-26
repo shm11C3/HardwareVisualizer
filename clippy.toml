@@ -8,4 +8,7 @@ disallowed-methods = [
   # refuses a second open of a live native database in this process (#3069).
   { path = "duckdb::Connection::open", reason = "open through `OpenClaim::open` or `finalize::open_database`" },
   { path = "duckdb::Connection::open_with_flags", reason = "open through `OpenClaim::open` or `finalize::open_database`" },
+  # The crate loads `nvapi64.dll` by bare name unless the provider binds the
+  # System32 DLL first.
+  { path = "nvapi::PhysicalGpu::enumerate", reason = "use `nvapi_provider::enumerate_physical_gpus`" },
 ]

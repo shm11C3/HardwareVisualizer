@@ -16,5 +16,7 @@ pub mod setupdi_provider;
 #[cfg(feature = "full")]
 pub mod smart;
 #[cfg(feature = "full")]
+mod system_dll;
+#[cfg(feature = "full")]
 pub mod thermal_zone;
 pub mod wmi_provider;
