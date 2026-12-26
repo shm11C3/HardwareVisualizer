@@ -168,8 +168,10 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 
 **Running PresentMon**
 
-- The service checks the pinned executable's hash, then starts it with a
-  LocalService token from which every unneeded privilege is removed.
+- The service checks the pinned executable's hash, then starts it from the
+  protected application directory with a LocalService token from which every
+  unneeded privilege is removed. Ordinary users cannot write to that directory,
+  so they cannot swap the file between the check and the start.
 - PresentMon is in a job object from the start, so it ends with the service. It
   inherits only its output pipes.
 - The service stops it by stopping its trace session by name. A trace session

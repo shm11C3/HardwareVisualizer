@@ -46,9 +46,10 @@ that already exists can still be used. We have not tested this.
    frame events share one owner and one clock. The application never starts a
    session itself and never elevates to do so.
 2. **PresentMon captures frames, as a child process of the service.** The MSI
-   installs one pinned PresentMon executable. It runs only during a recording,
-   as LocalService with minimal privileges, and cannot outlive the service. Its
-   output format stays inside the service.
+   installs one pinned PresentMon executable in the protected application
+   directory. It runs only during a recording, as LocalService with minimal
+   privileges, and cannot outlive the service. Its output format stays inside
+   the service.
 3. **A caller can capture only its own processes.** The target must have the
    same user and Windows session as the caller. An application that user started
    elevated still qualifies. Activity of other users' processes is reported only
