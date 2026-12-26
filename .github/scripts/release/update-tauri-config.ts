@@ -66,12 +66,13 @@ function tagToTauriVersion(tag: string): string {
 }
 
 /**
- * Update `tauri.conf.json` for release
+ * Update `tauri.conf.json` and `tauri.linux.conf.json` for release
  *
  * @param args - CLI arguments
  */
 function main(args: string[]) {
   const configPath = "hardviz/app/tauri.conf.json";
+  const linuxConfigPath = "hardviz/app/tauri.linux.conf.json";
 
   const tag = getArg(args, "--tag");
   const signCommand = getArg(args, "--sign");
@@ -106,12 +107,14 @@ function main(args: string[]) {
   // The PKGBUILD downloads its archive from this release. The tag is written
   // out because a prerelease's app version (1.14.0-20001) differs from its tag
   // (v1.14.0-beta.1). makepkg expands ${_pkgver} to the app version.
-  config.bundle.linux.pacman.source = [
+  const linuxConfig = JSON.parse(fs.readFileSync(linuxConfigPath, "utf8"));
+  linuxConfig.bundle.linux.pacman.source = [
     `https://github.com/shm11C3/HardwareVisualizer/releases/download/${tag}/${config.productName}_\${_pkgver}_x86_64.tar.gz`,
   ];
 
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-  console.log("tauri.conf.json has been updated");
+  fs.writeFileSync(linuxConfigPath, JSON.stringify(linuxConfig, null, 2));
+  console.log("tauri.conf.json and tauri.linux.conf.json have been updated");
   console.log(`version: ${config.version}`);
 }
 

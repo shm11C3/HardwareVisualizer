@@ -66,17 +66,6 @@
         "files": {
           "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/linux/com.HardwareVisualizer.app.policy"
         }
-      },
-      "pacman": {
-        "depends": ["dmidecode", "polkit"],
-        "optdepends": [
-          "smartmontools: Storage Health",
-          "pciutils: GPU names",
-          "intel-gpu-tools: Intel GPU usage"
-        ],
-        "files": {
-          "/usr/share/polkit-1/actions/com.HardwareVisualizer.app.policy": "./assets/linux/com.HardwareVisualizer.app.policy"
-        }
       }
     }
   },

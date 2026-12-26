@@ -110,8 +110,13 @@ signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
 ### `CodeSignTool failed (exit code ...)`
 
 - 認証情報・`credential_id`・証明書の eSigner enroll 状態を確認する。
-- `sign` コマンドは既定でマルウェアスキャンを行いません（スキャンは別コマンド
-  `scan_code`）。スキャン起因のブロックではないかも合わせて確認する。
+- `code object is a malware. This code object cannot be signed using eSigner` と
+  出る場合は、eSigner がそのファイルを malware と判定して署名を拒否している
+  （`sign` コマンドでも判定される）。CodeSignTool は終了コード 0 を返すため、
+  ログの本文で確認する。再実行では直らない。
+- Tauri CLI 2.13 が同梱する NSIS プラグイン `nsis_tauri_utils` 0.6.1 は、
+  `v1.14.0-alpha.1` でこの判定を受けた。そのため Windows installer だけ
+  CLI 2.12.6 でビルドしている（`.github/actions/setup-windows-tauri-cli`）。
 
 ## ポリシー更新
 
