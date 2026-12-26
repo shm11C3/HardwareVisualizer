@@ -2,6 +2,11 @@
 
 Status: accepted
 
+[ADR 0035](0035-performance-analysis-destination.md) extends the navigation
+structure with a planned Performance Analysis destination in both layouts.
+The five Classic entries described below keep their existing behavior; the
+new destination is additive when delivered.
+
 [ADR 0015](0015-performance-and-system-specifications-destinations.md) replaced
 the destination structure described here: Performance and System Specifications
 are peer sidebar destinations, not tabs inside one Grouped Dashboard. Read every
