@@ -30,6 +30,7 @@ import { useProductEvent } from "@/hooks/analytics/useProductEvent";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import type { DataArchiveHardwareType, Insight } from "@/rspc/bindings";
 import type { GpuDataType } from "@/types/chart";
+import { InsightHelp } from "./components/InsightHelp";
 import { RetentionNote } from "./components/RetentionNote";
 import { SelectPeriod } from "./components/SelectPeriod";
 import { CoolingInsightView } from "./cooling/CoolingInsightView";
@@ -726,10 +727,10 @@ export const Insights = () => {
           // The scroll area wraps the list, so the scrollbar sits below the
           // tabs instead of inside their frame. Its space is reserved only while
           // the tabs overflow, which is when Radix renders the scrollbar.
-          <div className="sticky top-[8px] z-50 ml-1 w-fit max-w-[calc(100%-0.25rem)]">
+          <div className="sticky top-[8px] z-50 ml-1 flex w-fit max-w-[calc(100%-0.25rem)] items-start gap-2">
             <ScrollArea
               type="auto"
-              className="group/insight-tabs has-data-[slot=insight-tabs-scrollbar]:pb-3"
+              className="group/insight-tabs min-w-0 has-data-[slot=insight-tabs-scrollbar]:pb-3"
               viewportClassName="group-has-data-[slot=insight-tabs-scrollbar]/insight-tabs:scroll-fade-x"
               scrollbar={
                 <ScrollBar
@@ -768,6 +769,8 @@ export const Insights = () => {
                 })}
               </TabsList>
             </ScrollArea>
+            {/* Outside the scroll area, so it stays in view for every tab. */}
+            <InsightHelp type={activeType} />
           </div>
         )}
         {gpuNamesHasError && (

@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -111,6 +117,27 @@ describe("Insights selected tab scrolling", () => {
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(
       screen.getByRole("tab", { name: "GPU A" }),
     );
+  });
+});
+
+describe("Insights help", () => {
+  beforeEach(() => {
+    mocks.gpuNames = ["GPU A"];
+    mocks.gpuNamesSettled = true;
+    mocks.pending = false;
+  });
+  afterEach(cleanup);
+
+  it.each([
+    ["workload", "Help: Workload"],
+    ["GPU A", "Help: GPU"],
+  ])("explains the selected tab: %s", (target, title) => {
+    mocks.target = target;
+    render(<Insights />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+
+    expect(screen.getByRole("dialog", { name: title })).toBeTruthy();
   });
 });
 
@@ -258,7 +285,7 @@ describe("Insights chart navigation", () => {
     const charts = screen.getAllByTestId("insight-chart");
     expect(charts[0]).toHaveAttribute("data-offset", "0");
 
-    const buttons = screen.getAllByRole("button");
+    const buttons = within(screen.getByRole("tabpanel")).getAllByRole("button");
     const olderButton = buttons[0];
     const newerButton = buttons[1];
 
@@ -279,7 +306,9 @@ describe("Insights chart navigation", () => {
     mocks.target = "main";
     const { unmount } = render(<Insights />);
 
-    const olderButton = screen.getAllByRole("button")[0];
+    const olderButton = within(screen.getByRole("tabpanel")).getAllByRole(
+      "button",
+    )[0];
     fireEvent.mouseDown(olderButton);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
 

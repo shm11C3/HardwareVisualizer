@@ -86,6 +86,28 @@ test.describe("insights captures", () => {
     await saveCapture(page, "insights-tabs-narrow-restored");
   });
 
+  for (const width of [1280, 520]) {
+    test(`Help explains the selected tab at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await gotoApp(page);
+      await navigateTo(page, "insights");
+      const workloadTab = page.getByRole("tab", { name: "Workload" });
+      await expect(workloadTab).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+      await workloadTab.click();
+
+      const help = page.getByRole("button", { name: "Help" });
+      await expect(help).toBeInViewport({ ratio: 1 });
+      await saveCapture(page, `insights-help-button-${width}`);
+      await help.click();
+
+      const dialog = page.getByRole("dialog", { name: "Help: Workload" });
+      await expect(dialog).toBeInViewport({ ratio: 1 });
+      await saveCapture(page, `insights-help-workload-${width}`);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    });
+  }
+
   test("insights main tab offers 1 year and names the Retention Period", async ({
     page,
   }) => {
