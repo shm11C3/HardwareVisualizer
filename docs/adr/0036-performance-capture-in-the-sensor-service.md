@@ -44,9 +44,12 @@ system logger can supply this evidence:
 - **Cost:** with other work using about a quarter of the CPU, all-core compute
   lost a median of 2.0% (0.3% between two runs without capture). A thread pair
   that only wakes each other, close to a worst case, lost 9.2% (-0.3% without).
-- **Loss:** one all-core run lost events. Its background load was not recorded.
-  A later run at about 800,000 events per second lost none, so the cause is
-  unknown.
+- **Loss:** one all-core run lost events, and the cause is unknown. The same
+  configuration lost none in 14 repeats, with other programs using 29 to 56% of
+  the CPU. In a synthetic stream of about 800,000 events per second, loss
+  appeared when the consumer was held up for 1.5 s (1 of 10 recordings) and was
+  severe at 3 s with a small buffer pool. Extra normal-priority CPU load alone
+  caused none.
 
 PresentMon 2.6.1, which reads the same frame events, ran unelevated against a
 Direct3D 11 test window that logged its own present times (RTX 5080):
@@ -60,6 +63,10 @@ Direct3D 11 test window that logged its own present times (RTX 5080):
   Stopping it by session name ended both within 50 ms.
 - **Recording before launch:** a recording started by executable name, before
   the test window existed, captured it with the same accuracy.
+- **Privilege:** started from a scheduled task as LocalService, it captured the
+  same 1,085 of 1,089 frames as it did as LocalSystem, from a window in the
+  signed-in user's session. As NetworkService it wrote no output; the reason
+  was not investigated.
 
 Some anti-cheat software limits when a session can start. PresentMon's
 developers [report](https://github.com/GameTechDev/PresentMon/issues/573) that
@@ -74,10 +81,11 @@ that already exists can still be used. We have not tested this.
 2. **PresentMon captures frames, as a child process of the service.** The MSI
    installs one pinned PresentMon console executable in the protected
    application directory. The service checks its hash, starts it only for a
-   recording and reads its output. It stops PresentMon by session name, and a
-   job object ensures that the child cannot outlive the service. PresentMon's
-   output format stays inside the service, so replacing it does not change the
-   application interface.
+   recording and reads its output. PresentMon runs as LocalService, not with the
+   service's own LocalSystem token. The service stops PresentMon by session name,
+   and a job object ensures that the child cannot outlive the service.
+   PresentMon's output format stays inside the service, so replacing it does not
+   change the application interface.
 3. **A caller can capture only its own processes.** The pipe admits every
    interactive user, which is enough for machine-level sensor facts but not for
    process activity. Before a capture, the service identifies the caller's
@@ -100,15 +108,18 @@ that already exists can still be used. We have not tested this.
 7. **Raw events do not leave the service.** It reduces them to bounded evidence
    for the target, such as running, ready and waiting intervals, and returns
    that with its coverage and event-loss counts. It writes no trace file. The
-   application owns Analysis Run history.
+   application owns Analysis Run history. A recording with any reported loss, or
+   whose loss is unknown, is marked incomplete and never shown as complete.
 8. **A capture ends with its owner.** One capture runs at a time on the machine,
    on its own connection. Disconnect, a missed read deadline, suspend, service
    stop or the maximum duration ends it. On start, the service also stops a
    session of its own fixed name left by a crash. It never stops another
    program's session.
-9. **Capture must not weaken sensor monitoring.** It has its own thread and
-   memory limit and never holds the sensor provider gate. With no capture
-   running, the service has no trace session.
+9. **Capture must not weaken sensor monitoring.** It has its own threads and
+   memory limit and never holds the sensor provider gate. The thread that
+   receives events only copies them out; reduction runs on another thread, so
+   that slow analysis is less likely to cause loss. With no capture running, the service
+   has no trace session.
 
 Without a compatible service, as in a portable installation, Performance
 Analysis reports that capture is unavailable and other monitoring continues.
@@ -157,9 +168,10 @@ an explicit user action.
   after its first two failures, so repeated crashes there would also stop CPU
   and motherboard readings. Event parsing must treat payloads as untrusted
   input.
-- The product ships a third-party executable that a LocalSystem service runs.
-  Each update needs a new pinned hash, a check of its output format, and its
-  license and third-party notices.
+- The product ships a third-party executable that a LocalSystem service starts.
+  Running it as LocalService limits what a flaw in it could reach. Each update
+  needs a new pinned hash, a check of its output format, and its license and
+  third-party notices.
 - PresentMon reports lost events only through `--track_etw_status`, which its
   help does not list. An update can remove it, and loss must never be shown as
   zero when it is unknown.
@@ -174,14 +186,15 @@ an explicit user action.
 
 ## Required Before Acceptance
 
-- The cause of the observed event loss, and an overhead result on an idle
-  machine and with real benchmarks and games. The compute result is at the 2%
-  budget proposed in #3215, not clearly within it.
+- Loss and overhead results with real benchmarks and games, and overhead on an
+  idle machine. The compute result is at the 2% budget proposed in #3215, not
+  clearly within it. The cause of the one lossy run is not required, provided
+  that loss is detected and reported.
 - Timing, loss and overhead on more than one machine.
 - Frame capture with other graphics APIs, GPUs, frame generation and real
   games, including PresentMon's effect on game performance.
-- PresentMon started by the installed service, with the least privileged token
-  that works.
+- PresentMon started as LocalService by the installed service, with its output
+  read through a pipe, including for an elevated target.
 - The anti-cheat compatibility check in #3215, including whether scheduler
   sessions are refused too.
 - Access results from an account outside Performance Log Users.
