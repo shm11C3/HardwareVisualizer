@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -54,6 +54,25 @@ describe("SensorServiceSection", () => {
       screen.getByRole("button", { name: "Hardware Compatibility Report" }),
     ).toBeInTheDocument();
     expect(mocks.report).not.toHaveBeenCalled();
+  });
+
+  it("ignores a chip result from an earlier check", async () => {
+    let resolveFirst: (value: unknown) => void = () => {};
+    mocks.chip.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<SensorServiceSection />);
+    await screen.findByText("Service connected");
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await vi.waitFor(() => expect(mocks.chip).toHaveBeenCalledTimes(2));
+
+    await act(async () => resolveFirst({ status: "ok", data: true }));
+
+    expect(screen.getByText("Service connected")).toBeInTheDocument();
+    expect(screen.queryByText(/chip was detected/)).toBeNull();
   });
 
   it("keeps the service status when the chip state cannot be read", async () => {

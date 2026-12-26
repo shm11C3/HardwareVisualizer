@@ -1,5 +1,5 @@
 import { platform } from "@tauri-apps/plugin-os";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionFailure } from "@/components/ActionFailure";
 import { HardwareCompatibilityContribution } from "@/components/HardwareCompatibilityContribution";
@@ -20,9 +20,12 @@ export const SensorServiceSection = () => {
   const [status, setStatus] = useState<Status>("loading");
   const [chipUnrecognized, setChipUnrecognized] = useState(false);
   const [docsOpenFailed, setDocsOpenFailed] = useState(false);
+  const latestCheck = useRef(0);
   const sectionRef = useSensorServiceSettingsFocus(windows);
 
   const load = useCallback(async () => {
+    latestCheck.current += 1;
+    const check = latestCheck.current;
     setStatus("loading");
     setDocsOpenFailed(false);
     setChipUnrecognized(false);
@@ -39,7 +42,8 @@ export const SensorServiceSection = () => {
     try {
       const result = await commands.isMotherboardChipUnrecognized();
       if (isError(result)) throw new Error(result.error);
-      setChipUnrecognized(result.data);
+      // "Check again" is enabled before this read ends, so a newer check wins.
+      if (check === latestCheck.current) setChipUnrecognized(result.data);
     } catch (error) {
       console.error("Motherboard chip state failed:", error);
     }
