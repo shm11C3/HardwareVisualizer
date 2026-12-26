@@ -8,6 +8,10 @@ body:
         Paste the Markdown from **Settings → About → Hardware Compatibility Report**.
         This issue is public. Review the full text before posting, including any
         note you added. Reports with working sensors are welcome.
+
+        Reports are added to the public [compatibility guide](https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/hardware-compatibility.md#reported-configurations)
+        with your GitHub login as credit. Do not attach hardware dumps here. The
+        guide explains [when a dump is wanted](https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/hardware-compatibility.md#dump-wanted).
   - type: textarea
     id: report
     attributes:

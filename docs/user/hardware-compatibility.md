@@ -4,8 +4,10 @@ Open **Settings → About → Hardware Compatibility Report** or use the report
 button beside the Hardware Report export. Review the Markdown preview. You can
 save it locally, or copy it and open the
 [public GitHub issue form](https://github.com/shm11C3/HardwareVisualizer/issues/new?template=hardware_compatibility_report.yml).
-Paste the report, add an optional note and submit it yourself. Reports with
-working sensors are welcome.
+Paste the report, add an optional note and submit it yourself. Reports from
+fully working systems are as useful as reports of missing sensors: they show
+which configurations work. Submitted reports are recorded under
+[Reported configurations](#reported-configurations).
 
 The report includes model names, provider outcomes available to the app and
 whether readings were available. It uses inventory and sensor results already
@@ -87,13 +89,48 @@ vendor or family.
 | Systems with one DDR5 module | Linux [DDR5 temperature when the complete inventory reports one populated DDR5 module and the kernel exposes one SPD5118 client](../specs/sensors/memory-ddr5-sole-module-spd5118.md), using that bound hub | Experimental when the hub's SPD serial matches the module's inventory record, and its part number also matches when the inventory reports a usable one | No, report availability first | — |
 | NZXT Kraken X42, X52, X62, and X72 (USB `1E71:170E`) | Linux [coolant temperature, fan speed, and pump speed through the `nzxt-kraken2` hwmon endpoint](../specs/sensors/cooler-nzxt-kraken-x42-x72.md), attributed to the cooler and never added to the motherboard readings. Readings are held for 3 seconds after the cooler is first found and after a detected resume from suspend. A very short suspend can go undetected. They appear in the **Cooling and power devices** panel on the Performance screen. On a layout saved before the panel existed it starts hidden; show it from **Hidden panels** while editing the layout. Windows is not supported. | Experimental with the already bound `nzxt-kraken2` driver | No, report availability first | — |
 
-When a report is added to the table, link its public evidence and credit the
-contributor by GitHub login.
+## Reported configurations
+
+Each row records one result from one configuration, so a later report that
+disagrees gets its own row instead of replacing the earlier one. **Working**
+means a reading was available on that system. It does not show that the value is
+accurate, that the whole chip family works, or that register access is safe.
+Only a row marked **Verified** was also checked independently under the relevant
+[sensor specification](../specs/sensors/README.md) and validation procedure.
+
+| Hardware | OS | App version | Provider and reading | Result | Evidence | Contributor |
+| --- | --- | --- | --- | --- | --- | --- |
+| AMD Ryzen 7 7800X3D, NZXT N7 B650E | Windows 11 Pro 10.0.26200 | Not recorded | PawnIO CPU package temperature | Working | [Validation record, 2026-09-26](../development/sensor-handoff/evidence/2026-09-26-pawnio-modules-0.2.11-validation.md) | [@shm11C3](https://github.com/shm11C3) |
+| AMD Ryzen 7 7800X3D, NZXT N7 B650E (Nuvoton NCT6799D) | Windows 11 Pro 10.0.26200 | Not recorded | Super I/O motherboard temperatures and fans | Working | [Validation record, 2026-09-26](../development/sensor-handoff/evidence/2026-09-26-pawnio-modules-0.2.11-validation.md) | [@shm11C3](https://github.com/shm11C3) |
+
+### Adding a report
+
+Anyone can open a pull request that adds a report to this page. For each
+[submitted report](https://github.com/shm11C3/HardwareVisualizer/issues?q=is%3Aissue+%22%5BCompatibility%5D%22+in%3Atitle):
+
+1. Add one row for each provider and reading that the report gives evidence
+   for, working or unavailable. Copy the unavailable reason from the report.
+   Leave out fields marked **Not recorded**, which are not evidence of a
+   failure.
+2. Copy the hardware, OS and app version from the report, link the issue, and
+   credit its author by GitHub login.
+3. Keep earlier rows when results differ between versions or configurations.
+4. Update the compatibility table above. A report can change **Not yet
+   verified** to **Reported working** for the reported configuration. It does
+   not remove **Experimental**, which needs independent verification.
+5. Link the issue from the matching coverage work under
+   [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510) when a
+   provider is unavailable or a chip is not recognized. If a dump would help,
+   ask for it there and mark the family as **Dump wanted**.
+
+Maintainers use these rows to choose which sensors to support next and which
+hardware to verify.
 
 ## Dump wanted
 
-The table marks the families for which a hardware dump would help. Start with a
-compatibility report. If a maintainer requests a dump, follow the separate
+The compatibility table marks the families for which a hardware dump would
+help. Start with a compatibility report. If a maintainer requests a dump,
+follow the separate
 [hardware validation instructions](../development/sensor-handoff/02-hardware-validation.md)
 for the [clean-room sensor work](https://github.com/shm11C3/HardwareVisualizer/issues/1635).
 Keep raw dumps separate from the compatibility report.
