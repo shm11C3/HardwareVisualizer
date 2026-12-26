@@ -147,7 +147,8 @@ Linux and macOS monitoring are unaffected; analysis capability and parity
 must follow verified evidence, not the presence of a UI.
 
 [ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md) proposes the
-Windows sensor service as the capture owner.
+Windows sensor service as the capture owner, with PresentMon as its child
+process for frame events.
 
 Before choosing classifier thresholds or claiming an accuracy percentage,
 validate measurement error, loss, workload attribution, per-class precision
