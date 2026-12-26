@@ -272,6 +272,28 @@ test.describe("database conversion app-root prompt dialog", () => {
     ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
   });
 
+  test("a first window close is answered over the required conversion", async ({
+    page,
+  }) => {
+    await gotoApp(page, {
+      path: "/?databaseConversion=sqliteAuthoritative&firstClose=1",
+    });
+    const convertButton = page.getByRole("button", { name: "Convert Now" });
+    await expect(convertButton).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+
+    await page.evaluate(() => window.__E2E__?.requestFirstClose());
+
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toHaveCount(1);
+    await expect(convertButton).toHaveCount(0);
+    await saveCapture(page, "database-conversion-first-close");
+    await dialog
+      .getByRole("button", { name: "Continue in Background" })
+      .click();
+
+    await expect(convertButton).toBeVisible();
+  });
+
   test("is required while Insights recording is disabled", async ({ page }) => {
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative&insightsRecording=disabled",

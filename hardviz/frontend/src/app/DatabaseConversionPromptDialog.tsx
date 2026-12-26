@@ -18,7 +18,7 @@ import { useDatabaseConversionNoticeShown } from "@/features/settings/hooks/useD
 type DatabaseConversionPromptDialogProps = {
   settingsLoaded?: boolean;
   onRequestChange?: (requested: boolean) => void;
-  /** Another startup AlertDialog is open; wait before opening. */
+  /** Another startup AlertDialog has the slot; stay hidden. */
   deferred?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Whether it is still unknown if this prompt will open on this launch. */
@@ -39,10 +39,10 @@ type DatabaseConversionPromptDialogProps = {
  * the next launch asks again. States that cannot be converted from here, such
  * as an unverified SQLite source, do not open this; Settings explains them.
  *
- * `deferred` holds back the first open while another startup AlertDialog
- * is open, so modals never stack; App decides which ones count. It only
- * gates the opening: once shown, a conversion in progress stays visible
- * even if another dialog opens later. `onPendingChange` reports true until
+ * `deferred` hides this while another startup AlertDialog is open, so modals
+ * never stack; App decides which ones count. Once offered it keeps requesting
+ * its slot, so it returns after an interrupting close request is answered, and
+ * a running conversion continues meanwhile. `onPendingChange` reports true until
  * the conversion state is known, so a dialog that yields to this one can wait
  * instead of opening first and being replaced.
  *
@@ -145,7 +145,7 @@ export const DatabaseConversionPromptDialog = ({
   ) : undefined;
 
   return (
-    <AlertDialog open={open}>
+    <AlertDialog open={open && !deferred}>
       <AlertDialogContent className="max-h-[85vh] overflow-y-auto text-foreground">
         <AlertDialogHeader>
           <AlertDialogTitle>

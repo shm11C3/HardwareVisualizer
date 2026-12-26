@@ -207,12 +207,26 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
-  it("stays open once shown even if another dialog opens later", () => {
+  it("hides while deferred and returns afterwards, still requesting its slot", () => {
     mockState = { kind: "sqliteAuthoritative" };
-    const { rerender } = render(<DatabaseConversionPromptDialog />);
+    const onRequestChange = vi.fn();
+    const { rerender } = render(
+      <DatabaseConversionPromptDialog onRequestChange={onRequestChange} />,
+    );
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
 
-    rerender(<DatabaseConversionPromptDialog deferred />);
+    rerender(
+      <DatabaseConversionPromptDialog
+        deferred
+        onRequestChange={onRequestChange}
+      />,
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onRequestChange).toHaveBeenLastCalledWith(true);
+
+    rerender(
+      <DatabaseConversionPromptDialog onRequestChange={onRequestChange} />,
+    );
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 

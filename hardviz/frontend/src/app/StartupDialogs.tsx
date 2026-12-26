@@ -9,7 +9,12 @@ import { ProductAnalyticsConsentDialog } from "./ProductAnalyticsConsentDialog";
 
 type Dialog = "close" | "guidance" | "conversion" | "nsis" | "consent";
 
-/** App-owned arbitration: a late reading or close request never covers an active flow. */
+/**
+ * App-owned arbitration: a late reading or close request never covers an active
+ * flow, except that a close request interrupts the required database
+ * conversion. That dialog has no dismissal, so waiting for it would leave the
+ * window's close button without effect.
+ */
 export const StartupDialogs = ({
   settingsLoaded,
   settingsSettled,
@@ -54,7 +59,8 @@ export const StartupDialogs = ({
       consent: consentRequested,
     };
     // Keep the owner until its flow finishes, including conversion progress/retry.
-    if (active && requests[active]) return;
+    const interrupted = active === "conversion" && closeRequested;
+    if (active && requests[active] && !interrupted) return;
     setActive(
       closeRequested
         ? "close"
