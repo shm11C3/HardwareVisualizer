@@ -50,6 +50,9 @@ describe("snapshotAxis", () => {
         dataType: "dedicatedMemory",
       }),
     ).toBe("gigabyte");
+    expect(
+      snapshotAxisUnit({ kind: "gpu", gpuName: "GPU", dataType: "coreClock" }),
+    ).toBe("megahertz");
   });
 
   it("converts temperatures to the setting and GPU memory from KB to GB", () => {

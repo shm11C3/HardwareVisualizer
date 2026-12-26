@@ -122,6 +122,14 @@ async fn v1_seeded_fixture() -> NativeFixture {
   let fixture = NativeFixture::new();
   let pool = fixture.migrated_pool_with(v1_migrations()).await;
   seed(&pool).await;
+  pool
+    .execute(
+      "INSERT INTO GPU_DATA_ARCHIVE
+         (id,gpu_id,gpu_name,usage_avg,temperature_max,dedicated_memory_max,timestamp)
+       VALUES (1,'gpu-1','Fixture GPU',12.5,61,4096,'2026-09-01T00:00:00+00:00')",
+    )
+    .await
+    .unwrap();
   pool.close().await;
   fixture
 }
@@ -226,16 +234,42 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
     assert_eq!(count(&fixture.finalized, table), 0, "{table}");
   }
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 0);
-  // Version 9 adds the clock columns to the existing GPU archive.
-  assert_eq!(
+  // Version 9 adds the clocks to existing GPU rows as absent readings and
+  // leaves the rest of the row as it was.
+  assert_eq!(count(&fixture.finalized, "GPU_DATA_ARCHIVE"), 1);
+  let gpu_row: (String, String, f64, i64, i64, String, bool) =
     read_only(&fixture.finalized)
       .query_row(
-        "SELECT count(core_clock_avg) + count(memory_clock_min) FROM GPU_DATA_ARCHIVE",
+        "SELECT gpu_id, gpu_name, union_extract(usage_avg, 'r'), temperature_max,
+                dedicated_memory_max, \"timestamp\",
+                COALESCE(core_clock_avg, core_clock_max, core_clock_min,
+                         memory_clock_avg, memory_clock_max, memory_clock_min) IS NULL
+         FROM GPU_DATA_ARCHIVE",
         [],
-        |row| row.get::<_, i64>(0),
+        |row| {
+          Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+            row.get(6)?,
+          ))
+        },
       )
-      .unwrap(),
-    0
+      .unwrap();
+  assert_eq!(
+    gpu_row,
+    (
+      "gpu-1".to_owned(),
+      "Fixture GPU".to_owned(),
+      12.5,
+      61,
+      4096,
+      "2026-09-01T00:00:00+00:00".to_owned(),
+      true
+    )
   );
   // Records kept before version 3 never read the host writes.
   assert_eq!(

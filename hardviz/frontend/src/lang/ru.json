@@ -39,6 +39,7 @@
     "memoryType": "Тип памяти",
     "totalMemory": "Всего памяти",
     "memoryCount": "Количество модулей памяти",
+    "coreClockSpeed": "Частота ядра",
     "memoryClockSpeed": "Частота памяти",
     "clock": "Тактовая частота",
     "process": "Процесс",

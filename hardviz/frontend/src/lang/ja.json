@@ -40,6 +40,7 @@
     "memoryType": "メモリタイプ",
     "totalMemory": "合計メモリ",
     "memoryCount": "メモリ枚数",
+    "coreClockSpeed": "コアクロック数",
     "memoryClockSpeed": "メモリクロック数",
     "clock": "クロック数",
     "process": "プロセス",

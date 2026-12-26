@@ -120,6 +120,31 @@ test.describe("insights captures", () => {
     await saveCapture(page, "insights-main-1y");
   });
 
+  test("GPU tab charts core and memory clock history", async ({ page }) => {
+    await gotoApp(page);
+    await navigateTo(page, "insights");
+
+    const gpuTab = page.getByRole("tab", { name: "HV Fixture GPU 8GB" });
+    await expect(gpuTab).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    await gpuTab.click();
+
+    await expect(
+      page.getByRole("heading", { name: /^Core Clock/ }),
+    ).toHaveCount(3);
+    const memoryClocks = page.getByRole("heading", { name: /^Memory Clock/ });
+    await expect(memoryClocks).toHaveCount(3);
+    await memoryClocks.first().scrollIntoViewIfNeeded();
+    // The axis scales past the 7,000 MHz fixture instead of stopping at 100.
+    await expect(
+      page
+        .locator(".recharts-cartesian-axis-tick-value")
+        .filter({ hasText: "7800" })
+        .first(),
+    ).toBeVisible();
+
+    await saveCapture(page, "insights-gpu-clocks");
+  });
+
   test("process insight keeps its periods at 30 days or shorter", async ({
     page,
   }) => {

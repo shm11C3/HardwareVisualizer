@@ -172,6 +172,14 @@ export const GpuInsightChart = ({
       label: "GPU",
       color: "254, 192, 57",
     },
+    coreClock: {
+      label: "GPU",
+      color: "168, 85, 247",
+    },
+    memoryClock: {
+      label: "GPU",
+      color: "20, 184, 166",
+    },
   } satisfies ChartConfig;
 
   const maxDedicatedGpuMemory = useMemo(() => {
@@ -240,12 +248,20 @@ export const GpuInsightChart = ({
             usage: `GPU ${t("shared.usage")} (%)`,
             temp: `GPU ${t("shared.temperature.full")} (${settings.temperatureUnit === "C" ? "°C" : "°F"})`,
             dedicatedMemory: `${t("shared.memorySizeDedicatedUsage")} (GB)`,
+            coreClock: `${t("shared.coreClockSpeed")} (MHz)`,
+            memoryClock: `${t("shared.memoryClockSpeed")} (MHz)`,
           }[dataType]
         }
         range={(() => {
           switch (dataType) {
             case "dedicatedMemory":
               return [0, maxDedicatedGpuMemory];
+            case "coreClock":
+            case "memoryClock": {
+              // Clocks have no fixed ceiling, so scale to the shown values.
+              const largest = Math.max(...chartData.map((v) => v ?? 0));
+              return [0, Math.max(100, Math.ceil((largest * 1.1) / 100) * 100)];
+            }
             case "temp":
               return settings.temperatureUnit === "C" ? [0, 100] : [0, 220];
             default:

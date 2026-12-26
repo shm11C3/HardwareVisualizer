@@ -954,6 +954,17 @@ const buildInvokeHandlers = (
         524_288,
       );
     }
+    if (a.dataType === "coreClock" || a.dataType === "memoryClock") {
+      const isCore = a.dataType === "coreClock";
+      return buildArchiveSeries(
+        a.start,
+        a.end,
+        a.bucketWidthMs,
+        a.bucketTimestamp,
+        isCore ? 1800 : 7000,
+        isCore ? 600 : 1,
+      );
+    }
     return buildArchiveSeries(
       a.start,
       a.end,

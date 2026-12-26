@@ -4,7 +4,8 @@ export type ChartDataType = (typeof chartHardwareTypes)[number];
 
 export type HardwareDataType = "temp" | "usage" | "clock" | "memoryUsageValue";
 
-export type GpuDataType = "temp" | "usage" | "dedicatedMemory";
+export type GpuDataType =
+  "temp" | "usage" | "dedicatedMemory" | "coreClock" | "memoryClock";
 
 export const isChartDataType = (param: unknown): param is ChartDataType => {
   return (

@@ -1176,7 +1176,7 @@ export type FanArchiveSeries = {
 
 export type FanSpeedStatus = "active" | "inactive" | "invalid";
 
-export type GpuArchiveDataType = "usage" | "temp" | "dedicatedMemory";
+export type GpuArchiveDataType = "usage" | "temp" | "dedicatedMemory" | "coreClock" | "memoryClock";
 
 export type GpuClockLimitReason = "powerLimit" | "thermal" | "hardwareSlowdown" | "voltageReliability" | "clockSetting" | "syncBoost" | "idle" | "other";
 
