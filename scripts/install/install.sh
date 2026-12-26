@@ -5,8 +5,9 @@
 #
 # The script downloads the release package for this distribution from
 # GitHub Releases, checks it against the release's SHA256SUMS.txt, and hands
-# it to the distribution's package manager. Distributions without a deb or
-# rpm package get the AppImage in ~/.local/bin.
+# it to the distribution's package manager. On Arch Linux, makepkg builds the
+# package from the release's PKGBUILD. Other distributions get the AppImage in
+# ~/.local/bin.
 #
 # This file is attached to every release with a build provenance attestation:
 #   gh attestation verify install.sh -R shm11C3/HardwareVisualizer
@@ -18,6 +19,7 @@ set -eu
 
 REPO="shm11C3/HardwareVisualizer"
 RELEASES="https://github.com/${REPO}/releases"
+REMOVE_APPIMAGE="rm ~/.local/bin/hardware-visualizer ${XDG_DATA_HOME:-~/.local/share}/applications/hardware-visualizer.desktop"
 
 say() {
   printf '%s\n' "$*"
@@ -38,7 +40,7 @@ fetch() {
   fi
 }
 
-# Prints deb, rpm-dnf, rpm-zypper or appimage.
+# Prints deb, rpm-dnf, rpm-zypper, pacman or appimage.
 detect_package_kind() {
   [ -r /etc/os-release ] || {
     echo appimage
@@ -58,6 +60,15 @@ detect_package_kind() {
         ;;
       opensuse* | suse | sles)
         echo rpm-zypper
+        return
+        ;;
+      steamos)
+        # Arch-based, but its root file system is read-only.
+        echo appimage
+        return
+        ;;
+      arch)
+        echo pacman
         return
         ;;
     esac
@@ -126,6 +137,24 @@ EOF
   esac
 }
 
+# makepkg checks the archive again, against the PKGBUILD's sha512sums, then
+# installs the dependencies and the package with sudo.
+install_pacman() {
+  dir=$1
+  command -v fakeroot >/dev/null 2>&1 ||
+    as_root pacman -S --needed --noconfirm fakeroot ||
+    die "could not install fakeroot, which makepkg needs; update the system with 'sudo pacman -Syu' and try again"
+  (cd "$dir" && makepkg --syncdeps --install --force --noconfirm) ||
+    die "makepkg failed; if a download was not found, update the system with 'sudo pacman -Syu' and try again"
+
+  # Releases up to v1.13.2 installed the AppImage on Arch Linux.
+  if [ -e "${HOME}/.local/bin/hardware-visualizer" ]; then
+    say ""
+    say "An AppImage from an earlier install is still in ~/.local/bin and may start instead. Remove it with:"
+    say "  ${REMOVE_APPIMAGE}"
+  fi
+}
+
 main() {
   [ "$(uname -s)" = Linux ] || die "this installer supports Linux only; see ${RELEASES}/latest"
   [ "$(uname -m)" = x86_64 ] || die "Linux packages are published for x86_64 only"
@@ -142,9 +171,13 @@ main() {
   [ -n "$version" ] || die "could not read the latest version from latest.json"
 
   kind=$(detect_package_kind)
+  if [ "$kind" = pacman ] && [ "$(id -u)" -eq 0 ]; then
+    die "makepkg does not run as root; run this script as a normal user"
+  fi
   case "$kind" in
     deb) asset="HardwareVisualizer_${version}_amd64.deb" ;;
     rpm-*) asset="HardwareVisualizer-${version}-1.x86_64.rpm" ;;
+    pacman) asset="HardwareVisualizer_${version}_x86_64.tar.gz" ;;
     appimage) asset="HardwareVisualizer_${version}_amd64.AppImage" ;;
   esac
 
@@ -153,10 +186,15 @@ main() {
   fetch "${base}/SHA256SUMS.txt" "${tmp}/SHA256SUMS.txt"
   fetch "${base}/${asset}" "${tmp}/${asset}"
   verify_checksum "$tmp" "$asset"
+  if [ "$kind" = pacman ]; then
+    fetch "${base}/PKGBUILD" "${tmp}/PKGBUILD"
+    verify_checksum "$tmp" PKGBUILD
+  fi
 
   # apt and dnf resolve the package's dependencies and recommendations.
   # The rpm is not GPG-signed; it was checked against SHA256SUMS.txt above,
   # so zypper is told to accept it.
+  update="The app updates itself."
   case "$kind" in
     deb)
       say "Running: apt-get update && apt-get install ${asset} (as root)"
@@ -174,15 +212,21 @@ main() {
       as_root zypper --non-interactive install --allow-unsigned-rpm "${tmp}/${asset}"
       remove="sudo zypper remove hardware-visualizer"
       ;;
+    pacman)
+      say "Running: makepkg --syncdeps --install (uses sudo to install)"
+      install_pacman "$tmp"
+      update="To update, run this script again."
+      remove="sudo pacman -Rs hardware-visualizer-bin"
+      ;;
     appimage)
       install_appimage "${tmp}/${asset}"
-      remove="rm ~/.local/bin/hardware-visualizer ${XDG_DATA_HOME:-~/.local/share}/applications/hardware-visualizer.desktop"
+      remove=$REMOVE_APPIMAGE
       ;;
   esac
 
   say ""
   say "HardwareVisualizer ${version} is installed. Start it from the application menu or run 'hardware-visualizer'."
-  say "The app updates itself. To uninstall: ${remove}"
+  say "${update} To uninstall: ${remove}"
 }
 
 main "$@"

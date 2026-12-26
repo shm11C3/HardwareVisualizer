@@ -124,9 +124,10 @@ curl -fsSL https://github.com/shm11C3/HardwareVisualizer/releases/latest/downloa
 ```
 
 The script downloads the latest release for your distribution, checks it
-against `SHA256SUMS.txt`, and installs it with `apt`, `dnf` or `zypper`. Other
-distributions, including Arch Linux, get the AppImage in `~/.local/bin`. To
-read the script before running it, download it first and run `sh install.sh`.
+against `SHA256SUMS.txt`, and installs it with `apt`, `dnf`, `zypper` or, on
+Arch Linux and Manjaro, `makepkg`. Other distributions get the AppImage in
+`~/.local/bin`. To read the script before running it, download it first and run
+`sh install.sh`.
 See [Linux install script](docs/download-verification.md#linux-install-script)
 for how to verify it.
 
@@ -135,6 +136,7 @@ To install manually instead:
 1. Download one of the following packages from the download page:
    - Debian / Ubuntu: `HardwareVisualizer_x.x.x_amd64.deb`
    - Fedora / RHEL / openSUSE: `HardwareVisualizer-x.x.x-1.x86_64.rpm`
+   - Arch Linux / Manjaro: `PKGBUILD`
    - Other distributions: `HardwareVisualizer_x.x.x_amd64.AppImage`
 2. Install the package:
 
@@ -142,12 +144,17 @@ To install manually instead:
    sudo apt install ./HardwareVisualizer_*.deb   # Debian / Ubuntu
    sudo dnf install ./HardwareVisualizer-*.rpm   # Fedora / RHEL
    sudo zypper install ./HardwareVisualizer-*.rpm   # openSUSE
+   makepkg -si   # Arch Linux / Manjaro, in the folder with the PKGBUILD
    ```
 
    The deb and rpm packages recommend `smartmontools` (Storage Health),
    `pciutils` (GPU names) and `intel-gpu-tools` (Intel GPU usage). The package
    manager installs them by default unless recommended packages are turned off.
-   With the AppImage, install them yourself if you want that data.
+   With the AppImage or on Arch Linux, install them yourself if you want that
+   data.
+
+   The app does not update itself on Arch Linux. Run the install script again,
+   or repeat these steps with the new `PKGBUILD`, to update.
 
    To use the AppImage, make it executable and run it directly:
 
