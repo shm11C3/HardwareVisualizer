@@ -15,6 +15,7 @@ pub struct GpuSample {
   pub dedicated_memory_kb: Option<f32>,
   pub cooler_level: Option<u32>,
   pub clocks: GpuClocks,
+  pub clock_limits: GpuClockLimits,
   pub source: String,
 }
 
@@ -54,6 +55,38 @@ impl GpuClocks {
       memory_mhz,
     }
   }
+}
+
+/// Why a GPU is holding its clocks down, in terms that do not depend on the
+/// vendor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuClockLimitReason {
+  PowerLimit,
+  Thermal,
+  /// The hardware cut the clocks itself for a reason other than temperature,
+  /// such as a power-supply signal.
+  HardwareSlowdown,
+  /// The voltage or reliability limit of the GPU or its board.
+  VoltageReliability,
+  /// A clock the user, an application or the display setup asked for.
+  ClockSetting,
+  /// Clocks follow another GPU in the same sync boost group.
+  SyncBoost,
+  Idle,
+  /// The driver reports a reason this app does not know.
+  Other,
+}
+
+/// One GPU's current clock limits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum GpuClockLimits {
+  /// The GPU has not answered.
+  #[default]
+  Unknown,
+  /// This app cannot read the reasons from this GPU.
+  Unsupported,
+  /// The active reasons; empty when nothing limits the clocks.
+  Reported(Vec<GpuClockLimitReason>),
 }
 
 /// One CCD slot in the current single-package topology. Slot numbers are
@@ -131,6 +164,7 @@ pub struct GpuMetric {
   pub gpu_dedicated_memory_usage_kb: Option<f32>,
   pub gpu_cooler_level: Option<u32>,
   pub gpu_clocks: GpuClocks,
+  pub gpu_clock_limits: GpuClockLimits,
 }
 
 /// Availability state for best-effort live sensor sampling.

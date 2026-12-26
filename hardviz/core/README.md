@@ -118,6 +118,9 @@ Windows providers:
 - `windows/wmi_provider.rs` reads Windows WMI data for memory, motherboard, and
   network-related facts.
 - `windows/nvapi_provider.rs` reads NVIDIA GPU data through NVAPI.
+- `windows/nvml_provider.rs` reads why an NVIDIA GPU is limiting its clocks from
+  the driver's NVML library, with a bounded wait. `nvml_clock_limits.rs` holds
+  the meaning of the reason bits for the Windows and Linux providers.
 - `windows/adl_provider.rs` reads AMD GPU sensors through AMD ADL.
 - `windows/pdh_provider.rs` reads GPU engine utilization through PDH.
 - `windows/directx.rs` reads DXGI adapter data.

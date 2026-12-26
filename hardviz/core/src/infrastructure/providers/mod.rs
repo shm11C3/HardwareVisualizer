@@ -13,6 +13,13 @@ pub(crate) mod nzxt_kraken2;
 // compiled in every test build so they are checked on each host.
 #[cfg(all(feature = "full", any(target_os = "windows", test)))]
 pub(crate) mod nzxt_kraken_elite;
+// The meaning of NVML clock event reasons, shared by the Windows and Linux
+// providers and compiled in every test build.
+#[cfg(all(
+  feature = "full",
+  any(target_os = "windows", target_os = "linux", test)
+))]
+pub(crate) mod nvml_clock_limits;
 #[cfg(feature = "full")]
 pub mod smartctl;
 #[cfg(feature = "full")]

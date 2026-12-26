@@ -6,7 +6,7 @@ use crate::enums::error::PlatformError;
 use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
 use crate::infrastructure::providers::nvml_provider::{self, NvidiaReadings};
 use crate::infrastructure::providers::{hwmon, lspci};
-use crate::models::{self, GpuClocks};
+use crate::models::{self, GpuClockLimits, GpuClocks};
 
 /// The sysfs mount the public entries read. Each passes it to an `_at`
 /// function that takes the sysfs root, so tests and captured trees can
@@ -383,9 +383,11 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
     let mut dedicated_memory_kb = None;
-    let mut clocks = match vendor {
-      GpuVendor::Nvidia => GpuClocks::default(),
-      GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Unknown => GpuClocks::UNSUPPORTED,
+    let (mut clocks, mut clock_limits) = match vendor {
+      GpuVendor::Nvidia => (GpuClocks::default(), GpuClockLimits::default()),
+      GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Unknown => {
+        (GpuClocks::UNSUPPORTED, GpuClockLimits::Unsupported)
+      }
     };
 
     let (usage, temperature) = match vendor {
@@ -411,6 +413,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
           source = "NVML";
           dedicated_memory_kb = readings.dedicated_memory_kb;
           clocks = readings.clocks;
+          clock_limits = readings.clock_limits;
           (readings.usage, readings.temperature)
         } else {
           (None, None)
@@ -429,6 +432,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
         dedicated_memory_kb,
         cooler_level: None,
         clocks,
+        clock_limits,
         source: source.to_string(),
       },
     ));
@@ -579,6 +583,7 @@ fn pci_only_nvidia_sample(
     dedicated_memory_kb: readings.dedicated_memory_kb,
     cooler_level: None,
     clocks: readings.clocks,
+    clock_limits: readings.clock_limits,
     source: source.into(),
   }
 }
@@ -720,6 +725,7 @@ mod tests {
   use super::*;
   use crate::infrastructure::providers::drm_sys::GpuVendor;
   use crate::infrastructure::providers::drm_sys::test_sysfs::*;
+  use crate::models::GpuClockLimitReason;
   use std::path::PathBuf;
   use std::sync::{Arc, Mutex};
 
@@ -783,10 +789,12 @@ Device:\tAD107 [GeForce RTX 4060]
             temperature: Some(55.0),
             dedicated_memory_kb: Some(1024.0),
             clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
+            clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
           }),
           "0000:41:00.0" => Some(NvidiaReadings {
             temperature: Some(50.0),
             clocks: GpuClocks::from_driver_mhz(Some(1230), None),
+            clock_limits: GpuClockLimits::Reported(vec![]),
             ..NvidiaReadings::default()
           }),
           // Answers for a suspended card too; the entry must not ask.
@@ -947,6 +955,7 @@ Device:\tAD107 [GeForce RTX 4060]
       dedicated_memory_kb,
       cooler_level: None,
       clocks: GpuClocks::UNSUPPORTED,
+      clock_limits: GpuClockLimits::Unsupported,
       source: source.into(),
     }
   }
@@ -980,6 +989,7 @@ Device:\tAD107 [GeForce RTX 4060]
         // Suspended, so its clocks are unknown rather than unsupported.
         models::GpuSample {
           clocks: GpuClocks::default(),
+          clock_limits: GpuClockLimits::default(),
           ..sample(
             "pci:0001:01:00.0",
             "NVIDIA GeForce RTX 4060",
@@ -999,6 +1009,7 @@ Device:\tAD107 [GeForce RTX 4060]
         ),
         models::GpuSample {
           clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
+          clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
           ..sample(
             "pci:0000:02:00.0",
             "NVIDIA GeForce RTX 3060",
@@ -1010,6 +1021,7 @@ Device:\tAD107 [GeForce RTX 4060]
         },
         models::GpuSample {
           clocks: GpuClocks::from_driver_mhz(Some(1230), None),
+          clock_limits: GpuClockLimits::Reported(vec![]),
           ..sample(
             "pci:0000:41:00.0",
             "NVIDIA GPU (0000:41:00.0)",

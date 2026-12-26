@@ -58,6 +58,7 @@ pub async fn sample_gpus() -> Vec<models::GpuSample> {
     dedicated_memory_kb: memory_kb,
     cooler_level: None,
     clocks: models::GpuClocks::UNSUPPORTED,
+    clock_limits: models::GpuClockLimits::Unsupported,
     source: "IOKit".to_string(),
   }]
 }

@@ -371,6 +371,40 @@ fn gpu_clocks(
   )
 }
 
+/// The PCI address of the GPU, in the form NVML looks a GPU up by. NVAPI does
+/// not report a PCI domain or function; both are 0 for a GPU in a Windows PC.
+pub(crate) fn get_pci_address_from_physical_gpu(
+  gpu: &nvapi::PhysicalGpu,
+) -> Option<String> {
+  use nvapi::sys::nvid::Api;
+
+  let bus = read_gpu_u32(gpu, Api::NvAPI_GPU_GetBusId)?;
+  let device = read_gpu_u32(gpu, Api::NvAPI_GPU_GetBusSlotId)?;
+  Some(format!("0000:{bus:02x}:{device:02x}.0"))
+}
+
+/// Call one of the bus queries, which the `nvapi` crate lists by id only.
+fn read_gpu_u32(gpu: &nvapi::PhysicalGpu, query: nvapi::sys::nvid::Api) -> Option<u32> {
+  #[expect(
+    improper_ctypes_definitions,
+    reason = "the handle is a one-pointer struct, passed as the `nvapi` crate passes it"
+  )]
+  type QueryFn = unsafe extern "C" fn(
+    nvapi::sys::handles::NvPhysicalGpuHandle,
+    *mut u32,
+  ) -> nvapi::sys::status::NvAPI_Status;
+
+  let entry = nvapi::sys::nvapi::nvapi_QueryInterface(query.id()).ok()?;
+  let mut value = 0;
+  // SAFETY: `nvapi.h` declares both bus queries with this signature, and the
+  // handle comes from an enumeration of the same library.
+  let status = unsafe {
+    let read: QueryFn = std::mem::transmute(entry);
+    read(*gpu.handle(), &mut value)
+  };
+  nvapi::sys::status_result(status).ok().map(|()| value)
+}
+
 ///
 /// Get GPU memory usage from `PhysicalGpu`
 ///
