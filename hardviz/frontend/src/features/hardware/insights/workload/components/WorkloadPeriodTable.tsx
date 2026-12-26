@@ -10,6 +10,7 @@ import {
 } from "@/features/hardware/insights/workload/model/workloadPeriod";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type { WorkloadPeriod } from "@/rspc/bindings";
+import { WorkloadAdvice } from "./WorkloadAdvice";
 
 const sameLocalDay = (a: Date, b: Date) =>
   a.toLocaleDateString() === b.toLocaleDateString();
@@ -90,6 +91,7 @@ export const WorkloadPeriodTable = ({
                     {note}
                   </div>
                 ))}
+                <WorkloadAdvice period={period} />
               </td>
               <td className="py-2 pr-4 whitespace-nowrap">
                 {formatSpan(period)}

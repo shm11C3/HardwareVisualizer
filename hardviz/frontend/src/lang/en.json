@@ -850,6 +850,15 @@
         }
       },
       "workload": {
+        "advice": {
+          "title": "What to try",
+          "runtime": "Several apps can share this process name. Run the target alone and check the same time range in Snapshot.",
+          "overlap": "Other heavy workloads overlapped this period. Repeat the same task without those workloads and compare completion time or frame times.",
+          "cpu": "Processes with this name averaged {{cpu}}% of total CPU during high-load minutes. Pause other CPU-intensive tasks and compare the same run.",
+          "gpu": "GPU usage summed across engines and adapters averaged {{gpu}}% during high-load minutes. For 3D workloads, lower render resolution one step and compare frame times.",
+          "mixed": "High-load averages were {{cpu}}% of total CPU and {{gpu}}% GPU summed across engines and adapters. Change one setting at a time and compare the same task. These averages cannot identify the limiting resource.",
+          "unknown": "The averages do not support a specific change. Open Snapshot at the slowdown and check which other processes were active."
+        },
         "title": "Workload",
         "heading": "Workload Periods",
         "description": "Stretches of time in which one application kept the CPU or GPU busy, read from the hardware archive. Open one in Snapshot to see its minutes.",
