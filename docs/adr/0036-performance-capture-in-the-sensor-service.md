@@ -118,8 +118,8 @@ that already exists can still be used. We have not tested this.
 9. **Capture must not weaken sensor monitoring.** It has its own threads and
    memory limit and never holds the sensor provider gate. The thread that
    receives events only copies them out; reduction runs on another thread, so
-   that slow analysis is less likely to cause loss. With no capture running, the service
-   has no trace session.
+   that slow analysis is less likely to cause loss. With no capture running,
+   the service has no trace session.
 
 Without a compatible service, as in a portable installation, Performance
 Analysis reports that capture is unavailable and other monitoring continues.
