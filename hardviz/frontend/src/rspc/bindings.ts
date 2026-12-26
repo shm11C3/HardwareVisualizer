@@ -1721,8 +1721,16 @@ export type WorkloadPeriod = {
 	gpus: WorkloadGpuSummary[],
 };
 
+// What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes.
+export type WorkloadPeriodRule = {
+	cpu_percent: number,
+	gpu_percent: number,
+	max_gap_minutes: number,
+	min_high_load_minutes: number,
+};
+
 // The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
-export type WorkloadPeriods = { kind: "available"; periods: WorkloadPeriod[] } | { kind: "needsNativeDatabase" };
+export type WorkloadPeriods = { kind: "available"; rule: WorkloadPeriodRule; periods: WorkloadPeriod[] } | { kind: "needsNativeDatabase" };
 
 // Machine-wide readings over a Workload Period: usage and memory in percent, temperature in degrees Celsius, power in watts.
 export type WorkloadSystemSummary = {

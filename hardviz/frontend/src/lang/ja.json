@@ -872,51 +872,56 @@
         }
       },
       "workload": {
-        "title": "ワークロード",
-        "heading": "ワークロード区間",
-        "description": "1 つのアプリケーションが CPU や GPU を使い続けた時間帯です。ハードウェアの記録から読み出します。スナップショットで開くと、その時間帯の推移を確認できます。",
+        "title": "アクティビティ",
+        "heading": "アクティビティ履歴",
+        "description": "CPU や GPU を継続的に使ったアプリを、使った時間帯ごとに振り返れます。時間帯を開くと、そのときの使用率や温度の推移をグラフで確認できます。",
+        "rule": "アプリが CPU を {{cpu}}% 以上、または GPU を {{gpu}}% 以上使った時間が合計 {{minutes}} 分以上あると表示します。{{gap}} 分以内の中断は同じ時間帯にまとめます。",
         "view": {
-          "periods": "区間",
-          "applications": "アプリケーション"
+          "history": "履歴",
+          "applications": "アプリ別に比較"
         },
-        "metric": "比較する値",
-        "sort": "並び順",
-        "sortStart": "新しい順",
-        "sortMax": "ピークが高い順",
-        "sortAvg": "平均が高い順",
+        "timeline": "アクティビティのタイムライン",
+        "driver": {
+          "cpu": "主に CPU を使用",
+          "gpu": "主に GPU を使用"
+        },
+        "machine": "このときの PC の状態",
+        "averageAndPeak": "平均 {{average}} / 最大 {{peak}}",
+        "metric": "あわせて表示する PC の値",
         "gpu": "GPU",
         "metrics": {
           "processCpuUsage": "アプリの CPU 使用率",
           "processGpuUsage": "アプリの GPU 使用率",
-          "cpuUsage": "CPU 使用率",
-          "memoryUsage": "メモリ使用率",
+          "cpuUsage": "PC 全体の CPU 使用率",
+          "memoryUsage": "PC 全体のメモリ使用率",
           "cpuTemperature": "CPU 温度",
           "cpuPower": "CPU 電力",
           "gpuPower": "GPU 電力",
           "anePower": "ANE 電力",
           "packagePower": "パッケージ電力",
-          "gpuUsage": "GPU 使用率",
+          "gpuUsage": "PC 全体の GPU 使用率",
           "gpuTemperature": "GPU 温度",
           "gpuDedicatedMemory": "GPU 専用メモリ"
         },
         "columns": {
-          "application": "アプリケーション",
-          "periods": "区間数",
-          "time": "時間帯",
-          "minutes": "高負荷の分数",
-          "peak": "ピーク",
-          "average": "平均"
+          "application": "アプリ",
+          "latest": "最後に使った日時",
+          "minutes": "負荷の合計時間",
+          "avg": "平均",
+          "max": "最大"
         },
-        "openInSnapshot": "スナップショットで開く",
-        "openFailed": "スナップショットに切り替えられませんでした。",
-        "genericRuntime": "汎用ランタイム: この名前は複数のプログラムを指す可能性があります",
-        "genericRuntimeCombined": "汎用ランタイム: 複数のプログラムが合算されている可能性があります",
-        "gpuNotRecorded": "この区間の一部では GPU 使用率が記録されていません",
-        "overlaps": "{{names}} と重なっています",
+        "minutesValue": "{{minutes}} 分",
+        "periodCount_one": "{{count}} 件",
+        "periodCount_other": "{{count}} 件",
+        "openInSnapshot": "この時間帯のグラフを見る",
+        "openFailed": "グラフを開けませんでした。",
+        "genericRuntime": "汎用ランタイムのため、複数のプログラムが合算されている可能性があります",
+        "gpuNotRecorded": "この時間帯の一部では GPU 使用率が記録されていません",
+        "overlaps": "同じ時間帯に使用: {{names}}",
         "notRecorded": "—",
-        "empty": "この期間にワークロード区間はありません。",
-        "needsNativeDatabase": "ワークロード区間は GPU 使用率の履歴から読み出します。この履歴はネイティブデータベースにのみ記録されます。",
-        "footnote": "区間は、1 つのアプリケーションのプロセスが合わせて CPU や GPU を大きく使った分を、短い中断をまたいでつないだものです。使用率は毎分記録されたプロセスだけを数えるため、実際より低く出ることがあります。時刻の精度は 1 分単位です。アプリの GPU 使用率は、プロセスタブと同じく、GPU の値が記録された時間だけで平均します。"
+        "empty": "この期間に、CPU や GPU を継続的に使ったアプリはありません。",
+        "needsNativeDatabase": "アクティビティ履歴は GPU 使用率の履歴から読み出します。この履歴はネイティブデータベースにのみ記録されます。",
+        "footnote": "使用率は、同じ名前のプロセスの合計です。毎分記録されたプロセスだけを数えるため、実際より低く出ることがあります。GPU 使用率はすべての GPU とエンジンの合計で、100% を超えることがあり、GPU の値が記録された時間だけで平均します。時刻の精度は 1 分単位です。"
       },
       "snapshot": {
         "title": "スナップショット"

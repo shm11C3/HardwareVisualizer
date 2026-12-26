@@ -872,51 +872,56 @@
         }
       },
       "workload": {
-        "title": "Workload",
-        "heading": "Workload Periods",
-        "description": "Stretches of time in which one application kept the CPU or GPU busy, read from the hardware archive. Open one in Snapshot to see its minutes.",
+        "title": "Activity",
+        "heading": "Activity history",
+        "description": "Look back at the apps that kept using the CPU or GPU, and when. Open a time to see its usage and temperature graphs.",
+        "rule": "An app is listed once it used at least {{cpu}}% of the CPU or {{gpu}}% of the GPU for {{minutes}} minutes in total. Pauses of up to {{gap}} minutes count as the same activity.",
         "view": {
-          "periods": "Periods",
-          "applications": "Applications"
+          "history": "History",
+          "applications": "Compare apps"
         },
-        "metric": "Compare by",
-        "sort": "Order",
-        "sortStart": "Newest first",
-        "sortMax": "Highest peak",
-        "sortAvg": "Highest average",
+        "timeline": "Activity timeline",
+        "driver": {
+          "cpu": "Mainly CPU",
+          "gpu": "Mainly GPU"
+        },
+        "machine": "PC readings at the time",
+        "averageAndPeak": "Avg {{average}} / Max {{peak}}",
+        "metric": "PC reading to show",
         "gpu": "GPU",
         "metrics": {
           "processCpuUsage": "App CPU usage",
           "processGpuUsage": "App GPU usage",
-          "cpuUsage": "CPU usage",
-          "memoryUsage": "Memory usage",
+          "cpuUsage": "PC CPU usage",
+          "memoryUsage": "PC memory usage",
           "cpuTemperature": "CPU temperature",
           "cpuPower": "CPU power",
           "gpuPower": "GPU power",
           "anePower": "ANE power",
           "packagePower": "Package power",
-          "gpuUsage": "GPU usage",
+          "gpuUsage": "PC GPU usage",
           "gpuTemperature": "GPU temperature",
           "gpuDedicatedMemory": "GPU dedicated memory"
         },
         "columns": {
-          "application": "Application",
-          "periods": "Periods",
-          "time": "Time",
-          "minutes": "High-load minutes",
-          "peak": "Peak",
-          "average": "Average"
+          "application": "App",
+          "latest": "Last active",
+          "minutes": "Time under load",
+          "avg": "Avg",
+          "max": "Max"
         },
-        "openInSnapshot": "Open in Snapshot",
-        "openFailed": "Could not switch to Snapshot.",
-        "genericRuntime": "Generic runtime: this name can stand for several programs",
-        "genericRuntimeCombined": "Generic runtime: may combine several programs",
-        "gpuNotRecorded": "GPU usage was not recorded for all of this period",
-        "overlaps": "Overlaps with {{names}}",
+        "minutesValue": "{{minutes}} min",
+        "periodCount_one": "{{count}} activity",
+        "periodCount_other": "{{count}} activities",
+        "openInSnapshot": "See graphs for this time",
+        "openFailed": "Could not open the graphs.",
+        "genericRuntime": "Generic runtime: may combine several programs",
+        "gpuNotRecorded": "GPU usage was not recorded for all of this time",
+        "overlaps": "Active at the same time: {{names}}",
         "notRecorded": "—",
-        "empty": "No Workload Periods in this range.",
-        "needsNativeDatabase": "Workload Periods are read from GPU usage history, which is recorded only in the native database.",
-        "footnote": "A period joins the minutes in which the processes of one application, together, used a large share of the CPU or GPU, across short pauses. Usage counts only the processes recorded each minute, so it can read lower than the real use, and times are accurate to the minute. App GPU usage, as on the Process tab, averages only the time a GPU reading was recorded."
+        "empty": "No app kept using the CPU or GPU in this range.",
+        "needsNativeDatabase": "Activity history is read from GPU usage history, which is recorded only in the native database.",
+        "footnote": "Usage sums the processes with the same name. It counts only the processes recorded each minute, so it can read lower than the real use. GPU usage sums every GPU and engine, so it can exceed 100%, and averages only the time a GPU reading was recorded. Times are accurate to the minute."
       },
       "snapshot": {
         "title": "Snapshot"

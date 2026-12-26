@@ -10,9 +10,10 @@ use hardviz_persistence::database::archive_queries::{
 };
 use hardviz_persistence::database::dispatch::NativeOnly;
 use hardviz_persistence::workload_period::{
-  GpuSummary as CoreGpuSummary, MetricSummary as CoreMetricSummary,
-  SystemSummary as CoreSystemSummary, WorkloadPeriod as CoreWorkloadPeriod,
-  WorkloadPeriods as CoreWorkloadPeriods,
+  GpuSummary as CoreGpuSummary, MAX_GAP_MINUTES, MIN_HIGH_LOAD_MINUTES,
+  MetricSummary as CoreMetricSummary, PROCESS_CPU_THRESHOLD_PERCENT,
+  PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary as CoreSystemSummary,
+  WorkloadPeriod as CoreWorkloadPeriod, WorkloadPeriods as CoreWorkloadPeriods,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -375,11 +376,30 @@ impl From<CoreWorkloadPeriod> for WorkloadPeriod {
   }
 }
 
+/// What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+pub struct WorkloadPeriodRule {
+  pub cpu_percent: f64,
+  pub gpu_percent: f64,
+  pub max_gap_minutes: u32,
+  pub min_high_load_minutes: u32,
+}
+
+const WORKLOAD_PERIOD_RULE: WorkloadPeriodRule = WorkloadPeriodRule {
+  cpu_percent: PROCESS_CPU_THRESHOLD_PERCENT,
+  gpu_percent: PROCESS_GPU_THRESHOLD_PERCENT,
+  max_gap_minutes: MAX_GAP_MINUTES as u32,
+  min_high_load_minutes: MIN_HIGH_LOAD_MINUTES,
+};
+
 /// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WorkloadPeriods {
-  Available { periods: Vec<WorkloadPeriod> },
+  Available {
+    rule: WorkloadPeriodRule,
+    periods: Vec<WorkloadPeriod>,
+  },
   NeedsNativeDatabase,
 }
 
@@ -387,6 +407,7 @@ impl From<NativeOnly<CoreWorkloadPeriods>> for WorkloadPeriods {
   fn from(periods: NativeOnly<CoreWorkloadPeriods>) -> Self {
     match periods {
       NativeOnly::Available(periods) => Self::Available {
+        rule: WORKLOAD_PERIOD_RULE,
         periods: periods.periods.into_iter().map(Into::into).collect(),
       },
       NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
@@ -431,6 +452,8 @@ mod tests {
 
     let json = serde_json::to_value(&periods).unwrap();
     assert_eq!(json["kind"], "available");
+    assert_eq!(json["rule"]["cpu_percent"], PROCESS_CPU_THRESHOLD_PERCENT);
+    assert_eq!(json["rule"]["gpu_percent"], PROCESS_GPU_THRESHOLD_PERCENT);
     let period = &json["periods"][0];
     assert_eq!(period["start"], "2026-12-01T19:59:00.250Z");
     assert_eq!(period["end"], "2026-12-01T20:09:00.250Z");

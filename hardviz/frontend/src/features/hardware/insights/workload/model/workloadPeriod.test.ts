@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
 import type { WorkloadPeriod } from "@/rspc/bindings";
 import {
-  compareWorkloadApplications,
+  defaultWorkloadSort,
   formatWorkloadValue,
+  groupWorkloadApplications,
   resolveWorkloadGpuName,
-  sortWorkloadPeriods,
+  summarizeWorkloadMetric,
+  totalHighLoadMinutes,
+  type WorkloadApplication,
   workloadGpuNames,
   workloadMetricSummary,
 } from "./workloadPeriod";
@@ -20,30 +23,24 @@ const periods = (): WorkloadPeriod[] => {
   return read.periods;
 };
 
-const names = (list: WorkloadPeriod[]) => list.map((p) => p.process_name);
+const names = (list: WorkloadApplication[]) =>
+  list.map((app) => app.processName);
 
 describe("workloadPeriod", () => {
-  it("sorts by start, newest first, by default", () => {
-    // The encoder started after the game it overlaps.
+  it("orders applications by their latest activity by default", () => {
     expect(
-      names(sortWorkloadPeriods(periods(), { kind: "start" }, null)),
-    ).toEqual(["fixture-encoder", "fixture-game", "rustc", "javaw.exe"]);
+      names(groupWorkloadApplications(periods(), defaultWorkloadSort, null)),
+    ).toEqual(["fixture-game", "fixture-encoder", "rustc", "javaw.exe"]);
   });
 
-  it("sorts by a metric's peak, largest first", () => {
+  it("orders applications by their time under load", () => {
     expect(
-      names(
-        sortWorkloadPeriods(
-          periods(),
-          { kind: "metric", metric: "cpuTemperature", stat: "max" },
-          null,
-        ),
-      ),
-    ).toEqual(["rustc", "fixture-game", "fixture-encoder", "javaw.exe"]);
+      names(groupWorkloadApplications(periods(), { kind: "minutes" }, null)),
+    ).toEqual(["fixture-game", "fixture-encoder", "javaw.exe", "rustc"]);
   });
 
-  it("puts a period that did not record the metric last, not as zero", () => {
-    const sorted = sortWorkloadPeriods(
+  it("puts an application that did not record the metric last, not as zero", () => {
+    const sorted = groupWorkloadApplications(
       periods(),
       { kind: "metric", metric: "processGpuUsage", stat: "avg" },
       null,
@@ -89,7 +86,7 @@ describe("workloadPeriod", () => {
     expect(formatWorkloadValue("cpuUsage", null, "C")).toBeNull();
   });
 
-  describe("compareWorkloadApplications", () => {
+  describe("an application with several periods", () => {
     // A second, shorter and hotter session of the game.
     const withSecondGame = (): WorkloadPeriod[] => {
       const list = periods();
@@ -113,42 +110,25 @@ describe("workloadPeriod", () => {
       ];
     };
 
-    it("sums an application's periods and weights its average by recorded minutes", () => {
-      const game = compareWorkloadApplications(
+    it("sums its periods and weights the average by recorded minutes", () => {
+      const game = groupWorkloadApplications(
         withSecondGame(),
-        "cpuTemperature",
-        { kind: "start" },
+        { kind: "metric", metric: "cpuTemperature", stat: "max" },
         null,
-      ).find((app) => app.processName === "fixture-game");
+      )[0];
 
-      expect(game).toMatchObject({
-        periodCount: 2,
-        highLoadMinutes: 200,
-        lastEnd: "2026-12-20T10:30:00.000Z",
-        max: 97,
-      });
-      // (71.3 * 150 + 91.3 * 5) / 155, not weighted by the 50 high-load minutes.
-      expect(game?.avg).toBeCloseTo((71.3 * 150 + 91.3 * 5) / 155, 5);
-    });
-
-    it("ranks applications by the metric, with an unrecorded one last", () => {
-      const ranked = compareWorkloadApplications(
-        withSecondGame(),
-        "processGpuUsage",
-        { kind: "metric", metric: "processGpuUsage", stat: "max" },
+      expect(game.processName).toBe("fixture-game");
+      // Its own periods follow the same order, hottest first.
+      expect(game.periods.map((p) => p.high_load_minutes)).toEqual([50, 150]);
+      expect(totalHighLoadMinutes(game.periods)).toBe(200);
+      const summary = summarizeWorkloadMetric(
+        game.periods,
+        "cpuTemperature",
         null,
       );
-      expect(ranked.map((app) => app.processName)).toEqual([
-        "fixture-game",
-        "fixture-encoder",
-        "rustc",
-        "javaw.exe",
-      ]);
-      expect(ranked[3]).toMatchObject({
-        genericRuntime: true,
-        max: null,
-        avg: null,
-      });
+      expect(summary.max).toBe(97);
+      // (71.3 * 150 + 91.3 * 5) / 155, not weighted by the 50 high-load minutes.
+      expect(summary.avg).toBeCloseTo((71.3 * 150 + 91.3 * 5) / 155, 5);
     });
   });
 });

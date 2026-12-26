@@ -11,34 +11,24 @@ import {
 } from "@/components/ui/select";
 import {
   isGpuWorkloadMetric,
-  type WorkloadMetric,
-  type WorkloadSort,
-  workloadMetrics,
+  type MachineMetric,
+  machineMetrics,
 } from "@/features/hardware/insights/workload/model/workloadPeriod";
 
-type SortOption = "start" | "max" | "avg";
-
-const sortOption = (sort: WorkloadSort): SortOption =>
-  sort.kind === "start" ? "start" : sort.stat;
-
 /**
- * The reading the list compares, its order, and - for a GPU reading with more
- * than one GPU in the periods - which GPU it comes from.
+ * The machine reading shown beside each application's own usage, and - for a
+ * GPU reading with more than one GPU in the periods - which GPU it comes from.
  */
 export const WorkloadControls = ({
   metric,
   onMetricChange,
-  sort,
-  onSortChange,
   gpuNames,
   gpuName,
   onGpuNameChange,
   gpuSaveFailed,
 }: {
-  metric: WorkloadMetric;
-  onMetricChange: (metric: WorkloadMetric) => void;
-  sort: WorkloadSort;
-  onSortChange: (sort: WorkloadSort) => void;
+  metric: MachineMetric;
+  onMetricChange: (metric: MachineMetric) => void;
   gpuNames: string[];
   gpuName: string | null;
   onGpuNameChange: (gpuName: string) => void;
@@ -47,15 +37,7 @@ export const WorkloadControls = ({
 }) => {
   const { t } = useTranslation();
   const metricId = useId();
-  const sortId = useId();
   const gpuId = useId();
-
-  const changeMetric = (next: WorkloadMetric) => {
-    onMetricChange(next);
-    if (sort.kind === "metric") {
-      onSortChange({ ...sort, metric: next });
-    }
-  };
 
   return (
     <div className="flex flex-wrap items-end gap-4">
@@ -64,9 +46,9 @@ export const WorkloadControls = ({
         <Select
           value={metric}
           onValueChange={(value) => {
-            const next = workloadMetrics.find((m) => m === value);
+            const next = machineMetrics.find((m) => m === value);
             if (next) {
-              changeMetric(next);
+              onMetricChange(next);
             }
           }}
         >
@@ -74,39 +56,11 @@ export const WorkloadControls = ({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {workloadMetrics.map((option) => (
+            {machineMetrics.map((option) => (
               <SelectItem key={option} value={option}>
                 {t(`pages.insights.workload.metrics.${option}`)}
               </SelectItem>
             ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={sortId}>{t("pages.insights.workload.sort")}</Label>
-        <Select
-          value={sortOption(sort)}
-          onValueChange={(value) => {
-            if (value === "start") {
-              onSortChange({ kind: "start" });
-            } else if (value === "max" || value === "avg") {
-              onSortChange({ kind: "metric", metric, stat: value });
-            }
-          }}
-        >
-          <SelectTrigger id={sortId} className="w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="start">
-              {t("pages.insights.workload.sortStart")}
-            </SelectItem>
-            <SelectItem value="max">
-              {t("pages.insights.workload.sortMax")}
-            </SelectItem>
-            <SelectItem value="avg">
-              {t("pages.insights.workload.sortAvg")}
-            </SelectItem>
           </SelectContent>
         </Select>
       </div>

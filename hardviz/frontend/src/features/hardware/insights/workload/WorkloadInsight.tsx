@@ -8,18 +8,17 @@ import { SelectPeriod } from "@/features/hardware/insights/components/SelectPeri
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import { ActivityHistory } from "./components/ActivityHistory";
 import { NeedsNativeDatabaseNotice } from "./components/NeedsNativeDatabaseNotice";
-import { WorkloadApplicationTable } from "./components/WorkloadApplicationTable";
 import { WorkloadControls } from "./components/WorkloadControls";
-import { WorkloadPeriodTable } from "./components/WorkloadPeriodTable";
+import { WorkloadTable } from "./components/WorkloadTable";
 import { useWorkloadPeriods } from "./hooks/useWorkloadPeriods";
 import {
-  compareWorkloadApplications,
   defaultWorkloadSort,
+  groupWorkloadApplications,
+  type MachineMetric,
   resolveWorkloadGpuName,
-  sortWorkloadPeriods,
-  type WorkloadMetric,
   type WorkloadSort,
   workloadGpuNames,
 } from "./model/workloadPeriod";
@@ -30,9 +29,9 @@ import {
 } from "./model/workloadRange";
 
 /**
- * The Workload Periods tab (#3162): stretches of time in which one
- * application kept the CPU or GPU busy, read from the hardware archive.
- * Selecting one opens Insight Snapshot on its minutes.
+ * The Workload Periods tab (#3162): which applications kept the CPU or GPU
+ * busy, read from the hardware archive, and when each did. Selecting a time
+ * opens Insight Snapshot on its minutes.
  */
 export const WorkloadInsight = ({
   onOpenInSnapshot,
@@ -41,9 +40,9 @@ export const WorkloadInsight = ({
 }) => {
   // Kept here, above the loading state, so a new range keeps the reading and
   // order the user chose.
-  const [metric, setMetric] = useState<WorkloadMetric>("processCpuUsage");
+  const [metric, setMetric] = useState<MachineMetric>("cpuTemperature");
   const [sort, setSort] = useState<WorkloadSort>(defaultWorkloadSort);
-  const [view, setView] = useState<WorkloadView>("periods");
+  const [view, setView] = useState<WorkloadView>("history");
   const [range, setRange] = useTauriStore<WorkloadRange>(
     "periodWorkload",
     defaultWorkloadRange,
@@ -83,10 +82,10 @@ export const WorkloadInsight = ({
   );
 };
 
-/** The reading, order and view the list shows, owned by the tab. */
+/** The view, and the comparison's machine reading and order, owned by the tab. */
 type WorkloadChoice = {
-  metric: WorkloadMetric;
-  setMetric: (metric: WorkloadMetric) => void;
+  metric: MachineMetric;
+  setMetric: (metric: MachineMetric) => void;
   sort: WorkloadSort;
   setSort: (sort: WorkloadSort) => void;
   view: WorkloadView;
@@ -122,6 +121,7 @@ const WorkloadArea = ({
   }
   return (
     <WorkloadPeriodsView
+      rule={read.periods.rule}
       periods={read.periods.periods}
       choice={choice}
       onOpenInSnapshot={onOpenInSnapshot}
@@ -129,14 +129,16 @@ const WorkloadArea = ({
   );
 };
 
-/** The list shows each period, or each application's periods summed up. */
-type WorkloadView = "periods" | "applications";
+/** The periods day by day, or summed up per application. */
+type WorkloadView = "history" | "applications";
 
 const WorkloadPeriodsView = ({
+  rule,
   periods,
   choice: { metric, setMetric, sort, setSort, view, setView },
   onOpenInSnapshot,
 }: {
+  rule: WorkloadPeriodRule;
   periods: WorkloadPeriod[];
   choice: WorkloadChoice;
   onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
@@ -162,14 +164,17 @@ const WorkloadPeriodsView = ({
     () => resolveWorkloadGpuName(periods, chosenGpuName),
     [periods, chosenGpuName],
   );
-  const sorted = useMemo(
-    () => sortWorkloadPeriods(periods, sort, gpuName),
+  const applications = useMemo(
+    () => groupWorkloadApplications(periods, sort, gpuName),
     [periods, sort, gpuName],
   );
-  const applications = useMemo(
-    () => compareWorkloadApplications(periods, metric, sort, gpuName),
-    [periods, metric, sort, gpuName],
-  );
+  const changeMetric = (next: MachineMetric) => {
+    setMetric(next);
+    // An order by the replaced reading follows it to the new one.
+    if (sort.kind === "metric" && sort.metric === metric) {
+      setSort({ ...sort, metric: next });
+    }
+  };
 
   return (
     <div className="mt-4 space-y-4">
@@ -180,9 +185,17 @@ const WorkloadPeriodsView = ({
         <p className="text-sm text-muted-foreground">
           {t("pages.insights.workload.description")}
         </p>
+        <p className="text-sm text-muted-foreground">
+          {t("pages.insights.workload.rule", {
+            cpu: rule.cpu_percent,
+            gpu: rule.gpu_percent,
+            minutes: rule.min_high_load_minutes,
+            gap: rule.max_gap_minutes,
+          })}
+        </p>
       </div>
       <fieldset className="flex gap-2">
-        {(["periods", "applications"] as const).map((option) => (
+        {(["history", "applications"] as const).map((option) => (
           <Button
             key={option}
             type="button"
@@ -195,32 +208,39 @@ const WorkloadPeriodsView = ({
           </Button>
         ))}
       </fieldset>
-      <WorkloadControls
-        metric={metric}
-        onMetricChange={setMetric}
-        sort={sort}
-        onSortChange={setSort}
-        gpuNames={gpuNames}
-        gpuName={gpuName}
-        onGpuNameChange={chooseGpuName}
-        gpuSaveFailed={gpuSaveFailed}
-      />
-      {sorted.length === 0 ? (
+      {applications.length === 0 ? (
         <p
           className="py-12 text-center text-muted-foreground"
           data-testid="workload-empty"
         >
           {t("pages.insights.workload.empty")}
         </p>
-      ) : view === "periods" ? (
-        <WorkloadPeriodTable
-          periods={sorted}
-          metric={metric}
+      ) : view === "history" ? (
+        <ActivityHistory
+          periods={periods}
+          rule={rule}
           gpuName={gpuName}
           onOpenInSnapshot={onOpenInSnapshot}
         />
       ) : (
-        <WorkloadApplicationTable applications={applications} metric={metric} />
+        <>
+          <WorkloadControls
+            metric={metric}
+            onMetricChange={changeMetric}
+            gpuNames={gpuNames}
+            gpuName={gpuName}
+            onGpuNameChange={chooseGpuName}
+            gpuSaveFailed={gpuSaveFailed}
+          />
+          <WorkloadTable
+            applications={applications}
+            metric={metric}
+            gpuName={gpuName}
+            sort={sort}
+            onSortChange={setSort}
+            onOpenInSnapshot={onOpenInSnapshot}
+          />
+        </>
       )}
       <p className="text-xs text-muted-foreground">
         {t("pages.insights.workload.footnote")}

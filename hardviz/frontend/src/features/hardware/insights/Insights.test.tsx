@@ -184,7 +184,7 @@ describe("Insights product events", () => {
     mocks.target = "workload";
     render(<Insights />);
 
-    expect(screen.getByRole("tab", { name: "Workload" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Activity" })).toBeTruthy();
     expect(mocks.record.mock.calls.map(([event]) => event)).toEqual([
       { capability: { insightOpened: "workload" } },
     ]);
