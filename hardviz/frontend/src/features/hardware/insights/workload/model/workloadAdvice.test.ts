@@ -25,7 +25,11 @@ const sample = (): WorkloadPeriod => {
 
 describe("workloadAdvice", () => {
   it("keeps both signals and does not rank them", () => {
-    expect(workloadAdvice(sample())).toEqual({ kind: "mixed", cpu: 75, gpu: 90 });
+    expect(workloadAdvice(sample())).toEqual({
+      kind: "mixed",
+      cpu: 75,
+      gpu: 90,
+    });
   });
 
   it("does not use peaks or incomplete coverage", () => {
