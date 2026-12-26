@@ -49,7 +49,7 @@ export const productAnalyticsLinks = (
 
   return {
     privacyNotice: page,
-    dataContract: ja ? page : `${page}#what-is-sent-contract-version-1`,
+    dataContract: ja ? page : `${page}#contract-version-2`,
     clientSource: `${REPO_URL}/tree/develop/hardviz/app/src/analytics`,
     serviceSource: "https://github.com/shm11c3/hardviz-product-analytics",
   };

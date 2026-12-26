@@ -40,7 +40,7 @@ describe("productAnalyticsLinks", () => {
     const links = productAnalyticsLinks("en");
     expect(links.privacyNotice).toMatch(/\/docs\/user\/product-analytics\.md$/);
     expect(links.dataContract).toBe(
-      `${links.privacyNotice}#what-is-sent-contract-version-1`,
+      `${links.privacyNotice}#contract-version-2`,
     );
   });
 

@@ -68,7 +68,7 @@ test("sharing starts counting from the next navigation and Settings shows the st
     page.getByRole("switch", { name: "Product analytics" }),
   ).toBeChecked();
   await expect(
-    page.getByText("Sharing aggregate usage under contract v1"),
+    page.getByText("Sharing aggregate usage under contract v2"),
   ).toBeVisible();
 });
 

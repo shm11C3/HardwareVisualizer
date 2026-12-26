@@ -1350,7 +1350,7 @@ export type HardwareMonitorUpdate = {
 export type HardwareType = "cpu" | "memory" | "gpu";
 
 // Mirrors the frontend `InsightType`; its `main` tab is `Hardware`.
-export type Insight = "hardware" | "cooling" | "gpu" | "process" | "snapshot" | "storage";
+export type Insight = "hardware" | "cooling" | "gpu" | "process" | "snapshot" | "storage" | "workload";
 
 // Structure of settings to send to client
 export type LineGraphColorStringSettings = {

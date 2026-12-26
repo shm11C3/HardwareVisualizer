@@ -46,9 +46,9 @@ capability. It never contains your hardware readings.
   counts as a new one.
 - If a future version wants to send more than this page lists, the contract
   version increases and the app asks you again before sending anything new.
-  If you declined, you are not asked again. Contract version 2, announced
+  If you declined, you are not asked again. Contract version 2, described
   below, narrows when you are asked again once you agree to it: see
-  [Contract version 2](#contract-version-2-announced-not-yet-sent).
+  [Contract version 2](#contract-version-2).
 
 ## What is sent (contract version 1)
 
@@ -105,11 +105,12 @@ and keeps no record per installation, so nothing stored says which flags
 arrived together, and the data cannot say, for example, "installations with
 the archive off and the tray widget on".
 
-## Contract version 2 (announced, not yet sent)
+## Contract version 2
 
-No release sends contract version 2 yet. A release that does will ask
-installations that agreed to version 1 again before sending anything under
-it. It changes three things.
+v1.13.2 and earlier send version 1 only. A release that sends version 2 asks
+installations that agreed to version 1 again, and sends nothing until they
+agree. A version 2 batch carries `2` as its schema and consent version and
+everything listed for version 1 above. Version 2 changes three things.
 
 **You agree to data categories.** After you agree to version 2, the app
 asks you again only when a new category is added, when a category becomes
@@ -274,7 +275,7 @@ never as a count of its users.
 
 - **Contract version 1** (notice published on 2026-11-03; first offered in
   v1.13.0): initial contract as listed on this page.
-- **Contract version 2** (announced; no release sends it yet): consent by
+- **Contract version 2** (not sent by v1.13.2 or earlier): consent by
   data category, a not-answered reason for each Windows sensor provider, and
   the `capability.insight_opened.workload` Product Event for the Insights
-  Workload Periods tab; see [Contract version 2](#contract-version-2-announced-not-yet-sent).
+  Workload Periods tab; see [Contract version 2](#contract-version-2).

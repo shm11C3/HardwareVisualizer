@@ -77,7 +77,7 @@ export const settingsFixture: ClientSettings_Serialize = {
   // `?productAnalytics=undecided` opts in to it (installTauriMocks.ts).
   productAnalytics: {
     consent: "declined",
-    consentVersion: 1,
-    currentConsentVersion: 1,
+    consentVersion: 2,
+    currentConsentVersion: 2,
   },
 };

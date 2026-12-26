@@ -25,12 +25,14 @@ import {
 } from "@/rspc/bindings";
 import type { SelectedDisplayType } from "@/types/ui";
 
-const SENT_ITEMS = [
+/** One line per Data Category of the public contract, which is what consent
+ * covers (ADR 0028). */
+const SENT_CATEGORIES = [
   "usage",
-  "features",
+  "settings",
   "hardware",
-  "build",
-  "tokens",
+  "sensors",
+  "installation",
 ] as const;
 
 type ProductAnalyticsConsentDialogProps = {
@@ -132,11 +134,11 @@ export const ProductAnalyticsConsentDialog = ({
 
   return (
     <AlertDialog open>
-      {/* Scroll inside the dialog so the actions stay reachable in compact
+      {/* Only the text scrolls, so both actions stay visible in compact
           windows. Focus starts on the title, inside the dialog, so neither
           choice is emphasized. */}
       <AlertDialogContent
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto text-foreground"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col text-foreground sm:max-w-2xl"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           titleRef.current?.focus();
@@ -146,7 +148,7 @@ export const ProductAnalyticsConsentDialog = ({
           void choose("declined");
         }}
       >
-        <AlertDialogHeader>
+        <AlertDialogHeader className="min-h-0 overflow-y-auto">
           <AlertDialogTitle
             ref={titleRef}
             tabIndex={-1}
@@ -155,20 +157,21 @@ export const ProductAnalyticsConsentDialog = ({
             {t("productAnalyticsConsent.title")}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-3 text-left text-sm leading-relaxed text-muted-foreground">
+            <div className="space-y-3 text-left text-sm leading-normal text-muted-foreground">
               <p>{t("productAnalyticsConsent.intro")}</p>
               <div className="space-y-1">
                 <div className="font-medium text-foreground">
                   {t("productAnalyticsConsent.sentTitle")}
                 </div>
                 <ul className="list-disc space-y-1 pl-5">
-                  {SENT_ITEMS.map((item) => (
-                    <li key={item}>
-                      {t(`productAnalyticsConsent.sent.${item}`)}
+                  {SENT_CATEGORIES.map((category) => (
+                    <li key={category}>
+                      {t(`productAnalyticsConsent.sent.${category}`)}
                     </li>
                   ))}
                 </ul>
               </div>
+              <p>{t("productAnalyticsConsent.scope")}</p>
               <p>{t("productAnalyticsConsent.neverSent")}</p>
               <div className="flex flex-wrap gap-x-1 gap-y-0">
                 {productAnalyticsLinkKeys.map((key) => (
