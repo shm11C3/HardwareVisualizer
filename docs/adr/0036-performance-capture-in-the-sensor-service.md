@@ -58,7 +58,10 @@ Direct3D 11 test window that logged its own present times (RTX 5080):
   error was at most 0.002 ms, and every deliberate 50 ms stall was found.
 - **Loss:** at about 6,700 frames per second its default event buffer
   overflowed. About 30% of those frames were missing, and in one of two runs
-  so were 116 earlier frames recorded at normal speed.
+  so were 116 earlier frames recorded at normal speed. In a later run at about
+  3,500 frames per second, a buffer of 8,192 instead of 2,048 reduced the
+  missing frames from 1,414 of 7,487 to 2 of 7,406. PresentMon counts this
+  overflow separately from the events and buffers that ETW reports as lost.
 - **Cleanup:** stopping PresentMon by force left its trace session running.
   Stopping it by session name ended both within 50 ms.
 - **Recording before launch:** a recording started by executable name, before
@@ -67,6 +70,19 @@ Direct3D 11 test window that logged its own present times (RTX 5080):
   same 1,085 of 1,089 frames as it did as LocalSystem, from a window in the
   signed-in user's session. As NetworkService it wrote no output; the reason
   was not investigated.
+
+A throwaway service then started PresentMon as LocalService on the same machine,
+with one run of each case:
+
+- **Privilege:** it captured a normal window and one running as administrator,
+  also after every privilege except `SeChangeNotifyPrivilege` was removed.
+- **Selection:** by executable name it captured processes that started during
+  the recording, but nothing from windows that were already open. By PID it
+  captured those too. PresentMon cannot open another account's process to read
+  its name, so it lists the process as `<unknown>`.
+- **Endings:** the service removed the trace session after a normal stop and
+  after PresentMon was killed. When the service was killed, PresentMon ended
+  with it, but the trace session stayed until the next start removed it.
 
 Some anti-cheat software limits when a session can start. PresentMon's
 developers [report](https://github.com/GameTechDev/PresentMon/issues/573) that
@@ -81,11 +97,12 @@ that already exists can still be used. We have not tested this.
 2. **PresentMon captures frames, as a child process of the service.** The MSI
    installs one pinned PresentMon console executable in the protected
    application directory. The service checks its hash, starts it only for a
-   recording and reads its output. PresentMon runs as LocalService, not with the
-   service's own LocalSystem token. The service stops PresentMon by session name,
-   and a job object ensures that the child cannot outlive the service.
-   PresentMon's output format stays inside the service, so replacing it does not
-   change the application interface.
+   recording and reads its output. PresentMon runs as LocalService, not with
+   the service's own LocalSystem token, and with every privilege removed that
+   it does not need. The service stops PresentMon by session name, and a job
+   object ensures that the child cannot outlive the service. PresentMon's
+   output format stays inside the service, so replacing it does not change the
+   application interface.
 3. **A caller can capture only its own processes.** The pipe admits every
    interactive user, which is enough for machine-level sensor facts but not for
    process activity. Before a capture, the service identifies the caller's
@@ -94,10 +111,12 @@ that already exists can still be used. We have not tested this.
    is a PID plus its creation time, so a reused PID is rejected. Activity
    of other users' processes is reported only as an unnamed total.
 4. **Recording can start before the application does.** The target is then an
-   executable name, and the service applies the ownership check to each matching
-   process when it appears. If Windows refuses a session, the capture is
-   reported as refused, with advice to start recording before launching the
-   application. The service does not keep an idle session to avoid the refusal.
+   executable name, and the service applies the ownership check to each
+   matching process when it appears. PresentMon's own name filter does not find
+   processes that are already running, so the service finds those itself and
+   selects them by PID. If Windows refuses a session, the capture is reported
+   as refused, with advice to start recording before launching the application.
+   The service does not keep an idle session to avoid the refusal.
 5. **Anti-cheat support is claimed per tested game.** Other games with
    anti-cheat are shown as untested. The product does not hide its capture from
    anti-cheat software or try to bypass it.
@@ -110,6 +129,8 @@ that already exists can still be used. We have not tested this.
    that with its coverage and event-loss counts. It writes no trace file. The
    application owns Analysis Run history. A recording with any reported loss, or
    whose loss is unknown, is marked incomplete and never shown as complete.
+   Loss includes frames that overflowed PresentMon's own buffer, which the
+   service sets larger than the default.
 8. **A capture ends with its owner.** One capture runs at a time on the machine,
    on its own connection. Disconnect, a missed read deadline, suspend, service
    stop or the maximum duration ends it. On start, the service also stops a
@@ -194,7 +215,11 @@ an explicit user action.
 - Frame capture with other graphics APIs, GPUs, frame generation and real
   games, including PresentMon's effect on game performance.
 - PresentMon started as LocalService by the installed service, with its output
-  read through a pipe, including for an elevated target.
+  read through a pipe, including for an elevated target. The throwaway service
+  does not meet this.
+- Target selection when a matching process is already running, when several
+  match, and when one starts while the recording is starting. PresentMon accepts
+  one PID, and combining it with a name is untested.
 - The anti-cheat compatibility check in #3215, including whether scheduler
   sessions are refused too.
 - Access results from an account outside Performance Log Users.
