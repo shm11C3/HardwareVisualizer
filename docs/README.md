@@ -27,6 +27,7 @@ documentation.
 - [External Component Setup decision](adr/0024-external-component-setup.md)
 - [External Component Setup Design Doc](design/external-component-setup.md)
 - [Windows sensor service decision](adr/0029-windows-sensor-service.md)
+- [Performance capture in the sensor service (proposed)](adr/0036-performance-capture-in-the-sensor-service.md)
 - [Windows sensor service Design Doc](design/windows-sensor-service.md)
 - [External sensor devices Design Doc](design/external-sensor-devices.md)
 - [Storage Insight Design Doc (proposal)](design/storage-insight.md)

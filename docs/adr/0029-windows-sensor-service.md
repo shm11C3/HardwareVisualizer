@@ -10,6 +10,10 @@ and signed release-artifact verification remain release gates. This amends the
 service deferral in ADRs 0007 and 0024; existing explicit elevated-startup
 preferences and older-resident activation compatibility remain supported.
 
+[ADR 0036](0036-performance-capture-in-the-sensor-service.md) proposes extending
+this service with user-started performance capture. Until it is accepted, the
+scope below is unchanged.
+
 ## Context
 
 PawnIO requires a privileged caller even after its driver is installed. Its
