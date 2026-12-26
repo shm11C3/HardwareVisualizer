@@ -1,5 +1,5 @@
 ///
-/// hwmon sysfs provider for AMD GPU temperatures on Linux
+/// sysfs provider for AMD GPU temperatures and clocks on Linux
 ///
 /// AMD GPUs with the `amdgpu` kernel driver expose temperature sensors
 /// under `/sys/class/drm/card{id}/device/hwmon/hwmon*/temp*_input`.
@@ -8,8 +8,13 @@
 /// `temp*_label` file beside it contains a human-readable label such as
 /// "edge", "junction", "mem" etc.
 ///
+/// The same directory holds the current clocks in hertz: `freq1_input`
+/// (graphics) and `freq2_input` (memory).
+///
+use crate::models::GpuClocks;
 use crate::models::hardware::NameValue;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 /// Read GPU temperatures from the hwmon sysfs interface for a given DRM
@@ -77,6 +82,48 @@ pub(crate) fn read_hwmon_temperatures_at(
   } else {
     Ok(temps)
   }
+}
+
+/// Read the current core and memory clocks of an amdgpu card.
+///
+/// The driver leaves `freq2_input` out on an APU, so the memory clock then
+/// comes from the level marked active in `pp_dpm_mclk`.
+pub(crate) fn read_amdgpu_clocks_at(drm_class: &Path, card_id: u8) -> GpuClocks {
+  let hwmon_mhz = |file: &str| -> io::Result<Option<u32>> {
+    let dir = find_hwmon_dir(drm_class, card_id)
+      .map_err(|e| io::Error::new(io::ErrorKind::NotFound, e))?;
+    let hertz = fs::read_to_string(Path::new(&dir).join(file))?;
+    Ok(hertz.trim().parse::<u64>().ok().and_then(hertz_to_mhz))
+  };
+  let missing =
+    |read: &io::Result<_>| matches!(read, Err(e) if e.kind() == io::ErrorKind::NotFound);
+
+  let core = hwmon_mhz("freq1_input");
+  let mut memory = hwmon_mhz("freq2_input");
+  if missing(&memory) {
+    let levels = drm_class.join(format!("card{card_id}/device/pp_dpm_mclk"));
+    memory = fs::read_to_string(levels).map(|levels| active_dpm_level_mhz(&levels));
+  }
+
+  // No clock file at all, as with the older `radeon` driver. A file that
+  // exists but cannot be read now, such as on a suspended GPU, is unknown.
+  if missing(&core) && missing(&memory) {
+    return GpuClocks::UNSUPPORTED;
+  }
+  GpuClocks::from_driver_mhz(core.ok().flatten(), memory.ok().flatten())
+}
+
+fn hertz_to_mhz(hertz: u64) -> Option<u32> {
+  u32::try_from((hertz + 500_000) / 1_000_000).ok()
+}
+
+/// The clock of the level `pp_dpm_*` marks active, as in `2: 1200Mhz *`.
+fn active_dpm_level_mhz(levels: &str) -> Option<u32> {
+  let active = levels
+    .lines()
+    .find_map(|line| line.trim_end().strip_suffix('*'))?;
+  let (_, clock) = active.split_once(':')?;
+  clock.trim().strip_suffix("Mhz")?.parse().ok()
 }
 
 fn parse_temp_input_index(file_name: &str) -> Option<u32> {
@@ -178,6 +225,63 @@ mod tests {
       .map(|temp| temp.name)
       .collect();
     assert_eq!(names, ["card1 Junction", "card1 temp5", "card1 temp10"]);
+  }
+
+  /// The values a discrete card reports: `freqN_input` in hertz, as the
+  /// amdgpu `hwmon` documentation in `amdgpu_pm.c` describes. Synthetic.
+  #[test]
+  fn clocks_of_a_discrete_card_come_from_hwmon() {
+    let drm = tempfile::tempdir().unwrap();
+    card(
+      drm.path(),
+      &[
+        ("freq1_input", "2482000000\n"),
+        ("freq2_input", "1249000000\n"),
+      ],
+    );
+    // hwmon wins over the DPM table.
+    fs::write(
+      drm.path().join("card1/device/pp_dpm_mclk"),
+      "0: 96Mhz *\n1: 1249Mhz \n",
+    )
+    .unwrap();
+
+    assert_eq!(
+      read_amdgpu_clocks_at(drm.path(), 1),
+      GpuClocks::from_driver_mhz(Some(2482), Some(1249))
+    );
+  }
+
+  #[test]
+  fn a_missing_clock_domain_leaves_the_other_one() {
+    let drm = tempfile::tempdir().unwrap();
+    card(drm.path(), &[("freq1_input", "400000000\n")]);
+
+    assert_eq!(
+      read_amdgpu_clocks_at(drm.path(), 1),
+      GpuClocks::from_driver_mhz(Some(400), None)
+    );
+  }
+
+  #[test]
+  fn clocks_are_unsupported_without_files_and_unknown_without_a_value() {
+    let drm = tempfile::tempdir().unwrap();
+    assert_eq!(read_amdgpu_clocks_at(drm.path(), 0), GpuClocks::UNSUPPORTED);
+
+    card(drm.path(), &[("temp1_input", "59000\n")]);
+    assert_eq!(read_amdgpu_clocks_at(drm.path(), 1), GpuClocks::UNSUPPORTED);
+
+    // A directory stands in for a file the driver refuses to read.
+    fs::create_dir(drm.path().join("card1/device/hwmon/hwmon7/freq1_input")).unwrap();
+    assert_eq!(read_amdgpu_clocks_at(drm.path(), 1), GpuClocks::default());
+  }
+
+  #[test]
+  fn active_dpm_level_is_the_marked_one() {
+    // The deep sleep level, from the `pp_dpm_*` kernel documentation.
+    assert_eq!(active_dpm_level_mhz("S: 19Mhz *\n0: 615Mhz\n"), Some(19));
+    assert_eq!(active_dpm_level_mhz("0: 400Mhz \n1: 800Mhz \n"), None);
+    assert_eq!(active_dpm_level_mhz(""), None);
   }
 
   #[test]
