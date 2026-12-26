@@ -1,11 +1,9 @@
+use super::wmi_provider::wmi_query_in_namespace;
 use crate::log_warn;
 use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use std::ffi::c_void;
 use std::mem::{align_of, offset_of, size_of};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
   CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -450,36 +448,6 @@ fn query_win32_disk_drives() -> Result<Vec<Win32DiskDriveForDeviceIo>, String> {
     "ROOT\\CIMV2",
     "SELECT DeviceID, Model, SerialNumber, FirmwareRevision, Size, InterfaceType FROM Win32_DiskDrive",
   )
-}
-
-fn wmi_query_in_namespace<T>(
-  namespace: &'static str,
-  query: &'static str,
-) -> Result<Vec<T>, String>
-where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
-{
-  type ResultChannel<T> = Result<Vec<T>, String>;
-  type SenderChannel<T> = Sender<ResultChannel<T>>;
-  type ReceiverChannel<T> = Receiver<ResultChannel<T>>;
-
-  let (tx, rx): (SenderChannel<T>, ReceiverChannel<T>) = channel();
-
-  thread::spawn(move || {
-    let result = (|| {
-      let wmi_con = wmi::WMIConnection::with_namespace_path(namespace)
-        .map_err(|e| format!("Failed to create WMI connection for {namespace}: {e:?}"))?;
-
-      wmi_con
-        .raw_query(query)
-        .map_err(|e| format!("Failed to execute WMI query in {namespace}: {e:?}"))
-    })();
-
-    let _ = tx.send(result);
-  });
-
-  rx.recv()
-    .map_err(|_| "Failed to receive WMI query result".to_string())?
 }
 
 fn trimmed(value: Option<&str>) -> Option<String> {

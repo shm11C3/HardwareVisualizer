@@ -1,3 +1,4 @@
+use super::wmi_provider::wmi_query_in_namespace;
 use crate::infrastructure::providers::smartctl;
 use crate::log_warn;
 use crate::models::external_component_guidance::{
@@ -9,11 +10,7 @@ use crate::models::external_component_guidance::{
 use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
 use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
-use wmi::WMIConnection;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -673,36 +670,6 @@ fn trimmed(value: Option<&str>) -> Option<String> {
     .map(str::trim)
     .filter(|value| !value.is_empty())
     .map(ToOwned::to_owned)
-}
-
-fn wmi_query_in_namespace<T>(
-  namespace: &'static str,
-  query: &'static str,
-) -> Result<Vec<T>, String>
-where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
-{
-  type ResultChannel<T> = Result<Vec<T>, String>;
-  type SenderChannel<T> = Sender<ResultChannel<T>>;
-  type ReceiverChannel<T> = Receiver<ResultChannel<T>>;
-
-  let (tx, rx): (SenderChannel<T>, ReceiverChannel<T>) = channel();
-
-  thread::spawn(move || {
-    let result = (|| {
-      let wmi_con = WMIConnection::with_namespace_path(namespace)
-        .map_err(|e| format!("Failed to create WMI connection for {namespace}: {e:?}"))?;
-
-      wmi_con
-        .raw_query(query)
-        .map_err(|e| format!("Failed to execute WMI query in {namespace}: {e:?}"))
-    })();
-
-    let _ = tx.send(result);
-  });
-
-  rx.recv()
-    .map_err(|_| "Failed to receive WMI query result".to_string())?
 }
 
 #[cfg(test)]

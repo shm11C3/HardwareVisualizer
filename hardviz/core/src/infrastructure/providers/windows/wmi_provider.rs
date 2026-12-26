@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::net::IpAddr;
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::Duration;
 use wmi::WMIConnection;
@@ -31,6 +31,8 @@ pub(crate) struct Win32PhysicalMemoryType {
   #[serde(rename = "SMBIOSMemoryType")]
   pub(crate) smbios_memory_type: Option<u32>,
 }
+
+const DEFAULT_NAMESPACE: &str = "ROOT\\CIMV2";
 
 type QueryResult<T> = Result<Vec<T>, String>;
 
@@ -289,7 +291,10 @@ struct Win32OperatingSystem {
 
 /// Called by the disposable core worker so WMI shares that pass's deadline and in-flight limit.
 pub(crate) fn query_windows_11_client() -> Result<bool, String> {
-  let systems = query_wmi("SELECT BuildNumber, ProductType FROM Win32_OperatingSystem")?;
+  let systems = query_wmi(
+    DEFAULT_NAMESPACE,
+    "SELECT BuildNumber, ProductType FROM Win32_OperatingSystem",
+  )?;
   Ok(is_windows_11_client(&systems))
 }
 
@@ -371,31 +376,54 @@ where
     .map_err(|_| "Failed to receive data from thread".to_string())?
 }
 
-fn spawn_wmi_query<T>(query: String) -> Receiver<Result<Vec<T>, String>>
+/// Run `query` in `namespace` and wait for its answer, however long WMI takes.
+/// The storage queries use it: giving up on a disk list makes them fall back
+/// to devices without a serial number, which would be recorded under another
+/// Storage Health device id.
+#[cfg(feature = "full")]
+pub(super) fn wmi_query_in_namespace<T>(
+  namespace: &'static str,
+  query: &'static str,
+) -> QueryResult<T>
 where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
+  T: DeserializeOwned + Send + 'static,
 {
-  type ResultChannel<T> = Result<Vec<T>, String>;
-  type SenderChannel<T> = Sender<ResultChannel<T>>;
-  type ReceiverChannel<T> = Receiver<ResultChannel<T>>;
+  spawn_wmi_query_in_namespace(namespace, query.to_string())
+    .recv()
+    .map_err(|_| "Failed to receive WMI query result".to_string())?
+}
 
-  let (tx, rx): (SenderChannel<T>, ReceiverChannel<T>) = channel();
+fn spawn_wmi_query<T>(query: String) -> Receiver<QueryResult<T>>
+where
+  T: DeserializeOwned + Send + 'static,
+{
+  spawn_wmi_query_in_namespace(DEFAULT_NAMESPACE, query)
+}
+
+fn spawn_wmi_query_in_namespace<T>(
+  namespace: &'static str,
+  query: String,
+) -> Receiver<QueryResult<T>>
+where
+  T: DeserializeOwned + Send + 'static,
+{
+  let (tx, rx) = channel();
 
   // Spawn separate thread to execute WMI query
   thread::spawn(move || {
     // The optional identity consumer may shut down before WMI returns.
-    let _ = tx.send(query_wmi(&query));
+    let _ = tx.send(query_wmi(namespace, &query));
   });
 
   rx
 }
 
-fn query_wmi<T: DeserializeOwned>(query: &str) -> Result<Vec<T>, String> {
-  let connection = WMIConnection::new()
-    .map_err(|e| format!("Failed to create WMI connection: {e:?}"))?;
+fn query_wmi<T: DeserializeOwned>(namespace: &str, query: &str) -> QueryResult<T> {
+  let connection = WMIConnection::with_namespace_path(namespace)
+    .map_err(|e| format!("Failed to create WMI connection for {namespace}: {e:?}"))?;
   connection
     .raw_query(query)
-    .map_err(|e| format!("Failed to execute query: {e:?}"))
+    .map_err(|e| format!("Failed to execute WMI query in {namespace}: {e:?}"))
 }
 
 ///
