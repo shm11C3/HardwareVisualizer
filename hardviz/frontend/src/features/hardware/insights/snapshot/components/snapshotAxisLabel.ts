@@ -43,6 +43,10 @@ const gpuLabel = (dataType: GpuDataType, t: TFunction): string => {
       return t("shared.temperature.full");
     case "dedicatedMemory":
       return t("shared.memorySizeDedicatedUsage");
+    case "coreClock":
+      return t("shared.coreClockSpeed");
+    case "memoryClock":
+      return t("shared.memoryClockSpeed");
   }
 };
 

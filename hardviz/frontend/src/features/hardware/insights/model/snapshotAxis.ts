@@ -10,7 +10,8 @@ export type SnapshotAxis =
   | { kind: "system"; hardwareType: DataArchiveHardwareType }
   | { kind: "gpu"; gpuName: string; dataType: GpuDataType };
 
-export type ArchivedValueUnit = "percent" | "temperature" | "watt" | "gigabyte";
+export type ArchivedValueUnit =
+  "percent" | "temperature" | "watt" | "gigabyte" | "megahertz";
 
 /** The machine-wide readings, in the order the axis picker lists them. */
 export const systemSnapshotHardwareTypes: readonly DataArchiveHardwareType[] = [
@@ -28,6 +29,8 @@ export const gpuSnapshotDataTypes: readonly GpuDataType[] = [
   "usage",
   "temp",
   "dedicatedMemory",
+  "coreClock",
+  "memoryClock",
 ];
 
 const systemUnits: Record<DataArchiveHardwareType, ArchivedValueUnit> = {
@@ -44,6 +47,8 @@ const gpuUnits: Record<GpuDataType, ArchivedValueUnit> = {
   usage: "percent",
   temp: "temperature",
   dedicatedMemory: "gigabyte",
+  coreClock: "megahertz",
+  memoryClock: "megahertz",
 };
 
 export const defaultSnapshotAxis: SnapshotAxis = {
@@ -120,5 +125,7 @@ export const archivedUnitSymbol = (
       return "W";
     case "gigabyte":
       return "GB";
+    case "megahertz":
+      return "MHz";
   }
 };

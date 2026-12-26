@@ -198,6 +198,24 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
       "periodMinGpuDedicatedMemory",
       60,
     );
+  const [periodAvgGpuCoreClock, setPeriodAvgGpuCoreClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodAvgGpuCoreClock", 60);
+  const [periodAvgGpuMemoryClock, setPeriodAvgGpuMemoryClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodAvgGpuMemoryClock", 60);
+  const [periodMaxGpuCoreClock, setPeriodMaxGpuCoreClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodMaxGpuCoreClock", 60);
+  const [periodMaxGpuMemoryClock, setPeriodMaxGpuMemoryClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodMaxGpuMemoryClock", 60);
+  const [periodMinGpuCoreClock, setPeriodMinGpuCoreClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodMinGpuCoreClock", 60);
+  const [periodMinGpuMemoryClock, setPeriodMinGpuMemoryClock] = useTauriStore<
+    (typeof archivePeriods)[number]
+  >("periodMinGpuMemoryClock", 60);
 
   const options = useArchivePeriodOptions(archivePeriods);
 
@@ -211,16 +229,24 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
     periodAvgGpuDedicatedMemory,
     periodMaxGpuDedicatedMemory,
     periodMinGpuDedicatedMemory,
+    periodAvgGpuCoreClock,
+    periodAvgGpuMemoryClock,
+    periodMaxGpuCoreClock,
+    periodMaxGpuMemoryClock,
+    periodMinGpuCoreClock,
+    periodMinGpuMemoryClock,
   ];
 
-  const chartData: {
+  type GpuChart = {
     type: GpuDataType;
     stats: DataStats;
     period: [
       (typeof archivePeriods)[number] | null,
       (newValue: (typeof archivePeriods)[number]) => Promise<void>,
     ];
-  }[] = [
+  };
+
+  const chartData: GpuChart[] = [
     {
       type: "usage",
       stats: "avg",
@@ -269,6 +295,39 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
     },
   ];
 
+  const clockChartData: GpuChart[] = [
+    {
+      type: "coreClock",
+      stats: "avg",
+      period: [periodAvgGpuCoreClock, setPeriodAvgGpuCoreClock],
+    },
+    {
+      type: "memoryClock",
+      stats: "avg",
+      period: [periodAvgGpuMemoryClock, setPeriodAvgGpuMemoryClock],
+    },
+    {
+      type: "coreClock",
+      stats: "max",
+      period: [periodMaxGpuCoreClock, setPeriodMaxGpuCoreClock],
+    },
+    {
+      type: "memoryClock",
+      stats: "max",
+      period: [periodMaxGpuMemoryClock, setPeriodMaxGpuMemoryClock],
+    },
+    {
+      type: "coreClock",
+      stats: "min",
+      period: [periodMinGpuCoreClock, setPeriodMinGpuCoreClock],
+    },
+    {
+      type: "memoryClock",
+      stats: "min",
+      period: [periodMinGpuMemoryClock, setPeriodMinGpuMemoryClock],
+    },
+  ];
+
   return (
     <div className="pb-6">
       <div className="flex items-center justify-end">
@@ -289,22 +348,31 @@ const GPUInsights = ({ gpuName }: { gpuName: string }) => {
             setPeriodAvgGpuDedicatedMemory(v);
             setPeriodMaxGpuDedicatedMemory(v);
             setPeriodMinGpuDedicatedMemory(v);
+            setPeriodAvgGpuCoreClock(v);
+            setPeriodAvgGpuMemoryClock(v);
+            setPeriodMaxGpuCoreClock(v);
+            setPeriodMaxGpuMemoryClock(v);
+            setPeriodMinGpuCoreClock(v);
+            setPeriodMinGpuMemoryClock(v);
           }}
           showDefaultOption={!selections.every((s) => s === selections[0])}
         />
       </div>
       <RetentionNote periods={selections} />
 
-      <div className="mt-6 grid grid-cols-2 gap-6">
-        {chartData.map((data) => (
-          <GpuChartArea
-            key={`${data.type}-${data.stats}`}
-            {...data}
-            options={options}
-            gpuName={gpuName}
-          />
-        ))}
-      </div>
+      {/* A grid each, so every row pairs the core and memory clocks. */}
+      {[chartData, clockChartData].map((charts) => (
+        <div key={charts[0].type} className="mt-6 grid grid-cols-2 gap-6">
+          {charts.map((data) => (
+            <GpuChartArea
+              key={`${data.type}-${data.stats}`}
+              {...data}
+              options={options}
+              gpuName={gpuName}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 };
@@ -448,14 +516,13 @@ const GpuChartArea = (data: {
     useOffsetScrub();
   const { t } = useTranslation();
 
-  const dataType: Record<
-    "temp" | "usage" | "dedicatedMemory",
-    "usage" | "temperature.full" | "memorySizeDedicatedUsage"
-  > = {
+  const dataType = {
     usage: "usage",
     temp: "temperature.full",
     dedicatedMemory: "memorySizeDedicatedUsage",
-  };
+    coreClock: "coreClockSpeed",
+    memoryClock: "memoryClockSpeed",
+  } as const satisfies Record<GpuDataType, string>;
 
   const dataTypeKeys = dataType[data.type];
 

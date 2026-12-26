@@ -93,6 +93,8 @@ pub enum GpuArchiveDataType {
   Usage,
   Temp,
   DedicatedMemory,
+  CoreClock,
+  MemoryClock,
 }
 
 impl GpuArchiveDataType {
@@ -113,6 +115,12 @@ impl GpuArchiveDataType {
       (Self::DedicatedMemory, ArchiveDataStats::Min) => {
         GpuArchiveColumn::DedicatedMemoryMin
       }
+      (Self::CoreClock, ArchiveDataStats::Avg) => GpuArchiveColumn::CoreClockAvg,
+      (Self::CoreClock, ArchiveDataStats::Max) => GpuArchiveColumn::CoreClockMax,
+      (Self::CoreClock, ArchiveDataStats::Min) => GpuArchiveColumn::CoreClockMin,
+      (Self::MemoryClock, ArchiveDataStats::Avg) => GpuArchiveColumn::MemoryClockAvg,
+      (Self::MemoryClock, ArchiveDataStats::Max) => GpuArchiveColumn::MemoryClockMax,
+      (Self::MemoryClock, ArchiveDataStats::Min) => GpuArchiveColumn::MemoryClockMin,
     }
   }
 }

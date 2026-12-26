@@ -39,6 +39,7 @@
     "memoryType": "Memory Type",
     "totalMemory": "Total Memory",
     "memoryCount": "Memory Count",
+    "coreClockSpeed": "Core Clock",
     "memoryClockSpeed": "Memory Clock",
     "clock": "Clock",
     "process": "Process",

@@ -56,13 +56,17 @@ const seriesColor = (key: SeriesKey, settings: ClientSettings): string => {
       return "245, 158, 11";
     case "dedicatedMemory":
       return "87, 151, 255";
+    case "coreClock":
+      return "168, 85, 247";
+    case "memoryClock":
+      return "20, 184, 166";
   }
 };
 
 /**
  * Percentages and temperatures keep the fixed scale the Hardware Insight
- * charts use; watts and gigabytes have no fixed ceiling, so they scale to the
- * largest value shown.
+ * charts use; watts, gigabytes and megahertz have no fixed ceiling, so they
+ * scale to the largest value shown.
  */
 const valueRange = (
   axis: SnapshotAxis,

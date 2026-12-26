@@ -239,7 +239,7 @@ describe("Insights chart navigation", () => {
 
     render(<Insights />);
 
-    expect(screen.getAllByTestId("gpu-insight-chart")).toHaveLength(9);
+    expect(screen.getAllByTestId("gpu-insight-chart")).toHaveLength(15);
     const duplicateKeyCalls = errorSpy.mock.calls.filter((args) =>
       args.some(
         (arg) =>
