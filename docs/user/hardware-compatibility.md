@@ -69,6 +69,7 @@ vendor or family.
 | NVIDIA GPUs | Clock limit reasons through NVML on Windows and Linux | Checked against `nvidia-smi` on Windows with a GeForce RTX 5080. Native Linux compatibility report not yet recorded. | No | — |
 | NVIDIA GPUs | Linux NVML usage, temperature, and dedicated VRAM usage for DRM adapters and PCI display functions bound to the NVIDIA driver | Implemented. PCI-only readings require an active runtime state. Native Linux compatibility report not yet recorded. | No | — |
 | AMD GPUs | ADL on Windows, DRM/hwmon on Linux | Not yet verified by a public compatibility report | No | — |
+| AMD GPUs | Core and memory clocks through ADL on Windows and amdgpu sysfs on Linux | Windows sensor values checked on the integrated Radeon of a Ryzen 7 7800X3D; an adapter ADL reports as inactive, such as one without a display, is not read. Linux checked against a sysfs capture of a Renoir laptop. Discrete cards not yet verified. | No | — |
 | Intel GPUs | intel_gpu_top on Linux | Not yet verified by a public compatibility report | No | — |
 | Nuvoton NCT6799D | Windows motherboard temperatures and fans | Reported working on one configuration ([validation record](../development/sensor-handoff/evidence/2026-09-26-pawnio-modules-0.2.11-validation.md)) | No | [@shm11C3](https://github.com/shm11C3) |
 | Nuvoton NCT677x / NCT679x | Windows motherboard temperatures and fans on [recognized profiles](../specs/sensors/superio-nuvoton-nct67xx.md) | Experimental | Yes, especially when temperatures or fans are missing | — |

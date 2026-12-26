@@ -321,6 +321,7 @@ struct SampleSysfs {
   pci_only: Vec<String>,
   /// The headline hwmon temperature of each AMD card.
   amd_temperatures: HashMap<u8, f32>,
+  amd_clocks: HashMap<u8, GpuClocks>,
 }
 
 fn read_sample_sysfs(sys: &Path) -> SampleSysfs {
@@ -341,11 +342,17 @@ fn read_sample_sysfs(sys: &Path) -> SampleSysfs {
       Some((card.id, select_headline_hwmon_temperature(&temps)?))
     })
     .collect();
+  let amd_clocks = cards
+    .iter()
+    .filter(|card| card.vendor == GpuVendor::Amd)
+    .map(|card| (card.id, hwmon::read_amdgpu_clocks_at(&drm_class, card.id)))
+    .collect();
   SampleSysfs {
     cards,
     nvml_addresses,
     pci_only,
     amd_temperatures,
+    amd_clocks,
   }
 }
 
@@ -356,6 +363,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     nvml_addresses,
     pci_only,
     amd_temperatures,
+    amd_clocks,
   }) = ({
     let sys = sys.to_path_buf();
     off_runtime(move || read_sample_sysfs(&sys)).await
@@ -392,7 +400,11 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     let mut dedicated_memory_kb = None;
     let (mut clocks, mut clock_limits) = match vendor {
       GpuVendor::Nvidia => (GpuClocks::default(), unread_clock_limits.clone()),
-      GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Unknown => {
+      GpuVendor::Amd => (
+        amd_clocks.get(&card_id).copied().unwrap_or_default(),
+        GpuClockLimits::Unsupported,
+      ),
+      GpuVendor::Intel | GpuVendor::Unknown => {
         (GpuClocks::UNSUPPORTED, GpuClockLimits::Unsupported)
       }
     };
@@ -915,6 +927,8 @@ Device:\tAD107 [GeForce RTX 4060]
     write_attribute(&amd, "gpu_busy_percent", "17");
     write_attribute(&amd, "mem_info_vram_total", "25753026560");
     add_amdgpu_hwmon(&amd, &[("edge", 62), ("junction", 81), ("mem", 74)]);
+    write_attribute(&amd.join("hwmon/hwmon4"), "freq1_input", "2482000000");
+    write_attribute(&amd.join("hwmon/hwmon4"), "freq2_input", "1249000000");
     tree.add_card(1, &amd);
 
     let suspended_nvidia = add_display_function(
@@ -996,14 +1010,17 @@ Device:\tAD107 [GeForce RTX 4060]
           None,
           "DRM (Intel)"
         ),
-        sample(
-          "pci:0000:03:00.0",
-          "AMD Radeon RX 7900 XTX",
-          Some(17.0),
-          Some(62.0),
-          None,
-          "DRM (AMD)"
-        ),
+        models::GpuSample {
+          clocks: GpuClocks::from_driver_mhz(Some(2482), Some(1249)),
+          ..sample(
+            "pci:0000:03:00.0",
+            "AMD Radeon RX 7900 XTX",
+            Some(17.0),
+            Some(62.0),
+            None,
+            "DRM (AMD)"
+          )
+        },
         // Suspended, so its clocks are unknown rather than unsupported.
         models::GpuSample {
           clocks: GpuClocks::default(),
@@ -1664,14 +1681,19 @@ Device:\tAD107 [GeForce RTX 4060]
     );
     assert_eq!(
       sample_gpus_at(&sys, &tools).await,
-      [sample(
-        "pci:0000:03:00.0",
-        name,
-        Some(0.0),
-        Some(38.0),
-        None,
-        "DRM (AMD)"
-      )]
+      [models::GpuSample {
+        // An APU has no `freq2_input`; the memory clock is the active
+        // `pp_dpm_mclk` level.
+        clocks: GpuClocks::from_driver_mhz(Some(400), Some(1200)),
+        ..sample(
+          "pci:0000:03:00.0",
+          name,
+          Some(0.0),
+          Some(38.0),
+          None,
+          "DRM (AMD)"
+        )
+      }]
     );
     assert_eq!(
       get_gpu_temperature_at(&sys).unwrap(),

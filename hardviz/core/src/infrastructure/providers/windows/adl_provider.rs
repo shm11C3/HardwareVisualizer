@@ -9,6 +9,7 @@
 ///
 use super::system_dll::load_system_dll;
 use crate::models::hardware::NameValue;
+use crate::models::{GpuClocks, SensorSupport};
 use crate::utils::sync::lock_unpoisoned;
 use crate::{log_debug, log_error};
 use std::ffi::c_void;
@@ -51,6 +52,10 @@ const PMLOG_TEMPERATURE_LIQUID: u32 = 12;
 const PMLOG_TEMPERATURE_PLX: u32 = 13;
 const PMLOG_TEMPERATURE_HOTSPOT: u32 = 27;
 const PMLOG_TEMPERATURE_SOC: u32 = 29;
+
+// PMLog sensor IDs (clocks, in MHz)
+const PMLOG_CLK_GFXCLK: u32 = 1;
+const PMLOG_CLK_MEMCLK: u32 = 2;
 
 // PMLog sensor IDs (usage)
 const PMLOG_INFO_ACTIVITY_GFX: u32 = 19;
@@ -113,8 +118,8 @@ struct AdlTemperature {
 #[derive(Clone, Default)]
 struct AdlPmActivity {
   size: i32,
-  engine_clock: i32,
-  memory_clock: i32,
+  engine_clock: i32, // 10 kHz
+  memory_clock: i32, // 10 kHz
   vddc: i32,
   activity_percent: i32,
   current_performance_level: i32,
@@ -585,32 +590,82 @@ fn read_od8_sensor_value(
 }
 
 // ---------------------------------------------------------------------------
-// Usage reading helpers
+// Usage and clock reading helpers
 // ---------------------------------------------------------------------------
 
 fn clamp_usage_percent(raw: i32) -> f32 {
   (raw as f32).clamp(0.0, 100.0)
 }
 
-/// OD5 GPU core usage (%).
-fn read_od5_activity(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
+/// OD5 activity: GPU core usage with the engine and memory clocks.
+fn query_od5_activity(adl: &AdlLibrary, adapter_index: i32) -> Option<AdlPmActivity> {
   let func = adl.adl2_overdrive5_current_activity_get?;
   let mut activity = AdlPmActivity {
     size: std::mem::size_of::<AdlPmActivity>() as i32,
     ..Default::default()
   };
   let rc = unsafe { func(adl.context, adapter_index, &mut activity) };
-  if rc == ADL_OK {
-    Some(clamp_usage_percent(activity.activity_percent))
-  } else {
-    None
-  }
+  (rc == ADL_OK).then_some(activity)
 }
 
-/// Read GPU core usage from OD8 polling API.
-fn read_od8_usage(adl: &AdlLibrary, adapter_index: i32) -> Option<f32> {
-  read_od8_sensor_value(adl, adapter_index, PMLOG_INFO_ACTIVITY_GFX)
+/// One adapter's GPU core usage (%) and clocks. Both come from the same
+/// driver answers, so the clocks cost no further driver call.
+fn read_activity(adl: &AdlLibrary, adapter: &AdapterState) -> (Option<f32>, GpuClocks) {
+  let idx = adapter.adapter_index;
+  let od5 = adapter
+    .overdrive_supported
+    .then(|| query_od5_activity(adl, idx))
+    .flatten();
+  // PMLog also covers an APU whose OD5 query fails or is unsupported.
+  let pmlog = (adapter.overdrive_level >= 8 || od5.is_none())
+    .then(|| query_pmlog_data(adl, idx))
+    .flatten();
+  (
+    usage_from_answers(od5.as_ref(), pmlog.as_ref()),
+    clocks_from_answers(od5.as_ref(), pmlog.as_ref()),
+  )
+}
+
+/// PMLog's usage wins over OD5's when both answered.
+fn usage_from_answers(
+  od5: Option<&AdlPmActivity>,
+  pmlog: Option<&AdlPmLogDataOutput2>,
+) -> Option<f32> {
+  pmlog
+    .and_then(|output| extract_pmlog_sensor(output, PMLOG_INFO_ACTIVITY_GFX))
+    .or_else(|| od5.map(|activity| activity.activity_percent))
     .map(clamp_usage_percent)
+}
+
+/// Each clock from PMLog (MHz), or from OD5 (10 kHz) when PMLog has no
+/// reading for it.
+fn clocks_from_answers(
+  od5: Option<&AdlPmActivity>,
+  pmlog: Option<&AdlPmLogDataOutput2>,
+) -> GpuClocks {
+  let positive = |mhz: i32| u32::try_from(mhz).ok().filter(|&mhz| mhz > 0);
+  let clock = |sensor_id: u32, od5_clock: fn(&AdlPmActivity) -> i32| {
+    pmlog
+      .and_then(|output| extract_pmlog_sensor(output, sensor_id))
+      .and_then(positive)
+      .or_else(|| od5.and_then(|activity| positive(od5_clock(activity) / 100)))
+  };
+  let clocks = GpuClocks::from_driver_mhz(
+    clock(PMLOG_CLK_GFXCLK, |activity| activity.engine_clock),
+    clock(PMLOG_CLK_MEMCLK, |activity| activity.memory_clock),
+  );
+
+  // The driver lists the sensors an adapter has, so an answer that lists
+  // neither clock says the adapter reports none, not that a read failed.
+  let lists_no_clock = pmlog.is_some_and(|output| {
+    [PMLOG_CLK_GFXCLK, PMLOG_CLK_MEMCLK]
+      .iter()
+      .all(|&sensor_id| extract_pmlog_sensor(output, sensor_id).is_none())
+  });
+  if clocks.support == SensorSupport::Unknown && lists_no_clock {
+    return GpuClocks::UNSUPPORTED;
+  }
+  clocks
 }
 
 // ---------------------------------------------------------------------------
@@ -844,25 +899,7 @@ pub async fn get_amd_gpu_usage() -> Result<f32, String> {
     let mut count = 0u32;
 
     for adapter in &adapters {
-      let idx = adapter.adapter_index;
-      let mut usage: Option<f32> = None;
-
-      // Phase 1: OD5 baseline
-      if adapter.overdrive_supported {
-        usage = read_od5_activity(adl, idx);
-      }
-
-      // Phase 2: OD8/PMLog supplement
-      // Always try PMLog when OD ≥ 8, overdrive unsupported, or OD5
-      // didn't return a value (e.g. APU where OD5 activity succeeds but
-      // we still want the more accurate PMLog reading, or OD5 failed).
-      if (adapter.overdrive_level >= 8 || !adapter.overdrive_supported || usage.is_none())
-        && let Some(v) = read_od8_usage(adl, idx)
-      {
-        usage = Some(v);
-      }
-
-      if let Some(u) = usage {
+      if let (Some(u), _) = read_activity(adl, adapter) {
         total += u;
         count += 1;
       }
@@ -922,10 +959,20 @@ pub struct AdlAdapterMetric {
   pub value: f32,
 }
 
-/// Get per-adapter GPU core usage for monitoring/archiving.
-///
-/// Returns [`AdlAdapterMetric`] (name + BDF + usage%) for each active AMD adapter.
-pub async fn get_amd_gpu_usage_per_adapter() -> Result<Vec<AdlAdapterMetric>, String> {
+/// One adapter's GPU core usage and clocks, with its PCI BDF.
+pub struct AdlAdapterActivity {
+  pub adapter_name: String,
+  pub bus: i32,
+  pub device: i32,
+  pub function: i32,
+  pub usage: Option<f32>,
+  pub clocks: GpuClocks,
+}
+
+/// Get the GPU core usage and clocks of every active AMD adapter, including
+/// one that answered neither.
+pub async fn get_amd_gpu_activity_per_adapter() -> Result<Vec<AdlAdapterActivity>, String>
+{
   spawn_blocking(|| {
     let adl_guard = lock_adl().ok_or("AMD ADL library not available")?;
     let adl = &*adl_guard;
@@ -935,47 +982,31 @@ pub async fn get_amd_gpu_usage_per_adapter() -> Result<Vec<AdlAdapterMetric>, St
       return Err("No active AMD GPU adapters found".to_string());
     }
 
-    let mut results: Vec<AdlAdapterMetric> = Vec::new();
-
-    for adapter in &adapters {
-      let idx = adapter.adapter_index;
-      let mut usage: Option<f32> = None;
-
-      if adapter.overdrive_supported {
-        usage = read_od5_activity(adl, idx);
-      }
-
-      if (adapter.overdrive_level >= 8 || !adapter.overdrive_supported || usage.is_none())
-        && let Some(v) = read_od8_usage(adl, idx)
-      {
-        usage = Some(v);
-      }
-
-      if let Some(u) = usage {
-        results.push(AdlAdapterMetric {
-          adapter_name: adapter.adapter_name.clone(),
-          bus: adapter.bus_number,
-          device: adapter.device_number,
-          function: adapter.function_number,
-          value: u,
-        });
-      }
-    }
-
-    if results.is_empty() {
-      Err("AMD ADL: no per-adapter usage data collected".to_string())
-    } else {
-      Ok(results)
-    }
+    Ok(
+      adapters
+        .iter()
+        .map(|adapter| {
+          let (usage, clocks) = read_activity(adl, adapter);
+          AdlAdapterActivity {
+            adapter_name: adapter.adapter_name.clone(),
+            bus: adapter.bus_number,
+            device: adapter.device_number,
+            function: adapter.function_number,
+            usage,
+            clocks,
+          }
+        })
+        .collect(),
+    )
   })
   .await
   .map_err(|e| {
     log_error!(
       "join_error",
-      "adl_provider::get_amd_gpu_usage_per_adapter",
+      "adl_provider::get_amd_gpu_activity_per_adapter",
       Some(e.to_string())
     );
-    "AMD GPU per-adapter usage retrieval failed".to_string()
+    "AMD GPU per-adapter activity retrieval failed".to_string()
   })?
 }
 
@@ -1136,6 +1167,100 @@ mod tests {
       extract_pmlog_sensor(&output, ADL_PMLOG_MAX_SENSORS as u32),
       None
     );
+  }
+
+  /// A synthetic PMLog answer: the listed sensors are supported. The ids and
+  /// units follow `ADLSensorType` in AMD's `adl_defines.h`.
+  fn pmlog(sensors: &[(u32, i32)]) -> AdlPmLogDataOutput2 {
+    let mut output = AdlPmLogDataOutput2::default();
+    for &(id, value) in sensors {
+      output.sensors[id as usize] = AdlSingleSensorData {
+        supported: 1,
+        value,
+      };
+    }
+    output
+  }
+
+  fn od5(engine_clock: i32, memory_clock: i32, usage: i32) -> AdlPmActivity {
+    AdlPmActivity {
+      engine_clock,
+      memory_clock,
+      activity_percent: usage,
+      ..Default::default()
+    }
+  }
+
+  /// Clock and usage sensors read from the integrated Radeon of a Ryzen 7
+  /// 7800X3D with DDR5-5600 memory (2800 MHz), driver 32.0.21045.35002.
+  #[test]
+  fn clocks_of_a_captured_integrated_radeon() {
+    let answer = pmlog(&[
+      (PMLOG_CLK_GFXCLK, 600),
+      (PMLOG_CLK_MEMCLK, 2800),
+      (PMLOG_INFO_ACTIVITY_GFX, 0),
+    ]);
+
+    assert_eq!(
+      clocks_from_answers(None, Some(&answer)),
+      GpuClocks::from_driver_mhz(Some(600), Some(2800))
+    );
+  }
+
+  #[test]
+  fn clocks_prefer_pmlog_and_fall_back_to_od5_per_domain() {
+    let both = pmlog(&[(PMLOG_CLK_GFXCLK, 2482), (PMLOG_CLK_MEMCLK, 1249)]);
+    let core_only = pmlog(&[(PMLOG_CLK_GFXCLK, 2482)]);
+    // 10 kHz: 1366 MHz and 2000 MHz.
+    let od5 = od5(136_600, 200_000, 50);
+
+    for (od5, pmlog, expected) in [
+      (Some(&od5), Some(&both), (Some(2482), Some(1249))),
+      (Some(&od5), Some(&core_only), (Some(2482), Some(2000))),
+      (Some(&od5), None, (Some(1366), Some(2000))),
+      (None, Some(&core_only), (Some(2482), None)),
+    ] {
+      let clocks = clocks_from_answers(od5, pmlog);
+      assert_eq!((clocks.core_mhz, clocks.memory_mhz), expected);
+      assert_eq!(clocks.support, SensorSupport::Supported);
+    }
+  }
+
+  #[test]
+  fn clocks_are_unsupported_only_when_the_driver_lists_no_clock_sensor() {
+    let usage_only = pmlog(&[(PMLOG_INFO_ACTIVITY_GFX, 12)]);
+    let stopped = pmlog(&[(PMLOG_CLK_GFXCLK, 0)]);
+
+    assert_eq!(
+      clocks_from_answers(None, Some(&usage_only)),
+      GpuClocks::UNSUPPORTED
+    );
+    assert_eq!(
+      clocks_from_answers(None, Some(&stopped)),
+      GpuClocks::default()
+    );
+    assert_eq!(clocks_from_answers(None, None), GpuClocks::default());
+    assert_eq!(
+      clocks_from_answers(Some(&od5(0, -1, 5)), None),
+      GpuClocks::default()
+    );
+  }
+
+  #[test]
+  fn usage_prefers_pmlog_over_od5() {
+    let od5 = od5(0, 0, 40);
+    let with_usage = pmlog(&[(PMLOG_INFO_ACTIVITY_GFX, 135)]);
+    let without_usage = pmlog(&[(PMLOG_CLK_GFXCLK, 800)]);
+
+    assert_eq!(
+      usage_from_answers(Some(&od5), Some(&with_usage)),
+      Some(100.0)
+    );
+    assert_eq!(
+      usage_from_answers(Some(&od5), Some(&without_usage)),
+      Some(40.0)
+    );
+    assert_eq!(usage_from_answers(None, Some(&without_usage)), None);
   }
 
   #[test]

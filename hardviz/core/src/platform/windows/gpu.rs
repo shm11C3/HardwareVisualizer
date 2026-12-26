@@ -1,6 +1,8 @@
 use crate::enums::error::PlatformError;
 use crate::infrastructure;
-use crate::infrastructure::providers::adl_provider::AdlAdapterMetric;
+use crate::infrastructure::providers::adl_provider::{
+  AdlAdapterActivity, AdlAdapterMetric,
+};
 use crate::infrastructure::providers::directx::{AdapterDiscovery, InventoryAdapter};
 use crate::models::hardware::GraphicInfo;
 use crate::models::{GpuClockLimits, GpuClocks, GpuSample};
@@ -558,10 +560,10 @@ fn resolve_gpu_name_from_bdf_map(
     .unwrap_or_else(|| adapter_name.to_string())
 }
 
-/// Collect AMD GPU usage and temperature via ADL.
+/// Collect AMD GPU usage, clocks and temperature via ADL.
 /// VRAM usage is not available via ADL.
 ///
-/// Usage and temperature are queried independently and joined by PCI BDF, so
+/// Activity (usage and clocks) and temperature are queried independently and joined by PCI BDF, so
 /// an adapter appears once with whichever readings its queries produced. An
 /// adapter whose usage query fails but whose temperature query succeeds keeps
 /// an ADL-keyed sample with `usage: None`; `sample_pdh_gpus` may later fill
@@ -569,14 +571,14 @@ fn resolve_gpu_name_from_bdf_map(
 async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
   use crate::infrastructure::providers::adl_provider;
 
-  let usages = adl_provider::get_amd_gpu_usage_per_adapter()
+  let activities = adl_provider::get_amd_gpu_activity_per_adapter()
     .await
     .unwrap_or_default();
   let temps = adl_provider::get_amd_gpu_temperatures_per_adapter()
     .await
     .unwrap_or_default();
 
-  let adapters = join_adl_metrics_by_bdf(&usages, &temps);
+  let adapters = join_adl_metrics_by_bdf(&activities, &temps);
   if adapters.is_empty() {
     return;
   }
@@ -598,7 +600,7 @@ async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
       temperature: adapter.temperature,
       dedicated_memory_kb: None,
       cooler_level: None,
-      clocks: GpuClocks::UNSUPPORTED,
+      clocks: adapter.clocks,
       clock_limits: GpuClockLimits::Unsupported,
       source: "ADL".to_string(),
     });
@@ -613,9 +615,10 @@ struct AdlAdapterReadings {
   function: i32,
   usage: Option<f32>,
   temperature: Option<f32>,
+  clocks: GpuClocks,
 }
 
-/// Join ADL's per-adapter usage and temperature answers into one entry per
+/// Join ADL's per-adapter activity and temperature answers into one entry per
 /// PCI address.
 ///
 /// The two queries answer independently — an APU can refuse the usage query
@@ -624,8 +627,11 @@ struct AdlAdapterReadings {
 /// Keying the emitted samples on the usage list dropped a temperature ADL
 /// actually produced (#1991). Usage entries keep their query order; adapters
 /// only the temperature query answered follow in theirs.
+///
+/// Clocks alone do not add an adapter: PDH samples it instead, and giving it
+/// an ADL id would split the history archived under its `pdh:` id.
 fn join_adl_metrics_by_bdf(
-  usages: &[AdlAdapterMetric],
+  activities: &[AdlAdapterActivity],
   temps: &[AdlAdapterMetric],
 ) -> Vec<AdlAdapterReadings> {
   let temp_map: std::collections::HashMap<(i32, i32, i32), f32> = temps
@@ -633,21 +639,27 @@ fn join_adl_metrics_by_bdf(
     .map(|m| ((m.bus, m.device, m.function), m.value))
     .collect();
 
-  let mut joined: Vec<AdlAdapterReadings> = usages
+  let mut joined: Vec<AdlAdapterReadings> = activities
     .iter()
+    .filter(|m| m.usage.is_some())
     .map(|m| AdlAdapterReadings {
       adapter_name: m.adapter_name.clone(),
       bus: m.bus,
       device: m.device,
       function: m.function,
-      usage: Some(m.value),
+      usage: m.usage,
       temperature: temp_map.get(&(m.bus, m.device, m.function)).copied(),
+      clocks: m.clocks,
     })
     .collect();
 
-  let usage_bdfs: std::collections::HashSet<(i32, i32, i32)> = usages
+  let usage_bdfs: std::collections::HashSet<(i32, i32, i32)> = joined
     .iter()
     .map(|m| (m.bus, m.device, m.function))
+    .collect();
+  let clocks: HashMap<(i32, i32, i32), GpuClocks> = activities
+    .iter()
+    .map(|m| ((m.bus, m.device, m.function), m.clocks))
     .collect();
 
   joined.extend(
@@ -661,6 +673,10 @@ fn join_adl_metrics_by_bdf(
         function: m.function,
         usage: None,
         temperature: Some(m.value),
+        clocks: clocks
+          .get(&(m.bus, m.device, m.function))
+          .copied()
+          .unwrap_or_default(),
       }),
   );
 
@@ -1150,14 +1166,72 @@ mod tests {
     }
   }
 
+  fn adl_activity(
+    name: &str,
+    bus: i32,
+    usage: Option<f32>,
+    clocks: GpuClocks,
+  ) -> AdlAdapterActivity {
+    AdlAdapterActivity {
+      adapter_name: name.to_string(),
+      bus,
+      device: 0,
+      function: 0,
+      usage,
+      clocks,
+    }
+  }
+
+  #[test]
+  fn adl_join_gives_each_adapter_the_clocks_at_its_address() {
+    // Two identical cards and an APU that refuses the usage query.
+    let clocks = |core, memory| GpuClocks::from_driver_mhz(Some(core), Some(memory));
+    let activities = [
+      adl_activity("AMD Radeon(TM) Graphics", 101, None, clocks(600, 2400)),
+      adl_activity("AMD Radeon RX 7900 XTX", 3, Some(42.0), clocks(2482, 1249)),
+      adl_activity("AMD Radeon RX 7900 XTX", 6, Some(1.0), clocks(25, 96)),
+    ];
+    let temps = [
+      adl_metric("AMD Radeon RX 7900 XTX", 6, 0, 0, 38.0),
+      adl_metric("AMD Radeon(TM) Graphics", 101, 0, 0, 55.0),
+    ];
+
+    let joined: Vec<_> = join_adl_metrics_by_bdf(&activities, &temps)
+      .into_iter()
+      .map(|m| (m.bus, m.clocks))
+      .collect();
+
+    assert_eq!(
+      joined,
+      [
+        (3, clocks(2482, 1249)),
+        (6, clocks(25, 96)),
+        (101, clocks(600, 2400)),
+      ]
+    );
+  }
+
+  #[test]
+  fn adl_join_leaves_an_adapter_with_only_clocks_to_pdh() {
+    let clocks = GpuClocks::from_driver_mhz(Some(600), None);
+    let activities = [adl_activity("AMD Radeon(TM) Graphics", 101, None, clocks)];
+
+    assert!(join_adl_metrics_by_bdf(&activities, &[]).is_empty());
+  }
+
   #[test]
   fn adl_join_keeps_a_temperature_only_adapter() {
     // The APU answered the temperature query and refused the usage query.
     // Its temperature used to be dropped with the whole adapter (#1991).
-    let usages = [adl_metric("AMD Radeon RX 7900 XTX", 3, 0, 0, 42.0)];
+    let activities = [adl_activity(
+      "AMD Radeon RX 7900 XTX",
+      3,
+      Some(42.0),
+      GpuClocks::default(),
+    )];
     let temps = [adl_metric("AMD Radeon(TM) Graphics", 101, 0, 0, 55.0)];
 
-    let joined = join_adl_metrics_by_bdf(&usages, &temps);
+    let joined = join_adl_metrics_by_bdf(&activities, &temps);
 
     assert_eq!(joined.len(), 2);
     let apu = &joined[1];
@@ -1169,9 +1243,14 @@ mod tests {
 
   #[test]
   fn adl_join_keeps_a_usage_only_adapter_unchanged() {
-    let usages = [adl_metric("AMD Radeon RX 7900 XTX", 3, 0, 0, 42.0)];
+    let activities = [adl_activity(
+      "AMD Radeon RX 7900 XTX",
+      3,
+      Some(42.0),
+      GpuClocks::default(),
+    )];
 
-    let joined = join_adl_metrics_by_bdf(&usages, &[]);
+    let joined = join_adl_metrics_by_bdf(&activities, &[]);
 
     assert_eq!(joined.len(), 1);
     assert_eq!(joined[0].adapter_name, "AMD Radeon RX 7900 XTX");
@@ -1181,10 +1260,15 @@ mod tests {
 
   #[test]
   fn adl_join_pairs_usage_and_temperature_at_the_same_address() {
-    let usages = [adl_metric("AMD Radeon RX 7900 XTX", 3, 0, 0, 42.0)];
+    let activities = [adl_activity(
+      "AMD Radeon RX 7900 XTX",
+      3,
+      Some(42.0),
+      GpuClocks::default(),
+    )];
     let temps = [adl_metric("AMD Radeon RX 7900 XTX", 3, 0, 0, 68.0)];
 
-    let joined = join_adl_metrics_by_bdf(&usages, &temps);
+    let joined = join_adl_metrics_by_bdf(&activities, &temps);
 
     assert_eq!(joined.len(), 1);
     assert_eq!(joined[0].usage, Some(42.0));
