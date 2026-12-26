@@ -1,3 +1,5 @@
+import type { SensorSupport } from "@/rspc/bindings";
+
 declare const liveGpuIdBrand: unique symbol;
 
 /**
@@ -93,6 +95,7 @@ export type GpuLiveMaps = {
     LiveGpuId,
     { coreMhz: number | null; memoryMhz: number | null }
   >;
+  clockLimits: Record<LiveGpuId, { support: SensorSupport }>;
 };
 
 /** `Object.keys` erases the brand; these two restate what the maps guarantee. */
@@ -107,6 +110,7 @@ const liveMapsInOrder = (live: GpuLiveMaps) => [
   live.fanSpeeds,
   live.dedicatedMemoryKb,
   live.clocks,
+  live.clockLimits,
 ];
 
 const hasCurrentGpuReading = (gpuId: LiveGpuId, live: GpuLiveMaps) =>
@@ -115,7 +119,9 @@ const hasCurrentGpuReading = (gpuId: LiveGpuId, live: GpuLiveMaps) =>
   live.fanSpeeds[gpuId] != null ||
   live.dedicatedMemoryKb[gpuId] != null ||
   live.clocks[gpuId]?.coreMhz != null ||
-  live.clocks[gpuId]?.memoryMhz != null;
+  live.clocks[gpuId]?.memoryMhz != null ||
+  // "Nothing limits the clocks" is an answer too, so the reasons do not matter.
+  live.clockLimits[gpuId]?.support === "supported";
 
 /**
  * Vendor words that every adapter of a given brand repeats, so they carry no

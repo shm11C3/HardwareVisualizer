@@ -50,6 +50,7 @@ const live = (
     fanSpeeds: {},
     dedicatedMemoryKb: {},
     clocks: {},
+    clockLimits: {},
     ...maps,
   }) as GpuLiveMaps;
 

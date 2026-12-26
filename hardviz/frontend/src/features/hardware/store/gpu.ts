@@ -93,6 +93,7 @@ const gpuLiveMapsAtom = atom<GpuLiveMaps>((get) => ({
   fanSpeeds: get(gpuFanSpeedMapAtom),
   dedicatedMemoryKb: get(gpuDedicatedMemoryKbMapAtom),
   clocks: get(gpuClocksMapAtom),
+  clockLimits: get(gpuClockLimitsMapAtom),
 }));
 
 /**

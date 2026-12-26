@@ -9,6 +9,7 @@ import {
   effectiveGpuAdapterAtom,
   effectiveGpuIdAtom,
   gpuAdaptersAtom,
+  gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbAtom,
   gpuDedicatedMemoryKbMapAtom,
@@ -230,6 +231,21 @@ describe("GPU identity atoms stay stable between samples", () => {
         "pci:0:2:0": { coreMhz: null, memoryMhz: 405, support: "supported" },
       }),
     );
+    expect(store.get(gpuHasNoReadingsAtom)).toBe(false);
+  });
+
+  it("counts a reported clock limit as a live reading, even with no reason", () => {
+    const store = createStore();
+    const limits = (support: "unknown" | "unsupported" | "supported") =>
+      liveMap({ "nvapi:1": { reasons: [], support } });
+    store.set(gpuNamesAtom, liveMap({ "nvapi:1": "GeForce RTX 4080" }));
+    store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId("nvapi:1")));
+
+    store.set(gpuClockLimitsMapAtom, limits("unknown"));
+    expect(store.get(gpuHasNoReadingsAtom)).toBe(true);
+    store.set(gpuClockLimitsMapAtom, limits("unsupported"));
+    expect(store.get(gpuHasNoReadingsAtom)).toBe(true);
+    store.set(gpuClockLimitsMapAtom, limits("supported"));
     expect(store.get(gpuHasNoReadingsAtom)).toBe(false);
   });
 
