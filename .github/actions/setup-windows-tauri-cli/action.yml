@@ -1,0 +1,23 @@
+name: "Setup the Windows Tauri CLI"
+description: "Replace the installed Tauri CLI with the version that builds the Windows installers"
+
+runs:
+  using: "composite"
+  steps:
+    # CLI 2.13 bundles the NSIS plugin nsis_tauri_utils 0.6.1. SSL.com eSigner
+    # refuses to sign it ("code object is a malware"), so the release's Windows
+    # job fails. CLI 2.12.6 bundles 0.5.3, which signs. Remove this action once
+    # a prerelease tag signs with the CLI version in package.json.
+    #
+    # 2.12.6 rejects config keys it does not know. Settings that need a newer
+    # CLI go in a platform file that Windows does not read, such as
+    # hardviz/app/tauri.linux.conf.json.
+    - name: Install the Tauri CLI for Windows installers
+      shell: bash
+      env:
+        WINDOWS_TAURI_CLI_VERSION: "2.12.6"
+      run: |
+        npm install --no-save --no-audit --no-fund "@tauri-apps/cli@${WINDOWS_TAURI_CLI_VERSION}"
+        installed="$(npx --no-install tauri --version)"
+        echo "$installed"
+        [ "$installed" = "tauri-cli ${WINDOWS_TAURI_CLI_VERSION}" ]

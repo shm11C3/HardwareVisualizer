@@ -175,6 +175,7 @@ jobs:
               - 'hardviz/sensor-service/**'
               - 'hardviz/app/windows/**'
               - 'hardviz/app/tauri.conf.json'
+              - '.github/actions/setup-windows-tauri-cli/**'
               - '.github/scripts/release/sign-codesigntool.ps1'
               - '.github/scripts/release/test-sign-codesigntool.ps1'
               - '.github/workflows/ci.yml'
@@ -947,6 +948,10 @@ jobs:
 
       - name: Wait for toolchain setup
         wait-all: true
+
+      # Build with the CLI the release uses for these installers.
+      - name: Setup the Windows Tauri CLI
+        uses: $/.github/actions/setup-windows-tauri-cli
 
       - name: Cache sccache (R2)
         if: env.R2_CACHE_ALLOWED == 'true'

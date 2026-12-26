@@ -116,6 +116,10 @@ jobs:
         with:
           setup-safe-chain: false
 
+      - name: Setup the Windows Tauri CLI
+        if: matrix.platform == 'windows-latest'
+        uses: $/.github/actions/setup-windows-tauri-cli
+
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
         with:
