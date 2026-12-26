@@ -40,6 +40,8 @@ import { Dashboard } from "@/features/hardware/dashboard/Dashboard";
 import { useHardwareEventListener } from "@/features/hardware/hooks/useHardwareEventListener";
 import { Performance } from "@/features/hardware/performance/Performance";
 import {
+  gpuClockHistoriesAtom,
+  gpuClockHistoryAtom,
   gpuClockLimitsAtom,
   gpuClockLimitsMapAtom,
   gpuClocksAtom,
@@ -98,9 +100,11 @@ const BOUNDS = {
   dashboard: { components: 14, leaves: 6, commits: 1, firstUpdateCommits: 1 },
   // #2293 raised this on purpose: the default layout now carries all five
   // panels (it was 19 components with three). Measured, not a regression.
+  // The GPU clocks panel (#2980) then added itself and its two charts: three
+  // components and two leaves. Nothing else on the screen re-renders more.
   "performance-panels": {
-    components: 21,
-    leaves: 11,
+    components: 24,
+    leaves: 13,
     commits: 1,
     firstUpdateCommits: 2,
   },
@@ -397,6 +401,13 @@ vi.mock("@/features/hardware/performance/components/PowerDrawChart", () => ({
   },
 }));
 
+vi.mock("@/features/hardware/performance/components/GpuClockChart", () => ({
+  GpuClockChart: (props: { metric: string }) => {
+    harness.countStub(`GpuClockChart:${props.metric}`);
+    return <div data-stub="GpuClockChart" />;
+  },
+}));
+
 vi.mock("@/features/hardware/dashboard/components/ProcessTable", () => ({
   ProcessesTable: () => {
     harness.countStub("ProcessesTable");
@@ -441,7 +452,7 @@ const specs: ScreenSpec[] = [
   },
   {
     id: "performance-panels",
-    label: "Performance / Panels (default layout, all six panels)",
+    label: "Performance / Panels (default layout, all panels)",
     Screen: Performance,
     ready: '[data-testid="performance-current-values"]',
     store: { performanceLayoutPreset: "panels" },
@@ -504,6 +515,8 @@ const liveAtoms: ReadonlyArray<readonly [string, Atom<unknown>]> = [
   ["gpuFanSpeedMap", gpuFanSpeedMapAtom],
   ["gpuClocksMap", gpuClocksMapAtom],
   ["gpuClocks (derived)", gpuClocksAtom],
+  ["gpuClockHistories", gpuClockHistoriesAtom],
+  ["gpuClockHistory (derived)", gpuClockHistoryAtom],
   ["gpuClockLimitsMap", gpuClockLimitsMapAtom],
   ["gpuClockLimits (derived)", gpuClockLimitsAtom],
   ["gpuTemp (derived)", gpuTempAtom],

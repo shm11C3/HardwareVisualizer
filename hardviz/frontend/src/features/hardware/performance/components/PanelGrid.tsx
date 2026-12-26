@@ -21,6 +21,7 @@ import {
   DesktopIcon,
   EyeSlashIcon,
   FanIcon,
+  GraphicsCardIcon,
   LightningIcon,
   PlusIcon,
 } from "@phosphor-icons/react";
@@ -39,6 +40,7 @@ import { UsageGraphPanel } from "@/features/hardware/usage/Usage";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { cn } from "@/lib/utils";
 import { ExternalSensorDevicesPanel } from "./ExternalSensorDevicesPanel";
+import { GpuClocksPanel } from "./GpuClocksPanel";
 import { MotherboardSensorsPanel } from "./MotherboardSensorsPanel";
 import { NetworkPanel } from "./NetworkPanel";
 import { PerCorePanel } from "./PerCorePanel";
@@ -96,6 +98,10 @@ const PanelBody = ({
     return <ExternalSensorDevicesPanel visible={visible} />;
   }
 
+  if (panel === "gpuClocks") {
+    return <GpuClocksPanel />;
+  }
+
   return <MotherboardSensorsPanel />;
 };
 
@@ -132,6 +138,12 @@ const SortablePanel = ({
     power: <LightningIcon size={18} color="oklch(78% 0.15 85)" />,
     network: <NetworkIcon size={18} color="oklch(72% 0.13 230)" />,
     externalSensorDevices: <FanIcon size={18} color="oklch(74% 0.12 190)" />,
+    gpuClocks: (
+      <GraphicsCardIcon
+        size={18}
+        color={`rgb(${settings.lineGraphColor.gpu})`}
+      />
+    ),
   };
   // The Live Process Table already renders as its own card, so it gets no
   // outer panel chrome; its edit controls appear as a slim row above it.

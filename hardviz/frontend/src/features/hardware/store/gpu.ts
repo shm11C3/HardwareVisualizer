@@ -60,6 +60,17 @@ export type GpuClocks = {
 /** Per-GPU clocks keyed by gpuId */
 export const gpuClocksMapAtom = atom<Record<LiveGpuId, GpuClocks>>({});
 
+/** One GPU's clocks over the short window. A null sample is "no reading". */
+export type GpuClockHistory = {
+  coreMhz: (number | null)[];
+  memoryMhz: (number | null)[];
+};
+
+/** Clock histories keyed by gpuId, only for GPUs that have reported a clock. */
+export const gpuClockHistoriesAtom = atom<Record<LiveGpuId, GpuClockHistory>>(
+  {},
+);
+
 /**
  * What is holding one GPU's clocks down. With `support` "supported", no reasons
  * means nothing limits the clocks.
@@ -202,6 +213,14 @@ export const gpuFanSpeedValueAtom = atom<number | null>((get) => {
 export const gpuClocksAtom = atom<GpuClocks | null>((get) => {
   const effective = get(effectiveGpuIdAtom);
   return effective != null ? (get(gpuClocksMapAtom)[effective] ?? null) : null;
+});
+
+/** Resolves to the effective GPU's clock history, null if it never had one. */
+export const gpuClockHistoryAtom = atom<GpuClockHistory | null>((get) => {
+  const effective = get(effectiveGpuIdAtom);
+  return effective != null
+    ? (get(gpuClockHistoriesAtom)[effective] ?? null)
+    : null;
 });
 
 /** Resolves to the effective GPU's clock limits. Stable while unchanged. */

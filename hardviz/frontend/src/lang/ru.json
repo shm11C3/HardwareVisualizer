@@ -411,7 +411,14 @@
         "motherboardSensors": "Датчики материнской платы",
         "power": "Потребляемая мощность",
         "network": "Сеть",
-        "externalSensorDevices": "Устройства охлаждения и питания"
+        "externalSensorDevices": "Устройства охлаждения и питания",
+        "gpuClocks": "Частоты GPU"
+      },
+      "gpuClocks": {
+        "core": "Ядро",
+        "memory": "Память",
+        "unsupported": "Этот GPU не поддерживает чтение частот.",
+        "noReading": "Этот GPU не передаёт частоты."
       },
       "externalSensorDevices": {
         "unsupported": "Не поддерживается на этой платформе.",

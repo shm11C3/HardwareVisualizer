@@ -421,7 +421,14 @@
         "motherboardSensors": "Motherboard sensors",
         "power": "Power draw",
         "network": "Network",
-        "externalSensorDevices": "Cooling and power devices"
+        "externalSensorDevices": "Cooling and power devices",
+        "gpuClocks": "GPU clocks"
+      },
+      "gpuClocks": {
+        "core": "Core",
+        "memory": "Memory",
+        "unsupported": "This GPU does not support clock readings.",
+        "noReading": "This GPU is not reporting its clocks."
       },
       "externalSensorDevices": {
         "unsupported": "Not supported on this platform.",

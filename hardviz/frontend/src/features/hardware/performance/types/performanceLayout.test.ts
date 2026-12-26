@@ -18,6 +18,7 @@ const ALL_PANELS = [
   "power",
   "network",
   "externalSensorDevices",
+  "gpuClocks",
 ];
 
 describe("performance view normalization", () => {
@@ -65,6 +66,7 @@ describe("performance layout normalization", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["processTable"],
     });
@@ -155,6 +157,7 @@ describe("performance layout normalization", () => {
         "motherboardSensors",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["power", "usageGraphs"],
     });
