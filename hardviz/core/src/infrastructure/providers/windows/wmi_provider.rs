@@ -75,7 +75,10 @@ impl<T> SingleFlightQuery<T> {
   }
 
   /// Like [`Self::run`], for values that change while the app runs: an answer
-  /// that arrived after its caller gave up is dropped, not returned as current.
+  /// that arrived while no caller was waiting may be old by now, so it is
+  /// dropped. An answer that arrives during this wait is returned even when an
+  /// earlier call started the worker; dropping it too would leave a WMI that
+  /// always needs longer than `timeout` without any answer.
   fn run_current(
     &self,
     start: impl FnOnce() -> Receiver<QueryResult<T>>,
