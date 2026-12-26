@@ -27,8 +27,8 @@ use hardviz_core::collector::ProcessGpuCollector;
 use hardviz_core::event_bus::EventBus;
 use hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry;
 use hardviz_core::models::{
-  FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed, ProcessGpuUsageSpan,
-  ProcessSample,
+  FanSpeedStatus, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
+  ProcessGpuUsageSpan, ProcessSample,
 };
 use hardviz_core::{log_info, log_warn};
 
@@ -366,6 +366,10 @@ struct ArchiveTracker {
   gpu_usage_histories: HashMap<String, VecDeque<f32>>,
   gpu_temperature_histories: HashMap<String, VecDeque<i32>>,
   gpu_dedicated_memory_histories: HashMap<String, VecDeque<i32>>,
+  /// One rolling window of per-second clocks per GPU. A second without a
+  /// reading is kept as one, so a GPU that stops reporting, such as a
+  /// suspended one, does not have its last clocks archived every minute.
+  gpu_clock_histories: HashMap<String, VecDeque<GpuClocks>>,
   gpu_name_map: HashMap<String, String>,
   /// One rolling window of per-second fan readings per fan, keyed by the
   /// fan's stable channel-derived name (#2022). `None` marks a second the
@@ -512,9 +516,30 @@ impl ArchiveTracker {
       }
     }
 
+    self.ingest_gpu_clocks(&snapshot.gpus);
     self.ingest_fan_speeds(&snapshot.motherboard_fan_speeds);
     self.update_process_accumulators(&snapshot.processes);
     self.process_gpu_collected_seconds += snapshot.process_gpu_collected_seconds;
+  }
+
+  fn ingest_gpu_clocks(&mut self, gpus: &[GpuMetric]) {
+    let mut clocks: HashMap<&str, GpuClocks> = gpus
+      .iter()
+      .map(|gpu| (gpu.gpu_id.as_str(), gpu.gpu_clocks))
+      .collect();
+    // A GPU missing from the snapshot has no reading this second either.
+    for (gpu_id, history) in self.gpu_clock_histories.iter_mut() {
+      let reading = clocks.remove(gpu_id.as_str()).unwrap_or_default();
+      push_capped(history, reading);
+    }
+    for (gpu_id, reading) in clocks {
+      self
+        .gpu_clock_histories
+        .insert(gpu_id.to_owned(), VecDeque::from([reading]));
+    }
+    self
+      .gpu_clock_histories
+      .retain(|_, history| history.iter().any(has_clock));
   }
 
   /// Fold one snapshot's live fan readings into the per-fan rolling
@@ -738,6 +763,7 @@ impl ArchiveTracker {
       .keys()
       .chain(self.gpu_temperature_histories.keys())
       .chain(self.gpu_dedicated_memory_histories.keys())
+      .chain(self.gpu_clock_histories.keys())
       .collect();
 
     // The archive API selects GPU data by display name. Keep one row per
@@ -776,6 +802,20 @@ impl ArchiveTracker {
             .filter_map(|gpu_id| self.gpu_dedicated_memory_histories.get(*gpu_id))
             .flat_map(|history| history.iter().copied()),
         );
+        let clock_aggregates = |clock: fn(&GpuClocks) -> Option<u32>| {
+          let (avg, max, min) = StatsCalculator::compute_i32_aggregates(
+            ids
+              .iter()
+              .filter_map(|gpu_id| self.gpu_clock_histories.get(*gpu_id))
+              .flatten()
+              .filter_map(|reading| i32::try_from(clock(reading)?).ok()),
+          );
+          (avg.map(|mhz| mhz.round() as i32), max, min)
+        };
+        let (core_clock_avg, core_clock_max, core_clock_min) =
+          clock_aggregates(|clocks| clocks.core_mhz);
+        let (memory_clock_avg, memory_clock_max, memory_clock_min) =
+          clock_aggregates(|clocks| clocks.memory_mhz);
         GpuData {
           gpu_id: (ids.len() == 1).then(|| ids[0].clone()),
           gpu_name,
@@ -788,6 +828,12 @@ impl ArchiveTracker {
           dedicated_memory_avg: mem_avg_f32.map(|v| v as i32),
           dedicated_memory_max: mem_max,
           dedicated_memory_min: mem_min,
+          core_clock_avg,
+          core_clock_max,
+          core_clock_min,
+          memory_clock_avg,
+          memory_clock_max,
+          memory_clock_min,
         }
       })
       .collect()
@@ -1022,7 +1068,11 @@ fn gpu_average(candidate: &ProcessCandidate) -> f64 {
   candidate.gpu.map_or(0.0, |gpu| gpu.average)
 }
 
-fn push_capped(buf: &mut VecDeque<f32>, value: f32) {
+fn has_clock(clocks: &GpuClocks) -> bool {
+  clocks.core_mhz.is_some() || clocks.memory_mhz.is_some()
+}
+
+fn push_capped<T>(buf: &mut VecDeque<T>, value: T) {
   if buf.len() >= PROCESS_HISTORY_BUFFER {
     buf.pop_front();
   }
@@ -1105,7 +1155,7 @@ impl StatsCalculator {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::{GpuClockLimits, GpuClocks, GpuMetric};
+  use hardviz_core::models::GpuClockLimits;
 
   pub(super) fn make_snapshot(
     cpu: f32,
@@ -2101,6 +2151,94 @@ mod tests {
     assert_eq!(gpus[0].dedicated_memory_avg, Some(200));
   }
 
+  fn clock_snapshot(gpus: &[(&str, &str, GpuClocks)]) -> MetricsSnapshot {
+    let mut snapshot = make_snapshot(0.0, 0.0, 1);
+    snapshot.gpus = gpus
+      .iter()
+      .map(|&(gpu_id, gpu_name, gpu_clocks)| GpuMetric {
+        gpu_id: gpu_id.into(),
+        gpu_name: gpu_name.into(),
+        gpu_usage: None,
+        gpu_temperature: None,
+        gpu_source: "Test".into(),
+        gpu_dedicated_memory_usage_kb: None,
+        gpu_cooler_level: None,
+        gpu_clocks,
+        gpu_clock_limits: GpuClockLimits::default(),
+      })
+      .collect();
+    snapshot
+  }
+
+  #[test]
+  fn gpu_clocks_are_aggregated_per_gpu_and_domain() {
+    let mut t = ArchiveTracker::new();
+    // The second GPU never reports a memory clock, and the third none.
+    for (first, second) in [(300, 600), (2505, 601)] {
+      t.ingest(clock_snapshot(&[
+        (
+          "nvapi:256",
+          "RTX 5080",
+          GpuClocks::from_driver_mhz(Some(first), Some(7001)),
+        ),
+        (
+          "pci:17:0:0",
+          "Radeon",
+          GpuClocks::from_driver_mhz(Some(second), None),
+        ),
+        ("pdh:0:1", "Intel", GpuClocks::UNSUPPORTED),
+      ]));
+    }
+
+    let mut gpus = t.collect_gpu_data();
+    gpus.sort_by(|a, b| a.gpu_id.cmp(&b.gpu_id));
+    let clocks: Vec<_> = gpus
+      .iter()
+      .map(|gpu| {
+        (
+          gpu.gpu_name.as_str(),
+          [gpu.core_clock_avg, gpu.core_clock_max, gpu.core_clock_min],
+          [
+            gpu.memory_clock_avg,
+            gpu.memory_clock_max,
+            gpu.memory_clock_min,
+          ],
+        )
+      })
+      .collect();
+    assert_eq!(
+      clocks,
+      [
+        (
+          "RTX 5080",
+          [Some(1403), Some(2505), Some(300)],
+          [Some(7001); 3]
+        ),
+        ("Radeon", [Some(601), Some(601), Some(600)], [None; 3]),
+      ]
+    );
+  }
+
+  #[test]
+  fn clocks_that_stop_being_reported_leave_the_archive_after_one_window() {
+    let id = "pci:0000:01:00.0";
+    for silent in [
+      clock_snapshot(&[(id, "RTX", GpuClocks::default())]),
+      clock_snapshot(&[]),
+    ] {
+      let mut t = ArchiveTracker::new();
+      let clocks = GpuClocks::from_driver_mhz(Some(1800), Some(7000));
+      t.ingest(clock_snapshot(&[(id, "RTX", clocks)]));
+      for _ in 0..PROCESS_HISTORY_BUFFER - 1 {
+        t.ingest(silent.clone());
+      }
+      assert_eq!(t.collect_gpu_data()[0].core_clock_avg, Some(1800));
+
+      t.ingest(silent);
+      assert!(t.collect_gpu_data().is_empty());
+    }
+  }
+
   // ── collect_ambient_data ──
 
   mod ambient {
@@ -2249,7 +2387,9 @@ mod legacy_gpu_name_tests {
        usage_avg INTEGER, usage_max INTEGER, usage_min INTEGER, \
        temperature_avg INTEGER, temperature_max INTEGER, temperature_min INTEGER, \
        timestamp DATETIME, dedicated_memory_avg INTEGER, \
-       dedicated_memory_max INTEGER, dedicated_memory_min INTEGER, gpu_id TEXT)",
+       dedicated_memory_max INTEGER, dedicated_memory_min INTEGER, gpu_id TEXT, \
+       core_clock_avg INTEGER, core_clock_max INTEGER, core_clock_min INTEGER, \
+       memory_clock_avg INTEGER, memory_clock_max INTEGER, memory_clock_min INTEGER)",
     )
     .execute(&db::get_pool().await.unwrap())
     .await
@@ -2282,6 +2422,12 @@ mod legacy_gpu_name_tests {
         dedicated_memory_avg: None,
         dedicated_memory_max: None,
         dedicated_memory_min: None,
+        core_clock_avg: None,
+        core_clock_max: None,
+        core_clock_min: None,
+        memory_clock_avg: None,
+        memory_clock_max: None,
+        memory_clock_min: None,
       },
       chrono::Utc::now() - chrono::Duration::days(1),
     )

@@ -411,17 +411,17 @@ mod tests {
 
   #[test]
   fn max_migration_version() {
-    assert_eq!(get_max_migration_version(), 25);
+    assert_eq!(get_max_migration_version(), 26);
   }
 
   #[test]
   fn migration_count() {
     let migrations = get_migrations();
     // 16 was reserved while the ambient delta columns were in flight and
-    // is now filled, so 1..=25 happens to be contiguous. The assertion
+    // is now filled, so 1..=26 happens to be contiguous. The assertion
     // below still only requires unique and ascending - see it for why
     // contiguity is not something to depend on.
-    assert_eq!(migrations.len(), 25);
+    assert_eq!(migrations.len(), 26);
   }
 
   #[test]
@@ -1009,6 +1009,10 @@ mod tests {
     (
       25,
       "cc26282c937aeb4760f20d6151db937536682d8c9e5536122ede2c19d451be67",
+    ),
+    (
+      26,
+      "59f067955e48b27ced7bdbd1232f96277c4e385545bf08522790454ef220ab00",
     ),
   ];
 

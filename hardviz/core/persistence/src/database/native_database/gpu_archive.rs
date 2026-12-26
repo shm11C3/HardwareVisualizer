@@ -63,6 +63,12 @@ pub async fn insert(
     ("dedicated_memory_avg", data.dedicated_memory_avg),
     ("dedicated_memory_max", data.dedicated_memory_max),
     ("dedicated_memory_min", data.dedicated_memory_min),
+    ("core_clock_avg", data.core_clock_avg),
+    ("core_clock_max", data.core_clock_max),
+    ("core_clock_min", data.core_clock_min),
+    ("memory_clock_avg", data.memory_clock_avg),
+    ("memory_clock_max", data.memory_clock_max),
+    ("memory_clock_min", data.memory_clock_min),
   ];
 
   let mut columns = vec!["id".to_owned(), "gpu_id".to_owned(), "gpu_name".to_owned()];

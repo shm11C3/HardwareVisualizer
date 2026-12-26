@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 8;
+pub const NATIVE_SCHEMA_VERSION: u32 = 9;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -210,6 +210,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     to: 8,
     sql: PROCESS_GPU_COVERAGE_SQL,
   },
+  NativeSchemaUpgrade {
+    from: 8,
+    to: 9,
+    sql: GPU_ARCHIVE_CLOCKS_SQL,
+  },
 ];
 
 /// Adds the cumulative host writes to Storage Health Records. Existing rows
@@ -347,6 +352,17 @@ CREATE TABLE PROCESS_GPU_COVERAGE (
   timestamp VARCHAR PRIMARY KEY,
   collected_seconds DOUBLE NOT NULL CHECK (collected_seconds > 0)
 );
+";
+
+/// Version 9 (#2980): each archived GPU minute's core and memory clocks in
+/// MHz, the native form of SQLite migration 26. Existing rows keep `NULL`.
+const GPU_ARCHIVE_CLOCKS_SQL: &str = "
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_avg BIGINT;
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_max BIGINT;
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_min BIGINT;
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_avg BIGINT;
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_max BIGINT;
+ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_min BIGINT;
 ";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {

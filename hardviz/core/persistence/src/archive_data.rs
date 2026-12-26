@@ -35,6 +35,13 @@ pub struct GpuData {
   pub dedicated_memory_avg: Option<i32>,
   pub dedicated_memory_max: Option<i32>,
   pub dedicated_memory_min: Option<i32>,
+  /// Clocks in MHz.
+  pub core_clock_avg: Option<i32>,
+  pub core_clock_max: Option<i32>,
+  pub core_clock_min: Option<i32>,
+  pub memory_clock_avg: Option<i32>,
+  pub memory_clock_max: Option<i32>,
+  pub memory_clock_min: Option<i32>,
 }
 
 /// One ambient source's contribution to a single archive minute. The

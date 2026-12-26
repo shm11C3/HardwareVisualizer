@@ -149,7 +149,7 @@ _Avoid_: Hardware Change, Baseline Period, universal performance prediction
 ### Persistence And History
 
 **Hardware Archive**:
-Persisted CPU, memory, GPU, and process history, including available CPU and GPU temperature summaries and platform power-draw summaries, used to power Hardware Insights.
+Persisted CPU, memory, GPU, and process history, including available CPU and GPU temperature summaries, GPU clock summaries, and platform power-draw summaries, used to power Hardware Insights.
 _Avoid_: Storage health history, live history, dashboard state, settings archive
 
 **Retention Period**:

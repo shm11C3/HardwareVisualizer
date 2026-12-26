@@ -83,6 +83,12 @@ fn gpu(name: &str, temperature: i32) -> GpuData {
     dedicated_memory_avg: Some(4000),
     dedicated_memory_max: Some(4500),
     dedicated_memory_min: Some(3500),
+    core_clock_avg: Some(1800),
+    core_clock_max: Some(2505),
+    core_clock_min: Some(210),
+    memory_clock_avg: Some(6500),
+    memory_clock_max: Some(7001),
+    memory_clock_min: Some(405),
   }
 }
 
