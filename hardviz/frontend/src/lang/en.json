@@ -497,6 +497,245 @@
     },
     "insights": {
       "name": "Insights",
+      "help": {
+        "button": "Help",
+        "title": "Help: {{name}}",
+        "sections": {
+          "useCases": "When to use it",
+          "steps": "How to use it",
+          "metrics": "What the values mean",
+          "limits": "Good to know"
+        },
+        "topics": {
+          "main": {
+            "overview": "Shows how CPU usage, memory usage and CPU temperature changed over time, from the recorded history.",
+            "useCases": [
+              "Check how busy the PC was while you were away or at a time you remember.",
+              "See whether usage or temperature is higher than it used to be."
+            ],
+            "steps": [
+              "Choose a period at the top right to set every chart, or on one chart to change only that chart.",
+              "Use the arrows beside a chart to move to older or newer times.",
+              "To find out which app caused a rise, open the Process or Snapshot tab."
+            ],
+            "metrics": [
+              {
+                "term": "Avg",
+                "meaning": "The typical level. Best for comparing long periods."
+              },
+              {
+                "term": "Max",
+                "meaning": "The highest value recorded. Short spikes show here even when the average is low."
+              },
+              {
+                "term": "Min",
+                "meaning": "The lowest value recorded. It shows the level the PC settles at when it is quiet."
+              }
+            ],
+            "limits": [
+              "History is recorded only while HardwareVisualizer is running with Insights turned on.",
+              "CPU temperature is blank on hardware that does not provide it."
+            ]
+          },
+          "cooling": {
+            "overview": "Compares the CPU temperature of recent days with this PC's own earlier level, under similar load, so a change in cooling stands out from a change in how busy the PC was.",
+            "useCases": [
+              "Notice that the PC runs hotter than it used to, for example from dust or a changed fan setting.",
+              "Check whether a new cooler, thermal paste or fan lowered temperatures."
+            ],
+            "steps": [
+              "Read the line at the top first. It says whether idle temperature has stayed above the baseline.",
+              "Use the Thermal Timeline to see when the change began.",
+              "Use the Load-Band Comparison to see whether it happens when idle, under load, or both.",
+              "When you change parts, choose Record hardware change to compare the days before and after."
+            ],
+            "metrics": [
+              {
+                "term": "Baseline",
+                "meaning": "The idle temperature of this PC's first recorded days. It starts over after a recorded hardware change."
+              },
+              {
+                "term": "Load band",
+                "meaning": "Minutes grouped by how busy the CPU was, so that similar loads are compared with each other."
+              },
+              {
+                "term": "Above ambient",
+                "meaning": "CPU temperature minus room temperature. Shown only when a room temperature sensor is recorded."
+              }
+            ],
+            "limits": [
+              "The comparison starts only after enough days with idle time have been recorded.",
+              "Without a room temperature sensor, a warmer room looks the same as weaker cooling.",
+              "It shows that something changed, not why, and it is not a fault diagnosis."
+            ]
+          },
+          "storage": {
+            "overview": "Keeps a daily record of each drive's health values and of how full each volume is.",
+            "useCases": [
+              "See how fast an SSD is wearing or how much is written to it each day.",
+              "Notice an error counter that has started to rise.",
+              "See how quickly free space is shrinking."
+            ],
+            "steps": [
+              "Open a drive to see its details.",
+              "Check the counters first. A rise means more than a number that has stayed the same.",
+              "Scroll down to Volume capacity to see used space over time."
+            ],
+            "metrics": [
+              {
+                "term": "Storage Wear",
+                "meaning": "How much of its rated life the drive reports as used. This is not how full it is."
+              },
+              {
+                "term": "Daily writes",
+                "meaning": "How much was written to the drive on each day."
+              },
+              {
+                "term": "Counters",
+                "meaning": "Events the drive counts, such as media errors. Marked days are the days a counter rose."
+              },
+              {
+                "term": "Projection",
+                "meaning": "The recent trend continued as a straight line. It appears only when enough days are recorded and the value is growing."
+              }
+            ],
+            "limits": [
+              "Which values are available depends on the drive.",
+              "A drive can fail without any warning in these values, so keep backups.",
+              "Volume capacity history needs the native database."
+            ]
+          },
+          "gpu": {
+            "overview": "Shows how the usage, dedicated memory, temperature and clocks of one GPU changed over time, from the recorded history.",
+            "useCases": [
+              "Check GPU temperature and usage after a game or a render.",
+              "See whether dedicated memory was close to full.",
+              "See whether clocks dropped while the GPU was hot and busy."
+            ],
+            "steps": [
+              "Choose a period at the top right to set every chart, or on one chart to change only that chart.",
+              "Compare charts over the same period, such as usage with temperature or clocks.",
+              "To find the app behind a busy time, open the Workload tab."
+            ],
+            "metrics": [
+              {
+                "term": "Avg / Max / Min",
+                "meaning": "The typical, highest and lowest values recorded."
+              },
+              {
+                "term": "Dedicated GPU memory",
+                "meaning": "Memory on the GPU that is in use. When it is nearly full, games can stutter."
+              },
+              {
+                "term": "Core / memory clock",
+                "meaning": "The speed the GPU was running at. It normally drops when the GPU is idle."
+              }
+            ],
+            "limits": [
+              "Values that the GPU or its driver does not provide are blank.",
+              "A lower clock alone does not show the reason for it."
+            ]
+          },
+          "process": {
+            "overview": "Lists the processes that used the most resources in a period, so you can see what the PC was spending its CPU, memory and GPU on.",
+            "useCases": [
+              "Find the app behind a slow, hot or noisy PC.",
+              "Find a background app that uses more than you expected."
+            ],
+            "steps": [
+              "Choose the period at the top right.",
+              "Look for large bubbles in the chart. They used the most CPU in total.",
+              "Select a table heading to sort by CPU, memory, GPU or time."
+            ],
+            "metrics": [
+              {
+                "term": "Avg CPU usage",
+                "meaning": "The average over the minutes the process was recorded, not over the whole period."
+              },
+              {
+                "term": "Total execution time",
+                "meaning": "How long the process had been running. It is not the time it kept the CPU busy."
+              },
+              {
+                "term": "Bubble size",
+                "meaning": "CPU usage combined with running time."
+              },
+              {
+                "term": "Avg GPU usage",
+                "meaning": "The total across all GPUs and engines, so it can exceed 100%."
+              }
+            ],
+            "limits": [
+              "Only the top processes of each minute are recorded, so light processes may be missing.",
+              "To see when an app was busy, use Workload. To see what else happened at that time, use Snapshot."
+            ]
+          },
+          "workload": {
+            "overview": "Finds the times when one app kept the CPU or GPU busy, such as a game, a render or a build, so you can look back at them without noting when they ran.",
+            "useCases": [
+              "Find when a game or a heavy task ran, and how hot the PC got.",
+              "Compare which app pushed temperature or power the highest."
+            ],
+            "steps": [
+              "Choose the range at the top right.",
+              "Under Compare by, choose the value to compare, such as CPU temperature.",
+              "Switch to Applications to compare apps instead of single periods.",
+              "Choose Open in Snapshot to see what the hardware was doing during that period."
+            ],
+            "metrics": [
+              {
+                "term": "Workload Period",
+                "meaning": "At least 5 minutes in which one app used 25% or more of the CPU, or 20% or more of the GPU. Pauses of up to 5 minutes are included."
+              },
+              {
+                "term": "High-load minutes",
+                "meaning": "How many minutes met that condition. This can be less than the length of the period."
+              },
+              {
+                "term": "Peak / Average",
+                "meaning": "For app usage, the app's own use. For temperature, power and other values, the whole PC during the period."
+              }
+            ],
+            "limits": [
+              "An app with low CPU usage can be listed because it used the GPU. Set Compare by to App GPU usage to check.",
+              "The same app appears once for each separate period.",
+              "It is not a record of when an app was started or closed.",
+              "Workload Periods need the native database."
+            ]
+          },
+          "snapshot": {
+            "overview": "Shows the hardware readings and the recorded processes of the same time range together, so you can work out what was happening then.",
+            "useCases": [
+              "Look into a moment when the PC was slow, hot or loud.",
+              "Look closer at a period you found in the Workload tab."
+            ],
+            "steps": [
+              "Set the time range, or choose a preset such as 1 Hour.",
+              "Choose a Data Type to change what the chart shows.",
+              "Find the rise in the chart, then narrow the time range around it.",
+              "Use the filters to shorten the process list."
+            ],
+            "metrics": [
+              {
+                "term": "Chart",
+                "meaning": "The readings of the whole PC, not of a single app."
+              },
+              {
+                "term": "Process list",
+                "meaning": "The processes recorded in the time range, with their average usage."
+              },
+              {
+                "term": "Filters",
+                "meaning": "They change only the process list. The chart stays the same."
+              }
+            ],
+            "limits": [
+              "A process listed at the same time as a rise is a clue, not proof that it was the cause.",
+              "Only the top processes of each minute are recorded."
+            ]
+          }
+        }
+      },
       "main": {
         "title": "CPU / Memory"
       },
