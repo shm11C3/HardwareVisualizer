@@ -16,6 +16,9 @@ the field. Missing readings may reflect startup or a transient gap in sampling.
 For smartctl, the report shows any recorded guidance separately
 from whether Storage Health records were available. For Super I/O, the report
 includes the model or family already identified in a regular sensor reading.
+When a PawnIO CPU or Super I/O attempt did not answer, the report names the
+reason the provider recorded, such as an unavailable sensor service, an
+unsupported CPU or a chip that was not recognized.
 A reading can be available through a fallback even when the primary provider
 is unavailable. The app generates the report locally and opens the form
 without including report data in the URL.

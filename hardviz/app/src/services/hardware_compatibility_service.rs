@@ -2,10 +2,12 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use hardviz_core::models::{
-  ExternalComponentReasonKind, ExternalComponentUsage, ExternalSensorDeviceCollection,
+  ConfigurationSequence, CpuTemperatureNotAnswered, ExternalComponentReasonKind,
+  ExternalComponentUsage, ExternalSensorDeviceCollection,
   ExternalSensorDeviceEnumeration, ExternalSensorDeviceKind,
   ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
-  FanSpeedStatus, MetricsSnapshot, ProviderAttemptOutcome, SuperIoIdentification,
+  FanSpeedStatus, MetricsSnapshot, MotherboardNotAnswered, ProviderAttemptOutcome,
+  SuperIoIdentification,
 };
 use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri_plugin_dialog::DialogExt as _;
@@ -289,7 +291,10 @@ fn render(
   field(
     &mut report,
     "smartctl (recorded guidance)",
-    providers.smartctl_guidance.map(reason_label),
+    providers
+      .smartctl_guidance
+      .map(|reason| format!("Unavailable ({})", reason_text(reason)))
+      .as_deref(),
   );
   field(
     &mut report,
@@ -367,31 +372,96 @@ fn super_io_identification(snapshot: &MetricsSnapshot) -> Option<&str> {
     })
 }
 
-fn provider<R>(
+fn provider<R: Into<NotAnsweredReason>>(
   report: &mut String,
   label: &str,
   outcome: Option<ProviderAttemptOutcome<R>>,
-  reason: Option<ExternalComponentReasonKind>,
+  guidance: Option<ExternalComponentReasonKind>,
 ) {
-  let status = match outcome {
-    Some(ProviderAttemptOutcome::Answered) => "Available",
-    Some(ProviderAttemptOutcome::Pending) => "Pending",
-    Some(ProviderAttemptOutcome::NotAnswered(_)) => {
-      reason.map_or("Unavailable", reason_label)
-    }
-    None => "Not recorded",
-  };
-  field(report, label, Some(status));
+  field(report, label, Some(&provider_status(outcome, guidance)));
 }
 
-fn reason_label(reason: ExternalComponentReasonKind) -> &'static str {
-  match reason {
-    ExternalComponentReasonKind::Missing => "Unavailable (component missing)",
-    ExternalComponentReasonKind::Permission => "Unavailable (access denied)",
-    ExternalComponentReasonKind::Misconfigured => {
-      "Unavailable (invalid or unsupported configuration)"
+fn provider_status<R: Into<NotAnsweredReason>>(
+  outcome: Option<ProviderAttemptOutcome<R>>,
+  guidance: Option<ExternalComponentReasonKind>,
+) -> String {
+  match outcome {
+    Some(ProviderAttemptOutcome::Answered) => "Available".to_owned(),
+    Some(ProviderAttemptOutcome::Pending) => "Pending".to_owned(),
+    Some(ProviderAttemptOutcome::NotAnswered(reason)) => {
+      let NotAnsweredReason { text, component } = reason.into();
+      match guidance.filter(|_| component) {
+        Some(kind) => format!("Unavailable ({text}; {})", reason_text(kind)),
+        None => format!("Unavailable ({text})"),
+      }
     }
-    ExternalComponentReasonKind::Failed => "Unavailable (provider failed)",
+    None => "Not recorded".to_owned(),
+  }
+}
+
+/// A provider's typed reason as the report prints it.
+struct NotAnsweredReason {
+  text: &'static str,
+  /// An external component is unavailable, so the recorded guidance can say
+  /// why. Other reasons come from the hardware and are already complete.
+  component: bool,
+}
+
+const SERVICE_UNAVAILABLE: NotAnsweredReason = NotAnsweredReason {
+  text: "sensor service unavailable",
+  component: true,
+};
+const PAWNIO_UNAVAILABLE: NotAnsweredReason = NotAnsweredReason {
+  text: "PawnIO or its module unavailable",
+  component: true,
+};
+
+const fn hardware_reason(text: &'static str) -> NotAnsweredReason {
+  NotAnsweredReason {
+    text,
+    component: false,
+  }
+}
+
+impl From<CpuTemperatureNotAnswered> for NotAnsweredReason {
+  fn from(reason: CpuTemperatureNotAnswered) -> Self {
+    match reason {
+      CpuTemperatureNotAnswered::ServiceUnavailable => SERVICE_UNAVAILABLE,
+      CpuTemperatureNotAnswered::PawnIoUnavailable => PAWNIO_UNAVAILABLE,
+      CpuTemperatureNotAnswered::UnsupportedCpu => hardware_reason("CPU not supported"),
+      CpuTemperatureNotAnswered::AccessFailed => {
+        hardware_reason("hardware access failed")
+      }
+    }
+  }
+}
+
+impl From<MotherboardNotAnswered> for NotAnsweredReason {
+  fn from(reason: MotherboardNotAnswered) -> Self {
+    match reason {
+      MotherboardNotAnswered::ServiceUnavailable => SERVICE_UNAVAILABLE,
+      MotherboardNotAnswered::PawnIoUnavailable => PAWNIO_UNAVAILABLE,
+      MotherboardNotAnswered::NoChip => hardware_reason("no chip found"),
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::NuvotonLineage) => {
+        hardware_reason("chip not recognized, Winbond/Nuvoton configuration sequence")
+      }
+      MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite) => {
+        hardware_reason("chip not recognized, ITE configuration sequence")
+      }
+      MotherboardNotAnswered::Refused => {
+        hardware_reason("chip recognized, but its state is not supported")
+      }
+      MotherboardNotAnswered::AccessFailed => hardware_reason("hardware access failed"),
+    }
+  }
+}
+
+fn reason_text(reason: ExternalComponentReasonKind) -> &'static str {
+  match reason {
+    ExternalComponentReasonKind::Missing => "component missing",
+    ExternalComponentReasonKind::Permission => "access denied",
+    ExternalComponentReasonKind::Misconfigured => "invalid or unsupported configuration",
+    ExternalComponentReasonKind::Failed => "provider failed",
   }
 }
 
@@ -498,7 +568,7 @@ mod tests {
       ],
       optional_sensor_providers: OptionalSensorProviderOutcomes {
         cpu_package_temperature: Some(ProviderAttemptOutcome::NotAnswered(
-          hardviz_core::models::CpuTemperatureNotAnswered::UnsupportedCpu,
+          CpuTemperatureNotAnswered::PawnIoUnavailable,
         )),
         motherboard_sensors: Some(ProviderAttemptOutcome::Answered),
       },
@@ -523,7 +593,7 @@ mod tests {
       "Motherboard vendor: Example vendor",
       "Motherboard model: Example board",
       "Super I/O identification: NCT6799D",
-      "PawnIO CPU package temperature: Unavailable (access denied)",
+      "PawnIO CPU package temperature: Unavailable (PawnIO or its module unavailable; access denied)",
       "CPU temperature: Yes",
       "CPU power: Yes",
       "Motherboard temperatures: Yes",
@@ -561,6 +631,96 @@ mod tests {
     // The source text of a reading never decides the identification.
     snapshot.super_io_identification = None;
     assert_eq!(super_io_identification(&snapshot), None);
+  }
+
+  #[test]
+  fn every_not_answered_reason_is_named_without_guidance() {
+    use ConfigurationSequence::{Ite, NuvotonLineage};
+
+    let line = |status: String| {
+      let mut report = String::new();
+      field(&mut report, "Provider", Some(&status));
+      report
+    };
+    for (reason, expected) in [
+      (
+        CpuTemperatureNotAnswered::ServiceUnavailable,
+        "sensor service unavailable",
+      ),
+      (
+        CpuTemperatureNotAnswered::PawnIoUnavailable,
+        "PawnIO or its module unavailable",
+      ),
+      (
+        CpuTemperatureNotAnswered::UnsupportedCpu,
+        "CPU not supported",
+      ),
+      (
+        CpuTemperatureNotAnswered::AccessFailed,
+        "hardware access failed",
+      ),
+    ] {
+      assert_eq!(
+        line(provider_status(
+          Some(ProviderAttemptOutcome::NotAnswered(reason)),
+          None
+        )),
+        format!("- Provider: Unavailable ({expected})\n")
+      );
+    }
+    for (reason, expected) in [
+      (
+        MotherboardNotAnswered::ServiceUnavailable,
+        "sensor service unavailable",
+      ),
+      (
+        MotherboardNotAnswered::PawnIoUnavailable,
+        "PawnIO or its module unavailable",
+      ),
+      (MotherboardNotAnswered::NoChip, "no chip found"),
+      (
+        MotherboardNotAnswered::UnrecognizedChip(NuvotonLineage),
+        "chip not recognized, Winbond/Nuvoton configuration sequence",
+      ),
+      (
+        MotherboardNotAnswered::UnrecognizedChip(Ite),
+        "chip not recognized, ITE configuration sequence",
+      ),
+      (
+        MotherboardNotAnswered::Refused,
+        "chip recognized, but its state is not supported",
+      ),
+      (
+        MotherboardNotAnswered::AccessFailed,
+        "hardware access failed",
+      ),
+    ] {
+      assert_eq!(
+        line(provider_status(
+          Some(ProviderAttemptOutcome::NotAnswered(reason)),
+          None
+        )),
+        format!("- Provider: Unavailable ({expected})\n")
+      );
+    }
+  }
+
+  #[test]
+  fn guidance_explains_only_an_unavailable_component() {
+    let status = |reason| {
+      provider_status(
+        Some(ProviderAttemptOutcome::NotAnswered(reason)),
+        Some(ExternalComponentReasonKind::Missing),
+      )
+    };
+    assert_eq!(
+      status(MotherboardNotAnswered::ServiceUnavailable),
+      "Unavailable (sensor service unavailable; component missing)"
+    );
+    assert_eq!(
+      status(MotherboardNotAnswered::NoChip),
+      "Unavailable (no chip found)"
+    );
   }
 
   #[test]
