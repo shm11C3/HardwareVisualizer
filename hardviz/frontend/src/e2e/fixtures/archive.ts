@@ -249,6 +249,12 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
   });
   return {
     kind: "available",
+    rule: {
+      cpu_percent: 25,
+      gpu_percent: 20,
+      max_gap_minutes: 5,
+      min_high_load_minutes: 5,
+    },
     periods: [
       workloadPeriod(endAt, 50, 42, {
         process_name: "javaw.exe",

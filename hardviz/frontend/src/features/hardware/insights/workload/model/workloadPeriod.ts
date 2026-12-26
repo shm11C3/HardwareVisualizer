@@ -6,35 +6,48 @@ import {
 import type { WorkloadMetricSummary, WorkloadPeriod } from "@/rspc/bindings";
 
 /**
- * A reading a Workload Period can be compared on. The process ones are the
- * period's own name, summed over its archived processes; the machine-wide
- * ones come from the hardware archive; the GPU ones read the selected GPU.
+ * The archived readings of the machine that can stand beside an application's
+ * own usage. The GPU ones read the selected GPU.
  */
-export const workloadMetrics = [
-  "processCpuUsage",
-  "processGpuUsage",
-  "cpuUsage",
-  "memoryUsage",
+export const machineMetrics = [
   "cpuTemperature",
+  "gpuTemperature",
+  "cpuUsage",
+  "gpuUsage",
+  "memoryUsage",
+  "gpuDedicatedMemory",
   "cpuPower",
   "gpuPower",
-  "anePower",
   "packagePower",
-  "gpuUsage",
-  "gpuTemperature",
-  "gpuDedicatedMemory",
+  "anePower",
 ] as const;
 
-export type WorkloadMetric = (typeof workloadMetrics)[number];
+export type MachineMetric = (typeof machineMetrics)[number];
+
+/**
+ * A reading of a Workload Period: the machine's, or the period's own name
+ * summed over its archived processes.
+ */
+export type WorkloadMetric =
+  "processCpuUsage" | "processGpuUsage" | MachineMetric;
 
 export type WorkloadStat = "max" | "avg";
 
-/** How the list is ordered: newest first, or by one metric, largest first. */
+/** What the list is ordered by, always newest or largest first. */
 export type WorkloadSort =
-  | { kind: "start" }
+  | { kind: "latest" }
+  | { kind: "minutes" }
   | { kind: "metric"; metric: WorkloadMetric; stat: WorkloadStat };
 
-export const defaultWorkloadSort: WorkloadSort = { kind: "start" };
+export const defaultWorkloadSort: WorkloadSort = { kind: "latest" };
+
+export const isSameWorkloadSort = (
+  a: WorkloadSort,
+  b: WorkloadSort,
+): boolean =>
+  a.kind === "metric" && b.kind === "metric"
+    ? a.metric === b.metric && a.stat === b.stat
+    : a.kind === b.kind;
 
 const metricUnits: Record<WorkloadMetric, ArchivedValueUnit> = {
   processCpuUsage: "percent",
@@ -113,26 +126,97 @@ const largestFirst = (left: number | null, right: number | null): number => {
 };
 
 /**
- * The periods in `sort` order. A metric sort puts the largest value first
- * and a period that did not record the metric last, never as zero.
+ * The highest peak of `metric` over `periods`, and its average weighted by the
+ * minutes each period's average covered (`recorded_minutes`), so a period that
+ * recorded the metric for a few minutes counts for those minutes only. A
+ * period that did not record the metric is left out.
  */
-export const sortWorkloadPeriods = (
+export const summarizeWorkloadMetric = (
+  periods: readonly WorkloadPeriod[],
+  metric: WorkloadMetric,
+  gpuName: string | null,
+): Record<WorkloadStat, number | null> => {
+  let max: number | null = null;
+  let weighted = 0;
+  let weight = 0;
+  for (const period of periods) {
+    const summary = workloadMetricSummary(period, metric, gpuName);
+    if (summary.max != null) {
+      max = max == null ? summary.max : Math.max(max, summary.max);
+    }
+    if (summary.avg != null) {
+      weighted += summary.avg * summary.recorded_minutes;
+      weight += summary.recorded_minutes;
+    }
+  }
+  return { max, avg: weight > 0 ? weighted / weight : null };
+};
+
+/** The high-load minutes `periods` hold together. */
+export const totalHighLoadMinutes = (
+  periods: readonly WorkloadPeriod[],
+): number =>
+  periods.reduce((total, period) => total + period.high_load_minutes, 0);
+
+/** When the latest of `periods` ended, in epoch milliseconds. */
+export const latestEnd = (periods: readonly WorkloadPeriod[]): number =>
+  Math.max(...periods.map((period) => new Date(period.end).getTime()));
+
+const sortValue = (
   periods: readonly WorkloadPeriod[],
   sort: WorkloadSort,
   gpuName: string | null,
-): WorkloadPeriod[] => {
-  if (sort.kind === "start") {
-    return [...periods].sort(
-      (a, b) => new Date(b.start).getTime() - new Date(a.start).getTime(),
-    );
+): number | null => {
+  switch (sort.kind) {
+    case "latest":
+      return latestEnd(periods);
+    case "minutes":
+      return totalHighLoadMinutes(periods);
+    case "metric":
+      return summarizeWorkloadMetric(periods, sort.metric, gpuName)[sort.stat];
   }
-  const value = (period: WorkloadPeriod) =>
-    workloadMetricSummary(period, sort.metric, gpuName)[sort.stat];
-  return [...periods].sort((a, b) => {
-    const left = value(a);
-    const right = value(b);
-    return largestFirst(left, right);
-  });
+};
+
+/** One application's Workload Periods in the range, in the list's order. */
+export type WorkloadApplication = {
+  processName: string;
+  genericRuntime: boolean;
+  periods: WorkloadPeriod[];
+};
+
+/**
+ * The periods grouped by process name. Applications, and the periods inside
+ * each, are in `sort` order, with one that did not record the metric last.
+ */
+export const groupWorkloadApplications = (
+  periods: readonly WorkloadPeriod[],
+  sort: WorkloadSort,
+  gpuName: string | null,
+): WorkloadApplication[] => {
+  const byName = new Map<string, WorkloadPeriod[]>();
+  for (const period of periods) {
+    const group = byName.get(period.process_name) ?? [];
+    group.push(period);
+    byName.set(period.process_name, group);
+  }
+
+  return [...byName.entries()]
+    .map(([processName, group]) => ({
+      processName,
+      genericRuntime: group.some((period) => period.generic_runtime),
+      periods: group.sort((a, b) =>
+        largestFirst(
+          sortValue([a], sort, gpuName),
+          sortValue([b], sort, gpuName),
+        ),
+      ),
+    }))
+    .sort((a, b) =>
+      largestFirst(
+        sortValue(a.periods, sort, gpuName),
+        sortValue(b.periods, sort, gpuName),
+      ),
+    );
 };
 
 /** Every archived GPU name the periods carry, in name order. */
@@ -183,87 +267,4 @@ export const formatWorkloadValue = (
   const unit = workloadMetricUnit(metric);
   const shown = displayArchivedValue(unit, value, temperatureUnit);
   return `${shown.toFixed(1)} ${archivedUnitSymbol(unit, temperatureUnit)}`;
-};
-
-/** One application's Workload Periods in the range, summed up. */
-export type WorkloadApplication = {
-  processName: string;
-  genericRuntime: boolean;
-  periodCount: number;
-  highLoadMinutes: number;
-  /** The latest end among its periods, for the newest-first order. */
-  lastEnd: string;
-  /** The highest peak of the metric across its periods. */
-  max: number | null;
-  /**
-   * The metric's average over its periods, each weighted by the minutes its
-   * average covered (`recorded_minutes`), so a period that recorded the
-   * metric for a few minutes counts for those minutes only. Periods that did
-   * not record the metric are left out.
-   */
-  avg: number | null;
-};
-
-/**
- * The periods grouped by process name, in `sort` order: newest activity
- * first, or by the metric's peak or average, largest first, with an
- * application that never recorded the metric last.
- */
-export const compareWorkloadApplications = (
-  periods: readonly WorkloadPeriod[],
-  metric: WorkloadMetric,
-  sort: WorkloadSort,
-  gpuName: string | null,
-): WorkloadApplication[] => {
-  const byName = new Map<string, WorkloadPeriod[]>();
-  for (const period of periods) {
-    const group = byName.get(period.process_name) ?? [];
-    group.push(period);
-    byName.set(period.process_name, group);
-  }
-
-  const applications = [...byName.entries()].map(
-    ([processName, group]): WorkloadApplication => {
-      let max: number | null = null;
-      let weighted = 0;
-      let weight = 0;
-      for (const period of group) {
-        const summary = workloadMetricSummary(period, metric, gpuName);
-        if (summary.max != null) {
-          max = max == null ? summary.max : Math.max(max, summary.max);
-        }
-        if (summary.avg != null) {
-          weighted += summary.avg * summary.recorded_minutes;
-          weight += summary.recorded_minutes;
-        }
-      }
-      return {
-        processName,
-        genericRuntime: group.some((period) => period.generic_runtime),
-        periodCount: group.length,
-        highLoadMinutes: group.reduce(
-          (total, period) => total + period.high_load_minutes,
-          0,
-        ),
-        lastEnd: group.reduce(
-          (latest, period) =>
-            new Date(period.end) > new Date(latest) ? period.end : latest,
-          group[0].end,
-        ),
-        max,
-        avg: weight > 0 ? weighted / weight : null,
-      };
-    },
-  );
-
-  if (sort.kind === "start") {
-    return applications.sort(
-      (a, b) => new Date(b.lastEnd).getTime() - new Date(a.lastEnd).getTime(),
-    );
-  }
-  return applications.sort((a, b) => {
-    const left = a[sort.stat];
-    const right = b[sort.stat];
-    return largestFirst(left, right);
-  });
 };

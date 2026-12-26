@@ -14,11 +14,17 @@ import { WorkloadInsight } from "./WorkloadInsight";
 
 const mocks = vi.hoisted(() => ({
   getWorkloadPeriods: vi.fn(),
+  getDataArchiveSeries: vi.fn(),
+  getGpuArchiveSeries: vi.fn(),
   setStore: vi.fn(),
 }));
 
 vi.mock("@/rspc/bindings", () => ({
-  commands: { getWorkloadPeriods: mocks.getWorkloadPeriods },
+  commands: {
+    getWorkloadPeriods: mocks.getWorkloadPeriods,
+    getDataArchiveSeries: mocks.getDataArchiveSeries,
+    getGpuArchiveSeries: mocks.getGpuArchiveSeries,
+  },
 }));
 // A working store: the value changes once the write succeeds.
 vi.mock("@/hooks/tauri/useTauriStore", async () => {
@@ -71,64 +77,139 @@ vi.mock("@/hooks/navigation/useDatabaseConversionSettings", () => ({
   useOffersDatabaseConversionSettings: () => true,
 }));
 
-const END_AT = "2026-12-20T12:00:00.000Z";
+// Local noon, so the fixture's days do not depend on the time zone.
+const END_AT = new Date(2026, 11, 20, 12).toISOString();
+
+const renderReady = async (
+  onOpenInSnapshot = vi.fn().mockResolvedValue(undefined),
+) => {
+  mocks.getWorkloadPeriods.mockResolvedValue({
+    status: "ok",
+    data: buildWorkloadPeriods(END_AT),
+  });
+  render(<WorkloadInsight onOpenInSnapshot={onOpenInSnapshot} />);
+  await screen.findAllByTestId("activity-day");
+  return onOpenInSnapshot;
+};
+
+const compareApps = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Compare apps" }));
 
 describe("WorkloadInsight", () => {
   beforeEach(() => {
     mocks.getWorkloadPeriods.mockReset();
     mocks.setStore.mockReset();
+    mocks.getDataArchiveSeries.mockReset();
+    mocks.getDataArchiveSeries.mockResolvedValue({ status: "ok", data: [] });
+    mocks.getGpuArchiveSeries.mockReset();
+    mocks.getGpuArchiveSeries.mockResolvedValue({ status: "ok", data: [] });
     mocks.setStore.mockResolvedValue(undefined);
   });
   afterEach(cleanup);
 
-  it("lists the periods newest first with their notes", async () => {
-    mocks.getWorkloadPeriods.mockResolvedValue({
-      status: "ok",
-      data: buildWorkloadPeriods(END_AT),
-    });
-    render(
-      <WorkloadInsight
-        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
-      />,
+  it("opens on the newest day, with a card per period", async () => {
+    await renderReady();
+
+    const days = screen.getAllByTestId("activity-day");
+    // The game and encoder today, the compile yesterday, Java the day before.
+    expect(days).toHaveLength(3);
+    const cards = screen.getAllByTestId("activity-card");
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain("fixture-encoder");
+    expect(cards[0].textContent).toContain(
+      "Active at the same time: fixture-game",
+    );
+    // A closed day still names what ran.
+    expect(days[1].textContent).toContain("rustc");
+    expect(
+      within(days[0]).getAllByTestId("activity-timeline-bar"),
+    ).toHaveLength(2);
+  });
+
+  it("shows the GPU usage that lists an app whose CPU usage is low", async () => {
+    await renderReady();
+
+    // The encoder's CPU usage stays under the rule; its GPU usage does not.
+    const [encoder] = screen.getAllByTestId("activity-card");
+    expect(encoder.textContent).toContain("Avg 12.0 % / Max 22.0 %");
+    expect(encoder.textContent).toContain("Avg 24.0 % / Max 31.0 %");
+    expect(encoder.textContent).toContain("Mainly GPU");
+    expect(
+      screen.getByText(/at least 25% of the CPU or 20% of the GPU/),
+    ).toBeTruthy();
+  });
+
+  it("reads a day's load only once the day is open", async () => {
+    await renderReady();
+    await waitFor(() =>
+      expect(mocks.getDataArchiveSeries).toHaveBeenCalledTimes(1),
     );
 
-    const rows = await screen.findAllByTestId("workload-period-row");
-    expect(
-      rows.map((row) => within(row).getAllByRole("cell")[0].textContent),
-    ).toEqual([
-      expect.stringContaining("fixture-encoder"),
-      expect.stringContaining("fixture-game"),
-      expect.stringContaining("rustc"),
-      expect.stringContaining("javaw.exe"),
-    ]);
-    expect(rows[1].textContent).toContain("Overlaps with fixture-encoder");
-    expect(rows[3].textContent).toContain("Generic runtime");
-    expect(rows[3].textContent).toContain(
-      "GPU usage was not recorded for all of this period",
+    fireEvent.click(screen.getByRole("button", { name: /rustc/ }));
+
+    expect(screen.getAllByTestId("activity-card")).toHaveLength(3);
+    await waitFor(() =>
+      expect(mocks.getDataArchiveSeries).toHaveBeenCalledTimes(2),
     );
-    // App CPU usage is the default metric: peak, then average.
-    expect(rows[2].textContent).toContain("97.4 %");
-    expect(rows[2].textContent).toContain("81.3 %");
+  });
+
+  it("keeps the bars and the other lane when one load cannot be read", async () => {
+    mocks.getDataArchiveSeries.mockResolvedValue({
+      status: "error",
+      error: "database closed",
+    });
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    await renderReady();
+
+    const timeline = screen.getByTestId("activity-timeline");
+    expect(await within(timeline).findByText("PC GPU usage")).toBeTruthy();
+    expect(within(timeline).queryByText("PC CPU usage")).toBeNull();
+    expect(screen.getAllByTestId("activity-timeline-bar")).toHaveLength(2);
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("names the GPU the history reads and lets the user change it", async () => {
+    await renderReady();
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("HV Fixture GPU 8GB");
+    const timeline = screen.getByTestId("activity-timeline");
+    await within(timeline).findByText("PC GPU usage");
+
+    // The new GPU's readings stay pending: the old GPU's must not stand in.
+    mocks.getGpuArchiveSeries.mockReturnValue(new Promise(() => {}));
+
+    fireEvent.change(select, { target: { value: "HV Fixture iGPU" } });
+
+    await waitFor(() =>
+      expect(mocks.getGpuArchiveSeries.mock.lastCall?.[2]).toBe(
+        "HV Fixture iGPU",
+      ),
+    );
+    expect(within(timeline).queryByText("PC GPU usage")).toBeNull();
+    expect(within(timeline).getByText("PC CPU usage")).toBeTruthy();
   });
 
   it("opens Insight Snapshot on a period's own start and end", async () => {
-    const read = buildWorkloadPeriods(END_AT);
-    mocks.getWorkloadPeriods.mockResolvedValue({ status: "ok", data: read });
-    const onOpenInSnapshot = vi.fn().mockResolvedValue(undefined);
-    render(<WorkloadInsight onOpenInSnapshot={onOpenInSnapshot} />);
+    const onOpenInSnapshot = await renderReady();
 
-    const rows = await screen.findAllByTestId("workload-period-row");
+    const [encoder] = screen.getAllByTestId("activity-card");
     fireEvent.click(
-      within(rows[2]).getByRole("button", { name: "Open in Snapshot" }),
+      within(encoder).getByRole("button", { name: "See graphs for this time" }),
     );
 
+    const read = buildWorkloadPeriods(END_AT);
     if (read.kind !== "available") {
       throw new Error("fixture must be available");
     }
-    const rustc = read.periods.find((p) => p.process_name === "rustc");
+    const period = read.periods.find(
+      (p) => p.process_name === "fixture-encoder",
+    );
     expect(onOpenInSnapshot).toHaveBeenCalledWith({
-      start: rustc?.start,
-      end: rustc?.end,
+      start: period?.start,
+      end: period?.end,
     });
   });
 
@@ -158,83 +239,86 @@ describe("WorkloadInsight", () => {
     consoleError.mockRestore();
   });
 
-  it("keeps the chosen reading when the range changes", async () => {
-    mocks.getWorkloadPeriods.mockResolvedValue({
-      status: "ok",
-      data: buildWorkloadPeriods(END_AT),
+  it("keeps the chosen view and reading when the range changes", async () => {
+    await renderReady();
+    compareApps();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "cpuPower" },
     });
-    render(
-      <WorkloadInsight
-        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-    await screen.findAllByTestId("workload-period-row");
-
-    const [metricSelect] = screen.getAllByRole("combobox");
-    fireEvent.change(metricSelect, { target: { value: "cpuTemperature" } });
     fireEvent.click(screen.getByRole("button", { name: "pick 30 days" }));
 
-    // The new range is read again, and the list keeps the chosen reading.
     await waitFor(() =>
       expect(mocks.getWorkloadPeriods).toHaveBeenCalledTimes(2),
     );
-    await screen.findAllByTestId("workload-period-row");
-    expect(
-      (screen.getAllByRole("combobox")[0] as HTMLSelectElement).value,
-    ).toBe("cpuTemperature");
+    await screen.findByTestId("workload-table");
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(
+      "cpuPower",
+    );
   });
 
-  it("says under the row when Snapshot could not be opened", async () => {
-    mocks.getWorkloadPeriods.mockResolvedValue({
-      status: "ok",
-      data: buildWorkloadPeriods(END_AT),
-    });
+  it("says on the card when Snapshot could not be opened", async () => {
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});
-    render(
-      <WorkloadInsight
-        onOpenInSnapshot={vi
-          .fn()
-          .mockRejectedValue(new Error("store write failed"))}
-      />,
+    await renderReady(
+      vi.fn().mockRejectedValue(new Error("store write failed")),
     );
 
-    const rows = await screen.findAllByTestId("workload-period-row");
+    const cards = screen.getAllByTestId("activity-card");
     fireEvent.click(
-      within(rows[2]).getByRole("button", { name: "Open in Snapshot" }),
+      within(cards[1]).getByRole("button", {
+        name: "See graphs for this time",
+      }),
     );
 
     expect(
-      await within(rows[2]).findByText("Could not switch to Snapshot."),
+      await within(cards[1]).findByText("Could not open the graphs."),
     ).toBeTruthy();
     expect(
-      within(rows[0]).queryByText("Could not switch to Snapshot."),
+      within(cards[0]).queryByText("Could not open the graphs."),
     ).toBeNull();
     consoleError.mockRestore();
   });
 
-  it("compares applications when switched to the application view", async () => {
-    mocks.getWorkloadPeriods.mockResolvedValue({
-      status: "ok",
-      data: buildWorkloadPeriods(END_AT),
-    });
-    render(
-      <WorkloadInsight
-        onOpenInSnapshot={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-
-    await screen.findAllByTestId("workload-period-row");
-    fireEvent.click(screen.getByRole("button", { name: "Applications" }));
+  it("compares applications and lists one's times when it is opened", async () => {
+    await renderReady();
+    compareApps();
 
     const rows = screen.getAllByTestId("workload-application-row");
     expect(rows).toHaveLength(4);
-    expect(screen.queryByTestId("workload-period-table")).toBeNull();
-    const javaw = rows.find((row) => row.textContent?.includes("javaw.exe"));
-    expect(javaw?.textContent).toContain(
+    expect(screen.queryByTestId("workload-period-row")).toBeNull();
+    expect(rows[3].textContent).toContain(
       "Generic runtime: may combine several programs",
     );
+
+    const java = within(rows[3]).getByRole("button", { name: /javaw/ });
+    fireEvent.click(java);
+    expect(java.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("workload-period-row").textContent).toContain(
+      "GPU usage was not recorded for all of this time",
+    );
+  });
+
+  it("orders applications by the column that is clicked", async () => {
+    await renderReady();
+    compareApps();
+
+    // App CPU, app GPU, then the PC reading: CPU temperature.
+    const maxima = screen.getAllByRole("button", { name: "Max" });
+    fireEvent.click(maxima[2]);
+    expect(
+      screen.getAllByTestId("workload-application-row")[0].textContent,
+    ).toContain("rustc");
+
+    // The order follows the reading that replaces it.
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "gpuTemperature" },
+    });
+    expect(
+      screen
+        .getAllByRole("columnheader")
+        .filter((th) => th.getAttribute("aria-sort") === "descending"),
+    ).toHaveLength(1);
   });
 
   it("says the native database is needed instead of showing an empty list", async () => {
@@ -257,7 +341,7 @@ describe("WorkloadInsight", () => {
   it("shows an empty range as empty, not as a failure", async () => {
     mocks.getWorkloadPeriods.mockResolvedValue({
       status: "ok",
-      data: { kind: "available", periods: [] },
+      data: { ...buildWorkloadPeriods(END_AT), periods: [] },
     });
     render(
       <WorkloadInsight
@@ -289,7 +373,7 @@ describe("WorkloadInsight", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
 
     await waitFor(() =>
-      expect(screen.getAllByTestId("workload-period-row")).toHaveLength(4),
+      expect(screen.getAllByTestId("activity-day")).toHaveLength(3),
     );
     expect(mocks.getWorkloadPeriods).toHaveBeenCalledTimes(2);
     consoleError.mockRestore();

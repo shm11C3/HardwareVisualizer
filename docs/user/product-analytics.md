@@ -147,7 +147,7 @@ service was not reachable" or "no motherboard sensor chip answered". It is
 never a chip name, a chip identifier, or error text, so the
 [never-sent list](#what-is-never-sent) does not change.
 
-**One more Insights tab.** Opening the Workload Periods tab on the Insights
+**One more Insights tab.** Opening the Activity tab on the Insights
 screen counts as `capability.insight_opened.workload`, a new value in the
 Screen and capability use category. Version 1 does not send it.
 
@@ -278,4 +278,4 @@ never as a count of its users.
 - **Contract version 2** (not sent by v1.13.2 or earlier): consent by
   data category, a not-answered reason for each Windows sensor provider, and
   the `capability.insight_opened.workload` Product Event for the Insights
-  Workload Periods tab; see [Contract version 2](#contract-version-2).
+  Activity tab; see [Contract version 2](#contract-version-2).
