@@ -108,6 +108,11 @@ test.describe("insights captures", () => {
     await expect(rows.first()).toContainText("rustc");
     await expect(rows.first()).toContainText("95.0 °C");
 
+    const compile = rows.first();
+    await compile.getByText("What to try", { exact: true }).click();
+    await expect(compile.getByText(/81\.3% of total CPU/)).toBeVisible();
+    await saveCapture(page, "insights-workload-advice");
+
     await rows
       .first()
       .getByRole("button", { name: "Open in Snapshot" })
