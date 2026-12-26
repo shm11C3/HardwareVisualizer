@@ -32,6 +32,20 @@ to administrators, Performance Log Users and services running as LocalSystem,
 LocalService or NetworkService. An ordinary account is in none of these groups,
 so frame capture in the application would work only for some users.
 
+Elevated runs on the same machine (Ryzen 7 7800X3D, one day) show that the
+system logger can supply this evidence:
+
+- **Timing:** against timestamps the test threads recorded themselves, the 95th
+  percentile error was 0.02 ms for 50 ms sleeps, 0.01 ms for 40 ms lock waits
+  and 2.0 ms for two threads sharing one core over 200 ms intervals. No event
+  was lost at about 240,000 events per second.
+- **Cost:** with other work using about a quarter of the CPU, all-core compute
+  lost a median of 2.0% (0.3% between two runs without capture). A thread pair
+  that only wakes each other, close to a worst case, lost 9.2% (-0.3% without).
+- **Loss:** one all-core run lost events. Its background load was not recorded.
+  A later run at about 800,000 events per second lost none, so the cause is
+  unknown.
+
 ## Decision
 
 1. **The existing service owns every capture session.** Scheduler, disk and
@@ -93,8 +107,10 @@ Analysis reports that capture is unavailable and other monitoring continues.
 
 ## Required Before Acceptance
 
-- Scheduler timing accuracy, event loss and collection overhead, measured with
-  an elevated run. The probe above measured access only.
+- The cause of the observed event loss, and an overhead result on an idle
+  machine and with real benchmarks and games. The compute result is at the 2%
+  budget proposed in #3215, not clearly within it.
+- Timing, loss and overhead on more than one machine.
 - Frame capture compared with a reference tool, and the anti-cheat
   compatibility check in #3215.
 - Access results from an account outside Performance Log Users.
