@@ -3,8 +3,9 @@ use crate::infrastructure;
 use crate::infrastructure::providers::adl_provider::AdlAdapterMetric;
 use crate::infrastructure::providers::directx::{AdapterDiscovery, InventoryAdapter};
 use crate::models::hardware::GraphicInfo;
-use crate::models::{GpuClocks, GpuSample};
+use crate::models::{GpuClockLimits, GpuClocks, GpuSample};
 use crate::{log_error, log_warn};
+use std::collections::HashMap;
 
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
   use infrastructure::providers::pdh_provider::GpuEngineType;
@@ -412,9 +413,17 @@ mod inventory_tests {
 }
 
 pub async fn sample_gpus() -> Vec<GpuSample> {
-  let Some(mut gpu_metrics) = sample_off_runtime(sample_nvapi_gpus).await else {
+  use crate::infrastructure::providers::nvml_provider;
+
+  let Some(nvidia_gpus) = sample_off_runtime(sample_nvapi_gpus).await else {
     return Vec::new();
   };
+  let pci_addresses = nvidia_gpus
+    .iter()
+    .filter_map(|(_, pci_address)| pci_address.clone())
+    .collect();
+  let clock_limits = nvml_provider::clock_limits(pci_addresses).await;
+  let mut gpu_metrics = join_clock_limits(nvidia_gpus, clock_limits);
 
   if crate::infrastructure::providers::adl_provider::is_available().await {
     sample_amd_gpus(&mut gpu_metrics).await;
@@ -430,17 +439,35 @@ pub async fn sample_gpus() -> Vec<GpuSample> {
 /// up the tasks queued on that worker every tick (#1937). Returns `None`
 /// only when the runtime is shutting down; a panic in `read` is raised
 /// again here.
-async fn sample_off_runtime(read: fn() -> Vec<GpuSample>) -> Option<Vec<GpuSample>> {
+async fn sample_off_runtime<T: Send + 'static>(read: fn() -> T) -> Option<T> {
   match tokio::task::spawn_blocking(read).await {
-    Ok(samples) => Some(samples),
+    Ok(result) => Some(result),
     Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
     // Only a runtime shutting down cancels a blocking task.
     Err(_) => None,
   }
 }
 
-/// One NVAPI sample per NVIDIA GPU. Blocks on driver calls.
-fn sample_nvapi_gpus() -> Vec<GpuSample> {
+/// Give each NVAPI sample the clock limits NVML read at its PCI address.
+fn join_clock_limits(
+  nvidia_gpus: Vec<(GpuSample, Option<String>)>,
+  mut clock_limits: HashMap<String, GpuClockLimits>,
+) -> Vec<GpuSample> {
+  nvidia_gpus
+    .into_iter()
+    .map(|(mut sample, pci_address)| {
+      if let Some(limits) = pci_address.and_then(|address| clock_limits.remove(&address))
+      {
+        sample.clock_limits = limits;
+      }
+      sample
+    })
+    .collect()
+}
+
+/// One NVAPI sample per NVIDIA GPU, with the PCI address NVML knows the GPU
+/// by. Blocks on driver calls.
+fn sample_nvapi_gpus() -> Vec<(GpuSample, Option<String>)> {
   use crate::infrastructure::providers::nvapi_provider;
 
   nvapi_provider::enumerate_physical_gpus()
@@ -456,7 +483,7 @@ fn sample_nvapi_gpus() -> Vec<GpuSample> {
             nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu)
               .map(|kb| kb as f32);
           let cooler_level = nvapi_provider::get_gpu_cooler_level_from_physical_gpu(gpu);
-          GpuSample {
+          let sample = GpuSample {
             gpu_id: format!("nvapi:{}", gpu.gpu_id().unwrap_or(0)),
             name,
             usage,
@@ -464,8 +491,13 @@ fn sample_nvapi_gpus() -> Vec<GpuSample> {
             dedicated_memory_kb: memory_usage,
             cooler_level,
             clocks: nvapi_provider::get_gpu_clocks_from_physical_gpu(gpu),
+            clock_limits: GpuClockLimits::Unknown,
             source: "NVAPI".to_string(),
-          }
+          };
+          (
+            sample,
+            nvapi_provider::get_pci_address_from_physical_gpu(gpu),
+          )
         })
         .collect()
     })
@@ -567,6 +599,7 @@ async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
       dedicated_memory_kb: None,
       cooler_level: None,
       clocks: GpuClocks::UNSUPPORTED,
+      clock_limits: GpuClockLimits::Unsupported,
       source: "ADL".to_string(),
     });
   }
@@ -707,6 +740,7 @@ async fn sample_pdh_gpus(gpu_metrics: &mut Vec<GpuSample>) {
         dedicated_memory_kb: None,
         cooler_level: None,
         clocks: GpuClocks::UNSUPPORTED,
+        clock_limits: GpuClockLimits::Unsupported,
         source: "PDH".to_string(),
       }),
     }
@@ -872,6 +906,7 @@ fn pdh_gpu_id(device_instance_id: Option<&str>, luid_high: i32, luid_low: u32) -
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::models::GpuClockLimitReason;
 
   const AMD_VENDOR_ID: u32 = 0x1002;
 
@@ -893,8 +928,56 @@ mod tests {
       dedicated_memory_kb: None,
       cooler_level: None,
       clocks: GpuClocks::default(),
+      clock_limits: GpuClockLimits::default(),
       source: "NVAPI".into(),
     }]
+  }
+
+  #[test]
+  fn clock_limits_go_to_the_gpu_at_the_same_pci_address() {
+    let gpu = |gpu_id: &str, pci_address: Option<&str>| {
+      let sample = GpuSample {
+        gpu_id: gpu_id.into(),
+        name: "NVIDIA GeForce RTX 4090".into(),
+        usage: None,
+        temperature: None,
+        dedicated_memory_kb: None,
+        cooler_level: None,
+        clocks: GpuClocks::default(),
+        clock_limits: GpuClockLimits::Unknown,
+        source: "NVAPI".into(),
+      };
+      (sample, pci_address.map(str::to_string))
+    };
+    let power = GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]);
+    let idle = GpuClockLimits::Reported(vec![GpuClockLimitReason::Idle]);
+
+    let samples = join_clock_limits(
+      vec![
+        gpu("nvapi:1", Some("0000:01:00.0")),
+        gpu("nvapi:2", Some("0000:41:00.0")),
+        gpu("nvapi:3", Some("0000:61:00.0")),
+        gpu("nvapi:4", None),
+      ],
+      HashMap::from([
+        ("0000:41:00.0".to_string(), idle.clone()),
+        ("0000:01:00.0".to_string(), power.clone()),
+      ]),
+    );
+
+    let limits: Vec<_> = samples
+      .into_iter()
+      .map(|sample| (sample.gpu_id, sample.clock_limits))
+      .collect();
+    assert_eq!(
+      limits,
+      [
+        ("nvapi:1".to_string(), power),
+        ("nvapi:2".to_string(), idle),
+        ("nvapi:3".to_string(), GpuClockLimits::Unknown),
+        ("nvapi:4".to_string(), GpuClockLimits::Unknown),
+      ]
+    );
   }
 
   #[tokio::test(flavor = "current_thread")]
@@ -1239,6 +1322,7 @@ mod tests {
       dedicated_memory_kb: None,
       cooler_level: None,
       clocks: GpuClocks::default(),
+      clock_limits: GpuClockLimits::default(),
       source: "ADL".to_string(),
     }
   }

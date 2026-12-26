@@ -7,6 +7,8 @@ pub mod directx;
 #[cfg(feature = "full")]
 pub mod nvapi_provider;
 #[cfg(feature = "full")]
+pub(crate) mod nvml_provider;
+#[cfg(feature = "full")]
 pub mod nzxt_kraken_elite_hid;
 pub mod pawn_io;
 #[cfg(feature = "full")]

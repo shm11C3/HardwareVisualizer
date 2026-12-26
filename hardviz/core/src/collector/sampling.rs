@@ -265,6 +265,7 @@ fn build_gpu_metrics(gpu_samples: &[GpuSample]) -> Vec<GpuMetric> {
       gpu_dedicated_memory_usage_kb: s.dedicated_memory_kb,
       gpu_cooler_level: s.cooler_level,
       gpu_clocks: s.clocks,
+      gpu_clock_limits: s.clock_limits.clone(),
     })
     .collect()
 }
@@ -337,7 +338,7 @@ mod tests {
     ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
     ExternalSensorDeviceAvailability, ExternalSensorDeviceKey, ExternalSensorDeviceKind,
     ExternalSensorDeviceProviderKind, ExternalSensorQuantity, ExternalSensorValue,
-    GpuClocks, MotherboardSensorSample, SensorAvailability,
+    GpuClockLimits, GpuClocks, MotherboardSensorSample, SensorAvailability,
   };
   use crate::platform::traits::{
     ElevatedProcessRun, ElevationAvailability, GpuPlatform, GpuUsageRaw, MemoryPlatform,
@@ -397,6 +398,7 @@ mod tests {
         dedicated_memory_kb: None,
         cooler_level: None,
         clocks: GpuClocks::default(),
+        clock_limits: GpuClockLimits::default(),
         source: "Fake".to_string(),
       }]
     }
@@ -721,6 +723,7 @@ mod tests {
       dedicated_memory_kb: Some(4096.0),
       cooler_level: Some(60),
       clocks: GpuClocks::default(),
+      clock_limits: GpuClockLimits::default(),
       source: "Test".to_string(),
     }
   }

@@ -425,8 +425,8 @@ mod tests {
   use super::*;
   use crate::models::hardware::{CpuInfo, GraphicInfo, MotherboardInfo};
   use hardviz_core::models::{
-    ExternalComponentGuidanceCandidate, GpuClocks, GpuMetric, MotherboardTemperature,
-    OptionalSensorProviderOutcomes, PowerDraw,
+    ExternalComponentGuidanceCandidate, GpuClockLimits, GpuClocks, GpuMetric,
+    MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw,
   };
 
   #[test]
@@ -474,6 +474,7 @@ mod tests {
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
+        gpu_clock_limits: GpuClockLimits::default(),
       }],
       power_draw: PowerDraw { cpu_watts: Some(78.91), ..Default::default() },
       cpu_power_support: Default::default(),

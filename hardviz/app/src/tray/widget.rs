@@ -382,7 +382,7 @@ fn format_state(state: MetricState) -> &'static str {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::{GpuClocks, GpuMetric};
+  use hardviz_core::models::{GpuClockLimits, GpuClocks, GpuMetric};
 
   fn snapshot(cpu_usage: f32, gpus: Vec<GpuMetric>) -> MetricsSnapshot {
     MetricsSnapshot {
@@ -416,6 +416,7 @@ mod tests {
       gpu_dedicated_memory_usage_kb: None,
       gpu_cooler_level: None,
       gpu_clocks: GpuClocks::default(),
+      gpu_clock_limits: GpuClockLimits::default(),
     }
   }
 

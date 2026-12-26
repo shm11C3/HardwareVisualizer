@@ -270,7 +270,7 @@ fn convert_temperature(celsius: f32, unit: &TemperatureUnit) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::GpuClocks;
+  use hardviz_core::models::{GpuClockLimits, GpuClocks};
 
   fn make_metric(gpu_id: &str, name: &str) -> GpuMetric {
     GpuMetric {
@@ -282,6 +282,7 @@ mod tests {
       gpu_dedicated_memory_usage_kb: Some(1024.0),
       gpu_cooler_level: Some(40),
       gpu_clocks: GpuClocks::from_driver_mhz(Some(2610), Some(1188)),
+      gpu_clock_limits: GpuClockLimits::default(),
     }
   }
 
@@ -418,6 +419,7 @@ mod tests {
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
+        gpu_clock_limits: GpuClockLimits::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
@@ -452,6 +454,7 @@ mod tests {
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
+        gpu_clock_limits: GpuClockLimits::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
@@ -486,6 +489,7 @@ mod tests {
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
+        gpu_clock_limits: GpuClockLimits::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
