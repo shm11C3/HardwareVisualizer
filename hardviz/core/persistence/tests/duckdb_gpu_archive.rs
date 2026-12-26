@@ -39,7 +39,7 @@ const SHARED_NAME: &str = "Apple M4 Max";
 /// A name whose bytes a reimplementation could easily truncate.
 const NUL_NAME: &str = "Discrete GPU\0Secondary";
 
-const COLUMNS: [(GpuArchiveColumn, &str); 9] = [
+const COLUMNS: [(GpuArchiveColumn, &str); 15] = [
   (GpuArchiveColumn::UsageAvg, "usage_avg"),
   (GpuArchiveColumn::UsageMax, "usage_max"),
   (GpuArchiveColumn::UsageMin, "usage_min"),
@@ -49,6 +49,12 @@ const COLUMNS: [(GpuArchiveColumn, &str); 9] = [
   (GpuArchiveColumn::DedicatedMemoryAvg, "dedicated_memory_avg"),
   (GpuArchiveColumn::DedicatedMemoryMax, "dedicated_memory_max"),
   (GpuArchiveColumn::DedicatedMemoryMin, "dedicated_memory_min"),
+  (GpuArchiveColumn::CoreClockAvg, "core_clock_avg"),
+  (GpuArchiveColumn::CoreClockMax, "core_clock_max"),
+  (GpuArchiveColumn::CoreClockMin, "core_clock_min"),
+  (GpuArchiveColumn::MemoryClockAvg, "memory_clock_avg"),
+  (GpuArchiveColumn::MemoryClockMax, "memory_clock_max"),
+  (GpuArchiveColumn::MemoryClockMin, "memory_clock_min"),
 ];
 
 /// The columns a finalized archive holds as `UNION(i BIGINT, r DOUBLE)`: the
@@ -191,6 +197,12 @@ async fn seed_through_the_production_writer() {
         dedicated_memory_avg: Some(1024),
         dedicated_memory_max: Some(2048),
         dedicated_memory_min: Some(512),
+        core_clock_avg: Some(1800),
+        core_clock_max: Some(2505),
+        core_clock_min: Some(210),
+        memory_clock_avg: Some(6500),
+        memory_clock_max: Some(7001),
+        memory_clock_min: Some(405),
       },
       instant,
     )
@@ -214,6 +226,12 @@ async fn seed_through_the_production_writer() {
       dedicated_memory_avg: Some(1025),
       dedicated_memory_max: Some(2049),
       dedicated_memory_min: Some(513),
+      core_clock_avg: Some(1800),
+      core_clock_max: Some(2505),
+      core_clock_min: Some(210),
+      memory_clock_avg: Some(6500),
+      memory_clock_max: Some(7001),
+      memory_clock_min: Some(405),
     },
     Utc::now() - Duration::days(1_826),
   )
@@ -622,6 +640,12 @@ async fn write_the_nan_minute(database: &NativeDatabase) -> DateTime<Utc> {
       dedicated_memory_avg: Some(2048),
       dedicated_memory_max: Some(4096),
       dedicated_memory_min: Some(1024),
+      core_clock_avg: Some(1800),
+      core_clock_max: Some(2505),
+      core_clock_min: Some(210),
+      memory_clock_avg: Some(6500),
+      memory_clock_max: Some(7001),
+      memory_clock_min: Some(405),
     };
     let instant = minute + offset;
     gpu_archive::insert(row.clone(), instant).await.unwrap();
@@ -690,6 +714,12 @@ fn parity_row() -> GpuData {
     dedicated_memory_avg: None,
     dedicated_memory_max: Some(0),
     dedicated_memory_min: Some(-1),
+    core_clock_avg: None,
+    core_clock_max: Some(2505),
+    core_clock_min: Some(210),
+    memory_clock_avg: Some(6500),
+    memory_clock_max: Some(7001),
+    memory_clock_min: Some(405),
   }
 }
 

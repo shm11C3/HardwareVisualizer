@@ -165,6 +165,12 @@ pub enum GpuArchiveColumn {
   DedicatedMemoryAvg,
   DedicatedMemoryMax,
   DedicatedMemoryMin,
+  CoreClockAvg,
+  CoreClockMax,
+  CoreClockMin,
+  MemoryClockAvg,
+  MemoryClockMax,
+  MemoryClockMin,
 }
 
 impl GpuArchiveColumn {
@@ -179,20 +185,32 @@ impl GpuArchiveColumn {
       Self::DedicatedMemoryAvg => "dedicated_memory_avg",
       Self::DedicatedMemoryMax => "dedicated_memory_max",
       Self::DedicatedMemoryMin => "dedicated_memory_min",
+      Self::CoreClockAvg => "core_clock_avg",
+      Self::CoreClockMax => "core_clock_max",
+      Self::CoreClockMin => "core_clock_min",
+      Self::MemoryClockAvg => "memory_clock_avg",
+      Self::MemoryClockMax => "memory_clock_max",
+      Self::MemoryClockMin => "memory_clock_min",
     }
   }
 
   pub(crate) fn aggregation(self) -> ArchiveAggregation {
     match self {
-      Self::UsageAvg | Self::TemperatureAvg | Self::DedicatedMemoryAvg => {
-        ArchiveAggregation::Avg
-      }
-      Self::UsageMax | Self::TemperatureMax | Self::DedicatedMemoryMax => {
-        ArchiveAggregation::Max
-      }
-      Self::UsageMin | Self::TemperatureMin | Self::DedicatedMemoryMin => {
-        ArchiveAggregation::Min
-      }
+      Self::UsageAvg
+      | Self::TemperatureAvg
+      | Self::DedicatedMemoryAvg
+      | Self::CoreClockAvg
+      | Self::MemoryClockAvg => ArchiveAggregation::Avg,
+      Self::UsageMax
+      | Self::TemperatureMax
+      | Self::DedicatedMemoryMax
+      | Self::CoreClockMax
+      | Self::MemoryClockMax => ArchiveAggregation::Max,
+      Self::UsageMin
+      | Self::TemperatureMin
+      | Self::DedicatedMemoryMin
+      | Self::CoreClockMin
+      | Self::MemoryClockMin => ArchiveAggregation::Min,
     }
   }
 }
@@ -1080,6 +1098,12 @@ mod tests {
       GpuArchiveColumn::DedicatedMemoryMin.sql(),
       "dedicated_memory_min"
     );
+    assert_eq!(GpuArchiveColumn::CoreClockAvg.sql(), "core_clock_avg");
+    assert_eq!(GpuArchiveColumn::CoreClockMax.sql(), "core_clock_max");
+    assert_eq!(GpuArchiveColumn::CoreClockMin.sql(), "core_clock_min");
+    assert_eq!(GpuArchiveColumn::MemoryClockAvg.sql(), "memory_clock_avg");
+    assert_eq!(GpuArchiveColumn::MemoryClockMax.sql(), "memory_clock_max");
+    assert_eq!(GpuArchiveColumn::MemoryClockMin.sql(), "memory_clock_min");
   }
 
   #[tokio::test]

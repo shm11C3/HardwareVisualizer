@@ -11,9 +11,9 @@ pub async fn insert(
   let pool = db::get_pool().await?;
 
   sqlx::query(
-    "INSERT INTO GPU_DATA_ARCHIVE (gpu_id, gpu_name, usage_avg, usage_max, usage_min, temperature_avg, temperature_max, temperature_min, dedicated_memory_avg, dedicated_memory_max, dedicated_memory_min, timestamp)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-  ).bind(data.gpu_id).bind(data.gpu_name).bind(data.usage_avg).bind(data.usage_max).bind(data.usage_min).bind(data.temperature_avg).bind(data.temperature_max).bind(data.temperature_min).bind(data.dedicated_memory_avg).bind(data.dedicated_memory_max).bind(data.dedicated_memory_min).bind(timestamp).execute(&pool).await?;
+    "INSERT INTO GPU_DATA_ARCHIVE (gpu_id, gpu_name, usage_avg, usage_max, usage_min, temperature_avg, temperature_max, temperature_min, dedicated_memory_avg, dedicated_memory_max, dedicated_memory_min, core_clock_avg, core_clock_max, core_clock_min, memory_clock_avg, memory_clock_max, memory_clock_min, timestamp)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+  ).bind(data.gpu_id).bind(data.gpu_name).bind(data.usage_avg).bind(data.usage_max).bind(data.usage_min).bind(data.temperature_avg).bind(data.temperature_max).bind(data.temperature_min).bind(data.dedicated_memory_avg).bind(data.dedicated_memory_max).bind(data.dedicated_memory_min).bind(data.core_clock_avg).bind(data.core_clock_max).bind(data.core_clock_min).bind(data.memory_clock_avg).bind(data.memory_clock_max).bind(data.memory_clock_min).bind(timestamp).execute(&pool).await?;
 
   Ok(())
 }

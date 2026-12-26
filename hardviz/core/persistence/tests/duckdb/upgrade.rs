@@ -2,13 +2,14 @@
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
 //! through the production conversion against App's own schema definition.
 //!
-//! Production is at version 8. Its first step adds the native-only
+//! Production is at version 9. Its first step adds the native-only
 //! `PROCESS_GPU_STATS` (#2720), its third the two native-only volume
 //! capacity tables (#2948), its fourth the native-only Hardware Change
 //! records (#2543), its fifth the native-only per-band power and fan
-//! rollups (#2543 slice 3), and its sixth the native-only pinned baselines
-//! of the Baseline Periods after Hardware Changes (#2544), and its seventh the
-//! native-only per-minute GPU collection coverage (#3169). A database a version 1 build selected is
+//! rollups (#2543 slice 3), its sixth the native-only pinned baselines
+//! of the Baseline Periods after Hardware Changes (#2544), its seventh the
+//! native-only per-minute GPU collection coverage (#3169), and its eighth the
+//! GPU archive's clocks (#2980). A database a version 1 build selected is
 //! reproduced with [`v1`], the production definition before that step.
 //! Nothing here hand-writes a native file.
 
@@ -42,7 +43,7 @@ const ID_LESS_TABLES: [&str; 8] = [
 
 fn production() -> NativeSchemaDefinition {
   let schema = app_native_schema::get_native_schema();
-  assert_eq!(schema.version, 8);
+  assert_eq!(schema.version, 9);
   assert_eq!(
     schema.native_only_tables,
     &[
@@ -207,17 +208,17 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
 
   assert_eq!(
     upgrade_selected_native_database(&paths, production()).unwrap(),
-    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 8 }
+    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 9 }
   );
 
-  assert_eq!(recorded_version(&fixture.finalized), 8);
+  assert_eq!(recorded_version(&fixture.finalized), 9);
   assert_eq!(
-    inspect_authority(&observe_authority(&paths, 8)),
+    inspect_authority(&observe_authority(&paths, 9)),
     AuthorityState::NativeSelected
   );
   let upgraded_marker: serde_json::Value =
     serde_json::from_slice(&std::fs::read(&paths.marker).unwrap()).unwrap();
-  assert_eq!(upgraded_marker["schema_version"], 8);
+  assert_eq!(upgraded_marker["schema_version"], 9);
   assert_eq!(upgraded_marker["total_rows"], marker.total_rows);
   assert_eq!(count(&fixture.finalized, "PROCESS_STATS"), process_rows);
   assert_eq!(count(&fixture.finalized, "DATA_ARCHIVE"), archive_rows);
@@ -225,6 +226,17 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
     assert_eq!(count(&fixture.finalized, table), 0, "{table}");
   }
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 0);
+  // Version 9 adds the clock columns to the existing GPU archive.
+  assert_eq!(
+    read_only(&fixture.finalized)
+      .query_row(
+        "SELECT count(core_clock_avg) + count(memory_clock_min) FROM GPU_DATA_ARCHIVE",
+        [],
+        |row| row.get::<_, i64>(0),
+      )
+      .unwrap(),
+    0
+  );
   // Records kept before version 3 never read the host writes.
   assert_eq!(
     read_only(&fixture.finalized)
@@ -263,7 +275,7 @@ async fn converting_creates_process_gpu_stats_empty() {
 
   let report = fixture.finalize().await;
 
-  assert_eq!(report.schema_version, 8);
+  assert_eq!(report.schema_version, 9);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert!(
     report
@@ -272,7 +284,7 @@ async fn converting_creates_process_gpu_stats_empty() {
       .all(|table| table.name != NATIVE_ONLY_TABLE)
   );
   assert_eq!(report.total_rows, 4);
-  assert_eq!(recorded_version(&fixture.finalized), 8);
+  assert_eq!(recorded_version(&fixture.finalized), 9);
   for table in ID_LESS_TABLES {
     assert_eq!(count(&fixture.finalized, table), 0, "{table}");
   }
@@ -315,7 +327,7 @@ async fn reconciliation_leaves_native_only_rows_alone() {
 
   let (report, _verified) = fixture.try_reconcile().await.unwrap();
 
-  assert_eq!(report.schema_version, 8);
+  assert_eq!(report.schema_version, 9);
   assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
   assert_eq!(report.total_rows, finalized.total_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 1);

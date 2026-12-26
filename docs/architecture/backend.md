@@ -383,9 +383,10 @@ log small without paying the cost of the engine's own threshold checkpoint
 landing mid-write.
 
 Hardware Archive rows summarize one-minute windows of CPU, memory, GPU, and
-process metrics, including available CPU and GPU temperatures and
-platform-reported CPU, GPU, ANE, and package power draw. Missing temperature
-and power readings remain unavailable rather than becoming zero. The
+process metrics, including available CPU and GPU temperatures, per-GPU core and
+memory clocks, and platform-reported CPU, GPU, ANE, and package power draw.
+Missing temperature, clock and power readings remain unavailable rather than
+becoming zero. The
 Hardware Archive Retention Period is controlled by
 `hardwareArchive.retentionDays`. The key is written only for a value the user
 chose; when it is absent, the default for the current database authority is

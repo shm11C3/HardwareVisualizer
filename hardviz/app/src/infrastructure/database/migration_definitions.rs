@@ -499,5 +499,19 @@ pub fn get_migrations() -> Vec<SchemaMigration> {
         CREATE INDEX IF NOT EXISTS idx_gpu_data_archive_timestamp ON GPU_DATA_ARCHIVE(timestamp);
       "#,
     },
+    SchemaMigration {
+      version: 26,
+      description: "add_gpu_data_archive_clocks",
+      // The minute's core and memory clocks in MHz (#2980). Rows recorded
+      // before this version keep NULL, as does a minute without a reading.
+      sql: r#"
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_avg INTEGER;
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_max INTEGER;
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_min INTEGER;
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_avg INTEGER;
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_max INTEGER;
+        ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_min INTEGER;
+      "#,
+    },
   ]
 }

@@ -83,6 +83,12 @@ async fn production_archive_writers_create_copyable_fractional_cells() {
       dedicated_memory_avg: Some(1024),
       dedicated_memory_max: Some(2048),
       dedicated_memory_min: Some(512),
+      core_clock_avg: Some(1800),
+      core_clock_max: Some(2505),
+      core_clock_min: Some(210),
+      memory_clock_avg: Some(6500),
+      memory_clock_max: Some(7001),
+      memory_clock_min: Some(405),
     },
     timestamp,
   )
@@ -126,7 +132,7 @@ async fn production_archive_writers_create_copyable_fractional_cells() {
       .await
       .unwrap();
   assert_eq!(report.tables.len(), 17);
-  assert_eq!(report.total_rows, 27);
+  assert_eq!(report.total_rows, 28);
   assert_eq!(logical_content_hash(&source).await, source_hash);
   let connection = readonly_candidate(&destination);
   let hardware: (String, f64, f64, String) = connection
@@ -654,15 +660,15 @@ async fn count_all_rows(pool: &SqlitePool) -> u64 {
       .unwrap();
     total += u64::try_from(count).unwrap();
   }
-  assert_eq!(total, 562);
+  assert_eq!(total, 563);
   total
 }
 
 fn assert_report(report: &CandidateReport, rows: u64, destination: &Path) {
   assert_eq!(report.candidate_database_path, destination);
   assert_eq!(report.snapshot_kind, "immutable_source_snapshot");
-  assert_eq!(report.source_migration_max_version, 25);
-  assert_eq!(report.source_migration_count, 25);
+  assert_eq!(report.source_migration_max_version, 26);
+  assert_eq!(report.source_migration_count, 26);
   assert_eq!(report.tables.len(), 17);
   assert_eq!(report.total_rows, rows);
   assert!(report.candidate_bytes > 0);
