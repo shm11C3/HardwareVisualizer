@@ -46,6 +46,16 @@ system logger can supply this evidence:
   A later run at about 800,000 events per second lost none, so the cause is
   unknown.
 
+PresentMon 2.6.1, which reads the same frame events, ran unelevated against a
+Direct3D 11 test window that logged its own present times (RTX 5080):
+
+- **Timing:** at 59 to 112 frames per second, the 95th percentile frame-time
+  error was at most 0.002 ms, and every deliberate 50 ms stall was found.
+- **Loss:** at about 6,700 frames per second its default event buffer
+  overflowed. About 30% of those frames were missing, and in one of two runs
+  so were 116 earlier frames recorded at normal speed.
+- **Cleanup:** stopping PresentMon by force left its trace session running.
+
 ## Decision
 
 1. **The existing service owns every capture session.** Scheduler, disk and
@@ -111,6 +121,8 @@ Analysis reports that capture is unavailable and other monitoring continues.
   machine and with real benchmarks and games. The compute result is at the 2%
   budget proposed in #3215, not clearly within it.
 - Timing, loss and overhead on more than one machine.
-- Frame capture compared with a reference tool, and the anti-cheat
-  compatibility check in #3215.
+- Frame capture with other graphics APIs, GPUs, frame generation and real
+  games, and the anti-cheat compatibility check in #3215.
+- A choice between using PresentMon and parsing the frame events in the
+  service.
 - Access results from an account outside Performance Log Users.
