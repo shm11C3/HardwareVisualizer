@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -58,6 +58,7 @@ export const DatabaseConversionPromptDialog = ({
   onPendingChange,
 }: DatabaseConversionPromptDialogProps) => {
   const { t } = useTranslation();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const conversion = useDatabaseConversion();
   const [noticeShown, , noticeShownPending] =
     useDatabaseConversionNoticeShown();
@@ -147,9 +148,21 @@ export const DatabaseConversionPromptDialog = ({
 
   return (
     <AlertDialog open={open && !deferred}>
-      <AlertDialogContent className="max-h-[85vh] overflow-y-auto text-foreground">
+      {/* Radix moves focus only to an AlertDialogCancel, and this required step
+          has none. Without this, focus stays on the app behind the dialog. */}
+      <AlertDialogContent
+        className="max-h-[85vh] overflow-y-auto text-foreground"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          titleRef.current?.focus();
+        }}
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle>
+          <AlertDialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="outline-none"
+          >
             {t(
               isConverted
                 ? "databaseConversionPrompt.completedTitle"

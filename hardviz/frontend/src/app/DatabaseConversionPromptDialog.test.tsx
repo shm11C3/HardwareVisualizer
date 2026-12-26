@@ -230,6 +230,16 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
+  it("moves keyboard focus onto its title whenever it opens", () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    const { rerender } = render(<DatabaseConversionPromptDialog />);
+    expect(screen.getByText("databaseConversionPrompt.title")).toHaveFocus();
+
+    rerender(<DatabaseConversionPromptDialog deferred />);
+    rerender(<DatabaseConversionPromptDialog />);
+    expect(screen.getByText("databaseConversionPrompt.title")).toHaveFocus();
+  });
+
   it("puts Continue for Now and Try Again in the same footer row after a failure", () => {
     mockState = { kind: "sqliteAuthoritative" };
     const { rerender } = render(<DatabaseConversionPromptDialog />);

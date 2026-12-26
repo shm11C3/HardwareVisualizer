@@ -185,6 +185,12 @@ test.describe("database conversion app-root prompt dialog", () => {
     const convertButton = dialog.getByRole("button", { name: "Convert Now" });
     await expect(convertButton).toBeVisible();
     await expect(dialog.getByRole("button")).toHaveCount(1);
+    // Keyboard focus starts inside and cannot tab out to the app behind.
+    await expect(dialog.getByText("Database update required")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(convertButton).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(convertButton).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
     await saveCapture(page, "database-conversion-prompt-dialog");
