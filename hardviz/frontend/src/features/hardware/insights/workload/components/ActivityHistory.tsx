@@ -49,7 +49,7 @@ export const ActivityHistory = ({
           value={String(day.date)}
           data-testid="activity-day"
         >
-          <AccordionTrigger className="gap-4 text-left">
+          <AccordionTrigger className="min-w-0 gap-4 text-left">
             <span className="flex min-w-0 flex-1 items-baseline gap-3">
               <span className="shrink-0">{formatDay(day.date)}</span>
               <span className="shrink-0 text-sm font-normal text-muted-foreground">
