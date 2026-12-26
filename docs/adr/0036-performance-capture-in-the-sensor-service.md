@@ -72,14 +72,18 @@ Direct3D 11 test window that logged its own present times (RTX 5080):
   was not investigated.
 
 A throwaway service then started PresentMon as LocalService on the same machine,
-with one run of each case:
+with one or two runs of each case:
 
 - **Privilege:** it captured a normal window and one running as administrator,
   also after every privilege except `SeChangeNotifyPrivilege` was removed.
-- **Selection:** by executable name it captured processes that started during
-  the recording, but nothing from windows that were already open. By PID it
-  captured those too. PresentMon cannot open another account's process to read
-  its name, so it lists the process as `<unknown>`.
+- **PresentMon's filters:** by executable name it captured nothing from
+  processes that existed before its trace session, even by 10 ms, because it
+  cannot open another account's process to read its name. It accepts one PID,
+  and with a PID it ignores every other process, even when a name is also given.
+- **Selection in the service:** without a filter, the service looked up each new
+  PID itself and kept the rows of the matching executable. This captured windows
+  that were already open, that opened later, and all 12 opened around the start
+  in each of two recordings. By name PresentMon captured 7 and 6 of 12.
 - **Endings:** the service removed the trace session after a normal stop and
   after PresentMon was killed. When the service was killed, PresentMon ended
   with it, but the trace session stayed until the next start removed it.
@@ -112,11 +116,12 @@ that already exists can still be used. We have not tested this.
    of other users' processes is reported only as an unnamed total.
 4. **Recording can start before the application does.** The target is then an
    executable name, and the service applies the ownership check to each
-   matching process when it appears. PresentMon's own name filter does not find
-   processes that are already running, so the service finds those itself and
-   selects them by PID. If Windows refuses a session, the capture is reported
-   as refused, with advice to start recording before launching the application.
-   The service does not keep an idle session to avoid the refusal.
+   matching process when it appears. PresentMon runs without a process filter.
+   The service looks up each process in its output, keeps the rows of processes
+   that pass the check and discards all others at once. If Windows refuses a
+   session, the capture is reported as refused, with advice to start recording
+   before launching the application. The service does not keep an idle session
+   to avoid the refusal.
 5. **Anti-cheat support is claimed per tested game.** Other games with
    anti-cheat are shown as untested. The product does not hide its capture from
    anti-cheat software or try to bypass it.
@@ -196,6 +201,12 @@ an explicit user action.
 - PresentMon reports lost events only through `--track_etw_status`, which its
   help does not list. An update can remove it, and loss must never be shown as
   zero when it is unknown.
+- PresentMon's output covers every program that draws, so rows of other programs
+  reach the service before it discards them. Those programs also share
+  PresentMon's buffer, and a very fast one could cause loss during the target's
+  recording.
+- Rows arrive about a second after the frame. A process that exits before its
+  first row arrives cannot be checked, so its rows are discarded.
 - With anti-cheat that refuses new sessions, a user who forgets to record first
   must restart the game. Recordings started before launch include startup and
   loading, which analysis must be able to exclude.
@@ -217,9 +228,10 @@ an explicit user action.
 - PresentMon started as LocalService by the installed service, with its output
   read through a pipe, including for an elevated target. The throwaway service
   does not meet this.
-- Target selection when a matching process is already running, when several
-  match, and when one starts while the recording is starting. PresentMon accepts
-  one PID, and combining it with a name is untested.
+- The ownership check on selected processes, including a process that exits
+  early and a reused PID. The throwaway service compared only the executable
+  name.
+- The cost of reading PresentMon's output for every program.
 - The anti-cheat compatibility check in #3215, including whether scheduler
   sessions are refused too.
 - Access results from an account outside Performance Log Users.
