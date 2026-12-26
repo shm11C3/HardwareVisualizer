@@ -14,14 +14,17 @@ const flows = vi.hoisted(() => {
   const names = ["close", "guidance", "conversion", "nsis"] as const;
   const state = {} as Record<(typeof names)[number], Flow>;
   const listeners = new Set<() => void>();
+  const deferred: Partial<Record<(typeof names)[number], boolean>> = {};
   const stubFor = async (
     name: "close" | "guidance" | "conversion" | "nsis",
   ) => {
     const { useLayoutEffect, useSyncExternalStore } = await import("react");
     return function flowStub({
+      deferred: isDeferred,
       onRequestChange,
       onPendingChange,
     }: {
+      deferred?: boolean;
       onRequestChange?: (requested: boolean) => void;
       onPendingChange?: (pending: boolean) => void;
     }) {
@@ -32,6 +35,9 @@ const flows = vi.hoisted(() => {
         },
         () => state[name],
       );
+      useLayoutEffect(() => {
+        deferred[name] = isDeferred === true;
+      }, [isDeferred]);
       useLayoutEffect(
         () => onRequestChange?.(flow.requested),
         [flow.requested, onRequestChange],
@@ -47,6 +53,7 @@ const flows = vi.hoisted(() => {
   return {
     stubFor,
     state,
+    deferred,
     listeners,
     reset: () => {
       for (const name of names)
@@ -124,6 +131,41 @@ const consentDialog = () =>
   });
 const setFlow = (...args: Parameters<typeof flows.set>) =>
   act(() => flows.set(...args));
+
+describe("StartupDialogs close request", () => {
+  beforeEach(() => {
+    flows.reset();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("interrupts the required conversion, which returns once it is answered", () => {
+    flows.set("conversion", { requested: true });
+    render(<Harness />);
+    expect(flows.deferred.conversion).toBe(false);
+
+    setFlow("close", { requested: true });
+    expect(flows.deferred.close).toBe(false);
+    expect(flows.deferred.conversion).toBe(true);
+
+    setFlow("close", { requested: false });
+    expect(flows.deferred.close).toBe(true);
+    expect(flows.deferred.conversion).toBe(false);
+  });
+
+  it.each(["guidance", "nsis"] as const)(
+    "still waits for the %s flow, which the user can dismiss",
+    (name) => {
+      flows.set(name, { requested: true });
+      render(<Harness />);
+
+      setFlow("close", { requested: true });
+      expect(flows.deferred[name]).toBe(false);
+      expect(flows.deferred.close).toBe(true);
+    },
+  );
+});
 
 describe("StartupDialogs consent arbitration", () => {
   beforeEach(() => {

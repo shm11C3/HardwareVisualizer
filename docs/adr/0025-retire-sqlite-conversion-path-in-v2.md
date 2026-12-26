@@ -17,6 +17,16 @@ that change and does not include it. The explicit conversion flow shipped in
 PR #2220 (merged). The rest of this record, including the removal plan and
 its remaining preconditions, is unchanged.
 
+Status update (2026-12-26): the "Later" precondition below is closed by making
+the conversion required in 1.x. An install that is still on SQLite is asked to
+convert when its window opens, whether or not Insights recording is on, and an
+earlier "Later" no longer counts. The user still starts the conversion
+explicitly. Cancelling leads only to another attempt; a conversion that failed
+or could not start can be passed for that launch, so a fault such as a full
+disk does not lock the user out of the application, and the next launch asks
+again. An unconverted archive can therefore still exist when v2.0.0 ships, and
+the updater split and the detector below stay necessary.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are
@@ -114,9 +124,8 @@ Removal waits for each of these, all in 1.x:
 
 - A fresh install creates a native database directly
   ([#2191](https://github.com/shm11C3/HardwareVisualizer/issues/2191)).
-- The "Later" path is closed one way or the other: either conversion becomes
-  required in a 1.x release, or the v2.0.0 notes state plainly that unconverted
-  history is not carried forward. This is still open and belongs with #2136.
+- The "Later" path is closed: conversion is required in a 1.x release (see the
+  2026-12-26 status update above).
 - An explicit **Remove recovery copy** action for the `.retired` SQLite file has
   shipped, because v2.0.0 will no longer explain where that file came from.
 - The release process names the bridge release and protects it from deletion.

@@ -127,10 +127,7 @@ test.describe("storage insight volume capacity", () => {
   });
 
   test("says capacity history needs the native database", async ({ page }) => {
-    await openStorageTab(
-      page,
-      "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
-    );
+    await openStorageTab(page, "/?databaseConversion=actionRequired");
     const notice = page.getByTestId("volume-capacity-needs-native-database");
 
     await expect(notice).toContainText(

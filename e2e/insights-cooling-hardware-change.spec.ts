@@ -314,12 +314,9 @@ test.describe("cooling hardware changes", () => {
   });
 
   test("recording needs the native database", async ({ page }) => {
-    // The conversion prompt would cover the shell; this capture is about
-    // the Cooling view behind it.
-    await openCoolingTab(
-      page,
-      "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
-    );
+    // SQLite after a failed conversion; the required conversion dialog
+    // covers the app in `sqliteAuthoritative`.
+    await openCoolingTab(page, "/?databaseConversion=actionRequired");
 
     await expect(
       page.getByTestId("hardware-change-needs-native-database"),

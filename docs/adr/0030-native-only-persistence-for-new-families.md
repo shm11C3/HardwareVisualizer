@@ -32,8 +32,9 @@ Two facts limit who an engine-specific feature reaches:
 
 - A fresh install creates and selects a native database directly and never
   starts on SQLite.
-- An existing install stays on SQLite until its user starts the conversion from
-  Settings (#2136). Nothing converts it automatically.
+- An existing install stays on SQLite until its user starts the conversion
+  (#2136). Nothing converts it automatically. Since 2026-12-26 the application
+  requires that step at launch (ADR 0025).
 
 ## Decision
 
@@ -85,9 +86,9 @@ Two facts limit who an engine-specific feature reaches:
   schema upgrade (decision 7) and the conversion change (decision 5). Later
   native-only tables reuse both.
 - Existing installs that have not converted do not get native-only features
-  until their user converts. Because conversion only starts from a Settings
-  action, this may be most installs that upgraded from v1.10 or earlier. The
-  unavailable state should say why the feature is missing and where to convert.
+  until their user converts, from the required launch dialog or from Settings.
+  The unavailable state should say why the feature is missing and where to
+  convert.
 - New features become a reason to convert. That supports ADR 0025's removal plan
   without making conversion automatic.
 - The dispatch boundary gains an answer meaning "this family exists only on the
