@@ -56,3 +56,4 @@ ADR status describes decision maturity, not implementation or release status.
 - [0033 Split Core into a Base Crate and Feature Crates](0033-split-core-into-base-and-feature-crates.md)
 - [0034 Baseline Periods After Hardware Changes](0034-baseline-periods-after-hardware-changes.md)
 - [0035 Performance Analysis as a Sidebar Destination](0035-performance-analysis-destination.md)
+- [0036 Performance Capture in the Windows Sensor Service](0036-performance-capture-in-the-sensor-service.md)
