@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::net::IpAddr;
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::thread;
 use std::time::Duration;
 use wmi::WMIConnection;
@@ -31,6 +31,8 @@ pub(crate) struct Win32PhysicalMemoryType {
   #[serde(rename = "SMBIOSMemoryType")]
   pub(crate) smbios_memory_type: Option<u32>,
 }
+
+const DEFAULT_NAMESPACE: &str = "ROOT\\CIMV2";
 
 type QueryResult<T> = Result<Vec<T>, String>;
 
@@ -71,7 +73,35 @@ impl<T> SingleFlightQuery<T> {
       }
     }
   }
+
+  /// Like [`Self::run`], for values that change while the app runs: an answer
+  /// that arrived while no caller was waiting may be old by now, so it is
+  /// dropped. An answer that arrives during this wait is returned even when an
+  /// earlier call started the worker; dropping it too would leave a WMI that
+  /// always needs longer than `timeout` without any answer.
+  fn run_current(
+    &self,
+    start: impl FnOnce() -> Receiver<QueryResult<T>>,
+    timeout: Duration,
+  ) -> QueryResult<T> {
+    {
+      let mut pending = lock_unpoisoned(&self.pending);
+      if pending
+        .as_ref()
+        .is_some_and(|late| !matches!(late.try_recv(), Err(TryRecvError::Empty)))
+      {
+        *pending = None;
+      }
+    }
+    self.run(start, timeout)
+  }
 }
+
+/// How long a hardware inventory query waits for WMI. Without a limit, one
+/// hung query kept the whole inventory from loading (#1937). The value is a
+/// generous choice, not a measured one: giving up early hides hardware that a
+/// slow machine would still have reported.
+const INVENTORY_QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 static PHYSICAL_MEMORY_TYPE_QUERY: SingleFlightQuery<Win32PhysicalMemoryType> =
   SingleFlightQuery::new();
@@ -108,14 +138,25 @@ pub async fn query_memory_info() -> Result<MemoryInfo, String> {
 /// The memory module and memory array rows `query_memory_info` reads.
 type MemoryTables = (Vec<Win32PhysicalMemory>, Vec<Win32PhysicalMemoryArray>);
 
+static MEMORY_MODULE_QUERY: SingleFlightQuery<Win32PhysicalMemory> =
+  SingleFlightQuery::new();
+static MEMORY_ARRAY_QUERY: SingleFlightQuery<Win32PhysicalMemoryArray> =
+  SingleFlightQuery::new();
+
 /// Run both WMI queries. Each waits for its worker thread's result.
 fn query_memory_tables() -> Result<MemoryTables, String> {
-  let physical_memory = wmi_query_in_thread(
-    "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
-      .to_string(),
+  let physical_memory = MEMORY_MODULE_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
+          .into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
-  let physical_memory_array = wmi_query_in_thread(
-    "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".to_string(),
+  let physical_memory_array = MEMORY_ARRAY_QUERY.run(
+    || spawn_wmi_query("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".into()),
+    INVENTORY_QUERY_TIMEOUT,
   )?;
   Ok((physical_memory, physical_memory_array))
 }
@@ -181,9 +222,17 @@ struct NetworkAdapterConfiguration {
   default_ip_gateway: Option<Vec<String>>,
 }
 
+static NETWORK_ADAPTER_QUERY: SingleFlightQuery<NetworkAdapterConfiguration> =
+  SingleFlightQuery::new();
+
 pub fn query_network_info() -> Result<Vec<NetworkInfo>, String> {
-  let results: Vec<NetworkAdapterConfiguration> = wmi_query_in_thread(
-    "SELECT Description, MACAddress, IPAddress, IPSubnet, DefaultIPGateway FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE".to_string(),
+  let results = NETWORK_ADAPTER_QUERY.run_current(
+    || {
+      spawn_wmi_query(
+        "SELECT Description, MACAddress, IPAddress, IPSubnet, DefaultIPGateway FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
   log_debug!(
@@ -289,7 +338,10 @@ struct Win32OperatingSystem {
 
 /// Called by the disposable core worker so WMI shares that pass's deadline and in-flight limit.
 pub(crate) fn query_windows_11_client() -> Result<bool, String> {
-  let systems = query_wmi("SELECT BuildNumber, ProductType FROM Win32_OperatingSystem")?;
+  let systems = query_wmi(
+    DEFAULT_NAMESPACE,
+    "SELECT BuildNumber, ProductType FROM Win32_OperatingSystem",
+  )?;
   Ok(is_windows_11_client(&systems))
 }
 
@@ -313,17 +365,29 @@ struct Win32Bios {
   release_date: Option<String>,
 }
 
+static BASEBOARD_QUERY: SingleFlightQuery<Win32BaseBoard> = SingleFlightQuery::new();
+static BIOS_QUERY: SingleFlightQuery<Win32Bios> = SingleFlightQuery::new();
+
 ///
 /// ## Get motherboard and BIOS information
 ///
 pub fn query_motherboard_info() -> Result<MotherboardInfo, String> {
-  let baseboards: Vec<Win32BaseBoard> = wmi_query_in_thread(
-    "SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard"
-      .to_string(),
+  let baseboards = BASEBOARD_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
-  let bios_list: Vec<Win32Bios> = wmi_query_in_thread(
-    "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS".to_string(),
+  let bios_list = BIOS_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
   let board = baseboards
@@ -359,43 +423,54 @@ fn format_wmi_datetime(s: &str) -> Option<String> {
   ))
 }
 
-///
-/// ## Execute WMI query in separate thread
-///
-fn wmi_query_in_thread<T>(query: String) -> Result<Vec<T>, String>
+/// Run `query` in `namespace` and wait for its answer, however long WMI takes.
+/// The storage queries use it: giving up on a disk list makes them fall back
+/// to devices without a serial number, which would be recorded under another
+/// Storage Health device id.
+#[cfg(feature = "full")]
+pub(super) fn wmi_query_in_namespace<T>(
+  namespace: &'static str,
+  query: &'static str,
+) -> QueryResult<T>
 where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
+  T: DeserializeOwned + Send + 'static,
 {
-  spawn_wmi_query(query)
+  spawn_wmi_query_in_namespace(namespace, query.to_string())
     .recv()
-    .map_err(|_| "Failed to receive data from thread".to_string())?
+    .map_err(|_| "Failed to receive WMI query result".to_string())?
 }
 
-fn spawn_wmi_query<T>(query: String) -> Receiver<Result<Vec<T>, String>>
+fn spawn_wmi_query<T>(query: String) -> Receiver<QueryResult<T>>
 where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
+  T: DeserializeOwned + Send + 'static,
 {
-  type ResultChannel<T> = Result<Vec<T>, String>;
-  type SenderChannel<T> = Sender<ResultChannel<T>>;
-  type ReceiverChannel<T> = Receiver<ResultChannel<T>>;
+  spawn_wmi_query_in_namespace(DEFAULT_NAMESPACE, query)
+}
 
-  let (tx, rx): (SenderChannel<T>, ReceiverChannel<T>) = channel();
+fn spawn_wmi_query_in_namespace<T>(
+  namespace: &'static str,
+  query: String,
+) -> Receiver<QueryResult<T>>
+where
+  T: DeserializeOwned + Send + 'static,
+{
+  let (tx, rx) = channel();
 
   // Spawn separate thread to execute WMI query
   thread::spawn(move || {
     // The optional identity consumer may shut down before WMI returns.
-    let _ = tx.send(query_wmi(&query));
+    let _ = tx.send(query_wmi(namespace, &query));
   });
 
   rx
 }
 
-fn query_wmi<T: DeserializeOwned>(query: &str) -> Result<Vec<T>, String> {
-  let connection = WMIConnection::new()
-    .map_err(|e| format!("Failed to create WMI connection: {e:?}"))?;
+fn query_wmi<T: DeserializeOwned>(namespace: &str, query: &str) -> QueryResult<T> {
+  let connection = WMIConnection::with_namespace_path(namespace)
+    .map_err(|e| format!("Failed to create WMI connection for {namespace}: {e:?}"))?;
   connection
     .raw_query(query)
-    .map_err(|e| format!("Failed to execute query: {e:?}"))
+    .map_err(|e| format!("Failed to execute WMI query in {namespace}: {e:?}"))
 }
 
 ///
@@ -682,6 +757,38 @@ mod single_flight_query_tests {
     sender.send(Ok(vec![24])).unwrap();
     let second = query.run(|| panic!("a second worker was started"), WAIT);
     assert_eq!(second, Ok(vec![24]));
+  }
+
+  #[test]
+  fn a_late_answer_is_not_returned_as_a_current_value() {
+    let query = SingleFlightQuery::<u32>::new();
+    let (late_sender, receiver) = channel();
+    let mut receiver = Some(receiver);
+    assert!(
+      query
+        .run_current(|| receiver.take().unwrap(), WAIT)
+        .is_err()
+    );
+
+    late_sender.send(Ok(vec![1])).unwrap();
+    let (sender, receiver) = channel();
+    sender.send(Ok(vec![2])).unwrap();
+    assert_eq!(query.run_current(|| receiver, WAIT), Ok(vec![2]));
+  }
+
+  #[test]
+  fn a_current_value_query_waits_for_a_worker_that_is_still_running() {
+    let query = SingleFlightQuery::<u32>::new();
+    let (_sender, receiver) = channel();
+    let mut receiver = Some(receiver);
+    assert!(
+      query
+        .run_current(|| receiver.take().unwrap(), WAIT)
+        .is_err()
+    );
+
+    let second = query.run_current(|| panic!("a second worker was started"), WAIT);
+    assert!(second.is_err());
   }
 
   #[test]
