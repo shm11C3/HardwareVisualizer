@@ -177,6 +177,58 @@
   animation-play-state: paused;
 }
 
+/* === Horizontal scroll fade ==========================
+  - Fades the edge of a horizontal scroller that has more
+    content beyond it; an edge scrolled to its end stays sharp
+  - The scroll position drives it, so it is not motion and
+    prefers-reduced-motion does not apply
+  - A WebView without scroll-driven animations keeps sharp
+    edges                                              */
+@property --scroll-fade-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-left {
+  from {
+    --scroll-fade-left: 0px;
+  }
+  to {
+    --scroll-fade-left: 1.5rem;
+  }
+}
+@keyframes scroll-fade-right {
+  from {
+    --scroll-fade-right: 1.5rem;
+  }
+  to {
+    --scroll-fade-right: 0px;
+  }
+}
+@utility scroll-fade-x {
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--scroll-fade-left),
+      black calc(100% - var(--scroll-fade-right)),
+      transparent
+    );
+    animation:
+      scroll-fade-left linear both,
+      scroll-fade-right linear both;
+    animation-timeline: scroll(self x);
+    animation-range:
+      0 1.5rem,
+      calc(100% - 1.5rem) 100%;
+  }
+}
+
 /*
   The default border color has changed to `currentColor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
