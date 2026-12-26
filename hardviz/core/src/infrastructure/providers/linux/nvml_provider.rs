@@ -93,11 +93,16 @@ impl NvidiaReadings {
   }
 }
 
+/// The NVML library is not installed, as with the nouveau driver, so there is
+/// no path to any NVML reading. Every other failure can pass and is retried.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NvmlNotInstalled;
+
 /// Look up only the positively identified NVIDIA functions requested by the collector.
 pub(crate) async fn sample(
   pci_addresses: Vec<String>,
   pci_only_addresses: &[String],
-) -> HashMap<String, NvidiaReadings> {
+) -> Result<HashMap<String, NvidiaReadings>, NvmlNotInstalled> {
   let pci = Path::new(PCI_SYSFS);
   let pci_only_addresses: Vec<_> = pci_only_addresses
     .iter()
@@ -105,22 +110,22 @@ pub(crate) async fn sample(
     .cloned()
     .collect();
   if pci_addresses.is_empty() && pci_only_addresses.is_empty() {
-    return HashMap::new();
+    return Ok(HashMap::new());
   }
 
   // In the opt-in MPS view, multiple locality domains can share a physical
   // PCI address. NVML returns the first domain's handle and memory readings.
   let mps_enumeration = std::env::var("NVML_MPS_DEVICE_ENUMERATION").ok();
   if !physical_nvml_view(mps_enumeration.as_deref()) {
-    return HashMap::new();
+    return Ok(HashMap::new());
   }
   let deadline = Instant::now() + NVML_WAIT_BUDGET;
-  let Some(nvml) = initialized_nvml(deadline).await else {
-    return HashMap::new();
+  let Some(nvml) = initialized_nvml(deadline).await? else {
+    return Ok(HashMap::new());
   };
   let mut addresses = pci_addresses;
   addresses.extend(pci_only_addresses.iter().cloned());
-  DEVICE_WORKERS
+  let readings = DEVICE_WORKERS
     .sample(addresses, deadline, move |address| {
       read_if_active(
         address,
@@ -149,30 +154,54 @@ pub(crate) async fn sample(
         },
       )
     })
-    .await
+    .await;
+  Ok(readings)
 }
 
-async fn initialized_nvml(deadline: Instant) -> Option<&'static Nvml> {
+/// The shared NVML session, or `None` while it is not ready yet.
+async fn initialized_nvml(
+  deadline: Instant,
+) -> Result<Option<&'static Nvml>, NvmlNotInstalled> {
   static NVML: OnceLock<Nvml> = OnceLock::new();
   static INITIALIZING: Semaphore = Semaphore::const_new(1);
   if let Some(nvml) = NVML.get() {
-    return Some(nvml);
+    return Ok(Some(nvml));
   }
-  let permit = INITIALIZING.try_acquire().ok()?;
+  let Ok(permit) = INITIALIZING.try_acquire() else {
+    return Ok(None);
+  };
   if let Some(nvml) = NVML.get() {
-    return Some(nvml);
+    return Ok(Some(nvml));
   }
   let (sender, receiver) = oneshot::channel();
-  thread::Builder::new()
+  let spawned = thread::Builder::new()
     .name("nvml-init".into())
     .spawn(move || {
       // Keep a late success for later cycles and let a failed init retry.
-      let nvml = Nvml::init().ok().map(|nvml| NVML.get_or_init(|| nvml));
+      let nvml =
+        ready_nvml(Nvml::init()).map(|nvml| nvml.map(|nvml| NVML.get_or_init(|| nvml)));
       drop(permit);
       let _ = sender.send(nvml);
-    })
-    .ok()?;
-  timeout_at(deadline, receiver).await.ok()?.ok()?
+    });
+  if spawned.is_err() {
+    return Ok(None);
+  }
+  match timeout_at(deadline, receiver).await {
+    Ok(Ok(nvml)) => nvml,
+    // Still initializing, or the thread ended without an answer.
+    Ok(Err(_)) | Err(_) => Ok(None),
+  }
+}
+
+/// Tell a missing NVML library apart from an initialization that can still
+/// succeed on a later cycle.
+fn ready_nvml(init: Result<Nvml, NvmlError>) -> Result<Option<Nvml>, NvmlNotInstalled> {
+  match init {
+    Ok(nvml) => Ok(Some(nvml)),
+    // The wrapper reports this only when it cannot open the library.
+    Err(NvmlError::LibloadingError(_)) => Err(NvmlNotInstalled),
+    Err(_) => Ok(None),
+  }
 }
 
 fn physical_nvml_view(mps_enumeration: Option<&str>) -> bool {
@@ -522,6 +551,18 @@ mod tests {
     assert!(samples.is_empty());
     assert_eq!(STARTED.load(Ordering::Relaxed), DEVICE_WORKER_LIMIT);
     drop(release);
+  }
+
+  #[test]
+  fn only_a_missing_library_means_nvml_is_not_installed() {
+    let missing = Nvml::builder()
+      .lib_path("libhardviz-no-such-nvml.so.1".as_ref())
+      .init();
+    assert!(matches!(ready_nvml(missing), Err(NvmlNotInstalled)));
+
+    for transient in [NvmlError::DriverNotLoaded, NvmlError::Unknown] {
+      assert!(matches!(ready_nvml(Err(transient)), Ok(None)));
+    }
   }
 
   #[test]
