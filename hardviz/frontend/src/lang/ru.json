@@ -456,7 +456,20 @@
         "fan": "вент. {{value}}%",
         "gpuCoreClock": "ядро {{value}} МГц",
         "gpuMemoryClock": "память {{value}} МГц",
-        "gpuClockUnsupported": "частоты не поддерживаются"
+        "gpuClockUnsupported": "частоты не поддерживаются",
+        "gpuClockLimit": "ограничение частот: {{reasons}}",
+        "gpuClockLimitNone": "частоты не ограничены",
+        "gpuClockLimitUnsupported": "причины ограничения частот не поддерживаются",
+        "gpuClockLimitReasons": {
+          "powerLimit": "лимит мощности",
+          "thermal": "лимит температуры",
+          "hardwareSlowdown": "аппаратное замедление",
+          "voltageReliability": "лимит напряжения/надёжности",
+          "clockSetting": "настройка частот",
+          "syncBoost": "Sync Boost",
+          "idle": "простой",
+          "other": "другое"
+        }
       }
     },
     "usage": {

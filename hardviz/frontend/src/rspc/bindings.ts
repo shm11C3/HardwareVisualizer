@@ -1173,6 +1173,8 @@ export type FanSpeedStatus = "active" | "inactive" | "invalid";
 
 export type GpuArchiveDataType = "usage" | "temp" | "dedicatedMemory";
 
+export type GpuClockLimitReason = "powerLimit" | "thermal" | "hardwareSlowdown" | "voltageReliability" | "clockSetting" | "syncBoost" | "idle" | "other";
+
 export type GpuMemoryUsage = {
 	inUseBytes: string | null,
 	allocBytes: string | null,
@@ -1190,6 +1192,9 @@ export type GpuMonitorData = {
 	gpuCoreClockMhz: number | null,
 	gpuMemoryClockMhz: number | null,
 	gpuClockSupport: SensorSupport,
+	// What limits the clocks now. Empty is "nothing" only when supported.
+	gpuClockLimitReasons: GpuClockLimitReason[],
+	gpuClockLimitSupport: SensorSupport,
 };
 
 export type GpuUsageResult = {

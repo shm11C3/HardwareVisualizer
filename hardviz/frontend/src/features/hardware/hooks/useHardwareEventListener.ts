@@ -8,6 +8,7 @@ import {
   liveGpuSelection,
 } from "@/features/hardware/gpuIdentity";
 import {
+  gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbMapAtom,
   gpuFanSpeedMapAtom,
@@ -104,6 +105,7 @@ export const useHardwareEventListener = () => {
   const setGpuMemoryMap = useSetAtom(gpuDedicatedMemoryKbMapAtom);
   const setGpuFanSpeedMap = useSetAtom(gpuFanSpeedMapAtom);
   const setGpuClocksMap = useSetAtom(gpuClocksMapAtom);
+  const setGpuClockLimitsMap = useSetAtom(gpuClockLimitsMapAtom);
   const setSelectedGpuId = useSetAtom(selectedGpuIdAtom);
   const setCpuTemp = useSetAtom(cpuTempAtom);
   const setSensorTemps = useSetAtom(sensorTempsAtom);
@@ -383,6 +385,22 @@ export const useHardwareEventListener = () => {
         ),
       );
 
+      setGpuClockLimitsMap(
+        keepRecord(
+          liveGpuRecord(
+            gpus.map((g) => [
+              asLiveGpuId(g.gpuId),
+              {
+                reasons: g.gpuClockLimitReasons,
+                support: g.gpuClockLimitSupport,
+              },
+            ]),
+          ),
+          (a, b) =>
+            a.support === b.support && shallowEqualArray(a.reasons, b.reasons),
+        ),
+      );
+
       // Auto-select first GPU if none selected
       setSelectedGpuId((prev) =>
         prev != null
@@ -408,6 +426,7 @@ export const useHardwareEventListener = () => {
       setGpuMemoryMap,
       setGpuFanSpeedMap,
       setGpuClocksMap,
+      setGpuClockLimitsMap,
       setSelectedGpuId,
       setCpuTemp,
       setSensorTemps,

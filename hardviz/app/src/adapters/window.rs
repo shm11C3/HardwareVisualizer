@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use hardviz_core::models::{
-  ExternalComponentGuidanceCandidate, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
-  MotherboardTemperature, SensorTemperature,
+  ExternalComponentGuidanceCandidate, GpuClockLimits, GpuMetric, MetricsSnapshot,
+  MotherboardFanSpeed, MotherboardTemperature, SensorTemperature,
 };
 use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::Manager as _;
@@ -14,7 +14,7 @@ use crate::enums::settings::TemperatureUnit;
 use crate::log_warn;
 use crate::models::hardware::{
   GpuMonitorData, HardwareMonitorUpdate, MotherboardFanSpeedValue,
-  MotherboardTemperatureValue, NameValue,
+  MotherboardTemperatureValue, NameValue, SensorSupport,
 };
 use crate::services::external_component_guidance_service::ExternalComponentGuidanceState;
 use tauri_specta::Event as _;
@@ -224,6 +224,14 @@ fn to_sensor_name_value(
 }
 
 fn to_gpu_monitor_data(g: &GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitorData {
+  let (gpu_clock_limit_reasons, gpu_clock_limit_support) = match &g.gpu_clock_limits {
+    GpuClockLimits::Unknown => (vec![], SensorSupport::Unknown),
+    GpuClockLimits::Unsupported => (vec![], SensorSupport::Unsupported),
+    GpuClockLimits::Reported(reasons) => (
+      reasons.iter().map(|&reason| reason.into()).collect(),
+      SensorSupport::Supported,
+    ),
+  };
   GpuMonitorData {
     gpu_id: g.gpu_id.clone(),
     gpu_name: g.gpu_name.clone(),
@@ -235,6 +243,8 @@ fn to_gpu_monitor_data(g: &GpuMetric, temp_unit: &TemperatureUnit) -> GpuMonitor
     gpu_core_clock_mhz: g.gpu_clocks.core_mhz,
     gpu_memory_clock_mhz: g.gpu_clocks.memory_mhz,
     gpu_clock_support: g.gpu_clocks.support.into(),
+    gpu_clock_limit_reasons,
+    gpu_clock_limit_support,
   }
 }
 
@@ -270,7 +280,7 @@ fn convert_temperature(celsius: f32, unit: &TemperatureUnit) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::{GpuClockLimits, GpuClocks};
+  use hardviz_core::models::{GpuClockLimitReason, GpuClocks};
 
   fn make_metric(gpu_id: &str, name: &str) -> GpuMetric {
     GpuMetric {
@@ -282,7 +292,7 @@ mod tests {
       gpu_dedicated_memory_usage_kb: Some(1024.0),
       gpu_cooler_level: Some(40),
       gpu_clocks: GpuClocks::from_driver_mhz(Some(2610), Some(1188)),
-      gpu_clock_limits: GpuClockLimits::default(),
+      gpu_clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
     }
   }
 
@@ -397,11 +407,38 @@ mod tests {
     assert_eq!(update.gpus[0].gpu_cooler_level, Some(40));
     assert_eq!(update.gpus[0].gpu_core_clock_mhz, Some(2610));
     assert_eq!(update.gpus[0].gpu_memory_clock_mhz, Some(1188));
+    assert_eq!(update.gpus[0].gpu_clock_support, SensorSupport::Supported);
     assert_eq!(
-      update.gpus[0].gpu_clock_support,
-      crate::models::hardware::SensorSupport::Supported
+      update.gpus[0].gpu_clock_limit_reasons,
+      [crate::models::hardware::GpuClockLimitReason::PowerLimit]
+    );
+    assert_eq!(
+      update.gpus[0].gpu_clock_limit_support,
+      SensorSupport::Supported
     );
     assert_eq!(update.gpus[1].gpu_id, "pci:0:3.0");
+  }
+
+  #[test]
+  fn clock_limits_without_reasons_say_whether_the_gpu_was_read() {
+    let support_of = |limits: GpuClockLimits| {
+      let metric = GpuMetric {
+        gpu_clock_limits: limits,
+        ..make_metric("nvapi:1", "RTX 4090")
+      };
+      let data = to_gpu_monitor_data(&metric, &TemperatureUnit::Celsius);
+      assert!(data.gpu_clock_limit_reasons.is_empty());
+      data.gpu_clock_limit_support
+    };
+    assert_eq!(
+      support_of(GpuClockLimits::Reported(vec![])),
+      SensorSupport::Supported
+    );
+    assert_eq!(
+      support_of(GpuClockLimits::Unsupported),
+      SensorSupport::Unsupported
+    );
+    assert_eq!(support_of(GpuClockLimits::Unknown), SensorSupport::Unknown);
   }
 
   #[test]

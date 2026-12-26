@@ -280,6 +280,9 @@ test.describe("Grouped navigation destinations", () => {
     await expect(gpuInstrument).not.toContainText("VRAM 4.0/8 GB");
     // A GPU whose clocks cannot be read says so instead of showing 0 MHz.
     await expect(gpuInstrument).toContainText("clocks not supported");
+    await expect(gpuInstrument).toContainText(
+      "clock limit reasons not supported",
+    );
     await expect(gpuInstrument).not.toContainText("MHz");
 
     await saveCapture(page, "performance-gpu-selector-desktop");

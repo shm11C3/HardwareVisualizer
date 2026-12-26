@@ -11,6 +11,7 @@ import { DoughnutChart } from "@/components/charts/DoughnutChart";
 import { useGpuAdapters } from "@/features/hardware/hooks/useGpuAdapters";
 import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAtom";
 import {
+  gpuClockLimitsAtom,
   gpuClocksAtom,
   gpuDedicatedMemoryKbAtom,
   gpuFanSpeedValueAtom,
@@ -149,6 +150,7 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
   const gpuDedicatedMemoryKb = useAtomValue(gpuDedicatedMemoryKbAtom);
   const gpuFanSpeed = useAtomValue(gpuFanSpeedValueAtom);
   const gpuClocks = useAtomValue(gpuClocksAtom);
+  const gpuClockLimits = useAtomValue(gpuClockLimitsAtom);
   const threadCount = useAtomValue(latestProcessorCountAtom);
   const {
     adapters: gpuAdapters,
@@ -252,6 +254,29 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
         text: t("pages.performance.substats.gpuClockUnsupported"),
       });
     }
+    if (gpuClockLimits?.support === "supported") {
+      substats.push({
+        key: "clockLimit",
+        text:
+          gpuClockLimits.reasons.length > 0
+            ? t("pages.performance.substats.gpuClockLimit", {
+                reasons: gpuClockLimits.reasons
+                  .map((reason) =>
+                    t(
+                      `pages.performance.substats.gpuClockLimitReasons.${reason}`,
+                    ),
+                  )
+                  .join(", "),
+              })
+            : t("pages.performance.substats.gpuClockLimitNone"),
+      });
+    }
+    if (gpuClockLimits?.support === "unsupported") {
+      substats.push({
+        key: "clockLimitUnsupported",
+        text: t("pages.performance.substats.gpuClockLimitUnsupported"),
+      });
+    }
     // Both readings are the effective adapter's own, and null when there is
     // no effective adapter.
     if (gpuDedicatedMemoryKb != null) {
@@ -299,6 +324,7 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
     return substats;
   }, [
     gpuClocks,
+    gpuClockLimits,
     gpuDedicatedMemoryKb,
     gpuFanSpeed,
     effectiveGpuAdapter,

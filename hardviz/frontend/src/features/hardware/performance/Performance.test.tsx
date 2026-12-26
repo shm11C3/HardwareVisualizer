@@ -8,6 +8,7 @@ import {
   liveGpuSelection,
 } from "@/features/hardware/gpuIdentity";
 import {
+  gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbMapAtom,
   gpuNamesAtom,
@@ -679,6 +680,47 @@ describe("Performance", () => {
     expect(screen.getByTestId("performance-metric-gpu")).not.toHaveTextContent(
       /Clock/,
     );
+  });
+
+  it("names why the selected GPU's clocks are limited", () => {
+    const store = createStore();
+    store.set(
+      gpuUsageHistoriesAtom,
+      liveMap({ "nvapi:1": [25], "nvapi:2": [5], "pci:3:0:0": [10] }),
+    );
+    store.set(
+      gpuClockLimitsMapAtom,
+      liveMap({
+        "nvapi:1": { reasons: ["powerLimit", "thermal"], support: "supported" },
+        "nvapi:2": { reasons: [], support: "supported" },
+        "pci:3:0:0": { reasons: [], support: "unsupported" },
+        "nvapi:4": { reasons: [], support: "unknown" },
+      }),
+    );
+    const select = (id: string) =>
+      store.set(selectedGpuIdAtom, liveGpuSelection(asLiveGpuId(id)));
+    select("nvapi:1");
+
+    render(
+      <Provider store={store}>
+        <Performance />
+      </Provider>,
+    );
+
+    const gpu = screen.getByTestId("performance-metric-gpu");
+    expect(gpu).toHaveTextContent(
+      /gpuClockLimit .*gpuClockLimitReasons\.powerLimit, .*gpuClockLimitReasons\.thermal/,
+    );
+
+    act(() => select("nvapi:2"));
+    expect(gpu).toHaveTextContent("substats.gpuClockLimitNone");
+
+    act(() => select("pci:3:0:0"));
+    expect(gpu).toHaveTextContent("substats.gpuClockLimitUnsupported");
+
+    act(() => store.set(gpuUsageHistoriesAtom, liveMap({ "nvapi:4": [1] })));
+    act(() => select("nvapi:4"));
+    expect(gpu).not.toHaveTextContent(/gpuClockLimit/);
   });
 
   it("drops the VRAM total when the inventory name cannot pick out one card", () => {

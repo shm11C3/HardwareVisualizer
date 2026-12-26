@@ -265,6 +265,8 @@ export const buildHardwareUpdateSeries = (
         gpuCoreClockMhz: Math.round(2400 + 200 * Math.sin(i / 3 + 2)),
         gpuMemoryClockMhz: 1188,
         gpuClockSupport: "supported",
+        gpuClockLimitReasons: ["powerLimit"],
+        gpuClockLimitSupport: "supported",
       },
       {
         gpuId: GPU_FIXTURES[1].liveId,
@@ -277,6 +279,8 @@ export const buildHardwareUpdateSeries = (
         gpuCoreClockMhz: null,
         gpuMemoryClockMhz: null,
         gpuClockSupport: "unsupported",
+        gpuClockLimitReasons: [],
+        gpuClockLimitSupport: "unsupported",
       },
     ],
     processorsUsage: Array.from({ length: 8 }, (_, core) =>
