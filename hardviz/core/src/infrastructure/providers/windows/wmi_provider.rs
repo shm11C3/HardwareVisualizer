@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::net::IpAddr;
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::thread;
 use std::time::Duration;
 use wmi::WMIConnection;
@@ -73,7 +73,32 @@ impl<T> SingleFlightQuery<T> {
       }
     }
   }
+
+  /// Like [`Self::run`], for values that change while the app runs: an answer
+  /// that arrived after its caller gave up is dropped, not returned as current.
+  fn run_current(
+    &self,
+    start: impl FnOnce() -> Receiver<QueryResult<T>>,
+    timeout: Duration,
+  ) -> QueryResult<T> {
+    {
+      let mut pending = lock_unpoisoned(&self.pending);
+      if pending
+        .as_ref()
+        .is_some_and(|late| !matches!(late.try_recv(), Err(TryRecvError::Empty)))
+      {
+        *pending = None;
+      }
+    }
+    self.run(start, timeout)
+  }
 }
+
+/// How long a hardware inventory query waits for WMI. Without a limit, one
+/// hung query kept the whole inventory from loading (#1937). The value is a
+/// generous choice, not a measured one: giving up early hides hardware that a
+/// slow machine would still have reported.
+const INVENTORY_QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 static PHYSICAL_MEMORY_TYPE_QUERY: SingleFlightQuery<Win32PhysicalMemoryType> =
   SingleFlightQuery::new();
@@ -110,14 +135,25 @@ pub async fn query_memory_info() -> Result<MemoryInfo, String> {
 /// The memory module and memory array rows `query_memory_info` reads.
 type MemoryTables = (Vec<Win32PhysicalMemory>, Vec<Win32PhysicalMemoryArray>);
 
+static MEMORY_MODULE_QUERY: SingleFlightQuery<Win32PhysicalMemory> =
+  SingleFlightQuery::new();
+static MEMORY_ARRAY_QUERY: SingleFlightQuery<Win32PhysicalMemoryArray> =
+  SingleFlightQuery::new();
+
 /// Run both WMI queries. Each waits for its worker thread's result.
 fn query_memory_tables() -> Result<MemoryTables, String> {
-  let physical_memory = wmi_query_in_thread(
-    "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
-      .to_string(),
+  let physical_memory = MEMORY_MODULE_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
+          .into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
-  let physical_memory_array = wmi_query_in_thread(
-    "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".to_string(),
+  let physical_memory_array = MEMORY_ARRAY_QUERY.run(
+    || spawn_wmi_query("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray".into()),
+    INVENTORY_QUERY_TIMEOUT,
   )?;
   Ok((physical_memory, physical_memory_array))
 }
@@ -183,9 +219,17 @@ struct NetworkAdapterConfiguration {
   default_ip_gateway: Option<Vec<String>>,
 }
 
+static NETWORK_ADAPTER_QUERY: SingleFlightQuery<NetworkAdapterConfiguration> =
+  SingleFlightQuery::new();
+
 pub fn query_network_info() -> Result<Vec<NetworkInfo>, String> {
-  let results: Vec<NetworkAdapterConfiguration> = wmi_query_in_thread(
-    "SELECT Description, MACAddress, IPAddress, IPSubnet, DefaultIPGateway FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE".to_string(),
+  let results = NETWORK_ADAPTER_QUERY.run_current(
+    || {
+      spawn_wmi_query(
+        "SELECT Description, MACAddress, IPAddress, IPSubnet, DefaultIPGateway FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
   log_debug!(
@@ -318,17 +362,29 @@ struct Win32Bios {
   release_date: Option<String>,
 }
 
+static BASEBOARD_QUERY: SingleFlightQuery<Win32BaseBoard> = SingleFlightQuery::new();
+static BIOS_QUERY: SingleFlightQuery<Win32Bios> = SingleFlightQuery::new();
+
 ///
 /// ## Get motherboard and BIOS information
 ///
 pub fn query_motherboard_info() -> Result<MotherboardInfo, String> {
-  let baseboards: Vec<Win32BaseBoard> = wmi_query_in_thread(
-    "SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard"
-      .to_string(),
+  let baseboards = BASEBOARD_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
-  let bios_list: Vec<Win32Bios> = wmi_query_in_thread(
-    "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS".to_string(),
+  let bios_list = BIOS_QUERY.run(
+    || {
+      spawn_wmi_query(
+        "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS".into(),
+      )
+    },
+    INVENTORY_QUERY_TIMEOUT,
   )?;
 
   let board = baseboards
@@ -362,18 +418,6 @@ fn format_wmi_datetime(s: &str) -> Option<String> {
     s.get(4..6)?,
     s.get(6..8)?
   ))
-}
-
-///
-/// ## Execute WMI query in separate thread
-///
-fn wmi_query_in_thread<T>(query: String) -> Result<Vec<T>, String>
-where
-  T: DeserializeOwned + std::fmt::Debug + Send + 'static,
-{
-  spawn_wmi_query(query)
-    .recv()
-    .map_err(|_| "Failed to receive data from thread".to_string())?
 }
 
 /// Run `query` in `namespace` and wait for its answer, however long WMI takes.
@@ -710,6 +754,38 @@ mod single_flight_query_tests {
     sender.send(Ok(vec![24])).unwrap();
     let second = query.run(|| panic!("a second worker was started"), WAIT);
     assert_eq!(second, Ok(vec![24]));
+  }
+
+  #[test]
+  fn a_late_answer_is_not_returned_as_a_current_value() {
+    let query = SingleFlightQuery::<u32>::new();
+    let (late_sender, receiver) = channel();
+    let mut receiver = Some(receiver);
+    assert!(
+      query
+        .run_current(|| receiver.take().unwrap(), WAIT)
+        .is_err()
+    );
+
+    late_sender.send(Ok(vec![1])).unwrap();
+    let (sender, receiver) = channel();
+    sender.send(Ok(vec![2])).unwrap();
+    assert_eq!(query.run_current(|| receiver, WAIT), Ok(vec![2]));
+  }
+
+  #[test]
+  fn a_current_value_query_waits_for_a_worker_that_is_still_running() {
+    let query = SingleFlightQuery::<u32>::new();
+    let (_sender, receiver) = channel();
+    let mut receiver = Some(receiver);
+    assert!(
+      query
+        .run_current(|| receiver.take().unwrap(), WAIT)
+        .is_err()
+    );
+
+    let second = query.run_current(|| panic!("a second worker was started"), WAIT);
+    assert!(second.is_err());
   }
 
   #[test]
