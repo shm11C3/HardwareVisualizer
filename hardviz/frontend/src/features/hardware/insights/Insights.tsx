@@ -662,7 +662,15 @@ export const Insights = () => {
           <div className="sticky top-[8px] z-50 ml-1 w-fit max-w-[calc(100%-0.25rem)]">
             <ScrollArea
               type="auto"
-              className="has-data-[slot=insight-tabs-scrollbar]:pb-3"
+              className="group/insight-tabs has-data-[slot=insight-tabs-scrollbar]:pb-3"
+              viewportClassName="group-has-data-[slot=insight-tabs-scrollbar]/insight-tabs:scroll-fade-x"
+              scrollbar={
+                <ScrollBar
+                  data-slot="insight-tabs-scrollbar"
+                  orientation="horizontal"
+                  className="h-1.5 border-t-0 p-0"
+                />
+              }
             >
               <TabsList>
                 {insightsChild.map((child) => {
@@ -692,11 +700,6 @@ export const Insights = () => {
                   );
                 })}
               </TabsList>
-              <ScrollBar
-                data-slot="insight-tabs-scrollbar"
-                orientation="horizontal"
-                className="h-1.5 border-t-0 p-0"
-              />
             </ScrollArea>
           </div>
         )}

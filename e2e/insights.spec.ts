@@ -47,11 +47,31 @@ test.describe("insights captures", () => {
     await expect(
       page.locator('[data-slot="insight-tabs-scrollbar"]'),
     ).toBeVisible();
+    // The viewport's fade would hide a scrollbar rendered inside it.
+    await expect(
+      page.locator(
+        '[data-radix-scroll-area-viewport] [data-slot="insight-tabs-scrollbar"]',
+      ),
+    ).toHaveCount(0);
+    // Only an edge with more tabs beyond it fades.
+    const fades = () =>
+      page
+        .locator("[data-radix-scroll-area-viewport]")
+        .filter({ has: tabList })
+        .evaluate((viewport) => {
+          const style = getComputedStyle(viewport);
+          return [
+            style.getPropertyValue("--scroll-fade-left"),
+            style.getPropertyValue("--scroll-fade-right"),
+          ];
+        });
+    await expect.poll(fades).toEqual(["0px", "24px"]);
     await saveCapture(page, "insights-tabs-narrow");
     await tabList.hover();
     await page.mouse.wheel(2_000, 0);
     const lastTab = page.getByRole("tab", { name: "Snapshot" });
     await expect(lastTab).toBeInViewport({ ratio: 1 });
+    await expect.poll(fades).toEqual(["24px", "0px"]);
     await saveCapture(page, "insights-tabs-narrow-scrolled");
 
     await lastTab.click();
