@@ -61,6 +61,7 @@ vendor or family.
 | Intel Lunar Lake B0 | Windows PawnIO [P-core temperatures with signature `0x000B06D1` on one processor group and package, with LP E-core positions unavailable](../specs/sensors/cpu-intel-lunar-lake-dts-msr.md) | Experimental | No | — |
 | Intel Arrow Lake 200S, 200S Plus, 200HX, and 200HX Plus | Windows PawnIO [core temperatures with signature `0x000C0662`](../specs/sensors/cpu-intel-arrow-lake-dts-msr.md) | Experimental | No | — |
 | NVIDIA GPUs | NVAPI on Windows | Not yet verified by a public compatibility report | No | — |
+| NVIDIA GPUs | Clock limit reasons through NVML on Windows and Linux | Checked against `nvidia-smi` on Windows with a GeForce RTX 5080. Native Linux compatibility report not yet recorded. | No | — |
 | NVIDIA GPUs | Linux NVML usage, temperature, and dedicated VRAM usage for DRM adapters and PCI display functions bound to the NVIDIA driver | Implemented. PCI-only readings require an active runtime state. Native Linux compatibility report not yet recorded. | No | — |
 | AMD GPUs | ADL on Windows, DRM/hwmon on Linux | Not yet verified by a public compatibility report | No | — |
 | Intel GPUs | intel_gpu_top on Linux | Not yet verified by a public compatibility report | No | — |

@@ -466,7 +466,20 @@
         "fan": "ファン {{value}}%",
         "gpuCoreClock": "コア {{value}} MHz",
         "gpuMemoryClock": "メモリ {{value}} MHz",
-        "gpuClockUnsupported": "クロック非対応"
+        "gpuClockUnsupported": "クロック非対応",
+        "gpuClockLimit": "クロック制限: {{reasons}}",
+        "gpuClockLimitNone": "クロック制限なし",
+        "gpuClockLimitUnsupported": "クロック制限の理由は非対応",
+        "gpuClockLimitReasons": {
+          "powerLimit": "電力上限",
+          "thermal": "温度上限",
+          "hardwareSlowdown": "ハードウェアによる減速",
+          "voltageReliability": "電圧・信頼性の上限",
+          "clockSetting": "クロック設定",
+          "syncBoost": "Sync Boost",
+          "idle": "アイドル",
+          "other": "その他"
+        }
       }
     },
     "usage": {

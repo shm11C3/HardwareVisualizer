@@ -11,7 +11,7 @@ import {
 import { selectedGpuIdAtom } from "@/features/hardware/store/selection";
 import type { NameValues } from "@/features/hardware/types/hardwareDataType";
 import { shallowEqualArray, shallowEqualRecord } from "@/lib/shallowEqual";
-import type { SensorSupport } from "@/rspc/bindings";
+import type { GpuClockLimitReason, SensorSupport } from "@/rspc/bindings";
 
 // ── Multi-GPU state ──
 
@@ -59,6 +59,20 @@ export type GpuClocks = {
 
 /** Per-GPU clocks keyed by gpuId */
 export const gpuClocksMapAtom = atom<Record<LiveGpuId, GpuClocks>>({});
+
+/**
+ * What is holding one GPU's clocks down. With `support` "supported", no reasons
+ * means nothing limits the clocks.
+ */
+export type GpuClockLimits = {
+  reasons: GpuClockLimitReason[];
+  support: SensorSupport;
+};
+
+/** Per-GPU clock limits keyed by gpuId */
+export const gpuClockLimitsMapAtom = atom<Record<LiveGpuId, GpuClockLimits>>(
+  {},
+);
 
 /** All GPUs temperature as NameValues */
 export const gpuTempAtom = atom<NameValues>((get) =>
@@ -187,4 +201,12 @@ export const gpuFanSpeedValueAtom = atom<number | null>((get) => {
 export const gpuClocksAtom = atom<GpuClocks | null>((get) => {
   const effective = get(effectiveGpuIdAtom);
   return effective != null ? (get(gpuClocksMapAtom)[effective] ?? null) : null;
+});
+
+/** Resolves to the effective GPU's clock limits. Stable while unchanged. */
+export const gpuClockLimitsAtom = atom<GpuClockLimits | null>((get) => {
+  const effective = get(effectiveGpuIdAtom);
+  return effective != null
+    ? (get(gpuClockLimitsMapAtom)[effective] ?? null)
+    : null;
 });

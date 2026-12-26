@@ -155,6 +155,18 @@ clocks, and says that clocks are not supported when the sampling path cannot
 read them. This is the one exception to rendering a secondary reading only when
 the platform reports it. While support is unknown, it shows nothing.
 
+## Revision: the GPU instrument names what limits the clocks (#2982)
+
+Reason: a lower clock or temperature does not say whether a power, temperature
+or voltage limit caused it.
+
+Decision: next to the clocks, the GPU instrument lists the active limit reasons
+in user terms, or says that nothing limits the clocks. Like the clocks, it says
+when the reasons are not supported and shows nothing while support is unknown.
+The reasons are live only. A per-minute share of time limited is not archived,
+because one sample a second misses limits that come and go within it; a history
+would need the driver's own time counters.
+
 ## Consequences
 
 ### Positive

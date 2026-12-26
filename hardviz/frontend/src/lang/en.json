@@ -466,7 +466,20 @@
         "fan": "fan {{value}}%",
         "gpuCoreClock": "core {{value}} MHz",
         "gpuMemoryClock": "memory {{value}} MHz",
-        "gpuClockUnsupported": "clocks not supported"
+        "gpuClockUnsupported": "clocks not supported",
+        "gpuClockLimit": "clock limit: {{reasons}}",
+        "gpuClockLimitNone": "no clock limit",
+        "gpuClockLimitUnsupported": "clock limit reasons not supported",
+        "gpuClockLimitReasons": {
+          "powerLimit": "power limit",
+          "thermal": "temperature limit",
+          "hardwareSlowdown": "hardware slowdown",
+          "voltageReliability": "voltage/reliability limit",
+          "clockSetting": "clock setting",
+          "syncBoost": "sync boost",
+          "idle": "idle",
+          "other": "other"
+        }
       }
     },
     "usage": {

@@ -40,6 +40,8 @@ import { Dashboard } from "@/features/hardware/dashboard/Dashboard";
 import { useHardwareEventListener } from "@/features/hardware/hooks/useHardwareEventListener";
 import { Performance } from "@/features/hardware/performance/Performance";
 import {
+  gpuClockLimitsAtom,
+  gpuClockLimitsMapAtom,
   gpuClocksAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbAtom,
@@ -502,6 +504,8 @@ const liveAtoms: ReadonlyArray<readonly [string, Atom<unknown>]> = [
   ["gpuFanSpeedMap", gpuFanSpeedMapAtom],
   ["gpuClocksMap", gpuClocksMapAtom],
   ["gpuClocks (derived)", gpuClocksAtom],
+  ["gpuClockLimitsMap", gpuClockLimitsMapAtom],
+  ["gpuClockLimits (derived)", gpuClockLimitsAtom],
   ["gpuTemp (derived)", gpuTempAtom],
   ["gpuFanSpeed (derived)", gpuFanSpeedAtom],
   ["graphicUsageHistory (derived)", graphicUsageHistoryAtom],

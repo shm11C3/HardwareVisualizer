@@ -68,6 +68,9 @@ pub struct GpuMonitorData {
   pub gpu_core_clock_mhz: Option<u32>,
   pub gpu_memory_clock_mhz: Option<u32>,
   pub gpu_clock_support: SensorSupport,
+  /// What limits the clocks now. Empty is "nothing" only when supported.
+  pub gpu_clock_limit_reasons: Vec<GpuClockLimitReason>,
+  pub gpu_clock_limit_support: SensorSupport,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
@@ -94,6 +97,35 @@ pub struct HardwareMonitorUpdate {
   /// Collection diagnostics, with the Core-produced guidance keys unchanged.
   pub external_component_guidance_candidates:
     Vec<super::external_component_guidance::ExternalComponentGuidanceCandidate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GpuClockLimitReason {
+  PowerLimit,
+  Thermal,
+  HardwareSlowdown,
+  VoltageReliability,
+  ClockSetting,
+  SyncBoost,
+  Idle,
+  Other,
+}
+
+impl From<hardviz_core::models::GpuClockLimitReason> for GpuClockLimitReason {
+  fn from(src: hardviz_core::models::GpuClockLimitReason) -> Self {
+    use hardviz_core::models::GpuClockLimitReason as Core;
+    match src {
+      Core::PowerLimit => Self::PowerLimit,
+      Core::Thermal => Self::Thermal,
+      Core::HardwareSlowdown => Self::HardwareSlowdown,
+      Core::VoltageReliability => Self::VoltageReliability,
+      Core::ClockSetting => Self::ClockSetting,
+      Core::SyncBoost => Self::SyncBoost,
+      Core::Idle => Self::Idle,
+      Core::Other => Self::Other,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Type)]
@@ -197,6 +229,8 @@ mod tests {
       gpu_core_clock_mhz: Some(2610),
       gpu_memory_clock_mhz: Some(1188),
       gpu_clock_support: SensorSupport::Supported,
+      gpu_clock_limit_reasons: vec![GpuClockLimitReason::PowerLimit],
+      gpu_clock_limit_support: SensorSupport::Supported,
     }
   }
 
@@ -229,6 +263,11 @@ mod tests {
     assert_eq!(json["gpuCoreClockMhz"], 2610);
     assert_eq!(json["gpuMemoryClockMhz"], 1188);
     assert_eq!(json["gpuClockSupport"], "supported");
+    assert_eq!(
+      json["gpuClockLimitReasons"],
+      serde_json::json!(["powerLimit"])
+    );
+    assert_eq!(json["gpuClockLimitSupport"], "supported");
   }
 
   #[test]
@@ -244,6 +283,8 @@ mod tests {
       gpu_core_clock_mhz: None,
       gpu_memory_clock_mhz: None,
       gpu_clock_support: SensorSupport::Unsupported,
+      gpu_clock_limit_reasons: vec![],
+      gpu_clock_limit_support: SensorSupport::Unsupported,
     };
     let json = serde_json::to_value(&data).unwrap();
     assert!(json["gpuUsage"].is_null());

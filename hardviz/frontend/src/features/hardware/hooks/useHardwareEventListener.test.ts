@@ -6,6 +6,7 @@ import { chartConfig } from "@/consts/chart";
 import { asLiveGpuId } from "@/features/hardware/gpuIdentity";
 import { useHardwareEventListener } from "@/features/hardware/hooks/useHardwareEventListener";
 import {
+  gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbAtom,
   gpuDedicatedMemoryKbMapAtom,
@@ -85,6 +86,8 @@ const makeGpu = (overrides: Partial<GpuMonitorData> = {}): GpuMonitorData => ({
   gpuCoreClockMhz: null,
   gpuMemoryClockMhz: null,
   gpuClockSupport: "unknown",
+  gpuClockLimitReasons: [],
+  gpuClockLimitSupport: "unknown",
   ...overrides,
 });
 
@@ -945,6 +948,38 @@ describe("useHardwareEventListener", () => {
     });
   });
 
+  it("stores each GPU's clock limits and follows a reason that changes", () => {
+    const store = createStore();
+    renderHook(() => useHardwareEventListener(), {
+      wrapper: ({ children }) => createElement(Provider, { store }, children),
+    });
+    const nvidia = (reasons: GpuMonitorData["gpuClockLimitReasons"]) =>
+      makeGpu({
+        gpuId: "nvapi:1",
+        gpuClockLimitReasons: reasons,
+        gpuClockLimitSupport: "supported",
+      });
+    const amd = makeGpu({
+      gpuId: "pci:3:0:0",
+      gpuClockLimitSupport: "unsupported",
+    });
+
+    act(() => emit(makePayload({ gpus: [nvidia(["powerLimit"]), amd] })));
+    const first = store.get(gpuClockLimitsMapAtom);
+    expect(first).toEqual({
+      "nvapi:1": { reasons: ["powerLimit"], support: "supported" },
+      "pci:3:0:0": { reasons: [], support: "unsupported" },
+    });
+
+    act(() => emit(makePayload({ gpus: [nvidia(["powerLimit"]), amd] })));
+    expect(store.get(gpuClockLimitsMapAtom)).toBe(first);
+
+    act(() => emit(makePayload({ gpus: [nvidia(["thermal"]), amd] })));
+    expect(store.get(gpuClockLimitsMapAtom)).toMatchObject({
+      "nvapi:1": { reasons: ["thermal"] },
+    });
+  });
+
   // ── Reference stability (subscription granularity, #1638) ──
 
   describe("reference stability", () => {
@@ -1017,6 +1052,7 @@ describe("useHardwareEventListener", () => {
       ["gpuTempMap", gpuTempMapAtom],
       ["gpuFanSpeedMap", gpuFanSpeedMapAtom],
       ["gpuClocksMap", gpuClocksMapAtom],
+      ["gpuClockLimitsMap", gpuClockLimitsMapAtom],
       ["cpuTemp", cpuTempAtom],
       ["sensorTemps", sensorTempsAtom],
       ["motherboardTemps", motherboardTempsAtom],
