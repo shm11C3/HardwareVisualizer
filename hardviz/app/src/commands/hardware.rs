@@ -95,7 +95,7 @@ pub async fn get_hardware_info(
 ) -> Result<SysInfo, String> {
   use crate::services::hardware_service;
 
-  let inventory = hardware_service::collect_hardware_info(state.inner().as_ref()).await?;
+  let inventory = hardware_service::collect_hardware_info(state.inner()).await?;
   report_evidence.record_inventory(&inventory);
   Ok(inventory)
 }
