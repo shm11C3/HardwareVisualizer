@@ -175,6 +175,11 @@ describe("WorkloadInsight", () => {
     await renderReady();
     const select = screen.getByRole("combobox") as HTMLSelectElement;
     expect(select.value).toBe("HV Fixture GPU 8GB");
+    const timeline = screen.getByTestId("activity-timeline");
+    await within(timeline).findByText("PC GPU usage");
+
+    // The new GPU's readings stay pending: the old GPU's must not stand in.
+    mocks.getGpuArchiveSeries.mockReturnValue(new Promise(() => {}));
 
     fireEvent.change(select, { target: { value: "HV Fixture iGPU" } });
 
@@ -183,6 +188,8 @@ describe("WorkloadInsight", () => {
         "HV Fixture iGPU",
       ),
     );
+    expect(within(timeline).queryByText("PC GPU usage")).toBeNull();
+    expect(within(timeline).getByText("PC CPU usage")).toBeTruthy();
   });
 
   it("opens Insight Snapshot on a period's own start and end", async () => {
