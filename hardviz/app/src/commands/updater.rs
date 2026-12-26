@@ -17,6 +17,7 @@ pub mod app_updates {
   use std::future::Future;
   use std::sync::Mutex;
   use tauri;
+  use tauri::utils::{config::BundleType, platform::bundle_type};
   use tauri_plugin_updater::{Update, UpdaterExt};
 
   #[derive(Debug, Serialize, specta::Type)]
@@ -68,6 +69,13 @@ pub mod app_updates {
 
   pub struct PendingUpdate(pub Mutex<Option<Update>>);
 
+  /// Whether pacman owns the installed files. The updater plugin has no pacman
+  /// installer: it would fall back to the AppImage and overwrite the packaged
+  /// executable with it.
+  fn is_pacman_managed(bundle: Option<BundleType>) -> bool {
+    bundle == Some(BundleType::Pacman)
+  }
+
   ///
   /// Fetch available update metadata
   ///
@@ -80,6 +88,12 @@ pub mod app_updates {
     // Avoid updater popups/noise during development.
     // In debug builds we skip the updater check entirely.
     if cfg!(debug_assertions) {
+      *lock_unpoisoned(&pending.0) = None;
+      return Ok(None);
+    }
+
+    if is_pacman_managed(bundle_type()) {
+      log_info!("skipped: managed by pacman", "fetch_update", None::<&str>);
       *lock_unpoisoned(&pending.0) = None;
       return Ok(None);
     }
@@ -210,8 +224,23 @@ pub mod app_updates {
 
   #[cfg(test)]
   mod install_tests {
-    use super::{UpdaterError, install_after_shutdown};
+    use super::{UpdaterError, install_after_shutdown, is_pacman_managed};
+    use tauri::utils::config::BundleType;
     use tokio::sync::oneshot;
+
+    #[test]
+    fn only_a_pacman_install_skips_the_updater() {
+      assert!(is_pacman_managed(Some(BundleType::Pacman)));
+      for bundle in [
+        Some(BundleType::AppImage),
+        Some(BundleType::Deb),
+        Some(BundleType::Rpm),
+        Some(BundleType::Msi),
+        None,
+      ] {
+        assert!(!is_pacman_managed(bundle));
+      }
+    }
 
     #[tokio::test]
     async fn waits_for_shutdown_before_handing_off_to_the_installer() {

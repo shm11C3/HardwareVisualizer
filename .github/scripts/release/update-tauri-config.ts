@@ -103,6 +103,13 @@ function main(args: string[]) {
   config.bundle.resources[THIRD_PARTY_NOTICES_SOURCE] =
     "THIRD_PARTY_NOTICES.md";
 
+  // The PKGBUILD downloads its archive from this release. The tag is written
+  // out because a prerelease's app version (1.14.0-20001) differs from its tag
+  // (v1.14.0-beta.1). makepkg expands ${_pkgver} to the app version.
+  config.bundle.linux.pacman.source = [
+    `https://github.com/shm11C3/HardwareVisualizer/releases/download/${tag}/${config.productName}_\${_pkgver}_x86_64.tar.gz`,
+  ];
+
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   console.log("tauri.conf.json has been updated");
   console.log(`version: ${config.version}`);

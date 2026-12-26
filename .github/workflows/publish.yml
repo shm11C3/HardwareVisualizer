@@ -78,10 +78,8 @@ jobs:
           - platform: "windows-latest"
             args: ""
             os-name: "windows"
-          # Listed explicitly because "all" also builds a pacman package since
-          # Tauri CLI 2.13, which the release does not support yet (#3038).
           - platform: "ubuntu-22.04"
-            args: "--bundles deb,rpm,appimage"
+            args: ""
             os-name: "linux"
           - platform: "macos-latest"
             args: "--target aarch64-apple-darwin --skip-stapling"
@@ -227,6 +225,16 @@ jobs:
           releaseId: ${{ needs.prepare-release.outputs.release-id }}
           tagName: ${{ github.ref_name }}
           args: ${{ matrix.args }}
+
+      # tauri-action does not upload the pacman bundle.
+      - name: Upload the pacman package
+        if: matrix.platform == 'ubuntu-22.04'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cd target/release/bundle/pacman
+          gh release upload "$GITHUB_REF_NAME" PKGBUILD ./*.tar.gz --clobber
 
       - name: Upload THIRD_PARTY_NOTICES.md
         run: |
