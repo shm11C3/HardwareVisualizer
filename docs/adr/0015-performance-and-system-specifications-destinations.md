@@ -2,6 +2,10 @@
 
 Status: accepted
 
+[ADR 0035](0035-performance-analysis-destination.md) extends the destination
+structure below with a planned peer Performance Analysis destination, without
+changing the existing destinations' jobs or the default landing target.
+
 Supersedes the single-destination part of
 [ADR 0010](0010-grouped-navigation-with-classic-fallback.md). Builds on
 [ADR 0014](0014-performance-views-and-specification-sheet.md).

@@ -9,6 +9,8 @@ documentation.
 ## Main Entry Points
 
 - [Product and design principles](design-principles.md)
+- [Performance Analysis destination decision](adr/0035-performance-analysis-destination.md)
+- [Performance Analysis Design Doc](design/performance-analysis.md)
 - [Backend architecture](architecture/backend.md)
 - [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
 - [External components](user/external-components.md) /
