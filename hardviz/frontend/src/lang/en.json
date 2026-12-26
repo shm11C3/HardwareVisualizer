@@ -1296,6 +1296,7 @@
     "loading": "Checking the sensor service…",
     "recoveryGuide": "Open installation and repair guide",
     "refresh": "Check again",
+    "chipUnrecognized": "A motherboard chip was detected but not recognized, so temperatures and fan speeds from it are not shown.",
     "setupGuidance": "Check PawnIO and its signed modules in Advanced settings. If the Windows sensor service is unavailable, use the installation and repair guide there. The resident app can run with normal permissions.",
     "notice": {
       "setupTitle": "Some sensor readings are unavailable",
