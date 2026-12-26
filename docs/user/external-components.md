@@ -37,7 +37,10 @@ The dialog tells you:
 The dialog is informational. Hardware monitoring continues with the best
 available fallback data.
 
-To share the available readings and provider outcomes for your hardware, see
+The guidance also offers a **Compatibility report** button. Sharing a report is
+optional: it shows which readings and providers work on your hardware and helps
+decide what to support and verify next. You can ignore it, and nothing is sent
+unless you post the report yourself. See
 [Hardware Compatibility Reports](hardware-compatibility.md).
 
 ## Windows Sensor Service

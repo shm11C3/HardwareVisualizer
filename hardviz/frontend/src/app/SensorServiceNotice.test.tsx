@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   settings: { elevatedStartupMode: false },
   acknowledge: vi.fn(),
   defer: vi.fn(),
+  report: vi.fn(),
   status: vi.fn(),
   open: vi.fn(),
 }));
@@ -33,6 +34,7 @@ vi.mock("@/rspc/bindings", () => ({
     acknowledgeExternalComponentGuidanceKey: mocks.acknowledge,
     deferExternalComponentGuidanceForSession: mocks.defer,
     getSensorServiceStatus: mocks.status,
+    getHardwareCompatibilityReport: mocks.report,
   },
 }));
 
@@ -89,6 +91,28 @@ describe("SensorServiceNotice", () => {
     );
     expect(mocks.open).toHaveBeenCalledOnce();
     expect(mocks.status).not.toHaveBeenCalled();
+  });
+
+  it("offers the compatibility report only on request", async () => {
+    mocks.report.mockResolvedValue({
+      status: "ok",
+      data: "# Hardware Compatibility Report",
+    });
+    mocks.diagnostics = [board];
+    render(<SensorServiceNotice {...props} />);
+    expect(
+      screen.getByText(/You can optionally share which sensors work/),
+    ).toBeInTheDocument();
+    expect(mocks.report).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hardware Compatibility Report" }),
+    );
+    expect(await screen.findByLabelText("Full Markdown report")).toHaveValue(
+      "# Hardware Compatibility Report",
+    );
+    expect(mocks.defer).not.toHaveBeenCalled();
+    expect(mocks.acknowledge).not.toHaveBeenCalled();
   });
 
   it("follows late failures and recovery directly from the monitor data", () => {

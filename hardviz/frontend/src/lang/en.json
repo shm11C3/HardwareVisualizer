@@ -191,6 +191,7 @@
   "hardwareCompatibilityReport": {
     "title": "Hardware Compatibility Report",
     "shortLabel": "Compatibility report",
+    "contribute": "You can optionally share which sensors work on this hardware and which do not. Reports help decide what to support and verify next.",
     "description": "Review the full report before saving or sharing. GitHub posts are public. The app opens the form and copies the report so you can post it yourself.",
     "preview": "Full Markdown report",
     "save": "Save Markdown",
