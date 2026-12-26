@@ -185,6 +185,8 @@
   "databaseConversionPrompt": {
     "title": "データベースの更新が必要です",
     "description": "HardwareVisualizer は、より効率的なデータベースに移行しました。続けるには既存のデータを変換してください。履歴、アーカイブの設定、保持期間の設定はそのまま維持されます。履歴が多い場合は時間がかかることがあります。",
+    "completedTitle": "データベースを更新しました",
+    "completedDescription": "履歴、アーカイブの設定、保持期間の設定はそのまま維持されています。",
     "continueForNow": "今回は変換せずに続ける",
     "done": "完了"
   },

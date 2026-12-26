@@ -212,6 +212,8 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(
       dialog.getByRole("heading", { name: "Conversion complete" }),
     ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    await expect(dialog.getByText("Database updated")).toBeVisible();
+    await expect(dialog.getByText("Database update required")).toHaveCount(0);
     const noticeTitle = page.getByText(
       "More history now fits in the same space",
     );

@@ -185,6 +185,8 @@
   "databaseConversionPrompt": {
     "title": "Database update required",
     "description": "HardwareVisualizer now uses a more efficient database. Convert your existing data to continue. Your history, archive preferences and retention settings are kept. This can take a while if you have a lot of history.",
+    "completedTitle": "Database updated",
+    "completedDescription": "Your history, archive preferences and retention settings were kept.",
     "continueForNow": "Continue for Now",
     "done": "Done"
   },

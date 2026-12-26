@@ -399,6 +399,28 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["with the completion notice", true],
+    ["without the completion notice", false],
+  ])(
+    "says the update is done instead of required once converted, %s",
+    (_name, justCompleted) => {
+      mockState = { kind: "sqliteAuthoritative" };
+      const { rerender } = render(<DatabaseConversionPromptDialog />);
+
+      mockState = { kind: "nativeAuthoritative" };
+      mockJustCompleted = justCompleted;
+      rerender(<DatabaseConversionPromptDialog />);
+
+      expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
+        "databaseConversionPrompt.completedTitle",
+      );
+      expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(
+        "databaseConversionPrompt.completedDescription",
+      );
+    },
+  );
+
   it("closes when 'set to 1 year' is confirmed saved", async () => {
     mockState = { kind: "sqliteAuthoritative" };
     mockSetHardwareArchiveRetentionDays.mockResolvedValue(true);

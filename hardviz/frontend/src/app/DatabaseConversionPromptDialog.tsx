@@ -72,6 +72,7 @@ export const DatabaseConversionPromptDialog = ({
   const isInitialState =
     conversion.state.kind === "sqliteAuthoritative" ||
     conversion.state.kind === "conversionRecoverable";
+  const isConverted = conversion.state.kind === "nativeAuthoritative";
   const wouldOpen = settingsLoaded && isInitialState;
   const eligible = wouldOpen && !deferred;
 
@@ -120,7 +121,7 @@ export const DatabaseConversionPromptDialog = ({
   // whether to render the notice; asking it here rather than re-deriving
   // the condition keeps the two in agreement.
   const isNativeWithoutNotice =
-    conversion.state.kind === "nativeAuthoritative" &&
+    isConverted &&
     !showsDatabaseConversionNotice(
       conversion.state,
       conversion.justCompleted,
@@ -149,10 +150,18 @@ export const DatabaseConversionPromptDialog = ({
       <AlertDialogContent className="max-h-[85vh] overflow-y-auto text-foreground">
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {t("databaseConversionPrompt.title")}
+            {t(
+              isConverted
+                ? "databaseConversionPrompt.completedTitle"
+                : "databaseConversionPrompt.title",
+            )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {t("databaseConversionPrompt.description")}
+            {t(
+              isConverted
+                ? "databaseConversionPrompt.completedDescription"
+                : "databaseConversionPrompt.description",
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
