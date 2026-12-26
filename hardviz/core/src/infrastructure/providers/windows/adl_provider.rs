@@ -22,6 +22,10 @@ use tokio::task::spawn_blocking;
 const ADL_OK: i32 = 0;
 const ADL_TRUE: i32 = 1;
 const ADL_MAX_PATH: usize = 256;
+
+// ASIC family type bits
+const ADL_ASIC_INTEGRATED: i32 = 1 << 1;
+const ADL_ASIC_FUSION: i32 = 1 << 5;
 const ADL_PMLOG_MAX_SENSORS: usize = 256;
 #[allow(dead_code)]
 const ADL_SENSOR_MAXTYPES: u32 = 46; // Sentinel in PMLog sensor array
@@ -51,6 +55,7 @@ const PMLOG_TEMPERATURE_VRMVDD: u32 = 11;
 const PMLOG_TEMPERATURE_LIQUID: u32 = 12;
 const PMLOG_TEMPERATURE_PLX: u32 = 13;
 const PMLOG_TEMPERATURE_HOTSPOT: u32 = 27;
+const PMLOG_TEMPERATURE_GFX: u32 = 28;
 const PMLOG_TEMPERATURE_SOC: u32 = 29;
 
 // PMLog sensor IDs (clocks, in MHz)
@@ -239,6 +244,8 @@ type FnAdl2AdapterNumberOfAdapters = unsafe extern "C" fn(*mut c_void, *mut i32)
 type FnAdl2AdapterAdapterInfoGet =
   unsafe extern "C" fn(*mut c_void, *mut AdlAdapterInfo, i32) -> i32;
 type FnAdl2AdapterActiveGet = unsafe extern "C" fn(*mut c_void, i32, *mut i32) -> i32;
+type FnAdl2AdapterAsicFamilyTypeGet =
+  unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> i32;
 type FnAdl2OverdriveCaps =
   unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, *mut i32) -> i32;
 type FnAdl2Overdrive5OdParametersGet =
@@ -265,6 +272,7 @@ struct AdlLibrary {
   adl2_adapter_number_of_adapters: FnAdl2AdapterNumberOfAdapters,
   adl2_adapter_adapter_info_get: FnAdl2AdapterAdapterInfoGet,
   adl2_adapter_active_get: FnAdl2AdapterActiveGet,
+  adl2_adapter_asic_family_type_get: Option<FnAdl2AdapterAsicFamilyTypeGet>,
   adl2_overdrive_caps: Option<FnAdl2OverdriveCaps>,
   adl2_overdrive5_od_parameters_get: Option<FnAdl2Overdrive5OdParametersGet>,
   adl2_overdrive5_temperature_get: Option<FnAdl2Overdrive5TemperatureGet>,
@@ -332,6 +340,10 @@ fn try_load_adl() -> Option<AdlLibrary> {
     }
 
     // Resolve optional symbols (may not be present in older drivers)
+    let adl2_adapter_asic_family_type_get: Option<FnAdl2AdapterAsicFamilyTypeGet> = lib
+      .get(b"ADL2_Adapter_ASICFamilyType_Get\0")
+      .ok()
+      .map(|s| *s);
     let adl2_overdrive_caps: Option<FnAdl2OverdriveCaps> =
       lib.get(b"ADL2_Overdrive_Caps\0").ok().map(|s| *s);
     let adl2_overdrive5_od_parameters_get: Option<FnAdl2Overdrive5OdParametersGet> = lib
@@ -367,6 +379,7 @@ fn try_load_adl() -> Option<AdlLibrary> {
       adl2_adapter_number_of_adapters,
       adl2_adapter_adapter_info_get,
       adl2_adapter_active_get,
+      adl2_adapter_asic_family_type_get,
       adl2_overdrive_caps,
       adl2_overdrive5_od_parameters_get,
       adl2_overdrive5_temperature_get,
@@ -401,9 +414,60 @@ struct AdapterState {
   function_number: i32,
   overdrive_level: i32, // 5, 6, 7, 8, or -1
   overdrive_supported: bool,
+  /// Whether a desktop is mapped on the adapter.
+  active: bool,
 }
 
-/// Enumerate active AMD adapters and determine their Overdrive capabilities.
+/// One entry of ADL's adapter list. ADL lists a GPU once per display output.
+#[derive(Debug, PartialEq)]
+struct ListedAdapter {
+  index: i32,
+  name: String,
+  bdf: (i32, i32, i32),
+  active: bool,
+}
+
+/// Choose the entry to read each GPU through: its first active one, else its
+/// first.
+///
+/// "Active" says a desktop is mapped, not that the sensors answer: an
+/// integrated GPU reports them while every display hangs off another GPU. A
+/// discrete GPU without a desktop is left out, because polling could keep a
+/// hybrid laptop's GPU from powering down.
+fn choose_adapters(
+  listed: Vec<ListedAdapter>,
+  is_integrated: impl Fn(i32) -> bool,
+) -> Vec<ListedAdapter> {
+  let mut chosen: Vec<ListedAdapter> = Vec::new();
+  for adapter in listed {
+    match chosen.iter_mut().find(|other| other.bdf == adapter.bdf) {
+      Some(other) if adapter.active && !other.active => *other = adapter,
+      Some(_) => {}
+      None => chosen.push(adapter),
+    }
+  }
+  chosen.retain(|adapter| adapter.active || is_integrated(adapter.index));
+  chosen
+}
+
+/// Whether the driver says the adapter is part of an APU.
+fn is_integrated(adl: &AdlLibrary, adapter_index: i32) -> bool {
+  let Some(func) = adl.adl2_adapter_asic_family_type_get else {
+    return false;
+  };
+  let mut types: i32 = 0;
+  let mut valid: i32 = 0;
+  let rc = unsafe { func(adl.context, adapter_index, &mut types, &mut valid) };
+  rc == ADL_OK && is_integrated_asic(types, valid)
+}
+
+/// `valid` marks the bits of `types` the driver filled in.
+fn is_integrated_asic(types: i32, valid: i32) -> bool {
+  types & valid & (ADL_ASIC_INTEGRATED | ADL_ASIC_FUSION) != 0
+}
+
+/// Enumerate the AMD adapters to read and determine their Overdrive
+/// capabilities.
 fn enumerate_adapters(adl: &AdlLibrary) -> Vec<AdapterState> {
   unsafe {
     let mut num_adapters: i32 = 0;
@@ -426,8 +490,7 @@ fn enumerate_adapters(adl: &AdlLibrary) -> Vec<AdapterState> {
       return Vec::new();
     }
 
-    let mut seen_buses = std::collections::HashSet::new();
-    let mut result = Vec::new();
+    let mut listed = Vec::new();
 
     for info in &infos {
       // Skip non-AMD adapters.
@@ -444,39 +507,35 @@ fn enumerate_adapters(adl: &AdlLibrary) -> Vec<AdapterState> {
         continue;
       }
 
-      // Deduplicate by bus/device/function
-      let bus_key = (info.bus_number, info.device_number, info.function_number);
-      if !seen_buses.insert(bus_key) {
-        continue;
-      }
-
-      // Check if adapter is active
       let mut active: i32 = 0;
-      if (adl.adl2_adapter_active_get)(adl.context, info.adapter_index, &mut active)
-        != ADL_OK
-        || active != ADL_TRUE
-      {
-        continue;
-      }
-
-      // Reuse the adapter name already parsed above.
-      let adapter_name = adapter_name_raw;
-
-      // Determine Overdrive level
-      let (od_level, od_supported) = determine_overdrive_level(adl, info.adapter_index);
-
-      result.push(AdapterState {
-        adapter_index: info.adapter_index,
-        adapter_name,
-        bus_number: info.bus_number,
-        device_number: info.device_number,
-        function_number: info.function_number,
-        overdrive_level: od_level,
-        overdrive_supported: od_supported,
+      let rc =
+        (adl.adl2_adapter_active_get)(adl.context, info.adapter_index, &mut active);
+      listed.push(ListedAdapter {
+        index: info.adapter_index,
+        name: adapter_name_raw,
+        bdf: (info.bus_number, info.device_number, info.function_number),
+        active: rc == ADL_OK && active == ADL_TRUE,
       });
     }
 
-    result
+    choose_adapters(listed, |index| is_integrated(adl, index))
+      .into_iter()
+      .map(|adapter| {
+        let (overdrive_level, overdrive_supported) =
+          determine_overdrive_level(adl, adapter.index);
+        let (bus_number, device_number, function_number) = adapter.bdf;
+        AdapterState {
+          adapter_index: adapter.index,
+          adapter_name: adapter.name,
+          bus_number,
+          device_number,
+          function_number,
+          overdrive_level,
+          overdrive_supported,
+          active: adapter.active,
+        }
+      })
+      .collect()
   }
 }
 
@@ -579,14 +638,17 @@ fn extract_pmlog_sensor(output: &AdlPmLogDataOutput2, sensor_id: u32) -> Option<
   (sensor.supported != 0).then_some(sensor.value)
 }
 
-/// Read a single sensor from the OD8 polling API.
-fn read_od8_sensor_value(
-  adl: &AdlLibrary,
-  adapter_index: i32,
-  sensor_id: u32,
+/// The core temperature after a PMLog answer: its Edge reading, else the one an
+/// earlier query produced, else the GFX reading an APU gives in place of Edge.
+fn core_temperature_with_pmlog(
+  earlier: Option<i32>,
+  pmlog: Option<&AdlPmLogDataOutput2>,
 ) -> Option<i32> {
-  let output = query_pmlog_data(adl, adapter_index)?;
-  extract_pmlog_sensor(&output, sensor_id)
+  let sensor =
+    |sensor_id| pmlog.and_then(|output| extract_pmlog_sensor(output, sensor_id));
+  sensor(PMLOG_TEMPERATURE_EDGE)
+    .or(earlier)
+    .or_else(|| sensor(PMLOG_TEMPERATURE_GFX))
 }
 
 // ---------------------------------------------------------------------------
@@ -775,11 +837,6 @@ pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
 
       let pmlog_sensors = [
         PmlogSensorSpec {
-          pmlog_id: PMLOG_TEMPERATURE_EDGE,
-          odn_index: Some(0),
-          reset: false,
-        },
-        PmlogSensorSpec {
           pmlog_id: PMLOG_TEMPERATURE_MEM,
           odn_index: Some(1),
           reset: false,
@@ -825,6 +882,7 @@ pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
       let has_temp_gaps = temp_values.iter().all(|v| v.is_none());
       if adapter.overdrive_level >= 8 || !adapter.overdrive_supported || has_temp_gaps {
         let pmlog = query_pmlog_data(adl, idx);
+        temp_values[0] = core_temperature_with_pmlog(temp_values[0], pmlog.as_ref());
         for spec in &pmlog_sensors {
           let value = pmlog
             .as_ref()
@@ -882,7 +940,8 @@ pub async fn get_amd_gpu_temperatures() -> Result<Vec<NameValue>, String> {
   })?
 }
 
-/// Get the average GPU core usage across all active AMD adapters.
+/// Get the average GPU core usage across all active AMD adapters. An idle
+/// integrated GPU without a desktop would only pull the average down.
 ///
 /// Fallback chain: OD5 Activity → OD8 PMLog usage → error.
 pub async fn get_amd_gpu_usage() -> Result<f32, String> {
@@ -898,7 +957,7 @@ pub async fn get_amd_gpu_usage() -> Result<f32, String> {
     let mut total: f32 = 0.0;
     let mut count = 0u32;
 
-    for adapter in &adapters {
+    for adapter in adapters.iter().filter(|adapter| adapter.active) {
       if let (Some(u), _) = read_activity(adl, adapter) {
         total += u;
         count += 1;
@@ -969,8 +1028,8 @@ pub struct AdlAdapterActivity {
   pub clocks: GpuClocks,
 }
 
-/// Get the GPU core usage and clocks of every active AMD adapter, including
-/// one that answered neither.
+/// Get the GPU core usage and clocks of every AMD adapter read, including one
+/// that answered neither.
 pub async fn get_amd_gpu_activity_per_adapter() -> Result<Vec<AdlAdapterActivity>, String>
 {
   spawn_blocking(|| {
@@ -1046,10 +1105,8 @@ pub async fn get_amd_gpu_temperatures_per_adapter()
 
       // Phase 3: PMLog / OD8 supplement
       let has_gap = temp.is_none();
-      if (adapter.overdrive_level >= 8 || !adapter.overdrive_supported || has_gap)
-        && let Some(v) = read_od8_sensor_value(adl, idx, PMLOG_TEMPERATURE_EDGE)
-      {
-        temp = Some(v);
+      if adapter.overdrive_level >= 8 || !adapter.overdrive_supported || has_gap {
+        temp = core_temperature_with_pmlog(temp, query_pmlog_data(adl, idx).as_ref());
       }
 
       if let Some(t) = temp {
@@ -1141,6 +1198,74 @@ mod tests {
     );
     assert_eq!(adapter_info_buffer_size(usize::MAX), None);
     assert_eq!(adapter_info_buffer_size(i32::MAX as usize), None);
+  }
+
+  fn listed(index: i32, bus: i32, active: bool) -> ListedAdapter {
+    ListedAdapter {
+      index,
+      name: format!("GPU {bus}"),
+      bdf: (bus, 0, 0),
+      active,
+    }
+  }
+
+  fn chosen_indices(listed: Vec<ListedAdapter>, integrated: &[i32]) -> Vec<i32> {
+    choose_adapters(listed, |index| integrated.contains(&index))
+      .iter()
+      .map(|adapter| adapter.index)
+      .collect()
+  }
+
+  #[test]
+  fn an_integrated_gpu_without_a_desktop_is_read_once() {
+    let outputs = vec![listed(0, 17, false), listed(1, 17, false)];
+    assert_eq!(chosen_indices(outputs, &[0, 1]), [0]);
+  }
+
+  #[test]
+  fn a_discrete_gpu_without_a_desktop_is_left_alone() {
+    let gpus = vec![listed(0, 17, true), listed(1, 3, false)];
+    assert_eq!(chosen_indices(gpus, &[0]), [0]);
+  }
+
+  #[test]
+  fn a_gpu_is_read_through_its_active_entry_wherever_it_is_listed() {
+    let outputs = vec![listed(0, 3, false), listed(1, 3, true), listed(2, 3, true)];
+    assert_eq!(chosen_indices(outputs, &[]), [1]);
+  }
+
+  #[test]
+  fn only_a_valid_asic_bit_marks_a_gpu_integrated() {
+    assert!(is_integrated_asic(ADL_ASIC_INTEGRATED, ADL_ASIC_INTEGRATED));
+    assert!(is_integrated_asic(ADL_ASIC_FUSION, ADL_ASIC_FUSION));
+    assert!(!is_integrated_asic(ADL_ASIC_INTEGRATED, 0));
+    assert!(!is_integrated_asic(1, 1));
+  }
+
+  fn pmlog_with(readings: &[(u32, i32)]) -> AdlPmLogDataOutput2 {
+    let mut output = AdlPmLogDataOutput2::default();
+    for &(sensor_id, value) in readings {
+      output.sensors[sensor_id as usize] = AdlSingleSensorData {
+        supported: 1,
+        value,
+      };
+    }
+    output
+  }
+
+  #[test]
+  fn core_temperature_falls_back_to_the_gfx_sensor_an_apu_reports() {
+    let apu = pmlog_with(&[(PMLOG_TEMPERATURE_GFX, 40), (PMLOG_TEMPERATURE_SOC, 46)]);
+    assert_eq!(core_temperature_with_pmlog(None, Some(&apu)), Some(40));
+    assert_eq!(core_temperature_with_pmlog(Some(55), Some(&apu)), Some(55));
+
+    let discrete =
+      pmlog_with(&[(PMLOG_TEMPERATURE_EDGE, 60), (PMLOG_TEMPERATURE_GFX, 40)]);
+    assert_eq!(
+      core_temperature_with_pmlog(Some(55), Some(&discrete)),
+      Some(60)
+    );
+    assert_eq!(core_temperature_with_pmlog(Some(55), None), Some(55));
   }
 
   #[test]
