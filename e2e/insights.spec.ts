@@ -43,11 +43,6 @@ test.describe("insights captures", () => {
 
     const tabList = page.getByRole("tablist");
     await expect(tabList).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
-    // The list stays inside the window and scrolls its own overflow.
-    const listBox = await tabList.boundingBox();
-    expect(listBox).not.toBeNull();
-    expect((listBox?.x ?? 0) + (listBox?.width ?? 0)).toBeLessThanOrEqual(520);
-
     await saveCapture(page, "insights-tabs-narrow");
     await tabList.hover();
     await page.mouse.wheel(2_000, 0);
@@ -57,6 +52,14 @@ test.describe("insights captures", () => {
 
     await lastTab.click();
     await expect(lastTab).toHaveAttribute("data-state", "active");
+
+    // Coming back to Insights scrolls to the stored tab.
+    await navigateTo(page, "performance");
+    await expect(page.getByTestId("performance-screen")).toBeVisible();
+    await navigateTo(page, "insights");
+    await expect(lastTab).toHaveAttribute("data-state", "active");
+    await expect(lastTab).toBeInViewport({ ratio: 1 });
+    await saveCapture(page, "insights-tabs-narrow-restored");
   });
 
   test("insights main tab offers 1 year and names the Retention Period", async ({

@@ -70,6 +70,50 @@ vi.mock("./workload/WorkloadInsight", () => ({
   },
 }));
 
+// jsdom has no layout, so it implements neither of these.
+const scrollIntoView = vi.fn();
+Element.prototype.scrollIntoView = scrollIntoView;
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
+describe("Insights selected tab scrolling", () => {
+  beforeEach(() => {
+    mocks.gpuNames = [];
+    mocks.gpuNamesSettled = true;
+    mocks.target = "snapshot";
+    mocks.pending = false;
+    scrollIntoView.mockClear();
+  });
+  afterEach(cleanup);
+
+  it("scrolls to the stored tab, and again only when the tabs change", () => {
+    const { rerender } = render(<Insights />);
+    expect(scrollIntoView.mock.contexts).toEqual([
+      screen.getByRole("tab", { name: /Snapshot/ }),
+    ]);
+
+    // An unrelated rerender must not undo the user's own scrolling.
+    rerender(<Insights />);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    mocks.gpuNames = ["GPU A"];
+    rerender(<Insights />);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+    mocks.target = "GPU A";
+    rerender(<Insights />);
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(
+      screen.getByRole("tab", { name: "GPU A" }),
+    );
+  });
+});
+
 describe("Insights product events", () => {
   beforeEach(() => {
     mocks.gpuNames = [];
@@ -230,7 +274,8 @@ describe("Insights chart navigation", () => {
   });
 
   it("clears an active scrub interval when unmounted while holding the button", () => {
-    vi.useFakeTimers();
+    // Only intervals: the scroll area leaves its own timeout pending.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     mocks.target = "main";
     const { unmount } = render(<Insights />);
 

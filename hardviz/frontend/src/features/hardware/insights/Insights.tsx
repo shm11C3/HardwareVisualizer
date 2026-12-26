@@ -13,6 +13,7 @@ import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tv } from "tailwind-variants";
 import { LoadFailure } from "@/components/LoadFailure";
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { archivePeriods } from "@/features/hardware/consts/chart";
 import { useGpuNames } from "@/features/hardware/hooks/useGpuNames";
@@ -637,36 +638,59 @@ export const Insights = () => {
     });
   }, [isPending, gpuNamesSettled, activeName, activeType, recordProductEvent]);
 
+  // The selected tab can be outside the scrolled range: a stored tab on the
+  // first render, one moved when the GPU tabs load, or Snapshot opened from the
+  // Workload tab.
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  const tabCount = insightsChild.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of tab or tab count is what moves the selected tab.
+  useEffect(() => {
+    if (isPending) return;
+    activeTabRef.current?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [isPending, activeName, tabCount]);
+
   return (
     !isPending && (
       <Tabs value={activeName}>
         {insightsChild.length > 1 && (
-          <TabsList className="sticky top-[8px] z-50 ml-1 h-auto max-w-[calc(100%-0.25rem)] justify-start overflow-x-auto">
-            {insightsChild.map((child) => {
-              const { name, type } = child;
-              return (
-                <TabsTrigger
-                  key={name}
-                  value={name}
-                  onClick={() => setDisplayTarget(name)}
-                >
-                  <Icon type={type} />
-                  {[
-                    "main",
-                    "cooling",
-                    "storage",
-                    "process",
-                    "workload",
-                    "snapshot",
-                  ].includes(name)
-                    ? t(`pages.insights.${name}.title`, {
-                        defaultValue: name,
-                      })
-                    : name}
-                </TabsTrigger>
-              );
-            })}
-          </TabsList>
+          // The scroll area wraps the list, so the scrollbar sits below the
+          // tabs instead of inside their frame.
+          <div className="sticky top-[8px] z-50 -mb-2 ml-1 w-fit max-w-[calc(100%-0.25rem)]">
+            <ScrollArea type="auto">
+              <TabsList className="mb-3">
+                {insightsChild.map((child) => {
+                  const { name, type } = child;
+                  return (
+                    <TabsTrigger
+                      key={name}
+                      ref={name === activeName ? activeTabRef : undefined}
+                      className="scroll-mx-8"
+                      value={name}
+                      onClick={() => setDisplayTarget(name)}
+                    >
+                      <Icon type={type} />
+                      {[
+                        "main",
+                        "cooling",
+                        "storage",
+                        "process",
+                        "workload",
+                        "snapshot",
+                      ].includes(name)
+                        ? t(`pages.insights.${name}.title`, {
+                            defaultValue: name,
+                          })
+                        : name}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+              <ScrollBar orientation="horizontal" />
+            </ScrollArea>
+          </div>
         )}
         {gpuNamesHasError && (
           // Without names there are no GPU tabs to select, so the failure
