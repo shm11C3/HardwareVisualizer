@@ -186,10 +186,25 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 - The service identifies the caller from its pipe token. For each new PID in the
   output it checks the executable name, user and Windows session, and discards
   rows of every other process at once.
-- A process is identified by PID and creation time, so a reused PID is rejected.
-  Rows arrive about a second after the frame. A process that exits before its
-  first row arrives cannot be checked, so its rows are discarded.
+- The service keeps a handle to each checked process open while recording, so
+  Windows cannot reuse its PID. It also discards rows that start before the
+  process was created, which belong to an earlier process with the same PID.
+- Rows arrive about a second after the frame, so live values lag by that much. A
+  process that exits before its first row arrives may be impossible to check.
+  Its rows are discarded and counted, never attributed by name.
 - An executable name in a request must be a plain file name.
+
+**Reporting frame rates**
+
+- In the one game tested with DLSS frame generation at 2x, PresentMon wrote two
+  rows per application frame and labelled both as application frames, even with
+  `--track_frame_type`. Counting rows would double the application's frame rate,
+  and percentiles over all rows would describe neither rate.
+- Application and displayed frame rates are therefore separate results. When
+  generated frames cannot be told apart, the application's rate is reported as
+  unknown, not as the row count.
+- How to tell them apart is open. Short and long rows alternated in that game,
+  which is not enough for a general rule.
 
 **Detecting loss**
 
