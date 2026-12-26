@@ -104,6 +104,8 @@ declare global {
        * proved flaky against under parallel test execution.
        */
       completeDatabaseConversion: () => Promise<void>;
+      /** End the running mocked conversion in a retryable failure. */
+      failDatabaseConversion: () => Promise<void>;
       /** Start or stop `?archiveReadFailure=1` at runtime (see its docs). */
       setArchiveReadFailure: (failing: boolean) => void;
       /** Start or stop `?settingsWriteFailure=1` at runtime (see its docs). */
@@ -209,18 +211,10 @@ type FixtureOverrides = {
    * timer - see that helper's own documentation for why. */
   databaseConversionScenario: DatabaseConversionScenario;
   /** `?insightsRecording=disabled` flips the mocked `get_settings`
-   * response's `hardwareArchive.enabled` to `false`, so the #2136 app-root
-   * prompt dialog's eligibility gate (conversion supported AND
-   * sqliteAuthoritative/conversionRecoverable AND Insights recording
-   * enabled AND not dismissed) can be exercised with recording off.
+   * response's `hardwareArchive.enabled` to `false`, so a test can show the
+   * #2136 conversion is required with recording off too.
    * Unset (the default) matches the fixture's own `enabled: true`. */
   insightsRecordingDisabled: boolean;
-  /** `?databaseConversionPromptDismissed=1` seeds the mocked Tauri Store
-   * with the #2136 prompt dialog's own "dismissed" flag already set, so a
-   * capture or test that only cares about the Settings entry point (not
-   * the app-root dialog) doesn't also see the dialog auto-open over the
-   * same `sqliteAuthoritative` scenario. */
-  databaseConversionPromptDismissed: boolean;
   /** `?archiveReadFailure=1` makes every Insights read command listed in
    * `ARCHIVE_READ_COMMANDS` reject, so a capture or test can render each
    * panel's failure state ("Failure Reporting" in the frontend architecture
@@ -241,8 +235,10 @@ type CoolingAmbientOverride = "present" | "only" | null;
 /** See `FixtureOverrides.databaseConversionScenario`. `"converting"` and
  * `"actionRequired"` are fixed states, unless and until a test calls
  * `window.__E2E__.completeDatabaseConversion()`. `"sqliteAuthoritative"`
- * progresses to `converting` once `start_database_conversion` is invoked,
- * matching a Convert click. */
+ * and `"actionRequired"` progress to `converting` once
+ * `start_database_conversion` is invoked, matching a Convert or Retry click.
+ * `"actionRequired"` is also how a test reaches the app on SQLite: the
+ * required conversion dialog covers it in `"sqliteAuthoritative"`. */
 type DatabaseConversionScenario =
   | "notSupported"
   | "sqliteAuthoritative"
@@ -395,10 +391,6 @@ const readFixtureOverrides = (): FixtureOverrides => {
     insightsRecordingDisabled:
       new URLSearchParams(window.location.search).get("insightsRecording") ===
       "disabled",
-    databaseConversionPromptDismissed:
-      new URLSearchParams(window.location.search).get(
-        "databaseConversionPromptDismissed",
-      ) === "1",
     archiveReadFailure:
       new URLSearchParams(window.location.search).get("archiveReadFailure") ===
       "1",
@@ -1092,7 +1084,10 @@ const buildInvokeHandlers = (
   // --- #2136 native database conversion ---
   get_database_conversion_state: () => databaseConversion.current,
   start_database_conversion: () => {
-    if (databaseConversion.scenario === "sqliteAuthoritative") {
+    if (
+      databaseConversion.scenario === "sqliteAuthoritative" ||
+      databaseConversion.scenario === "actionRequired"
+    ) {
       databaseConversion.current = { kind: "converting", step: "preflight" };
     }
     return null;
@@ -1102,7 +1097,11 @@ const buildInvokeHandlers = (
     return null;
   },
   cancel_database_conversion: () => {
-    databaseConversion.current = { kind: "sqliteAuthoritative" };
+    databaseConversion.current = {
+      kind: "actionRequired",
+      reason: "conversionCancelled",
+      diagnostic: "ConversionCancelled { step: Reconciling }",
+    };
     return null;
   },
 });
@@ -1173,9 +1172,6 @@ export const installTauriMocks = () => {
       ],
       visible: ["usageGraphs", "processTable", "power"],
     });
-  }
-  if (fixtureOverrides.databaseConversionPromptDismissed) {
-    store.set("databaseConversionPromptDismissed", true);
   }
   const databaseConversion: DatabaseConversionMockState = {
     current: initialDatabaseConversionState(
@@ -1327,6 +1323,10 @@ export const installTauriMocks = () => {
     stopHardwareUpdateStream: async () => stopHardwareUpdateStream(),
     completeDatabaseConversion: async () => {
       databaseConversion.current = { kind: "nativeAuthoritative" };
+    },
+    failDatabaseConversion: async () => {
+      databaseConversion.current =
+        initialDatabaseConversionState("actionRequired");
     },
     setArchiveReadFailure: (failing) => {
       fixtureOverrides.archiveReadFailure = failing;

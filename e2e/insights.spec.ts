@@ -203,7 +203,7 @@ test.describe("insights captures", () => {
     page,
   }) => {
     await gotoApp(page, {
-      path: "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
+      path: "/?databaseConversion=actionRequired",
     });
     await navigateTo(page, "insights");
 
@@ -909,10 +909,7 @@ test.describe("insights captures", () => {
       page,
     }) => {
       await page.setViewportSize(viewport);
-      await openProcessInsight(
-        page,
-        "/?databaseConversion=sqliteAuthoritative&databaseConversionPromptDismissed=1",
-      );
+      await openProcessInsight(page, "/?databaseConversion=actionRequired");
 
       await expect(page.getByText("hv-fixture-app").first()).toBeVisible();
       await expect(
@@ -932,7 +929,7 @@ test.describe("insights captures", () => {
         .locator("..");
       await expect(section).toBeFocused();
       await expect(
-        page.getByRole("button", { name: "Convert Now" }),
+        page.getByRole("button", { name: "Try Again" }),
       ).toBeVisible();
     });
 

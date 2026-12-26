@@ -13,21 +13,15 @@ import { BOOTSTRAP_TIMEOUT, gotoApp, navigateTo, saveCapture } from "./helpers";
 const NARROW_VIEWPORT = { width: 520, height: 800 };
 
 /**
- * Settings-section-focused tests below only care about
- * `DatabaseConversionSettings`, not the app-root prompt dialog (#2136,
- * mounted separately, see the second `describe` block below). Every path
- * here seeds the dialog's own "dismissed" flag so it never auto-opens over
- * the same `?databaseConversion=sqliteAuthoritative` scenario and produces
- * a second "Convert Now" button/heading on screen.
+ * Opens Settings, where `DatabaseConversionSettings` lives. The app-root
+ * dialog covers the app in `?databaseConversion=sqliteAuthoritative`, so
+ * these tests start from the states Settings can be reached in.
  */
 const gotoSettings = async (
   page: import("@playwright/test").Page,
   path: string,
 ) => {
-  const separator = path.includes("?") ? "&" : "?";
-  await gotoApp(page, {
-    path: `${path}${separator}databaseConversionPromptDismissed=1`,
-  });
+  await gotoApp(page, { path });
   await navigateTo(page, "settings");
 };
 
@@ -44,34 +38,12 @@ test.describe("database conversion captures", () => {
     await saveCapture(page, "database-conversion-not-supported");
   });
 
-  test("offers Convert Now while SQLite is authoritative", async ({ page }) => {
-    await gotoSettings(page, "/?databaseConversion=sqliteAuthoritative");
-
-    const heading = page.getByRole("heading", { name: "Native Database" });
-    await expect(heading).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
-    const convertButton = page.getByRole("button", { name: "Convert Now" });
-    await expect(convertButton).toBeVisible();
-    await saveCapture(page, "database-conversion-sqlite-authoritative");
-
-    await page.setViewportSize(NARROW_VIEWPORT);
-    await expect(convertButton).toBeVisible();
-    const overflow = await heading.evaluate((el) => {
-      const section = el.closest("div");
-      return {
-        scrollWidth: section?.scrollWidth ?? 0,
-        clientWidth: document.documentElement.clientWidth,
-      };
-    });
-    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-    await saveCapture(page, "database-conversion-sqlite-authoritative-narrow");
-  });
-
-  test("starting the conversion shows Converting progress", async ({
+  test("retrying a failed conversion shows Converting progress", async ({
     page,
   }) => {
-    await gotoSettings(page, "/?databaseConversion=sqliteAuthoritative");
+    await gotoSettings(page, "/?databaseConversion=actionRequired");
 
-    await page.getByRole("button", { name: "Convert Now" }).click();
+    await page.getByRole("button", { name: "Try Again" }).click();
 
     await expect(page.getByText(/Converting…/)).toBeVisible({
       timeout: BOOTSTRAP_TIMEOUT,
@@ -202,20 +174,19 @@ test.describe("database conversion app-root prompt dialog", () => {
   }) => {
     // Default landing screen for grouped navigation is Performance, not
     // Settings or Insights - the dialog must appear there too, since users
-    // who already have Insights recording on must see it right after
-    // updating without opening the Insights screen.
+    // must see it right after updating without opening the Insights screen.
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative",
     });
 
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
-    await expect(
-      dialog.getByText("A more efficient database is available"),
-    ).toBeVisible();
+    await expect(dialog.getByText("Database update required")).toBeVisible();
     const convertButton = dialog.getByRole("button", { name: "Convert Now" });
     await expect(convertButton).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Later" })).toBeVisible();
+    await expect(dialog.getByRole("button")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
     await saveCapture(page, "database-conversion-prompt-dialog");
 
     await page.setViewportSize(NARROW_VIEWPORT);
@@ -233,7 +204,6 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(page.getByText(/Converting…/)).toBeVisible({
       timeout: BOOTSTRAP_TIMEOUT,
     });
-    await expect(dialog.getByRole("button", { name: "Later" })).toHaveCount(0);
     await saveCapture(page, "database-conversion-prompt-dialog-converting");
 
     // Driven explicitly rather than by a timer - see
@@ -252,32 +222,66 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
   });
 
-  test("Later dismisses the prompt for good", async ({ page }) => {
+  test("cancelling offers only another attempt", async ({ page }) => {
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative",
     });
 
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    await dialog
+      .getByRole("button", { name: "Convert Now" })
+      .click({ timeout: BOOTSTRAP_TIMEOUT });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
 
-    await dialog.getByRole("button", { name: "Later" }).click();
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Try Again" }),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button")).toHaveCount(1);
   });
 
-  test("never appears while Insights recording is disabled", async ({
+  test("a failed conversion lets the user continue, and the next launch asks again", async ({
     page,
   }) => {
+    await gotoApp(page, {
+      path: "/?databaseConversion=sqliteAuthoritative",
+    });
+
+    const dialog = page.getByRole("alertdialog");
+    await dialog
+      .getByRole("button", { name: "Convert Now" })
+      .click({ timeout: BOOTSTRAP_TIMEOUT });
+    await page.evaluate(() => window.__E2E__?.failDatabaseConversion());
+
+    const continueButton = dialog.getByRole("button", {
+      name: "Continue for Now",
+    });
+    await expect(continueButton).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    await expect(
+      dialog.getByRole("button", { name: "Try Again" }),
+    ).toBeVisible();
+    await saveCapture(page, "database-conversion-prompt-dialog-failed");
+    await page.setViewportSize(NARROW_VIEWPORT);
+    await saveCapture(page, "database-conversion-prompt-dialog-failed-narrow");
+
+    await continueButton.click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+    await page.reload();
+    await expect(
+      dialog.getByRole("button", { name: "Convert Now" }),
+    ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+  });
+
+  test("is required while Insights recording is disabled", async ({ page }) => {
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative&insightsRecording=disabled",
     });
 
-    // The app's own bootstrap content proves the page loaded and settled;
-    // the prompt must never appear once Insights recording is off, even
-    // though SQLite is authoritative.
-    await expect(page.getByTestId("performance-screen")).toBeVisible({
-      timeout: BOOTSTRAP_TIMEOUT,
-    });
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Convert Now" }),
+    ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
   });
 
   test("never appears while converting, nor once native is already authoritative", async ({
@@ -296,21 +300,5 @@ test.describe("database conversion app-root prompt dialog", () => {
     // confirming the dialog still never appeared.
     await page.waitForTimeout(1_000);
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  });
-
-  test("the Settings entry point still offers the conversion independently", async ({
-    page,
-  }) => {
-    await gotoSettings(page, "/?databaseConversion=sqliteAuthoritative");
-
-    // `gotoSettings` seeds the dialog as already dismissed, so only the
-    // Settings section's own "Convert Now" is present.
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(
-      page.getByRole("heading", { name: "Native Database" }),
-    ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
-    await expect(
-      page.getByRole("button", { name: "Convert Now" }),
-    ).toBeVisible();
   });
 });

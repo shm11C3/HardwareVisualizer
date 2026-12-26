@@ -2,7 +2,6 @@ import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogHeader,
@@ -15,10 +14,6 @@ import {
 } from "@/features/settings/components/insights/DatabaseConversionStateBody";
 import { useDatabaseConversion } from "@/features/settings/hooks/useDatabaseConversion";
 import { useDatabaseConversionNoticeShown } from "@/features/settings/hooks/useDatabaseConversionNoticeShown";
-import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import { useTauriStore } from "@/hooks/tauri/useTauriStore";
-
-const DISMISSED_STORE_KEY = "databaseConversionPromptDismissed";
 
 type DatabaseConversionPromptDialogProps = {
   settingsLoaded?: boolean;
@@ -31,37 +26,29 @@ type DatabaseConversionPromptDialogProps = {
 };
 
 /**
- * App-root, one-time prompt for the #2136 native database conversion:
- * users who already have Insights recording on must see this right after
- * updating, without opening the Insights screen first - the Settings entry
- * point (`DatabaseConversionSettings`) alone isn't enough for that. Mounted
- * beside `CloseToTrayFirstRunDialog`,
- * following the same app-wide-one-time-dialog shape as the latter
- * (`AlertDialog`, a controlled `open` boolean, no Radix `onOpenChange`, so
- * only its own buttons close it).
+ * App-root, required step for the #2136 native database conversion: an
+ * install still on SQLite must convert before using the app, because v2.0.0
+ * can no longer read a SQLite archive (ADR 0025). It is required even while
+ * Insights recording is off, since the stored history still has to move.
+ *
+ * The conversion still starts only from the user's click, never on its own
+ * (DP-06). There is no "Later", and cancelling leads back to retry. The one
+ * way past is a conversion that failed or could not start (a full disk, for
+ * example): a fault the user may be unable to fix now must not lock them out
+ * of the monitor. That lasts for this launch only and persists nothing, so
+ * the next launch asks again. States that cannot be converted from here, such
+ * as an unverified SQLite source, do not open this; Settings explains them.
  *
  * `deferred` holds back the first open while another startup AlertDialog
  * is open, so modals never stack; App decides which ones count. It only
  * gates the opening: once shown, a conversion in progress stays visible
  * even if another dialog opens later. `onPendingChange` reports true until
- * the conversion state and the dismissal flag are known, so a dialog that
- * yields to this one can wait instead of opening first and being replaced.
- *
- * Shown only when the conversion is supported, the lifecycle state is
- * `sqliteAuthoritative` or `conversionRecoverable`, Insights recording
- * (`hardwareArchive.enabled`) is on, and the user has not already dismissed
- * it. A fresh install starts native-authoritative, so it never qualifies.
- * "Later" persists the dismissal for good (`databaseConversionPromptDismissed`,
- * UI-local Tauri Store state, not an Application Preference) - a cancelled
- * or failed attempt does not, so the prompt can still remind the user on a
- * later launch unless they explicitly said Later.
+ * the conversion state is known, so a dialog that yields to this one can wait
+ * instead of opening first and being replaced.
  *
  * Renders the same in-place flow the Settings section does
  * (`DatabaseConversionStateBody`, driven by this component's own
- * `useDatabaseConversion` instance) rather than sending the user away to
- * Settings: Convert now, live progress with Cancel, the one-time retention
- * notice on completion, and ActionRequired with retry and technical
- * details - no forked state logic.
+ * `useDatabaseConversion` instance) - no forked state logic.
  */
 export const DatabaseConversionPromptDialog = ({
   settingsLoaded = true,
@@ -72,11 +59,6 @@ export const DatabaseConversionPromptDialog = ({
 }: DatabaseConversionPromptDialogProps) => {
   const { t } = useTranslation();
   const conversion = useDatabaseConversion();
-  const { settings } = useSettingsAtom();
-  const [dismissed, setDismissed, dismissedPending] = useTauriStore(
-    DISMISSED_STORE_KEY,
-    false,
-  );
   const [noticeShown, , noticeShownPending] =
     useDatabaseConversionNoticeShown();
   const [open, setOpen] = useState(false);
@@ -87,17 +69,14 @@ export const DatabaseConversionPromptDialog = ({
     onOpenChange?.(open);
   }, [open, onOpenChange]);
 
-  const wouldOpen =
-    settingsLoaded &&
-    !dismissedPending &&
-    !dismissed &&
-    settings.hardwareArchive.enabled &&
-    (conversion.state.kind === "sqliteAuthoritative" ||
-      conversion.state.kind === "conversionRecoverable");
+  const isInitialState =
+    conversion.state.kind === "sqliteAuthoritative" ||
+    conversion.state.kind === "conversionRecoverable";
+  const wouldOpen = settingsLoaded && isInitialState;
   const eligible = wouldOpen && !deferred;
 
   useLayoutEffect(() => {
-    onRequestChange?.(Boolean(open || (wouldOpen && !everOffered)));
+    onRequestChange?.(open || (wouldOpen && !everOffered));
   }, [open, wouldOpen, everOffered, onRequestChange]);
 
   // Opens once, in the same render that first finds it eligible, so there is
@@ -108,27 +87,21 @@ export const DatabaseConversionPromptDialog = ({
     setEverOffered(true);
   }
 
-  // Pending until the state and the dismissal flag are known, and also while
-  // this prompt will open once it is no longer deferred.
-  const pending =
-    !conversion.settled ||
-    dismissedPending ||
-    Boolean(wouldOpen && !everOffered);
+  // Pending until the state is known, and also while this prompt will open
+  // once it is no longer deferred.
+  const pending = !conversion.settled || (wouldOpen && !everOffered);
   useLayoutEffect(() => {
     onPendingChange?.(pending);
   }, [pending, onPendingChange]);
 
-  const dismissForGood = () => {
-    void setDismissed(true);
-    setOpen(false);
-  };
-
   const close = () => setOpen(false);
 
-  const isInitialState =
-    conversion.state.kind === "sqliteAuthoritative" ||
-    conversion.state.kind === "conversionRecoverable";
-  const isActionRequired = conversion.state.kind === "actionRequired";
+  // A cancellation is the user's own choice, not a failure, so it does not
+  // open the way past the required step.
+  const cannotConvertNow =
+    (conversion.state.kind === "actionRequired" &&
+      conversion.state.reason !== "conversionCancelled") ||
+    (isInitialState && conversion.error !== null);
   // `nativeAuthoritative`'s only other exit is the completion notice's own
   // two buttons - but the notice does not render every time this state is
   // reached: `justCompleted` may already be false (this dialog observed
@@ -161,13 +134,9 @@ export const DatabaseConversionPromptDialog = ({
   // none: Cancel sits alone in its footer row. Completion normally has
   // none either - the completion notice's own two buttons are its own
   // row - except the `isNativeWithoutNotice` fallback above.
-  const footerSecondaryAction = isInitialState ? (
-    <AlertDialogCancel onClick={dismissForGood}>
-      {t("databaseConversionPrompt.later")}
-    </AlertDialogCancel>
-  ) : isActionRequired ? (
+  const footerSecondaryAction = cannotConvertNow ? (
     <Button type="button" variant="outline" onClick={close}>
-      {t("databaseConversionPrompt.close")}
+      {t("databaseConversionPrompt.continueForNow")}
     </Button>
   ) : isNativeWithoutNotice ? (
     <Button type="button" variant="outline" onClick={close}>

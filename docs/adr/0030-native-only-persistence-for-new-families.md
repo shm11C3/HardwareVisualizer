@@ -32,8 +32,9 @@ Two facts limit who an engine-specific feature reaches:
 
 - A fresh install creates and selects a native database directly and never
   starts on SQLite.
-- An existing install stays on SQLite until its user starts the conversion from
-  Settings (#2136). Nothing converts it automatically.
+- An existing install stays on SQLite until its user starts the conversion
+  (#2136). Nothing converts it automatically. Since 2026-12-26 the application
+  requires that step at launch (ADR 0025).
 
 ## Decision
 
