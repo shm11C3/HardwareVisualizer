@@ -98,6 +98,53 @@ _Avoid_: Storage Health Display, disk history
 A filterable historical view that relates archived CPU or memory usage to process records for the same period.
 _Avoid_: Snapshot, storage health snapshot, live metrics snapshot, screenshot
 
+### Performance Analysis
+
+**Performance Analysis**:
+The goal-driven product capability that measures a selected application's
+performance, identifies evidence-supported limits, suggests a user-controlled
+change, and compares equivalent runs to check its effect. Planned as a core
+capability, not a historical Insight or an automatic tuning tool.
+_Avoid_: Performance Insight, Process Insight, Performance Optimizer, bottleneck calculator
+
+**Performance Analysis Screen**:
+The planned peer sidebar destination for Performance Analysis, distinct from
+the live Performance Screen and the historical Insights Screen. See
+[ADR 0035](docs/adr/0035-performance-analysis-destination.md).
+_Avoid_: Performance Screen, Performance Analysis tab, Process Insight, benchmark screen
+
+**Analysis Goal**:
+The user-selected performance outcome to investigate or improve, such as
+operation latency, a benchmark score or frame rate and frame pacing, with
+its metric and target when known.
+_Avoid_: Utilization threshold, hardware alert, tuning preset
+
+**Analysis Run**:
+A bounded, explicitly started recording of a selected application or workload,
+with its time interval, observed performance outcome, and available
+time-correlated evidence. Its recorded interval is not necessarily the
+application's entire lifetime.
+_Avoid_: Workload Period, play time, Hardware Archive, automatic session
+
+**Performance Evidence**:
+A measurement or recorded observation within an Analysis Run, with its
+source, subject, temporal meaning and known coverage. An unavailable
+observation is not a zero or evidence that a limitation is absent.
+_Avoid_: Bottleneck score, proof of cause, raw utilization alone
+
+**Bottleneck Hypothesis**:
+An explanation of a possible performance limitation supported by Performance
+Evidence and its relationship to the Analysis Goal. It states relevant
+uncertainty and competing explanations; detecting a limit signal alone does
+not establish the impact on the goal.
+_Avoid_: Root cause, confirmed fault, upgrade recommendation
+
+**Run Comparison**:
+An evaluation of equivalent Analysis Runs under a recorded baseline and one
+user-controlled change, comparing the observed outcome and its variability
+against the Analysis Goal.
+_Avoid_: Hardware Change, Baseline Period, universal performance prediction
+
 ### Persistence And History
 
 **Hardware Archive**:
@@ -115,7 +162,7 @@ A user-facing choice that users reasonably expect to persist as part of the app 
 _Avoid_: UI cache, transient state, local selection
 
 **Classic Navigation**:
-The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default.
+The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default. Once Performance Analysis is delivered, it gains the same peer destination without replacing those entries.
 _Avoid_: legacy screen, old dashboard, fallback mode
 
 **UI-local State**:
