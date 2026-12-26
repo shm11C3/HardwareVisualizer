@@ -1,11 +1,53 @@
+use super::system_dll::load_system_dll;
 use crate::models;
 use crate::{log_debug, log_error, log_warn};
 use nvapi;
 use nvapi::{Kibibytes, UtilizationDomain};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::OnceLock;
 use tokio::task::JoinError;
 use tokio::task::spawn_blocking;
+
+const NVAPI_DLL_NAME: &str = "nvapi64.dll";
+
+/// Enumerate the NVIDIA GPUs, or return `LibraryNotFound` when no NVIDIA driver
+/// is installed. Every other NVAPI call needs a GPU from here, so the DLL is
+/// always bound first.
+#[expect(
+  clippy::disallowed_methods,
+  reason = "NVAPI is bound to the System32 DLL on the line above"
+)]
+pub fn enumerate_physical_gpus() -> Result<Vec<nvapi::PhysicalGpu>, nvapi::Status> {
+  bind_system_nvapi()?;
+  nvapi::PhysicalGpu::enumerate()
+}
+
+/// Give the `nvapi` crate the entry point of the System32 DLL. Left alone, the
+/// crate loads `nvapi64.dll` by bare name and, without an NVIDIA driver, repeats
+/// the search on every call, so a DLL planted in `PATH` would be loaded into an
+/// elevated process. The caller must not call NVAPI when this fails.
+fn bind_system_nvapi() -> Result<(), nvapi::Status> {
+  static NVAPI: OnceLock<libloading::Library> = OnceLock::new();
+  if NVAPI.get().is_some() {
+    return Ok(());
+  }
+
+  // SAFETY: only the NVIDIA driver's DLL in System32 can be loaded, and its
+  // `nvapi_QueryInterface` export has this signature. The library stays loaded
+  // for the life of the process, so the entry point stays valid. A thread that
+  // loses the race to store it drops a second reference to the same module.
+  unsafe {
+    let library =
+      load_system_dll(NVAPI_DLL_NAME).map_err(|_| nvapi::Status::LibraryNotFound)?;
+    let query_interface = *library
+      .get::<nvapi::sys::nvapi::QueryInterfaceFn>(nvapi::sys::nvapi::FN_NAME)
+      .map_err(|_| nvapi::Status::LibraryNotFound)?;
+    nvapi::sys::nvapi::set_query_interface(query_interface);
+    let _ = NVAPI.set(library);
+  }
+  Ok(())
+}
 
 /// NVAPI memory size in `Kibibytes`, displayed with a KB / MB / GB unit.
 struct RoundedKibibytes {
@@ -48,7 +90,7 @@ pub async fn get_nvidia_gpu_usage() -> Result<f32, nvapi::Status> {
   let handle = spawn_blocking(|| {
     log_debug!("start", "get_nvidia_gpu_usage", None::<&str>);
 
-    let gpus = nvapi::PhysicalGpu::enumerate()?;
+    let gpus = enumerate_physical_gpus()?;
 
     if gpus.is_empty() {
       log_debug!(
@@ -114,7 +156,7 @@ pub async fn get_nvidia_gpu_temperature()
   let handle = spawn_blocking(|| {
     log_debug!("start", "get_nvidia_gpu_temperature", None::<&str>);
 
-    let gpus = nvapi::PhysicalGpu::enumerate()?;
+    let gpus = enumerate_physical_gpus()?;
 
     if gpus.is_empty() {
       log_debug!(
@@ -171,7 +213,7 @@ pub async fn get_nvidia_gpu_info() -> Result<Vec<models::hardware::GraphicInfo>,
   let handle = spawn_blocking(|| {
     log_debug!("start", "get_nvidia_gpu_info", None::<&str>);
 
-    let gpus = match nvapi::PhysicalGpu::enumerate() {
+    let gpus = match enumerate_physical_gpus() {
       Ok(gpus) => gpus,
       Err(e) => {
         log_error!(

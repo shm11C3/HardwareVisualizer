@@ -442,9 +442,8 @@ async fn sample_off_runtime(read: fn() -> Vec<GpuSample>) -> Option<Vec<GpuSampl
 /// One NVAPI sample per NVIDIA GPU. Blocks on driver calls.
 fn sample_nvapi_gpus() -> Vec<GpuSample> {
   use crate::infrastructure::providers::nvapi_provider;
-  use nvapi::PhysicalGpu;
 
-  PhysicalGpu::enumerate()
+  nvapi_provider::enumerate_physical_gpus()
     .map(|gpus| {
       gpus
         .iter()
