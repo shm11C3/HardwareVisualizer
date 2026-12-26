@@ -43,6 +43,10 @@ test.describe("insights captures", () => {
 
     const tabList = page.getByRole("tablist");
     await expect(tabList).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    // Radix renders the scrollbar only after it has measured the overflow.
+    await expect(
+      page.locator('[data-slot="insight-tabs-scrollbar"]'),
+    ).toBeVisible();
     await saveCapture(page, "insights-tabs-narrow");
     await tabList.hover();
     await page.mouse.wheel(2_000, 0);

@@ -657,10 +657,14 @@ export const Insights = () => {
       <Tabs value={activeName}>
         {insightsChild.length > 1 && (
           // The scroll area wraps the list, so the scrollbar sits below the
-          // tabs instead of inside their frame.
-          <div className="sticky top-[8px] z-50 -mb-2 ml-1 w-fit max-w-[calc(100%-0.25rem)]">
-            <ScrollArea type="auto">
-              <TabsList className="mb-3">
+          // tabs instead of inside their frame. Its space is reserved only while
+          // the tabs overflow, which is when Radix renders the scrollbar.
+          <div className="sticky top-[8px] z-50 ml-1 w-fit max-w-[calc(100%-0.25rem)]">
+            <ScrollArea
+              type="auto"
+              className="has-data-[slot=insight-tabs-scrollbar]:pb-3"
+            >
+              <TabsList>
                 {insightsChild.map((child) => {
                   const { name, type } = child;
                   return (
@@ -688,7 +692,11 @@ export const Insights = () => {
                   );
                 })}
               </TabsList>
-              <ScrollBar orientation="horizontal" />
+              <ScrollBar
+                data-slot="insight-tabs-scrollbar"
+                orientation="horizontal"
+                className="h-1.5 border-t-0 p-0"
+              />
             </ScrollArea>
           </div>
         )}
