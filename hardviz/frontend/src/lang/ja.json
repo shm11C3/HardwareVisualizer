@@ -421,7 +421,14 @@
         "motherboardSensors": "マザーボードセンサー",
         "power": "消費電力",
         "network": "ネットワーク",
-        "externalSensorDevices": "冷却・電源デバイス"
+        "externalSensorDevices": "冷却・電源デバイス",
+        "gpuClocks": "GPU クロック"
+      },
+      "gpuClocks": {
+        "core": "コア",
+        "memory": "メモリ",
+        "unsupported": "この GPU はクロックの取得に対応していません。",
+        "noReading": "この GPU はクロックを報告していません。"
       },
       "externalSensorDevices": {
         "unsupported": "このプラットフォームには対応していません。",

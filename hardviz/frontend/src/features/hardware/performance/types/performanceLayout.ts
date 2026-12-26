@@ -23,6 +23,7 @@ export const performancePanelIds = [
   "power",
   "network",
   "externalSensorDevices",
+  "gpuClocks",
 ] as const;
 
 export type PerformancePanelId = (typeof performancePanelIds)[number];

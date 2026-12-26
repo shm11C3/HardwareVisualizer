@@ -8,6 +8,7 @@ import {
   liveGpuSelection,
 } from "@/features/hardware/gpuIdentity";
 import {
+  gpuClockHistoriesAtom,
   gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbMapAtom,
@@ -105,6 +106,7 @@ export const useHardwareEventListener = () => {
   const setGpuMemoryMap = useSetAtom(gpuDedicatedMemoryKbMapAtom);
   const setGpuFanSpeedMap = useSetAtom(gpuFanSpeedMapAtom);
   const setGpuClocksMap = useSetAtom(gpuClocksMapAtom);
+  const setGpuClockHistories = useSetAtom(gpuClockHistoriesAtom);
   const setGpuClockLimitsMap = useSetAtom(gpuClockLimitsMapAtom);
   const setSelectedGpuId = useSetAtom(selectedGpuIdAtom);
   const setCpuTemp = useSetAtom(cpuTempAtom);
@@ -126,8 +128,8 @@ export const useHardwareEventListener = () => {
 
       const updateReceivedAt = Date.now();
       // The App stops forwarding snapshots while the main window is hidden.
-      // Keep the Power Draw graph's one-sample-per-second positions honest
-      // when delivery resumes instead of presenting pre-hide values as recent.
+      // Keep the one-sample-per-second positions of the Power Draw and GPU
+      // clock graphs honest when delivery resumes instead of presenting pre-hide values as recent.
       const missingSampleCount =
         lastVisibleUpdateAt.current == null
           ? 0
@@ -135,9 +137,9 @@ export const useHardwareEventListener = () => {
               updateReceivedAt - lastVisibleUpdateAt.current,
             );
       lastVisibleUpdateAt.current = updateReceivedAt;
-      const missingPowerDrawSamples = Array<number | null>(
-        missingSampleCount,
-      ).fill(null);
+      const missingSamples = Array<number | null>(missingSampleCount).fill(
+        null,
+      );
 
       const {
         cpuUsage,
@@ -236,22 +238,22 @@ export const useHardwareEventListener = () => {
         return {
           cpuWatts: padHistory([
             ...previous.cpuWatts,
-            ...missingPowerDrawSamples,
+            ...missingSamples,
             powerDraw.cpuWatts,
           ]),
           gpuWatts: padHistory([
             ...previous.gpuWatts,
-            ...missingPowerDrawSamples,
+            ...missingSamples,
             powerDraw.gpuWatts,
           ]),
           aneWatts: padHistory([
             ...previous.aneWatts,
-            ...missingPowerDrawSamples,
+            ...missingSamples,
             powerDraw.aneWatts,
           ]),
           packageWatts: padHistory([
             ...previous.packageWatts,
-            ...missingPowerDrawSamples,
+            ...missingSamples,
             powerDraw.packageWatts,
           ]),
         };
@@ -385,6 +387,50 @@ export const useHardwareEventListener = () => {
         ),
       );
 
+      // Per-GPU clock histories
+      setGpuClockHistories((prev) => {
+        const next = { ...prev };
+        const append = (
+          gpuId: LiveGpuId,
+          coreMhz: number | null,
+          memoryMhz: number | null,
+        ) => {
+          const history = next[gpuId];
+          // Nothing to chart until the GPU reports a clock for the first time.
+          if (history == null && coreMhz == null && memoryMhz == null) {
+            return;
+          }
+          next[gpuId] = {
+            coreMhz: padHistory([
+              ...(history?.coreMhz ?? []),
+              ...missingSamples,
+              coreMhz,
+            ]),
+            memoryMhz: padHistory([
+              ...(history?.memoryMhz ?? []),
+              ...missingSamples,
+              memoryMhz,
+            ]),
+          };
+        };
+
+        for (const gpuId of retiredGpuIds) {
+          delete next[gpuId];
+        }
+        for (const gpuId of absentGpuIds) {
+          append(gpuId, null, null);
+        }
+        for (const gpu of gpus) {
+          append(
+            asLiveGpuId(gpu.gpuId),
+            gpu.gpuCoreClockMhz,
+            gpu.gpuMemoryClockMhz,
+          );
+        }
+
+        return next;
+      });
+
       setGpuClockLimitsMap(
         keepRecord(
           liveGpuRecord(
@@ -426,6 +472,7 @@ export const useHardwareEventListener = () => {
       setGpuMemoryMap,
       setGpuFanSpeedMap,
       setGpuClocksMap,
+      setGpuClockHistories,
       setGpuClockLimitsMap,
       setSelectedGpuId,
       setCpuTemp,

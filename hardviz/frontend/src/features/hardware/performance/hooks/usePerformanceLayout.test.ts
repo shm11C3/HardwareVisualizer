@@ -29,6 +29,7 @@ let customLayout: PerformanceCustomLayout = {
     "power",
     "network",
     "externalSensorDevices",
+    "gpuClocks",
   ],
   visible: ["usageGraphs", "processTable", "power"],
 };
@@ -50,6 +51,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["usageGraphs", "processTable", "power"],
     };
@@ -270,7 +272,7 @@ describe("usePerformanceLayout", () => {
     ]);
     await waitFor(() =>
       expect(setCustomLayout).toHaveBeenCalledWith({
-        order: [...customLayout.order, "externalSensorDevices"],
+        order: [...customLayout.order, "externalSensorDevices", "gpuClocks"],
         visible: ["usageGraphs", "processTable", "power"],
       }),
     );
@@ -324,11 +326,11 @@ describe("usePerformanceLayout", () => {
     });
 
     expect(setCustomLayout).toHaveBeenLastCalledWith({
-      order: [...storedOrder, "externalSensorDevices"],
+      order: [...storedOrder, "externalSensorDevices", "gpuClocks"],
       visible: ["usageGraphs", "processTable", "power", "perCore"],
     });
     expect(customLayout).toEqual({
-      order: [...storedOrder, "externalSensorDevices"],
+      order: [...storedOrder, "externalSensorDevices", "gpuClocks"],
       visible: ["usageGraphs", "processTable", "power", "perCore"],
     });
   });
@@ -360,6 +362,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["usageGraphs", "processTable", "power"],
     });
@@ -375,6 +378,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["usageGraphs"],
     };
@@ -395,6 +399,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: [],
     });
@@ -429,6 +434,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["processTable", "power"],
     });
@@ -450,6 +456,7 @@ describe("usePerformanceLayout", () => {
         "power",
         "network",
         "externalSensorDevices",
+        "gpuClocks",
       ],
       visible: ["power"],
     });

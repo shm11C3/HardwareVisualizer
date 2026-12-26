@@ -6,6 +6,7 @@ import { chartConfig } from "@/consts/chart";
 import { asLiveGpuId } from "@/features/hardware/gpuIdentity";
 import { useHardwareEventListener } from "@/features/hardware/hooks/useHardwareEventListener";
 import {
+  gpuClockHistoriesAtom,
   gpuClockLimitsMapAtom,
   gpuClocksMapAtom,
   gpuDedicatedMemoryKbAtom,
@@ -946,6 +947,63 @@ describe("useHardwareEventListener", () => {
     expect(store.get(gpuClocksMapAtom)).toMatchObject({
       "nvapi:1": { coreMhz: null, memoryMhz: 1188 },
     });
+  });
+
+  it("keeps a clock history per GPU with gaps for missing samples", () => {
+    vi.spyOn(Date, "now").mockReturnValueOnce(1_000).mockReturnValueOnce(4_000);
+    const store = createStore();
+    renderHook(() => useHardwareEventListener(), {
+      wrapper: ({ children }) => createElement(Provider, { store }, children),
+    });
+    const nvidia = makeGpu({
+      gpuId: "nvapi:1",
+      gpuCoreClockMhz: 2610,
+      gpuMemoryClockMhz: 1188,
+      gpuClockSupport: "supported",
+    });
+    const amd = makeGpu({
+      gpuId: "pci:3:0:0",
+      gpuClockSupport: "unsupported",
+    });
+    const history = () =>
+      store.get(gpuClockHistoriesAtom)[asLiveGpuId("nvapi:1")];
+
+    act(() => emit(makePayload({ gpus: [nvidia, amd] })));
+    // Three seconds later: the two samples in between were never delivered.
+    act(() =>
+      emit(makePayload({ gpus: [{ ...nvidia, gpuCoreClockMhz: 1800 }, amd] })),
+    );
+
+    expect(history().coreMhz).toHaveLength(chartConfig.historyLengthSec);
+    expect(history().coreMhz.slice(-4)).toEqual([2610, null, null, 1800]);
+    expect(history().memoryMhz.slice(-4)).toEqual([1188, null, null, 1188]);
+    // An adapter that never reported a clock gets no history, not zeros.
+    expect(Object.keys(store.get(gpuClockHistoriesAtom))).toEqual(["nvapi:1"]);
+  });
+
+  it("marks clock samples missing while an adapter is absent, then retires it", () => {
+    const store = createStore();
+    renderHook(() => useHardwareEventListener(), {
+      wrapper: ({ children }) => createElement(Provider, { store }, children),
+    });
+    const id = asLiveGpuId("nvapi:1");
+    act(() =>
+      emit(
+        makePayload({
+          gpus: [makeGpu({ gpuId: "nvapi:1", gpuCoreClockMhz: 2610 })],
+        }),
+      ),
+    );
+
+    act(() => emit(makePayload({ gpus: [] })));
+    expect(store.get(gpuClockHistoriesAtom)[id].coreMhz.slice(-2)).toEqual([
+      2610,
+      null,
+    ]);
+
+    act(() => emit(makePayload({ gpus: [] })));
+    act(() => emit(makePayload({ gpus: [] })));
+    expect(store.get(gpuClockHistoriesAtom)).toEqual({});
   });
 
   it("stores each GPU's clock limits and follows a reason that changes", () => {

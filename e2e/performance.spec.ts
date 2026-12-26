@@ -314,6 +314,47 @@ test.describe("Grouped navigation destinations", () => {
     await saveCapture(page, "performance-gpu-selector-compact");
   });
 
+  test("charts the clocks of the selected GPU", async ({ page }) => {
+    await gotoApp(page);
+    await seedHardwareHistory(page);
+
+    const panel = page.getByTestId("performance-panel-gpuClocks");
+    await panel.scrollIntoViewIfNeeded();
+    await expect(
+      panel.getByRole("heading", { name: "GPU clocks" }),
+    ).toBeVisible();
+    for (const metric of ["core", "memory"]) {
+      const chart = panel.getByTestId(`performance-gpu-clock-${metric}`);
+      await expect(chart).toContainText(/\d+ MHz/);
+      // A steady clock is a flat line, which has no height to be "visible".
+      await expect(chart.locator(".recharts-area-curve")).toHaveAttribute(
+        "d",
+        /^M[\d.,]+C/,
+      );
+    }
+    await saveCapture(page, "performance-gpu-clocks-desktop");
+
+    await page.setViewportSize({ width: 520, height: 800 });
+    await panel.scrollIntoViewIfNeeded();
+    await saveCapture(page, "performance-gpu-clocks-compact");
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // The iGPU fixture reports no clocks: the panel must say so, not keep
+    // showing the other adapter's charts.
+    await page
+      .getByTestId("performance-gpu-selector")
+      .getByRole("button", { name: "HV Fixture iGPU" })
+      .click();
+    await expect(panel).toContainText(
+      "This GPU does not support clock readings.",
+    );
+    await expect(panel.getByTestId("performance-gpu-clock-core")).toHaveCount(
+      0,
+    );
+    await panel.scrollIntoViewIfNeeded();
+    await saveCapture(page, "performance-gpu-clocks-unsupported");
+  });
+
   test("persists panel visibility edited in the panels view", async ({
     page,
   }) => {
@@ -385,11 +426,14 @@ test.describe("Grouped navigation destinations", () => {
     await expect(
       page.getByTestId("performance-panel-externalSensorDevices"),
     ).toHaveCount(0);
+    await expect(page.getByTestId("performance-panel-gpuClocks")).toHaveCount(
+      0,
+    );
 
     const toggle = page.getByTestId("performance-edit-toggle");
-    await expect(page.getByTestId("performance-edit-badge")).toHaveText("4");
+    await expect(page.getByTestId("performance-edit-badge")).toHaveText("5");
     await expect(toggle).toHaveAccessibleName(
-      "Edit panels (4 hidden panels not yet reviewed)",
+      "Edit panels (5 hidden panels not yet reviewed)",
     );
     await saveCapture(page, "performance-edit-badge-desktop");
 
