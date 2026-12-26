@@ -641,7 +641,7 @@ export const Insights = () => {
     !isPending && (
       <Tabs value={activeName}>
         {insightsChild.length > 1 && (
-          <TabsList className="sticky top-[8px] z-50 ml-1">
+          <TabsList className="sticky top-[8px] z-50 ml-1 h-auto max-w-[calc(100%-0.25rem)] justify-start overflow-x-auto">
             {insightsChild.map((child) => {
               const { name, type } = child;
               return (

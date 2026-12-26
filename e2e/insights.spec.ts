@@ -34,6 +34,31 @@ test.describe("insights captures", () => {
     await saveCapture(page, "insights-main");
   });
 
+  test("insights tabs scroll to the last tab in a narrow window", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 520, height: 800 });
+    await gotoApp(page);
+    await navigateTo(page, "insights");
+
+    const tabList = page.getByRole("tablist");
+    await expect(tabList).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    // The list stays inside the window and scrolls its own overflow.
+    const listBox = await tabList.boundingBox();
+    expect(listBox).not.toBeNull();
+    expect((listBox?.x ?? 0) + (listBox?.width ?? 0)).toBeLessThanOrEqual(520);
+
+    await saveCapture(page, "insights-tabs-narrow");
+    await tabList.hover();
+    await page.mouse.wheel(2_000, 0);
+    const lastTab = page.getByRole("tab", { name: "Snapshot" });
+    await expect(lastTab).toBeInViewport({ ratio: 1 });
+    await saveCapture(page, "insights-tabs-narrow-scrolled");
+
+    await lastTab.click();
+    await expect(lastTab).toHaveAttribute("data-state", "active");
+  });
+
   test("insights main tab offers 1 year and names the Retention Period", async ({
     page,
   }) => {
