@@ -148,7 +148,8 @@ must follow verified evidence, not the presence of a UI.
 
 [ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md) proposes the
 Windows sensor service as the capture owner, with PresentMon as its child
-process for frame events.
+process for frame events. [Windows capture](#windows-capture-proposed) holds the
+details.
 
 Before choosing classifier thresholds or claiming an accuracy percentage,
 validate measurement error, loss, workload attribution, per-class precision
@@ -157,6 +158,60 @@ controlled workloads and relevant real machines. The monitor cannot distort
 the result it asks users to improve. Detailed test procedures, candidate
 thresholds and evidence matrices belong in #3215 and the eventual verification
 artifacts, rather than in this concept document.
+
+## Windows capture (proposed)
+
+These details implement
+[ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md), which owns
+the decisions. Nothing here is implemented. The measurements behind them are in
+[#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215).
+
+**Running PresentMon**
+
+- The service checks the pinned executable's hash, then starts it from the
+  protected application directory with a LocalService token from which every
+  unneeded privilege is removed. Ordinary users cannot write to that directory,
+  so they cannot swap the file between the check and the start.
+- PresentMon is in a job object from the start, so it ends with the service. It
+  inherits only its output pipes.
+- The service stops it by stopping its trace session by name. A trace session
+  can outlive both processes, so on start the service removes one left under its
+  own fixed name.
+
+**Selecting the target**
+
+- PresentMon runs without a process filter. Under LocalService its name filter
+  misses processes that started before its session, and its PID filter accepts
+  only one process.
+- The service identifies the caller from its pipe token. For each new PID in the
+  output it checks the executable name, user and Windows session, and discards
+  rows of every other process at once.
+- A process is identified by PID and creation time, so a reused PID is rejected.
+  Rows arrive about a second after the frame. A process that exits before its
+  first row arrives cannot be checked, so its rows are discarded.
+- An executable name in a request must be a plain file name.
+
+**Detecting loss**
+
+- ETW's lost events and buffers, and frames that overflowed PresentMon's own
+  buffer, are separate counts. All of them count as loss.
+- PresentMon reports them only through `--track_etw_status`, which its help does
+  not list. If an update removes it, loss is unknown, not zero.
+- The service sets PresentMon's buffer larger than the default. Every program
+  that draws shares it, so a very fast one can cause loss for the target.
+
+**Processing and transport**
+
+- The thread that receives events only copies them out. Reduction to intervals
+  such as running, ready and waiting happens on another thread, so that slow
+  analysis is less likely to cause loss.
+- Capture never holds the sensor provider gate.
+- Event payloads are untrusted input. SCM restarts the service only after its
+  first two failures, so repeated crashes would also stop sensor readings.
+- A frame of the service's pipe protocol is at most 64 KiB, and the server waits
+  250 ms after each reply. It cannot carry an event stream, which is why
+  reduction happens in the service.
+- A capture uses its own connection. A missed read deadline ends it.
 
 ## Release and non-goals
 
