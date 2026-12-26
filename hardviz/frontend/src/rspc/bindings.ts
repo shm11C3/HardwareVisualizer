@@ -323,6 +323,11 @@ export const commands = {
 	getElevationAvailability: () => __TAURI_INVOKE<ElevationAvailability>("get_elevation_availability"),
 	getSensorServiceStatus: () => typedError<boolean, string>(__TAURI_INVOKE("get_sensor_service_status")),
 	/**
+	 *  Whether the latest monitor sample recorded that a Super I/O chip answered
+	 *  but matched no profile. Reads the cached sample only; it probes nothing.
+	 */
+	isMotherboardChipUnrecognized: () => typedError<boolean, string>(__TAURI_INVOKE("is_motherboard_chip_unrecognized")),
+	/**
 	 *  Stop monitoring and exit the process.
 	 * 
 	 *  Phase 5 (#1408): the explicit Quit path. Keep it gated to the

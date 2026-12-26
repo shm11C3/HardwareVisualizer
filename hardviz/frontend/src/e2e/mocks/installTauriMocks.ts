@@ -134,6 +134,7 @@ type FixtureOverrides = {
   hardwareChangeAmbient: HardwareChangeAmbientScenario;
   showNavigationNotice: boolean;
   processElevated: boolean;
+  motherboardChipUnrecognized: boolean;
   sensorServiceMissing: boolean;
   firstClose: boolean;
   settingsReadFailure: boolean;
@@ -333,6 +334,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
     processElevated:
       new URLSearchParams(window.location.search).get("processElevated") ===
       "1",
+    motherboardChipUnrecognized:
+      new URLSearchParams(window.location.search).get("motherboardChip") ===
+      "unrecognized",
     sensorServiceMissing:
       new URLSearchParams(window.location.search).get("sensorService") ===
       "missing",
@@ -781,6 +785,8 @@ const buildInvokeHandlers = (
   get_sensor_service_status: () =>
     !fixtureOverrides.elevationUnprotected &&
     !fixtureOverrides.sensorServiceMissing,
+  is_motherboard_chip_unrecognized: () =>
+    fixtureOverrides.motherboardChipUnrecognized,
   "plugin:shell|open": () => null,
   is_process_elevated: () => fixtureOverrides.processElevated,
   set_elevated_startup_mode: (args) => {

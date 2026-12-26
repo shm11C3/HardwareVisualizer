@@ -6,12 +6,16 @@ import { SensorServiceSection } from "./SensorServiceSection";
 
 const mocks = vi.hoisted(() => ({
   status: vi.fn(),
+  chip: vi.fn(),
+  report: vi.fn(),
   open: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
 vi.mock("@/rspc/bindings", () => ({
   commands: {
     getSensorServiceStatus: mocks.status,
+    isMotherboardChipUnrecognized: mocks.chip,
+    getHardwareCompatibilityReport: mocks.report,
   },
 }));
 vi.mock("@/lib/openUrl", () => ({ openURL: mocks.open }));
@@ -20,6 +24,7 @@ describe("SensorServiceSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.status.mockResolvedValue({ status: "ok", data: true });
+    mocks.chip.mockResolvedValue({ status: "ok", data: false });
     mocks.open.mockResolvedValue(undefined);
   });
   afterEach(cleanup);
@@ -33,6 +38,33 @@ describe("SensorServiceSection", () => {
       }),
     ).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("offers a report only when a chip was not recognized", async () => {
+    const { unmount } = render(<SensorServiceSection />);
+    await screen.findByText("Service connected");
+    expect(mocks.chip).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/chip was detected/)).toBeNull();
+    unmount();
+
+    mocks.chip.mockResolvedValue({ status: "ok", data: true });
+    render(<SensorServiceSection />);
+    expect(await screen.findByText(/chip was detected/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Hardware Compatibility Report" }),
+    ).toBeInTheDocument();
+    expect(mocks.report).not.toHaveBeenCalled();
+  });
+
+  it("keeps the service status when the chip state cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.chip.mockRejectedValue(new Error("read failed"));
+    render(<SensorServiceSection />);
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    expect(screen.getByText("Service connected")).toBeInTheDocument();
+    expect(screen.queryByTestId("load-failure")).toBeNull();
+    expect(screen.queryByText(/chip was detected/)).toBeNull();
+    error.mockRestore();
   });
 
   it("links to the Windows MSI recovery instructions when unavailable", async () => {

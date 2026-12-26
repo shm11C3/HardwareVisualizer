@@ -61,6 +61,11 @@ msiexec.exe /fomus "C:\path\to\HardwareVisualizer.msi"
 
 After repair, select **Check again** in the Windows sensor service settings.
 
+The same section shows a line and a **Compatibility report** button when a
+motherboard chip answered but the app does not recognize it. Nothing is shown
+when no chip answered, as on many laptops. On some machines the chip may be one
+that has no temperatures or fan speeds to offer.
+
 For a **new installation**, CPU and motherboard sensors need both PawnIO (with
 its modules) and the bundled service. PawnIO remains a separate optional driver:
 select PawnIO in the interactive MSI, or use **Settings → Advanced → Optional
