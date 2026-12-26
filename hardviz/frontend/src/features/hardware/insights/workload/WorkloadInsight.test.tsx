@@ -153,7 +153,7 @@ describe("WorkloadInsight", () => {
     );
   });
 
-  it("keeps the bars when the load behind them cannot be read", async () => {
+  it("keeps the bars and the other lane when one load cannot be read", async () => {
     mocks.getDataArchiveSeries.mockResolvedValue({
       status: "error",
       error: "database closed",
@@ -163,9 +163,26 @@ describe("WorkloadInsight", () => {
       .mockImplementation(() => {});
     await renderReady();
 
-    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    const timeline = screen.getByTestId("activity-timeline");
+    expect(await within(timeline).findByText("PC GPU usage")).toBeTruthy();
+    expect(within(timeline).queryByText("PC CPU usage")).toBeNull();
     expect(screen.getAllByTestId("activity-timeline-bar")).toHaveLength(2);
+    expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it("names the GPU the history reads and lets the user change it", async () => {
+    await renderReady();
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("HV Fixture GPU 8GB");
+
+    fireEvent.change(select, { target: { value: "HV Fixture iGPU" } });
+
+    await waitFor(() =>
+      expect(mocks.getGpuArchiveSeries.mock.lastCall?.[2]).toBe(
+        "HV Fixture iGPU",
+      ),
+    );
   });
 
   it("opens Insight Snapshot on a period's own start and end", async () => {

@@ -53,30 +53,26 @@ export const ActivityTimeline = ({
             />
           ))}
         </div>
-        {load != null && (
-          <>
-            <Lane label={t("pages.insights.workload.metrics.cpuUsage")} tall>
-              <Sparkline
-                values={load.cpu}
-                colorRgb={settings.lineGraphColor.cpu}
-                lineGraphType="linear"
-                fill
-                showScale={false}
-              />
-            </Lane>
-            {load.gpu != null && (
-              <Lane label={t("pages.insights.workload.metrics.gpuUsage")} tall>
+        {(["cpu", "gpu"] as const).map((resource) => {
+          const values = load[resource];
+          return (
+            values != null && (
+              <Lane
+                key={resource}
+                label={t(`pages.insights.workload.metrics.${resource}Usage`)}
+                tall
+              >
                 <Sparkline
-                  values={load.gpu}
-                  colorRgb={settings.lineGraphColor.gpu}
+                  values={values}
+                  colorRgb={settings.lineGraphColor[resource]}
                   lineGraphType="linear"
                   fill
                   showScale={false}
                 />
               </Lane>
-            )}
-          </>
-        )}
+            )
+          );
+        })}
         {names.map((name) => (
           <Lane key={name} label={name}>
             {periods

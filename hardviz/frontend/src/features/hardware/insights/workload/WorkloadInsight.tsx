@@ -11,12 +11,14 @@ import { useTauriStore } from "@/hooks/tauri/useTauriStore";
 import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
 import { ActivityHistory } from "./components/ActivityHistory";
 import { NeedsNativeDatabaseNotice } from "./components/NeedsNativeDatabaseNotice";
-import { WorkloadControls } from "./components/WorkloadControls";
+import { WorkloadGpuSelect } from "./components/WorkloadGpuSelect";
+import { WorkloadMetricSelect } from "./components/WorkloadMetricSelect";
 import { WorkloadTable } from "./components/WorkloadTable";
 import { useWorkloadPeriods } from "./hooks/useWorkloadPeriods";
 import {
   defaultWorkloadSort,
   groupWorkloadApplications,
+  isGpuWorkloadMetric,
   type MachineMetric,
   resolveWorkloadGpuName,
   type WorkloadSort,
@@ -208,6 +210,19 @@ const WorkloadPeriodsView = ({
           </Button>
         ))}
       </fieldset>
+      <div className="flex flex-wrap items-end gap-4">
+        {view === "applications" && (
+          <WorkloadMetricSelect metric={metric} onMetricChange={changeMetric} />
+        )}
+        {(view === "history" || isGpuWorkloadMetric(metric)) && (
+          <WorkloadGpuSelect
+            gpuNames={gpuNames}
+            gpuName={gpuName}
+            onGpuNameChange={chooseGpuName}
+            saveFailed={gpuSaveFailed}
+          />
+        )}
+      </div>
       {applications.length === 0 ? (
         <p
           className="py-12 text-center text-muted-foreground"
@@ -223,24 +238,14 @@ const WorkloadPeriodsView = ({
           onOpenInSnapshot={onOpenInSnapshot}
         />
       ) : (
-        <>
-          <WorkloadControls
-            metric={metric}
-            onMetricChange={changeMetric}
-            gpuNames={gpuNames}
-            gpuName={gpuName}
-            onGpuNameChange={chooseGpuName}
-            gpuSaveFailed={gpuSaveFailed}
-          />
-          <WorkloadTable
-            applications={applications}
-            metric={metric}
-            gpuName={gpuName}
-            sort={sort}
-            onSortChange={setSort}
-            onOpenInSnapshot={onOpenInSnapshot}
-          />
-        </>
+        <WorkloadTable
+          applications={applications}
+          metric={metric}
+          gpuName={gpuName}
+          sort={sort}
+          onSortChange={setSort}
+          onOpenInSnapshot={onOpenInSnapshot}
+        />
       )}
       <p className="text-xs text-muted-foreground">
         {t("pages.insights.workload.footnote")}

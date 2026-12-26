@@ -71,6 +71,24 @@ describe("activityDay", () => {
     expect(values.slice(0, 3)).toEqual([10, null, 30]);
   });
 
+  it("reads epoch-aligned buckets for an hour that is not aligned to them", () => {
+    // 08:00 in Nepal is 02:15 UTC, an odd minute between two-minute buckets.
+    const start = Date.UTC(2026, 11, 20, 2, 15);
+    const window = { start, end: start + 6 * HOUR_MS };
+    const bucketMs = timelineBucketMs(window);
+    expect(bucketMs).toBe(120_000);
+    const aligned = start - 60_000;
+    const values = fillTimeline(
+      [
+        { timestamp: aligned, value: 10 },
+        { timestamp: aligned + bucketMs, value: 20 },
+      ],
+      window,
+      bucketMs,
+    );
+    expect(values.slice(0, 3)).toEqual([10, 20, null]);
+  });
+
   it("names the resource that put the period in the list", () => {
     const driver = (name: string) => {
       const period = periods.find((p) => p.process_name === name);

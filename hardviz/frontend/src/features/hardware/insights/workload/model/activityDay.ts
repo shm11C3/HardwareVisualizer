@@ -66,7 +66,6 @@ export const timelineTicks = ({ start, end }: TimelineWindow): number[] => {
 };
 
 const MAX_BUCKETS = 300;
-/** Each divides half an hour, so buckets line up with any whole local hour. */
 const BUCKET_MINUTES = [1, 2, 5, 10, 15, 30];
 
 export const timelineBucketMs = ({ start, end }: TimelineWindow): number => {
@@ -78,8 +77,10 @@ export const timelineBucketMs = ({ start, end }: TimelineWindow): number => {
 };
 
 /**
- * One value per bucket across the whole window. The archive leaves out a
- * bucket it recorded nothing for, which stays `null` here, never zero.
+ * One value per bucket across the whole window. The archive aligns buckets
+ * to the epoch, which a local hour need not be (Nepal is UTC+5:45), so each
+ * step reads the bucket it falls in. The archive leaves out a bucket it
+ * recorded nothing for, which stays `null` here, never zero.
  */
 export const fillTimeline = (
   points: readonly ArchiveSeriesPoint[],
@@ -89,7 +90,10 @@ export const fillTimeline = (
   const values = new Map(points.map((point) => [point.timestamp, point.value]));
   return Array.from(
     { length: (window.end - window.start) / bucketMs + 1 },
-    (_, index) => values.get(window.start + index * bucketMs) ?? null,
+    (_, index) => {
+      const at = window.start + index * bucketMs;
+      return values.get(Math.floor(at / bucketMs) * bucketMs) ?? null;
+    },
   );
 };
 
