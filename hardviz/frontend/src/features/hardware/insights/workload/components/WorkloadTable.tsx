@@ -19,7 +19,7 @@ import {
   type WorkloadSort,
 } from "@/features/hardware/insights/workload/model/workloadPeriod";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
 import { ProcessIcon } from "./ProcessIcon";
 

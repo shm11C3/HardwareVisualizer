@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type CoolingBandComparison, commands } from "@/rspc/bindings";
+import {
+  type CoolingBandComparison_Serialize as CoolingBandComparison,
+  commands,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /**

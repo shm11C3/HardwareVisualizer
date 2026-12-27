@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { commands, type ExternalSensorDeviceCollection } from "@/rspc/bindings";
+import {
+  commands,
+  type ExternalSensorDeviceCollection_Serialize as ExternalSensorDeviceCollection,
+} from "@/rspc/bindings";
 
 /**
  * Fixed rather than the user's monitor interval: it stays above the

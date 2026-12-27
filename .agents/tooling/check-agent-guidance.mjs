@@ -301,7 +301,7 @@ async function checkRules() {
   const cleanRoomScope =
     parsedByFile.get("clean-room-sensors.md")?.get("scope") ?? "";
   for (const requiredPath of [
-    "hardviz/core/src/infrastructure/providers/windows/pawn_io/**",
+    "hardviz/core/src/providers/windows/pawn_io/**",
     "hardviz/core/src/platform/windows/sensors.rs",
   ]) {
     if (!cleanRoomScope.split(",").includes(requiredPath)) {

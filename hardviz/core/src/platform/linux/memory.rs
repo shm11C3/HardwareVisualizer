@@ -1,9 +1,9 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers;
 use crate::log_warn;
 use crate::models;
 use crate::models::hardware::{DimmTemperature, MemoryDetails, MemoryInfo};
 use crate::platform::linux;
+use crate::providers;
 use crate::utils;
 use std;
 

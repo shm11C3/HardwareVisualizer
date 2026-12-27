@@ -1,6 +1,6 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::wmi_provider;
 use crate::models::hardware::MemoryInfo;
+use crate::providers::wmi_provider;
 
 pub async fn get_memory_info() -> Result<MemoryInfo, PlatformError> {
   wmi_provider::query_memory_info()

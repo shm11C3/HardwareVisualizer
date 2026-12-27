@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { randInt } from "@/lib/math";
-import type { BurnInShiftOptions, BurnInShiftPreset } from "@/rspc/bindings";
+import type {
+  BurnInShiftOptions_Serialize as BurnInShiftOptions,
+  BurnInShiftPreset,
+} from "@/rspc/bindings";
 
 const PRESETS: Record<
   BurnInShiftPreset,

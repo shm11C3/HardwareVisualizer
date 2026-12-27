@@ -1,4 +1,13 @@
-use crate::infrastructure::providers::windows::pawn_io::{
+use crate::models::{
+  AttemptResult, CpuCcdTemperature, CpuTemperatureNotAnswered, MotherboardNotAnswered,
+  MotherboardSensorCollection, SensorAvailability, SensorSupport, TemperatureSample,
+  hardware::SuperIoChipIdDiagnostics,
+};
+use crate::platform::windows::sensors::{
+  build_temperature_sample, motherboard_attempt_result,
+  motherboard_collection_from_readout, temperature_attempt_result,
+};
+use crate::providers::windows::pawn_io::{
   client::release_shared_intel_msr,
   cpu::{
     ccd_temperature::AmdCcdTarget, power::CpuPowerSampler,
@@ -8,15 +17,6 @@ use crate::infrastructure::providers::windows::pawn_io::{
     diagnostics::read_super_io_chip_id_diagnostics,
     motherboard::{MotherboardSensorSampler, end_motherboard_monitoring_session},
   },
-};
-use crate::models::{
-  AttemptResult, CpuCcdTemperature, CpuTemperatureNotAnswered, MotherboardNotAnswered,
-  MotherboardSensorCollection, SensorAvailability, SensorSupport, TemperatureSample,
-  hardware::SuperIoChipIdDiagnostics,
-};
-use crate::platform::windows::sensors::{
-  build_temperature_sample, motherboard_attempt_result,
-  motherboard_collection_from_readout, temperature_attempt_result,
 };
 use crate::sensor_service::protocol::*;
 
@@ -305,7 +305,7 @@ fn should_reopen_cpu_power(support: SensorSupport, sample_ok: bool) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::infrastructure::providers::windows::pawn_io::cpu::ccd_temperature::{
+  use crate::providers::windows::pawn_io::cpu::ccd_temperature::{
     synthetic_dragon_range_target, synthetic_fire_range_target, synthetic_genoa_target,
     synthetic_raphael_target, synthetic_storm_peak_target, synthetic_target,
   };

@@ -8,11 +8,11 @@ import { useExportToClipboard } from "@/features/hardware/dashboard/hooks/useExp
 import { processorsUsageHistoryAtom } from "@/features/hardware/store/liveUsage";
 import type {
   DiskKind,
-  GraphicInfo,
+  GraphicInfo_Serialize as GraphicInfo,
   MemoryInfo,
-  NetworkInfo,
+  NetworkInfo_Serialize as NetworkInfo,
   SizeUnit,
-  SysInfo,
+  SysInfo_Serialize as SysInfo,
 } from "@/rspc/bindings";
 
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({

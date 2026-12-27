@@ -553,7 +553,7 @@ pub(crate) fn band_window_summary(
 
   BandWindowSummary {
     temperature_avg: (sample_minutes > 0)
-      .then(|| (weighted_sum / sample_minutes as f64) as f32),
+      .then_some((weighted_sum / sample_minutes as f64) as f32),
     sample_minutes: sample_minutes as u32,
   }
 }
@@ -589,7 +589,7 @@ pub(crate) fn band_delta_window_summary(
 
   BandDeltaWindowSummary {
     delta_avg: (sample_minutes > 0)
-      .then(|| (weighted_sum / sample_minutes as f64) as f32),
+      .then_some((weighted_sum / sample_minutes as f64) as f32),
     sample_minutes: sample_minutes as u32,
   }
 }

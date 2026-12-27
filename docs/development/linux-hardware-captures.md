@@ -78,7 +78,7 @@ Archive it on the Linux machine, then convert the archive on any platform:
 ```sh
 tar czf linux-dump.tar.gz -C tmp linux-dump-<UTC time>
 node scripts/diagnostics/linux-capture-to-fixture.mjs linux-dump.tar.gz \
-  hardviz/core/src/infrastructure/providers/linux/testdata/captures/<machine>
+  hardviz/core/src/providers/linux/testdata/captures/<machine>
 ```
 
 [`linux-capture-to-fixture.mjs`](../../scripts/diagnostics/linux-capture-to-fixture.mjs)
@@ -94,6 +94,6 @@ A binary attribute the capture did not keep empty is left out and listed in
 result before committing it, as for the capture itself.
 
 Tests load a fixture with
-`crate::infrastructure::providers::linux::captured::Capture::load`, which
+`crate::providers::linux::captured::Capture::load`, which
 rebuilds `sys/`, `proc/` and `dev/` in a temporary directory, and pass its
 paths and recorded command outputs to a provider's real entry.

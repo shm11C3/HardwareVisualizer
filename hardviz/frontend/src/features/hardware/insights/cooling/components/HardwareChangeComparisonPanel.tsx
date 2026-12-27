@@ -31,9 +31,9 @@ import {
 } from "@/features/hardware/store/hardwareChanges";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type {
-  HardwareChange,
-  HardwareChangeComparison,
-  HardwareChangeComparisonWindow,
+  HardwareChange_Serialize as HardwareChange,
+  HardwareChangeComparison_Serialize as HardwareChangeComparison,
+  HardwareChangeComparisonWindow_Serialize as HardwareChangeComparisonWindow,
   HardwareChangePart,
 } from "@/rspc/bindings";
 

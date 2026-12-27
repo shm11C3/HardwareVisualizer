@@ -1,6 +1,6 @@
 import type {
-  ArchiveSeriesPoint,
-  WorkloadPeriod,
+  ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  WorkloadPeriod_Serialize as WorkloadPeriod,
   WorkloadPeriodRule,
 } from "@/rspc/bindings";
 

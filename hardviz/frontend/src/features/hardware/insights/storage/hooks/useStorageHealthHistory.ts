@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { periodRange } from "@/features/hardware/insights/storage/model/storageHistory";
-import { commands, type StorageHealthDeviceHistory } from "@/rspc/bindings";
+import {
+  commands,
+  type StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 export type StorageHealthHistoryState =

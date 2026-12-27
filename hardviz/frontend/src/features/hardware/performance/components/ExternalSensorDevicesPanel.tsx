@@ -3,10 +3,10 @@ import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useExternalSensorDevices } from "@/features/hardware/performance/hooks/useExternalSensorDevices";
 import type {
-  ExternalSensorChannel,
+  ExternalSensorChannel_Serialize as ExternalSensorChannel,
   ExternalSensorChannelRole,
-  ExternalSensorDevice,
-  ExternalSensorReading,
+  ExternalSensorDevice_Serialize as ExternalSensorDevice,
+  ExternalSensorReading_Serialize as ExternalSensorReading,
   Rail,
   TemperatureUnit,
 } from "@/rspc/bindings";

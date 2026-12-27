@@ -104,12 +104,12 @@ usage = clamp((max(avg_freq, min_freq) * active / total) / max_freq, 0.0, 1.0)
 
 ### Files
 
-| File                                                  | Role                                                     |
-| ----------------------------------------------------- | -------------------------------------------------------- |
-| `infrastructure/providers/macos/io_kit/io_report.rs`  | IOReport subscription, sampling, and usage computation   |
-| `infrastructure/providers/macos/io_kit/iokit_info.rs` | `read_gpu_dvfs_freqs_mhz()` — reads DVFS table from PMGR |
-| `infrastructure/providers/macos/gpu.rs`               | Background sampler thread; caches result in `AtomicU32`  |
-| `services/monitoring_service.rs`                      | Reads cached value and converts 0.0–1.0 → 0–100%         |
+| File                                   | Role                                                     |
+| -------------------------------------- | -------------------------------------------------------- |
+| `providers/macos/io_kit/io_report.rs`  | IOReport subscription, sampling, and usage computation   |
+| `providers/macos/io_kit/iokit_info.rs` | `read_gpu_dvfs_freqs_mhz()` — reads DVFS table from PMGR |
+| `providers/macos/gpu.rs`               | Background sampler thread; caches result in `AtomicU32`  |
+| `services/monitoring_service.rs`       | Reads cached value and converts 0.0–1.0 → 0–100%         |
 
 ### Sampling Architecture
 

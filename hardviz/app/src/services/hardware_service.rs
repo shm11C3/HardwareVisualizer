@@ -6,9 +6,9 @@ use crate::services::motherboard_service;
 use crate::{log_error, log_warn};
 use hardviz_core::collector::HistoryStore;
 use hardviz_core::enums::error::PlatformError;
-use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{CpuCcdTemperature, CpuCoreTemperature};
 use hardviz_core::platform::factory::PlatformFactory;
+use hardviz_core::providers::sysinfo_provider;
 use hardviz_core::utils::sync::lock_unpoisoned;
 use std::sync::Arc;
 

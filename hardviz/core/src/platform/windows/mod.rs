@@ -143,8 +143,9 @@ impl SensorPlatform for WindowsPlatform {
 
   fn external_sensor_device_providers(
     &self,
-  ) -> Vec<Box<dyn crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider>>{
-    use crate::infrastructure::providers::nzxt_kraken_elite_hid::NzxtKrakenEliteHidProvider;
+  ) -> Vec<Box<dyn crate::providers::external_sensor_device::ExternalSensorDeviceProvider>>
+  {
+    use crate::providers::nzxt_kraken_elite_hid::NzxtKrakenEliteHidProvider;
     vec![Box::new(NzxtKrakenEliteHidProvider::new())]
   }
 }

@@ -1,6 +1,6 @@
 import type {
-  StorageHealthDeviceHistory,
-  StorageHealthRecord,
+  StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
   StorageHealthStatus,
 } from "@/rspc/bindings";
 import { PROJECTION_HORIZON_SHARE, TREND_DAYS, trendPerDay } from "./trend";

@@ -21,7 +21,7 @@
 // identifiers, and this script only selects; it masks nothing more.
 //
 // Rust tests rebuild the tree in a temporary directory with
-// crate::infrastructure::providers::linux::captured.
+// crate::providers::linux::captured.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";

@@ -1,8 +1,6 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::macos::system_profiler_hardware::{
-  self, SpHardwareDetails,
-};
 use crate::models::hardware::MotherboardInfo;
+use crate::providers::macos::system_profiler_hardware::{self, SpHardwareDetails};
 
 /// macOS does not expose a baseboard / BIOS pair, so both the board and
 /// firmware vendor are reported as Apple.

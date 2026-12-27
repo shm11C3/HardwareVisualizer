@@ -13,7 +13,6 @@ use specta::Type;
 #[serde(rename_all = "camelCase")]
 pub struct VolumeCapacitySample {
   pub sampled_at: String,
-  #[specta(type = f64)]
   pub used_bytes: u64,
 }
 
@@ -22,15 +21,10 @@ pub struct VolumeCapacitySample {
 #[serde(rename_all = "camelCase")]
 pub struct VolumeCapacityRecord {
   pub date: String,
-  #[specta(type = f64)]
   pub start_used_bytes: u64,
-  #[specta(type = f64)]
   pub end_used_bytes: u64,
-  #[specta(type = f64)]
   pub min_used_bytes: u64,
-  #[specta(type = f64)]
   pub max_used_bytes: u64,
-  #[specta(type = f64)]
   pub sample_count: u64,
 }
 
@@ -40,7 +34,6 @@ pub struct VolumeCapacityRecord {
 pub struct VolumeCapacitySampleSeries {
   pub volume_id: String,
   pub mount_point: String,
-  #[specta(type = f64)]
   pub total_bytes: u64,
   pub is_current: bool,
   pub last_sampled_at: Option<String>,
@@ -53,7 +46,6 @@ pub struct VolumeCapacitySampleSeries {
 pub struct VolumeCapacityRecordSeries {
   pub volume_id: String,
   pub mount_point: String,
-  #[specta(type = f64)]
   pub total_bytes: u64,
   pub is_current: bool,
   pub last_sampled_at: Option<String>,
@@ -66,7 +58,6 @@ pub struct VolumeCapacityRecordSeries {
 pub enum VolumeCapacityHistory {
   #[serde(rename_all = "camelCase")]
   Samples {
-    #[specta(type = f64)]
     sample_interval_seconds: u64,
     volumes: Vec<VolumeCapacitySampleSeries>,
     trend_records: Vec<VolumeCapacityRecordSeries>,

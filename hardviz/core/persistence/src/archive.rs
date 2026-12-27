@@ -25,11 +25,11 @@ use crate::archive_data::{
 };
 use hardviz_core::collector::ProcessGpuCollector;
 use hardviz_core::event_bus::EventBus;
-use hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry;
 use hardviz_core::models::{
   FanSpeedStatus, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
   ProcessGpuUsageSpan, ProcessSample,
 };
+use hardviz_core::providers::environmental::EnvironmentalSensorRegistry;
 use hardviz_core::{log_info, log_warn};
 
 /// Interval between archive writes. Matches the 60-sample history
@@ -2314,7 +2314,7 @@ mod tests {
   mod ambient {
     use super::*;
     use chrono::{DateTime, Utc};
-    use hardviz_core::infrastructure::providers::environmental::{
+    use hardviz_core::providers::environmental::{
       AMBIENT_READING_MAX_AGE_SECONDS, EnvironmentalReading, EnvironmentalSensorProvider,
     };
 

@@ -1,4 +1,4 @@
-import type { ProcessGpuStats } from "@/rspc/bindings";
+import type { ProcessGpuStats_Serialize as ProcessGpuStats } from "@/rspc/bindings";
 
 export type ProcessStat = {
   pid: number;

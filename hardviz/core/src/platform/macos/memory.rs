@@ -1,6 +1,6 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers;
 use crate::models::hardware::MemoryInfo;
+use crate::providers;
 use crate::utils::formatter::format_size;
 
 /// Returns memory information on macOS.

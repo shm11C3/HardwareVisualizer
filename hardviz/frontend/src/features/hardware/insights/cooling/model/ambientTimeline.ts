@@ -1,4 +1,7 @@
-import type { AmbientArchiveSeries, TemperatureUnit } from "@/rspc/bindings";
+import type {
+  AmbientArchiveSeries_Serialize as AmbientArchiveSeries,
+  TemperatureUnit,
+} from "@/rspc/bindings";
 import { convertTemperatureDelta } from "./temperatureUnit";
 import {
   type ArchiveTimelineSeries,

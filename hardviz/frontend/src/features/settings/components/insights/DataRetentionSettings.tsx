@@ -227,7 +227,7 @@ export const DataRetentionSettings = () => {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                onClick={commands.restartApp}
+                onClick={() => commands.restartApp()}
                 disabled={!hasSettingChanged}
               >
                 {t("pages.settings.insights.needRestart.restart")}

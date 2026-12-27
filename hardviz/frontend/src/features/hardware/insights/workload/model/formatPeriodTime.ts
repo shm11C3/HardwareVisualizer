@@ -1,4 +1,4 @@
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 
 // Periods are accurate to the minute, so no time shows seconds.
 export const formatClock = (at: number | string): string =>

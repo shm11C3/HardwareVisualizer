@@ -1,6 +1,6 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::models;
+use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use async_trait::async_trait;
 
 /// Return type for [`GpuPlatform::get_gpu_usage`]: `(percentage, source_name)`.

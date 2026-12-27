@@ -1,5 +1,5 @@
 import type {
-  CoolingAmbientAdjustedBaselineDelta,
+  CoolingAmbientAdjustedBaselineDelta_Serialize as CoolingAmbientAdjustedBaselineDelta,
   CoolingDeltaObservation,
   TemperatureUnit,
 } from "@/rspc/bindings";

@@ -22,7 +22,10 @@ import {
   coolingPowerNoticeAtom,
 } from "@/features/hardware/store/coolingSensorNotices";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { CoolingBandComparison, TemperatureUnit } from "@/rspc/bindings";
+import type {
+  CoolingBandComparison_Serialize as CoolingBandComparison,
+  TemperatureUnit,
+} from "@/rspc/bindings";
 import { LoadBandDumbbellChart } from "./LoadBandDumbbellChart";
 
 type EstablishedComparison = Extract<

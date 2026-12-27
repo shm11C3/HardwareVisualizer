@@ -1,4 +1,4 @@
-//! On-disk shapes consumed by `core::infrastructure::database` writers.
+//! On-disk shapes consumed by `crate::database` writers.
 //!
 //! These structs are intentionally Tauri-independent and free of
 //! `specta::Type` / `serde` derives — the wire format used by the

@@ -347,12 +347,10 @@ pub(crate) fn weighted_average<'a>(
     sample_minutes += day.sample_minutes as u64;
   }
 
-  (sample_minutes > 0).then(|| {
-    (
-      (weighted_sum / sample_minutes as f64) as f32,
-      sample_minutes as u32,
-    )
-  })
+  (sample_minutes > 0).then_some((
+    (weighted_sum / sample_minutes as f64) as f32,
+    sample_minutes as u32,
+  ))
 }
 
 /// Establish the idle cooling baseline from the first
@@ -1119,7 +1117,7 @@ mod tests {
   /// was already taken. This test cannot drive `resolve_baseline_state`
   /// itself (it is routed through Core's process-wide pool via the
   /// dispatch boundary, which is `OnceLock`-configured once per process -
-  /// see `infrastructure::database::db::init`'s own doc), so it exercises
+  /// see `crate::database::db::init`'s own doc), so it exercises
   /// the same select/derive/permit/insert shape directly against an
   /// isolated pool, using the real, shared `dispatch` write gate the
   /// production resolver reads.

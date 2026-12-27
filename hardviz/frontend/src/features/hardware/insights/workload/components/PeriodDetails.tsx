@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ActionFailure } from "@/components/ActionFailure";
 import { Button } from "@/components/ui/button";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 
 /** Opens Insight Snapshot on the period, and says so here if it could not. */
 export const OpenInSnapshot = ({

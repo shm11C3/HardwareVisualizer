@@ -9,7 +9,10 @@ import {
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import type { ProcessIcons } from "@/features/hardware/insights/workload/hooks/useProcessIcons";
 import { groupPeriodsByDay } from "@/features/hardware/insights/workload/model/activityDay";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 import { ActivityCard } from "./ActivityCard";
 import { ActivityTimeline } from "./ActivityTimeline";
 

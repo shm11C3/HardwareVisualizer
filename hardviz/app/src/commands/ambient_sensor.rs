@@ -13,7 +13,6 @@ use hardviz_core::utils::sync::lock_unpoisoned;
 
 /// Every SwitchBot device heard within the last few minutes, in a stable device-id order, each with its reading in the preferred temperature unit; a device that has gone quiet drops out rather than showing an old reading as current. Returns an empty list on a machine where the ambient source is off, where no adapter exists, or where nothing has advertised yet - all of which look the same from here and are equally honest as "nothing to choose from".
 #[tauri::command]
-#[specta::specta]
 #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
 pub async fn get_ambient_sensor_candidates(
   settings: tauri::State<'_, crate::commands::settings::AppState>,
@@ -56,7 +55,7 @@ pub async fn get_ambient_sensor_candidates(
 /// apart.
 #[cfg(any(target_os = "windows", test))]
 fn to_candidate(
-  sensor: hardviz_core::infrastructure::providers::switchbot_meter::DiscoveredSensor,
+  sensor: hardviz_core::providers::switchbot_meter::DiscoveredSensor,
   selected: bool,
   temperature_unit: &TemperatureUnit,
 ) -> AmbientSensorCandidate {
@@ -84,7 +83,7 @@ fn to_candidate(
 mod tests {
   use super::*;
   use chrono::Utc;
-  use hardviz_core::infrastructure::providers::switchbot_meter::DiscoveredSensor;
+  use hardviz_core::providers::switchbot_meter::DiscoveredSensor;
 
   fn heard(temperature_celsius: f32) -> DiscoveredSensor {
     DiscoveredSensor {

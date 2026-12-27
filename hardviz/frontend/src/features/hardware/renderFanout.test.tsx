@@ -79,7 +79,7 @@ import {
 } from "@/features/hardware/store/sensors";
 import { CpuUsages } from "@/features/hardware/usage/cpu/CpuUsage";
 import { ChartTemplate } from "@/features/hardware/usage/Usage";
-import type { HardwareMonitorUpdate } from "@/rspc/bindings";
+import type { HardwareMonitorUpdate_Serialize as HardwareMonitorUpdate } from "@/rspc/bindings";
 
 // ── Bounds ──
 //

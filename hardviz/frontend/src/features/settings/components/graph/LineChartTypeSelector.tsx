@@ -4,7 +4,10 @@ import { SettingWriteFailure } from "@/components/SettingWriteFailure";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { ClientSettings, LineGraphType } from "@/rspc/bindings";
+import type {
+  ClientSettings_Serialize as ClientSettings,
+  LineGraphType,
+} from "@/rspc/bindings";
 
 export const LineChartTypeSelector = () => {
   const { settings, updateSettingAtom } = useSettingsAtom();

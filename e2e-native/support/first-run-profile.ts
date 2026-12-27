@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 // The App resolves every one of these beside each other in the app data
-// directory (hardviz/app/src/infrastructure/database/native_paths.rs and
+// directory (hardviz/app/src/database/native_paths.rs and
 // AUTHORITY_MARKER_FILE_NAME in hardviz-persistence's native_database).
 const SQLITE_DATABASE_FILE_NAME = "hv-database.db";
 const NATIVE_DATABASE_FILE_NAME = "hv-database.duckdb";

@@ -9,7 +9,10 @@ import {
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hardwareChangeDialogAtom } from "@/features/hardware/store/hardwareChanges";
-import type { HardwareChange, HardwareChanges } from "@/rspc/bindings";
+import type {
+  HardwareChange_Serialize as HardwareChange,
+  HardwareChanges_Serialize as HardwareChanges,
+} from "@/rspc/bindings";
 import { HardwareChangeButton } from "./HardwareChangeButton";
 import { HardwareChangeDialog } from "./HardwareChangeDialog";
 

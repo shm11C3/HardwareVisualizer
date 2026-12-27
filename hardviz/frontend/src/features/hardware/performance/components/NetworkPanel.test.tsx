@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import en from "@/lang/en.json";
-import type { NetworkInfo } from "@/rspc/bindings";
+import type { NetworkInfo_Serialize as NetworkInfo } from "@/rspc/bindings";
 
 const mocks = vi.hoisted(() => ({ getNetworkInfo: vi.fn() }));
 

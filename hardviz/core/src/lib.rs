@@ -29,7 +29,7 @@ pub mod storage_health;
 
 pub mod platform;
 
-pub mod infrastructure;
+pub mod providers;
 
 pub mod enums;
 

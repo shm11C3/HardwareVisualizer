@@ -8,7 +8,10 @@ import { SelectPeriod } from "@/features/hardware/insights/components/SelectPeri
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 import { ActivityHistory } from "./components/ActivityHistory";
 import { NeedsNativeDatabaseNotice } from "./components/NeedsNativeDatabaseNotice";
 import { WorkloadGpuSelect } from "./components/WorkloadGpuSelect";

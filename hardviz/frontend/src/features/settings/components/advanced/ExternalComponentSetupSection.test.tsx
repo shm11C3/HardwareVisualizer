@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import type {
-  ExternalComponentSetupResult,
-  ExternalComponentSetupStatus,
+  ExternalComponentSetupResult_Serialize as ExternalComponentSetupResult,
+  ExternalComponentSetupStatus_Serialize as ExternalComponentSetupStatus,
 } from "@/rspc/bindings";
 import { ExternalComponentSetupSection } from "./ExternalComponentSetupSection";
 

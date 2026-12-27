@@ -3,7 +3,10 @@ import {
   coercePeriodMinutes,
 } from "@/features/hardware/insights/model/archivePeriod";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
-import { commands, type ProcessGpuStats } from "@/rspc/bindings";
+import {
+  commands,
+  type ProcessGpuStats_Serialize as ProcessGpuStats,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /**

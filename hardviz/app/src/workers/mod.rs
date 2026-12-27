@@ -33,11 +33,8 @@ pub struct WorkersState {
   /// turned the ambient source on, which is the default. Held here so
   /// the radio is released on quit rather than at process teardown.
   #[cfg(target_os = "windows")]
-  pub switchbot_scan: Mutex<
-    Option<
-      hardviz_core::infrastructure::providers::switchbot_meter::SwitchBotScanController,
-    >,
-  >,
+  pub switchbot_scan:
+    Mutex<Option<hardviz_core::providers::switchbot_meter::SwitchBotScanController>>,
 
   /// The provider the scan feeds, so the settings screen can ask what
   /// devices are in range. `None` for the same reason `switchbot_scan`
@@ -45,9 +42,7 @@ pub struct WorkersState {
   #[cfg(target_os = "windows")]
   pub switchbot_provider: Mutex<
     Option<
-      std::sync::Arc<
-        hardviz_core::infrastructure::providers::switchbot_meter::SwitchBotMeterProvider,
-      >,
+      std::sync::Arc<hardviz_core::providers::switchbot_meter::SwitchBotMeterProvider>,
     >,
   >,
   /// On-demand Live Storage Health collector (ADR 0006). Not a worker —
@@ -92,9 +87,8 @@ struct ShutdownWorkers {
   scheduled_cleanup: Option<tokio::task::JoinHandle<()>>,
   analytics_flush: Option<tokio::task::JoinHandle<()>>,
   #[cfg(target_os = "windows")]
-  switchbot_scan: Option<
-    hardviz_core::infrastructure::providers::switchbot_meter::SwitchBotScanController,
-  >,
+  switchbot_scan:
+    Option<hardviz_core::providers::switchbot_meter::SwitchBotScanController>,
   tray: Option<TrayAdapter>,
 }
 

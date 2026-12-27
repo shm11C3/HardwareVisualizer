@@ -174,7 +174,7 @@ pub(crate) fn build(
     .and_then(|adapter| adapter.latest_snapshot());
   #[cfg(target_os = "windows")]
   let (thermal_zones, switchbot) = {
-    use hardviz_core::infrastructure::providers::windows::thermal_zone::read_thermal_zones_cached;
+    use hardviz_core::providers::windows::thermal_zone::read_thermal_zones_cached;
 
     let switchbot = lock_unpoisoned(&workers.switchbot_provider)
       .as_ref()
@@ -752,12 +752,12 @@ mod tests {
     use crate::enums::settings::TemperatureUnit;
     use crate::services::external_sensor_device_service;
     use hardviz_core::collector::ExternalSensorDeviceCollector;
-    use hardviz_core::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
     use hardviz_core::models::{
       ExternalSensorChannel, ExternalSensorChannelRole, ExternalSensorDevice,
       ExternalSensorDeviceAvailability, ExternalSensorDeviceKey,
       ExternalSensorDeviceUnavailableReason, MotherboardFanSpeed, SensorSupport,
     };
+    use hardviz_core::providers::external_sensor_device::ExternalSensorDeviceProvider;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -19,8 +19,9 @@ mod analytics;
 pub mod app;
 pub mod cli;
 mod commands;
+pub mod database;
 mod enums;
-pub mod infrastructure;
+mod identity;
 mod lifecycle;
 mod models;
 mod services;
@@ -53,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri::Wry;
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 #[cfg(debug_assertions)]
 use specta_typescript::Typescript;
@@ -77,7 +78,7 @@ const TYPED_ERROR_IMPL: &str = r#"async function typedError<T, E>(result: Promis
 /// the same pattern the DB preflight uses. [`db::init`] must have been
 /// called first so Core can resolve the database file.
 fn apply_pending_migrations() -> Result<(), String> {
-  let migrations = infrastructure::database::migration::get_migrations();
+  let migrations = database::migration::get_migrations();
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -179,7 +180,7 @@ pub fn prepare_startup_profile(
 ) -> StartupProfile {
   let native_startup = app::native_lifecycle::prepare_native_startup(
     authority_paths,
-    infrastructure::database::native_schema::get_native_schema(),
+    database::native_schema::get_native_schema(),
   );
   let core_settings = services::settings_service::load_core_settings(
     settings_path,
@@ -189,7 +190,7 @@ pub fn prepare_startup_profile(
     native_startup.schema_upgrade,
     resolve_native_authority_from_inspected(
       authority_paths,
-      infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      database::native_schema::NATIVE_SCHEMA_VERSION,
       native_startup.inspected_state,
     ),
   );
@@ -325,7 +326,7 @@ fn create_fresh_native_authority(
   };
   match runtime.block_on(create_empty_native_database(
     paths.clone(),
-    infrastructure::database::native_schema::get_native_schema(),
+    database::native_schema::get_native_schema(),
   )) {
     Ok(marker) if marker.schema_version == expected_schema_version => {
       DatabaseLifecycleState::NativeAuthoritative
@@ -377,6 +378,10 @@ fn path_exists(path: &std::path::Path) -> bool {
 
 fn build_specta_builder() -> Builder<Wry> {
   Builder::<Wry>::new()
+    .error_handling(ErrorHandlingMode::Result)
+    // The 64-bit values on the wire are timestamps, byte counts, ids and
+    // intervals, all far below 2^53, so `number` holds them exactly.
+    .dangerously_cast_bigints_to_number()
     .events(collect_events![models::hardware::HardwareMonitorUpdate,])
     .commands(collect_commands![
       app_updates::fetch_update,
@@ -530,11 +535,9 @@ pub(crate) fn setup_environmental_sensors(
   app: &tauri::AppHandle,
   core_settings: &hardviz_core::settings::CoreSettings,
   runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
-  use hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry;
-  use hardviz_core::infrastructure::providers::switchbot_meter::{
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
+  use hardviz_core::providers::environmental::EnvironmentalSensorRegistry;
+  use hardviz_core::providers::switchbot_meter::{
     SwitchBotMeterProvider, SwitchBotScanController,
   };
 
@@ -576,9 +579,7 @@ pub(crate) fn setup_environmental_sensors(
   _app: &tauri::AppHandle,
   _core_settings: &hardviz_core::settings::CoreSettings,
   _runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
   Arc::default()
 }
 
@@ -681,16 +682,15 @@ pub fn run() {
   // launch only signals the first process and exits, so it cannot open another
   // database owner while the existing app is hidden in the tray.
   #[cfg(target_os = "windows")]
-  let activation_event = match windows_activation::claim_or_forward(
-    &infrastructure::app_identity::get_identifier(),
-  ) {
-    Ok(windows_activation::StartupInstance::Primary(event)) => event,
-    Ok(windows_activation::StartupInstance::Forwarded) => return,
-    Err(error) => {
-      windows_activation::report_startup_error(&error);
-      std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
-    }
-  };
+  let activation_event =
+    match windows_activation::claim_or_forward(&identity::get_identifier()) {
+      Ok(windows_activation::StartupInstance::Primary(event)) => event,
+      Ok(windows_activation::StartupInstance::Forwarded) => return,
+      Err(error) => {
+        windows_activation::report_startup_error(&error);
+        std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
+      }
+    };
 
   let builder = build_specta_builder();
 
@@ -701,7 +701,7 @@ pub fn run() {
   #[cfg(debug_assertions)]
   export_typescript_bindings(&builder);
 
-  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
+  let db_path = identity::data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
@@ -711,9 +711,8 @@ pub fn run() {
   // so it is safe before authority inspection below.
   let _ = hardviz_persistence::database::db::init(db_path.clone());
 
-  let settings_path = infrastructure::app_data_dir::get_app_data_dir(
-    services::settings_service::SETTINGS_FILENAME,
-  );
+  let settings_path =
+    identity::data_dir::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
 
   // Elevated Startup Mode hands off before the database below is opened or
   // upgraded and before Tauri starts, so a relaunching process exits with
@@ -755,10 +754,7 @@ pub fn run() {
   let StartupProfile {
     core_settings: loaded_core_settings,
     native_lifecycle_state,
-  } = prepare_startup_profile(
-    &settings_path,
-    &infrastructure::database::native_paths::authority_paths(),
-  );
+  } = prepare_startup_profile(&settings_path, &database::native_paths::authority_paths());
   #[cfg(not(feature = "duckdb-archive"))]
   let loaded_core_settings = services::settings_service::load_core_settings(
     &settings_path,
@@ -812,7 +808,7 @@ pub fn run() {
   // authoritative the SQLite file is only a recovery copy: an unreadable or
   // newer-schema copy must not set `db_error` and keep the dispatch-backed
   // producers from starting on a native database that opened fine.
-  let app_max_version = infrastructure::database::migration::get_max_migration_version();
+  let app_max_version = database::migration::get_max_migration_version();
   let mut db_error = if sqlite_source_is_authoritative {
     hardviz_persistence::preflight::check_db_compatibility(&db_path, app_max_version)
   } else {
@@ -871,7 +867,7 @@ pub fn run() {
 
       // Initialize UI and real-time monitoring (independent of DB)
       commands::ui::init(app);
-      builder.mount_events(app);
+      builder.mount_events(app)?;
 
       // Match native opacity and vibrancy to the saved transparency preference.
       services::window_appearance_service::apply(app.handle());
@@ -1002,7 +998,7 @@ pub fn run() {
           app::native_lifecycle::DatabaseLifecycleState::NativeAuthoritative
         ) {
           let source_database_path =
-            infrastructure::database::native_paths::authority_paths().source_database;
+            database::native_paths::authority_paths().source_database;
           app::native_maintenance::retire_sqlite_source(&source_database_path);
         }
 
@@ -1267,7 +1263,7 @@ pub fn run() {
     .manage(app::native_conversion::ConversionRuntime::default());
 
   let mut context = tauri::generate_context!();
-  infrastructure::app_identity::apply_runtime_config(context.config_mut());
+  identity::apply_runtime_config(context.config_mut());
 
   tauri_builder
     .build(context)

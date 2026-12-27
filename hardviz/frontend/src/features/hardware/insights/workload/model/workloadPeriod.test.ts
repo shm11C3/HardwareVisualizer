@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 import {
   defaultWorkloadSort,
   formatWorkloadValue,

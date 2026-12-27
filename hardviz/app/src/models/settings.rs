@@ -1,5 +1,5 @@
 use crate::enums;
-use crate::infrastructure;
+use crate::identity;
 use crate::models;
 use crate::services;
 use serde::{Deserialize, Serialize};
@@ -193,7 +193,7 @@ pub struct ClientSettings {
 impl Default for Settings {
   fn default() -> Self {
     Self {
-      version: infrastructure::app_identity::get_app_version(),
+      version: identity::get_app_version(),
       language: services::language_service::get_default_language().to_string(),
       theme: enums::settings::Theme::System,
       navigation_layout: enums::settings::NavigationLayout::Grouped,

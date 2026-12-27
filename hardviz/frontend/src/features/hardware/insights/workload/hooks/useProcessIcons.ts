@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { commands, type WorkloadPeriod } from "@/rspc/bindings";
+import {
+  commands,
+  type WorkloadPeriod_Serialize as WorkloadPeriod,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /** Process name to its icon as a data URL. A name without one has no entry. */

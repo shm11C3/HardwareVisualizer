@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sortProcesses } from "@/features/hardware/processSort";
-import type { ProcessInfo } from "@/rspc/bindings";
+import type { ProcessInfo_Serialize as ProcessInfo } from "@/rspc/bindings";
 
 const proc = (pid: number, gpuUsage: string | null): ProcessInfo => ({
   pid,

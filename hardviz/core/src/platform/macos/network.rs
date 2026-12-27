@@ -5,9 +5,9 @@ use std::{
 
 use crate::{
   enums::error::PlatformError,
-  infrastructure,
   models::hardware::NetworkInfo,
   platform::link_speed::{LinkSpeedMatchKey, attach_link_speeds},
+  providers,
   utils::ip,
 };
 
@@ -21,24 +21,23 @@ type GatewayV6ByIfIndex = HashMap<u32, Vec<Ipv6Addr>>;
 /// - pulls default gateways (v4/v6) from PF_ROUTE via the provider
 /// - filters to active, non-loopback interfaces and formats fields for the UI
 pub fn get_network_info() -> Result<Vec<NetworkInfo>, PlatformError> {
-  let raw = infrastructure::providers::net_sys::get_raw_interfaces()
-    .map_err(PlatformError::fault)?;
+  let raw = providers::net_sys::get_raw_interfaces().map_err(PlatformError::fault)?;
   let (gw_v4_by_index, gw_v6_by_index) =
-    infrastructure::providers::net_sys::get_default_gateways_by_ifindex()
+    providers::net_sys::get_default_gateways_by_ifindex()
       .map_err(PlatformError::fault)?;
 
   let mut result = create_network_info(raw, &gw_v4_by_index, &gw_v6_by_index);
   // `description` is the BSD interface name, the same key sysinfo uses.
   attach_link_speeds(
     &mut result,
-    &infrastructure::providers::sysinfo_provider::read_interface_link_rates(),
+    &providers::sysinfo_provider::read_interface_link_rates(),
     LinkSpeedMatchKey::Name,
   );
   Ok(result)
 }
 
 fn create_network_info(
-  raw: Vec<infrastructure::providers::net_sys::RawInterface>,
+  raw: Vec<providers::net_sys::RawInterface>,
   gw_v4_by_index: &GatewayV4ByIfIndex,
   gw_v6_by_index: &GatewayV6ByIfIndex,
 ) -> Vec<NetworkInfo> {
@@ -103,9 +102,7 @@ fn is_interface_active(flags: u32) -> bool {
 ///
 /// - Filters out loopback, link-local, and unspecified addresses.
 /// - Formats subnets as `{ip}/{prefix}` (CIDR prefix length from netmask).
-fn collect_ipv4(
-  iface: &infrastructure::providers::net_sys::RawInterface,
-) -> (Vec<String>, Vec<String>) {
+fn collect_ipv4(iface: &providers::net_sys::RawInterface) -> (Vec<String>, Vec<String>) {
   let mut ips = Vec::new();
   let mut subnets = Vec::new();
 
@@ -124,9 +121,7 @@ fn collect_ipv4(
 ///
 /// - Splits global IPv6 vs link-local IPv6 into separate fields.
 /// - Filters out loopback.
-fn collect_ipv6(
-  iface: &infrastructure::providers::net_sys::RawInterface,
-) -> (Vec<String>, Vec<String>) {
+fn collect_ipv6(iface: &providers::net_sys::RawInterface) -> (Vec<String>, Vec<String>) {
   let mut global = Vec::new();
   let mut link_local = Vec::new();
 
@@ -154,8 +149,8 @@ mod tests {
     if_index: Option<u32>,
     ipv4: Vec<(Ipv4Addr, u32)>,
     ipv6: Vec<Ipv6Addr>,
-  ) -> infrastructure::providers::net_sys::RawInterface {
-    infrastructure::providers::net_sys::RawInterface {
+  ) -> providers::net_sys::RawInterface {
+    providers::net_sys::RawInterface {
       name: name.to_string(),
       flags,
       if_index,

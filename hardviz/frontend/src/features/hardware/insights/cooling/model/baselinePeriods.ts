@@ -1,8 +1,8 @@
 import type {
-  CoolingBaselinePeriod,
+  CoolingBaselinePeriod_Serialize as CoolingBaselinePeriod,
   CoolingBaselineState,
   CoolingPinnedBaseline,
-  HardwareChange,
+  HardwareChange_Serialize as HardwareChange,
   TemperatureUnit,
 } from "@/rspc/bindings";
 import { type BaselineBand, resolveBaselineBand } from "./thermalTimeline";

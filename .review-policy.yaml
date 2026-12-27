@@ -73,7 +73,7 @@ rules:
   # Clean-room native sensor implementation: implementation reviewers need the clean-room
   # attestation, so a maintainer must approve.
   - name: clean-room-implementation
-    paths: ["hardviz/core/src/infrastructure/providers/windows/pawn_io/**"]
+    paths: ["hardviz/core/src/providers/windows/pawn_io/**"]
     level: L2
     floor: L2
     require_human: true

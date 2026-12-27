@@ -329,7 +329,6 @@ mod tests {
   use super::*;
   use crate::collector::ExternalSensorDeviceCollector;
   use crate::enums::error::PlatformError;
-  use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use crate::models::hardware::{
     GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NameValue, NetworkInfo,
     SuperIoChipIdDiagnostics,
@@ -345,6 +344,7 @@ mod tests {
     MotherboardPlatform, NetworkPlatform, ProcessElevationPlatform, ProcessExitWait,
     ProcessIdentity, SensorPlatform, SuperIoPlatform,
   };
+  use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use async_trait::async_trait;
   use std::sync::Arc;
 
