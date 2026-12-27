@@ -172,6 +172,20 @@ describe("DatabaseConversionPromptDialog", () => {
     },
   );
 
+  it.each(["conversionFailed", "conversionCancelled"])(
+    "reminds again a week after %s was put off",
+    (reason) => {
+      mockState = { kind: "actionRequired", reason, diagnostic: "detail" };
+      mockReminderDue = false;
+      const { rerender } = render(<DatabaseConversionPromptDialog />);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+      mockReminderDue = true;
+      rerender(<DatabaseConversionPromptDialog />);
+      expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    },
+  );
+
   it("stays hidden until the reminder is due, then opens", () => {
     mockState = { kind: "sqliteAuthoritative" };
     mockReminderDue = false;

@@ -75,7 +75,14 @@ export const DatabaseConversionPromptDialog = ({
     conversion.state.kind === "sqliteAuthoritative" ||
     conversion.state.kind === "conversionRecoverable";
   const isConverted = conversion.state.kind === "nativeAuthoritative";
-  const wouldOpen = settingsLoaded && isInitialState && reminder.due;
+  // A failed or cancelled attempt keeps its state for the session, and must
+  // not stop the weekly reminder.
+  const isRetryable =
+    conversion.state.kind === "actionRequired" &&
+    (conversion.state.reason === "conversionFailed" ||
+      conversion.state.reason === "conversionCancelled");
+  const wouldOpen =
+    settingsLoaded && (isInitialState || isRetryable) && reminder.due;
 
   useLayoutEffect(() => {
     onRequestChange?.(open || wouldOpen);

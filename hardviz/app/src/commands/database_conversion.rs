@@ -71,6 +71,7 @@ mod imp {
     AttemptClaim, ClaimedStart, ConversionCancellation, ConversionError,
     ConversionOutcome, ConversionRuntime, ConversionTarget, ProducerResumers,
     SelectionHandoff, await_conversion_task, build_producer_resumers, run_conversion,
+    stale_conversion_work_bytes,
   };
   use crate::app::native_lifecycle::{
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
@@ -104,20 +105,24 @@ mod imp {
       DatabaseLifecycleState::ConversionRecoverable { resumable: true }
     );
     tauri::async_runtime::spawn_blocking(move || {
-      conversion_space(plan_conversion_space(
+      let workspace = native_paths::database_directory();
+      let plan = plan_conversion_space(
         &native_paths::authority_paths().source_database,
-        &native_paths::database_directory(),
+        &workspace,
         None,
         finalized_already_exists,
-      ))
+      );
+      conversion_space(plan, stale_conversion_work_bytes(&workspace))
     })
     .await
     .map_err(|error| error.to_string())?
   }
 
-  /// Too little space is an answer here, not a failure.
+  /// Too little space is an answer here, not a failure. `reclaimable_bytes` is
+  /// what a conversion deletes before it checks for space itself.
   fn conversion_space(
     plan: Result<ConversionSpacePlan, NativeDatabaseError>,
+    reclaimable_bytes: u64,
   ) -> Result<DatabaseConversionSpace, String> {
     match plan {
       Ok(ConversionSpacePlan {
@@ -131,7 +136,7 @@ mod imp {
         ..
       }) => Ok(DatabaseConversionSpace {
         required_bytes,
-        available_bytes,
+        available_bytes: available_bytes.saturating_add(reclaimable_bytes),
       }),
       Err(error) => Err(error.to_string()),
     }
@@ -511,14 +516,17 @@ mod imp {
     #[test]
     fn a_volume_too_full_to_convert_still_reports_both_numbers() {
       assert_eq!(
-        conversion_space(Err(NativeDatabaseError::InsufficientWorkspace {
-          path: std::path::PathBuf::new(),
-          required_bytes: 3_000,
-          available_bytes: 1_000,
-        })),
+        conversion_space(
+          Err(NativeDatabaseError::InsufficientWorkspace {
+            path: std::path::PathBuf::new(),
+            required_bytes: 3_000,
+            available_bytes: 1_000,
+          }),
+          500,
+        ),
         Ok(DatabaseConversionSpace {
           required_bytes: 3_000,
-          available_bytes: 1_000,
+          available_bytes: 1_500,
         })
       );
     }
