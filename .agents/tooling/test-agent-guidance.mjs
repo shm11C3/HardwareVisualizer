@@ -202,10 +202,7 @@ expectFailure(
   {
     ".agents/rules/clean-room-sensors.md": read(
       ".agents/rules/clean-room-sensors.md",
-    ).replace(
-      ",hardviz/core/src/providers/windows/pawn_io/**",
-      "",
-    ),
+    ).replace(",hardviz/core/src/providers/windows/pawn_io/**", ""),
   },
   "clean-room scope is missing: hardviz/core/src/providers/windows/pawn_io/**",
 );
