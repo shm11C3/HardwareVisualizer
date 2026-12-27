@@ -47,7 +47,8 @@ runs:
         $installScriptUrl = "https://raw.githubusercontent.com/AikidoSec/safe-chain/$version/install-scripts/install-safe-chain.ps1"
         $scriptPath = Join-Path $env:RUNNER_TEMP 'install-safe-chain.ps1'
 
-        Invoke-WebRequest -Uri $installScriptUrl -OutFile $scriptPath -UseBasicParsing
+        # raw.githubusercontent.com returns short bursts of HTTP 503.
+        Invoke-WebRequest -Uri $installScriptUrl -OutFile $scriptPath -UseBasicParsing -MaximumRetryCount 5 -RetryIntervalSec 6
         & $scriptPath -ci
 
     - name: Setup safe-chain (Unix)
@@ -58,4 +59,5 @@ runs:
       run: |
         set -euo pipefail
 
-        curl -fsSL "https://raw.githubusercontent.com/AikidoSec/safe-chain/${{ inputs.safe-chain-version }}/install-scripts/install-safe-chain.sh" | sh -s -- --ci
+        # raw.githubusercontent.com returns short bursts of HTTP 503.
+        curl -fsSL --retry 5 "https://raw.githubusercontent.com/AikidoSec/safe-chain/${{ inputs.safe-chain-version }}/install-scripts/install-safe-chain.sh" | sh -s -- --ci
