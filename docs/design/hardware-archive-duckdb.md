@@ -59,14 +59,14 @@ produced the engine comparison and initial DuckDB storage qualification.
 Separate Rust release probes measured native build and idle-memory costs.
 Timings are comparable within an experiment, not across harnesses.
 
-| Alternative | Representative evidence | Decision use |
-| --- | --- | --- |
-| Existing SQLite rows | The one-year two-family fixture occupied 883.348 MiB; half-range Process p95 was 1,743.515 ms. | Remains the live source and behavior oracle during conversion. |
-| SQLite custom chunks with raw reads | A 60-minute columnar/Deflate layout reduced the 24-hour fixture from 2.367 MiB to 0.301 MiB, but full Process decode and Ambient scan failed the 30-day and one-year comparisons. | Good compression did not solve long-range reads. |
-| SQLite chunks with summaries and bounds | Unconditional Process summaries lost binary64 behavior: SQLite returned 1024.5 where merged summaries returned 1024.0. Under one-minute tuple churn, metadata expanded 9.727 MiB to 70.969 MiB and both Process ranges failed. Ambient bounds reduced one narrow decode from 955,580 to 2,727 rows, but wide ranges still missed two ceilings. | Useful pruning evidence, but the measured summary design is rejected. |
-| Native DuckDB | The one-year fixture occupied 204.262 MiB; half-range Process p95 was 59.039 ms. It keeps database-local transactions but adds native build, binary, and memory cost. | Recommended prototype direction. |
-| Parquet through DuckDB | The same fixture occupied 83.459 MiB; half-range Process p95 was 89.383 ms. Durable publication, manifest authority, replacement, and reader recovery were not implemented. | Strong capacity result, with more lifecycle ownership than a native database. |
-| Permanent SQLite/DuckDB split | No end-to-end prototype measured it, and cross-engine operations lack a shared transaction. | Not selected without a new architectural reason. |
+| Alternative                             | Representative evidence                                                                                                                                                                                                                                                                                                                        | Decision use                                                                  |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Existing SQLite rows                    | The one-year two-family fixture occupied 883.348 MiB; half-range Process p95 was 1,743.515 ms.                                                                                                                                                                                                                                                 | Remains the live source and behavior oracle during conversion.                |
+| SQLite custom chunks with raw reads     | A 60-minute columnar/Deflate layout reduced the 24-hour fixture from 2.367 MiB to 0.301 MiB, but full Process decode and Ambient scan failed the 30-day and one-year comparisons.                                                                                                                                                              | Good compression did not solve long-range reads.                              |
+| SQLite chunks with summaries and bounds | Unconditional Process summaries lost binary64 behavior: SQLite returned 1024.5 where merged summaries returned 1024.0. Under one-minute tuple churn, metadata expanded 9.727 MiB to 70.969 MiB and both Process ranges failed. Ambient bounds reduced one narrow decode from 955,580 to 2,727 rows, but wide ranges still missed two ceilings. | Useful pruning evidence, but the measured summary design is rejected.         |
+| Native DuckDB                           | The one-year fixture occupied 204.262 MiB; half-range Process p95 was 59.039 ms. It keeps database-local transactions but adds native build, binary, and memory cost.                                                                                                                                                                          | Recommended prototype direction.                                              |
+| Parquet through DuckDB                  | The same fixture occupied 83.459 MiB; half-range Process p95 was 89.383 ms. Durable publication, manifest authority, replacement, and reader recovery were not implemented.                                                                                                                                                                    | Strong capacity result, with more lifecycle ownership than a native database. |
+| Permanent SQLite/DuckDB split           | No end-to-end prototype measured it, and cross-engine operations lack a shared transaction.                                                                                                                                                                                                                                                    | Not selected without a new architectural reason.                              |
 
 The detailed evidence is in the immutable
 [initial layout benchmark](https://github.com/shm11C3/HardwareVisualizer/blob/713add956faaca2a8d43dec8cf5c47cd43d30ebf/docs/development/hardware-archive-g1-benchmark.md),
@@ -115,10 +115,10 @@ release executables sharing Tokio and the JSON protocol, not full Tauri builds.
 The DuckDB executable adds **22.554 MiB** over the SQLx SQLite control, and its
 single clean build took **273.97 s versus 44.30 s**.
 
-| Executable | File MiB | Clean build s |
-| --- | ---: | ---: |
-| SQLx SQLite | 1.800 | 44.30 |
-| Bundled DuckDB | 24.354 | 273.97 |
+| Executable     | File MiB | Clean build s |
+| -------------- | -------: | ------------: |
+| SQLx SQLite    |    1.800 |         44.30 |
+| Bundled DuckDB |   24.354 |        273.97 |
 
 Build RSS, target allocation, compression comparisons, commands, and profile
 details remain in the resource artifact. These results do not estimate
@@ -128,12 +128,12 @@ Idle memory used three fresh processes per engine/fixture case. The table shows
 the median current RSS of the three process medians for the 100,000 Process and
 10,000 Ambient row fixture.
 
-| Stage | SQLx SQLite MiB | Bundled DuckDB MiB |
-| --- | ---: | ---: |
-| Before database open | 6.312 | 7.922 |
-| Open seeded database | 7.594 | 20.922 |
-| Idle after queries | 14.578 | 28.578 |
-| After connection/pool close | 14.516 | 28.562 |
+| Stage                       | SQLx SQLite MiB | Bundled DuckDB MiB |
+| --------------------------- | --------------: | -----------------: |
+| Before database open        |           6.312 |              7.922 |
+| Open seeded database        |           7.594 |             20.922 |
+| Idle after queries          |          14.578 |             28.578 |
+| After connection/pool close |          14.516 |             28.562 |
 
 These are standalone macOS current-RSS observations, not peak RSS or a
 whole-application budget. Closing did not immediately return either process to
@@ -152,12 +152,12 @@ deleted 80%, then held 126,000 and 14,400 rows across eight append/expiry
 cycles. All expected records passed full-field comparison. Physical allocation
 shows two different maintenance choices:
 
-| State | SQLite DB allocated MiB | DuckDB DB allocated MiB |
-| --- | ---: | ---: |
-| Before expiry | 73.824 | 29.012 |
-| Immediately after expiry/checkpoint | 73.824 | 32.012 |
-| After ordinary append/expiry reuse | 73.824 | 18.262 |
-| Fresh compact copy | 14.203 | 6.762 |
+| State                               | SQLite DB allocated MiB | DuckDB DB allocated MiB |
+| ----------------------------------- | ----------------------: | ----------------------: |
+| Before expiry                       |                  73.824 |                  29.012 |
+| Immediately after expiry/checkpoint |                  73.824 |                  32.012 |
+| After ordinary append/expiry reuse  |                  73.824 |                  18.262 |
+| Fresh compact copy                  |                  14.203 |                   6.762 |
 
 DuckDB did not shrink in proportion to the initial deletion. Later writes
 reused free space and checkpoints partially reduced the file. A fresh copy
@@ -277,10 +277,10 @@ which is bit-identical everywhere. A sum beyond `i64` becomes a query error
 rather than a different number; SQLite abandons exact summation there too, and
 an `i32` `memory_usage` writer cannot reach it within a Retention Period.
 
-**Write-time timestamps and the cooling projections.** A native *writer* faces
+**Write-time timestamps and the cooling projections.** A native _writer_ faces
 the mirror of the finalizer's problem: it has the `DateTime<Utc>`, but it must
 store the bytes sqlx would have stored (every timestamp comparison in these
-families is a byte-wise text comparison) *and* the key finalization would have
+families is a byte-wise text comparison) _and_ the key finalization would have
 derived from those bytes. Those two are not the same arithmetic.
 `timestamp_millis()` truncates; SQLite's date parser rounds a fractional second
 to the nearest millisecond, so a `.000500` microsecond stamp diverges from a
@@ -307,7 +307,7 @@ agree on every present-day epoch, so the choice is pinned against SQLite over
 pre-epoch values rather than left to a fixture that could not see it.
 `CAST(cpu_avg AS REAL)` goes through `union_extract` against the tagged
 `UNION(i BIGINT, r DOUBLE)` columns. The one place the native query reproduces a
-SQLite *approximation* on purpose is the pairable-ambient cursor's two-minute
+SQLite _approximation_ on purpose is the pairable-ambient cursor's two-minute
 text bracket: it is the only clause whose answer depends on raw text comparison
 across writers, so it is transcribed rather than dropped, keeping the two
 engines identical even on a database hand-edited into mixed timestamp spellings.
@@ -409,7 +409,7 @@ that as "this disk has no history" would hide a defect behind an empty list.
 Finalization copies one pinned snapshot, and the application keeps writing to
 SQLite while that copy runs, so the finalized file is stale the moment it
 exists. Reconciliation ([#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090))
-closes the gap by capturing a *second* candidate from the live source and making
+closes the gap by capturing a _second_ candidate from the live source and making
 the finalized file equal to it. Reusing the candidate builder rather than
 reading SQLite a second way keeps the pinned transaction, the canonical-cell
 validation and the per-row size bounds in one place; the cost is one more file
@@ -437,7 +437,7 @@ again before anything can become authoritative.
 **What guards against a migration that ran in between.** The candidate's
 `source_schema_sha256` looks like a schema digest but is recomputed after the
 rows are scanned, so it also covers the storage classes each column was
-*observed* to hold: a writer binding its first `Option<f32>` into an
+_observed_ to hold: a writer binding its first `Option<f32>` into an
 INTEGER-declared column changes it without any migration. Comparing it would
 strand the conversion on exactly the data shape the tagged-union columns exist
 to carry. The structural comparison against the App-owned stable schema is the
@@ -453,8 +453,8 @@ reconciliation and has no public constructor, and the file itself records
 whether a reconciliation committed into it, so a look-alike file - one
 re-finalized from the same unchanged source - is refused by the database as
 well as by the type. What neither can see is a writer that kept running: a
-reconciliation makes the file equal the source *at the moment it captured its
-candidate*. Quiescing every SQLite writer before the final reconciliation, and
+reconciliation makes the file equal the source _at the moment it captured its
+candidate_. Quiescing every SQLite writer before the final reconciliation, and
 keeping them quiesced until selection returns, is the App lifecycle owner's
 obligation and is documented on the proof type.
 

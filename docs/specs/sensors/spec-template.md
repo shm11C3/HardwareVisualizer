@@ -6,12 +6,12 @@ section. Delete the HTML comments. Keep facts and sources together.
 Rules: docs/specs/sensors/README.md
 -->
 
-| Field | Value |
-| --- | --- |
-| Revision | 1 |
-| Status | Draft — not implementation-ready |
-| Scope | <what this document specifies, and what it deliberately excludes> |
-| Issue phase | <phase from #1635> |
+| Field       | Value                                                             |
+| ----------- | ----------------------------------------------------------------- |
+| Revision    | 1                                                                 |
+| Status      | Draft — not implementation-ready                                  |
+| Scope       | <what this document specifies, and what it deliberately excludes> |
+| Issue phase | <phase from #1635>                                                |
 
 <!--
 Status stays "Draft — not implementation-ready" while any
@@ -37,10 +37,10 @@ read-only fact, belongs in Open questions. Pin page/section where
 possible; otherwise add TODO(provenance).
 -->
 
-| ID | Source | Notes |
-| --- | --- | --- |
-| S1 | <Vendor>, *<Document title>*, document/order no. <N>, rev. <R>, §<section>/p.<page> | Primary |
-| S2 | … | … |
+| ID  | Source                                                                              | Notes   |
+| --- | ----------------------------------------------------------------------------------- | ------- |
+| S1  | <Vendor>, _<Document title>_, document/order no. <N>, rev. <R>, §<section>/p.<page> | Primary |
+| S2  | …                                                                                   | …       |
 
 ## Detection
 
@@ -72,9 +72,9 @@ facts (with their source IDs) in its Status column; a Verified row
 never depends on one.
 -->
 
-| Condition | Gate kind | Source |
-| --- | --- | --- |
-| <e.g. CPUID.06H:EAX[0] set> | mechanism | S1 |
+| Condition                   | Gate kind | Source |
+| --------------------------- | --------- | ------ |
+| <e.g. CPUID.06H:EAX[0] set> | mechanism | S1     |
 
 ## Register map (facts)
 
@@ -84,7 +84,7 @@ access width, source tag. No prose interpretation here.
 -->
 
 | Address | Name (vendor mnemonic) | Bits | Meaning | Units / encoding | Source |
-| --- | --- | --- | --- | --- | --- |
+| ------- | ---------------------- | ---- | ------- | ---------------- | ------ |
 
 ## Read procedure and decode
 
@@ -127,6 +127,6 @@ first line with exactly:
 
 ## Revision history
 
-| Revision | Date | Change |
-| --- | --- | --- |
-| 1 | <YYYY-MM-DD> | Initial version |
+| Revision | Date         | Change          |
+| -------- | ------------ | --------------- |
+| 1        | <YYYY-MM-DD> | Initial version |

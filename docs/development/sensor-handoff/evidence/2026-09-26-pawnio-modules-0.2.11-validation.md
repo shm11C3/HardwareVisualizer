@@ -18,51 +18,50 @@ any sensor specification.
    (`sample_temperatures`, `sample_power_draw`,
    `sample_motherboard_sensors`), then printed
    `cpu_temperature_diagnostics()` and `cpu_power_diagnostics()`.
-3. For each version, the LpcIO diagnostic was captured with:
+3.  For each version, the LpcIO diagnostic was captured with:
 
-       powershell -ExecutionPolicy Bypass -File .\scripts\diagnostics\capture-superio-hm-dump.ps1 -IncludeBaseDiscovery -IncludeHmRead
-
+        powershell -ExecutionPolicy Bypass -File .\scripts\diagnostics\capture-superio-hm-dump.ps1 -IncludeBaseDiscovery -IncludeHmRead
 All steps ran in one elevated PowerShell session. Another elevated
 HardwareVisualizer instance was running during the capture; no mutex timeout
 or access error was observed.
 
 ## Environment
 
-| Field | Value |
-| --- | --- |
-| Captured at | 2026-09-26T17:36+09:00 |
-| CPU | AMD Ryzen 7 7800X3D 8-Core Processor (Family 19h, Model 61h) |
-| Baseboard | NZXT N7 B650E |
-| Super I/O | Nuvoton, raw chip ID `0xD802` |
-| OS | Microsoft Windows 11 Pro 10.0.26200 |
-| PawnIO runtime | 2.2.0 (`DisplayVersion` `2.2.0.0` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO`) |
-| `pawnio_version` API result | `0x00020000` (decodes to 2.0.0 per `(major << 16) \| (minor << 8) \| patch`) |
-| Elevated | True |
-| ISA mutex | `Global\Access_ISABUS.HTP.Method`, opened-existing, acquired |
+| Field                       | Value                                                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Captured at                 | 2026-09-26T17:36+09:00                                                                                     |
+| CPU                         | AMD Ryzen 7 7800X3D 8-Core Processor (Family 19h, Model 61h)                                               |
+| Baseboard                   | NZXT N7 B650E                                                                                              |
+| Super I/O                   | Nuvoton, raw chip ID `0xD802`                                                                              |
+| OS                          | Microsoft Windows 11 Pro 10.0.26200                                                                        |
+| PawnIO runtime              | 2.2.0 (`DisplayVersion` `2.2.0.0` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO`) |
+| `pawnio_version` API result | `0x00020000` (decodes to 2.0.0 per `(major << 16) \| (minor << 8) \| patch`)                               |
+| Elevated                    | True                                                                                                       |
+| ISA mutex                   | `Global\Access_ISABUS.HTP.Method`, opened-existing, acquired                                               |
 
 ## Provider results
 
-| Module | Result | 0.2.8 | 0.2.11 |
-| --- | --- | --- | --- |
-| `RyzenSMU` | Module load, source / enablement | loaded, `AmdZenSmnTctl` / Verified | loaded, `AmdZenSmnTctl` / Verified |
-| `RyzenSMU` | CPU package temperature (8 samples) | 58.5–62.4 °C | 58.9–63.3 °C |
-| `AMDFamily17` | Module load, source / enablement | loaded, `AmdZenRaplPackageMsr` / Verified | loaded, `AmdZenRaplPackageMsr` / Verified |
-| `AMDFamily17` | CPU package power (samples 2–8; the first sample sets the baseline) | 37.9–41.5 W | 39.1–47.0 W |
-| `LpcIO` | Motherboard availability | Available, `NCT6799D` | Available, `NCT6799D` |
-| `LpcIO` | Channels | SYSTIN, CPUTIN, AUXTIN0–3; Fan 1–6 | same channels |
+| Module        | Result                                                              | 0.2.8                                     | 0.2.11                                    |
+| ------------- | ------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------- |
+| `RyzenSMU`    | Module load, source / enablement                                    | loaded, `AmdZenSmnTctl` / Verified        | loaded, `AmdZenSmnTctl` / Verified        |
+| `RyzenSMU`    | CPU package temperature (8 samples)                                 | 58.5–62.4 °C                              | 58.9–63.3 °C                              |
+| `AMDFamily17` | Module load, source / enablement                                    | loaded, `AmdZenRaplPackageMsr` / Verified | loaded, `AmdZenRaplPackageMsr` / Verified |
+| `AMDFamily17` | CPU package power (samples 2–8; the first sample sets the baseline) | 37.9–41.5 W                               | 39.1–47.0 W                               |
+| `LpcIO`       | Motherboard availability                                            | Available, `NCT6799D`                     | Available, `NCT6799D`                     |
+| `LpcIO`       | Channels                                                            | SYSTIN, CPUTIN, AUXTIN0–3; Fan 1–6        | same channels                             |
 
 Neither version produced an unavailable sample or a fallback reason.
 
 ## LpcIO diagnostic comparison
 
-| Field | 0.2.8 | 0.2.11 |
-| --- | --- | --- |
-| Module bytes | 17,388 | 18,076 |
-| `pawnio_open` / `pawnio_load` | succeeded | succeeded |
-| Slot 0 Nuvoton chip ID | `0xD802` | `0xD802` |
-| `ioctl_find_bars` before config | `0x80070490` (not found) | `0x80070490` (not found) |
-| `ioctl_find_bars` in config mode | `0x00000000` | `0x00000000` |
-| Bank 4 byte reads | all succeeded | all succeeded |
+| Field                            | 0.2.8                    | 0.2.11                   |
+| -------------------------------- | ------------------------ | ------------------------ |
+| Module bytes                     | 17,388                   | 18,076                   |
+| `pawnio_open` / `pawnio_load`    | succeeded                | succeeded                |
+| Slot 0 Nuvoton chip ID           | `0xD802`                 | `0xD802`                 |
+| `ioctl_find_bars` before config  | `0x80070490` (not found) | `0x80070490` (not found) |
+| `ioctl_find_bars` in config mode | `0x00000000`             | `0x00000000`             |
+| Bank 4 byte reads                | all succeeded            | all succeeded            |
 
 Of 808 flattened JSON fields, 17 differ. They are the module size and live
 bank 4 temperature and fan-count bytes (`0x91`, `0xB3`, `0xB6`, `0xB7`,

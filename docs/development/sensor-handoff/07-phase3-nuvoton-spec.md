@@ -13,6 +13,7 @@ NCT67xx/NCT679x motherboard temperature and fan RPM reads.
 #1635 Phase 3 として、Nuvoton NCT67xx / NCT679x 系 Super I/O の temperature / fan RPM 読み取りに必要な clean-room spec を作成したい。
 
 完了済み:
+
 - Phase 2 chip-id diagnostic は #1732 で develop にマージ済み
 - `docs/specs/sensors/superio-access.md` は Implementation-ready (rev 3)
 - ただし ready 範囲は raw chip-id diagnostic まで

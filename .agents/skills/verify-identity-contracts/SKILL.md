@@ -19,13 +19,13 @@ Any of these, whether or not the change is UI work:
 Each step names the boundary it guards, and applies exactly when the change
 crosses it — no more:
 
-| Step | Applies when |
-| --- | --- |
-| 1. Contract | always, in any layer |
-| 2. Fixture realism | the change supplies fixture, factory, or seed ids, in any layer |
-| 3. Resolution owner | `hardviz/frontend/src/` derives which entity is effective |
-| 4. Persistence and migration | an id is stored, restored, or changes namespace |
-| 5. Surface parity | a surface renders a resolution state |
+| Step                         | Applies when                                                    |
+| ---------------------------- | --------------------------------------------------------------- |
+| 1. Contract                  | always, in any layer                                            |
+| 2. Fixture realism           | the change supplies fixture, factory, or seed ids, in any layer |
+| 3. Resolution owner          | `hardviz/frontend/src/` derives which entity is effective       |
+| 4. Persistence and migration | an id is stored, restored, or changes namespace                 |
+| 5. Surface parity            | a surface renders a resolution state                            |
 
 So a Core change that only produces ids owes the contract and, if it ships a
 fixture, fixture realism — not a React hook. Attribution UI that persists
@@ -43,7 +43,7 @@ consequence bugs, all discoverable up front by reading the producers.
 
 ## 1. Write The Contract Table Before Any Consuming Code
 
-*Applies to every trigger, in every layer.*
+_Applies to every trigger, in every layer._
 
 For every id the change consumes or produces — including one that only a
 fixture supplies — read the producing code (or the change itself, when it is
@@ -65,8 +65,8 @@ encode the same wrong assumption the change is about to build on.
 
 ## 2. Fixtures Must Reproduce The Namespace Split
 
-*Applies wherever the change supplies ids — a Rust test fixture can flatten a
-namespace exactly as an e2e one can.*
+_Applies wherever the change supplies ids — a Rust test fixture can flatten a
+namespace exactly as an e2e one can._
 
 A fixture may share one id across two sources only if production does, and
 its ids take their shapes from the contract table — `nvapi:12345` beside
@@ -84,7 +84,7 @@ rather than moving it into the frontend.
 
 ## 3. One Resolution Rule, One Owner
 
-*Applies when the change derives which entity is effective.*
+_Applies when the change derives which entity is effective._
 
 Grep every consumer of the shared selection atom or key. The question "which
 entity is effective" must be answered in exactly one place — a hook or derived
@@ -98,8 +98,8 @@ value, never in a screen parent (ADR 0010 rendering-cost rule).
 
 ## 4. Persistence And Migration
 
-*Applies when the change stores, restores, or re-namespaces an id; skip it
-only when it does none of those.*
+_Applies when the change stores, restores, or re-namespaces an id; skip it
+only when it does none of those._
 
 State: which namespace is stored today, which namespace shipped versions
 stored, and what translates one to the other. An id persisted for the first
@@ -117,7 +117,7 @@ failure, not the fallback.
 
 ## 5. Surface Parity For Resolution States
 
-*Applies when the change renders a resolution state.*
+_Applies when the change renders a resolution state._
 
 List every surface that renders the value. Every state the resolution can
 produce — unavailable, ambiguous, not-yet-measured — must render on each of
@@ -131,10 +131,10 @@ them.
 - [ ] Contract recorded at its smallest durable owner, sourced from
       producer code
 - [ ] Fixture ids differ across sources wherever production's do
-      *(supplies ids)*
+      _(supplies ids)_
 - [ ] Exactly one resolution owner; other consumers import it
-      *(derives an effective entity)*
+      _(derives an effective entity)_
 - [ ] Migration at an always-mounted boundary; legacy values translate and
-      current values stay unchanged *(persists an id)*
+      current values stay unchanged _(persists an id)_
 - [ ] Each resolution state asserted on each surface
-      *(renders a resolution state)*
+      _(renders a resolution state)_

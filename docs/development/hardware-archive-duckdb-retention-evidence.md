@@ -54,13 +54,13 @@ each call used lies between the two texts the artifact records around it. A
 day's cycles are written back to back, so automatic checkpoints are driven by
 WAL bytes, not elapsed time.
 
-| Stage | Value |
-| --- | ---: |
-| SQLite source after seeding | 25.145 MiB, 252,000 domain rows |
-| Candidate | 6.512 / 7.012 MiB |
-| Finalized | 9.012 MiB, 36 blocks of 256 KiB, no free blocks |
-| Candidate + finalization | 20.1 / 20.4 s |
-| Open through the owner | 26.1 / 20.8 ms |
+| Stage                       |                                           Value |
+| --------------------------- | ----------------------------------------------: |
+| SQLite source after seeding |                 25.145 MiB, 252,000 domain rows |
+| Candidate                   |                               6.512 / 7.012 MiB |
+| Finalized                   | 9.012 MiB, 36 blocks of 256 KiB, no free blocks |
+| Candidate + finalization    |                                   20.1 / 20.4 s |
+| Open through the owner      |                                  26.1 / 20.8 ms |
 
 The SQLite seeding took 512.5 / 617.8 s for 10,080 cycles, about 51 to 61 ms
 per cycle through the sqlx writers, against 29 to 34 ms mean per native cycle
@@ -78,13 +78,13 @@ passes the surviving row count sat inside the bracket the two cutoff texts
 allow and the oldest surviving stamp was at or after the earlier cutoff. The
 row counts before close and after reopen were identical in both runs.
 
-| Family | Rows deleted per pass | Delete latency |
-| --- | ---: | ---: |
-| `DATA_ARCHIVE` | 1,440 to 1,453 | 4.3 to 5.6 ms |
-| `GPU_DATA_ARCHIVE` | 1,440 to 1,453 | 4.2 to 5.2 ms |
-| `FAN_ARCHIVE` | 2,880 to 2,906 | 5.9 to 7.8 ms |
-| `PROCESS_STATS` | 28,800 to 29,060 | 33.0 to 43.1 ms |
-| `AMBIENT_ARCHIVE` | 1,440 to 1,453 | 4.1 to 6.9 ms |
+| Family             | Rows deleted per pass |  Delete latency |
+| ------------------ | --------------------: | --------------: |
+| `DATA_ARCHIVE`     |        1,440 to 1,453 |   4.3 to 5.6 ms |
+| `GPU_DATA_ARCHIVE` |        1,440 to 1,453 |   4.2 to 5.2 ms |
+| `FAN_ARCHIVE`      |        2,880 to 2,906 |   5.9 to 7.8 ms |
+| `PROCESS_STATS`    |      28,800 to 29,060 | 33.0 to 43.1 ms |
+| `AMBIENT_ARCHIVE`  |        1,440 to 1,453 |   4.1 to 6.9 ms |
 
 A whole pass is about 60 ms. Neither the file nor the block accounting changed
 on deletion: the same `used_blocks` and `free_blocks` are reported before and
@@ -99,17 +99,17 @@ Process and 10,065 rows per one-row family). The file still grew from its
 finalized size, because the converted history was written as bulk row groups
 and the churned data arrives as 1,440 small transactions a day.
 
-| After native day | As implemented: file / WAL MiB | Explicit checkpoint: file MiB (free blocks) |
-| --- | ---: | ---: |
-| 1 | 9.012 / 6.671 | 16.262 (20) |
-| 2 | 9.012 / 13.340 | 19.512 (28) |
-| 3 | 17.262 / 5.028 | 22.262 (24) |
-| 4 | 17.262 / 11.699 | 23.262 (39) |
-| 5 | 20.012 / 3.387 | 24.512 (29) |
-| 6 | 20.012 / 10.056 | 25.762 (44) |
-| 7 | 23.512 / 1.748 | 24.762 (24) |
-| Close | 23.762 / 0 | 24.762 / 0 |
-| Fresh compact copy | 11.762 | 12.012 |
+| After native day   | As implemented: file / WAL MiB | Explicit checkpoint: file MiB (free blocks) |
+| ------------------ | -----------------------------: | ------------------------------------------: |
+| 1                  |                  9.012 / 6.671 |                                 16.262 (20) |
+| 2                  |                 9.012 / 13.340 |                                 19.512 (28) |
+| 3                  |                 17.262 / 5.028 |                                 22.262 (24) |
+| 4                  |                17.262 / 11.699 |                                 23.262 (39) |
+| 5                  |                 20.012 / 3.387 |                                 24.512 (29) |
+| 6                  |                20.012 / 10.056 |                                 25.762 (44) |
+| 7                  |                 23.512 / 1.748 |                                 24.762 (24) |
+| Close              |                     23.762 / 0 |                                  24.762 / 0 |
+| Fresh compact copy |                         11.762 |                                      12.012 |
 
 Growth slowed each day and the explicit-checkpoint file shrank for the first
 time on day 7 as free blocks were reused. That is consistent with a plateau
@@ -126,10 +126,10 @@ Doc already describes, not something expiry needs.
 Per-cycle append latency, five family transactions with the in-memory SQLite
 stamp oracle and the owner's channel hop included:
 
-| Run | p50 ms | p95 ms | Daily max ms |
-| --- | ---: | ---: | --- |
-| As implemented | 29.5 to 32.1 | 34.9 to 36.8 | 44.3, 43.5, 226.7, 40.5, 176.7, 500.4, 677.0 |
-| Explicit checkpoint | 29.2 to 31.8 | 34.1 to 35.9 | 64.0, 48.0, 45.8, 44.0, 41.1, 40.4, 40.6 |
+| Run                 |       p50 ms |       p95 ms | Daily max ms                                 |
+| ------------------- | -----------: | -----------: | -------------------------------------------- |
+| As implemented      | 29.5 to 32.1 | 34.9 to 36.8 | 44.3, 43.5, 226.7, 40.5, 176.7, 500.4, 677.0 |
+| Explicit checkpoint | 29.2 to 31.8 | 34.1 to 35.9 | 64.0, 48.0, 45.8, 44.0, 41.1, 40.4, 40.6     |
 
 In the as-implemented run the three daily maxima above 100 ms are the days on
 which the WAL crossed the 16 MiB threshold and the engine checkpointed inside a

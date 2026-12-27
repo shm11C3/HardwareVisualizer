@@ -53,9 +53,9 @@ IPC transitions in the same process. Each cell is a 30-sample mean in counter
 units per second divided by 1,000,000.
 
 | Pair | Previous native state | Runtime opaque state | Reduction |
-| --- | ---: | ---: | ---: |
-| 1 | 677.04 | 152.30 | 77.50% |
-| 2 | 566.31 | 129.50 | 77.13% |
+| ---- | --------------------: | -------------------: | --------: |
+| 1    |                677.04 |               152.30 |    77.50% |
+| 2    |                566.31 |               129.50 |    77.13% |
 
 The aggregate reduction was 77.34%. Native getters confirmed opaque=true and
 background alpha=1 after disabling transparency, and opaque=false/alpha=0 when

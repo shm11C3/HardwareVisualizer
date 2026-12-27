@@ -64,17 +64,17 @@ repository-relative paths that must exist. A superseded lesson points
 
 ## Promotion Destinations
 
-| Learning type | Canonical destination |
-| --- | --- |
-| Product vocabulary | `CONTEXT.md` |
-| Cross-cutting design lens | `docs/design-principles.md` |
-| Specific trade-off | `docs/adr/**` |
-| Current ownership or structure | `docs/architecture/**` or owner README |
-| Always-on AI rule | `AGENTS.md` |
-| Path-specific AI rule | `.agents/rules/**` or nested `AGENTS.md` |
-| Repeated multi-step workflow | `.agents/skills/**` |
-| Deterministic invariant | Test, script, hook, or CI |
-| Environment-specific or expiring fact | This directory only |
+| Learning type                         | Canonical destination                    |
+| ------------------------------------- | ---------------------------------------- |
+| Product vocabulary                    | `CONTEXT.md`                             |
+| Cross-cutting design lens             | `docs/design-principles.md`              |
+| Specific trade-off                    | `docs/adr/**`                            |
+| Current ownership or structure        | `docs/architecture/**` or owner README   |
+| Always-on AI rule                     | `AGENTS.md`                              |
+| Path-specific AI rule                 | `.agents/rules/**` or nested `AGENTS.md` |
+| Repeated multi-step workflow          | `.agents/skills/**`                      |
+| Deterministic invariant               | Test, script, hook, or CI                |
+| Environment-specific or expiring fact | This directory only                      |
 
 ## Validation Surfaces
 

@@ -54,11 +54,11 @@ Processing a round means deciding fix / decline / file-an-issue for each
 valid finding, with reasoning — processing is not fixing. Then judge the
 change as a whole:
 
-| Verdict | Meaning |
-| --- | --- |
-| `SUFFICIENT` | purpose achieved; nothing remaining justifies blocking the merge |
-| `INSUFFICIENT` | a correctness, safety, or acceptance-criteria problem remains |
-| `UNCERTAIN` | agent-available evidence cannot settle it; a human decides |
+| Verdict        | Meaning                                                          |
+| -------------- | ---------------------------------------------------------------- |
+| `SUFFICIENT`   | purpose achieved; nothing remaining justifies blocking the merge |
+| `INSUFFICIENT` | a correctness, safety, or acceptance-criteria problem remains    |
+| `UNCERTAIN`    | agent-available evidence cannot settle it; a human decides       |
 
 Sufficient does not mean zero findings: purpose and acceptance criteria met,
 no credible correctness/security/regression concern, required verification

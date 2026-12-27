@@ -38,12 +38,12 @@
 
 GitHub リポジトリの **Settings > Secrets and variables > Actions** で以下のシークレットを追加します。
 
-| シークレット名   | 値                                                       |
-| ---------------- | -------------------------------------------------------- |
-| `ES_USERNAME`    | SSL.com / eSigner のユーザー名                           |
-| `ES_PASSWORD`    | SSL.com / eSigner のパスワード                           |
-| `ES_TOTP_SECRET` | 手順 1 で取得した TOTP secret                            |
-| `CREDENTIAL_ID`  | eSigner の credential ID（証明書が複数ある場合に必須）   |
+| シークレット名   | 値                                                     |
+| ---------------- | ------------------------------------------------------ |
+| `ES_USERNAME`    | SSL.com / eSigner のユーザー名                         |
+| `ES_PASSWORD`    | SSL.com / eSigner のパスワード                         |
+| `ES_TOTP_SECRET` | 手順 1 で取得した TOTP secret                          |
+| `CREDENTIAL_ID`  | eSigner の credential ID（証明書が複数ある場合に必須） |
 
 > パスワードに cmd.exe の特殊文字 (`& | < > ^ %`) を含めると署名ラッパー内の引数
 > 受け渡しで問題になり得るため、避けることを推奨します。

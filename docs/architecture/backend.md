@@ -436,7 +436,7 @@ one. No signal-strength rule is involved, and none is needed.
 `getAmbientArchiveSeries`
 (`archive_queries::select_ambient_archive_series`) reads that archive back for
 Cooling Insight's short-window timeline, bucketed on the same grid as the CPU,
-power and fan series. Each bucket carries the ambient average *and* the paired
+power and fan series. Each bucket carries the ambient average _and_ the paired
 Thermal Delta, because the pairing rule below is normative and a caller handed
 only the two averages could not obey it: two CTEs collapse each side to one
 value per archived minute before the join, and the outer query averages the
@@ -671,7 +671,7 @@ one.
 Row-per-source is not a convenience; it is what keeps the ΔT honest. The rollup
 briefly averaged every source into one per-minute ambient value, and that
 collapse is wrong for the same reason the pairing rule exists: which sensor a
-ΔT was measured against *is* the measurement. Three sensors in one room were
+ΔT was measured against _is_ the measurement. Three sensors in one room were
 observed about 2 K apart, close to half the 5 K rise Cooling Insight reports as
 a mild sustained rise, so a per-day number that blends two placements is a ΔT no sensor
 observed - and once the user switches the chosen sensor, a source-blind row
@@ -681,7 +681,7 @@ the row means a sensor change can never mix two placements into one baseline,
 and a day with no paired minute for a source simply has no row for that source.
 
 The two gates nest. A minute contributes to a source's ΔT band only when it
-carries a classifiable CPU reading *and* that source's ambient pair, so per-band
+carries a classifiable CPU reading _and_ that source's ambient pair, so per-band
 ΔT sample minutes are always a subset of the absolute band's own. Coverage is
 counted outside that nesting, the way power already is: whether the room's air
 was readable is independent of whether the CPU's sensors were, so a machine
@@ -709,7 +709,7 @@ That one recent window is defined in one place,
 `cooling_baseline::recent_window_start`, and every comparison derives it from
 there: the idle baseline card, the band comparison, the baseline delta and the
 ambient-adjusted and co-variate readings beside them. It is the most recent
-`COOLING_BASELINE_RECENT_WINDOW_DAYS` (7) *recorded* days - days carrying a
+`COOLING_BASELINE_RECENT_WINDOW_DAYS` (7) _recorded_ days - days carrying a
 `cooling_daily_summary` row - ending at the last completed local day
 (yesterday), looked for no further back than
 `COOLING_BASELINE_RECENT_WINDOW_MAX_CALENDAR_DAYS` (30, the default
@@ -729,7 +729,7 @@ recorded day, and every panel of one response must describe the same stretch
 of days. Only the load-temperature explorer keeps a recent length of its own,
 because there the user chooses it.
 
-The idle band's baseline side is exactly the pinned window - that window *is*
+The idle band's baseline side is exactly the pinned window - that window _is_
 the idle baseline's value. The low, mid and high bands start from the same
 window but are not what qualified its days, so a machine that idled through
 its first week can hold a dozen high-band minutes in a window that never
@@ -760,7 +760,7 @@ window, from one ambient source, and is pinned into its own single-row
 `cooling_delta_baseline` table together with that source.
 This is the one place the ambient reading deviates from the absolute baseline's
 design, and it is not an optimization - anchoring ΔT to the absolute baseline's
-window is simply wrong. Ambient collection commonly begins *after* that window
+window is simply wrong. Ambient collection commonly begins _after_ that window
 has passed: a user adds a sensor, or the feature ships to an install with months
 of history. The absolute window is then a stretch of past days with no ambient
 readings, and the archive cannot grow them retroactively - so that machine would
@@ -793,10 +793,10 @@ refuses a file recorded under any other `NATIVE_SCHEMA_VERSION` - so it could
 not ship as a bugfix. ADR 0030 has since added the startup upgrade path (see
 "Startup flow" above); revisiting this shape is a separate decision.
 
-Both baselines run the *same* establishment rule (`derive_baseline_window`,
+Both baselines run the _same_ establishment rule (`derive_baseline_window`,
 shared so they cannot drift apart on what "established" means); they differ only
 in which projection of a day they read - idle temperature versus idle ΔT - and
-in the qualifying-minute bar, which for ΔT counts minutes that needed *both*
+in the qualifying-minute bar, which for ΔT counts minutes that needed _both_
 archives to produce a reading.
 
 The two get separate tables rather than columns on one row. Pinning is
@@ -831,7 +831,7 @@ over the same window.
 
 Backfill follows the lag-aware cursor precedent set by the power columns: the
 catch-up claims the ΔT table is behind only when the ambient archive holds a
-completed day's *pairable* reading later than any row it holds. A machine with
+completed day's _pairable_ reading later than any row it holds. A machine with
 no ambient sensor has neither side and so never rewinds, and an ambient row
 whose minute has no hardware row is excluded because re-rolling its day could
 never turn it into a row.
@@ -851,7 +851,7 @@ has no row - so a stopped fan is never confused with an unreadable one. There
 is no hourly fan projection, because no view reads a fan axis at that
 resolution.
 
-`get_cooling_fan_trend` answers with the summarized series *and* whether the
+`get_cooling_fan_trend` answers with the summarized series _and_ whether the
 one-minute fan archive holds any reading. An empty series alone cannot tell
 "this machine has no readable fan" from "the rollup has not summarized a
 completed day yet" - the state every install is in for up to a day after the
@@ -868,7 +868,7 @@ sufficient statistics of a least-squares fit of ΔT against CPU package power
 (`n, Σx, Σy, Σxy, Σx², Σy²`) beside the day's medians of power, ΔT, ambient and
 the band's share of the day; `cooling_fan_covariate_daily_summary` keeps the
 same six sums for ΔT against each fan's speed, with the day's median rpm. The
-sums, not the minutes, are what is stored: slope, intercept and Pearson *r* are
+sums, not the minutes, are what is stored: slope, intercept and Pearson _r_ are
 all functions of those six numbers, and the numbers add across days, so a
 window's fit is the fit over every paired minute in it without keeping a single
 minute past the Hardware Archive's own retention. Each pair inside a minute is

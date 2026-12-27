@@ -50,11 +50,11 @@ Measured on 2026-09-23 on Windows, `cargo build -p hardviz-core --tests`
 pass `--no-default-features` to measure the SQLite-only fallback instead),
 same worktree, before and after:
 
-| Artifact                          | `debug = true` | after     |
-| --------------------------------- | -------------- | --------- |
-| `liblibduckdb_sys-*.rlib`         | 2206 MiB       | 674 MiB   |
-| `libhardviz_core-*.rlib`          | 404 MiB        | 104 MiB   |
-| `hardviz_core-*.pdb` (lib tests)  | 522 MiB        | 136 MiB   |
+| Artifact                         | `debug = true` | after   |
+| -------------------------------- | -------------- | ------- |
+| `liblibduckdb_sys-*.rlib`        | 2206 MiB       | 674 MiB |
+| `libhardviz_core-*.rlib`         | 404 MiB        | 104 MiB |
+| `hardviz_core-*.pdb` (lib tests) | 522 MiB        | 136 MiB |
 
 CI builds tests with the same `dev` profile, so its `target/` caches shrink by
 the same ratio.
@@ -204,7 +204,7 @@ is already fresh in `target/`, which is the case rust-cache already covers.
    open; a 2023 attempt at the fix,
    [mozilla/sccache#1700](https://github.com/mozilla/sccache/pull/1700), was
    closed unmerged for conflicts). GitHub rate-limits writes to that service
-   per *workflow run*, shared across every job in it, and sccache's GHA
+   per _workflow run_, shared across every job in it, and sccache's GHA
    backend installs no retry layer, so a rate-limited write is dropped, not
    retried. This repository runs `duckdb-archive` in three job kinds across
    three platforms, up to nine concurrent writers in one workflow run.
@@ -224,7 +224,7 @@ is already fresh in `target/`, which is the case rust-cache already covers.
    pointed at a dedicated Cloudflare R2 bucket provisioned by
    [`infra/cloudflare-r2-cache/`](../../infra/cloudflare-r2-cache/). This
    removes GitHub's Actions Cache Service from the path entirely: no
-   per-write rate limit *from that service*, no storage budget shared with
+   per-write rate limit _from that service_, no storage budget shared with
    unrelated caches, and R2 has zero egress fees for the read-heavy
    pattern CI produces. R2 itself still enforces its own provider limit of
    one write per second to the same object key
@@ -264,7 +264,6 @@ endpoint, and both credentials are configured. The action runs after
 rust-cache on purpose: rust-cache folds `RUST*` environment variables into
 its key, so exporting `RUSTC_WRAPPER` earlier would split the rust-cache key
 between jobs that use sccache and jobs that do not.
-
 
 ## Keeping disk usage bounded
 

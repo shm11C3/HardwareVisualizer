@@ -29,20 +29,20 @@ Steps 1–3, 5 and 6 ran as a standard user, step 4 elevated.
 
 ## Environment
 
-| Field | Value |
-| --- | --- |
-| Captured at | 2026-12-06, 23:11–23:31 +09:00 |
-| OS | Windows 11 Pro 10.0.26300 |
-| Baseboard | NZXT N7 B650E |
-| NZXT CAM | 4.76.9.72 (Electron 32.1.0), started with `--startup`; two elevated `cam_helper.exe` processes; service `CAMService` running |
+| Field       | Value                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Captured at | 2026-12-06, 23:11–23:31 +09:00                                                                                               |
+| OS          | Windows 11 Pro 10.0.26300                                                                                                    |
+| Baseboard   | NZXT N7 B650E                                                                                                                |
+| NZXT CAM    | 4.76.9.72 (Electron 32.1.0), started with `--startup`; two elevated `cam_helper.exe` processes; service `CAMService` running |
 
 ## Devices
 
-| USB identity | Bus-reported description | USB interfaces / driver | HID top-level collection |
-| --- | --- | --- | --- |
-| `1E71:300C` rev `0201` | NZXT Kraken Elite | Composite (`usbccgp`). `MI_00`: vendor class `FF`, `WINUSB` (MS OS compat ID `MS_COMP_WINUSB`). `MI_01`: HID class `03`, `HidUsb` | One TLC on `MI_01`: usage page `0xFF00`, usage `0x0001` |
-| `1E71:2012` rev `0105` | NZXT RGB Controller | HID class `03`, `HidUsb`, behind a Genesys `05E3:0610` hub | One TLC: usage page `0xFF00`, usage `0x0001` |
-| `1E71:201B` rev `0101` | NZXT Motherboard | HID class `03`, `HidUsb`, on a root hub port | One TLC: usage page `0xFF00`, usage `0x0001` |
+| USB identity           | Bus-reported description | USB interfaces / driver                                                                                                           | HID top-level collection                                |
+| ---------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `1E71:300C` rev `0201` | NZXT Kraken Elite        | Composite (`usbccgp`). `MI_00`: vendor class `FF`, `WINUSB` (MS OS compat ID `MS_COMP_WINUSB`). `MI_01`: HID class `03`, `HidUsb` | One TLC on `MI_01`: usage page `0xFF00`, usage `0x0001` |
+| `1E71:2012` rev `0105` | NZXT RGB Controller      | HID class `03`, `HidUsb`, behind a Genesys `05E3:0610` hub                                                                        | One TLC: usage page `0xFF00`, usage `0x0001`            |
+| `1E71:201B` rev `0101` | NZXT Motherboard         | HID class `03`, `HidUsb`, on a root hub port                                                                                      | One TLC: usage page `0xFF00`, usage `0x0001`            |
 
 `1E71:2012` and `1E71:201B` appear in no generation inventory of the NZXT
 specifications. Their bus-reported descriptions identify them as an RGB
@@ -53,11 +53,11 @@ controller and the baseboard's own NZXT device.
 All three collections opened with zero access while CAM was running.
 `HidD_GetNumInputBuffers` returned 32 for each.
 
-| Identity | Input / Output / Feature report length | Input report IDs | Output (and Feature) report IDs |
-| --- | --- | --- | --- |
-| `1E71:300C` MI_01 | 64 / 64 / 64 | `0x11 0x13 0xFF 0x71 0x75 0x31 0x33 0x37 0x39 0xE3` | `0x10 0x12 0xF2 0xFE 0x70 0x72 0x74 0xE2 0x30 0x32 0x36 0x38` |
-| `1E71:2012` | 64 / 64 / 64 | `0x11 0x13 0xFF 0x21 0x23 0x25 0x27 0x29 0x2B 0xE3 0xF5` | `0x10 0x12 0x20 0x22 0x24 0x26 0x2A 0xF2 0xFE 0xE2 0xF4` |
-| `1E71:201B` | 64 / 64 / 64 | same as `1E71:2012` | same as `1E71:2012` |
+| Identity          | Input / Output / Feature report length | Input report IDs                                         | Output (and Feature) report IDs                               |
+| ----------------- | -------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------- |
+| `1E71:300C` MI_01 | 64 / 64 / 64                           | `0x11 0x13 0xFF 0x71 0x75 0x31 0x33 0x37 0x39 0xE3`      | `0x10 0x12 0xF2 0xFE 0x70 0x72 0x74 0xE2 0x30 0x32 0x36 0x38` |
+| `1E71:2012`       | 64 / 64 / 64                           | `0x11 0x13 0xFF 0x21 0x23 0x25 0x27 0x29 0x2B 0xE3 0xF5` | `0x10 0x12 0x20 0x22 0x24 0x26 0x2A 0xF2 0xFE 0xE2 0xF4`      |
+| `1E71:201B`       | 64 / 64 / 64                           | same as `1E71:2012`                                      | same as `1E71:2012`                                           |
 
 Every value cap is 8 bits × 63 on usage page `0xFF00`, so each report is a
 report ID byte plus 63 opaque bytes. The descriptor names no fields. Feature
@@ -72,12 +72,12 @@ Only the Electron renderer process `NZXT CAM.exe` (`--type=renderer`) holds
 handles to the NZXT device objects. Neither `cam_helper.exe` nor
 `CAMService` holds one.
 
-| Device | Handles held by CAM (granted access) |
-| --- | --- |
-| `1E71:300C` MI_01 HID | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
-| `1E71:300C` MI_00 WinUSB | one `FILE_GENERIC_READ \| FILE_GENERIC_WRITE` |
-| `1E71:2012` HID | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
-| `1E71:201B` HID | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
+| Device                   | Handles held by CAM (granted access)                                 |
+| ------------------------ | -------------------------------------------------------------------- |
+| `1E71:300C` MI_01 HID    | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
+| `1E71:300C` MI_00 WinUSB | one `FILE_GENERIC_READ \| FILE_GENERIC_WRITE`                        |
+| `1E71:2012` HID          | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
+| `1E71:201B` HID          | one `FILE_GENERIC_READ`; one `FILE_GENERIC_WRITE \| READ_ATTRIBUTES` |
 
 CAM opens each HID collection twice, one handle for reading and one for
 writing. Because both handles coexist, the I/O manager share-access rule
@@ -113,12 +113,12 @@ was sent. Raw reports of both runs are in
 [`2026-12-06-nzxt-kraken-elite-windows-hid-reports.txt`](2026-12-06-nzxt-kraken-elite-windows-hid-reports.txt).
 
 | First two bytes | Run 1 (23:28:02–23:28:32), count / interval | Run 2 (23:30:23–23:30:53), count / interval | Distinct payloads, run 1 |
-| --- | --- | --- | --- |
-| `75 02` | 30 / 1.000 s avg, range 0.972–1.027 s | 30 / 1.000 s avg, largest gap 1.101 s | 25 |
-| `FF 01` | 60 / two per second | 58 / largest gap 1.339 s | 2 |
-| `37 01` | 30 / 1.006 s avg | 30 / 1.013 s avg | 1 |
-| `37 02` | 30 / 1.007 s avg | 30 / 1.016 s avg | 1 |
-| `11 02` | 1 | 1 | 1 |
+| --------------- | ------------------------------------------- | ------------------------------------------- | ------------------------ |
+| `75 02`         | 30 / 1.000 s avg, range 0.972–1.027 s       | 30 / 1.000 s avg, largest gap 1.101 s       | 25                       |
+| `FF 01`         | 60 / two per second                         | 58 / largest gap 1.339 s                    | 2                        |
+| `37 01`         | 30 / 1.006 s avg                            | 30 / 1.013 s avg                            | 1                        |
+| `37 02`         | 30 / 1.007 s avg                            | 30 / 1.016 s avg                            | 1                        |
+| `11 02`         | 1                                           | 1                                           | 1                        |
 
 - Bytes 2–9 of every report equal the USB serial number shown in the
   device instance ID (`USB\VID_1E71&PID_300C\<serial>`). The serial is

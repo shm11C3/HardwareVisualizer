@@ -31,17 +31,17 @@ flowchart TB
   Providers --> Driver[Installed PawnIO and signed modules]
 ```
 
-| Concern | Owner |
-| --- | --- |
-| Hardware decoding, safety gates, mutexes, supported/experimental scopes | Existing Core providers; derived only from pinned clean-room specs |
-| SCM lifecycle and service process entry point | New standalone Windows service binary crate, independent of Tauri |
-| Typed IPC contract and platform transport/client | Tauri-independent code owned with the service/Core boundary; never generated frontend bindings |
-| Privileged sampler and in-memory latest readings | Service, reusing Core providers without starting the full Core collector or persistence workers |
-| Demand from foreground, Tray Widget and explicit background/archive work | Existing app/Core collection policy, conveyed by the Core Windows client |
-| Fallback, aggregate partial-result semantics and EventBus | Core platform/collector in the app |
-| Setup orchestration, settings, presentation and shutdown | App services and lifecycle; OS operations remain behind Core platform APIs |
-| Service packaging, registration, rollback and removal | App's protected MSI feature |
-| All user databases and settings | Existing app/Core owners; no service writes or second archive owner |
+| Concern                                                                  | Owner                                                                                           |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Hardware decoding, safety gates, mutexes, supported/experimental scopes  | Existing Core providers; derived only from pinned clean-room specs                              |
+| SCM lifecycle and service process entry point                            | New standalone Windows service binary crate, independent of Tauri                               |
+| Typed IPC contract and platform transport/client                         | Tauri-independent code owned with the service/Core boundary; never generated frontend bindings  |
+| Privileged sampler and in-memory latest readings                         | Service, reusing Core providers without starting the full Core collector or persistence workers |
+| Demand from foreground, Tray Widget and explicit background/archive work | Existing app/Core collection policy, conveyed by the Core Windows client                        |
+| Fallback, aggregate partial-result semantics and EventBus                | Core platform/collector in the app                                                              |
+| Setup orchestration, settings, presentation and shutdown                 | App services and lifecycle; OS operations remain behind Core platform APIs                      |
+| Service packaging, registration, rollback and removal                    | App's protected MSI feature                                                                     |
+| All user databases and settings                                          | Existing app/Core owners; no service writes or second archive owner                             |
 
 The service uses low-level provider entry points, not the app-side platform
 client, to avoid an IPC recursion. The resident app no longer opens PawnIO on
@@ -124,12 +124,12 @@ major version. The app and service ship together in the MSI. An incompatible
 pair reports the service unavailable until both ends use the same version.
 The handshake returns the service build version and process generation.
 
-| Operation | Allowed effect |
-| --- | --- |
-| Hello | Confirm protocol compatibility |
-| Sample request | Return shared readings for CPU temperature, CPU power and motherboard sensors, acquiring only when due |
-| Snapshot delivery | Send latest typed readings, per-family outcome and acquisition metadata |
-| Read-only diagnostics | Existing fixed sensor diagnostic operations, serialized and rate-limited; no raw access parameters |
+| Operation             | Allowed effect                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------ |
+| Hello                 | Confirm protocol compatibility                                                                         |
+| Sample request        | Return shared readings for CPU temperature, CPU power and motherboard sensors, acquiring only when due |
+| Snapshot delivery     | Send latest typed readings, per-family outcome and acquisition metadata                                |
+| Read-only diagnostics | Existing fixed sensor diagnostic operations, serialized and rate-limited; no raw access parameters     |
 
 Keep exact frame layouts, error enums and limit constants with the transport
 code/tests when implemented. This document fixes their safety/ownership
@@ -167,11 +167,11 @@ flatten all failures into a missing PawnIO installation.
 
 The current producer contracts are:
 
-| Reading | Producer / current identity | Transport rule |
-| --- | --- | --- |
-| CPU package temperature | `pawn_io/cpu/temperature.rs` supplies a source enum; `platform/windows/sensors.rs` maps it to a label | Preserve the source and raw Celsius value; do not manufacture a device ID |
+| Reading                     | Producer / current identity                                                                                               | Transport rule                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| CPU package temperature     | `pawn_io/cpu/temperature.rs` supplies a source enum; `platform/windows/sensors.rs` maps it to a label                     | Preserve the source and raw Celsius value; do not manufacture a device ID                                            |
 | Motherboard temperature/fan | `pawn_io/super_io/motherboard.rs` supplies provider `source` and channel `name`; Core models have no persistent sensor ID | Preserve labels and channel association, including optional/absent readings; never join by compacted vector position |
-| Package power | `pawn_io/cpu/power.rs` supplies the CPU package domain | Preserve `cpu_watts` semantics; do not populate derived total power or invent per-CPU IDs |
+| Package power               | `pawn_io/cpu/power.rs` supplies the CPU package domain                                                                    | Preserve `cpu_watts` semantics; do not populate derived total power or invent per-CPU IDs                            |
 
 Sensor identity follows the producer contracts above. The service generation
 identifies the connection's service process lifetime.
@@ -259,14 +259,14 @@ activation compatibility while those binaries remain supported.
 
 ## Failure Behavior and Proof
 
-| Condition | Required app behavior |
-| --- | --- |
+| Condition                                           | Required app behavior                                                                                                                 |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Service missing, disabled, stopped or crash-looping | Start normally; bound retries, retain other data and offer setup/repair only after attempted access leaves important data unavailable |
-| Server identity, authorization or protocol failure | Reject the connection/data, distinguish the failure, never execute supplied paths or silently elevate |
-| Driver/DLL/module missing or denied | Report the component-specific reason; attempt existing useful fallback before guidance |
-| Unsupported chip or partial provider failure | Preserve existing support/availability distinctions and other valid channels; no misleading installation guidance |
-| Disconnected, stale or resumed connection | Expire current values, retain history, reauthenticate and keep the original acquisition time of any still-current cached result |
-| Setup cancelled or rolled back | Preserve prior settings/component ownership and keep normal monitoring usable |
+| Server identity, authorization or protocol failure  | Reject the connection/data, distinguish the failure, never execute supplied paths or silently elevate                                 |
+| Driver/DLL/module missing or denied                 | Report the component-specific reason; attempt existing useful fallback before guidance                                                |
+| Unsupported chip or partial provider failure        | Preserve existing support/availability distinctions and other valid channels; no misleading installation guidance                     |
+| Disconnected, stale or resumed connection           | Expire current values, retain history, reauthenticate and keep the original acquisition time of any still-current cached result       |
+| Setup cancelled or rolled back                      | Preserve prior settings/component ownership and keep normal monitoring usable                                                         |
 
 Use focused tests at the new boundaries: authorization and server spoofing;
 framing/version/size limits; request/client bounds; sampling deduplication;

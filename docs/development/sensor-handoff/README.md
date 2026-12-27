@@ -55,16 +55,16 @@ scopes.
 
 ## Sessions
 
-| File | Session | Role | Current state |
-| --- | --- | --- | --- |
-| [01-spec-gate.md](01-spec-gate.md) | Resolve the `superio-access.md` draft gate | spec author | ✅ Done (#1734 / `a8c167b1`) |
-| [02-hardware-validation.md](02-hardware-validation.md) | Validate chip-id + capture register dumps on real Windows hardware | tester | ✅ Nuvoton ready evidence completed; ITE manual feedback and environment/concurrency cases remain follow-up |
-| [07-phase3-nuvoton-spec.md](07-phase3-nuvoton-spec.md) | Author the Nuvoton register-map spec | spec author | ✅ Done: exact `0xD802` / NCT6799D normal-HM scope ready in rev 5 |
-| [08-phase4-ite-spec.md](08-phase4-ite-spec.md) | Author the ITE register-map spec | spec author | ✅ Done: exact `0x8728` Experimental TMPIN1-3 scope ready in rev 2; ITE fan and broader-family scopes remain disabled |
-| [03-chip-id-mapping.md](03-chip-id-mapping.md) | chip-id -> model mapping + hardware-monitor base discovery | clean-room implementer | ✅ Nuvoton done; exact `0x8728` ITE mapping/base implementation is ready for a separate clean-room session |
-| [04-nuvoton-ite-decode.md](04-nuvoton-ite-decode.md) | Nuvoton or ITE decode, one family per change | clean-room implementer | ✅ Nuvoton done; ITE Experimental TMPIN1-3 implementation pending and unblocked; ITE fan remains blocked |
-| [05-metrics-ui.md](05-metrics-ui.md) | Wire motherboard temps/fans into metrics stream + dashboard | implementer | ✅ Shipped; ITE temperatures reuse the existing pipeline without a successful-reading Experimental badge |
-| [06-external-component-guidance.md](06-external-component-guidance.md) | PawnIO LpcIO guidance (separate from CPU-temp guidance) | implementer | ✅ Shipped; ITE reuses the existing failure/guidance policy rather than adding a new guidance path |
+| File                                                                   | Session                                                            | Role                   | Current state                                                                                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [01-spec-gate.md](01-spec-gate.md)                                     | Resolve the `superio-access.md` draft gate                         | spec author            | ✅ Done (#1734 / `a8c167b1`)                                                                                          |
+| [02-hardware-validation.md](02-hardware-validation.md)                 | Validate chip-id + capture register dumps on real Windows hardware | tester                 | ✅ Nuvoton ready evidence completed; ITE manual feedback and environment/concurrency cases remain follow-up           |
+| [07-phase3-nuvoton-spec.md](07-phase3-nuvoton-spec.md)                 | Author the Nuvoton register-map spec                               | spec author            | ✅ Done: exact `0xD802` / NCT6799D normal-HM scope ready in rev 5                                                     |
+| [08-phase4-ite-spec.md](08-phase4-ite-spec.md)                         | Author the ITE register-map spec                                   | spec author            | ✅ Done: exact `0x8728` Experimental TMPIN1-3 scope ready in rev 2; ITE fan and broader-family scopes remain disabled |
+| [03-chip-id-mapping.md](03-chip-id-mapping.md)                         | chip-id -> model mapping + hardware-monitor base discovery         | clean-room implementer | ✅ Nuvoton done; exact `0x8728` ITE mapping/base implementation is ready for a separate clean-room session            |
+| [04-nuvoton-ite-decode.md](04-nuvoton-ite-decode.md)                   | Nuvoton or ITE decode, one family per change                       | clean-room implementer | ✅ Nuvoton done; ITE Experimental TMPIN1-3 implementation pending and unblocked; ITE fan remains blocked              |
+| [05-metrics-ui.md](05-metrics-ui.md)                                   | Wire motherboard temps/fans into metrics stream + dashboard        | implementer            | ✅ Shipped; ITE temperatures reuse the existing pipeline without a successful-reading Experimental badge              |
+| [06-external-component-guidance.md](06-external-component-guidance.md) | PawnIO LpcIO guidance (separate from CPU-temp guidance)            | implementer            | ✅ Shipped; ITE reuses the existing failure/guidance policy rather than adding a new guidance path                    |
 
 Recommended order from here:
 
@@ -88,6 +88,7 @@ Recommended order from here:
 対象リポジトリ: /Users/shm11c3/Develop/HardwareVisualizer
 
 #1732 は develop にマージ済み:
+
 - #1732: feat(sensors): Super I/O chip-id diagnostic via PawnIO LpcIO
 - Merge commit: d8bb4bb8
 - Command: get_super_io_chip_id_diagnostics / commands.getSuperIoChipIdDiagnostics()
@@ -95,6 +96,7 @@ Recommended order from here:
 この作業は #1635 の Windows native sensor / Super I/O / PawnIO 関連作業です。
 
 重要:
+
 - clean-room sensor rules を守ること。
 - 実装側セッションでは LibreHardwareMonitor / OpenHardwareMonitor / Linux kernel / lm-sensors / decompiled monitoring tool を参照しないこと。
 - 参照してよいのは、このrepo内の `docs/specs/sensors/**` とこのrepo自身。
