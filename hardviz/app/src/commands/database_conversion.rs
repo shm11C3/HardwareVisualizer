@@ -100,22 +100,40 @@ mod imp {
   pub(super) async fn get_database_conversion_space(
     app: tauri::AppHandle,
   ) -> Result<DatabaseConversionSpace, String> {
-    let finalized_already_exists = matches!(
-      app.state::<NativeLifecycleOwner>().state(),
-      DatabaseLifecycleState::ConversionRecoverable { resumable: true }
-    );
+    let state = app.state::<NativeLifecycleOwner>().state();
     tauri::async_runtime::spawn_blocking(move || {
       let workspace = native_paths::database_directory();
+      let paths = native_paths::authority_paths();
       let plan = plan_conversion_space(
-        &native_paths::authority_paths().source_database,
+        &paths.source_database,
         &workspace,
         None,
-        finalized_already_exists,
+        finalized_already_exists(&state, &paths.native_database),
       );
       conversion_space(plan, stale_conversion_work_bytes(&workspace))
     })
     .await
     .map_err(|error| error.to_string())?
+  }
+
+  /// Whether a conversion started from `state` resumes from the finalized
+  /// native file instead of writing another one.
+  ///
+  /// An attempt that stopped before selection keeps no record of that file in
+  /// `state`, so the disk answers. Only the file's presence is read: opening
+  /// the database here could collide with a retry that is starting.
+  fn finalized_already_exists(
+    state: &DatabaseLifecycleState,
+    native_database: &std::path::Path,
+  ) -> bool {
+    match state {
+      DatabaseLifecycleState::ConversionRecoverable { resumable } => *resumable,
+      DatabaseLifecycleState::ActionRequired(
+        LifecycleIssue::ConversionFailed { .. }
+        | LifecycleIssue::ConversionCancelled { .. },
+      ) => native_database.is_file(),
+      _ => false,
+    }
   }
 
   /// Too little space is an answer here, not a failure. `reclaimable_bytes` is
@@ -529,6 +547,33 @@ mod imp {
           available_bytes: 1_500,
         })
       );
+    }
+
+    #[test]
+    fn a_stopped_attempt_counts_the_finalized_file_it_left() {
+      let directory = tempfile::tempdir().unwrap();
+      let native = directory.path().join("native.duckdb");
+      let stopped = [
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionCancelled {
+          step: ConversionProgress::Reconciling,
+        }),
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionFailed {
+          step: ConversionProgress::Reconciling,
+          message: "stopped".to_owned(),
+        }),
+      ];
+
+      for state in &stopped {
+        assert!(!finalized_already_exists(state, &native));
+      }
+      std::fs::write(&native, b"finalized").unwrap();
+      for state in &stopped {
+        assert!(finalized_already_exists(state, &native));
+      }
+      assert!(!finalized_already_exists(
+        &DatabaseLifecycleState::SqliteAuthoritative,
+        &native
+      ));
     }
 
     #[test]
