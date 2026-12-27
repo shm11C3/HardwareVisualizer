@@ -273,8 +273,10 @@ advice to buy hardware.
   from zero
 - Running, ready and waiting intervals of the render thread and of the threads
   that wake it
-- GPU work of other programs in the same intervals. Its source and time
-  resolution are not selected yet
+- GPU running time of each process, from the Windows `GPU Engine` counters. They
+  [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
+  but only over about 100 ms. One slow frame cannot be matched to another
+  program's work
 - Frame cap, VSync, frame generation, rendering resolution and refresh rate. Most
   of these can only come from the user, and are marked as entered by the user
 - The version of the rules, so that an old result is not read with new rules
@@ -302,7 +304,6 @@ counts as worse than an indeterminate one, because the user acts on it.
 
 - Which wrong rate is acceptable for release, for each cause
 - How to find the render thread, and how far to follow the threads that wake it
-- How to measure another program's GPU work at a useful time resolution
 - What counts as "nearly the whole frame", "a small part" and "clearly more
   common"
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
