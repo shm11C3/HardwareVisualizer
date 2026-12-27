@@ -14,19 +14,6 @@ HardwareVisualizer は、コンピュータのハードウェアをリアルタ�
 
 Web サイト: <https://hardviz.com/>
 
-> [!NOTE]
->
-> ## 公式ダウンロードとセキュリティに関する注意
->
-> HardwareVisualizer は、以下のチャネルを通じて**のみ**公式に配布されています。
->
-> - GitHub Releases: https://github.com/shm11C3/HardwareVisualizer/releases
-> - 公式ウェブサイト: https://hardviz.com/
->
-> その他の配布元（例：サードパーティのミラーサイトや SourceForge などのダウンロードサイトの掲載）は、本プロジェクトとは**一切関係ありません**。
->
-> 特に、SourceForge 上の `Hardware Visualizer` (`https://sourceforge.net/projects/hardware-visualizer/`) というプロジェクトは、開発者の関与なしに作成されたものです。そこで公開されている ZIP アーカイブの真正性や安全性については確認が取れていません。利用される場合は自己責任でお願いいたします。
-
 ## 目次
 
 - [HardwareVisualizer](#hardwarevisualizer)
