@@ -29,6 +29,11 @@ A role directory also hides which feature owns a file:
   `services/hardware_compatibility_service.rs`, whose tests call back into it.
   Nothing in the layout shows that the two belong together.
 
+Imports also run upward today. All 12 Cooling Insight commands call the
+database gate in `app/database_availability.rs`, several commands take
+`workers::WorkersState`, and the settings types use `TrayWidgetSettings` from
+`tray/`.
+
 Two parts already have the other shape. `analytics/` keeps its logic in one
 module, and the frontend groups its code under `features/`
 ([ADR 0027](0027-frontend-layer-boundaries-and-state-ownership.md)).
@@ -60,7 +65,14 @@ module, and the frontend groups its code under `features/`
    `adapters/`, `tray/`) → features → shared modules. A feature does not
    import another feature. Code two features need moves to a shared module, or
    to Core when it is a hardware fact. Two parts that need each other are one
-   feature.
+   feature. The upward imports of today are resolved as follows:
+
+   | Import | Resolution |
+   | --- | --- |
+   | `app::database_availability` and the `app::native_lifecycle` state it reads | Move to the shared `database/`. They need only the schema definitions and Core |
+   | `tray::widget::TrayWidgetSettings`, `commands::settings::AppState` | Move to the shared `settings/`, which persists and holds them |
+   | `workers::WorkersState` in a feature command | The feature gets its own managed state for the one handle it uses, in the slice that moves it. `WorkersState` keeps the workers that shutdown drains |
+   | Commands that drive the whole process: database conversion, application restart and quit, update installation | Not features. They stay with the composition code they call |
 4. **Settings stay shared.** Settings types and `settings_service` are used
    across commands, services, adapters, analytics and the tray, and one writer
    owns the settings document. Splitting them by feature would split that
@@ -77,18 +89,22 @@ module, and the frontend groups its code under `features/`
 Each slice moves one feature in one PR, changes no behavior, and leaves
 `hardviz/frontend/src/rspc/bindings.ts` unchanged.
 
-1. **Pilot: `cooling_insight`.** Its command, service and model files already
-   share a name, so the slice tests the layout and not a new boundary. It also
-   adds a test that fails when one feature imports another, because the Rust
-   module system does not forbid that inside a crate.
-2. **Review the pilot.** Continue only if the feature reads better in one
+1. **Preparation.** Move the database gate and the lifecycle state it reads to
+   `database/`, so that the pilot can follow the import rule.
+2. **Pilot: `cooling_insight`.** Its command, service and model files already
+   share a name, and after slice 1 it needs no other boundary change. The slice
+   also adds a test that fails when a feature imports another feature or a
+   composition module, because the Rust module system does not forbid that
+   inside a crate.
+3. **Review the pilot.** Continue only if the feature reads better in one
    place. Otherwise revise or drop this record and move the pilot back.
-3. **Features whose files already line up**: External Component guidance and
-   setup, background images, and database conversion.
-4. **Split `commands/hardware.rs`** into live hardware, the compatibility
+4. **Settings and the features whose files already line up**: `settings/` with
+   the types it takes over, then External Component guidance and setup, and
+   background images.
+5. **Split `commands/hardware.rs`** into live hardware, the compatibility
    report with external sensor devices, Storage Health with volume capacity,
    and Hardware Archive history. These slices decide real boundaries.
-5. **`analytics/`** moves last, if at all. `.review-policy.yaml` requires a
+6. **`analytics/`** moves last, if at all. `.review-policy.yaml` requires a
    maintainer's approval by its path, so the move must update that rule in the
    same PR.
 
