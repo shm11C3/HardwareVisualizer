@@ -179,7 +179,9 @@ prove, and when the answer is that the cause cannot be determined.
 1. **Check that the run can answer the question.** If it cannot, stop here and
    say what is missing.
 2. **Describe the outcome.** The target frame rate gives a budget for each
-   frame. The run meets it, misses it in most frames, or misses it in some.
+   frame. The run meets it, misses it in most frames, or misses it in some. If it
+   meets the target, stop here: "target met" is the answer, and there is no limit
+   to explain. It has no certainty level.
 3. **State the facts** for the slow frames, and for the ordinary frames of the
    same run.
 4. **Judge each hypothesis.** Every one is judged, so more than one can be
@@ -270,7 +272,8 @@ A run cannot be judged when:
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
 - the application draws to several swap chains and the main one is unclear
-- there are too few slow frames, or the scene changed during the run
+- the run misses the target, but has too few slow frames to compare
+- the scene changed during the run
 
 A GPU busy time between "nearly the whole frame" and "a small part" leaves no
 hypothesis supported. The saved MSFS 2024 and Cities: Skylines II recordings all
@@ -337,7 +340,8 @@ one needs cases whose cause is known without using these rules:
 - **Artificial loads** that are built with one cause, such as the ones above
 - **Real games with one imposed limit**, such as a cap, a much higher rendering
   resolution, or a second program that loads the GPU or the CPU
-- **Cases without a limit**, where the target is met
+- **Cases without a limit**, where the target is met. "Target met" is the correct
+  answer
 
 An imposed limit counts as the known cause only when it is shown to control the
 run. A cap, for example, counts only if the same scene runs faster than the cap
