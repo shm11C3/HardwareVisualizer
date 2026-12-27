@@ -21,9 +21,10 @@ use crate::utils::sync::lock_unpoisoned;
 static MOTHERBOARD_SENSOR_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// How long a path that has answered must keep failing before its guidance is
-/// offered. It outlasts the service client's reconnect attempts up to its
-/// longest (30 s) backoff.
-const INTERRUPTION_GRACE: Duration = Duration::from_secs(60);
+/// offered. The service client retries about 1, 3, 7, 15, 31 and 61 s after the
+/// first failure, later when requests time out, so this covers the attempt
+/// that follows its longest (30 s) backoff.
+const INTERRUPTION_GRACE: Duration = Duration::from_secs(90);
 
 static MOTHERBOARD_GUIDANCE: Mutex<GuidanceGate> = Mutex::new(GuidanceGate::new());
 #[cfg(feature = "full")]

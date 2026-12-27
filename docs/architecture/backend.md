@@ -1025,7 +1025,7 @@ The window adapter applies App-owned acknowledged/session-deferred suppression
 without changing Core-produced keys. The frontend retains only the stable key,
 component and usage used by a single nonmodal sensor notice. Recovery sends an
 empty candidate list, clearing the collection-gap notice. Core withholds the
-candidate for the first minute of a failure on a path that has already answered,
+candidate for the first 90 seconds of a failure on a path that has already answered,
 because a lost bus wait or a dropped service connection recovers by itself; a
 path that never answered produces it at once. There is no separate
 sensor-guidance query, service-status poll or startup display state machine.
