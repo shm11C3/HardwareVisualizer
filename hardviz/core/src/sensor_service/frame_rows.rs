@@ -149,6 +149,9 @@ impl Layout {
       return None;
     }
     let text = |needed: usize| row[row.len() - 1 - self.from_end[needed]];
+    // PresentMon writes zeros, not "NA", when it saw no GPU work for a frame.
+    let gpu_time = milliseconds(text(11))?.filter(|time| *time > 0.0);
+    let gpu = |needed| Some(milliseconds(text(needed))?.filter(|_| gpu_time.is_some()));
 
     Some(FrameSample {
       process_id: text(0).parse().ok()?,
@@ -170,10 +173,10 @@ impl Layout {
       frame_ms: milliseconds(text(7))?,
       cpu_busy_ms: milliseconds(text(8))?,
       cpu_wait_ms: milliseconds(text(9))?,
-      gpu_latency_ms: milliseconds(text(10))?,
-      gpu_time_ms: milliseconds(text(11))?,
-      gpu_busy_ms: milliseconds(text(12))?,
-      gpu_wait_ms: milliseconds(text(13))?,
+      gpu_latency_ms: gpu(10)?,
+      gpu_time_ms: gpu_time,
+      gpu_busy_ms: gpu(12)?,
+      gpu_wait_ms: gpu(13)?,
       display_latency_ms: milliseconds(text(14))?,
       displayed_ms: milliseconds(text(15))?,
     })
@@ -307,6 +310,24 @@ mod tests {
     assert_eq!(frame.display_latency_ms, None);
     assert_eq!(frame.displayed_ms, None);
     assert_eq!(frame.gpu_wait_ms, Some(0.0369));
+  }
+
+  #[test]
+  fn zero_gpu_time_means_the_gpu_work_was_not_seen() {
+    let zero = ROW.replace("3.7464,0.1461,0.1092,0.0369", "0.0000,0.0000,0.0000,0.0000");
+    let Line::Frame(frame) = row(&zero) else {
+      panic!("not a frame");
+    };
+    assert_eq!(
+      [
+        frame.gpu_latency_ms,
+        frame.gpu_time_ms,
+        frame.gpu_busy_ms,
+        frame.gpu_wait_ms
+      ],
+      [None; 4]
+    );
+    assert_eq!(frame.cpu_busy_ms, Some(3.3944));
   }
 
   #[test]
