@@ -103,6 +103,8 @@ pub(crate) enum StateFlag {
 /// The database the app keeps its history in, for the retirement of SQLite
 /// (ADR 0025).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+// A build without the native database only ever reports `Sqlite`.
+#[cfg_attr(not(feature = "duckdb-archive"), allow(dead_code))]
 pub(crate) enum Database {
   Sqlite,
   Duckdb,
