@@ -17,8 +17,15 @@ pub use host::run;
 
 const MAX_CLIENTS: usize = 16;
 
-pub const SERVICE_NAME: &str = "HardwareVisualizerSensors";
-pub const PIPE_NAME: &str = r"\\.\pipe\HardwareVisualizer.Sensors.v2";
+// The build-time names let a test build run beside the installed service.
+pub const SERVICE_NAME: &str = match option_env!("HARDVIZ_TEST_SERVICE_NAME") {
+  Some(name) => name,
+  None => "HardwareVisualizerSensors",
+};
+pub const PIPE_NAME: &str = match option_env!("HARDVIZ_TEST_PIPE_NAME") {
+  Some(name) => name,
+  None => r"\\.\pipe\HardwareVisualizer.Sensors.v2",
+};
 
 fn uptime_ms() -> u64 {
   // A machine-wide clock shared by both processes, including suspend time.
