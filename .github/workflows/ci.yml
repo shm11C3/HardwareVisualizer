@@ -28,6 +28,7 @@ jobs:
     outputs:
       is-push: ${{ steps.meta.outputs.is_push }}
       frontend-changed: ${{ steps.changes.outputs.frontend }}
+      docs-format-changed: ${{ steps.changes.outputs.docs-format }}
       bindings-changed: ${{ steps.changes.outputs.bindings }}
       backend-changed: ${{ steps.changes.outputs.backend }}
       core-changed: ${{ steps.changes.outputs.core }}
@@ -76,6 +77,12 @@ jobs:
               - '.github/actions/**'
               - '.github/scripts/**'
               - '!**/*.md'
+            # Biome also formats Markdown and YAML, which the code filters leave
+            # out, so a docs-only or workflow-only change still runs lint:ci.
+            docs-format:
+              - '**/*.md'
+              - '**/*.yml'
+              - '**/*.yaml'
             bindings:
               - 'hardviz/frontend/src/rspc/bindings.ts'
             backend:
@@ -1051,7 +1058,7 @@ jobs:
   #
   lint-frontend:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.frontend-changed == 'true'
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.frontend-changed == 'true' || needs.change-detection.outputs.docs-format-changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

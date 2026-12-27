@@ -10,10 +10,10 @@
     "editor.inlayHints.enabled": "off"
   },
   "[markdown]": {
-    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.defaultFormatter": "biomejs.biome"
   },
   "[yaml]": {
-    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.defaultFormatter": "biomejs.biome"
   },
   "rust-analyzer.check.command": "clippy",
   "cSpell.words": [

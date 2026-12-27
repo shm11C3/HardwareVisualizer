@@ -186,10 +186,9 @@
       "tailwindDirectives": true
     }
   },
-  // Markdown formatting is adopted in stages: frontmatter parsing stays on so
-  // `---` blocks are never rewritten as headings once the formatter is enabled.
+  // Off by default in Biome. Without it, a frontmatter `---` block is rewritten
+  // as a heading.
   "markdown": {
-    "parser": { "frontmatter": true },
-    "formatter": { "enabled": false }
+    "parser": { "frontmatter": true }
   }
 }
