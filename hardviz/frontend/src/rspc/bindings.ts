@@ -203,10 +203,7 @@ export const commands = {
 	 * ## Get the Workload Periods between two timestamps
 	 */
 	getWorkloadPeriods: (start: string, end: string, options?: InvokeOptions) => typedError<WorkloadPeriods_Serialize, string>(__TAURI_INVOKE("get_workload_periods", { start, end }, options)),
-	/**
-	 * 
-	 * ## Get the icons of archived processes by name, as PNG data URLs
-	 */
+	/** ## Get the icons of archived processes by name, as PNG data URLs */
 	getProcessIcons: (names: string[], options?: InvokeOptions) => typedError<{ [key in string]: string }, string>(__TAURI_INVOKE("get_process_icons", { names }, options)),
 	/**
 	 * 

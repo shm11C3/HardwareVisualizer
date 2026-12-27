@@ -687,9 +687,7 @@ pub async fn get_workload_periods(
     .map(Into::into)
 }
 
-///
 /// ## Get the icons of archived processes by name, as PNG data URLs
-///
 #[command]
 pub async fn get_process_icons(
   app: tauri::AppHandle,
