@@ -107,7 +107,13 @@ impl AppFlagSources {
     let owner = self
       .app
       .try_state::<crate::app::native_lifecycle::NativeLifecycleOwner>()?;
-    Some(flags::database_in_use(&owner.state()))
+    let conversion = self
+      .app
+      .try_state::<crate::app::native_conversion::ConversionRuntime>()?;
+    Some(flags::database_in_use(
+      &owner.state(),
+      conversion.unverified_sqlite_source().is_none(),
+    ))
   }
 
   /// A build without the native database keeps its history in SQLite.

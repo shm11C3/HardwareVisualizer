@@ -196,18 +196,21 @@ impl From<MotherboardNotAnswered> for SuperIoReason {
 
 /// The database that answers in `state`. An attempt to convert that failed or
 /// was cancelled leaves SQLite in use, as [`database_available`] decides.
+/// `state` does not record a SQLite file that failed its startup check, so
+/// `sqlite_verified` says whether it passed.
 ///
 /// [`database_available`]: crate::app::database_availability::database_available
 #[cfg(feature = "duckdb-archive")]
 pub(crate) fn database_in_use(
   state: &crate::app::native_lifecycle::DatabaseLifecycleState,
+  sqlite_verified: bool,
 ) -> Database {
   use crate::app::database_availability::database_available;
   use crate::app::native_lifecycle::DatabaseLifecycleState;
 
   match state {
     DatabaseLifecycleState::NativeAuthoritative => Database::Duckdb,
-    state if database_available(state).is_ok() => Database::Sqlite,
+    state if sqlite_verified && database_available(state).is_ok() => Database::Sqlite,
     _ => Database::Unavailable,
   }
 }
@@ -539,7 +542,12 @@ mod tests {
         Database::Unavailable,
       ),
     ] {
-      assert_eq!(database_in_use(&state), database, "{state:?}");
+      assert_eq!(database_in_use(&state, true), database, "{state:?}");
+      let unverified = match database {
+        Database::Duckdb => Database::Duckdb,
+        _ => Database::Unavailable,
+      };
+      assert_eq!(database_in_use(&state, false), unverified, "{state:?}");
     }
   }
 

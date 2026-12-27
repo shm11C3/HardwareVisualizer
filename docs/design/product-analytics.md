@@ -380,6 +380,8 @@ and is `service_unavailable`.
 classified from the native database lifecycle state: `Duckdb` when the native database is
 authoritative, `Sqlite` when SQLite answers, which includes a conversion that
 is running, failed, or was cancelled, and `Unavailable` when neither answers.
+A SQLite file that failed its startup check counts as `Unavailable`, although
+the lifecycle state still names SQLite.
 The last keeps such an installation in the Flag Census. A build without the
 native database reports `Sqlite`. The size, the path, and the failure reason
 are never part of it.
