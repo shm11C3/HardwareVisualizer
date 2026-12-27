@@ -28,6 +28,13 @@ pub enum Operation {
   // so a service predating it can keep serving ordinary sample batches.
   CpuCoreTemperatures,
   CpuCcdTemperatures,
+  /// Record frames of the caller's own processes with this executable name,
+  /// including ones that start later. The capture belongs to the connection.
+  StartFrameCapture {
+    executable: String,
+  },
+  ReadFrameCapture,
+  StopFrameCapture,
 }
 
 impl Request {
@@ -36,8 +43,196 @@ impl Request {
       return Err("Sensor service protocol mismatch");
     }
 
+    if let Operation::StartFrameCapture { executable } = &self.operation
+      && !is_plain_file_name(executable)
+    {
+      return Err("The capture target must be a plain file name");
+    }
+
     Ok(())
   }
+}
+
+fn is_plain_file_name(name: &str) -> bool {
+  const MAX_UTF16_UNITS: usize = 255;
+
+  !name.trim_matches([' ', '.']).is_empty()
+    && name.encode_utf16().count() <= MAX_UTF16_UNITS
+    && !name.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+}
+
+/// Why a capture did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureRefusal {
+  /// Another capture is running on this machine.
+  Busy,
+  /// Windows did not identify the user and session of the caller.
+  CallerUnknown,
+  /// The pinned recorder is missing, changed, or not in a protected folder.
+  RecorderUnavailable,
+  /// Windows denied the trace session.
+  SessionDenied,
+  RecorderFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureState {
+  Recording,
+  Ended(CaptureEnd),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureEnd {
+  Stopped,
+  SystemSuspended,
+  TimeLimit,
+  /// The recorder or its trace session ended without being asked to.
+  RecorderFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GraphicsRuntime {
+  Dxgi,
+  D3d9,
+  /// Includes OpenGL and Vulkan, which the recorder does not tell apart.
+  Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresentMode {
+  HardwareLegacyFlip,
+  HardwareLegacyCopy,
+  HardwareIndependentFlip,
+  HardwareComposedIndependentFlip,
+  ComposedFlip,
+  ComposedCopyGpu,
+  ComposedCopyCpu,
+  Other,
+}
+
+/// One recorded row. With frame generation, an application frame can have more
+/// than one row, so a row count is not an application frame rate.
+///
+/// Durations are milliseconds. `None` means the recorder had no value, which is
+/// different from a measured zero.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "FrameTuple", into = "FrameTuple")]
+pub struct FrameSample {
+  pub process_id: u32,
+  pub swap_chain: u64,
+  /// When the CPU started the frame, in performance counter ticks.
+  pub start_qpc: i64,
+  pub runtime: GraphicsRuntime,
+  pub sync_interval: i32,
+  pub allows_tearing: bool,
+  pub present_mode: PresentMode,
+  pub frame_ms: Option<f32>,
+  pub cpu_busy_ms: Option<f32>,
+  pub cpu_wait_ms: Option<f32>,
+  pub gpu_latency_ms: Option<f32>,
+  pub gpu_time_ms: Option<f32>,
+  pub gpu_busy_ms: Option<f32>,
+  pub gpu_wait_ms: Option<f32>,
+  pub display_latency_ms: Option<f32>,
+  pub displayed_ms: Option<f32>,
+}
+
+/// Frames travel as arrays: field names would take most of a reply.
+type FrameTuple = (
+  u32,
+  u64,
+  i64,
+  GraphicsRuntime,
+  i32,
+  bool,
+  PresentMode,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+  Option<f32>,
+);
+
+impl From<FrameSample> for FrameTuple {
+  fn from(f: FrameSample) -> Self {
+    (
+      f.process_id,
+      f.swap_chain,
+      f.start_qpc,
+      f.runtime,
+      f.sync_interval,
+      f.allows_tearing,
+      f.present_mode,
+      f.frame_ms,
+      f.cpu_busy_ms,
+      f.cpu_wait_ms,
+      f.gpu_latency_ms,
+      f.gpu_time_ms,
+      f.gpu_busy_ms,
+      f.gpu_wait_ms,
+      f.display_latency_ms,
+      f.displayed_ms,
+    )
+  }
+}
+
+impl From<FrameTuple> for FrameSample {
+  fn from(f: FrameTuple) -> Self {
+    Self {
+      process_id: f.0,
+      swap_chain: f.1,
+      start_qpc: f.2,
+      runtime: f.3,
+      sync_interval: f.4,
+      allows_tearing: f.5,
+      present_mode: f.6,
+      frame_ms: f.7,
+      cpu_busy_ms: f.8,
+      cpu_wait_ms: f.9,
+      gpu_latency_ms: f.10,
+      gpu_time_ms: f.11,
+      gpu_busy_ms: f.12,
+      gpu_wait_ms: f.13,
+      display_latency_ms: f.14,
+      displayed_ms: f.15,
+    }
+  }
+}
+
+/// Totals since the capture started. Any nonzero count means frames of the
+/// target can be missing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameLoss {
+  pub etw_events: u64,
+  pub etw_buffers: u64,
+  /// Presents that did not fit the recorder's own buffer.
+  pub overflowed_presents: u64,
+  /// Frames the client did not read before the service's queue was full.
+  pub unread_frames: u64,
+}
+
+/// The most frames one reply carries, so that it always fits `MAX_FRAME`.
+pub const MAX_BATCH_FRAMES: usize = 250;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameBatch {
+  pub state: CaptureState,
+  pub qpc_frequency: i64,
+  pub frames: Vec<FrameSample>,
+  /// Frames already recorded that did not fit this reply.
+  pub remaining: usize,
+  /// `None` while the loss is unknown, which is not the same as no loss.
+  pub loss: Option<FrameLoss>,
+  /// Rows dropped because their process could not be checked.
+  pub unidentified_rows: u64,
+  /// Output that could not be read, and could belong to the target.
+  pub malformed_rows: u64,
 }
 
 /// A provider result timed on the monotonic clock shared by both processes.
@@ -83,11 +278,16 @@ pub struct Reply {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Payload {
-  Hello { service_version: String },
+  Hello {
+    service_version: String,
+  },
   Snapshot(Box<Snapshot>),
   Diagnostics(SuperIoChipIdDiagnostics),
   CpuCoreTemperatures(Option<Reading<Vec<CpuCoreTemperature>>>),
   CpuCcdTemperatures(Option<Reading<Vec<CpuCcdTemperature>>>),
+  FrameCaptureStarted(Result<(), CaptureRefusal>),
+  /// `None` when this connection has not started a capture.
+  FrameCapture(Option<Box<FrameBatch>>),
   Failure(String),
 }
 
@@ -209,6 +409,103 @@ mod tests {
     let encoded = serde_json::to_value(&package).unwrap();
     assert_eq!(encoded["cpu_temperature"], 63.0);
     assert_eq!(encoded["sensor_temperatures"], serde_json::json!([]));
+  }
+
+  #[test]
+  fn capture_requests_carry_only_a_plain_file_name() {
+    let request = |executable: &str| {
+      decode_request(
+        &serde_json::to_vec(&Request {
+          version: VERSION,
+          operation: Operation::StartFrameCapture {
+            executable: executable.into(),
+          },
+        })
+        .unwrap(),
+      )
+    };
+
+    for name in [
+      "game.exe",
+      "hv,4242,test.exe",
+      "テスト窓.exe",
+      "My Game.exe",
+    ] {
+      assert!(request(name).is_ok(), "{name}");
+    }
+    for name in [
+      "",
+      " ",
+      "..",
+      r"C:\game.exe",
+      r"..\game.exe",
+      "a/b.exe",
+      "game.exe:stream",
+      "*.exe",
+      "game\n.exe",
+      "game\" --x.exe",
+      &"a".repeat(256),
+    ] {
+      assert!(request(name).is_err(), "{name:?}");
+    }
+    assert!(
+      decode_request(
+        br#"{"version":3,"operation":{"StartFrameCapture":{"executable":"a.exe","arguments":"--x"}}}"#,
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn the_largest_frame_batch_fits_one_reply_and_keeps_missing_values() {
+    let widest = Some(-1.234_567_9e-30_f32);
+    let frame = FrameSample {
+      process_id: u32::MAX,
+      swap_chain: u64::MAX,
+      start_qpc: i64::MIN,
+      runtime: GraphicsRuntime::Other,
+      sync_interval: i32::MIN,
+      allows_tearing: false,
+      present_mode: PresentMode::HardwareComposedIndependentFlip,
+      frame_ms: widest,
+      cpu_busy_ms: widest,
+      cpu_wait_ms: widest,
+      gpu_latency_ms: widest,
+      gpu_time_ms: widest,
+      gpu_busy_ms: widest,
+      gpu_wait_ms: Some(0.0),
+      display_latency_ms: widest,
+      displayed_ms: None,
+    };
+    let reply = Reply {
+      version: VERSION,
+      generation: u64::MAX,
+      payload: Payload::FrameCapture(Some(Box::new(FrameBatch {
+        state: CaptureState::Ended(CaptureEnd::SystemSuspended),
+        qpc_frequency: i64::MAX,
+        frames: vec![frame; MAX_BATCH_FRAMES],
+        remaining: usize::MAX,
+        loss: Some(FrameLoss {
+          etw_events: u64::MAX,
+          etw_buffers: u64::MAX,
+          overflowed_presents: u64::MAX,
+          unread_frames: u64::MAX,
+        }),
+        unidentified_rows: u64::MAX,
+        malformed_rows: u64::MAX,
+      }))),
+    };
+
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert!(bytes.len() <= MAX_FRAME, "{}", bytes.len());
+
+    let decoded: Reply = serde_json::from_slice(&bytes).unwrap();
+    let Payload::FrameCapture(Some(batch)) = decoded.payload else {
+      panic!("wrong payload");
+    };
+    assert_eq!(batch.frames[0], frame);
+    assert_eq!(batch.frames[0].gpu_wait_ms, Some(0.0));
+    assert_eq!(batch.frames[0].displayed_ms, None);
   }
 
   #[test]

@@ -1,3 +1,4 @@
+mod capture;
 #[cfg_attr(not(feature = "full"), allow(dead_code))]
 mod client;
 mod core_temperatures;
@@ -9,8 +10,8 @@ mod server;
 #[cfg(feature = "full")]
 pub(crate) use client::collect;
 pub use client::{
-  SampleError, cpu_ccd_temperatures, cpu_core_temperatures, diagnostics, motherboard,
-  motherboard_result, power, status, temperature, temperature_result,
+  FrameCapture, SampleError, cpu_ccd_temperatures, cpu_core_temperatures, diagnostics,
+  motherboard, motherboard_result, power, status, temperature, temperature_result,
 };
 pub use host::run;
 

@@ -200,6 +200,53 @@ impl Connection {
   }
 }
 
+/// A frame capture that ends when this is dropped. The service also ends it when
+/// it is not read for 15 seconds.
+pub struct FrameCapture(Connection);
+
+impl FrameCapture {
+  pub async fn start(
+    executable: String,
+  ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
+    let start = async {
+      let mut connection = handshake().await?;
+      let operation = Operation::StartFrameCapture { executable };
+      let reply = connection.request(operation).await?;
+      Ok::<_, String>((connection, reply))
+    };
+    match start.await.map_err(PlatformError::unavailable)? {
+      (connection, Payload::FrameCaptureStarted(started)) => {
+        Ok(started.map(|()| Self(connection)))
+      }
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  /// Takes the next frames. Read again at once while `remaining` is not zero.
+  pub async fn read(&mut self) -> Result<FrameBatch, PlatformError> {
+    self.batch(Operation::ReadFrameCapture).await
+  }
+
+  /// Stops recording. Later reads return the frames that were still waiting.
+  pub async fn stop(&mut self) -> Result<FrameBatch, PlatformError> {
+    self.batch(Operation::StopFrameCapture).await
+  }
+
+  async fn batch(&mut self, operation: Operation) -> Result<FrameBatch, PlatformError> {
+    let reply = self.0.request(operation).await;
+    match reply.map_err(PlatformError::unavailable)? {
+      Payload::FrameCapture(Some(batch)) => Ok(*batch),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+}
+
+fn unexpected_capture_response() -> PlatformError {
+  PlatformError::fault(
+    "Unexpected frame capture response from the Windows sensor service",
+  )
+}
+
 pub(super) async fn handshake() -> Result<Connection, String> {
   let mut pipe = security::connect().await?;
   let reply = exchange(&mut pipe, Operation::Hello).await?;
@@ -218,7 +265,14 @@ async fn exchange(
   pipe: &mut NamedPipeClient,
   operation: Operation,
 ) -> Result<Reply, String> {
-  tokio::time::timeout(Duration::from_secs(2), async {
+  let limit = match operation {
+    // The service answers once the recorder has started or fully stopped.
+    Operation::StartFrameCapture { .. } | Operation::StopFrameCapture => {
+      Duration::from_secs(10)
+    }
+    _ => Duration::from_secs(2),
+  };
+  tokio::time::timeout(limit, async {
     write_frame(
       pipe,
       &Request {
