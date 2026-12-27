@@ -100,7 +100,7 @@ pub(crate) const WORK_DEBRIS_PREFIX: &str = ".hardwarevisualizer-duckdb-";
 /// `app::native_maintenance::discard_native_authority_files`, which matches
 /// the same [`WORK_DEBRIS_PREFIX`] with its own fail-stop sweep rather than
 /// calling this function.
-fn discard_stale_conversion_work(workspace: &Path) {
+pub(crate) fn discard_stale_conversion_work(workspace: &Path) {
   let Ok(entries) = std::fs::read_dir(workspace) else {
     return;
   };
