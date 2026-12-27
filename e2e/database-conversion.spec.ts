@@ -14,20 +14,14 @@ const NARROW_VIEWPORT = { width: 520, height: 800 };
 
 /**
  * Opens Settings, where `DatabaseConversionSettings` lives. The app-root
- * reminder also covers the app after a failed attempt, so `answerReminder`
- * puts it off first.
+ * reminder covers the app in `?databaseConversion=sqliteAuthoritative`, so
+ * these tests start from the other states.
  */
 const gotoSettings = async (
   page: import("@playwright/test").Page,
   path: string,
-  { answerReminder = false } = {},
 ) => {
   await gotoApp(page, { path });
-  if (answerReminder) {
-    const reminder = page.getByRole("alertdialog");
-    await reminder.getByRole("button", { name: "Later" }).click();
-    await expect(reminder).toHaveCount(0);
-  }
   await navigateTo(page, "settings");
 };
 
@@ -47,9 +41,7 @@ test.describe("database conversion captures", () => {
   test("retrying a failed conversion shows Converting progress", async ({
     page,
   }) => {
-    await gotoSettings(page, "/?databaseConversion=actionRequired", {
-      answerReminder: true,
-    });
+    await gotoSettings(page, "/?databaseConversion=actionRequired");
 
     await page.getByRole("button", { name: "Try Again" }).click();
 
@@ -97,9 +89,7 @@ test.describe("database conversion captures", () => {
   test("shows an actionable message and technical details on failure", async ({
     page,
   }) => {
-    await gotoSettings(page, "/?databaseConversion=actionRequired", {
-      answerReminder: true,
-    });
+    await gotoSettings(page, "/?databaseConversion=actionRequired");
 
     await expect(
       page.getByText(
