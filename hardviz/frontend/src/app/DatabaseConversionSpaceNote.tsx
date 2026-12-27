@@ -63,7 +63,7 @@ export const DatabaseConversionSpaceNote = () => {
         })}
       </p>
       {availableBytes < requiredBytes && (
-        <p className="text-destructive">
+        <p className="text-red-600 dark:text-red-400">
           {t("databaseConversionPrompt.space.insufficient")}
         </p>
       )}

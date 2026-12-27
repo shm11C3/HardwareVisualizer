@@ -184,7 +184,7 @@ export const DatabaseConversionPromptDialog = ({
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        {isInitialState && <DatabaseConversionSpaceNote />}
+        {(isInitialState || isRetryable) && <DatabaseConversionSpaceNote />}
 
         <DatabaseConversionStateBody
           {...conversion}

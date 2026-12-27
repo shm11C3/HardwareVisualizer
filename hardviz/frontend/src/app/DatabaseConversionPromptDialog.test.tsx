@@ -183,6 +183,9 @@ describe("DatabaseConversionPromptDialog", () => {
       mockReminderDue = true;
       rerender(<DatabaseConversionPromptDialog />);
       expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+      expect(
+        screen.getByText("databaseConversionPrompt.space.loading"),
+      ).toBeInTheDocument();
     },
   );
 
