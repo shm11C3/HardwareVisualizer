@@ -615,7 +615,7 @@
             "steps": [
               "Choose a period at the top right to set every chart, or on one chart to change only that chart.",
               "Compare charts over the same period, such as usage with temperature or clocks.",
-              "To find the app behind a busy time, open the Workload tab."
+              "To find the app behind a busy time, open the Activity tab."
             ],
             "metrics": [
               {
@@ -667,7 +667,7 @@
             ],
             "limits": [
               "Only the top processes of each minute are recorded, so light processes may be missing.",
-              "To see when an app was busy, use Workload. To see what else happened at that time, use Snapshot."
+              "To see when an app was busy, use Activity. To see what else happened at that time, use Snapshot."
             ]
           },
           "workload": {
@@ -678,36 +678,36 @@
             ],
             "steps": [
               "Choose the range at the top right.",
-              "Under Compare by, choose the value to compare, such as CPU temperature.",
-              "Switch to Applications to compare apps instead of single periods.",
-              "Choose Open in Snapshot to see what the hardware was doing during that period."
+              "In History, open a day to see its timeline and one card for each time an app was active.",
+              "Switch to Compare apps to compare app by app. Choose a value under PC reading to show, and select a column header to sort by it.",
+              "Choose See graphs for this time to see what the hardware was doing then."
             ],
             "metrics": [
               {
-                "term": "Workload Period",
-                "meaning": "At least 5 minutes in which one app used 25% or more of the CPU, or 20% or more of the GPU. Pauses of up to 5 minutes are included."
+                "term": "Activity",
+                "meaning": "At least 5 minutes in total in which one app used 25% or more of the CPU, or 20% or more of the GPU. Pauses of up to 5 minutes count as the same activity."
               },
               {
-                "term": "High-load minutes",
-                "meaning": "How many minutes met that condition. This can be less than the length of the period."
+                "term": "Time under load",
+                "meaning": "How many minutes met that condition. This can be less than the time from start to end."
               },
               {
-                "term": "Peak / Average",
-                "meaning": "For app usage, the app's own use. For temperature, power and other values, the whole PC during the period."
+                "term": "Avg / Max",
+                "meaning": "For app usage, the app's own use. For temperature, power and other PC readings, the whole PC during that time."
               }
             ],
             "limits": [
-              "An app with low CPU usage can be listed because it used the GPU. Set Compare by to App GPU usage to check.",
-              "The same app appears once for each separate period.",
+              "An app with low CPU usage can be listed because it used the GPU. Check its App GPU usage.",
+              "The same app appears once for each separate time in History.",
               "It is not a record of when an app was started or closed.",
-              "Workload Periods need the native database."
+              "Activity history needs the native database."
             ]
           },
           "snapshot": {
             "overview": "Shows the hardware readings and the recorded processes of the same time range together, so you can work out what was happening then.",
             "useCases": [
               "Look into a moment when the PC was slow, hot or loud.",
-              "Look closer at a period you found in the Workload tab."
+              "Look closer at a time you found in the Activity tab."
             ],
             "steps": [
               "Set the time range, or choose a preset such as 1 Hour.",
