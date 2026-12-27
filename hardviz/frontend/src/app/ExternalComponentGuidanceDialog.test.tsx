@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
-import type { ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
+import type { ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
 import { ExternalComponentGuidanceDialog } from "./ExternalComponentGuidanceDialog";
 
 const mocks = vi.hoisted(() => ({

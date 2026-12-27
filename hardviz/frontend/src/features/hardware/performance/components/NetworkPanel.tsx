@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { LoadFailure } from "@/components/LoadFailure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHardwareInfoAtom } from "@/features/hardware/hooks/useHardwareInfoAtom";
-import type { NetworkInfo } from "@/rspc/bindings";
+import type { NetworkInfo_Serialize as NetworkInfo } from "@/rspc/bindings";
 import { formatLinkSpeed } from "./formatLinkSpeed";
 
 /** Link state changes rarely (cable, Wi-Fi roaming), so a slow poll is enough. */

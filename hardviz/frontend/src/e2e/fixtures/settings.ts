@@ -53,6 +53,7 @@ export const settingsFixture: ClientSettings_Serialize = {
   },
   environmentalSensors: {
     switchbotMeterEnabled: false,
+    switchbotMeterDevice: null,
   },
   burnInShift: false,
   burnInShiftMode: "jump",

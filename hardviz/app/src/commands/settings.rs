@@ -73,7 +73,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn get_settings(
     state: tauri::State<'_, AppState>,
   ) -> Result<models::settings::ClientSettings, String> {
@@ -159,7 +158,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_language(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -176,7 +174,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_theme(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -193,7 +190,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_navigation_layout(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -210,7 +206,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn acknowledge_navigation_restructure_announcement(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -226,7 +221,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_display_targets(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -242,7 +236,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_power_display_targets(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -270,7 +263,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_graph_size(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -286,7 +278,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_graph_fit_to_window(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -302,7 +293,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_graph_margin_px(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -318,7 +308,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_type(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -334,7 +323,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_border(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -350,7 +338,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_fill(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -366,7 +353,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_color(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -385,7 +371,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_mix(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -401,7 +386,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_show_legend(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -417,7 +401,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_show_scale(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -433,7 +416,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_line_graph_show_tooltip(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -449,7 +431,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_background_img_opacity(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -465,7 +446,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_selected_background_img(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -481,7 +461,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_transparent_ui(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -501,7 +480,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_window_opacity(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -517,7 +495,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_glass_blur(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -537,7 +514,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_temperature_unit(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -582,7 +558,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_hardware_archive_enabled(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -606,7 +581,6 @@ pub mod commands {
   /// so the scan starts and stops with the process rather than
   /// mid-session. The settings screen says so.
   #[tauri::command]
-  #[specta::specta]
   #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
   pub async fn set_switchbot_meter_enabled(
     window: Window,
@@ -665,7 +639,6 @@ pub mod commands {
 
   /// Choose which SwitchBot device the ambient source reads, or clear the choice with `None`. The id is the device's Bluetooth address as twelve hex digits, as listed by `get_ambient_sensor_candidates`; it is stored lowercase, and anything else is refused. The running source switches to the new device at once, so no restart is needed.
   #[tauri::command]
-  #[specta::specta]
   #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
   pub async fn set_switchbot_meter_device(
     window: Window,
@@ -694,7 +667,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_hardware_archive_retention_days(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -716,7 +688,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_hardware_archive_scheduled_data_deletion(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -732,7 +703,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_storage_health_retention_days(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -751,7 +721,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_burn_in_shift(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -767,7 +736,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_burn_in_shift_mode(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -783,7 +751,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_burn_in_shift_preset(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -799,7 +766,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_burn_in_shift_idle_only(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -815,7 +781,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_burn_in_shift_options(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -831,7 +796,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_text_selectable(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -847,7 +811,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_tray_widget_settings(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -864,7 +827,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_close_to_tray_preference(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -882,7 +844,6 @@ pub mod commands {
 
   /// Persist "Don't show again" for the NSIS-to-MSI migration notice (#2215).
   #[tauri::command]
-  #[specta::specta]
   pub async fn dismiss_nsis_migration_notice(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -898,7 +859,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn acknowledge_external_component_guidance_key(
     window: Window,
     state: tauri::State<'_, AppState>,
@@ -922,7 +882,6 @@ pub mod commands {
   /// change and the settings write run as one transition under the
   /// analytics service's consent lock.
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_product_analytics_consent(
     analytics: tauri::State<'_, Arc<crate::analytics::AnalyticsService>>,
     decision: models::settings::ProductAnalyticsDecision,
@@ -934,7 +893,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn set_elevated_startup_mode(
     window: Window,
     app_handle: tauri::AppHandle,
@@ -986,7 +944,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn read_license_file(app: tauri::AppHandle) -> Result<String, String> {
     let resource_path = app
       .path()
@@ -999,7 +956,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn read_third_party_notices_file(
     app: tauri::AppHandle,
   ) -> Result<String, String> {
@@ -1014,7 +970,6 @@ pub mod commands {
   }
 
   #[tauri::command]
-  #[specta::specta]
   pub async fn open_license_file_path(app: tauri::AppHandle) -> Result<(), String> {
     let resource_path = app
       .path()

@@ -77,10 +77,10 @@ import { formatBytes } from "@/lib/formatter";
 import { cn } from "@/lib/utils";
 import { startVisiblePolling } from "@/lib/visiblePolling";
 import type {
-  LiveStorageHealth,
-  StorageHealthRecord,
+  LiveStorageHealth_Serialize as LiveStorageHealth,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
   StorageInfo,
-  SysInfo,
+  SysInfo_Serialize as SysInfo,
 } from "@/rspc/bindings";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";

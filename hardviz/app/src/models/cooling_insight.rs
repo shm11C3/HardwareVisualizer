@@ -512,6 +512,7 @@ pub enum CoolingBaselineState {
     required_days: u32,
   },
   Established {
+    #[specta(type = super::FiniteNumber)]
     idle_temperature_avg: f32,
     window_start_date: String,
     window_end_date: String,
@@ -640,6 +641,7 @@ impl From<CoreAmbientAdjustedBaselineDelta> for CoolingAmbientAdjustedBaselineDe
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CoolingPinnedBaseline {
+  #[specta(type = super::FiniteNumber)]
   pub idle_temperature_avg: f32,
   pub window_start_date: String,
   pub window_end_date: String,
@@ -709,7 +711,9 @@ impl From<CoreCoolingBaselineDelta> for CoolingBaselineDelta {
 #[serde(rename_all = "camelCase")]
 pub struct CoolingLoadTemperaturePoint {
   pub hour_start: String,
+  #[specta(type = super::FiniteNumber)]
   pub cpu_usage_avg: f32,
+  #[specta(type = super::FiniteNumber)]
   pub cpu_temperature_avg: f32,
   pub sample_minutes: u32,
 }
@@ -897,7 +901,9 @@ impl From<CoreFactorComparison> for CoolingFactorComparison {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CoolingLeastSquaresFit {
+  #[specta(type = super::FiniteNumber)]
   pub slope: f32,
+  #[specta(type = super::FiniteNumber)]
   pub intercept: f32,
   pub pearson_r: f32,
   pub paired_minutes: u32,

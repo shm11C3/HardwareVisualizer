@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StorageHealthRecord } from "@/rspc/bindings";
+import type { StorageHealthRecord_Serialize as StorageHealthRecord } from "@/rspc/bindings";
 import { commands } from "@/rspc/bindings";
 import { StorageDataInfo } from "./DashboardItems";
 

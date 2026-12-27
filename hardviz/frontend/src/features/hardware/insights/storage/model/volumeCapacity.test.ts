@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type {
   VolumeCapacityRecord,
-  VolumeCapacityRecordSeries,
-  VolumeCapacitySampleSeries,
+  VolumeCapacityRecordSeries_Serialize as VolumeCapacityRecordSeries,
+  VolumeCapacitySampleSeries_Serialize as VolumeCapacitySampleSeries,
 } from "@/rspc/bindings";
 import { MIN_TREND_RECORDS } from "./trend";
 import {

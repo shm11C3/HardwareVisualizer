@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type CoolingLoadTemperatureExplorer, commands } from "@/rspc/bindings";
+import {
+  type CoolingLoadTemperatureExplorer_Serialize as CoolingLoadTemperatureExplorer,
+  commands,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /**

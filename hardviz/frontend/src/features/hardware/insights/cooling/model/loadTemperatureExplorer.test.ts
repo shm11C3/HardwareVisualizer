@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
-  CoolingBandMedianDelta,
+  CoolingBandMedianDelta_Serialize as CoolingBandMedianDelta,
   CoolingExplorerWindow,
 } from "@/rspc/bindings";
 import {

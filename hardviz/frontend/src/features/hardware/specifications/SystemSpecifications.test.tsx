@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SysInfo } from "@/rspc/bindings";
+import type { SysInfo_Serialize as SysInfo } from "@/rspc/bindings";
 import { SystemSpecifications } from "./SystemSpecifications";
 
 const state = vi.hoisted(() => ({

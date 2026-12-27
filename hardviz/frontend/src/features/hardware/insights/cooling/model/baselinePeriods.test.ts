@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type {
-  CoolingBaselinePeriod,
+  CoolingBaselinePeriod_Serialize as CoolingBaselinePeriod,
   CoolingBaselineState,
-  HardwareChange,
+  HardwareChange_Serialize as HardwareChange,
 } from "@/rspc/bindings";
 import {
   currentChangeDate,

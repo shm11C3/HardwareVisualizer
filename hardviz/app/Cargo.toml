@@ -49,9 +49,9 @@ base64 = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3.27.0"
 sys-locale = "0.3.2"
-tauri-specta = { version = "=2.0.0-rc.24", features = ["derive", "typescript"] }
-specta-typescript = "0.0.11"
-specta = "=2.0.0-rc.24"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+specta-typescript = "0.0.16"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 tauri-plugin-shell = "2.6.0"
 async-trait = "0.1"
 tauri-plugin-os = "2.4.0"

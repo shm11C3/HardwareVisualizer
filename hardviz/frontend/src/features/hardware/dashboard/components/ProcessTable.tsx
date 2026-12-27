@@ -26,7 +26,7 @@ import {
 } from "@/features/hardware/processSort";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { cn } from "@/lib/utils";
-import type { ProcessInfo } from "@/rspc/bindings";
+import type { ProcessInfo_Serialize as ProcessInfo } from "@/rspc/bindings";
 
 export const ProcessesTable = ({
   headingStyle = "card",

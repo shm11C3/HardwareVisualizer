@@ -3,7 +3,7 @@ import { useCallback } from "react";
 import { defaultColorRGB } from "@/consts/chart";
 import { RGB2HEX } from "@/lib/color";
 import {
-  type ClientSettings,
+  type ClientSettings_Serialize as ClientSettings,
   commands,
   type LineGraphColorStringSettings,
   type ProductAnalyticsDecision,

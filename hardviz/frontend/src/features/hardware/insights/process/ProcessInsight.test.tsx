@@ -10,7 +10,10 @@ import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { ProcessInsight } from "@/features/hardware/insights/process/ProcessInsight";
-import type { ProcessGpuStats, ProcessStatRecord } from "@/rspc/bindings";
+import type {
+  ProcessGpuStats_Serialize as ProcessGpuStats,
+  ProcessStatRecord,
+} from "@/rspc/bindings";
 import { displayTargetAtom } from "@/store/navigation";
 
 const hoisted = vi.hoisted(() => ({

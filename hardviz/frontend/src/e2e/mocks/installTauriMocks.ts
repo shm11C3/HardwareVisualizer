@@ -56,11 +56,11 @@ import { settingsFixture } from "@/e2e/fixtures/settings";
 import { storeFixture } from "@/e2e/fixtures/store";
 import type {
   ArchiveBucketTimestamp,
-  CpuDetailTemperatures,
+  CpuDetailTemperatures_Serialize as CpuDetailTemperatures,
   DatabaseConversionState,
-  ExternalComponentGuidanceCandidate,
-  HardwareChange,
-  HardwareMonitorUpdate,
+  ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate,
+  HardwareChange_Serialize as HardwareChange,
+  HardwareMonitorUpdate_Serialize as HardwareMonitorUpdate,
   MemoryDetails,
   ProductAnalyticsClientSettings,
   ProductAnalyticsDecision,

@@ -12,7 +12,10 @@ import {
   workloadMetricSummary,
 } from "@/features/hardware/insights/workload/model/workloadPeriod";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
 
 /** The machine readings a card shows the peak of, when they were recorded. */

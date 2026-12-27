@@ -19,7 +19,6 @@ use tauri::command;
 use crate::models::database_conversion::DatabaseConversionState;
 
 #[command]
-#[specta::specta]
 pub async fn get_database_conversion_state(
   app: tauri::AppHandle,
 ) -> DatabaseConversionState {
@@ -30,7 +29,6 @@ pub async fn get_database_conversion_state(
 /// immediately; the frontend polls [`get_database_conversion_state`] for
 /// progress, the same state vocabulary a startup recovery reads.
 #[command]
-#[specta::specta]
 pub async fn start_database_conversion(app: tauri::AppHandle) -> Result<(), String> {
   imp::start_database_conversion(app).await
 }
@@ -40,7 +38,6 @@ pub async fn start_database_conversion(app: tauri::AppHandle) -> Result<(), Stri
 /// Move it to a retained backup and start conversion only when those checks
 /// pass; otherwise leave the database files in place.
 #[command]
-#[specta::specta]
 pub async fn rebuild_native_database_from_sqlite(
   app: tauri::AppHandle,
 ) -> Result<(), String> {
@@ -51,7 +48,6 @@ pub async fn rebuild_native_database_from_sqlite(
 /// A no-op (not an error) if nothing is running: cancellation racing
 /// completion is expected, not exceptional.
 #[command]
-#[specta::specta]
 pub async fn cancel_database_conversion(app: tauri::AppHandle) -> Result<(), String> {
   imp::cancel_database_conversion(app).await
 }

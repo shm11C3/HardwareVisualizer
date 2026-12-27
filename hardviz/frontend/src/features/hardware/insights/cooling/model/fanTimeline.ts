@@ -1,4 +1,7 @@
-import type { CoolingFanTrendSeries, FanArchiveSeries } from "@/rspc/bindings";
+import type {
+  CoolingFanTrendSeries,
+  FanArchiveSeries_Serialize as FanArchiveSeries,
+} from "@/rspc/bindings";
 import type {
   ArchiveTimelineSeries,
   ThermalTimelineRow,

@@ -8,7 +8,7 @@ import {
   type SnapshotAxis,
   snapshotAxisUnit,
 } from "@/features/hardware/insights/model/snapshotAxis";
-import type { ClientSettings } from "@/rspc/bindings";
+import type { ClientSettings_Serialize as ClientSettings } from "@/rspc/bindings";
 import type { ChartDataType, GpuDataType } from "@/types/chart";
 import { snapshotAxisLabel, snapshotAxisSeriesName } from "./snapshotAxisLabel";
 

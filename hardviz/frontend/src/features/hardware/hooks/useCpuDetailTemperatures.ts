@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { type CpuDetailTemperatures, commands } from "@/rspc/bindings";
+import {
+  type CpuDetailTemperatures_Serialize as CpuDetailTemperatures,
+  commands,
+} from "@/rspc/bindings";
 
 const CPU_TEMPERATURE_POLL_MS = 3000;
 

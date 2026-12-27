@@ -42,7 +42,7 @@ import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { shallowEqualArray, shallowEqualRecord } from "@/lib/shallowEqual";
 import {
   events,
-  type HardwareMonitorUpdate,
+  type HardwareMonitorUpdate_Serialize as HardwareMonitorUpdate,
   type TemperatureUnit,
 } from "@/rspc/bindings";
 

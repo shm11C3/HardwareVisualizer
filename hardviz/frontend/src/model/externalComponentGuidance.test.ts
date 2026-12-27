@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
+import type { ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
 import {
   externalComponentGuidanceActionKey,
   externalComponentGuidanceCopyKey,

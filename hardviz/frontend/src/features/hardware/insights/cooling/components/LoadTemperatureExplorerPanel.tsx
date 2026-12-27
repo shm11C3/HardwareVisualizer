@@ -30,7 +30,7 @@ import {
 } from "@/features/hardware/insights/cooling/model/loadTemperatureExplorer";
 import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooling/model/temperatureUnit";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { CoolingLoadTemperatureExplorer } from "@/rspc/bindings";
+import type { CoolingLoadTemperatureExplorer_Serialize as CoolingLoadTemperatureExplorer } from "@/rspc/bindings";
 import { ExplorerWindowMinimap } from "./ExplorerWindowMinimap";
 import { LoadTemperatureScatterChart } from "./LoadTemperatureScatterChart";
 

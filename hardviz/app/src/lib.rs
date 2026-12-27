@@ -53,7 +53,7 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri::Wry;
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 #[cfg(debug_assertions)]
 use specta_typescript::Typescript;
@@ -377,6 +377,10 @@ fn path_exists(path: &std::path::Path) -> bool {
 
 fn build_specta_builder() -> Builder<Wry> {
   Builder::<Wry>::new()
+    .error_handling(ErrorHandlingMode::Result)
+    // The 64-bit values on the wire are timestamps, byte counts, ids and
+    // intervals, all far below 2^53, so `number` holds them exactly.
+    .dangerously_cast_bigints_to_number()
     .events(collect_events![models::hardware::HardwareMonitorUpdate,])
     .commands(collect_commands![
       app_updates::fetch_update,
@@ -870,7 +874,7 @@ pub fn run() {
 
       // Initialize UI and real-time monitoring (independent of DB)
       commands::ui::init(app);
-      builder.mount_events(app);
+      builder.mount_events(app)?;
 
       // Match native opacity and vibrancy to the saved transparency preference.
       services::window_appearance_service::apply(app.handle());

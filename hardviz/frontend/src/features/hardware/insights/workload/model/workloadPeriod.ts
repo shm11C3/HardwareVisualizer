@@ -3,7 +3,10 @@ import {
   archivedUnitSymbol,
   displayArchivedValue,
 } from "@/features/hardware/insights/model/snapshotAxis";
-import type { WorkloadMetricSummary, WorkloadPeriod } from "@/rspc/bindings";
+import type {
+  WorkloadMetricSummary_Serialize as WorkloadMetricSummary,
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+} from "@/rspc/bindings";
 
 /**
  * The archived readings of the machine that can stand beside an application's

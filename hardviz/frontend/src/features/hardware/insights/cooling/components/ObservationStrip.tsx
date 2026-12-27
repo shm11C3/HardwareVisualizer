@@ -22,9 +22,9 @@ import { formatSignedTemperatureDelta } from "@/features/hardware/insights/cooli
 import { coolingBaselineDeltaAtom } from "@/features/hardware/store/coolingReads";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type {
-  CoolingBaselineDelta,
+  CoolingBaselineDelta_Serialize as CoolingBaselineDelta,
   CoolingBaselineState,
-  HardwareChange,
+  HardwareChange_Serialize as HardwareChange,
   TemperatureUnit,
 } from "@/rspc/bindings";
 

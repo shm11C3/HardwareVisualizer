@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { currentPeriodChange } from "@/features/hardware/insights/cooling/model/baselinePeriods";
 import { formatHardwareChangeDate } from "@/features/hardware/insights/cooling/model/hardwareChanges";
 import { hardwareChangesAtom } from "@/features/hardware/store/hardwareChanges";
-import type { HardwareChange } from "@/rspc/bindings";
+import type { HardwareChange_Serialize as HardwareChange } from "@/rspc/bindings";
 
 /**
  * The Hardware Change the current Baseline Period follows (#2544), or `null`

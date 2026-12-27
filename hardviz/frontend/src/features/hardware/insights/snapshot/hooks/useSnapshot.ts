@@ -16,7 +16,7 @@ import type {
 } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { ArchiveSeriesPoint } from "@/rspc/bindings";
+import type { ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint } from "@/rspc/bindings";
 
 export const useSnapshot = () => {
   const { hardwareInfo } = useHardwareInfoAtom();
