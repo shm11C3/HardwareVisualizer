@@ -6,7 +6,7 @@
 //! [`finalize_candidate_database`], [`reconcile_native_database`],
 //! [`select_native_database`]) and the invariants documented on them; this
 //! module is the one place in the App that calls them in order, on the
-//! paths [`crate::infrastructure::database::native_paths`] resolves, and
+//! paths [`crate::database::native_paths`] resolves, and
 //! that pauses and resumes the App's own database producers around the step
 //! that requires them quiesced.
 //!
@@ -66,7 +66,7 @@ use crate::app::native_lifecycle::{
   ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   inspect_startup_authority,
 };
-use crate::infrastructure::database::{migration, native_schema};
+use crate::database::{migration, native_schema};
 use crate::workers::WorkersState;
 use crate::{log_error, log_info};
 
@@ -574,7 +574,7 @@ pub fn build_producer_resumers(
 }
 
 /// Which databases one conversion works on. App resolves all three
-/// ([`crate::infrastructure::database::native_paths`] and
+/// ([`crate::database::native_paths`] and
 /// [`native_schema::NATIVE_SCHEMA_VERSION`]); they travel together so a test
 /// can point the whole driver at a temporary directory.
 pub struct ConversionTarget {
@@ -661,8 +661,8 @@ impl std::error::Error for ConversionError {}
 /// every database producer, reconcile, select, resume every producer.
 ///
 /// `paths` and `workspace` are the caller's resolved
-/// [`crate::infrastructure::database::native_paths::authority_paths`] and
-/// [`crate::infrastructure::database::native_paths::database_directory`] -
+/// [`crate::database::native_paths::authority_paths`] and
+/// [`crate::database::native_paths::database_directory`] -
 /// taken as parameters, not resolved here, so this function never depends on
 /// the real app-data directory and a test can point it at a temporary one.
 ///

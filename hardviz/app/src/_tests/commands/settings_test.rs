@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
   use crate::enums::{self, hardware};
-  use crate::infrastructure;
+  use crate::identity;
   use crate::models;
   use crate::services::language_service;
 
@@ -11,7 +11,7 @@ mod tests {
     let settings = models::settings::Settings::default();
 
     let expected = models::settings::Settings {
-      version: infrastructure::app_identity::get_app_version(),
+      version: identity::get_app_version(),
       language: language_service::get_default_language(),
       theme: enums::settings::Theme::System,
       navigation_layout: enums::settings::NavigationLayout::Grouped,

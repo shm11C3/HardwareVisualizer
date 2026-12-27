@@ -66,7 +66,7 @@ export const resolveE2eAppDataDir = (
     );
   }
 
-  // Mirrors the app (hardviz/app/src/infrastructure/app_data_dir.rs): an
+  // Mirrors the app (hardviz/app/src/identity/data_dir.rs): an
   // existing (or uninspectable) ~/.config directory is kept, otherwise an absolute
   // XDG_CONFIG_HOME is used.
   const legacy = path.join(

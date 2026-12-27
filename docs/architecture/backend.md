@@ -79,8 +79,9 @@ hardviz/app/src/
 ├── adapters/              # Core EventBus subscribers -> Tauri event/tray output
 ├── app/                   # App startup helpers
 ├── commands/              # Tauri command handlers and tauri-specta bindings
+├── database/              # Ordered schema migration definitions and DB paths
 ├── enums/                 # App-side enums exposed at the Tauri boundary
-├── infrastructure/        # App-owned infrastructure, including SQL migrations
+├── identity/              # App identifier, product name, version and data directory
 ├── lifecycle.rs           # Window close / second instance / run event handling
 ├── models/                # App-side DTOs with specta/tauri-specta types
 ├── services/              # App-side business logic and Core API wrappers
@@ -253,7 +254,7 @@ Windows sensor providers that depend on external runtime components, such as
 PawnIO and its CPU-specific module blobs, are documented in
 [`windows-sensor-external-components.md`](windows-sensor-external-components.md).
 
-### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/infrastructure/`)
+### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/database/`)
 
 This section describes the current persistence implementation, which now runs
 against one of two engines behind a single dispatch boundary.
@@ -305,7 +306,7 @@ Persistence is split:
   through `hardviz_persistence::database::migrate` when SQLite is
   still authoritative.
 - The native schema follows the same split. App owns the ordered definition
-  (`hardviz/app/src/infrastructure/database/native_schema_definitions.rs`):
+  (`hardviz/app/src/database/native_schema_definitions.rs`):
   `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL, the SQLite-sourced
   tables, the native-only tables (ADR 0030) and the ordered upgrade steps
   after the baseline. Core (`native_database`) executes it: fresh creation
@@ -1045,7 +1046,7 @@ exists.
 ### Add or Change Persisted Data
 
 1. Keep the App-owned ordered migration definitions in
-   `hardviz/app/src/infrastructure/database/`.
+   `hardviz/app/src/database/`.
 2. Keep Tauri-independent persistence code in `hardviz/core/persistence/src/`,
    with database access under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.

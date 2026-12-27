@@ -1,5 +1,5 @@
 use crate::enums;
-use crate::infrastructure;
+use crate::identity::data_dir;
 use crate::log_error;
 use crate::models;
 use crate::services;
@@ -48,9 +48,8 @@ pub mod commands {
   /// ## Emit error event to notify frontend
   ///
   fn emit_error(window: &Window) -> Result<(), String> {
-    let settings_json_path = infrastructure::app_data_dir::get_app_data_dir(
-      services::settings_service::SETTINGS_FILENAME,
-    );
+    let settings_json_path =
+      data_dir::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
 
     log_error!(
       "Failed to update settings file",
@@ -571,9 +570,7 @@ pub mod commands {
     let mut core_settings = lock_unpoisoned(&state.core_settings);
     let mut next = core_settings.clone();
     mutate(&mut next);
-    let path = infrastructure::app_data_dir::get_app_data_dir(
-      services::settings_service::SETTINGS_FILENAME,
-    );
+    let path = data_dir::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
     services::settings_service::update_settings_file(&path, |document| {
       next.merge_into_document(document)
     })?;

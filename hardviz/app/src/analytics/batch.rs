@@ -30,9 +30,7 @@ const FALLBACK_APP_VERSION: &str = "0.0.0";
 /// stamps from the tag), not `CARGO_PKG_VERSION`, which is never bumped.
 fn app_version() -> &'static str {
   static VERSION: OnceLock<String> = OnceLock::new();
-  VERSION.get_or_init(|| {
-    contract_app_version(&crate::infrastructure::app_identity::get_app_version())
-  })
+  VERSION.get_or_init(|| contract_app_version(&crate::identity::get_app_version()))
 }
 
 /// Maps an app version onto the contract's
@@ -364,7 +362,7 @@ mod tests {
         "schemaVersion": 2,
         "consentVersion": 2,
         "batchId": batch.id().to_string(),
-        "appVersion": contract_app_version(&crate::infrastructure::app_identity::get_app_version()),
+        "appVersion": contract_app_version(&crate::identity::get_app_version()),
         "osFamily": std::env::consts::OS,
         "cpuArch": std::env::consts::ARCH,
         "cohortMonth": "2026-11",
@@ -501,7 +499,7 @@ mod tests {
     aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
 
-    let reported = crate::infrastructure::app_identity::get_app_version();
+    let reported = crate::identity::get_app_version();
     assert_eq!(json["appVersion"], contract_app_version(&reported));
   }
 

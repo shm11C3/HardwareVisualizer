@@ -2,6 +2,8 @@
 //! release, development and E2E builds, read from `tauri.conf.json` and
 //! applied to the Tauri runtime config.
 
+pub(crate) mod data_dir;
+
 use std::sync::OnceLock;
 
 use serde_json::Value;

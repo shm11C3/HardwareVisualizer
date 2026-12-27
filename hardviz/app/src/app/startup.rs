@@ -1,4 +1,4 @@
-use crate::infrastructure;
+use crate::identity::data_dir;
 use hardviz_persistence::preflight::DbStartupError;
 use std::path::Path;
 use tauri_plugin_dialog::{
@@ -112,8 +112,8 @@ pub fn reset_database_and_restart(handle: &tauri::AppHandle) {
   }
   #[cfg(feature = "duckdb-archive")]
   {
-    let paths = crate::infrastructure::database::native_paths::authority_paths();
-    let workspace = crate::infrastructure::database::native_paths::database_directory();
+    let paths = crate::database::native_paths::authority_paths();
+    let workspace = crate::database::native_paths::database_directory();
     // Stop here, before the SQLite source is touched at all, if any native
     // artifact could not be removed: continuing on to delete the SQLite
     // source would leave a state `discard_native_authority_files`'s own
@@ -134,7 +134,7 @@ pub fn reset_database_and_restart(handle: &tauri::AppHandle) {
     }
   }
 
-  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
+  let db_path = data_dir::get_app_data_dir("hv-database.db");
   if let Err(e) = delete_database_files(&db_path) {
     show_error_dialog(handle, &format!("Failed to delete database file: {e}"));
     handle.exit(1);

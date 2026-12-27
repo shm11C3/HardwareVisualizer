@@ -45,7 +45,7 @@ use crate::{log_error, log_info};
 /// vocabulary here, ahead of the driver that produces values in it, is what
 /// lets #2136 depend on a stable type rather than on the driver's internal
 /// shape; the lint is suppressed for the same reason it is on
-/// `infrastructure::database::native_schema`.
+/// `database::native_schema`.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConversionProgress {
@@ -740,7 +740,7 @@ mod tests {
     let paths = paths(directory.path());
     create_empty_native_database(
       paths.clone(),
-      crate::infrastructure::database::native_schema::get_native_schema(),
+      crate::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
@@ -749,7 +749,7 @@ mod tests {
     assert_eq!(
       default_hardware_archive_retention_days(
         &paths,
-        crate::infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION
+        crate::database::native_schema::NATIVE_SCHEMA_VERSION
       ),
       hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS
     );
@@ -1169,33 +1169,30 @@ mod tests {
       .connect_with(options)
       .await
       .unwrap();
-    migrate::run_on_pool(
-      &pool,
-      crate::infrastructure::database::migration::get_migrations(),
-    )
-    .await
-    .unwrap();
+    migrate::run_on_pool(&pool, crate::database::migration::get_migrations())
+      .await
+      .unwrap();
     pool.close().await;
 
     build_candidate_database(
       &paths.source_database,
       &candidate,
-      crate::infrastructure::database::migration::get_migrations(),
+      crate::database::migration::get_migrations(),
     )
     .await
     .unwrap();
     finalize_candidate_database(
       &candidate,
       &paths.native_database,
-      crate::infrastructure::database::native_schema::get_native_schema(),
+      crate::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
     let (_report, verified) = reconcile_native_database(
       &paths.source_database,
       &paths.native_database,
-      crate::infrastructure::database::migration::get_migrations(),
-      crate::infrastructure::database::native_schema::get_native_schema(),
+      crate::database::migration::get_migrations(),
+      crate::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
@@ -1216,7 +1213,7 @@ mod tests {
 
     let state = inspect_startup_authority(
       &paths,
-      crate::infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      crate::database::native_schema::NATIVE_SCHEMA_VERSION,
     );
 
     assert_eq!(state, DatabaseLifecycleState::NativeAuthoritative);

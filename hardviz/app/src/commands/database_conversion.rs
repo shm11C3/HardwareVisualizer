@@ -68,7 +68,7 @@ mod imp {
   use crate::app::native_lifecycle::{
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   };
-  use crate::infrastructure::database::{native_paths, native_schema};
+  use crate::database::{native_paths, native_schema};
   use crate::models::database_conversion::DatabaseConversionState;
   use crate::workers::WorkersState;
   use crate::{log_error, log_info};
@@ -268,7 +268,7 @@ mod imp {
           .map_err(|error| error.to_string())?;
         verify_source_schema(
           &paths.source_database,
-          crate::infrastructure::database::migration::get_migrations(),
+          crate::database::migration::get_migrations(),
         )
         .await
         .map_err(|error| format!("SQLite source schema preflight failed: {error}"))
