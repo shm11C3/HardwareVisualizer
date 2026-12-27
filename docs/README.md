@@ -13,6 +13,7 @@ documentation.
 - [Performance Analysis Design Doc](design/performance-analysis.md)
 - [Backend architecture](architecture/backend.md)
 - [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
+- [App code by feature (proposed)](adr/0037-group-app-code-by-feature.md)
 - [External components](user/external-components.md) /
   [Japanese](user/external-components.ja.md)
 - [Hardware Compatibility Reports](user/hardware-compatibility.md)

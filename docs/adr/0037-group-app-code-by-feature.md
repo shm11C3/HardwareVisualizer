@@ -95,9 +95,10 @@ Each slice moves one feature in one PR, changes no behavior, and leaves
 
 1. **Preparation.** Move the database gate and the lifecycle state it reads to
    `database/`, so that the pilot can follow the import rule.
-2. **Pilot: `cooling_insight`.** Its command, service and model files already
-   share a name, and after slice 1 it needs no other boundary change. The slice
-   also adds a test that fails when a feature imports another feature or a
+2. **Pilot: `cooling_insight`.** It takes the command, service and model files of
+   that name, and `models/hardware_change.rs`: only Cooling Insight uses the
+   Hardware Change DTOs, and they build on its own. After slice 1 it needs no
+   other boundary change. The slice also adds a test that fails when a feature imports another feature or a
    composition module, because the Rust module system does not forbid that
    inside a crate.
 3. **Review the pilot.** Continue only if the feature reads better in one
