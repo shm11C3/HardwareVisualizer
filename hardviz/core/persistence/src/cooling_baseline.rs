@@ -347,12 +347,10 @@ pub(crate) fn weighted_average<'a>(
     sample_minutes += day.sample_minutes as u64;
   }
 
-  (sample_minutes > 0).then(|| {
-    (
-      (weighted_sum / sample_minutes as f64) as f32,
-      sample_minutes as u32,
-    )
-  })
+  (sample_minutes > 0).then_some((
+    (weighted_sum / sample_minutes as f64) as f32,
+    sample_minutes as u32,
+  ))
 }
 
 /// Establish the idle cooling baseline from the first

@@ -493,7 +493,7 @@ fn weighted_mean(rows: impl Iterator<Item = (f32, u32)>) -> MetricWindowSummary 
     sample_minutes += u64::from(minutes);
   }
   MetricWindowSummary {
-    avg: (sample_minutes > 0).then(|| (weighted_sum / sample_minutes as f64) as f32),
+    avg: (sample_minutes > 0).then_some((weighted_sum / sample_minutes as f64) as f32),
     sample_minutes: sample_minutes as u32,
   }
 }

@@ -480,7 +480,7 @@ impl ProcessGpuUsageSpan {
   /// Time-weighted average usage, or `None` when nothing was covered.
   pub fn average_percent(&self) -> Option<f64> {
     (self.covered_seconds > 0.0)
-      .then(|| self.usage_percent_seconds / self.covered_seconds)
+      .then_some(self.usage_percent_seconds / self.covered_seconds)
   }
 }
 
