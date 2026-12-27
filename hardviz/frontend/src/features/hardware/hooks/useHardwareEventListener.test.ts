@@ -41,7 +41,10 @@ import {
   sensorGuidanceAtom,
   sensorTempsAtom,
 } from "@/features/hardware/store/sensors";
-import type { GpuMonitorData, HardwareMonitorUpdate } from "@/rspc/bindings";
+import type {
+  GpuMonitorData_Serialize as GpuMonitorData,
+  HardwareMonitorUpdate_Serialize as HardwareMonitorUpdate,
+} from "@/rspc/bindings";
 
 // ── Mock ──
 

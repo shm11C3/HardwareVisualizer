@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { LiveStorageHealth, StorageHealthRecord } from "@/rspc/bindings";
+import type {
+  LiveStorageHealth_Serialize as LiveStorageHealth,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
+} from "@/rspc/bindings";
 import {
   buildStorageHealthSummary,
   formatStorageDeviceProtocolLabel,

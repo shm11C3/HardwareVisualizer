@@ -19,8 +19,8 @@ import {
   type ExternalComponent,
   type ExternalComponentModuleFileCondition,
   type ExternalComponentSetupFailureStage,
-  type ExternalComponentSetupResult,
-  type ExternalComponentSetupStatus,
+  type ExternalComponentSetupResult_Serialize as ExternalComponentSetupResult,
+  type ExternalComponentSetupStatus_Serialize as ExternalComponentSetupStatus,
 } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

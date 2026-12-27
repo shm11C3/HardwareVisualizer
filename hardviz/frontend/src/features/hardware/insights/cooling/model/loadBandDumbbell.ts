@@ -1,6 +1,6 @@
 import type {
   CoolingBandComparability,
-  CoolingBandComparisonEntry,
+  CoolingBandComparisonEntry_Serialize as CoolingBandComparisonEntry,
   CoolingLoadBand,
   TemperatureUnit,
 } from "@/rspc/bindings";

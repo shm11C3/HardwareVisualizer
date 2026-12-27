@@ -18,7 +18,6 @@ fn close_to_tray_available_for_command(
 
 /// Restart the application
 #[tauri::command]
-#[specta::specta]
 pub async fn restart_app(app_handle: tauri::AppHandle) {
   if let Err(error) = crate::services::system_service::restart_app(&app_handle).await {
     crate::log_error!(
@@ -31,14 +30,12 @@ pub async fn restart_app(app_handle: tauri::AppHandle) {
 
 /// Returns whether the current process is running with administrator privileges.
 #[tauri::command]
-#[specta::specta]
 pub fn is_process_elevated() -> Result<bool, String> {
   crate::services::system_service::is_process_elevated().map_err(|e| e.to_string())
 }
 
 /// Whether this installation can run itself as administrator (#2216).
 #[tauri::command]
-#[specta::specta]
 pub fn get_elevation_availability() -> crate::models::elevation::ElevationAvailability {
   crate::services::system_service::elevation_availability().into()
 }
@@ -51,14 +48,12 @@ pub fn get_elevation_availability() -> crate::models::elevation::ElevationAvaila
 /// command is reachable only from devtools / tauri-specta-generated
 /// bindings, which is enough to validate the cleanup ordering.
 #[tauri::command]
-#[specta::specta]
 pub async fn quit_app(app_handle: tauri::AppHandle) {
   crate::lifecycle::request_quit(app_handle).await;
 }
 
 /// Returns whether close-to-tray can safely be enabled in this session.
 #[tauri::command]
-#[specta::specta]
 pub fn is_close_to_tray_available(app_handle: tauri::AppHandle) -> Result<bool, String> {
   let lifecycle_available = crate::lifecycle::is_close_to_tray_available(&app_handle);
 
@@ -70,7 +65,6 @@ pub fn is_close_to_tray_available(app_handle: tauri::AppHandle) -> Result<bool, 
 
 /// Mark the frontend close-to-tray dialog listener as ready.
 #[tauri::command]
-#[specta::specta]
 pub async fn mark_close_to_tray_listener_ready(
   app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
@@ -79,7 +73,6 @@ pub async fn mark_close_to_tray_listener_ready(
 
 /// Hide the main window through the App-owned close-to-tray lifecycle.
 #[tauri::command]
-#[specta::specta]
 pub fn hide_main_window_to_tray(app_handle: tauri::AppHandle) -> Result<(), String> {
   crate::lifecycle::hide_main_window_to_tray(&app_handle)
 }

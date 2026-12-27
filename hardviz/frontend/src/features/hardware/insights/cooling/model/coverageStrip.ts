@@ -1,4 +1,4 @@
-import type { CoolingDailyTrendPoint } from "@/rspc/bindings";
+import type { CoolingDailyTrendPoint_Serialize as CoolingDailyTrendPoint } from "@/rspc/bindings";
 
 export type CoverageCell = {
   date: string;

@@ -5,7 +5,7 @@ import type {
   NameValues,
 } from "@/features/hardware/types/hardwareDataType";
 import type {
-  ExternalComponentGuidanceCandidate,
+  ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate,
   SensorSupport,
 } from "@/rspc/bindings";
 

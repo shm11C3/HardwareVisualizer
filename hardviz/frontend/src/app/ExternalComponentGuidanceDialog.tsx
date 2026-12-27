@@ -37,7 +37,7 @@ import {
   externalComponentGuidanceCopyKey,
   externalComponentGuidanceDocsUrl,
 } from "@/model/externalComponentGuidance";
-import type { ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
+import type { ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
 import { commands } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 import type { SelectedDisplayType } from "@/types/ui";

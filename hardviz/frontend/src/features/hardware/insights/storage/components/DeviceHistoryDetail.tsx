@@ -35,8 +35,8 @@ import {
 } from "@/features/hardware/insights/storage/model/storageHistory";
 import { cn } from "@/lib/utils";
 import type {
-  StorageHealthDeviceHistory,
-  StorageHealthRecord,
+  StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
   StorageWarningLevel,
 } from "@/rspc/bindings";
 import {

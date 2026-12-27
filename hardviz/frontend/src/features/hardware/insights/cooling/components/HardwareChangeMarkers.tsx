@@ -6,7 +6,10 @@ import {
   hardwareChangeMarkerLabel,
   placeMarkerLabels,
 } from "@/features/hardware/insights/cooling/model/hardwareChanges";
-import type { HardwareChange, HardwareChangePart } from "@/rspc/bindings";
+import type {
+  HardwareChange_Serialize as HardwareChange,
+  HardwareChangePart,
+} from "@/rspc/bindings";
 
 /** One accent for every marker: the marker looks the same whatever the parts. */
 const MARKER_COLOR = "var(--primary)";

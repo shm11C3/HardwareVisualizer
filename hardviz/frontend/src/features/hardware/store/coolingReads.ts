@@ -8,14 +8,14 @@ import {
 import { baselinePeriodGenerationAtom } from "@/features/hardware/store/hardwareChanges";
 import { createSharedRead } from "@/features/hardware/store/sharedRead";
 import {
-  type AmbientArchiveSeries,
-  type ArchiveSeriesPoint,
-  type CoolingBaselineDelta,
-  type CoolingBaselinePeriod,
-  type CoolingDailyTrendPoint,
+  type AmbientArchiveSeries_Serialize as AmbientArchiveSeries,
+  type ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  type CoolingBaselineDelta_Serialize as CoolingBaselineDelta,
+  type CoolingBaselinePeriod_Serialize as CoolingBaselinePeriod,
+  type CoolingDailyTrendPoint_Serialize as CoolingDailyTrendPoint,
   type CoolingFanTrend,
   commands,
-  type FanArchiveSeries,
+  type FanArchiveSeries_Serialize as FanArchiveSeries,
 } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

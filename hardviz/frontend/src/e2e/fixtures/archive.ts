@@ -1,11 +1,11 @@
 import type {
   ArchiveBucketTimestamp,
-  ArchiveSeriesPoint,
-  ProcessGpuStats,
+  ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  ProcessGpuStats_Serialize as ProcessGpuStats,
   ProcessStatRecord,
-  WorkloadMetricSummary,
-  WorkloadPeriod,
-  WorkloadPeriods,
+  WorkloadMetricSummary_Serialize as WorkloadMetricSummary,
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriods_Serialize as WorkloadPeriods,
 } from "@/rspc/bindings";
 
 export type ArchiveSeriesOptions = {

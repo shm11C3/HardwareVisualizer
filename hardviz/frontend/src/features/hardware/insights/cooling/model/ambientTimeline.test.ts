@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AmbientArchiveSeries } from "@/rspc/bindings";
+import type { AmbientArchiveSeries_Serialize as AmbientArchiveSeries } from "@/rspc/bindings";
 import {
   buildAmbientLaneRows,
   computeAmbientDomain,

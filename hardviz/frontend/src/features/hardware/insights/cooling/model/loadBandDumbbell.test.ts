@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CoolingBandComparisonEntry } from "@/rspc/bindings";
+import type { CoolingBandComparisonEntry_Serialize as CoolingBandComparisonEntry } from "@/rspc/bindings";
 import {
   buildAmbientAdjustedDumbbellRows,
   buildLoadBandDumbbellRows,

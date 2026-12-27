@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chartConfig } from "@/consts/chart";
 import type { WorkloadRange } from "@/features/hardware/insights/workload/model/workloadRange";
-import { commands, type WorkloadPeriods } from "@/rspc/bindings";
+import {
+  commands,
+  type WorkloadPeriods_Serialize as WorkloadPeriods,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 export type WorkloadPeriodsRead =

@@ -1,8 +1,8 @@
 import type {
-  ArchiveSeriesPoint,
-  CoolingBandTemperature,
+  ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  CoolingBandTemperature_Serialize as CoolingBandTemperature,
   CoolingBaselineState,
-  CoolingDailyTrendPoint,
+  CoolingDailyTrendPoint_Serialize as CoolingDailyTrendPoint,
   TemperatureUnit,
 } from "@/rspc/bindings";
 

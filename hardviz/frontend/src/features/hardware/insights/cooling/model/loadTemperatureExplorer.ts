@@ -1,5 +1,5 @@
 import type {
-  CoolingBandMedianDelta,
+  CoolingBandMedianDelta_Serialize as CoolingBandMedianDelta,
   CoolingExplorerWindow,
   CoolingLoadBand,
   TemperatureUnit,

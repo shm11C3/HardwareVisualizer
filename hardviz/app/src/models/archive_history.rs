@@ -216,7 +216,9 @@ impl From<CoreAmbientArchiveSeries> for AmbientArchiveSeries {
 pub struct ProcessStatRecord {
   pub pid: i64,
   pub process_name: String,
+  #[specta(type = super::FiniteNumber)]
   pub avg_cpu_usage: f64,
+  #[specta(type = super::FiniteNumber)]
   pub avg_memory_usage: f64,
   pub total_execution_sec: i64,
   pub latest_timestamp: String,
@@ -379,6 +381,7 @@ impl From<CoreWorkloadPeriod> for WorkloadPeriod {
 /// What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
 pub struct WorkloadPeriodRule {
+  #[specta(type = super::FiniteNumber)]
   pub cpu_percent: f64,
   pub gpu_percent: f64,
   pub max_gap_minutes: u32,

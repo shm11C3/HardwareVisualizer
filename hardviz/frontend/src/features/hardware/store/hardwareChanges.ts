@@ -2,9 +2,9 @@ import { atom } from "jotai";
 import { createSharedRead } from "@/features/hardware/store/sharedRead";
 import {
   commands,
-  type HardwareChange,
-  type HardwareChangeComparisons,
-  type HardwareChanges,
+  type HardwareChange_Serialize as HardwareChange,
+  type HardwareChangeComparisons_Serialize as HardwareChangeComparisons,
+  type HardwareChanges_Serialize as HardwareChanges,
 } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 

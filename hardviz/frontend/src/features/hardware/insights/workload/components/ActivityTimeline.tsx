@@ -12,7 +12,10 @@ import {
   formatClockSpan,
 } from "@/features/hardware/insights/workload/model/formatPeriodTime";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 
 /**
  * When each application kept the machine busy, one lane per application,

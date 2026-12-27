@@ -30,7 +30,10 @@ import {
   hasRecordedLoad,
   type ThermalTimelineRow,
 } from "@/features/hardware/insights/cooling/model/thermalTimeline";
-import type { HardwareChange, TemperatureUnit } from "@/rspc/bindings";
+import type {
+  HardwareChange_Serialize as HardwareChange,
+  TemperatureUnit,
+} from "@/rspc/bindings";
 import {
   HardwareChangeLabels,
   hardwareChangeMarkerLines,

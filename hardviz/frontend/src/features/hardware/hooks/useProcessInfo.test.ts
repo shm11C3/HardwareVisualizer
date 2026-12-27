@@ -18,7 +18,10 @@ vi.mock("@/rspc/bindings", () => ({
 }));
 
 import { useProcessInfo } from "@/features/hardware/hooks/useProcessInfo";
-import { commands, type ProcessInfo } from "@/rspc/bindings";
+import {
+  commands,
+  type ProcessInfo_Serialize as ProcessInfo,
+} from "@/rspc/bindings";
 
 const getProcessListMock = vi.mocked(commands.getProcessList);
 

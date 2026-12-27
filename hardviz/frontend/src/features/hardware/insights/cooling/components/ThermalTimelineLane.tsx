@@ -47,7 +47,10 @@ import {
 } from "@/features/hardware/store/coolingReads";
 import { hardwareChangesAtom } from "@/features/hardware/store/hardwareChanges";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { FanArchiveSeries, HardwareChange } from "@/rspc/bindings";
+import type {
+  FanArchiveSeries_Serialize as FanArchiveSeries,
+  HardwareChange_Serialize as HardwareChange,
+} from "@/rspc/bindings";
 import { type LoadLaneMode, TimelineLanes } from "./TimelineLanes";
 
 // Day keys are UTC-midnight anchored (`${isoDate}T00:00:00Z`); the labels

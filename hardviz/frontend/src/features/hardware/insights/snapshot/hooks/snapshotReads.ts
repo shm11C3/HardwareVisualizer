@@ -1,6 +1,9 @@
 import type { SnapshotAxis } from "@/features/hardware/insights/model/snapshotAxis";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
-import { type ArchiveSeriesPoint, commands } from "@/rspc/bindings";
+import {
+  type ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  commands,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /** Each bucket's average of the archived minutes on `axis`. */

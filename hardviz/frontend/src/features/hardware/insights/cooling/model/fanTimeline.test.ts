@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { CoolingFanTrendSeries, FanArchiveSeries } from "@/rspc/bindings";
+import type {
+  CoolingFanTrendSeries,
+  FanArchiveSeries_Serialize as FanArchiveSeries,
+} from "@/rspc/bindings";
 import {
   buildFanLaneRows,
   computeFanDomain,

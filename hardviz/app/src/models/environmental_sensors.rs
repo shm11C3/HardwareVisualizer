@@ -34,6 +34,7 @@ pub struct AmbientSensorCandidate {
   /// owners tend to name them by.
   pub short_id: String,
   /// The latest reading, already in `temperature_unit`.
+  #[specta(type = super::FiniteNumber)]
   pub temperature: f32,
   /// The unit `temperature` is expressed in - the user's preference,
   /// applied at the App boundary like every other temperature shown.

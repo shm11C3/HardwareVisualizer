@@ -50,7 +50,7 @@ export const NeedRestart = ({
               {t("pages.settings.insights.needRestart.cancel")}
             </AlertDialogCancel>
           )}
-          <AlertDialogAction onClick={commands.restartApp}>
+          <AlertDialogAction onClick={() => commands.restartApp()}>
             {t("pages.settings.insights.needRestart.restart")}
           </AlertDialogAction>
         </AlertDialogFooter>

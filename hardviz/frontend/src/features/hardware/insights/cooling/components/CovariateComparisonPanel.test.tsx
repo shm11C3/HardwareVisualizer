@@ -8,7 +8,7 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  CoolingCovariateComparison,
+  CoolingCovariateComparison_Serialize as CoolingCovariateComparison,
   TemperatureUnit,
 } from "@/rspc/bindings";
 import type { EstablishedCovariateComparison } from "../model/covariateComparison";

@@ -24,7 +24,6 @@ use tauri::{Manager, command};
 /// `gpu_usage` is `None`. The GPU refresh is slow, so the work runs off the
 /// main thread.
 #[command]
-#[specta::specta]
 pub async fn get_process_list(
   app: tauri::AppHandle,
   include_gpu: bool,
@@ -61,13 +60,11 @@ pub async fn get_process_list(
 /// - return: `i32` overall CPU usage (%)
 ///
 #[command]
-#[specta::specta]
 pub fn get_cpu_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> i32 {
   state.current_cpu_usage_overall()
 }
 
 #[command]
-#[specta::specta]
 pub async fn get_cpu_detail_temperatures(
   state: tauri::State<'_, settings::AppState>,
 ) -> Result<models::hardware::CpuDetailTemperatures, String> {
@@ -79,7 +76,6 @@ pub async fn get_cpu_detail_temperatures(
 }
 
 #[command]
-#[specta::specta]
 pub fn get_processors_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> Vec<f32> {
   state.current_cpu_usage_per_processor()
 }
@@ -88,7 +84,6 @@ pub fn get_processors_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> Vec<f
 /// ## Get system information
 ///
 #[command]
-#[specta::specta]
 pub async fn get_hardware_info(
   state: tauri::State<'_, Arc<HistoryStore>>,
   report_evidence: tauri::State<'_, ReportEvidenceCache>,
@@ -101,7 +96,6 @@ pub async fn get_hardware_info(
 }
 
 #[command]
-#[specta::specta]
 pub async fn get_hardware_compatibility_report(
   app: tauri::AppHandle,
   report_evidence: tauri::State<'_, ReportEvidenceCache>,
@@ -117,7 +111,6 @@ pub async fn get_hardware_compatibility_report(
 }
 
 #[command]
-#[specta::specta]
 pub async fn save_hardware_compatibility_report(
   window: tauri::WebviewWindow,
   report: String,
@@ -127,7 +120,6 @@ pub async fn save_hardware_compatibility_report(
 
 /// Load detailed memory information and any temperature attributed to a DIMM.
 #[command]
-#[specta::specta]
 pub async fn get_memory_info_detail(
   state: tauri::State<'_, settings::AppState>,
 ) -> Result<models::hardware::MemoryDetails, String> {
@@ -144,7 +136,6 @@ pub async fn get_memory_info_detail(
 /// - return: `i32` Memory usage (%)
 ///
 #[command]
-#[specta::specta]
 pub fn get_memory_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> i32 {
   state.current_memory_usage_percent()
 }
@@ -156,7 +147,6 @@ pub fn get_memory_usage(state: tauri::State<'_, Arc<HistoryStore>>) -> i32 {
 /// identifier (e.g. "NVAPI", "ADL", "PDH", "DRM (AMD)", "IOKit").
 ///
 #[command]
-#[specta::specta]
 pub async fn get_gpu_usage() -> Result<models::hardware::GpuUsageResult, String> {
   use crate::services::gpu_service;
 
@@ -169,7 +159,6 @@ pub async fn get_gpu_usage() -> Result<models::hardware::GpuUsageResult, String>
 /// ## Get GPU temperature
 ///
 #[command]
-#[specta::specta]
 pub async fn get_gpu_temperature(
   state: tauri::State<'_, settings::AppState>,
 ) -> Result<Vec<models::hardware::NameValue>, String> {
@@ -193,7 +182,6 @@ pub async fn get_gpu_temperature(
 /// return `Ok(None)` instead of failing.
 ///
 #[command]
-#[specta::specta]
 pub async fn get_gpu_memory_usage()
 -> Result<Option<models::hardware::GpuMemoryUsage>, String> {
   use crate::services::gpu_service;
@@ -210,7 +198,6 @@ pub async fn get_gpu_memory_usage()
 /// - param seconds: `u32` Number of seconds to retrieve
 ///
 #[command]
-#[specta::specta]
 pub fn get_cpu_usage_history(
   state: tauri::State<'_, Arc<HistoryStore>>,
   seconds: u32,
@@ -225,7 +212,6 @@ pub fn get_cpu_usage_history(
 /// - param seconds: `u32` Number of seconds to retrieve
 ///
 #[command]
-#[specta::specta]
 pub fn get_memory_usage_history(
   state: tauri::State<'_, Arc<HistoryStore>>,
   seconds: u32,
@@ -241,7 +227,6 @@ pub fn get_memory_usage_history(
 /// - param seconds: `u32` Number of seconds to retrieve
 ///
 #[command]
-#[specta::specta]
 pub fn get_gpu_usage_history(
   state: tauri::State<'_, Arc<HistoryStore>>,
   gpu_id: String,
@@ -254,7 +239,6 @@ pub fn get_gpu_usage_history(
 /// ## Get network information
 ///
 #[command]
-#[specta::specta]
 pub async fn get_network_info() -> Result<Vec<NetworkInfo>, BackendError> {
   use crate::services::network_service;
 
@@ -286,7 +270,6 @@ where
 /// not read temperatures, fan counters, voltages, or any hardware-monitor data.
 ///
 #[command]
-#[specta::specta]
 pub async fn get_super_io_chip_id_diagnostics()
 -> Result<models::hardware::SuperIoChipIdDiagnostics, String> {
   use crate::services::hardware_service;
@@ -302,7 +285,6 @@ pub async fn get_super_io_chip_id_diagnostics()
 /// ## Get latest Storage Health records for the dashboard
 ///
 #[command]
-#[specta::specta]
 pub async fn get_storage_health_latest_records(
   app: tauri::AppHandle,
   report_evidence: tauri::State<'_, ReportEvidenceCache>,
@@ -324,7 +306,6 @@ pub async fn get_storage_health_latest_records(
 /// Storage Insight's daily Storage Health Records for the last `period_days`
 /// local dates including today, one history per device, inactive devices included.
 #[command]
-#[specta::specta]
 pub async fn get_storage_health_history(
   app: tauri::AppHandle,
   period_days: u32,
@@ -342,7 +323,6 @@ pub async fn get_storage_health_history(
 
 /// Storage Insight's volume capacity history for the last `period_days`: samples up to 30 days, daily records beyond. Native-only (ADR 0030), so the answer may be `needsNativeDatabase`.
 #[command]
-#[specta::specta]
 pub async fn get_volume_capacity_history(
   app: tauri::AppHandle,
   period_days: u32,
@@ -368,7 +348,6 @@ pub async fn get_volume_capacity_history(
 /// native read path (displays fall back to the daily records).
 ///
 #[command]
-#[specta::specta]
 pub async fn get_live_storage_health(
   state: tauri::State<'_, settings::AppState>,
   workers: tauri::State<'_, crate::workers::WorkersState>,
@@ -388,7 +367,6 @@ pub async fn get_live_storage_health(
 
 /// Live External Sensor Device readings with temperatures in the user's unit. Calls within one second of the previous read return that read, and nothing is persisted.
 #[command]
-#[specta::specta]
 pub async fn get_external_sensor_devices(
   state: tauri::State<'_, settings::AppState>,
   workers: tauri::State<'_, crate::workers::WorkersState>,
@@ -416,7 +394,6 @@ pub async fn get_external_sensor_devices(
 /// for the dashboard.
 ///
 #[command]
-#[specta::specta]
 pub async fn refresh_storage_devices(
   app: tauri::AppHandle,
   state: tauri::State<'_, settings::AppState>,
@@ -475,7 +452,6 @@ pub async fn refresh_storage_devices(
 /// ## Get an aggregated CPU/RAM archive series
 ///
 #[command]
-#[specta::specta]
 pub async fn get_data_archive_series(
   app: tauri::AppHandle,
   hardware_type: DataArchiveHardwareType,
@@ -508,7 +484,6 @@ pub async fn get_data_archive_series(
 /// ## Get an aggregated GPU archive series
 ///
 #[command]
-#[specta::specta]
 #[allow(clippy::too_many_arguments)]
 pub async fn get_gpu_archive_series(
   app: tauri::AppHandle,
@@ -550,7 +525,6 @@ pub async fn get_gpu_archive_series(
 // tauri-specta renders a blank `///` line as a trailing-space `" * "` in
 // the generated `bindings.ts`, which fails CI's `git diff --check`.
 #[command]
-#[specta::specta]
 pub async fn get_fan_archive_series(
   app: tauri::AppHandle,
   start: String,
@@ -589,7 +563,6 @@ pub async fn get_fan_archive_series(
 // trailing-space `" * "` in the generated `bindings.ts`, which fails CI's
 // `git diff --check`.
 #[command]
-#[specta::specta]
 pub async fn get_ambient_archive_series(
   app: tauri::AppHandle,
   start: String,
@@ -619,7 +592,6 @@ pub async fn get_ambient_archive_series(
 /// ## Get archived process stats for a period ending at `end_at`
 ///
 #[command]
-#[specta::specta]
 pub async fn get_process_stats(
   app: tauri::AppHandle,
   period: u32,
@@ -642,7 +614,6 @@ pub async fn get_process_stats(
 /// ## Get archived per-process GPU usage for a period ending at `end_at`
 ///
 #[command]
-#[specta::specta]
 pub async fn get_process_gpu_stats(
   app: tauri::AppHandle,
   period: u32,
@@ -676,7 +647,6 @@ fn process_stats_window(period: u32, end_at: &str) -> Result<(String, String), S
 /// ## Get archived process stats between two timestamps
 ///
 #[command]
-#[specta::specta]
 pub async fn get_process_stats_in_period(
   app: tauri::AppHandle,
   start: String,
@@ -700,7 +670,6 @@ pub async fn get_process_stats_in_period(
 /// ## Get the Workload Periods between two timestamps
 ///
 #[command]
-#[specta::specta]
 pub async fn get_workload_periods(
   app: tauri::AppHandle,
   start: String,
@@ -722,7 +691,6 @@ pub async fn get_workload_periods(
 /// ## Get GPU names that have archive records
 ///
 #[command]
-#[specta::specta]
 pub async fn get_gpu_archive_names(app: tauri::AppHandle) -> Result<Vec<String>, String> {
   use crate::app::database_availability::ensure_database_available;
   use crate::services::archive_history_service;

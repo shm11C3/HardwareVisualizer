@@ -2,7 +2,10 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import type { BurnInShiftMode, ClientSettings } from "@/rspc/bindings";
+import type {
+  BurnInShiftMode,
+  ClientSettings_Serialize as ClientSettings,
+} from "@/rspc/bindings";
 
 export const BurnInShiftModeRadio = ({
   settings,

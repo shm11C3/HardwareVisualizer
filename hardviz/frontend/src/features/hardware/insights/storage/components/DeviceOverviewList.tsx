@@ -8,7 +8,7 @@ import {
   wearDomain,
 } from "@/features/hardware/insights/storage/model/storageHistory";
 import { cn } from "@/lib/utils";
-import type { StorageHealthDeviceHistory } from "@/rspc/bindings";
+import type { StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory } from "@/rspc/bindings";
 import { DeviceHistoryDetail, formatSignalValue } from "./DeviceHistoryDetail";
 
 /** The wear sparkline's colour, the detail chart's `--chart-1` blue. */

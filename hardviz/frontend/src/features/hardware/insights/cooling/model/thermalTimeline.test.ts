@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
-  CoolingBandTemperature,
-  CoolingDailyTrendPoint,
+  CoolingBandTemperature_Serialize as CoolingBandTemperature,
+  CoolingDailyTrendPoint_Serialize as CoolingDailyTrendPoint,
 } from "@/rspc/bindings";
 import {
   type ArchiveTimelineSeries,

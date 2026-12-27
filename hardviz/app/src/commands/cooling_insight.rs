@@ -22,7 +22,6 @@ use tauri::command;
 /// ## Get the long-range cooling trend (90-day / 1-year)
 ///
 #[command]
-#[specta::specta]
 pub async fn get_cooling_trend(
   app: tauri::AppHandle,
   days: u32,
@@ -40,7 +39,6 @@ pub async fn get_cooling_trend(
 /// ## Get the long-range per-fan speed trend (90-day / 1-year)
 ///
 #[command]
-#[specta::specta]
 pub async fn get_cooling_fan_trend(
   app: tauri::AppHandle,
   days: u32,
@@ -58,7 +56,6 @@ pub async fn get_cooling_fan_trend(
 /// ## Get the per-load-band baseline-vs-recent cooling comparison
 ///
 #[command]
-#[specta::specta]
 pub async fn get_cooling_band_comparison(
   app: tauri::AppHandle,
 ) -> Result<CoolingBandComparison, String> {
@@ -75,7 +72,6 @@ pub async fn get_cooling_band_comparison(
 /// ## Get the idle cooling baseline delta and its observation state
 ///
 #[command]
-#[specta::specta]
 pub async fn get_cooling_baseline_delta(
   app: tauri::AppHandle,
 ) -> Result<CoolingBaselineDelta, String> {
@@ -95,7 +91,6 @@ pub async fn get_cooling_baseline_delta(
 /// clamps it to the range the hourly rollup can answer for.
 ///
 #[command]
-#[specta::specta]
 pub async fn get_cooling_load_temperature_explorer(
   app: tauri::AppHandle,
   recent_days: u32,
@@ -111,7 +106,6 @@ pub async fn get_cooling_load_temperature_explorer(
 
 /// Get the co-variate comparison of the Thermal Delta windows for `band` - which archived factors moved with the Thermal Delta and which stayed within range, with each window's ΔT-per-watt fit (#2068). `band` is the CPU-load band the observation strip compares under; the windows, the comparability gate, and every judgement are Core's.
 #[command]
-#[specta::specta]
 pub async fn get_cooling_covariate_comparison(
   app: tauri::AppHandle,
   band: CoolingLoadBand,
@@ -127,7 +121,6 @@ pub async fn get_cooling_covariate_comparison(
 
 /// Get every Baseline Period up to today (#2544), oldest first: the date of the Hardware Change that started it, or null for the period before the first change, and the cooling baseline it pinned, or null while it has none. The last one is the current period, the one every comparison reads.
 #[command]
-#[specta::specta]
 pub async fn get_cooling_baseline_periods(
   app: tauri::AppHandle,
 ) -> Result<Vec<CoolingBaselinePeriod>, String> {
@@ -140,7 +133,6 @@ pub async fn get_cooling_baseline_periods(
 
 /// Get every Hardware Change (#2543), oldest first, with the dates a new one can be recorded for, or `needsNativeDatabase` while the native database is not in use.
 #[command]
-#[specta::specta]
 pub async fn get_hardware_changes(
   app: tauri::AppHandle,
 ) -> Result<HardwareChanges, String> {
@@ -153,7 +145,6 @@ pub async fn get_hardware_changes(
 
 /// Get every Hardware Change's before/after comparison (#2543), oldest change first: per CPU-load band, the last recorded days before the change against the first recorded days after it, or `needsNativeDatabase` while the native database is not in use. The windows, the comparability gates, and the ambient-source rule are Core's.
 #[command]
-#[specta::specta]
 pub async fn get_hardware_change_comparisons(
   app: tauri::AppHandle,
 ) -> Result<HardwareChangeComparisons, String> {
@@ -166,7 +157,6 @@ pub async fn get_hardware_change_comparisons(
 
 /// Record a Hardware Change. On a date that already has one, the parts are added to it and the note replaces its note.
 #[command]
-#[specta::specta]
 pub async fn record_hardware_change(
   app: tauri::AppHandle,
   change: HardwareChange,
@@ -186,7 +176,6 @@ pub async fn record_hardware_change(
 
 /// Replace the Hardware Change recorded on `originalDate` with `change`, which may move it to a date that has no record.
 #[command]
-#[specta::specta]
 pub async fn update_hardware_change(
   app: tauri::AppHandle,
   original_date: String,
@@ -209,7 +198,6 @@ pub async fn update_hardware_change(
 
 /// Delete the Hardware Change recorded on `date`.
 #[command]
-#[specta::specta]
 pub async fn delete_hardware_change(
   app: tauri::AppHandle,
   date: String,
