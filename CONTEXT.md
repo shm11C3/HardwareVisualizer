@@ -140,6 +140,12 @@ uncertainty and competing explanations; detecting a limit signal alone does
 not establish the impact on the goal.
 _Avoid_: Root cause, confirmed fault, upgrade recommendation
 
+**Certainty Level**:
+How far Performance Evidence supports the answer about a performance limitation:
+confirmed, likely, possible or indeterminate. The kind of evidence decides it.
+Only a Run Comparison can lead to confirmed.
+_Avoid_: Confidence score, probability, accuracy percentage
+
 **Run Comparison**:
 An evaluation of equivalent Analysis Runs under a recorded baseline and one
 user-controlled change, comparing the observed outcome and its variability
