@@ -159,6 +159,155 @@ the result it asks users to improve. Detailed test procedures, candidate
 thresholds and evidence matrices belong in #3215 and the eventual verification
 artifacts, rather than in this concept document.
 
+## Analysis logic for the frame rate goal (proposed)
+
+This section covers one Analysis Goal: why an application misses its target
+frame rate. Nothing here is implemented. The measurements behind it are in
+[#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113089684).
+
+Correct frame times do not make a correct diagnosis. In controlled loads, CPU
+work, waiting for another thread, and two kinds of frame cap gave the same frame
+values. The rules below therefore say what each value proves, what it does not
+prove, and when the answer is that the cause cannot be determined.
+
+### From observation to answer
+
+1. **Check that the run can answer the question.** If it cannot, stop here and
+   say what is missing.
+2. **Describe the outcome.** The target frame rate gives a budget for each
+   frame. The run meets it, misses it in most frames, or misses it in some.
+3. **State the facts** for the slow frames, and for the ordinary frames of the
+   same run.
+4. **Judge each hypothesis** as supported, contradicted or not testable. Missing
+   evidence makes it not testable, never contradicted. Every hypothesis is
+   judged, so more than one can be supported.
+5. **Offer the experiment** that best separates the hypotheses that remain.
+6. **Compare runs** after the change. Only this step can show that a change
+   helped.
+
+When only some frames miss the budget, a hypothesis needs a contrast: its facts
+must be clearly more common in the slow frames than in the ordinary ones. A
+condition that is present all the time does not explain an occasional spike.
+
+### What each observation proves
+
+| Observation | Proves | Does not prove |
+| --- | --- | --- |
+| GPU busy for nearly the whole frame | The GPU had no free time in that frame | That the work belonged to this application. Another program's work raises the value too |
+| GPU busy for a small part of the frame | Something other than GPU work held the frame back | That the CPU was the limit |
+| Long time before `Present` (`CPUBusy`) | The application had not presented yet | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included |
+| Long time inside `Present` (`CPUWait`) | The application was held in `Present` | Whether the GPU queue, VSync or a cap held it |
+| Zero for every GPU value | Nothing. PresentMon writes zero when it saw no GPU work | An idle GPU |
+| Render thread running | The thread occupied a logical processor | Useful work. A cap or a driver can busy-wait |
+| Render thread waiting | The thread could not continue | The reason. The thread that woke it is a separate observation |
+| Render thread ready but not running | It waited for a processor | Which program should be closed |
+| Low total CPU usage | Nothing about this frame | Spare capacity. One thread can be the limit |
+| A thermal or power limit signal | The device limited itself | An effect on the frame rate |
+
+Never subtract GPU busy time from frame time and call the rest CPU time.
+
+### Hypotheses
+
+Each hypothesis needs all of its evidence in the slow frames. Evidence against
+it is always shown, even when the hypothesis is supported.
+
+| Hypothesis | Needs | Evidence against it | Easily confused with | Experiment |
+| --- | --- | --- | --- | --- |
+| **GPU work of this application** | GPU busy for nearly the whole frame, and little GPU work from other programs | Substantial GPU work from another program | Shared GPU | Lower the rendering resolution. Frame time should fall |
+| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the slow frames | GPU work of this application | Close the other program |
+| **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Lower the rendering resolution. Frame time should not change. Then lower a setting that costs CPU time |
+| **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync |
+| **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | Ready time equally long in ordinary frames | CPU work of one thread | Close the program that ran instead |
+| **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | Any other wait | Depends on the request |
+
+- **Limit signals are not hypotheses.** A thermal or power limit is added to a
+  supported GPU or CPU work hypothesis when it affects that device in the same
+  interval. Alone, it is only an observation.
+- **Without scheduler evidence**, the CPU work, processor and storage hypotheses
+  are not testable. The result says only that the application spent the time
+  before `Present`, for an unknown reason. It is not reported as a CPU limit.
+- **A wait without a known reason** stays "waiting, reason unknown".
+
+### When the result is indeterminate
+
+An indeterminate result is a normal answer. It names the reason and what would
+resolve it. The result is indeterminate when:
+
+- events were lost in the interval, or the loss is unknown
+- generated frames cannot be told apart, so the application's frame rate is
+  unknown
+- values that a hypothesis needs are missing
+- GPU busy time lies between "nearly the whole frame" and "a small part". The
+  saved MSFS 2024 and Cities: Skylines II recordings all lie there
+- the application draws to several swap chains and the main one is unclear
+- there are too few slow frames, or the scene changed during the run
+- supported hypotheses remain that the evidence cannot separate. All of them are
+  shown, with the experiment that separates them
+
+An indeterminate result still offers an experiment when one could help. Lowering
+the rendering resolution, for example, needs no scheduler evidence.
+
+### What the user sees
+
+The answer keeps the steps apart, so that the user can check it. Example values:
+
+> **Target:** 60 fps. **Measured:** 45 fps. Most frames missed the budget.
+>
+> **Observed:** The GPU was free for 70% of each slow frame. One thread of the
+> game was running for 96% of it.
+>
+> **Possible limit:** CPU work of one thread.
+>
+> **Also possible:** A frame cap that busy-waits. These measurements cannot tell
+> it from CPU work.
+>
+> **Try next:** Lower only the rendering resolution and record again. If the frame
+> rate stays the same, GPU work is unlikely to be the limit.
+
+It contains no confidence percentage, no share of blame between devices, and no
+advice to buy hardware.
+
+### Evidence that a run must keep
+
+- The values of every frame, not only averages, with missing values kept apart
+  from zero
+- Running, ready and waiting intervals of the render thread and of the threads
+  that wake it
+- GPU work of other programs in the same intervals. Its source and time
+  resolution are not selected yet
+- Frame cap, VSync, frame generation, rendering resolution and refresh rate. Most
+  of these can only come from the user, and are marked as entered by the user
+- The version of the rules, so that an old result is not read with new rules
+
+### Verifying the diagnosis
+
+Measurement accuracy and diagnostic accuracy are verified separately. The second
+one needs cases whose cause is known without using these rules:
+
+- **Artificial loads** that are built with one cause, such as the ones above
+- **Real games with one imposed limit**, such as a cap, a much higher rendering
+  resolution, or a second program that loads the GPU or the CPU
+- **Cases without a limit**, where the target is met
+
+For each cause, report three rates together: correct, wrong and indeterminate. A
+correct rate alone hides both guessing and refusing to answer. A wrong diagnosis
+counts as worse than an indeterminate one, because the user acts on it.
+
+- Choose thresholds on one set of cases and report the rates on another, with
+  different games and hardware. Freeze the rules in between.
+- Count runs, not frames. Frames of one run resemble each other.
+- Always include the pairs that are easily confused.
+
+### Open questions
+
+- Which wrong rate is acceptable for release, for each cause
+- How to find the render thread, and how far to follow the threads that wake it
+- How to measure another program's GPU work at a useful time resolution
+- What counts as "nearly the whole frame", "a small part" and "clearly more
+  common"
+- Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
+  PresentMon has less information about the last two
+
 ## Windows capture (proposed)
 
 These details implement
