@@ -97,7 +97,7 @@ npm run tauri build
 If there are errors in linting, formatting, or tests, the PR cannot be merged.  
 Run these before opening a PR:
 
-For JavaScript/TypeScript:
+For JavaScript/TypeScript, YAML, and Markdown (Biome skips Markdown written for AI agents):
 
 ```bash
 npm run lint
