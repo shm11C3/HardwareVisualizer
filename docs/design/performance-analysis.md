@@ -242,16 +242,21 @@ arise.
 | **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall |
 | **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync. The frame rate should rise |
 | **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread | Close the program that ran instead |
-| **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | Any other wait | Depends on the request |
+| **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | A wait without a known reason | Depends on the request |
 
 - **Limit signals are not hypotheses.** A thermal or power limit is added to a
   supported GPU or CPU work hypothesis when it affects that device in the same
   interval. Alone, it is only an observation.
 - **Without scheduler evidence**, the CPU work, processor and storage hypotheses
-  are undecided. The result still says how much of the frame passed before
+  cannot be supported. They are contradicted when the GPU was clearly not free, and
+  undecided otherwise. The result still says how much of the frame passed before
   `Present` and how much inside it, as measured. Neither part is reported as a CPU
   limit.
-- **A wait without a known reason** stays "waiting, reason unknown".
+- **A wait without a known reason** stays "waiting, reason unknown". It is not a
+  hypothesis, but it can remain as a cause. When storage requests or page reads
+  explain only part of the wait in the slow frames, that hypothesis is at most
+  possible, and the unknown wait is named beside it. When they explain nearly all of
+  it, the unknown wait is ruled out.
 
 ### From judgement to certainty
 
