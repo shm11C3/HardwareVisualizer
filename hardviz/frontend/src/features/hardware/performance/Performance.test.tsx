@@ -682,7 +682,7 @@ describe("Performance", () => {
     );
   });
 
-  it("names why the selected GPU's clocks are limited", () => {
+  it("names a clock limit of the selected GPU only when it is worth attention", () => {
     const store = createStore();
     store.set(
       gpuUsageHistoriesAtom,
@@ -691,10 +691,26 @@ describe("Performance", () => {
     store.set(
       gpuClockLimitsMapAtom,
       liveMap({
-        "nvapi:1": { reasons: ["powerLimit", "thermal"], support: "supported" },
-        "nvapi:2": { reasons: [], support: "supported" },
+        "nvapi:1": {
+          reasons: [
+            "powerLimit",
+            "thermal",
+            "hardwareSlowdown",
+            "voltageReliability",
+          ],
+          support: "supported",
+        },
+        "nvapi:2": {
+          reasons: [
+            "voltageReliability",
+            "clockSetting",
+            "syncBoost",
+            "idle",
+            "other",
+          ],
+          support: "supported",
+        },
         "pci:3:0:0": { reasons: [], support: "unsupported" },
-        "nvapi:4": { reasons: [], support: "unknown" },
       }),
     );
     const select = (id: string) =>
@@ -709,17 +725,14 @@ describe("Performance", () => {
 
     const gpu = screen.getByTestId("performance-metric-gpu");
     expect(gpu).toHaveTextContent(
-      /gpuClockLimit .*gpuClockLimitReasons\.powerLimit, .*gpuClockLimitReasons\.thermal/,
+      /gpuClockLimit .*gpuClockLimitReasons\.powerLimit, .*gpuClockLimitReasons\.thermal, .*gpuClockLimitReasons\.hardwareSlowdown/,
     );
+    expect(gpu).not.toHaveTextContent(/voltageReliability/);
 
     act(() => select("nvapi:2"));
-    expect(gpu).toHaveTextContent("substats.gpuClockLimitNone");
+    expect(gpu).not.toHaveTextContent(/gpuClockLimit/);
 
     act(() => select("pci:3:0:0"));
-    expect(gpu).toHaveTextContent("substats.gpuClockLimitUnsupported");
-
-    act(() => store.set(gpuUsageHistoriesAtom, liveMap({ "nvapi:4": [1] })));
-    act(() => select("nvapi:4"));
     expect(gpu).not.toHaveTextContent(/gpuClockLimit/);
   });
 
