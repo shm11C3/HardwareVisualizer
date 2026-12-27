@@ -231,6 +231,21 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(
       screen.getByText("databaseConversionPrompt.space.insufficient"),
     ).toBeInTheDocument();
+
+    // The user frees space and returns to the window.
+    mockGetSpace.mockResolvedValue({
+      status: "ok",
+      data: { requiredBytes: 3 * 1024 ** 3, availableBytes: 5 * 1024 ** 3 },
+    });
+    fireEvent.focus(window);
+    expect(
+      await screen.findByText(
+        "databaseConversionPrompt.space.summary:3 GB:5 GB",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("databaseConversionPrompt.space.insufficient"),
+    ).not.toBeInTheDocument();
   });
 
   it("says so when the space needed could not be read", async () => {

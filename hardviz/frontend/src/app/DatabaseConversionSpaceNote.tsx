@@ -32,9 +32,13 @@ export const DatabaseConversionSpaceNote = () => {
       }
       if (!isCancelled) setRead(next);
     };
-    void load();
+    const refresh = () => void load();
+    refresh();
+    // The user may leave to free disk space and come back.
+    window.addEventListener("focus", refresh);
     return () => {
       isCancelled = true;
+      window.removeEventListener("focus", refresh);
     };
   }, []);
 
