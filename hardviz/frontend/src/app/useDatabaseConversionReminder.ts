@@ -41,7 +41,8 @@ export const useDatabaseConversionReminder = () => {
       DATABASE_CONVERSION_REMINDER_STORE_KEY,
       null,
     );
-  // Held apart from the store so a failed write cannot reopen the reminder.
+  // Held apart from the store so a failed write cannot reopen the reminder at
+  // once. The weekly reminder still applies to it.
   const [answered, setAnswered] = useState<DatabaseConversionReminder | null>(
     null,
   );

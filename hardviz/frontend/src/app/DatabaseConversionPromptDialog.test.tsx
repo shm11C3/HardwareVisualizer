@@ -257,6 +257,44 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(
       await screen.findByText("databaseConversionPrompt.space.failed"),
     ).toBeInTheDocument();
+
+    mockGetSpace.mockResolvedValue({
+      status: "ok",
+      data: { requiredBytes: 3 * 1024 ** 3, availableBytes: 5 * 1024 ** 3 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "shared.retry" }));
+    expect(
+      await screen.findByText(
+        "databaseConversionPrompt.space.summary:3 GB:5 GB",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the newest space figures when an older read finishes later", async () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    const space = (available: number) => ({
+      status: "ok",
+      data: {
+        requiredBytes: 3 * 1024 ** 3,
+        availableBytes: available * 1024 ** 3,
+      },
+    });
+    let finishFirst: (value: unknown) => void = () => {};
+    mockGetSpace
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(space(1));
+    render(<DatabaseConversionPromptDialog />);
+    fireEvent.focus(window);
+    await screen.findByText("databaseConversionPrompt.space.summary:3 GB:1 GB");
+
+    await act(async () => finishFirst(space(5)));
+    expect(
+      screen.getByText("databaseConversionPrompt.space.summary:3 GB:1 GB"),
+    ).toBeInTheDocument();
   });
 
   it("reports when the startup prompt opens and closes", () => {
