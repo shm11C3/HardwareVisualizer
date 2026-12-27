@@ -79,13 +79,17 @@ Separate the meaning of a measurement from the strength of a diagnosis.
 
 - **Observed:** a provider reported an event, duration, reading or outcome,
   with an identified workload/device, timebase, scope and coverage.
-- **Supported hypothesis:** the relevant observation is attributable to the
-  workload and relates to a measured symptom or goal; competing explanations
-  and missing evidence are visible.
-- **Experimentally supported:** equivalent repeated runs with one
-  user-controlled change show a change in the outcome beyond observed run
-  variability. This supports the intervention in that tested context rather
-  than proving universal causality.
+
+An answer about the cause has one of four certainty levels. The evidence decides
+the level, not a score:
+
+- **Confirmed:** equivalent repeated runs with one user-controlled change show a
+  change in the outcome beyond observed run variability. This confirms the effect
+  in that tested context rather than proving universal causality.
+- **Likely:** the evidence supports a hypothesis and rules out the causes it is
+  easily confused with.
+- **Possible:** the evidence supports a hypothesis, but another cause remains that
+  it cannot rule out. All of them are shown.
 - **Indeterminate:** the evidence is unavailable, incomplete, ambiguous or
   cannot be associated with the outcome. Preserve any trustworthy
   observations without manufacturing an explanation.
@@ -178,12 +182,17 @@ prove, and when the answer is that the cause cannot be determined.
    frame. The run meets it, misses it in most frames, or misses it in some.
 3. **State the facts** for the slow frames, and for the ordinary frames of the
    same run.
-4. **Judge each hypothesis** as supported, contradicted or not testable. Missing
-   evidence makes it not testable, never contradicted. Every hypothesis is
-   judged, so more than one can be supported.
-5. **Offer the experiment** that best separates the hypotheses that remain.
-6. **Compare runs** after the change. Only this step can show that a change
-   helped.
+4. **Judge each hypothesis.** Every one is judged, so more than one can be
+   supported:
+   - **Supported:** everything it needs was measured and is met.
+   - **Contradicted:** something it needs was measured and is clearly not met.
+   - **Undecided:** neither. Evidence is missing, or a value lies in between.
+5. **Give the certainty level** that follows from these judgements.
+6. **Suggest one change to try** that best separates the hypotheses that remain.
+   This is optional. The answer is complete without it, and the application never
+   changes a setting itself.
+7. **Compare runs** if the user made the change. Only this step can show that a
+   change helped, so only it can lead to "confirmed".
 
 When only some frames miss the budget, a hypothesis needs a contrast: its facts
 must be clearly more common in the slow frames than in the ordinary ones. A
@@ -219,9 +228,10 @@ it is always shown, even when the hypothesis is supported.
 The GPU work of other programs is the exception. It is known only for intervals of
 about 100 ms, so it is judged for the intervals that contain the slow frames. When
 another program did substantial GPU work in an interval that mixes slow and
-ordinary frames, the evidence cannot say which of them it delayed. Both GPU
-hypotheses then remain, and the result is indeterminate. When other programs did
-little GPU work in the interval, this problem does not arise.
+ordinary frames, the evidence cannot say which of them it delayed. GPU work of this
+application then stays undecided, so both GPU hypotheses are shown as possible.
+When other programs did little GPU work in the interval, this problem does not
+arise.
 
 | Hypothesis | Needs | Evidence against it | Easily confused with | Experiment |
 | --- | --- | --- | --- | --- |
@@ -236,35 +246,49 @@ little GPU work in the interval, this problem does not arise.
   supported GPU or CPU work hypothesis when it affects that device in the same
   interval. Alone, it is only an observation.
 - **Without scheduler evidence**, the CPU work, processor and storage hypotheses
-  are not testable. The result says only how much of the frame passed before
-  `Present` and how much inside it, as measured, with the reason unknown. Neither
-  part is reported as a CPU limit.
+  are undecided. The result still says how much of the frame passed before
+  `Present` and how much inside it, as measured. Neither part is reported as a CPU
+  limit.
 - **A wait without a known reason** stays "waiting, reason unknown".
 
-### When the result is indeterminate
+### From judgement to certainty
 
-An indeterminate result is a normal answer. It names the reason and what would
-resolve it. The result is indeterminate when:
+| Level | When |
+| --- | --- |
+| **Confirmed** | A comparison of runs shows that the change helped |
+| **Likely** | One hypothesis is supported, and those it is easily confused with are contradicted |
+| **Possible** | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
+| **Indeterminate** | No hypothesis is supported, or the run cannot be judged |
+
+"Possible" names every cause that remains. Without scheduler evidence, for example,
+frame times that cluster at a cap give "a frame cap or CPU work of constant length",
+never the cap alone.
+
+A run cannot be judged when:
 
 - events were lost in the interval, or the loss is unknown
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
-- values are missing, and without them no hypothesis is supported or the supported
-  ones cannot be separated
-- a hypothesis is supported, but the cause it is easily confused with is not
-  testable. Without scheduler evidence, for example, a frame cap cannot be told
-  from CPU work of constant length
-- GPU busy time lies between "nearly the whole frame" and "a small part". The
-  saved MSFS 2024 and Cities: Skylines II recordings all lie there
 - the application draws to several swap chains and the main one is unclear
 - there are too few slow frames, or the scene changed during the run
-- supported hypotheses remain that the evidence cannot separate. All of them are
-  shown, with the experiment that separates them
 
-An indeterminate result still offers an experiment when one could help. Lowering
-the rendering resolution, for example, needs no scheduler evidence. A shorter frame
-time points to GPU work that depends on the resolution. An unchanged one does not
-rule out other GPU work, and it cannot tell CPU work from a cap.
+A GPU busy time between "nearly the whole frame" and "a small part" leaves no
+hypothesis supported. The saved MSFS 2024 and Cities: Skylines II recordings all
+lie there. The certainty levels do not solve this. It needs evidence from scheduler
+recordings of real games.
+
+An indeterminate result is a normal answer. It names the reason and what would
+resolve it.
+
+### Asking the user to try something
+
+- **Ask before suggesting another run.** Whether a frame cap is on, for example, is
+  a question that the user may be able to answer at once.
+- **Name what the change can show.** Lowering the rendering resolution needs no
+  scheduler evidence. A shorter frame time points to GPU work that depends on the
+  resolution. An unchanged one does not rule out other GPU work, and it cannot tell
+  CPU work from a cap.
+- **Use plain words.** The screen says "try this", not "experiment".
 
 ### What the user sees
 
@@ -273,18 +297,17 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > **Target:** 60 fps. **Measured:** 45 fps. Most frames missed the budget.
 >
 > **Observed:** The GPU was busy for 30% of each slow frame, and other programs
-> hardly used it. One thread of the game was running for 96% of the frame.
+> hardly used it. One thread of the game was running for 96% of the frame. Frame
+> times stayed near 22 ms.
 >
-> **Possible limit:** CPU work of one thread.
+> **Possible causes:** CPU work of one thread, or a frame cap that busy-waits. These
+> measurements cannot tell them apart.
 >
-> **Also possible:** A frame cap that busy-waits. These measurements cannot tell
-> it from CPU work.
->
-> **Try next:** Turn off every frame cap, in the game and in the graphics driver,
+> **You can try:** Turn off every frame cap, in the game and in the graphics driver,
 > and record again. If the frame rate rises, the cap was the limit. If it stays
-> the same, CPU work is the more likely limit.
+> the same, CPU work is the likely limit.
 
-It contains no confidence percentage, no share of blame between devices, and no
+It shows the certainty level in words. It contains no confidence percentage, no share of blame between devices, and no
 advice to buy hardware.
 
 ### Evidence that a run must keep
@@ -324,6 +347,10 @@ For each cause, report three rates together: correct, wrong and indeterminate. A
 correct rate alone hides both guessing and refusing to answer. A wrong diagnosis
 counts as worse than an indeterminate one, because the user acts on it.
 
+Report the rates for each certainty level as well. "Likely" must be right more often
+than "possible", or the levels mean nothing. A "possible" answer is correct when the
+known cause is among those it names, so report how many it names too.
+
 - Choose thresholds on one set of cases and report the rates on another, with
   different games and hardware. Freeze the rules in between.
 - Count runs, not frames. Frames of one run resemble each other.
@@ -331,7 +358,7 @@ counts as worse than an indeterminate one, because the user acts on it.
 
 ### Open questions
 
-- Which wrong rate is acceptable for release, for each cause
+- Which wrong rate is acceptable for release, for each cause and certainty level
 - Whether the render thread can be found the same way in games, where many threads
   run at once, and how far to follow the threads that wake it
 - What counts as "nearly the whole frame", "a small part" and "clearly more
