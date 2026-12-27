@@ -68,6 +68,7 @@ pub use reconcile::{
 pub use runtime::{
   NativeCancellation, NativeConnectionContext, NativeDatabase, NativeDatabaseOptions,
   NativeTransactionContext, archive_unselected_native_for_rebuild,
+  archive_unselected_native_for_rebuild_blocking,
 };
 pub use schema::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,

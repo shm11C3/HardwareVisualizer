@@ -677,6 +677,9 @@ fn open_connections(
 /// second owner in this process. The operation refuses selected databases,
 /// unreadable metadata, a present marker, and a missing SQLite source. A
 /// backup is kept even if a later verification or conversion step fails.
+///
+/// App startup calls [`archive_unselected_native_for_rebuild_blocking`], since
+/// it runs before any async runtime exists.
 pub async fn archive_unselected_native_for_rebuild(
   paths: &AuthorityPaths,
 ) -> Result<PathBuf, NativeDatabaseError> {
@@ -690,7 +693,8 @@ pub async fn archive_unselected_native_for_rebuild(
   })?
 }
 
-fn archive_unselected_native_for_rebuild_blocking(
+/// The synchronous form of [`archive_unselected_native_for_rebuild`].
+pub fn archive_unselected_native_for_rebuild_blocking(
   paths: &AuthorityPaths,
 ) -> Result<PathBuf, NativeDatabaseError> {
   let parent = paths
