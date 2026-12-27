@@ -17,6 +17,7 @@ import type {
   WorkloadPeriodRule,
 } from "@/rspc/bindings";
 import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
+import { ProcessIcon } from "./ProcessIcon";
 
 /** The machine readings a card shows the peak of, when they were recorded. */
 const cardMetrics: readonly MachineMetric[] = [
@@ -29,11 +30,13 @@ const cardMetrics: readonly MachineMetric[] = [
 /** One Workload Period: what ran when, how hard, and what the machine did. */
 export const ActivityCard = ({
   period,
+  icon,
   rule,
   gpuName,
   onOpenInSnapshot,
 }: {
   period: WorkloadPeriod;
+  icon: string | undefined;
   rule: WorkloadPeriodRule;
   gpuName: string | null;
   onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
@@ -57,12 +60,7 @@ export const ActivityCard = ({
       data-testid="activity-card"
     >
       <div className="flex items-start gap-3">
-        <DriverIcon
-          className="mt-0.5 shrink-0"
-          size={24}
-          color={`rgb(${settings.lineGraphColor[driver]})`}
-          aria-hidden="true"
-        />
+        <ProcessIcon src={icon} size={24} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium" title={period.process_name}>
             {period.process_name}
@@ -75,7 +73,12 @@ export const ActivityCard = ({
               minutes: period.high_load_minutes,
             })}
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+            <DriverIcon
+              size={14}
+              color={`rgb(${settings.lineGraphColor[driver]})`}
+              aria-hidden="true"
+            />
             {t(`pages.insights.workload.driver.${driver}`)}
           </div>
         </div>

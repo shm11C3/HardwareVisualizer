@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkline } from "@/components/charts/Sparkline";
+import type { ProcessIcons } from "@/features/hardware/insights/workload/hooks/useProcessIcons";
 import { useTimelineLoad } from "@/features/hardware/insights/workload/hooks/useTimelineLoad";
 import {
   timelineTicks,
@@ -16,6 +17,7 @@ import type {
   WorkloadPeriod_Serialize as WorkloadPeriod,
   WorkloadPeriodRule,
 } from "@/rspc/bindings";
+import { ProcessIcon } from "./ProcessIcon";
 
 /**
  * When each application kept the machine busy, one lane per application,
@@ -25,10 +27,12 @@ import type {
  */
 export const ActivityTimeline = ({
   periods,
+  icons,
   rule,
   gpuName,
 }: {
   periods: WorkloadPeriod[];
+  icons: ProcessIcons;
   rule: WorkloadPeriodRule;
   gpuName: string | null;
 }) => {
@@ -77,7 +81,11 @@ export const ActivityTimeline = ({
           );
         })}
         {names.map((name) => (
-          <Lane key={name} label={name}>
+          <Lane
+            key={name}
+            label={name}
+            icon={<ProcessIcon src={icons.get(name)} size={16} />}
+          >
             {periods
               .filter((period) => period.process_name === name)
               .map((period) => {
@@ -129,16 +137,19 @@ export const ActivityTimeline = ({
 
 const Lane = ({
   label,
+  icon,
   tall = false,
   children,
 }: {
   label: string;
+  icon?: ReactNode;
   tall?: boolean;
   children: ReactNode;
 }) => (
   <div className="flex items-center">
-    <div className="w-40 shrink-0 truncate pr-3" title={label}>
-      {label}
+    <div className="flex w-40 shrink-0 items-center gap-2 pr-3" title={label}>
+      {icon}
+      <span className="truncate">{label}</span>
     </div>
     <div className={`relative min-w-0 flex-1 ${tall ? "mb-1 h-12" : "h-8"}`}>
       {children}

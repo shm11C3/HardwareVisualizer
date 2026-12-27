@@ -2,6 +2,7 @@ import { CaretDownIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { Fragment, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
+import type { ProcessIcons } from "@/features/hardware/insights/workload/hooks/useProcessIcons";
 import {
   formatDateTime,
   formatSpan,
@@ -20,6 +21,7 @@ import {
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
+import { ProcessIcon } from "./ProcessIcon";
 
 /**
  * One row per application that kept the CPU or GPU busy. Opening a row lists
@@ -28,6 +30,7 @@ import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
  */
 export const WorkloadTable = ({
   applications,
+  icons,
   metric,
   gpuName,
   sort,
@@ -35,6 +38,7 @@ export const WorkloadTable = ({
   onOpenInSnapshot,
 }: {
   applications: WorkloadApplication[];
+  icons: ProcessIcons;
   metric: MachineMetric;
   gpuName: string | null;
   sort: WorkloadSort;
@@ -131,6 +135,7 @@ export const WorkloadTable = ({
                       ) : (
                         <CaretRightIcon className="mt-0.5 shrink-0" size={16} />
                       )}
+                      <ProcessIcon src={icons.get(processName)} size={20} />
                       <span>
                         <span className="block font-medium">{processName}</span>
                         <span className="block text-xs text-muted-foreground">

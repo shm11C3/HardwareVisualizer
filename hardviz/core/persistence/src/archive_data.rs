@@ -97,6 +97,13 @@ pub struct ProcessGpuStatData {
   pub covered_seconds: f64,
 }
 
+/// The executable last seen running under a process name (native only, ADR 0030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessExecutable {
+  pub process_name: String,
+  pub path: String,
+}
+
 /// One volume's capacity at one instant, keyed by its volume id (native only,
 /// ADR 0030). The mount point is stored as the volume's display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
