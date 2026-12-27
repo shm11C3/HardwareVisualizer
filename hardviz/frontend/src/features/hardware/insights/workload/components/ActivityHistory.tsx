@@ -7,6 +7,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
+import type { ProcessIcons } from "@/features/hardware/insights/workload/hooks/useProcessIcons";
 import { groupPeriodsByDay } from "@/features/hardware/insights/workload/model/activityDay";
 import type {
   WorkloadPeriod_Serialize as WorkloadPeriod,
@@ -29,11 +30,13 @@ const formatDay = (date: number) =>
  */
 export const ActivityHistory = ({
   periods,
+  icons,
   rule,
   gpuName,
   onOpenInSnapshot,
 }: {
   periods: WorkloadPeriod[];
+  icons: ProcessIcons;
   rule: WorkloadPeriodRule;
   gpuName: string | null;
   onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
@@ -70,6 +73,7 @@ export const ActivityHistory = ({
           <AccordionContent className="space-y-4">
             <ActivityTimeline
               periods={day.periods}
+              icons={icons}
               rule={rule}
               gpuName={gpuName}
             />
@@ -78,6 +82,7 @@ export const ActivityHistory = ({
                 <ActivityCard
                   key={`${period.process_name}-${period.start}`}
                   period={period}
+                  icon={icons.get(period.process_name)}
                   rule={rule}
                   gpuName={gpuName}
                   onOpenInSnapshot={onOpenInSnapshot}

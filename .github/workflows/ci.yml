@@ -121,6 +121,8 @@ jobs:
               - 'hardviz/core/src/providers/sysinfo_provider.rs'
               - 'hardviz/core/src/models/**'
               - 'hardviz/core/src/platform/linux/gpu_archive_name.rs'
+              - 'hardviz/core/src/platform/process_executable.rs'
+              - 'hardviz/core/src/platform/windows/process_executable.rs'
               - 'hardviz/core/src/settings/**'
               - 'hardviz/core/src/storage_health.rs'
               - 'hardviz/core/src/utils/logger.rs'

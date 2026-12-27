@@ -203,6 +203,8 @@ export const commands = {
 	 * ## Get the Workload Periods between two timestamps
 	 */
 	getWorkloadPeriods: (start: string, end: string, options?: InvokeOptions) => typedError<WorkloadPeriods_Serialize, string>(__TAURI_INVOKE("get_workload_periods", { start, end }, options)),
+	/** ## Get the icons of archived processes by name, as PNG data URLs */
+	getProcessIcons: (names: string[], options?: InvokeOptions) => typedError<{ [key in string]: string }, string>(__TAURI_INVOKE("get_process_icons", { names }, options)),
 	/**
 	 * 
 	 * ## Get GPU names that have archive records
@@ -256,6 +258,10 @@ export const commands = {
 	 * preflight enforces, so a user can see it before deciding to convert.
 	 */
 	getDatabaseConversionSpace: (options?: InvokeOptions) => typedError<DatabaseConversionSpace, string>(__TAURI_INVOKE("get_database_conversion_space", undefined, options)),
+	/** The SQLite recovery copy still on disk, or `null` when there is none. */
+	getSqliteRecoveryCopy: (options?: InvokeOptions) => typedError<SqliteRecoveryCopy_Serialize | null, string>(__TAURI_INVOKE("get_sqlite_recovery_copy", undefined, options)),
+	/** Permanently delete the SQLite recovery copy. Refuses unless the native database is selected and working. */
+	removeSqliteRecoveryCopy: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("remove_sqlite_recovery_copy", undefined, options)),
 	/**
 	 * Start a conversion attempt if one is not already running. Returns
 	 * immediately; the frontend polls [`get_database_conversion_state`] for
@@ -2553,6 +2559,23 @@ export type Screen = "dashboard" | "performance" | "systemSpecifications" | "usa
 export type SensorSupport = "unknown" | "supported" | "unsupported";
 
 export type SizeUnit = "B" | "KB" | "MB" | "GB";
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy = SqliteRecoveryCopy_Serialize | SqliteRecoveryCopy_Deserialize;
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy_Deserialize = {
+	sizeBytes: number,
+	/**  Unix milliseconds of the last write to it, or `null` when unknown. */
+	lastModifiedMs?: number | null,
+};
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy_Serialize = {
+	sizeBytes: number,
+	/**  Unix milliseconds of the last write to it, or `null` when unknown. */
+	lastModifiedMs: number | null,
+};
 
 export type StorageHealthDeviceHistory = StorageHealthDeviceHistory_Serialize | StorageHealthDeviceHistory_Deserialize;
 

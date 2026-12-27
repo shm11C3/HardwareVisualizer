@@ -136,7 +136,8 @@ Removal waits for each of these, all in 1.x:
 - The "Later" path is closed: conversion is required in a 1.x release. Open;
   see the 2026-12-27 status update above.
 - An explicit **Remove recovery copy** action for the `.retired` SQLite file has
-  shipped, because v2.0.0 will no longer explain where that file came from.
+  shipped, because v2.0.0 will no longer explain where that file came from
+  ([#2195](https://github.com/shm11C3/HardwareVisualizer/issues/2195)).
 - The release process names the bridge release and protects it from deletion.
 - The two-endpoint distribution exists and has been exercised before v2.0.0:
   the old URL still resolves to the bridge release after a 2.x release is

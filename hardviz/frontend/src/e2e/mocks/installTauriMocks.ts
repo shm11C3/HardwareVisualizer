@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import {
   buildArchiveSeries,
   buildProcessGpuStats,
+  buildProcessIcons,
   buildProcessStats,
   buildWorkloadPeriods,
 } from "@/e2e/fixtures/archive";
@@ -210,6 +211,9 @@ type FixtureOverrides = {
    * `window.__E2E__.completeDatabaseConversion()` (see below), not by a
    * timer - see that helper's own documentation for why. */
   databaseConversionScenario: DatabaseConversionScenario;
+  /** `?sqliteRecoveryCopy=present|refused` reports a retired SQLite copy.
+   * `refused` makes its removal fail. */
+  sqliteRecoveryCopy: string | null;
   /** `?insightsRecording=disabled` flips the mocked `get_settings`
    * response's `hardwareArchive.enabled` to `false`, so a test can show the
    * #2136 conversion reminder appears with recording off too.
@@ -285,6 +289,7 @@ const ARCHIVE_READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_process_gpu_stats",
   "get_process_stats_in_period",
   "get_workload_periods",
+  "get_process_icons",
   "get_cooling_trend",
   "get_cooling_fan_trend",
   "get_cooling_band_comparison",
@@ -388,6 +393,9 @@ const readFixtureOverrides = (): FixtureOverrides => {
     ),
     coolingAmbientOverride: readCoolingAmbientOverride(),
     databaseConversionScenario: readDatabaseConversionScenario(),
+    sqliteRecoveryCopy: new URLSearchParams(window.location.search).get(
+      "sqliteRecoveryCopy",
+    ),
     insightsRecordingDisabled:
       new URLSearchParams(window.location.search).get("insightsRecording") ===
       "disabled",
@@ -985,6 +993,8 @@ const buildInvokeHandlers = (
     databaseConversion.current.kind !== "nativeAuthoritative"
       ? { kind: "needsNativeDatabase" }
       : buildWorkloadPeriods((args as { end: string }).end),
+  get_process_icons: (args) =>
+    buildProcessIcons((args as { names: string[] }).names),
 
   // --- cooling insight commands (#2018) ---
   get_cooling_trend: (args) =>
@@ -1079,6 +1089,24 @@ const buildInvokeHandlers = (
       default:
         return coolingBaselineDeltaFixture;
     }
+  },
+
+  // --- #2195 SQLite recovery copy ---
+  get_sqlite_recovery_copy: () =>
+    fixtureOverrides.sqliteRecoveryCopy === null
+      ? null
+      : {
+          sizeBytes: 1.2 * 1024 ** 3,
+          lastModifiedMs: Date.UTC(2026, 8, 13, 12),
+        },
+  remove_sqlite_recovery_copy: () => {
+    if (fixtureOverrides.sqliteRecoveryCopy === "refused") {
+      return Promise.reject(
+        "C:\\Users\\e2e\\AppData\\Roaming\\HardwareVisualizer\\hv-database.db.retired: The process cannot access the file because it is being used by another process. (os error 32)",
+      );
+    }
+    fixtureOverrides.sqliteRecoveryCopy = null;
+    return null;
   },
 
   // --- #2136 native database conversion ---

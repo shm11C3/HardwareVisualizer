@@ -24,7 +24,7 @@ use hardviz_persistence::database::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 9;
+pub const NATIVE_SCHEMA_VERSION: u32 = 10;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -141,6 +141,7 @@ pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
   "cooling_period_baseline",
   "cooling_period_delta_baseline",
   "PROCESS_GPU_COVERAGE",
+  "process_executables",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -214,6 +215,11 @@ pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 8,
     to: 9,
     sql: GPU_ARCHIVE_CLOCKS_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 9,
+    to: 10,
+    sql: PROCESS_EXECUTABLES_SQL,
   },
 ];
 
@@ -363,6 +369,21 @@ ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN core_clock_min BIGINT;
 ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_avg BIGINT;
 ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_max BIGINT;
 ALTER TABLE GPU_DATA_ARCHIVE ADD COLUMN memory_clock_min BIGINT;
+";
+
+/// Version 10 (#3283): the executable path last seen for each archived process name, so
+/// Workload Periods can show the icon of a program that no longer runs.
+///
+/// One row per name, written by the archive cycle that records the process and
+/// only when the path changed; two programs that share a name share the row. The
+/// path can hold the user name, so it stays in this local file and is not
+/// logged. A row is deleted once `PROCESS_STATS` holds no record of its name.
+/// The table has no `id`, so it needs no identity.
+const PROCESS_EXECUTABLES_SQL: &str = "
+CREATE TABLE process_executables (
+  process_name VARCHAR PRIMARY KEY,
+  path VARCHAR NOT NULL
+);
 ";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {

@@ -288,3 +288,17 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
     ].map(withRecordedMinutes),
   };
 };
+
+const fixtureIcon = (color: string) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="${color}"/><circle cx="12" cy="12" r="5" fill="white"/></svg>`,
+  )}`;
+
+/** Icons for two of the fixture applications; the others have none recorded. */
+export const buildProcessIcons = (names: string[]): Record<string, string> =>
+  Object.fromEntries(
+    [
+      ["fixture-game", fixtureIcon("#7c3aed")],
+      ["javaw.exe", fixtureIcon("#ea580c")],
+    ].filter(([name]) => names.includes(name)),
+  );
