@@ -79,13 +79,13 @@ must retain their exact requested range.
 Migration preserves the existing identity contract rather than repairing or
 inventing history:
 
-| Record family | Existing archived subject | Required preservation |
-| --- | --- | --- |
-| System | Metric and statistic columns in `DATA_ARCHIVE` | Keep average, minimum, maximum and nullability independently. |
-| GPU | `gpu_name` and optional `gpu_id` | Preserve existing name-based queries and already-combined same-name rows; do not reconstruct separate devices. |
-| Process | Per-observation `pid` and `process_name` | Preserve records and current tuple-based query grouping, not an inferred process lifetime. |
-| Fan | `source` copied from the live fan's `name` | Keep the archived label and real 0 RPM; do not substitute the live provider `source`. |
-| Ambient | Environmental Sensor Source Label in `source` | Keep source, temperature, optional humidity, and absent intervals. |
+| Record family | Existing archived subject                      | Required preservation                                                                                          |
+| ------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| System        | Metric and statistic columns in `DATA_ARCHIVE` | Keep average, minimum, maximum and nullability independently.                                                  |
+| GPU           | `gpu_name` and optional `gpu_id`               | Preserve existing name-based queries and already-combined same-name rows; do not reconstruct separate devices. |
+| Process       | Per-observation `pid` and `process_name`       | Preserve records and current tuple-based query grouping, not an inferred process lifetime.                     |
+| Fan           | `source` copied from the live fan's `name`     | Keep the archived label and real 0 RPM; do not substitute the live provider `source`.                          |
+| Ambient       | Environmental Sensor Source Label in `source`  | Keep source, temperature, optional humidity, and absent intervals.                                             |
 
 These contracts come from the [archive producer](../../hardviz/core/persistence/src/archive.rs),
 [stored record types](../../hardviz/core/persistence/src/archive_data.rs), and

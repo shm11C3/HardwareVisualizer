@@ -39,14 +39,14 @@ recovery copy cannot replace newer destination writes.
 
 ## Alternatives and trade-offs
 
-| Alternative | Why selected or not selected |
-| --- | --- |
-| Existing SQLite rows | Lowest migration/integration cost and the current production implementation; it retains the measured long-history storage/query cost. |
-| SQLite custom chunks | Strong measured compression, but full-decode readers missed long-range latency targets. Retain as a fallback design rather than the preferred direction. |
-| SQLite chunk summaries/bounds | Ambient pruning helps narrow ranges. The tested unconditional Process summaries failed arithmetic and high-cardinality cases, so that implementation is rejected. |
-| Native DuckDB | Preferred query/storage/transaction balance. Files were larger than Parquet and Python query-stage RSS higher than SQLite; value compatibility, Rust integration and maintenance still need investigation. |
-| Parquet queried by DuckDB | Smallest measured static files; durable publication, generation switching and concurrent reader recovery add a separate file protocol. Keep as a comparison candidate. |
-| Permanent SQLite/native split | Could reduce conversion work, but gives up a shared transaction for related records and adds snapshot/retention/recovery coordination. Not selected. |
+| Alternative                   | Why selected or not selected                                                                                                                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Existing SQLite rows          | Lowest migration/integration cost and the current production implementation; it retains the measured long-history storage/query cost.                                                                      |
+| SQLite custom chunks          | Strong measured compression, but full-decode readers missed long-range latency targets. Retain as a fallback design rather than the preferred direction.                                                   |
+| SQLite chunk summaries/bounds | Ambient pruning helps narrow ranges. The tested unconditional Process summaries failed arithmetic and high-cardinality cases, so that implementation is rejected.                                          |
+| Native DuckDB                 | Preferred query/storage/transaction balance. Files were larger than Parquet and Python query-stage RSS higher than SQLite; value compatibility, Rust integration and maintenance still need investigation. |
+| Parquet queried by DuckDB     | Smallest measured static files; durable publication, generation switching and concurrent reader recovery add a separate file protocol. Keep as a comparison candidate.                                     |
+| Permanent SQLite/native split | Could reduce conversion work, but gives up a shared transaction for related records and adds snapshot/retention/recovery coordination. Not selected.                                                       |
 
 ## Consequences
 

@@ -21,22 +21,22 @@ live monitoring and historical analysis. It turns a user's performance
 question into a measurable improvement exercise, rather than another
 utilization chart or a generic list of upgrade recommendations.
 
-| Capability | Question it answers | Time and subject |
-| --- | --- | --- |
-| Performance Screen | What is the machine doing now? | Current readings and short-window Usage Graphs |
-| System Specifications Screen | What hardware and configuration are available? | Machine and device facts |
-| Insights Screen | What happened during this period? | Archived hardware and process observations |
-| Performance Analysis Screen | What limits this workload's outcome, and did a change help? | An explicitly recorded Analysis Run and comparable runs |
+| Capability                   | Question it answers                                         | Time and subject                                        |
+| ---------------------------- | ----------------------------------------------------------- | ------------------------------------------------------- |
+| Performance Screen           | What is the machine doing now?                              | Current readings and short-window Usage Graphs          |
+| System Specifications Screen | What hardware and configuration are available?              | Machine and device facts                                |
+| Insights Screen              | What happened during this period?                           | Archived hardware and process observations              |
+| Performance Analysis Screen  | What limits this workload's outcome, and did a change help? | An explicitly recorded Analysis Run and comparable runs |
 
 ## Product claim
 
 The same workflow must serve all three initial user goals:
 
-| User question | Outcome | What the analysis needs to explain |
-| --- | --- | --- |
-| Why is an application slow even though the PC looks idle? | Observed operation or response latency | Running, runnable and blocked intervals, resource waits and contention that are relevant to the symptom |
-| How can I improve my benchmark score? | Score, throughput or completion time | Throughput limits, effective clocks, thermal/power constraints, competing work and test-condition differences when the evidence supports them |
-| How can I increase FPS or reduce stutter? | Application and displayed FPS, frame-time distribution and frame-budget misses | Rendering and scheduling pressure, presentation constraints, capacity pressure and discrete frame-time spikes when the evidence supports them |
+| User question                                             | Outcome                                                                        | What the analysis needs to explain                                                                                                            |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Why is an application slow even though the PC looks idle? | Observed operation or response latency                                         | Running, runnable and blocked intervals, resource waits and contention that are relevant to the symptom                                       |
+| How can I improve my benchmark score?                     | Score, throughput or completion time                                           | Throughput limits, effective clocks, thermal/power constraints, competing work and test-condition differences when the evidence supports them |
+| How can I increase FPS or reduce stutter?                 | Application and displayed FPS, frame-time distribution and frame-budget misses | Rendering and scheduling pressure, presentation constraints, capacity pressure and discrete frame-time spikes when the evidence supports them |
 
 The product does not promise to discover an arbitrary application's internal
 critical path or every possible bottleneck. When the operation's boundary or
@@ -202,19 +202,19 @@ condition that is present all the time does not explain an occasional spike.
 
 ### What each observation proves
 
-| Observation | Proves | Does not prove |
-| --- | --- | --- |
-| GPU busy for nearly the whole frame | The GPU had no free time in that frame | That the work belonged to this application. In [the measurements](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113089684), another program's work raised the value too |
-| GPU busy for a small part of the frame | The GPU spent little of that frame on this application's work | That the GPU was free, or that the CPU was the limit |
-| Long time before `Present` (`CPUBusy`) | The application had not presented yet | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included |
-| Long time inside `Present` (`CPUWait`) | The application was held in `Present` | Whether the GPU queue, VSync or a cap held it |
-| Zero for every GPU value | Nothing. PresentMon writes zero when it saw no GPU work | An idle GPU |
-| Render thread running | The thread occupied a logical processor | Useful work. A cap or a driver can busy-wait |
-| Render thread waiting | The thread could not continue | The reason. The thread that woke it is a separate observation |
-| The thread that woke the render thread | Which thread to look at next, when it belongs to the application | The reason, when it belongs to another program. The desktop compositor woke the thread after GPU work and after VSync |
-| Render thread ready but not running | It waited for a processor | Which program should be closed |
-| Low total CPU usage | Nothing about this frame | Spare capacity. One thread can be the limit |
-| A thermal or power limit signal | The device limited itself | An effect on the frame rate |
+| Observation                            | Proves                                                           | Does not prove                                                                                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GPU busy for nearly the whole frame    | The GPU had no free time in that frame                           | That the work belonged to this application. In [the measurements](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113089684), another program's work raised the value too |
+| GPU busy for a small part of the frame | The GPU spent little of that frame on this application's work    | That the GPU was free, or that the CPU was the limit                                                                                                                                              |
+| Long time before `Present` (`CPUBusy`) | The application had not presented yet                            | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included                                                                                                                          |
+| Long time inside `Present` (`CPUWait`) | The application was held in `Present`                            | Whether the GPU queue, VSync or a cap held it                                                                                                                                                     |
+| Zero for every GPU value               | Nothing. PresentMon writes zero when it saw no GPU work          | An idle GPU                                                                                                                                                                                       |
+| Render thread running                  | The thread occupied a logical processor                          | Useful work. A cap or a driver can busy-wait                                                                                                                                                      |
+| Render thread waiting                  | The thread could not continue                                    | The reason. The thread that woke it is a separate observation                                                                                                                                     |
+| The thread that woke the render thread | Which thread to look at next, when it belongs to the application | The reason, when it belongs to another program. The desktop compositor woke the thread after GPU work and after VSync                                                                             |
+| Render thread ready but not running    | It waited for a processor                                        | Which program should be closed                                                                                                                                                                    |
+| Low total CPU usage                    | Nothing about this frame                                         | Spare capacity. One thread can be the limit                                                                                                                                                       |
+| A thermal or power limit signal        | The device limited itself                                        | An effect on the frame rate                                                                                                                                                                       |
 
 Never subtract GPU busy time from frame time and call the rest CPU time.
 
@@ -235,14 +235,14 @@ application then stays undecided, so both GPU hypotheses are shown as possible.
 When other programs did little GPU work in the interval, this problem does not
 arise.
 
-| Hypothesis | Needs | Evidence against it | Easily confused with | Experiment |
-| --- | --- | --- | --- | --- |
-| **GPU work of this application** | GPU busy for nearly the whole frame, and little GPU work from other programs | Substantial GPU work from another program | Shared GPU | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
-| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the intervals with slow frames | GPU work of this application | Close the other program |
-| **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall |
-| **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync. The frame rate should rise |
-| **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread | Close the program that ran instead |
-| **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | A wait without a known reason | Depends on the request |
+| Hypothesis                          | Needs                                                                                                                     | Evidence against it                                                                   | Easily confused with          | Experiment                                                                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **GPU work of this application**    | GPU busy for nearly the whole frame, and little GPU work from other programs                                              | Substantial GPU work from another program                                             | Shared GPU                    | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
+| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval                   | The other program's work is absent from the intervals with slow frames                | GPU work of this application  | Close the other program                                                                                                                                  |
+| **CPU work of one thread**          | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it          | Frame times that cluster at a fixed interval                                          | A cap that busy-waits         | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall                                         |
+| **Frame cap or VSync**              | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval             | Widely spread frame times                                                             | CPU work of constant length   | Turn off the cap or VSync. The frame rate should rise                                                                                                    |
+| **Waiting for a processor**         | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread        | Close the program that ran instead                                                                                                                       |
+| **Waiting for storage or memory**   | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes                       | The request belongs to unrelated work                                                 | A wait without a known reason | Depends on the request                                                                                                                                   |
 
 - **Limit signals are not hypotheses.** A thermal or power limit is added to a
   supported GPU or CPU work hypothesis when it affects that device in the same
@@ -260,12 +260,12 @@ arise.
 
 ### From judgement to certainty
 
-| Level | When |
-| --- | --- |
-| **Confirmed** | A comparison of runs shows that the change helped |
-| **Likely** | One hypothesis is supported, and those it is easily confused with are contradicted |
-| **Possible** | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
-| **Indeterminate** | No hypothesis is supported, or the run cannot be judged |
+| Level             | When                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Confirmed**     | A comparison of runs shows that the change helped                                                            |
+| **Likely**        | One hypothesis is supported, and those it is easily confused with are contradicted                           |
+| **Possible**      | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
+| **Indeterminate** | No hypothesis is supported, or the run cannot be judged                                                      |
 
 "Possible" names every cause that remains. Without scheduler evidence, for example,
 frame times that cluster at a cap give "a frame cap or CPU work of constant length",

@@ -59,13 +59,13 @@ timeout for the initial render assertion.
 
 ## Covered scenarios
 
-| Spec | Captures |
-|------|----------|
-| `e2e/dashboard.spec.ts` | `dashboard`, `dashboard-gpu-secondary` (GPU tab switch) |
-| `e2e/usage.spec.ts` | `usage` (mixed CPU/RAM/GPU chart) |
-| `e2e/cpu-detail.spec.ts` | `cpu-detail` (info table + per-core charts) |
-| `e2e/insights.spec.ts` | `insights-main`, `insights-process` |
-| `e2e/settings.spec.ts` | `settings` (General/About sections) |
+| Spec                     | Captures                                                |
+| ------------------------ | ------------------------------------------------------- |
+| `e2e/dashboard.spec.ts`  | `dashboard`, `dashboard-gpu-secondary` (GPU tab switch) |
+| `e2e/usage.spec.ts`      | `usage` (mixed CPU/RAM/GPU chart)                       |
+| `e2e/cpu-detail.spec.ts` | `cpu-detail` (info table + per-core charts)             |
+| `e2e/insights.spec.ts`   | `insights-main`, `insights-process`                     |
+| `e2e/settings.spec.ts`   | `settings` (General/About sections)                     |
 
 Insights pins the clock with `page.clock.setFixedTime(...)` because its
 archive query ranges derive from `Date.now()`; the mocked archive commands

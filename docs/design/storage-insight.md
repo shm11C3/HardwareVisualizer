@@ -22,8 +22,8 @@ period:
    reports them, plus the latest total written, available spare and power-on
    hours;
 2. for each volume, how its used space changed, in detail over the last month
-  and day by day before that, with a projected line showing where the recent
-  trend would lead.
+   and day by day before that, with a projected line showing where the recent
+   trend would lead.
 
 The two stay separate subjects (DP-05, DP-08). A device is a physical drive
 identified by the Storage Health device identity
@@ -43,15 +43,15 @@ background history), DP-01 (history stays local).
 
 ## What Exists
 
-| Piece | Today |
-| --- | --- |
-| `storage_devices` | One row per device: keyed id, display name, model, protocol, `capacity_bytes`, first and last seen, `is_active`. Both engines. |
-| `storage_health_daily_records` | One row per device per local date, `UNIQUE(device_id, date)`, written by `StorageHealthController` at startup and on date change, and updated by Storage Device Refresh. Both engines. |
-| `StorageHealthController` | A background task that ticks every 60 seconds and writes the daily record when the local date changes. |
-| Retention | `storageHealth.retentionDays`, default 1,095 days, separate from the Hardware Archive ([ADR 0004](../adr/0004-separate-storage-health-history.md)). |
-| Read path | `get_storage_health_latest_records` only. No range query, no historical display. |
-| Volume capacity | `StorageInfo` from `sysinfo::Disks`: mount point, size and free space already formatted as GB `f32`, disk kind, filesystem. Live only, never persisted. |
-| Insights Screen | Tabs `main`, `cooling`, `gpu`, `process`, `snapshot`. Cooling Insight routes its 90-day and 1-year periods to a daily rollup derived from shorter-lived rows ([ADR 0018](../adr/0018-cooling-daily-rollup-retention.md)). |
+| Piece                          | Today                                                                                                                                                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage_devices`              | One row per device: keyed id, display name, model, protocol, `capacity_bytes`, first and last seen, `is_active`. Both engines.                                                                                            |
+| `storage_health_daily_records` | One row per device per local date, `UNIQUE(device_id, date)`, written by `StorageHealthController` at startup and on date change, and updated by Storage Device Refresh. Both engines.                                    |
+| `StorageHealthController`      | A background task that ticks every 60 seconds and writes the daily record when the local date changes.                                                                                                                    |
+| Retention                      | `storageHealth.retentionDays`, default 1,095 days, separate from the Hardware Archive ([ADR 0004](../adr/0004-separate-storage-health-history.md)).                                                                       |
+| Read path                      | `get_storage_health_latest_records` only. No range query, no historical display.                                                                                                                                          |
+| Volume capacity                | `StorageInfo` from `sysinfo::Disks`: mount point, size and free space already formatted as GB `f32`, disk kind, filesystem. Live only, never persisted.                                                                   |
+| Insights Screen                | Tabs `main`, `cooling`, `gpu`, `process`, `snapshot`. Cooling Insight routes its 90-day and 1-year periods to a daily rollup derived from shorter-lived rows ([ADR 0018](../adr/0018-cooling-daily-rollup-retention.md)). |
 
 ## Proposed Approach
 
@@ -114,9 +114,9 @@ Presentation rules:
 Capacity history has two tiers, the same shape as the Hardware Archive and
 the cooling daily rollup:
 
-| Tier | Row | Kept for |
-| --- | --- | --- |
-| Volume Capacity Sample | One volume's total and used bytes at one instant | 30 days |
+| Tier                   | Row                                                                                                                                          | Kept for                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Volume Capacity Sample | One volume's total and used bytes at one instant                                                                                             | 30 days                                                |
 | Volume Capacity Record | One volume's total bytes and the used bytes at the start, end, minimum and maximum of one local date, with the number of samples behind them | `storageHealth.retentionDays` (three years by default) |
 
 **Sampling.** `StorageHealthController` already wakes every 60 seconds. It
@@ -205,13 +205,13 @@ always part of the read.
 
 ### Ownership
 
-| Concern | Owner |
-| --- | --- |
-| Raw volume capacity reading | `hardviz-core` provider (`sysinfo`) |
-| Volume identity derivation | `hardviz-core`, beside `storage_device_id` |
-| Sampling cadence, sample and daily writes, rollup, cleanup, range queries | `hardviz-persistence` |
-| Commands, DTOs, the native-only unavailable state | App |
-| Storage tab, period selection, subject choice, projected line | Frontend |
+| Concern                                                                   | Owner                                      |
+| ------------------------------------------------------------------------- | ------------------------------------------ |
+| Raw volume capacity reading                                               | `hardviz-core` provider (`sysinfo`)        |
+| Volume identity derivation                                                | `hardviz-core`, beside `storage_device_id` |
+| Sampling cadence, sample and daily writes, rollup, cleanup, range queries | `hardviz-persistence`                      |
+| Commands, DTOs, the native-only unavailable state                         | App                                        |
+| Storage tab, period selection, subject choice, projected line             | Frontend                                   |
 
 The projection is presentation over daily records the capacity query returns
 (see Period and retention), so it stays in the frontend unless a second
@@ -253,45 +253,45 @@ Proposed additions to `CONTEXT.md`, landing with the first slice:
 
 ## Alternatives Considered
 
-| Alternative | Why not |
-| --- | --- |
-| Add used space to `storage_health_daily_records` | Wrong subject (device, not volume), and ADR 0030 forbids native-only columns on existing tables before v2.0.0. |
+| Alternative                                           | Why not                                                                                                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add used space to `storage_health_daily_records`      | Wrong subject (device, not volume), and ADR 0030 forbids native-only columns on existing tables before v2.0.0.                                                                                          |
 | Record used space in the Hardware Archive minute rows | Couples capacity history to the archive's switch and Retention Period, and adds a value to every archive minute that changes over hours; ADR 0004 already keeps storage history apart from the archive. |
-| Sample capacity on the metrics stream | Ties the cadence to the monitor interval and the stream's consumers, for a value nobody watches second by second. |
-| One daily sample only | The first proposal. The maintainer asked for detail over the last month. |
-| Keep every sample for the whole retention | About 144 rows per volume per day for three years, when the long view only needs one row per day. |
-| Write the capacity tables on both engines | Doubles persistence work for an engine scheduled for removal (ADR 0030). |
-| Merge device and volume into one "disk" chart | Needs a volume-to-device mapping the app does not have on every platform, and would blur Storage Wear with capacity usage. |
-| Show a "full in N days" date | Reads as a prediction the data cannot support (DP-02). The projected line shows the same trend without a date. |
-| Fit the projection to samples | Short bursts such as a large download would swing the line. |
+| Sample capacity on the metrics stream                 | Ties the cadence to the monitor interval and the stream's consumers, for a value nobody watches second by second.                                                                                       |
+| One daily sample only                                 | The first proposal. The maintainer asked for detail over the last month.                                                                                                                                |
+| Keep every sample for the whole retention             | About 144 rows per volume per day for three years, when the long view only needs one row per day.                                                                                                       |
+| Write the capacity tables on both engines             | Doubles persistence work for an engine scheduled for removal (ADR 0030).                                                                                                                                |
+| Merge device and volume into one "disk" chart         | Needs a volume-to-device mapping the app does not have on every platform, and would blur Storage Wear with capacity usage.                                                                              |
+| Show a "full in N days" date                          | Reads as a prediction the data cannot support (DP-02). The projected line shows the same trend without a date.                                                                                          |
+| Fit the projection to samples                         | Short bursts such as a large download would swing the line.                                                                                                                                             |
 
 ## Verification
 
-| Claim | Evidence |
-| --- | --- |
-| Health range query returns gaps, not fills | Persistence tests on both engines with a range that has missing dates and missing signals; differential test, since the family is two-engine. |
-| Host Writes survive both engines and the upgrade | Parity test with a non-null value; upgrade test that records kept before version 3 read back `NULL`; NVMe health log parsing test. |
-| A day's writes need the previous date | Unit test: the day after a missing date has no writes. |
-| Capacity tables are native-only and survive conversion as empty | Native schema upgrade test from the previous version; conversion test that both tables exist empty and are not reconciled. |
-| SQLite shows the unavailable state for capacity only | App command test on a SQLite-selected database; component test for the three states (unavailable, empty, failed). |
-| One volume read per sampling interval and per refresh | Worker test with a fake disk source and a paused clock. |
-| A day's record is written before its samples are deleted | Persistence test that runs cleanup on samples older than 30 days whose day has no record yet, and finds the record afterwards. |
-| Daily start, end, minimum and maximum come from that day's samples | Rollup test with samples across a local midnight. |
-| Projection rules | Unit tests: fewer than 14 days in the window draws nothing, records older than the window draw nothing, a shrinking trend draws nothing, the line stops at total size. Persistence test: a 24-hour capacity read also returns the fit window's daily records. |
-| Swapped volumes stay apart | Identity test: the same mount point and filesystem with a different total size give different ids. |
-| Subject fallback keeps the explicit choice | Hook test: a stored Selected Storage Device that is inactive still selects its history; an unknown id falls back to the Focus Storage Device. |
-| Rendered result | E2E mock captures of the Storage tab at desktop and compact widths, light and dark, including an NVMe device, an ATA device, a volume with a projected line and a SQLite install. |
+| Claim                                                              | Evidence                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health range query returns gaps, not fills                         | Persistence tests on both engines with a range that has missing dates and missing signals; differential test, since the family is two-engine.                                                                                                                 |
+| Host Writes survive both engines and the upgrade                   | Parity test with a non-null value; upgrade test that records kept before version 3 read back `NULL`; NVMe health log parsing test.                                                                                                                            |
+| A day's writes need the previous date                              | Unit test: the day after a missing date has no writes.                                                                                                                                                                                                        |
+| Capacity tables are native-only and survive conversion as empty    | Native schema upgrade test from the previous version; conversion test that both tables exist empty and are not reconciled.                                                                                                                                    |
+| SQLite shows the unavailable state for capacity only               | App command test on a SQLite-selected database; component test for the three states (unavailable, empty, failed).                                                                                                                                             |
+| One volume read per sampling interval and per refresh              | Worker test with a fake disk source and a paused clock.                                                                                                                                                                                                       |
+| A day's record is written before its samples are deleted           | Persistence test that runs cleanup on samples older than 30 days whose day has no record yet, and finds the record afterwards.                                                                                                                                |
+| Daily start, end, minimum and maximum come from that day's samples | Rollup test with samples across a local midnight.                                                                                                                                                                                                             |
+| Projection rules                                                   | Unit tests: fewer than 14 days in the window draws nothing, records older than the window draw nothing, a shrinking trend draws nothing, the line stops at total size. Persistence test: a 24-hour capacity read also returns the fit window's daily records. |
+| Swapped volumes stay apart                                         | Identity test: the same mount point and filesystem with a different total size give different ids.                                                                                                                                                            |
+| Subject fallback keeps the explicit choice                         | Hook test: a stored Selected Storage Device that is inactive still selects its history; an unknown id falls back to the Focus Storage Device.                                                                                                                 |
+| Rendered result                                                    | E2E mock captures of the Storage tab at desktop and compact widths, light and dark, including an NVMe device, an ATA device, a volume with a projected line and a SQLite install.                                                                             |
 
 ## Implementation Slices
 
 1. Health history: range query on both engines, command and DTOs, Host Writes
-  on both engines, the Storage tab with the device list, `CONTEXT.md`
-  entries. Useful on every install, because the records already exist; Host
-  Writes start from the version that records them.
+   on both engines, the Storage tab with the device list, `CONTEXT.md`
+   entries. Useful on every install, because the records already exist; Host
+   Writes start from the version that records them.
 2. Capacity collection: raw byte reading, volume identity, native schema
-  upgrade with both tables, sampling, rollup and cleanup.
+   upgrade with both tables, sampling, rollup and cleanup.
 3. Capacity display: range queries, the capacity section, the unavailable
-  state on SQLite.
+   state on SQLite.
 4. Projected lines on the capacity and Storage Wear charts, with the trend
    window's daily records added to the capacity answer.
 
@@ -303,9 +303,9 @@ Maintainer answers of 2026-12-04 (JST):
 
 1. Capacity history is in scope.
 2. Capacity keeps detailed samples for one month and one record per day after
-  that.
+   that.
 3. Forecasting is shown as a projected line on the line chart. The maintainer
-  gave this as a leaning rather than a final answer, so the shape in
+   gave this as a leaning rather than a final answer, so the shape in
    [Projected line](#projected-line) is still to confirm (Q5).
 4. The Storage tab lists every device, with one row open at a time; the open
    row is the Selected Storage Device shared with the dashboard.

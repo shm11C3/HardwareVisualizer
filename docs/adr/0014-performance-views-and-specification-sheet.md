@@ -104,7 +104,7 @@ reading. Free and used space come from the one-shot `getHardwareInfo` fetch,
 not the 1 Hz update stream, so presenting them next to live metrics would
 claim a liveness the data does not have. They also belong with the daily
 Storage Health record and the drive facts they describe. What belongs on the
-Performance side is disk *activity* (throughput, busy time), which the backend
+Performance side is disk _activity_ (throughput, busy time), which the backend
 does not collect yet; when it does, it joins the Compact rows and the panel
 stack as a live metric. A capacity reading may only appear on a Performance
 surface if it is labelled as a snapshot with its own timestamp instead of

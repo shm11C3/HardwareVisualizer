@@ -123,7 +123,7 @@ The following are not covered by this runtime checklist:
   verification, installer option); it is owned by
   [`docs/design/external-component-setup.md`](../design/external-component-setup.md).
 - Bundling `PawnIOLib.dll` or module blobs.
-- AMD Family 1Ah / Zen 5 *verified* temperature enablement (it is enabled
+- AMD Family 1Ah / Zen 5 _verified_ temperature enablement (it is enabled
   experimentally in the current implementation; verification against a
   primary source is still future work).
 - AMD per-CCD temperatures or SMU PM-table metrics.

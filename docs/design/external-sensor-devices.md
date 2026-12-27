@@ -21,11 +21,11 @@ readings.
 First consumers, both Experimental under
 [ADR 0011](../adr/0011-experimental-sensor-enablement.md):
 
-| Consumer | Spec (pinned) | Channels |
-| --- | --- | --- |
-| NZXT Kraken X42/X52/X62/X72, Linux `nzxt-kraken2` hwmon | [`cooler-nzxt-kraken-x42-x72.md`](../specs/sensors/cooler-nzxt-kraken-x42-x72.md) rev 2 | coolant temperature, fan RPM, pump RPM |
-| Corsair HXi/RMi PSU, Linux `corsair-psu` hwmon | [`psu-corsair-hxi-rmi-linux-hwmon.md`](../specs/sensors/psu-corsair-hxi-rmi-linux-hwmon.md) rev 1 | VRM and case temperature, fan RPM, AC input voltage, total output power, +12 V / +5 V / +3.3 V voltage, current and power |
-| NZXT Kraken 2023 Elite (`1E71:300C`), Windows passive HID read (added 2026-12-12) | [`cooler-nzxt-kraken-2023-elite-windows-hid.md`](../specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) rev 1 | coolant temperature, fan RPM, pump RPM, only while another program such as NZXT CAM polls the cooler |
+| Consumer                                                                          | Spec (pinned)                                                                                                         | Channels                                                                                                                  |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| NZXT Kraken X42/X52/X62/X72, Linux `nzxt-kraken2` hwmon                           | [`cooler-nzxt-kraken-x42-x72.md`](../specs/sensors/cooler-nzxt-kraken-x42-x72.md) rev 2                               | coolant temperature, fan RPM, pump RPM                                                                                    |
+| Corsair HXi/RMi PSU, Linux `corsair-psu` hwmon                                    | [`psu-corsair-hxi-rmi-linux-hwmon.md`](../specs/sensors/psu-corsair-hxi-rmi-linux-hwmon.md) rev 1                     | VRM and case temperature, fan RPM, AC input voltage, total output power, +12 V / +5 V / +3.3 V voltage, current and power |
+| NZXT Kraken 2023 Elite (`1E71:300C`), Windows passive HID read (added 2026-12-12) | [`cooler-nzxt-kraken-2023-elite-windows-hid.md`](../specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) rev 1 | coolant temperature, fan RPM, pump RPM, only while another program such as NZXT CAM polls the cooler                      |
 
 Later consumers reuse the model and add only the roles and quantities they
 need: [#2528](https://github.com/shm11C3/HardwareVisualizer/issues/2528)
@@ -73,16 +73,16 @@ ANE and package power only.
 
 ## Ownership
 
-| Concern | Owner |
-| --- | --- |
-| Detection, safety gates, decode, admitted ranges, resume rule | One Core provider per spec under `hardviz/core/src/infrastructure/providers/linux/`, written by the clean-room implementer role from the pinned spec |
-| Device and reading model, raw SI units | Core `models` |
-| Per-endpoint provider state (Kraken resume rule, label qualification) | The provider instance, owned by the collector below |
-| Rate floor, aggregation of providers, the one sampling owner | An on-demand Core collector in `hardviz/core/src/collector/`, held by App `WorkersState` like `LiveStorageHealthCollector` (ADR 0006, Design Rule 8) |
-| Platform selection | `PlatformFactory`; the Linux platform supplies both providers, other platforms supply none |
-| Temperature unit conversion, wire DTOs, command | App service and hand-written DTOs (like the motherboard display values, ADR 0009 keeps them out of generation) |
-| Polling while visible, layout, labels, formatting | Frontend Performance panel |
-| Persistence | None |
+| Concern                                                               | Owner                                                                                                                                                |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Detection, safety gates, decode, admitted ranges, resume rule         | One Core provider per spec under `hardviz/core/src/infrastructure/providers/linux/`, written by the clean-room implementer role from the pinned spec |
+| Device and reading model, raw SI units                                | Core `models`                                                                                                                                        |
+| Per-endpoint provider state (Kraken resume rule, label qualification) | The provider instance, owned by the collector below                                                                                                  |
+| Rate floor, aggregation of providers, the one sampling owner          | An on-demand Core collector in `hardviz/core/src/collector/`, held by App `WorkersState` like `LiveStorageHealthCollector` (ADR 0006, Design Rule 8) |
+| Platform selection                                                    | `PlatformFactory`; the Linux platform supplies both providers, other platforms supply none                                                           |
+| Temperature unit conversion, wire DTOs, command                       | App service and hand-written DTOs (like the motherboard display values, ADR 0009 keeps them out of generation)                                       |
+| Polling while visible, layout, labels, formatting                     | Frontend Performance panel                                                                                                                           |
+| Persistence                                                           | None                                                                                                                                                 |
 
 ## Device Entity
 
@@ -91,14 +91,14 @@ driver and label qualification gates run, so an endpoint that matches the
 HID identity but fails a later gate is still listed with
 `EndpointNotQualified`:
 
-| Field | Meaning |
-| --- | --- |
-| `key` | Session-local device key (see below). Opaque to every consumer. |
-| `kind` | `Cooler` or `PowerSupply`. Later slices add `FanController` and `PowerMonitor` when a consumer needs them. |
+| Field          | Meaning                                                                                                                                                                                                                                                                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`          | Session-local device key (see below). Opaque to every consumer.                                                                                                                                                                                                                                                                                       |
+| `kind`         | `Cooler` or `PowerSupply`. Later slices add `FanController` and `PowerMonitor` when a consumer needs them.                                                                                                                                                                                                                                            |
 | `display_name` | The model name when the spec's identity inventory maps the product id to exactly one model, for example `Corsair HX750i` for `1C05`. Otherwise the family name from the spec's identity row, for example `NZXT Kraken X42–X72`, or `Corsair HXi/RMi` for a shared id such as `1C1F`. Presentation only; a product name never gates a read (ADR 0031). |
-| `source` | Sensor Source Label, for example `kraken2 / Linux hwmon` or `corsairpsu / Linux hwmon`. |
-| `availability` | `Available`, or `Unavailable` with a typed reason (below). |
-| `channels` | Role-tagged channels (next section). |
+| `source`       | Sensor Source Label, for example `kraken2 / Linux hwmon` or `corsairpsu / Linux hwmon`.                                                                                                                                                                                                                                                               |
+| `availability` | `Available`, or `Unavailable` with a typed reason (below).                                                                                                                                                                                                                                                                                            |
+| `channels`     | Role-tagged channels (next section).                                                                                                                                                                                                                                                                                                                  |
 
 The collection wraps the devices with `platform_support: SensorSupport`.
 `Unsupported` on macOS. On Linux and Windows it is `Supported` and an empty
@@ -107,12 +107,12 @@ device list means no matching device was found.
 Device unavailability reasons are an enum, not a string, so the frontend can
 localize them and no behavior matches on text:
 
-| Reason | When |
-| --- | --- |
-| `EndpointNotQualified` | The HID identity matches but the driver, hwmon ownership or label gate fails. |
+| Reason                  | When                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `EndpointNotQualified`  | The HID identity matches but the driver, hwmon ownership or label gate fails.     |
 | `AwaitingFreshReadings` | Kraken resume rule hold: first observation, re-qualification or detected suspend. |
-| `NotResponding` | PSU timeout limit hit in this sample. |
-| `NoUsableReadings` | Every channel of the sample is unavailable or out of range. |
+| `NotResponding`         | PSU timeout limit hit in this sample.                                             |
+| `NoUsableReadings`      | Every channel of the sample is unavailable or out of range.                       |
 
 ### Session-local key
 
@@ -138,11 +138,11 @@ only as a React key while the device is listed.
 
 Identity contract (verify-identity-contracts step 1):
 
-| Source | Key shape | Shares a namespace with |
-| --- | --- | --- |
-| `get_external_sensor_devices` command, Linux | `linux-hid:<HID sysfs name>` | Nothing. Not motherboard fan names, not GPU ids. |
-| Same command, Windows | `windows-hid:<lowercase HID device interface path>` | Nothing. |
-| Same command, macOS | No devices | n/a |
+| Source                                       | Key shape                                           | Shares a namespace with                          |
+| -------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
+| `get_external_sensor_devices` command, Linux | `linux-hid:<HID sysfs name>`                        | Nothing. Not motherboard fan names, not GPU ids. |
+| Same command, Windows                        | `windows-hid:<lowercase HID device interface path>` | Nothing.                                         |
+| Same command, macOS                          | No devices                                          | n/a                                              |
 
 There is one source, so no join exists. Fixtures must use the real shape and
 must include two devices of the same identity with different sequence
@@ -169,13 +169,13 @@ example a PSU rail whose label file is missing) is absent. A channel that is
 offered but failed, timed out or fell outside its admitted range is present
 and unavailable. Never zero.
 
-| Quantity | Core unit | Roles in the first two consumers |
-| --- | --- | --- |
-| Temperature | °C, `f32` | `Coolant` (Kraken), `PsuVrm`, `PsuCase` (Corsair) |
-| Rotational speed | RPM, `u32`, with `FanSpeedStatus` | `Fan` (Kraken, Corsair), `Pump` (Kraken) |
-| Voltage | V, `f32` | `AcInput`, `RailOutput(Rail)` |
-| Current | A, `f32` | `RailOutput(Rail)` |
-| Power | W, `f32` | `TotalOutput`, `RailOutput(Rail)` |
+| Quantity         | Core unit                         | Roles in the first two consumers                  |
+| ---------------- | --------------------------------- | ------------------------------------------------- |
+| Temperature      | °C, `f32`                         | `Coolant` (Kraken), `PsuVrm`, `PsuCase` (Corsair) |
+| Rotational speed | RPM, `u32`, with `FanSpeedStatus` | `Fan` (Kraken, Corsair), `Pump` (Kraken)          |
+| Voltage          | V, `f32`                          | `AcInput`, `RailOutput(Rail)`                     |
+| Current          | A, `f32`                          | `RailOutput(Rail)`                                |
+| Power            | W, `f32`                          | `TotalOutput`, `RailOutput(Rail)`                 |
 
 `Rail` is `Plus12V`, `Plus5V` or `Plus3V3`.
 
@@ -348,28 +348,28 @@ The external collection and the motherboard collection are independent:
 
 ## Alternatives Considered
 
-| Alternative | Why not |
-| --- | --- |
+| Alternative                                                   | Why not                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Add the readings to the motherboard lists with a Source Label | Rejected by the maintainer decision. It would also archive Kraken and PSU fans as fan history keyed by name, show one source label for the whole list, change "Super I/O identification" and `motherboard_fan_support`, and leave no place for voltage, current or PSU power. |
-| Sample in the collector and publish in `MetricsSnapshot` | Every tick would pay PSU traffic and a possible 250 ms timeout while the window is hidden and nothing shows the values, delaying tray and archive work. No background consumer exists yet. This becomes the right shape when history is wanted. |
-| Reuse `EnvironmentalSensorProvider` | It models one ambient temperature and humidity reading for the archive tick, with freshness rules for the archive. Device channels, roles and live-only presentation do not fit it. |
-| Generic channels with hwmon label and unit strings | Behavior and grouping would depend on strings (root `AGENTS.md`), and nothing would stop a PSU power channel from being read as Power Draw. |
-| One fixed struct per device kind | Typed, but #2528–#2533 bring variable channel counts and new quantities, so every family would add a struct and a view. One role enum grows by a variant instead. |
-| Persist a device identity now | No stable identifier is evidenced, and no live-only feature needs one (DP-01). |
+| Sample in the collector and publish in `MetricsSnapshot`      | Every tick would pay PSU traffic and a possible 250 ms timeout while the window is hidden and nothing shows the values, delaying tray and archive work. No background consumer exists yet. This becomes the right shape when history is wanted.                               |
+| Reuse `EnvironmentalSensorProvider`                           | It models one ambient temperature and humidity reading for the archive tick, with freshness rules for the archive. Device channels, roles and live-only presentation do not fit it.                                                                                           |
+| Generic channels with hwmon label and unit strings            | Behavior and grouping would depend on strings (root `AGENTS.md`), and nothing would stop a PSU power channel from being read as Power Draw.                                                                                                                                   |
+| One fixed struct per device kind                              | Typed, but #2528–#2533 bring variable channel counts and new quantities, so every family would add a struct and a view. One role enum grows by a variant instead.                                                                                                             |
+| Persist a device identity now                                 | No stable identifier is evidenced, and no live-only feature needs one (DP-01).                                                                                                                                                                                                |
 
 ## Verification
 
-| Claim | Evidence |
-| --- | --- |
-| No external reading reaches motherboard lists, `PowerDraw` or the archive | Core test: a platform fake with external devices yields a `MetricsSnapshot` whose motherboard lists and power are unchanged; archive ingest sees no external fan. |
-| Two identical devices stay separate | Provider fixture tests with two `1B1C:1C05` HID devices that differ only in the sequence suffix; collector test that their channels and cached samples never mix. |
-| Rate floor | Collector test: two calls within one second cause one provider read. |
-| Partial results | Collector test: one provider fails, the other's devices are returned. |
-| Spec behavior (gates, decode, ranges, resume hold, timeout limit) | The synthetic fixture acceptance sets of each spec. |
-| Compatibility report | Render tests: an external device leaves the motherboard lines and Super I/O line unchanged and adds only the new presence lines; nothing is recorded before a read. |
-| Panel states and layout | Component tests for each panel state and for `N/A` channels; layout normalizer test that the panel arrives hidden on an existing layout; e2e mock with one Kraken and two identical PSUs. |
-| Rendered result | Screenshots of the panel at desktop and compact widths, light and dark. |
-| Cost follows visibility | Hook test: no command call while the panel is unmounted or the document is hidden. |
+| Claim                                                                     | Evidence                                                                                                                                                                                  |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No external reading reaches motherboard lists, `PowerDraw` or the archive | Core test: a platform fake with external devices yields a `MetricsSnapshot` whose motherboard lists and power are unchanged; archive ingest sees no external fan.                         |
+| Two identical devices stay separate                                       | Provider fixture tests with two `1B1C:1C05` HID devices that differ only in the sequence suffix; collector test that their channels and cached samples never mix.                         |
+| Rate floor                                                                | Collector test: two calls within one second cause one provider read.                                                                                                                      |
+| Partial results                                                           | Collector test: one provider fails, the other's devices are returned.                                                                                                                     |
+| Spec behavior (gates, decode, ranges, resume hold, timeout limit)         | The synthetic fixture acceptance sets of each spec.                                                                                                                                       |
+| Compatibility report                                                      | Render tests: an external device leaves the motherboard lines and Super I/O line unchanged and adds only the new presence lines; nothing is recorded before a read.                       |
+| Panel states and layout                                                   | Component tests for each panel state and for `N/A` channels; layout normalizer test that the panel arrives hidden on an existing layout; e2e mock with one Kraken and two identical PSUs. |
+| Rendered result                                                           | Screenshots of the panel at desktop and compact widths, light and dark.                                                                                                                   |
+| Cost follows visibility                                                   | Hook test: no command call while the panel is unmounted or the document is hidden.                                                                                                        |
 
 ## Implementation Slices
 

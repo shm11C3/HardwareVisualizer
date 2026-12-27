@@ -15,15 +15,15 @@ under which a boundary erodes one convenient import at a time.
 A layer may import from the layers listed above it, never from the layers
 listed below it.
 
-| Layer | Paths | May import |
-| --- | --- | --- |
-| Foundation | `hardviz/frontend/src/rspc`, `hardviz/frontend/src/types`, `hardviz/frontend/src/consts`, `hardviz/frontend/src/lib`, `hardviz/frontend/src/model` | Foundation only. No React, no Jotai. |
-| Store | `hardviz/frontend/src/store`, `hardviz/frontend/src/features/<f>/store` | Foundation, plus the feature's own non-UI modules. No React or Jotai React bindings. |
-| Shared hooks | `hardviz/frontend/src/hooks` | Foundation, store |
-| UI primitives | `hardviz/frontend/src/components/ui`, `hardviz/frontend/src/components/icons` | Foundation. Never IPC `commands` or `events`. No Jotai. |
-| Shared components | `hardviz/frontend/src/components/charts`, `hardviz/frontend/src/components/*.tsx` | All of the above. Charts never import shared components. |
-| Feature | `hardviz/frontend/src/features/<f>` | All of the above and its own feature. Never another feature. |
-| App | `hardviz/frontend/src/app`, `hardviz/frontend/src/main*.tsx` | Anything |
+| Layer             | Paths                                                                                                                                              | May import                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Foundation        | `hardviz/frontend/src/rspc`, `hardviz/frontend/src/types`, `hardviz/frontend/src/consts`, `hardviz/frontend/src/lib`, `hardviz/frontend/src/model` | Foundation only. No React, no Jotai.                                                 |
+| Store             | `hardviz/frontend/src/store`, `hardviz/frontend/src/features/<f>/store`                                                                            | Foundation, plus the feature's own non-UI modules. No React or Jotai React bindings. |
+| Shared hooks      | `hardviz/frontend/src/hooks`                                                                                                                       | Foundation, store                                                                    |
+| UI primitives     | `hardviz/frontend/src/components/ui`, `hardviz/frontend/src/components/icons`                                                                      | Foundation. Never IPC `commands` or `events`. No Jotai.                              |
+| Shared components | `hardviz/frontend/src/components/charts`, `hardviz/frontend/src/components/*.tsx`                                                                  | All of the above. Charts never import shared components.                             |
+| Feature           | `hardviz/frontend/src/features/<f>`                                                                                                                | All of the above and its own feature. Never another feature.                         |
+| App               | `hardviz/frontend/src/app`, `hardviz/frontend/src/main*.tsx`                                                                                       | Anything                                                                             |
 
 The root directories (`types`, `consts`, `lib`, `model`, `store`, `hooks`,
 `components`) are the shared layer, organized by kind. `lib` holds helpers any
@@ -59,11 +59,11 @@ Two rules close the obvious bypasses:
 
 ## State Ownership
 
-| Where | Declare atoms | Write atoms | Read atoms |
-| --- | --- | --- | --- |
-| `store/` modules | yes | in derived atoms | yes |
-| Hooks | no | yes | yes |
-| Components and the app layer | no | no | `useAtomValue` only |
+| Where                        | Declare atoms | Write atoms      | Read atoms          |
+| ---------------------------- | ------------- | ---------------- | ------------------- |
+| `store/` modules             | yes           | in derived atoms | yes                 |
+| Hooks                        | no            | yes              | yes                 |
+| Components and the app layer | no            | no               | `useAtomValue` only |
 
 - `hardviz/frontend/src/store` holds cross-feature state, including Application Preferences,
   which live in `hardviz/frontend/src/store/settings.ts` with their hook in
@@ -116,17 +116,17 @@ Root `biome.jsonc` enables `noImportCycles`, `noBarrelFile`, and
 holds one `noRestrictedImports` override per layer scope, plus the GritQL
 plugin `.config/biome/no-module-scope-let.grit`.
 
-| Rule | Mechanism |
-| --- | --- |
-| Downward-only imports, no cross-feature imports | `noRestrictedImports` pattern groups per scope |
-| Alias-only cross-directory imports | `../**` in every scope's group |
-| Jotai API placement | `paths.jotai.importNames` per scope, plus `jotai/**` subpaths banned outside store modules |
-| UI primitives never call IPC | `paths["@/rspc/bindings"].importNames` = `commands`, `events` |
-| No bypass through namespace imports | `*` is listed wherever specific names are restricted |
-| No OS error dialogs from the hardware feature | `paths["@/hooks/tauri/useTauriDialog"]` banned in the `features/hardware` overrides |
-| No module-scope `let` outside store modules | GritQL plugin through an override |
-| No cycles, barrels, or `export *` | `noImportCycles`, `noBarrelFile`, `noReExportAll` |
-| File name matches its export: components PascalCase `.tsx`, other modules camelCase `.ts`, `hardviz/frontend/src/components/ui` kebab-case, tests either of the two | `useFilenamingConvention` overrides in root `biome.jsonc` |
+| Rule                                                                                                                                                                | Mechanism                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Downward-only imports, no cross-feature imports                                                                                                                     | `noRestrictedImports` pattern groups per scope                                             |
+| Alias-only cross-directory imports                                                                                                                                  | `../**` in every scope's group                                                             |
+| Jotai API placement                                                                                                                                                 | `paths.jotai.importNames` per scope, plus `jotai/**` subpaths banned outside store modules |
+| UI primitives never call IPC                                                                                                                                        | `paths["@/rspc/bindings"].importNames` = `commands`, `events`                              |
+| No bypass through namespace imports                                                                                                                                 | `*` is listed wherever specific names are restricted                                       |
+| No OS error dialogs from the hardware feature                                                                                                                       | `paths["@/hooks/tauri/useTauriDialog"]` banned in the `features/hardware` overrides        |
+| No module-scope `let` outside store modules                                                                                                                         | GritQL plugin through an override                                                          |
+| No cycles, barrels, or `export *`                                                                                                                                   | `noImportCycles`, `noBarrelFile`, `noReExportAll`                                          |
+| File name matches its export: components PascalCase `.tsx`, other modules camelCase `.ts`, `hardviz/frontend/src/components/ui` kebab-case, tests either of the two | `useFilenamingConvention` overrides in root `biome.jsonc`                                  |
 
 The restricted Jotai names follow jotai's root exports. Jotai 3 added
 `useAtomValueRaw`, `useAtomValueRawSync`, and `INTERNAL_overrideCreateStore`,
@@ -190,12 +190,12 @@ diagnostics line by line.
 A failed read or action is reported on two axes. Blast radius decides the
 surface; who started the work decides when it may interrupt.
 
-| Tier | Surface | When | Examples |
-| --- | --- | --- | --- |
-| App cannot continue | Blocking dialog (`useTauriDialog`, backend `error_event`) | Immediately | Database cannot open, conversion failed |
-| One panel's read | Failure state where the data would appear, with retry | Never interrupts; automatic refreshes keep retrying | Insight charts, Cooling panels, Storage Health, process table |
-| Secondary lane | Nothing in the UI; log only | Never | Fan and ambient lanes next to a primary series |
-| User action failed | One translated line under the control that was used (`hardviz/frontend/src/components/ActionFailure.tsx`); no toast, no retry button | Immediately, once; the next successful write of the same control (action id) clears only its own entry, never an unrelated write | Settings toggles, tray and autostart actions, background image upload |
+| Tier                | Surface                                                                                                                              | When                                                                                                                             | Examples                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| App cannot continue | Blocking dialog (`useTauriDialog`, backend `error_event`)                                                                            | Immediately                                                                                                                      | Database cannot open, conversion failed                               |
+| One panel's read    | Failure state where the data would appear, with retry                                                                                | Never interrupts; automatic refreshes keep retrying                                                                              | Insight charts, Cooling panels, Storage Health, process table         |
+| Secondary lane      | Nothing in the UI; log only                                                                                                          | Never                                                                                                                            | Fan and ambient lanes next to a primary series                        |
+| User action failed  | One translated line under the control that was used (`hardviz/frontend/src/components/ActionFailure.tsx`); no toast, no retry button | Immediately, once; the next successful write of the same control (action id) clears only its own entry, never an unrelated write | Settings toggles, tray and autostart actions, background image upload |
 
 Rules that follow from the axes:
 
@@ -286,34 +286,35 @@ reads in `coolingReads.ts` are the first users). The convention:
 
 ### Call-site classification
 
-| Call site | Tier | Status |
-| --- | --- | --- |
-| Insight main chart hook, Cooling hooks, process stats, snapshot | One panel's read | Done in #2311; Cooling reads shared by several panels are shared-read atoms (#2390) |
-| GPU archive names, hardware inventory, process list polling | One panel's read, or log only when the screen renders without them | Done in #2311 |
-| Dashboard Storage Health reads | One panel's read | Done in #2311 |
-| Settings toggles and actions (`useSettingsAtom`, tray, autostart, elevation, documentation link) | User action failed | Done in #2388: `ActionFailure` under the control |
-| Background image upload, select and delete | User action failed | Done in #2388: failure state from `useBackgroundImage`, rendered by the upload and list controls |
-| External Component Setup run | User action failed | Done in #2388: `ActionFailure` under the component card |
-| License page reads | One panel's read | Done in #2388: `LoadFailure` with retry |
-| F11 window decoration toggle (`useKeydown`) | Keyboard action, no control on screen | Log only |
-| Startup reads without a control: selected background image, background image list | Automatic read | Log only |
-| Settings load at startup (`loadSettings`, shown by `AppContent`) | App cannot continue as configured | Dialog kept in `hardviz/frontend/src/app/App.tsx`; the hook only logs and returns `false` |
-| Startup dialogs and `FullScreenExit` in `hardviz/frontend/src/app` | Already inside a dialog flow | Dialog kept; the only importers of `useTauriDialog` |
-| Backend `error_event` (`useErrorModalListener`) | App cannot continue | Unchanged |
+| Call site                                                                                        | Tier                                                               | Status                                                                                           |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Insight main chart hook, Cooling hooks, process stats, snapshot                                  | One panel's read                                                   | Done in #2311; Cooling reads shared by several panels are shared-read atoms (#2390)              |
+| GPU archive names, hardware inventory, process list polling                                      | One panel's read, or log only when the screen renders without them | Done in #2311                                                                                    |
+| Dashboard Storage Health reads                                                                   | One panel's read                                                   | Done in #2311                                                                                    |
+| Settings toggles and actions (`useSettingsAtom`, tray, autostart, elevation, documentation link) | User action failed                                                 | Done in #2388: `ActionFailure` under the control                                                 |
+| Background image upload, select and delete                                                       | User action failed                                                 | Done in #2388: failure state from `useBackgroundImage`, rendered by the upload and list controls |
+| External Component Setup run                                                                     | User action failed                                                 | Done in #2388: `ActionFailure` under the component card                                          |
+| License page reads                                                                               | One panel's read                                                   | Done in #2388: `LoadFailure` with retry                                                          |
+| F11 window decoration toggle (`useKeydown`)                                                      | Keyboard action, no control on screen                              | Log only                                                                                         |
+| Startup reads without a control: selected background image, background image list                | Automatic read                                                     | Log only                                                                                         |
+| Settings load at startup (`loadSettings`, shown by `AppContent`)                                 | App cannot continue as configured                                  | Dialog kept in `hardviz/frontend/src/app/App.tsx`; the hook only logs and returns `false`        |
+| Startup dialogs and `FullScreenExit` in `hardviz/frontend/src/app`                               | Already inside a dialog flow                                       | Dialog kept; the only importers of `useTauriDialog`                                              |
+| Backend `error_event` (`useErrorModalListener`)                                                  | App cannot continue                                                | Unchanged                                                                                        |
 
 ## Migration
 
 The migration is complete. It landed as five stacked slices tracked in #2325:
 
-| Slice | Change | PR |
-| --- | --- | --- |
-| S1 | `@/` alias instead of parent-relative imports | #2374 |
-| S2 | Shared chart vocabulary in foundation; generated settings types | #2375 |
-| S3 | Application Preference state in `hardviz/frontend/src/store` and `hardviz/frontend/src/hooks` | #2376 |
-| S4 | `hardviz/frontend/src/app/` composition layer | #2377 |
-| S5 | Atoms only in store modules; `chart.ts` split by subject | #2380 |
+| Slice | Change                                                                                        | PR    |
+| ----- | --------------------------------------------------------------------------------------------- | ----- |
+| S1    | `@/` alias instead of parent-relative imports                                                 | #2374 |
+| S2    | Shared chart vocabulary in foundation; generated settings types                               | #2375 |
+| S3    | Application Preference state in `hardviz/frontend/src/store` and `hardviz/frontend/src/hooks` | #2376 |
+| S4    | `hardviz/frontend/src/app/` composition layer                                                 | #2377 |
+| S5    | Atoms only in store modules; `chart.ts` split by subject                                      | #2380 |
 
 A future structural change to these boundaries follows the same pattern:
+
 - Record a pending exception only for code that already exists.
 - Remove the exception in the change that fixes that code.
 - Run `npm run lint:ci`, `npm run build`, and `npm test` before merging.

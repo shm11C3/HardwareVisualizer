@@ -43,7 +43,7 @@ expectFailure(
   "unlisted .github/scripts file",
   {
     ".github/scripts/README.md": read(".github/scripts/README.md").replace(
-      /^\| `ci\/merge-gate\.ts` \|.*\n/m,
+      /^\| `ci\/merge-gate\.ts` +\|.*\n/m,
       "",
     ),
   },
@@ -54,8 +54,8 @@ expectFailure(
   "index lists a missing script",
   {
     ".github/scripts/README.md": read(".github/scripts/README.md").replace(
-      "| `ci/merge-gate.ts` |",
-      "| `removed-script.mjs` | ci.yml |\n| `ci/merge-gate.ts` |",
+      "| `ci/merge-gate.ts` ",
+      "| `removed-script.mjs` | ci.yml |\n| `ci/merge-gate.ts` ",
     ),
   },
   "lists a missing script: removed-script.mjs",
@@ -65,7 +65,7 @@ expectFailure(
   "index row without a consumer",
   {
     ".github/scripts/README.md": read(".github/scripts/README.md").replace(
-      /^\| `ci\/merge-gate\.ts` \|.*$/m,
+      /^\| `ci\/merge-gate\.ts` +\|.*$/m,
       "| `ci/merge-gate.ts` |  |",
     ),
   },

@@ -48,28 +48,28 @@ Tests for composite actions live next to the action
 
 ## Index
 
-| Script | Consumers |
-| --- | --- |
-| `ci/merge-gate.ts` | `ci.yml` merge gate |
-| `ci/comment-e2e-captures.sh` | `ci.yml` |
-| `ci/test-e2e-ci-policy.mjs` | `ci.yml` change detection |
-| `deps/tauri-updater.sh` | `auto-update-tauri.yml` |
-| `deps/check-tauri-deps-changed.ts` | `ci.yml` change detection, `auto-update-tauri.yml` |
-| `deps/test-check-tauri-deps-changed.mjs` | `ci.yml` |
-| `cache/cache-inventory.cjs` | `ci.yml`, `cache-health.yml` |
-| `cache/test-cache-inventory.cjs` | `ci.yml` |
-| `ci-telemetry/aggregate.mts` | `ci-telemetry.yml` |
-| `ci-telemetry/cli.mts` | CI telemetry scripts |
-| `ci-telemetry/markers.mts` | CI telemetry scripts |
-| `ci-telemetry/record.mts` | CI telemetry scripts |
-| `ci-telemetry/render.mts` | CI telemetry scripts |
-| `ci-telemetry/schema.mts` | CI telemetry scripts |
-| `ci-telemetry/test-ci-telemetry-aggregate.mts` | `ci.yml`, `ci-telemetry.yml` |
-| `release/generate-release-checksums.sh` | `publish.yml` |
-| `release/update-tauri-config.ts` | `publish.yml` |
-| `release/sign-codesigntool.ps1` | `publish.yml` (Tauri `signCommand`) |
-| `release/test-sign-codesigntool.ps1` | `ci.yml` Windows installer validation |
-| `release/update-winget-license.mjs` | `winget.yml` |
-| `release/test-update-winget-license.mjs` | `ci.yml` |
-| `release/evaluate-release-vulnerabilities.mjs` | `ci.yml`, `osv-scan.yml` |
-| `release/test-evaluate-release-vulnerabilities.mjs` | `ci.yml` |
+| Script                                              | Consumers                                          |
+| --------------------------------------------------- | -------------------------------------------------- |
+| `ci/merge-gate.ts`                                  | `ci.yml` merge gate                                |
+| `ci/comment-e2e-captures.sh`                        | `ci.yml`                                           |
+| `ci/test-e2e-ci-policy.mjs`                         | `ci.yml` change detection                          |
+| `deps/tauri-updater.sh`                             | `auto-update-tauri.yml`                            |
+| `deps/check-tauri-deps-changed.ts`                  | `ci.yml` change detection, `auto-update-tauri.yml` |
+| `deps/test-check-tauri-deps-changed.mjs`            | `ci.yml`                                           |
+| `cache/cache-inventory.cjs`                         | `ci.yml`, `cache-health.yml`                       |
+| `cache/test-cache-inventory.cjs`                    | `ci.yml`                                           |
+| `ci-telemetry/aggregate.mts`                        | `ci-telemetry.yml`                                 |
+| `ci-telemetry/cli.mts`                              | CI telemetry scripts                               |
+| `ci-telemetry/markers.mts`                          | CI telemetry scripts                               |
+| `ci-telemetry/record.mts`                           | CI telemetry scripts                               |
+| `ci-telemetry/render.mts`                           | CI telemetry scripts                               |
+| `ci-telemetry/schema.mts`                           | CI telemetry scripts                               |
+| `ci-telemetry/test-ci-telemetry-aggregate.mts`      | `ci.yml`, `ci-telemetry.yml`                       |
+| `release/generate-release-checksums.sh`             | `publish.yml`                                      |
+| `release/update-tauri-config.ts`                    | `publish.yml`                                      |
+| `release/sign-codesigntool.ps1`                     | `publish.yml` (Tauri `signCommand`)                |
+| `release/test-sign-codesigntool.ps1`                | `ci.yml` Windows installer validation              |
+| `release/update-winget-license.mjs`                 | `winget.yml`                                       |
+| `release/test-update-winget-license.mjs`            | `ci.yml`                                           |
+| `release/evaluate-release-vulnerabilities.mjs`      | `ci.yml`, `osv-scan.yml`                           |
+| `release/test-evaluate-release-vulnerabilities.mjs` | `ci.yml`                                           |

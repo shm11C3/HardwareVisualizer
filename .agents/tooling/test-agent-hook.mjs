@@ -133,8 +133,8 @@ runHook(
           path.join(root, ".github/scripts/README.md"),
           "utf8",
         ).replace(
-          "| `ci/merge-gate.ts` |",
-          "| `new-plumbing.mjs` | `ci.yml` |\n| `ci/merge-gate.ts` |",
+          "| `ci/merge-gate.ts` ",
+          "| `new-plumbing.mjs` | `ci.yml` |\n| `ci/merge-gate.ts` ",
         ),
       }),
     },
