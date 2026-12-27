@@ -223,7 +223,7 @@ indeterminate.
 | **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the intervals with slow frames | GPU work of this application | Close the other program |
 | **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall |
 | **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync. The frame rate should rise |
-| **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | Ready time equally long in ordinary frames | CPU work of one thread | Close the program that ran instead |
+| **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread | Close the program that ran instead |
 | **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | Any other wait | Depends on the request |
 
 - **Limit signals are not hypotheses.** A thermal or power limit is added to a
@@ -243,7 +243,9 @@ resolve it. The result is indeterminate when:
 - events were lost in the interval, or the loss is unknown
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
-- values that a hypothesis needs are missing
+- values are missing, and without them no hypothesis is supported or the supported
+  ones cannot be separated. A value that only another hypothesis needs does not
+  make the result indeterminate
 - GPU busy time lies between "nearly the whole frame" and "a small part". The
   saved MSFS 2024 and Cities: Skylines II recordings all lie there
 - the application draws to several swap chains and the main one is unclear
