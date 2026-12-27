@@ -165,8 +165,8 @@ came from and do not gate a read:
   hardware device. The application performs no port access, sensor
   initialization or fan-control operations.
 - Under the ordinary policy, the kernel checks ACPI resource conflicts
-  for the four application-port I/O addresses at EC base + 4 through
-  + 7 before binding and requests that region when it binds (S4). S2
+  for the four application-port I/O addresses at EC base + 4
+  through + 7 before binding and requests that region when it binds (S4). S2
   assigns that port set to
   application software and the separate base + 0 through + 3 set to
   BIOS and ACPI. The application relies on the kernel's ownership and

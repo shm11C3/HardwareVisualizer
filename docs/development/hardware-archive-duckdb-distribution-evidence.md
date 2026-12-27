@@ -257,8 +257,8 @@ compaction, corruption outside the WAL, or a second concurrent instance.
 ## File format compatibility
 
 `VERSION_NUMBER` is 64 with a readable range of `[64, 68]`.
-`SerializationCompatibility::Default()` returns `v0.10.2` (serialization version
-1) unless `DUCKDB_LATEST_STORAGE` or `DUCKDB_ALTERNATIVE_VERIFY` is defined, and
+`SerializationCompatibility::Default()` returns `v0.10.2` (serialization
+version 1) unless `DUCKDB_LATEST_STORAGE` or `DUCKDB_ALTERNATIVE_VERIFY` is defined, and
 `build_bundled_cc.rs` defines neither, so `GetVersionNumber()` returns 64. Files
 this application creates carry header version 64, the oldest format this engine
 emits.
