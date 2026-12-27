@@ -21,10 +21,10 @@ There are two strictly separated roles. A single session/agent must
 act in exactly one role. When writing or reviewing Rust sensor code,
 the **implementer** rules apply by default.
 
-| Role                       | Purpose                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------ |
+| Role | Purpose |
+| --- | --- |
 | Spec author ("dirty room") | Produces fact-only spec documents under `docs/specs/sensors/**` from primary sources |
-| Implementer ("clean room") | Writes Rust strictly from those spec documents plus this repository                  |
+| Implementer ("clean room") | Writes Rust strictly from those spec documents plus this repository |
 
 ## Prohibited sources (implementer role)
 

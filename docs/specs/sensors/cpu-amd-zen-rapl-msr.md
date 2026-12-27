@@ -1,22 +1,22 @@
 # Spec: AMD Zen CPU package power via RAPL energy MSRs
 
-| Field       | Value                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Revision    | 4                                                                                                                                                                                                                                                                                                                                                                                         |
-| Status      | Implementation-ready (rev 4)                                                                                                                                                                                                                                                                                                                                                              |
-| Scope       | CPU package/socket power (Watts) on AMD Family 17h (Zen/Zen+/Zen 2), 19h (Zen 3/Zen 4), and 1Ah (Zen 5) processors, derived from the RAPL energy counter MSRs (`MSRC001_0299` RAPL Power Unit, `MSRC001_029B` Package Energy Status). Excludes: per-core energy (`MSRC001_029A`, recorded as a future extension), power-limit interfaces, SMU PM-table power telemetry, pre-Zen families. |
-| Issue phase | Phase 5 (#1635) — sensor model extension beyond temperature                                                                                                                                                                                                                                                                                                                               |
+| Field | Value |
+| --- | --- |
+| Revision | 4 |
+| Status | Implementation-ready (rev 4) |
+| Scope | CPU package/socket power (Watts) on AMD Family 17h (Zen/Zen+/Zen 2), 19h (Zen 3/Zen 4), and 1Ah (Zen 5) processors, derived from the RAPL energy counter MSRs (`MSRC001_0299` RAPL Power Unit, `MSRC001_029B` Package Energy Status). Excludes: per-core energy (`MSRC001_029A`, recorded as a future extension), power-limit interfaces, SMU PM-table power telemetry, pre-Zen families. |
+| Issue phase | Phase 5 (#1635) — sensor model extension beyond temperature |
 
 ## Sources
 
-| ID  | Source                                                                                                                                                                                                                   | Notes                                                                                                                                                                                                              |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| S1  | AMD, _PPR for AMD Family 17h Models 01h,08h B2_, document no. **54945 Rev 3.03 (Jun 14, 2019)**: §2.1.14.3 "MSRs - MSRC001_0xxx" pp. 149–150 (`MSRC001_0299/029A/029B`); §2.1.13.1 p. 76 (`CPUID_Fn80000007_EDX`)        | Primary                                                                                                                                                                                                            |
-| S2  | AMD, _PPR for AMD Family 19h Model 21h B0_, document no. **56214-B0 Rev 3.05 (Apr 22, 2021)**: §2.1.14.3 pp. 181–182; §2.1.13.1 p. 84 (`CPUID_Fn80000007_EDX`)                                                           | Primary                                                                                                                                                                                                            |
-| S3  | AMD, _PPR for AMD Family 19h Model 61h B1_, document no. **56713-B1 Rev 3.05 (Mar 8, 2023)**: §2.2.2 "L3 Clocks and Test (CT) MSR Registers" pp. 291–292 (`MSRC001_0299/029B`); §2.1.11.1 p. 99 (`CPUID_Fn80000007_EDX`) | Primary                                                                                                                                                                                                            |
-| S4  | AMD, _PPR Vol 1 for AMD Family 1Ah Model 02h C1_, document no. **57238 Rev 0.24 (Sep 29, 2024)**: §2.2.2 pp. 321–322; §2.1.14.1 p. 120 (`CPUID_Fn80000007_EDX`)                                                          | Primary                                                                                                                                                                                                            |
-| S5  | AMD, _PPR for AMD Family 1Ah Model 44h B0_, document no. **57896-B0 Rev 3.00 (Aug 28, 2024)**: §2.2.2 pp. 295–296; §2.1.12.1 p. 98 (`CPUID_Fn80000007_EDX`)                                                              | Primary                                                                                                                                                                                                            |
-| S6  | PawnIO `AMDFamily17.p` module source at PawnIO.Modules tag `0.2.11` (commit `52a7e536dff3e53c96917a28caac5e0fa6510696`, LGPL-2.1-or-later); originally authored against tag `0.2.8` (commit `dcd5c1f`)                   | Upstream-published interface definition of the module this project calls across the IOCTL boundary (family gate, read/write allow-lists). Not used as a source for any hardware register fact. No code was copied. |
+| ID | Source | Notes |
+| --- | --- | --- |
+| S1 | AMD, *PPR for AMD Family 17h Models 01h,08h B2*, document no. **54945 Rev 3.03 (Jun 14, 2019)**: §2.1.14.3 "MSRs - MSRC001_0xxx" pp. 149–150 (`MSRC001_0299/029A/029B`); §2.1.13.1 p. 76 (`CPUID_Fn80000007_EDX`) | Primary |
+| S2 | AMD, *PPR for AMD Family 19h Model 21h B0*, document no. **56214-B0 Rev 3.05 (Apr 22, 2021)**: §2.1.14.3 pp. 181–182; §2.1.13.1 p. 84 (`CPUID_Fn80000007_EDX`) | Primary |
+| S3 | AMD, *PPR for AMD Family 19h Model 61h B1*, document no. **56713-B1 Rev 3.05 (Mar 8, 2023)**: §2.2.2 "L3 Clocks and Test (CT) MSR Registers" pp. 291–292 (`MSRC001_0299/029B`); §2.1.11.1 p. 99 (`CPUID_Fn80000007_EDX`) | Primary |
+| S4 | AMD, *PPR Vol 1 for AMD Family 1Ah Model 02h C1*, document no. **57238 Rev 0.24 (Sep 29, 2024)**: §2.2.2 pp. 321–322; §2.1.14.1 p. 120 (`CPUID_Fn80000007_EDX`) | Primary |
+| S5 | AMD, *PPR for AMD Family 1Ah Model 44h B0*, document no. **57896-B0 Rev 3.00 (Aug 28, 2024)**: §2.2.2 pp. 295–296; §2.1.12.1 p. 98 (`CPUID_Fn80000007_EDX`) | Primary |
+| S6 | PawnIO `AMDFamily17.p` module source at PawnIO.Modules tag `0.2.11` (commit `52a7e536dff3e53c96917a28caac5e0fa6510696`, LGPL-2.1-or-later); originally authored against tag `0.2.8` (commit `dcd5c1f`) | Upstream-published interface definition of the module this project calls across the IOCTL boundary (family gate, read/write allow-lists). Not used as a source for any hardware register fact. No code was copied. |
 
 AMD removed these PPR PDFs from its live documentation site (the
 former TechDocs URLs return 404 at authoring time). Each document was
@@ -26,29 +26,29 @@ canonical identifiers.
 
 ## Detection
 
-| Fact                                                                                                                                                                              | Source                                                                                                        |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| CPU vendor string is `AuthenticAMD`; effective family = `BaseFamily + ExtendedFamily` (CPUID conventions, see [`cpu-amd-zen-smn.md`](cpu-amd-zen-smn.md))                         | AMD CPUID convention                                                                                          |
-| `CPUID_Fn80000007_EDX[14]` (`RAPL`) = 1 — "Running average power limit" supported; documented as `Read-only. Reset: Fixed,1` on **all five pinned models**                        | S1 (§2.1.13.1 p. 76), S2 (§2.1.13.1 p. 84), S3 (§2.1.11.1 p. 99), S4 (§2.1.14.1 p. 120), S5 (§2.1.12.1 p. 98) |
-| The PawnIO `AMDFamily17` module accepts AMD families `0x17`–`0x1A` only and rejects other vendors/families/architectures with an error status, providing a second layer of gating | S6                                                                                                            |
-| Detection is probe-based on top of the gates above: read `0xC0010299` and `0xC001029B` once; a failed read of either means "unsupported"                                          | Project policy                                                                                                |
-| An all-zero `MSRC001_0299` value (`ESU = 0`, i.e. 1 J units) is treated as a failed probe rather than a valid configuration                                                       | Project policy (defensive; the documented default is `10h`, S1–S5)                                            |
+| Fact | Source |
+| --- | --- |
+| CPU vendor string is `AuthenticAMD`; effective family = `BaseFamily + ExtendedFamily` (CPUID conventions, see [`cpu-amd-zen-smn.md`](cpu-amd-zen-smn.md)) | AMD CPUID convention |
+| `CPUID_Fn80000007_EDX[14]` (`RAPL`) = 1 — "Running average power limit" supported; documented as `Read-only. Reset: Fixed,1` on **all five pinned models** | S1 (§2.1.13.1 p. 76), S2 (§2.1.13.1 p. 84), S3 (§2.1.11.1 p. 99), S4 (§2.1.14.1 p. 120), S5 (§2.1.12.1 p. 98) |
+| The PawnIO `AMDFamily17` module accepts AMD families `0x17`–`0x1A` only and rejects other vendors/families/architectures with an error status, providing a second layer of gating | S6 |
+| Detection is probe-based on top of the gates above: read `0xC0010299` and `0xC001029B` once; a failed read of either means "unsupported" | Project policy |
+| An all-zero `MSRC001_0299` value (`ESU = 0`, i.e. 1 J units) is treated as a failed probe rather than a valid configuration | Project policy (defensive; the documented default is `10h`, S1–S5) |
 
 Scoped enablement (per ADR 0011: recognized-but-unverified scopes are
 enabled best-effort as **experimental**, reusing the verified decode
 and plausibility gate; successful readings use the normal
 presentation contract):
 
-| Scope                         | Status                                                                                                                                                                   | Default enablement                                                                                                |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Family `0x17`, models 01h/08h | Register layout and 32-bit counter verified (S1)                                                                                                                         | Enabled                                                                                                           |
-| Family `0x17`, other models   | Not verified by this spec; the decode below is counter-width-agnostic                                                                                                    | Enabled best-effort as **experimental** (ADR 0011)                                                                |
-| Family `0x19`, model 21h      | Register layout and 32-bit counter verified (S2)                                                                                                                         | Enabled                                                                                                           |
-| Family `0x19`, model 61h      | Register layout and 64-bit counter verified (S3)                                                                                                                         | Enabled                                                                                                           |
-| Family `0x19`, other models   | Not verified by this spec                                                                                                                                                | Enabled best-effort as **experimental** (ADR 0011)                                                                |
-| Family `0x1A`, model 02h      | Register layout, 64-bit counter, and socket-domain semantics verified (S4)                                                                                               | Enabled                                                                                                           |
-| Family `0x1A`, model 44h      | Register layout and 64-bit counter verified (S5), but the PPR titles `MSRC001_029B` "L3 CCX Energy Status", leaving the reported power domain (socket vs. CCX) ambiguous | Enabled best-effort as **experimental** (ADR 0011); graduates via hardware-dump verification (see Open questions) |
-| Family `0x1A`, other models   | Not verified by this spec                                                                                                                                                | Enabled best-effort as **experimental** (ADR 0011)                                                                |
+| Scope | Status | Default enablement |
+| --- | --- | --- |
+| Family `0x17`, models 01h/08h | Register layout and 32-bit counter verified (S1) | Enabled |
+| Family `0x17`, other models | Not verified by this spec; the decode below is counter-width-agnostic | Enabled best-effort as **experimental** (ADR 0011) |
+| Family `0x19`, model 21h | Register layout and 32-bit counter verified (S2) | Enabled |
+| Family `0x19`, model 61h | Register layout and 64-bit counter verified (S3) | Enabled |
+| Family `0x19`, other models | Not verified by this spec | Enabled best-effort as **experimental** (ADR 0011) |
+| Family `0x1A`, model 02h | Register layout, 64-bit counter, and socket-domain semantics verified (S4) | Enabled |
+| Family `0x1A`, model 44h | Register layout and 64-bit counter verified (S5), but the PPR titles `MSRC001_029B` "L3 CCX Energy Status", leaving the reported power domain (socket vs. CCX) ambiguous | Enabled best-effort as **experimental** (ADR 0011); graduates via hardware-dump verification (see Open questions) |
+| Family `0x1A`, other models | Not verified by this spec | Enabled best-effort as **experimental** (ADR 0011) |
 
 ## Register map (facts)
 
@@ -57,23 +57,23 @@ module's `ioctl_read_msr` (see
 [`pawnio-interface.md`](pawnio-interface.md); both MSRs are on its
 read allow-list and neither is on its write allow-list, S6).
 
-| MSR          | Name (vendor mnemonic)                                                                                                                             | Bits            | Meaning                    | Units / encoding                                   | Source |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | -------------------------- | -------------------------------------------------- | ------ |
-| `0xC0010299` | `Core::X86::Msr::RAPL_PWR_UNIT` (17h/19h ≤ 21h) / `L3::L3CT::L3RAPLPowerUnit0` (19h 61h, 1Ah)                                                      | 19:16           | `TU`: Time Units           | multiplier 1/2^TU s; default `1010b` = 976 µs      | S1–S5  |
-| `0xC0010299` | (same)                                                                                                                                             | 12:8            | `ESU`: Energy Status Units | multiplier 1/2^ESU J; default `10h` (16) = 15.3 µJ | S1–S5  |
-| `0xC0010299` | (same)                                                                                                                                             | 3:0             | `PU`: Power Units          | multiplier 1/2^PU W; default `0011b` = 1/8 W       | S1–S5  |
-| `0xC001029B` | `Core::X86::Msr::PKG_ENERGY_STAT` (17h/19h ≤ 21h) / `L3::L3CT::L3PackageEnergyStatus` (19h 61h, 1Ah 02h) / `L3::L3CT::L3CCXEnergyStatus` (1Ah 44h) | see width table | `TotalEnergyConsumed`      | unsigned, in Energy Status Units (1/2^ESU J)       | S1–S5  |
+| MSR | Name (vendor mnemonic) | Bits | Meaning | Units / encoding | Source |
+| --- | --- | --- | --- | --- | --- |
+| `0xC0010299` | `Core::X86::Msr::RAPL_PWR_UNIT` (17h/19h ≤ 21h) / `L3::L3CT::L3RAPLPowerUnit0` (19h 61h, 1Ah) | 19:16 | `TU`: Time Units | multiplier 1/2^TU s; default `1010b` = 976 µs | S1–S5 |
+| `0xC0010299` | (same) | 12:8 | `ESU`: Energy Status Units | multiplier 1/2^ESU J; default `10h` (16) = 15.3 µJ | S1–S5 |
+| `0xC0010299` | (same) | 3:0 | `PU`: Power Units | multiplier 1/2^PU W; default `0011b` = 1/8 W | S1–S5 |
+| `0xC001029B` | `Core::X86::Msr::PKG_ENERGY_STAT` (17h/19h ≤ 21h) / `L3::L3CT::L3PackageEnergyStatus` (19h 61h, 1Ah 02h) / `L3::L3CT::L3CCXEnergyStatus` (1Ah 44h) | see width table | `TotalEnergyConsumed` | unsigned, in Energy Status Units (1/2^ESU J) | S1–S5 |
 
 Counter width of `MSRC001_029B` per pinned model (the only
 model-dependent fact in this document):
 
 | Family / model | Counter bits | Reserved bits | Source |
-| -------------- | ------------ | ------------- | ------ |
-| 17h 01h/08h    | 31:0         | 63:32         | S1     |
-| 19h 21h        | 31:0         | 63:32         | S2     |
-| 19h 61h        | 63:0         | —             | S3     |
-| 1Ah 02h        | 63:0         | —             | S4     |
-| 1Ah 44h        | 63:0         | —             | S5     |
+| --- | --- | --- | --- |
+| 17h 01h/08h | 31:0 | 63:32 | S1 |
+| 19h 21h | 31:0 | 63:32 | S2 |
+| 19h 61h | 63:0 | — | S3 |
+| 1Ah 02h | 63:0 | — | S4 |
+| 1Ah 44h | 63:0 | — | S5 |
 
 Notes:
 
@@ -90,7 +90,7 @@ Notes:
   energy use for the socket". S5 (Family 1Ah Model 44h) instead
   titles it "L3 CCX Energy Status" while otherwise using the same
   "respective power domain" wording as S3 — see Open questions.
-- In the L3CT-form PPRs (S3–S5) the listed _Reset_ value of the
+- In the L3CT-form PPRs (S3–S5) the listed *Reset* value of the
   `ESU` field is 0 while the field description states the default
   `10000b`; the decode must always use the value read from the
   register (matching the defensive all-zero probe rule in
@@ -232,9 +232,9 @@ Width-agnostic decode rationale (why step 3 truncates to 32 bits):
 
 ## Revision history
 
-| Revision | Date       | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | 2026-08-30 | Initial version, authored with all provenance pinned against AMD PPRs 54945 Rev 3.03, 56214-B0 Rev 3.05, 56713-B1 Rev 3.05, 57238 Rev 0.24, 57896-B0 Rev 3.00 and PawnIO.Modules tag 0.2.8. Proposed Implementation-ready per the README status-transition checklist; effective upon maintainer approval of the introducing PR.                                                                                                                                                                                                                                                                                                                                                  |
-| 2        | 2026-08-30 | PR #2033 review follow-up. Provenance: `CPUID_Fn80000007_EDX[14]` (`RAPL`) pinned for all five models — added S2 §2.1.13.1 p. 84, S4 §2.1.14.1 p. 120, S5 §2.1.12.1 p. 98; corrected the S3 CPUID section number to §2.1.11.1 (p. 99 unchanged). Normative addition: wrap-safe gap check — gaps exceeding `T_max = 2^32 × 2^-ESU J / 1000 W` (≈ 65 s at `ESU = 16`) publish no power value and re-baseline (DP-02), because the modular difference cannot detect complete wraps across oversized gaps. Status remains Implementation-ready.                                                                                                                                      |
-| 3        | 2026-08-30 | Corrected the normative wrap-safe boundary from `> T_max` to `≥ T_max`: at equality and `P_gate`, the true delta is exactly `2^32` energy units and decodes as a zero low-32-bit modular difference. Maintainer approved the revision 3 status transition; status is Implementation-ready.                                                                                                                                                                                                                                                                                                                                                                                       |
-| 4        | 2026-09-26 | Re-verified S6 against PawnIO.Modules tag `0.2.11` (commit `52a7e536dff3e53c96917a28caac5e0fa6510696`): the `AMDFamily17` family gate (`0x17`–`0x1A`) is unchanged, `0xC0010299`/`0xC001029A`/`0xC001029B` remain on the read allow-list and off the write allow-list, `ioctl_read_msr` keeps 1 input and 1 output cell, and only the SMN ioctl carries the `Access_PCI` `@warning`. Allow-list additions since `0.2.8` (machine-check, SMCA diagnostic, and cache-configuration MSRs) are not used here. Corrected the S6 commit label: `754635b` was the `0.2.8` annotated tag object; its commit is `dcd5c1f`. No register fact changed. Status remains Implementation-ready. |
+| Revision | Date | Change |
+| --- | --- | --- |
+| 1 | 2026-08-30 | Initial version, authored with all provenance pinned against AMD PPRs 54945 Rev 3.03, 56214-B0 Rev 3.05, 56713-B1 Rev 3.05, 57238 Rev 0.24, 57896-B0 Rev 3.00 and PawnIO.Modules tag 0.2.8. Proposed Implementation-ready per the README status-transition checklist; effective upon maintainer approval of the introducing PR. |
+| 2 | 2026-08-30 | PR #2033 review follow-up. Provenance: `CPUID_Fn80000007_EDX[14]` (`RAPL`) pinned for all five models — added S2 §2.1.13.1 p. 84, S4 §2.1.14.1 p. 120, S5 §2.1.12.1 p. 98; corrected the S3 CPUID section number to §2.1.11.1 (p. 99 unchanged). Normative addition: wrap-safe gap check — gaps exceeding `T_max = 2^32 × 2^-ESU J / 1000 W` (≈ 65 s at `ESU = 16`) publish no power value and re-baseline (DP-02), because the modular difference cannot detect complete wraps across oversized gaps. Status remains Implementation-ready. |
+| 3 | 2026-08-30 | Corrected the normative wrap-safe boundary from `> T_max` to `≥ T_max`: at equality and `P_gate`, the true delta is exactly `2^32` energy units and decodes as a zero low-32-bit modular difference. Maintainer approved the revision 3 status transition; status is Implementation-ready. |
+| 4 | 2026-09-26 | Re-verified S6 against PawnIO.Modules tag `0.2.11` (commit `52a7e536dff3e53c96917a28caac5e0fa6510696`): the `AMDFamily17` family gate (`0x17`–`0x1A`) is unchanged, `0xC0010299`/`0xC001029A`/`0xC001029B` remain on the read allow-list and off the write allow-list, `ioctl_read_msr` keeps 1 input and 1 output cell, and only the SMN ioctl carries the `Access_PCI` `@warning`. Allow-list additions since `0.2.8` (machine-check, SMCA diagnostic, and cache-configuration MSRs) are not used here. Corrected the S6 commit label: `754635b` was the `0.2.8` annotated tag object; its commit is `dcd5c1f`. No register fact changed. Status remains Implementation-ready. |
