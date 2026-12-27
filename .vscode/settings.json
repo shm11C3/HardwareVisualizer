@@ -9,12 +9,6 @@
     "editor.formatOnSave": true,
     "editor.inlayHints.enabled": "off"
   },
-  "[markdown]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
-  "[yaml]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
   "rust-analyzer.check.command": "clippy",
   "cSpell.words": [
     "burnin",
