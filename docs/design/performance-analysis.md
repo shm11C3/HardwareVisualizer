@@ -200,6 +200,7 @@ condition that is present all the time does not explain an occasional spike.
 | Zero for every GPU value | Nothing. PresentMon writes zero when it saw no GPU work | An idle GPU |
 | Render thread running | The thread occupied a logical processor | Useful work. A cap or a driver can busy-wait |
 | Render thread waiting | The thread could not continue | The reason. The thread that woke it is a separate observation |
+| The thread that woke the render thread | Which thread to look at next, when it belongs to the application | The reason, when it belongs to another program. The desktop compositor woke the thread after GPU work and after VSync |
 | Render thread ready but not running | It waited for a processor | Which program should be closed |
 | Low total CPU usage | Nothing about this frame | Spare capacity. One thread can be the limit |
 | A thermal or power limit signal | The device limited itself | An effect on the frame rate |
@@ -283,7 +284,12 @@ advice to buy hardware.
 - The values of every frame, not only averages, with missing values kept apart
   from zero
 - Running, ready and waiting intervals of the render thread and of the threads
-  that wake it
+  that wake it. In [controlled loads](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113475032),
+  these separated every CPU-side cause except CPU work and a cap that busy-waits
+- How the render thread was found. PresentMon does not report it. The thread that
+  runs both at the start of each frame and at its `Present` call was the right one
+  in those loads. When two threads match equally well, the render thread is
+  unknown
 - GPU running time of each process, from the Windows `GPU Engine` counters. They
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
@@ -314,7 +320,8 @@ counts as worse than an indeterminate one, because the user acts on it.
 ### Open questions
 
 - Which wrong rate is acceptable for release, for each cause
-- How to find the render thread, and how far to follow the threads that wake it
+- Whether the render thread can be found the same way in games, where many threads
+  run at once, and how far to follow the threads that wake it
 - What counts as "nearly the whole frame", "a small part" and "clearly more
   common"
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
