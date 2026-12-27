@@ -8,7 +8,8 @@ use tokio::sync::{Mutex, oneshot};
 use tokio::time::{Instant, timeout_at};
 
 use super::{providers::CPU_INTERVAL_MS, uptime_ms};
-use crate::infrastructure::providers::windows::{
+use crate::models::CpuCoreTemperature;
+use crate::providers::windows::{
   pawn_io::cpu::core_temperature::{
     CoreDtsBoard, CoreDtsProfile, CoreTemperatureClient, CoreTopology, read_topology,
     supported_profile,
@@ -17,7 +18,6 @@ use crate::infrastructure::providers::windows::{
     Win32BaseBoard, query_windows_11_client, start_baseboard_identity_query,
   },
 };
-use crate::models::CpuCoreTemperature;
 use crate::sensor_service::protocol::Reading;
 
 // Keep the core request within the existing two-second pipe exchange.
@@ -483,7 +483,7 @@ mod tests {
     mpsc,
   };
 
-  use crate::infrastructure::providers::windows::pawn_io::cpu::core_temperature::{
+  use crate::providers::windows::pawn_io::cpu::core_temperature::{
     synthetic_grouped_topology, synthetic_topology,
   };
 

@@ -15,7 +15,7 @@
 #   -h, --help     Print this text.
 #
 # What it captures. Each path and command is one that a provider under
-# hardviz/core/src/infrastructure/providers/linux/ reads or runs:
+# hardviz/core/src/providers/linux/ reads or runs:
 #   sys/           /sys/class/{hwmon,drm,net,dmi}, the devices and drivers of
 #                  /sys/bus/{pci,platform,hid,wmi,i2c}, and the devices,
 #                  drivers and modules those link to. Symlinks keep their

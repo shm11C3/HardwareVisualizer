@@ -87,7 +87,7 @@ pub fn motherboard_result() -> Result<AttemptResult<MotherboardNotAnswered>, Sam
 }
 
 pub async fn cpu_core_temperatures() -> Result<Vec<CpuCoreTemperature>, PlatformError> {
-  use crate::infrastructure::providers::windows::pawn_io::cpu::core_temperature::supported_profile;
+  use crate::providers::windows::pawn_io::cpu::core_temperature::supported_profile;
 
   if supported_profile().is_none() {
     return Ok(Vec::new());
@@ -114,7 +114,7 @@ fn decode_cpu_core_temperature_response(
 }
 
 pub async fn cpu_ccd_temperatures() -> Result<Vec<CpuCcdTemperature>, PlatformError> {
-  use crate::infrastructure::providers::windows::pawn_io::cpu::ccd_temperature::is_supported_processor;
+  use crate::providers::windows::pawn_io::cpu::ccd_temperature::is_supported_processor;
 
   if !is_supported_processor() {
     return Ok(Vec::new());

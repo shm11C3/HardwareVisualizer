@@ -25,8 +25,8 @@
 use std::path::Path;
 
 use super::gpu::{is_placeholder_name, pci_address_of_gpu_id};
-use crate::infrastructure::providers::drm_sys::parse_pci_address_from_device_link;
-use crate::infrastructure::providers::pci_sysfs::{PciIds, pci_ids_at};
+use crate::providers::drm_sys::parse_pci_address_from_device_link;
+use crate::providers::pci_sysfs::{PciIds, pci_ids_at};
 
 /// Where [`legacy_name_renames`] reads the ids of a present PCI function.
 pub const PCI_DEVICES: &str = "/sys/bus/pci/devices";

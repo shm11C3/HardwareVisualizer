@@ -61,11 +61,10 @@ hardviz/core/src/
 ├── collector/             # Sampling loop, history store, monitor controller
 ├── enums/                 # Core-level error, hardware, and settings enums
 ├── event_bus.rs           # In-process broadcast bus for MetricsSnapshot
-├── infrastructure/
-│   └── providers/         # OS / vendor / system providers
 ├── models/                # Core data models, including MetricsSnapshot
 ├── monitoring/            # Monitoring state types
 ├── platform/              # Platform traits, factory, and OS implementations
+├── providers/             # OS / vendor / system providers
 ├── settings/              # Core-consumed settings subset
 ├── storage_health.rs      # Storage Health device identity and SMART values
 └── utils/                 # Core helpers and logging macros
@@ -100,7 +99,7 @@ Core owns code that does not need a Tauri context:
 - keeping realtime history in `collector::HistoryStore`;
 - publishing `MetricsSnapshot` values through `event_bus::EventBus`;
 - defining platform traits and OS-specific platform implementations;
-- using infrastructure providers for OS, vendor, kernel, and system data;
+- using providers for OS, vendor, kernel, and system data;
 - reading settings that affect Core behavior, and merging them into the
   document the App writes.
 
@@ -236,16 +235,15 @@ Responsibilities:
 - define common hardware access traits in `traits.rs`;
 - create the current OS implementation through `PlatformFactory`;
 - keep OS-specific differences under `windows/`, `linux/`, and `macos/`;
-- call infrastructure providers or OS APIs as needed.
+- call providers or OS APIs as needed.
 
 Current platform traits include memory, GPU, network, and motherboard access.
 
-### Core Infrastructure (`hardviz/core/src/infrastructure/`)
+### Core Providers (`hardviz/core/src/providers/`)
 
-Core infrastructure contains lower-level external access used by Core:
-
-- `providers/`: OS, vendor, and system data providers. See
-  [`hardviz/core/README.md`](../../hardviz/core/README.md) for Core-specific provider details.
+Providers are the lower-level OS, vendor, and system data access used by Core.
+See [`hardviz/core/README.md`](../../hardviz/core/README.md) for provider
+details.
 
 Database access lives in the persistence crate under
 `hardviz/core/persistence/src/database/`.
@@ -404,7 +402,7 @@ Ambient Temperature Readings are archived beside those rows in
 `AMBIENT_ARCHIVE`, one row per ambient Sensor Source Label per minute, so more
 than one environmental sensor can contribute to the same minute. Core owns the
 `EnvironmentalSensorProvider` abstraction
-(`hardviz/core/src/infrastructure/providers/environmental.rs`) and knows nothing about
+(`hardviz/core/src/providers/environmental.rs`) and knows nothing about
 any vendor or transport: a provider caches whatever its transport last
 delivered, and the archive tick polls that cache without blocking. The Ambient
 Reading Freshness Window is five minutes
@@ -468,7 +466,7 @@ Transport-specific causes such as an unavailable radio or a stopped scan stay
 inside the concrete provider and surface only as readings that stop arriving.
 
 The first concrete provider is the SwitchBot Meter
-(`hardviz/core/src/infrastructure/providers/switchbot_meter/`). It is split so only the
+(`hardviz/core/src/providers/switchbot_meter/`). It is split so only the
 radio is platform-gated: `advertisement` decodes service-data bytes into a
 reading, `provider` caches the newest one and answers the polling contract, and
 both are portable and unit-tested from fixed byte strings on every platform.
@@ -967,7 +965,7 @@ When adding a setting:
 
 1. Add or update the relevant Core platform trait if the capability is shared.
 2. Implement OS-specific behavior under `hardviz/core/src/platform/{windows,linux,macos}`.
-3. Add provider code under `hardviz/core/src/infrastructure/providers/` if low-level OS
+3. Add provider code under `hardviz/core/src/providers/` if low-level OS
    or vendor access is needed.
 4. Surface the data through Core models and collector snapshots if it is
    realtime, or if a background consumer needs a fact the collector samples

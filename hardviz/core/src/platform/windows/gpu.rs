@@ -1,28 +1,23 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure;
-use crate::infrastructure::providers::adl_provider::{
-  AdlAdapterActivity, AdlAdapterMetric,
-};
-use crate::infrastructure::providers::directx::{AdapterDiscovery, InventoryAdapter};
 use crate::models::hardware::GraphicInfo;
 use crate::models::{GpuClockLimits, GpuClocks, GpuSample};
+use crate::providers;
+use crate::providers::adl_provider::{AdlAdapterActivity, AdlAdapterMetric};
+use crate::providers::directx::{AdapterDiscovery, InventoryAdapter};
 use crate::{log_error, log_warn};
 use std::collections::HashMap;
 
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
-  use infrastructure::providers::pdh_provider::GpuEngineType;
+  use providers::pdh_provider::GpuEngineType;
 
   // 1. NVAPI (NVIDIA)
-  if let Ok(usage) =
-    infrastructure::providers::nvapi_provider::get_nvidia_gpu_usage().await
-  {
+  if let Ok(usage) = providers::nvapi_provider::get_nvidia_gpu_usage().await {
     return Ok(((usage * 100.0).round(), "NVAPI".to_string()));
   }
 
   // 2. ADL (AMD) – dedicated API for AMD GPUs
-  if infrastructure::providers::adl_provider::is_available().await {
-    if let Ok(usage) = infrastructure::providers::adl_provider::get_amd_gpu_usage().await
-    {
+  if providers::adl_provider::is_available().await {
+    if let Ok(usage) = providers::adl_provider::get_amd_gpu_usage().await {
       return Ok((usage.round(), "ADL".to_string()));
     }
     log_warn!(
@@ -33,24 +28,23 @@ pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {
   }
 
   // 3. Intel via PDH + DXGI LUID (cached)
-  let intel_gpu = infrastructure::providers::directx::get_gpu_luid_info_cached()
+  let intel_gpu = providers::directx::get_gpu_luid_info_cached()
     .await
     .iter()
     .find(|gpu| gpu.name.contains("Intel"));
   if let Some(gpu) = intel_gpu
-    && let Ok(usage) =
-      infrastructure::providers::pdh_provider::query_gpu_usage_by_luid_and_engine(
-        gpu.luid_high,
-        gpu.luid_low,
-        GpuEngineType::Graphics3D,
-      )
-      .await
+    && let Ok(usage) = providers::pdh_provider::query_gpu_usage_by_luid_and_engine(
+      gpu.luid_high,
+      gpu.luid_low,
+      GpuEngineType::Graphics3D,
+    )
+    .await
   {
     return Ok(((usage * 100.0).round(), "PDH (Intel)".to_string()));
   }
 
   // 4. PDH (generic fallback using Windows Performance Counters)
-  match infrastructure::providers::pdh_provider::query_gpu_usage_by_device_and_engine(
+  match providers::pdh_provider::query_gpu_usage_by_device_and_engine(
     GpuEngineType::Graphics3D,
   )
   .await
@@ -69,8 +63,7 @@ pub async fn get_gpu_temperature()
   let mut all_temps: Vec<crate::models::hardware::NameValue> = Vec::new();
 
   // 1. NVAPI (NVIDIA)
-  if let Ok(nvidia_temps) =
-    infrastructure::providers::nvapi_provider::get_nvidia_gpu_temperature().await
+  if let Ok(nvidia_temps) = providers::nvapi_provider::get_nvidia_gpu_temperature().await
   {
     for temp in &nvidia_temps {
       all_temps.push(crate::models::hardware::NameValue {
@@ -81,9 +74,7 @@ pub async fn get_gpu_temperature()
   }
 
   // 2. ADL (AMD)
-  if let Ok(amd_temps) =
-    infrastructure::providers::adl_provider::get_amd_gpu_temperatures().await
-  {
+  if let Ok(amd_temps) = providers::adl_provider::get_amd_gpu_temperatures().await {
     for temp in &amd_temps {
       all_temps.push(crate::models::hardware::NameValue {
         name: temp.name.clone(),
@@ -102,7 +93,7 @@ pub async fn get_gpu_temperature()
 }
 
 pub async fn get_gpu_info() -> Result<Vec<GraphicInfo>, PlatformError> {
-  use infrastructure::providers::{directx, nvapi_provider};
+  use providers::{directx, nvapi_provider};
 
   Ok(
     collect_gpu_inventory(
@@ -415,7 +406,7 @@ mod inventory_tests {
 }
 
 pub async fn sample_gpus() -> Vec<GpuSample> {
-  use crate::infrastructure::providers::nvml_provider;
+  use crate::providers::nvml_provider;
 
   let Some(nvidia_gpus) = sample_off_runtime(sample_nvapi_gpus).await else {
     return Vec::new();
@@ -427,7 +418,7 @@ pub async fn sample_gpus() -> Vec<GpuSample> {
   let clock_limits = nvml_provider::clock_limits(pci_addresses).await;
   let mut gpu_metrics = join_clock_limits(nvidia_gpus, clock_limits);
 
-  if crate::infrastructure::providers::adl_provider::is_available().await {
+  if crate::providers::adl_provider::is_available().await {
     sample_amd_gpus(&mut gpu_metrics).await;
   }
 
@@ -470,7 +461,7 @@ fn join_clock_limits(
 /// One NVAPI sample per NVIDIA GPU, with the PCI address NVML knows the GPU
 /// by. Blocks on driver calls.
 fn sample_nvapi_gpus() -> Vec<(GpuSample, Option<String>)> {
-  use crate::infrastructure::providers::nvapi_provider;
+  use crate::providers::nvapi_provider;
 
   nvapi_provider::enumerate_physical_gpus()
     .map(|gpus| {
@@ -514,7 +505,7 @@ fn sample_nvapi_gpus() -> Vec<(GpuSample, Option<String>)> {
 /// invocation offloads them to the Tokio blocking thread pool.
 async fn bdf_to_dxgi_name() -> &'static std::collections::HashMap<(i32, i32, i32), String>
 {
-  use crate::infrastructure::providers::setupdi_provider;
+  use crate::providers::setupdi_provider;
 
   static MAP: tokio::sync::OnceCell<std::collections::HashMap<(i32, i32, i32), String>> =
     tokio::sync::OnceCell::const_new();
@@ -569,7 +560,7 @@ fn resolve_gpu_name_from_bdf_map(
 /// an ADL-keyed sample with `usage: None`; `sample_pdh_gpus` may later fill
 /// that missing usage in place.
 async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
-  use crate::infrastructure::providers::adl_provider;
+  use crate::providers::adl_provider;
 
   let activities = adl_provider::get_amd_gpu_activity_per_adapter()
     .await
@@ -703,10 +694,9 @@ fn join_adl_metrics_by_bdf(
 /// `is_covered_by_vendor_api` exists to prevent. The `source` field follows
 /// the reading, because downstream it labels the usage, not the identity.
 async fn sample_pdh_gpus(gpu_metrics: &mut Vec<GpuSample>) {
-  use crate::infrastructure::providers::pdh_provider::{self, GpuEngineType};
+  use crate::providers::pdh_provider::{self, GpuEngineType};
 
-  let adapters =
-    crate::infrastructure::providers::directx::get_gpu_luid_info_cached().await;
+  let adapters = crate::providers::directx::get_gpu_luid_info_cached().await;
   if adapters.is_empty() {
     return;
   }

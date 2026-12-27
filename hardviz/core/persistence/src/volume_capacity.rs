@@ -16,8 +16,8 @@ use tokio::time::{Duration, Instant};
 
 use crate::archive_data::VolumeCapacitySampleRow;
 use crate::database::dispatch;
-use hardviz_core::infrastructure::providers::sysinfo_provider::read_fixed_volume_capacities;
 use hardviz_core::models::hardware::VolumeCapacity;
+use hardviz_core::providers::sysinfo_provider::read_fixed_volume_capacities;
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::volume_id;
 
