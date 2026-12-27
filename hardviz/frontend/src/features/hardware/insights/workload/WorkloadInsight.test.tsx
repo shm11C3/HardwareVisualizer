@@ -155,6 +155,27 @@ describe("WorkloadInsight", () => {
     expect(within(rows[3]).getByTestId("process-icon")).toBeDefined();
   });
 
+  it("gives a name shared with an Object member the generic icon", async () => {
+    const workload = buildWorkloadPeriods(END_AT);
+    if (workload.kind !== "available") {
+      throw new Error("the fixture has periods");
+    }
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: {
+        ...workload,
+        periods: workload.periods.map((period) => ({
+          ...period,
+          process_name: "constructor",
+        })),
+      },
+    });
+    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+
+    const [card] = await screen.findAllByTestId("activity-card");
+    expect(within(card).getByTestId("process-icon-generic")).toBeDefined();
+  });
+
   it("keeps the history when the icons cannot be read", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.getProcessIcons.mockResolvedValue({ status: "error", error: "no" });

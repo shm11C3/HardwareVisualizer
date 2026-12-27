@@ -84,7 +84,7 @@ export const ActivityTimeline = ({
           <Lane
             key={name}
             label={name}
-            icon={<ProcessIcon src={icons[name]} size={16} />}
+            icon={<ProcessIcon src={icons.get(name)} size={16} />}
           >
             {periods
               .filter((period) => period.process_name === name)

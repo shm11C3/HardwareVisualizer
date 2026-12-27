@@ -6,9 +6,9 @@ import {
 import { isError } from "@/types/result";
 
 /** Process name to its icon as a data URL. A name without one has no entry. */
-export type ProcessIcons = Readonly<Partial<Record<string, string>>>;
+export type ProcessIcons = ReadonlyMap<string, string>;
 
-const noIcons: ProcessIcons = {};
+const noIcons: ProcessIcons = new Map();
 
 /**
  * The icons of the applications in `periods`. They only decorate the names, so
@@ -33,7 +33,7 @@ export const useProcessIcons = (periods: WorkloadPeriod[]): ProcessIcons => {
           throw new Error(result.error);
         }
         if (current) {
-          setIcons(result.data);
+          setIcons(new Map(Object.entries(result.data)));
         }
       })
       .catch((error) => console.error("Failed to fetch process icons", error));

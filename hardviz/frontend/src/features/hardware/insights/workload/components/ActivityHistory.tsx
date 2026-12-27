@@ -82,7 +82,7 @@ export const ActivityHistory = ({
                 <ActivityCard
                   key={`${period.process_name}-${period.start}`}
                   period={period}
-                  icon={icons[period.process_name]}
+                  icon={icons.get(period.process_name)}
                   rule={rule}
                   gpuName={gpuName}
                   onOpenInSnapshot={onOpenInSnapshot}

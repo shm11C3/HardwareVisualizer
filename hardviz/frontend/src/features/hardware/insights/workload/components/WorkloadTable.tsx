@@ -135,7 +135,7 @@ export const WorkloadTable = ({
                       ) : (
                         <CaretRightIcon className="mt-0.5 shrink-0" size={16} />
                       )}
-                      <ProcessIcon src={icons[processName]} size={20} />
+                      <ProcessIcon src={icons.get(processName)} size={20} />
                       <span>
                         <span className="block font-medium">{processName}</span>
                         <span className="block text-xs text-muted-foreground">
