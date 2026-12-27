@@ -17,8 +17,8 @@ use super::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
 
 /// The contract version a batch follows. It rises with every contract change;
 /// the consent version rises only when a Data Category changes (ADR 0028).
-/// The service accepts schema 2 only with consent version 2.
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+/// The service accepts schema 3 only with consent version 3.
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 /// Unsent batches kept in memory; the oldest is dropped beyond this.
 pub(crate) const MAX_QUEUED_BATCHES: usize = 8;
 /// Sent when the app's own version does not fit the contract's
@@ -56,7 +56,7 @@ fn contract_app_version(version: &str) -> String {
   }
 }
 
-/// One contract v2 batch, serialized exactly as it is sent.
+/// One contract v3 batch, serialized exactly as it is sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SealedBatch {
@@ -342,9 +342,9 @@ mod tests {
     assert_eq!(json["cohortMonth"], "2026-11");
   }
 
-  /// The payload shape of the design's contract v2 example.
+  /// The payload shape of the design's contract v3 example.
   #[test]
-  fn sealed_batch_serializes_to_the_contract_v2_shape() {
+  fn sealed_batch_serializes_to_the_contract_v3_shape() {
     let mut aggregate = LocalAggregate::default();
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(
@@ -359,8 +359,8 @@ mod tests {
     assert_eq!(
       json,
       serde_json::json!({
-        "schemaVersion": 2,
-        "consentVersion": 2,
+        "schemaVersion": 3,
+        "consentVersion": 3,
         "batchId": batch.id().to_string(),
         "appVersion": contract_app_version(&crate::identity::get_app_version()),
         "osFamily": std::env::consts::OS,
@@ -385,14 +385,14 @@ mod tests {
     assert_eq!(batch.id().get_version_num(), 4);
   }
 
-  /// The service's `examples/v2/`, copied unchanged from
+  /// The service's `examples/v3/`, copied unchanged from
   /// `shm11C3/hardviz-product-analytics`. Its tests check the same files
   /// against the published schema, so a client that serializes them sends
   /// batches the service accepts.
   mod service_examples {
     use super::*;
     use crate::analytics::flags::{FlagSources, PreferenceFacts, sample};
-    use crate::analytics::vocabulary::{Feature, GpuVendor};
+    use crate::analytics::vocabulary::{Database, Feature, GpuVendor};
     use hardviz_core::models::{
       MotherboardNotAnswered, OptionalSensorProviderOutcomes, ProviderAttemptOutcome,
     };
@@ -438,9 +438,9 @@ mod tests {
     }
 
     #[test]
-    fn windows_superio_not_answered() {
+    fn windows_sqlite() {
       assert_serializes_to(
-        include_str!("examples/v2/windows-superio-not-answered.json"),
+        include_str!("examples/v3/windows-sqlite.json"),
         OsFamily::Windows,
         CpuArch::X86_64,
         &FlagSources {
@@ -457,6 +457,7 @@ mod tests {
               MotherboardNotAnswered::NoChip,
             )),
           }),
+          database: Some(Database::Sqlite),
         },
         &[
           (ProductEvent::ScreenView(Screen::Dashboard), 2),
@@ -471,9 +472,9 @@ mod tests {
     }
 
     #[test]
-    fn macos_no_provider_flags() {
+    fn macos_duckdb() {
       assert_serializes_to(
-        include_str!("examples/v2/macos-no-provider-flags.json"),
+        include_str!("examples/v3/macos-duckdb.json"),
         OsFamily::Macos,
         CpuArch::Aarch64,
         &FlagSources {
@@ -485,6 +486,7 @@ mod tests {
           cpu_vendor: Some(CpuVendor::Apple),
           gpu_vendors: Some(vec![GpuVendor::Apple]),
           providers: None,
+          database: Some(Database::Duckdb),
         },
         &[(PERFORMANCE, 4)],
       );

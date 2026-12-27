@@ -162,6 +162,31 @@ per flag, day, and OS family, and nothing new is recorded about them. It
 adds no installation record and no combination of flags, and no figure is
 published per schema version.
 
+## Contract version 3
+
+A release that sends version 3 asks installations that agreed to an earlier
+version again, and sends nothing until they agree. A version 3 batch carries
+`3` as its schema and consent version and everything listed for version 2
+above. Version 3 adds one data category, so the app asks again.
+
+| Category        | What it covers |
+| --------------- | -------------- |
+| Database in use | `database.*`   |
+
+HardwareVisualizer is moving your history from SQLite to DuckDB, and support
+for SQLite will end. The maintainer needs to know how many installations have
+not moved yet before that happens. Every daily flag set therefore holds
+exactly one of these, on every OS family:
+
+- `database.sqlite`: the app keeps its history in SQLite
+- `database.duckdb`: the app keeps its history in DuckDB
+- `database.unavailable`: neither is available, and the app is asking you to
+  act
+
+Nothing else about the database is sent: not its size, its path, its contents,
+or why it is unavailable. The [never-sent list](#what-is-never-sent) does not
+change.
+
 ## What is never sent
 
 - Names, email addresses, usernames, hostnames, or account identifiers.
@@ -279,3 +304,6 @@ never as a count of its users.
   data category, a not-answered reason for each Windows sensor provider, and
   the `capability.insight_opened.workload` Product Event for the Insights
   Activity tab; see [Contract version 2](#contract-version-2).
+- **Contract version 3** (not sent by v1.13.2 or earlier): a new data category
+  for the database in use, `database.sqlite`, `database.duckdb`, or
+  `database.unavailable`; see [Contract version 3](#contract-version-3).

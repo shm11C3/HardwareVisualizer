@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 2,
-  "consentVersion": 2,
-  "batchId": "e1a4c8f6-7b25-4d90-a3c1-5f0b9e2d6a47",
+  "schemaVersion": 3,
+  "consentVersion": 3,
+  "batchId": "a7d09e35-6c12-4f8b-8e50-94b1c7f2d368",
   "appVersion": "1.14.0",
   "osFamily": "macos",
   "cpuArch": "aarch64",
@@ -16,7 +16,8 @@
     "navigation.classic",
     "view.performance.compact",
     "hardware.cpu_vendor.apple",
-    "hardware.gpu_vendor.apple"
+    "hardware.gpu_vendor.apple",
+    "database.duckdb"
   ],
   "counters": [
     {

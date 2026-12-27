@@ -28,7 +28,7 @@ vi.mock("@/rspc/bindings", () => ({
 const undecided: ProductAnalyticsClientSettings = {
   consent: "undecided",
   consentVersion: 0,
-  currentConsentVersion: 2,
+  currentConsentVersion: 3,
 };
 
 const renderDialog = (
@@ -141,6 +141,7 @@ describe("ProductAnalyticsConsentDialog", () => {
       expect.stringMatching(/^Which features are switched on/),
       expect.stringMatching(/^CPU and GPU vendor class/),
       expect.stringMatching(/sensor provider works .* which step failed/),
+      expect.stringMatching(/^Which database keeps your history/),
       expect.stringMatching(/^App version, .* tokens/),
     ]);
     expect(screen.getByText(/^You are asked again before/)).toBeVisible();
@@ -178,7 +179,7 @@ describe("ProductAnalyticsConsentDialog", () => {
     expect(mocks.setProductAnalyticsConsent).toHaveBeenCalledWith("granted");
     expect(store.get(settingsAtom).productAnalytics).toMatchObject({
       consent: "granted",
-      consentVersion: 2,
+      consentVersion: 3,
     });
     expect(onRequestChange).toHaveBeenLastCalledWith(false);
   });

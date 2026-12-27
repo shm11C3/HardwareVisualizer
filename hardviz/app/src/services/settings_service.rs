@@ -21,7 +21,7 @@ const MAX_GRAPH_MARGIN_PX: u32 = 200;
 /// contract's Data Categories, so it rises only when a category is added or
 /// made finer, or the never-sent list or flag storage rules change. A bump
 /// asks granted installations again (ADR 0028).
-pub const CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION: u32 = 2;
+pub const CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION: u32 = 3;
 const PRODUCT_ANALYTICS_SEED_BYTES: usize = 32;
 
 /// Load the Core-owned settings from `settings_path` at startup, generating

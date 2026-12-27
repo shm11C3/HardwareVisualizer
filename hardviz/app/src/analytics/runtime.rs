@@ -101,6 +101,27 @@ impl AppFlagSources {
     }
   }
 
+  /// `None` before startup has decided which database is in use.
+  #[cfg(feature = "duckdb-archive")]
+  fn database(&self) -> Option<super::vocabulary::Database> {
+    let owner = self
+      .app
+      .try_state::<crate::app::native_lifecycle::NativeLifecycleOwner>()?;
+    let conversion = self
+      .app
+      .try_state::<crate::app::native_conversion::ConversionRuntime>()?;
+    Some(flags::database_in_use(
+      &owner.state(),
+      conversion.unverified_sqlite_source().is_none(),
+    ))
+  }
+
+  /// A build without the native database keeps its history in SQLite.
+  #[cfg(not(feature = "duckdb-archive"))]
+  fn database(&self) -> Option<super::vocabulary::Database> {
+    Some(super::vocabulary::Database::Sqlite)
+  }
+
   async fn cpu_vendor(&self) -> Option<super::vocabulary::CpuVendor> {
     let store = self.app.state::<Arc<HistoryStore>>();
     let cpu = hardware_service::fetch_cpu_info(store.inner()).await.ok()?;
@@ -127,6 +148,7 @@ impl FlagSourceReader for AppFlagSources {
       cpu_vendor: self.cpu_vendor().await,
       gpu_vendors: self.gpu_vendors().await,
       providers: *lock_unpoisoned(&self.latest_providers),
+      database: self.database(),
     }
   }
 }

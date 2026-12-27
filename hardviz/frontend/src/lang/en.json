@@ -287,6 +287,7 @@
       "settings": "Which features are switched on, and which navigation and Performance view you use",
       "hardware": "CPU and GPU vendor class",
       "sensors": "On Windows, whether each sensor provider works and, if not, which step failed",
+      "database": "Which database keeps your history: SQLite, DuckDB, or neither when none is available",
       "installation": "App version, OS family, CPU architecture, the month you turned this on, and tokens that change every day and every month"
     },
     "scope": "You are asked again before any new kind of data, more detailed data, or a change to what is never sent. New items of the same kinds, such as a new screen, are only listed in the data contract's changelog before they are sent.",
