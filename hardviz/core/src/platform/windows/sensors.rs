@@ -1,4 +1,6 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::log_warn;
 use crate::models::{
@@ -14,12 +16,72 @@ use crate::providers::windows::pawn_io::super_io::motherboard::{
   MotherboardSensorError, MotherboardSensorReadout,
 };
 use crate::sensor_service::windows::SampleError;
+use crate::utils::sync::lock_unpoisoned;
 
 static MOTHERBOARD_SENSOR_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
+/// How long a path that has answered must keep failing before its guidance is
+/// offered. It outlasts the service client's reconnect attempts up to its
+/// longest (30 s) backoff.
+const INTERRUPTION_GRACE: Duration = Duration::from_secs(60);
+
+static MOTHERBOARD_GUIDANCE: Mutex<GuidanceGate> = Mutex::new(GuidanceGate::new());
+#[cfg(feature = "full")]
+static TEMPERATURE_GUIDANCE: Mutex<GuidanceGate> = Mutex::new(GuidanceGate::new());
+
+/// Withholds a path's guidance while a failure may be a brief interruption.
+///
+/// A lost ISA mutex wait or a dropped service connection recovers by itself,
+/// and a path that has answered shows its component is installed, so setup
+/// guidance would be wrong. A path that never answered is offered at once.
+struct GuidanceGate {
+  answered: bool,
+  failing_since: Option<Instant>,
+}
+
+impl GuidanceGate {
+  const fn new() -> Self {
+    Self {
+      answered: false,
+      failing_since: None,
+    }
+  }
+
+  /// Record one sample and drop its guidance during the grace period. The
+  /// period starts at the first failure, not the last answer, so the time a
+  /// suspended machine spent asleep does not count.
+  fn apply(
+    &mut self,
+    now: Instant,
+    availability: &SensorAvailability,
+    guidance: &mut Vec<ExternalComponentGuidanceCandidate>,
+  ) {
+    if matches!(availability, SensorAvailability::Available) {
+      self.answered = true;
+      self.failing_since = None;
+      return;
+    }
+    // Without guidance the sample is pending or unsupported, not a failure.
+    if guidance.is_empty() {
+      return;
+    }
+
+    let failing_since = *self.failing_since.get_or_insert(now);
+    if self.answered && now.duration_since(failing_since) < INTERRUPTION_GRACE {
+      guidance.clear();
+    }
+  }
+}
+
 pub fn sample_motherboard_sensors() -> MotherboardSensorCollection {
-  crate::sensor_service::windows::motherboard()
-    .unwrap_or_else(motherboard_service_failure)
+  let mut sample = crate::sensor_service::windows::motherboard()
+    .unwrap_or_else(motherboard_service_failure);
+  lock_unpoisoned(&MOTHERBOARD_GUIDANCE).apply(
+    Instant::now(),
+    &sample.availability,
+    &mut sample.guidance_candidates,
+  );
+  sample
 }
 
 fn motherboard_service_failure(error: SampleError) -> MotherboardSensorCollection {
@@ -110,7 +172,13 @@ pub fn sample_temperatures() -> TemperatureSample {
   let sensor_temperatures = thermal_zone::read_thermal_zones_cached();
   let service = crate::sensor_service::windows::temperature()
     .unwrap_or_else(temperature_service_failure);
-  merge_service_and_acpi(service, sensor_temperatures)
+  let mut sample = merge_service_and_acpi(service, sensor_temperatures);
+  lock_unpoisoned(&TEMPERATURE_GUIDANCE).apply(
+    Instant::now(),
+    &sample.availability,
+    &mut sample.guidance_candidates,
+  );
+  sample
 }
 
 #[cfg(any(feature = "full", test))]
@@ -551,6 +619,94 @@ mod tests {
     );
     assert_eq!(fallback.cpu_temperature, Some(45.0));
     assert!(fallback.guidance_candidates.is_empty());
+  }
+
+  /// Feed one service result through the gate and report whether it still
+  /// offers guidance.
+  fn offers_guidance(
+    gate: &mut GuidanceGate,
+    now: Instant,
+    result: Result<MotherboardSensorCollection, SampleError>,
+  ) -> bool {
+    let mut sample = result.unwrap_or_else(motherboard_service_failure);
+    gate.apply(now, &sample.availability, &mut sample.guidance_candidates);
+    !sample.guidance_candidates.is_empty()
+  }
+
+  fn answered() -> Result<MotherboardSensorCollection, SampleError> {
+    Ok(motherboard_collection_from_readout(
+      MotherboardSensorReadout {
+        sample: Ok(MotherboardSensorSample::default()),
+        fan_support: SensorSupport::Supported,
+      },
+    ))
+  }
+
+  fn lost_isa_mutex() -> Result<MotherboardSensorCollection, SampleError> {
+    Ok(motherboard_collection_from_readout(
+      MotherboardSensorReadout {
+        sample: Err(MotherboardSensorError::from(MutexError::Timeout {
+          name: ACCESS_ISABUS_MUTEX,
+        })),
+        fan_support: SensorSupport::Supported,
+      },
+    ))
+  }
+
+  fn dropped_connection() -> Result<MotherboardSensorCollection, SampleError> {
+    Err(SampleError::Unavailable("The pipe is being closed".into()))
+  }
+
+  #[test]
+  fn a_brief_interruption_after_an_answer_offers_no_guidance() {
+    let start = Instant::now();
+    let second = Duration::from_secs(1);
+
+    for failure in [lost_isa_mutex, dropped_connection] {
+      let mut gate = GuidanceGate::new();
+      assert!(!offers_guidance(&mut gate, start, answered()));
+      assert!(!offers_guidance(&mut gate, start + second, failure()));
+      assert!(!offers_guidance(&mut gate, start + second * 2, answered()));
+      // The recovery restarts the grace period, so a later interruption is
+      // not added to the earlier one.
+      let later = start + INTERRUPTION_GRACE * 2;
+      assert!(!offers_guidance(&mut gate, later, failure()));
+    }
+  }
+
+  #[test]
+  fn a_failure_that_outlasts_the_grace_period_offers_guidance() {
+    let start = Instant::now();
+    let mut gate = GuidanceGate::new();
+    offers_guidance(&mut gate, start, answered());
+
+    assert!(!offers_guidance(&mut gate, start, dropped_connection()));
+    let last_held = start + INTERRUPTION_GRACE - Duration::from_millis(1);
+    // A pending sample in between is no answer and keeps the period running.
+    assert!(!offers_guidance(
+      &mut gate,
+      last_held,
+      Err(SampleError::Connecting)
+    ));
+    assert!(!offers_guidance(&mut gate, last_held, lost_isa_mutex()));
+    assert!(offers_guidance(
+      &mut gate,
+      start + INTERRUPTION_GRACE,
+      dropped_connection()
+    ));
+  }
+
+  #[test]
+  fn a_path_that_never_answered_offers_guidance_at_once() {
+    let start = Instant::now();
+    let mut gate = GuidanceGate::new();
+
+    assert!(!offers_guidance(
+      &mut gate,
+      start,
+      Err(SampleError::Connecting)
+    ));
+    assert!(offers_guidance(&mut gate, start, dropped_connection()));
   }
 
   #[test]

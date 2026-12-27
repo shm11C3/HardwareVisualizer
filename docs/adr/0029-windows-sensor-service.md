@@ -88,7 +88,9 @@ its lifecycle and security cost by serving that startup requirement.
    PawnIO collection. It opens the existing service section in Settings.
    Use one nonmodal sensor notice, driven by diagnostics in the existing
    hardware monitor event. It reflects failed collection for readings visible
-   on the current screen and disappears on recovery; no dedicated guidance
+   on the current screen and disappears on recovery. A path that has answered
+   must keep failing for a minute first, so a brief interruption on a working
+   installation shows no setup guidance. No dedicated guidance
    polling, startup deadline, dialog queue or automatic service-status query is
    needed. The App filters acknowledged and session-deferred keys before
    emission; the frontend owns screen relevance. Both dismissal actions hide

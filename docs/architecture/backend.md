@@ -1024,7 +1024,10 @@ Sensor candidates travel with the current `HardwareMonitorUpdate` event.
 The window adapter applies App-owned acknowledged/session-deferred suppression
 without changing Core-produced keys. The frontend retains only the stable key,
 component and usage used by a single nonmodal sensor notice. Recovery sends an
-empty candidate list, clearing the collection-gap notice. There is no separate
+empty candidate list, clearing the collection-gap notice. Core withholds the
+candidate for the first minute of a failure on a path that has already answered,
+because a lost bus wait or a dropped service connection recovers by itself; a
+path that never answered produces it at once. There is no separate
 sensor-guidance query, service-status poll or startup display state machine.
 Settings owns explicit service status and repair. Release notes and the existing
 elevated-startup setting explain the privilege change; an enabled preference
