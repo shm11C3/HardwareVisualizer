@@ -29,7 +29,7 @@ use hardviz_persistence::database::native_database::{
   select_native_database,
 };
 use hardware_monitor_lib::app::native_lifecycle::DatabaseLifecycleState;
-use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
+use hardware_monitor_lib::database::{migration, native_schema};
 use hardware_monitor_lib::resolve_native_authority;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

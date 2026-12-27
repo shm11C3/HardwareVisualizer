@@ -49,17 +49,13 @@ fn test_app_data_root() -> PathBuf {
       tempfile::tempdir().expect("create a per-test app data directory");
   }
 
-  ROOT.with(|dir| {
-    dir
-      .path()
-      .join(crate::infrastructure::app_identity::get_identifier())
-  })
+  ROOT.with(|dir| dir.path().join(crate::identity::get_identifier()))
 }
 
 #[cfg(target_os = "windows")]
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   // Create directory based on identifier from tauri.conf.json
-  let identifier = crate::infrastructure::app_identity::get_identifier();
+  let identifier = crate::identity::get_identifier();
 
   let app_data = PathBuf::from(env.get_var("APPDATA").unwrap());
   app_data.join(identifier).join(sub_item)
@@ -69,7 +65,7 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   use std::path::Path;
 
-  let identifier = crate::infrastructure::app_identity::get_identifier();
+  let identifier = crate::identity::get_identifier();
 
   let home = env.get_var("HOME").unwrap_or_else(|_| ".".to_string());
   Path::new(&home)
@@ -83,7 +79,7 @@ pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> Pat
 pub fn get_app_data_dir_with_env<E: EnvProvider>(env: &E, sub_item: &str) -> PathBuf {
   use std::path::Path;
 
-  let identifier = crate::infrastructure::app_identity::get_identifier();
+  let identifier = crate::identity::get_identifier();
 
   let home = env.get_var("HOME").unwrap_or_else(|_| ".".to_string());
   let legacy = Path::new(&home).join(".config").join(&identifier);
@@ -353,7 +349,7 @@ mod tests {
   fn linux_app_data_follows_xdg_config_home() {
     let home = tempfile::tempdir().unwrap();
     let config_home = home.path().join("xdg-config");
-    let identifier = crate::infrastructure::app_identity::get_identifier();
+    let identifier = crate::identity::get_identifier();
 
     let env = linux_env(home.path(), config_home.to_str());
     assert_eq!(
@@ -377,7 +373,7 @@ mod tests {
   #[test]
   fn linux_app_data_keeps_the_directory_earlier_versions_created() {
     let home = tempfile::tempdir().unwrap();
-    let identifier = crate::infrastructure::app_identity::get_identifier();
+    let identifier = crate::identity::get_identifier();
     let legacy = home.path().join(".config").join(identifier);
     std::fs::create_dir_all(&legacy).unwrap();
     let config_home = home.path().join("xdg-config");
@@ -395,7 +391,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().unwrap();
-    let identifier = crate::infrastructure::app_identity::get_identifier();
+    let identifier = crate::identity::get_identifier();
     let config = home.path().join(".config");
     std::fs::create_dir_all(config.join(&identifier)).unwrap();
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o000)).unwrap();

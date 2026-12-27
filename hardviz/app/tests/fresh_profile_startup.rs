@@ -12,7 +12,7 @@ use hardviz_core::settings::{HardwareArchiveSettings, RetentionDays};
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::AuthorityPaths;
 use hardware_monitor_lib::app::native_lifecycle::DatabaseLifecycleState;
-use hardware_monitor_lib::infrastructure::database::native_paths::{
+use hardware_monitor_lib::database::native_paths::{
   NATIVE_DATABASE_FILE_NAME, SQLITE_DATABASE_FILE_NAME,
 };
 use hardware_monitor_lib::prepare_startup_profile;

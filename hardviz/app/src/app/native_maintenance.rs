@@ -526,12 +526,9 @@ mod tests {
         .connect_with(options)
         .await
         .unwrap();
-      migrate::run_on_pool(
-        &pool,
-        crate::infrastructure::database::migration::get_migrations(),
-      )
-      .await
-      .unwrap();
+      migrate::run_on_pool(&pool, crate::database::migration::get_migrations())
+        .await
+        .unwrap();
       pool.close().await;
     }
 
@@ -544,22 +541,22 @@ mod tests {
       build_candidate_database(
         &paths.source_database,
         &candidate,
-        crate::infrastructure::database::migration::get_migrations(),
+        crate::database::migration::get_migrations(),
       )
       .await
       .unwrap();
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        crate::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
       let (_report, verified) = reconcile_native_database(
         &paths.source_database,
         &paths.native_database,
-        crate::infrastructure::database::migration::get_migrations(),
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        crate::database::migration::get_migrations(),
+        crate::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
@@ -570,7 +567,7 @@ mod tests {
     }
 
     fn schema_version() -> u32 {
-      crate::infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION
+      crate::database::native_schema::NATIVE_SCHEMA_VERSION
     }
 
     fn assert_fresh(paths: &AuthorityPaths) {
@@ -607,14 +604,14 @@ mod tests {
       build_candidate_database(
         &paths.source_database,
         &candidate,
-        crate::infrastructure::database::migration::get_migrations(),
+        crate::database::migration::get_migrations(),
       )
       .await
       .unwrap();
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        crate::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();

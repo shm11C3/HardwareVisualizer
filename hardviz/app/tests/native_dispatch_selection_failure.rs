@@ -29,7 +29,7 @@ use hardware_monitor_lib::app::native_conversion::{
 use hardware_monitor_lib::app::native_lifecycle::{
   DatabaseLifecycleState, NativeLifecycleOwner,
 };
-use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
+use hardware_monitor_lib::database::{migration, native_schema};
 use hardware_monitor_lib::resolve_native_authority;
 use hardware_monitor_lib::workers::WorkersState;
 use sqlx::ConnectOptions;

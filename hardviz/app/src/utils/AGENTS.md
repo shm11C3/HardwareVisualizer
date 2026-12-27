@@ -17,7 +17,7 @@ Before you add or change a file here, answer these questions about the code:
    `utils`? If yes, put it there.
 
 If any answer says it is not a util, put it with its owner: wire types under
-`models/`, app infrastructure under `infrastructure/`, and presentation
+`models/`, schema definitions under `database/`, and presentation
 conversion with its adapter (see [`hardviz/app/AGENTS.md`](../../AGENTS.md)).
 When you review a change to this folder, ask the same questions about every
 file it touches.
