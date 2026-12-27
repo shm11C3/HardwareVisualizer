@@ -24,6 +24,8 @@ pub mod motherboard;
 pub mod network;
 #[cfg(feature = "full")]
 pub mod process_elevation;
+#[cfg(feature = "full")]
+pub(crate) mod process_executable;
 pub(crate) mod protected_path;
 pub mod sensors;
 

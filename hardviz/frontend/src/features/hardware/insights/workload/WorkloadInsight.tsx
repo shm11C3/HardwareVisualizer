@@ -14,6 +14,7 @@ import { NeedsNativeDatabaseNotice } from "./components/NeedsNativeDatabaseNotic
 import { WorkloadGpuSelect } from "./components/WorkloadGpuSelect";
 import { WorkloadMetricSelect } from "./components/WorkloadMetricSelect";
 import { WorkloadTable } from "./components/WorkloadTable";
+import { useProcessIcons } from "./hooks/useProcessIcons";
 import { useWorkloadPeriods } from "./hooks/useWorkloadPeriods";
 import {
   defaultWorkloadSort,
@@ -161,6 +162,7 @@ const WorkloadPeriodsView = ({
       });
   };
 
+  const icons = useProcessIcons(periods);
   const gpuNames = useMemo(() => workloadGpuNames(periods), [periods]);
   const gpuName = useMemo(
     () => resolveWorkloadGpuName(periods, chosenGpuName),
@@ -233,6 +235,7 @@ const WorkloadPeriodsView = ({
       ) : view === "history" ? (
         <ActivityHistory
           periods={periods}
+          icons={icons}
           rule={rule}
           gpuName={gpuName}
           onOpenInSnapshot={onOpenInSnapshot}
@@ -240,6 +243,7 @@ const WorkloadPeriodsView = ({
       ) : (
         <WorkloadTable
           applications={applications}
+          icons={icons}
           metric={metric}
           gpuName={gpuName}
           sort={sort}

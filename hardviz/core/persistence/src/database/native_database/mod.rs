@@ -29,6 +29,7 @@ pub mod gpu_archive;
 pub mod hardware_change;
 mod paging;
 mod preflight;
+pub mod process_executables;
 pub mod process_gpu_stats;
 pub mod process_stats;
 pub(crate) mod publish;

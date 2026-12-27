@@ -1335,6 +1335,75 @@ pub mod process_gpu_stats {
   }
 }
 
+/// Executable paths by process name, native-only (ADR 0030):
+/// `super::native_database::process_executables` is its only engine. While
+/// SQLite answers, and in builds without `duckdb-archive`, writes and cleanup
+/// are no-ops and the read answers [`NativeOnly::NeedsNativeDatabase`].
+///
+/// Its writer is the archive producer, as for [`process_gpu_stats`], so no
+/// write permit is taken here.
+pub mod process_executables {
+  use super::*;
+  use crate::archive_data::ProcessExecutable;
+
+  pub async fn record(executables: Vec<ProcessExecutable>) -> Result<(), DispatchError> {
+    if executables.is_empty() {
+      return Ok(());
+    }
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::record(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          executables,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  /// Delete the names no longer in the Process Stats family.
+  pub async fn delete_unarchived() -> Result<(), DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::delete_unarchived(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn select_all() -> Result<NativeOnly<Vec<ProcessExecutable>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::select_all(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+}
+
 /// Workload Periods (#3162), derived on read from the Process Stats and
 /// per-process GPU families and native-only for the reason the GPU family is
 /// (ADR 0030): `super::native_database::workload_period` is its only engine.

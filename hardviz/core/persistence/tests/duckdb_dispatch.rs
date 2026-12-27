@@ -14,7 +14,7 @@ mod native_support;
 
 use chrono::{DateTime, Utc};
 use hardviz_persistence::archive_data::{
-  ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
+  ProcessExecutable, ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
 };
 use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
@@ -90,6 +90,13 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     .unwrap();
   assert_eq!(
     select_gpu().await,
+    dispatch::NativeOnly::NeedsNativeDatabase
+  );
+  dispatch::process_executables::record(vec![executable("sqlite-proc")])
+    .await
+    .unwrap();
+  assert_eq!(
+    dispatch::process_executables::select_all().await.unwrap(),
     dispatch::NativeOnly::NeedsNativeDatabase
   );
   dispatch::volume_capacity::record_samples(
@@ -184,6 +191,21 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(stats.records.len(), 1);
   assert_eq!(stats.records[0].process_name, "native-proc");
   assert_eq!(stats.records[0].avg_gpu_usage, 40.0);
+
+  // An executable path lives as long as its name has process records.
+  dispatch::process_executables::record(vec![
+    executable("native-proc"),
+    executable("never-archived"),
+  ])
+  .await
+  .unwrap();
+  dispatch::process_executables::delete_unarchived()
+    .await
+    .unwrap();
+  assert_eq!(
+    dispatch::process_executables::select_all().await.unwrap(),
+    dispatch::NativeOnly::Available(vec![executable("native-proc")])
+  );
 
   // The volume capacity family writes to the production tables once native
   // answers. The sample written while SQLite answered was dropped.
@@ -312,6 +334,13 @@ fn volume(used_bytes: u64) -> VolumeCapacitySampleRow {
     mount_point: "/".to_owned(),
     total_bytes: 1_000,
     used_bytes,
+  }
+}
+
+fn executable(name: &str) -> ProcessExecutable {
+  ProcessExecutable {
+    process_name: name.to_owned(),
+    path: format!("C:\\Apps\\{name}"),
   }
 }
 

@@ -575,6 +575,19 @@ under which every minute from the first GPU row on is known. A period inherits P
 Insight's limits: it is an observation at minute resolution, not a process
 lifetime, and the summed usage covers only the archived top processes.
 
+`process_executables` (native schema version 10, #3283) holds the executable path last
+seen for each archived process name, native-only like the reads that use it, so
+a Workload Period can show the icon of a program that no longer runs. The
+archive cycle that records a process looks up its path
+(`hardviz_core::platform::process_executable`, Windows only for now) and writes
+it only when it changed. The path describes a name, not a process record: the
+Process identity ADR 0019 keeps is unchanged, and programs that share a name
+share a path. It can contain the user name, so it stays in the local database
+and is never logged or sent to the frontend, which receives only the icon. The
+startup expiry pass deletes a path once `PROCESS_STATS` holds no record of its
+name. The App reads the icon from the file when the Activity tab asks, so a
+program that was uninstalled falls back to the generic icon.
+
 Hardware Change records (#2543) are native-only too, added by native schema
 version 5. `hardware_changes` holds at most one row per local calendar date:
 the changed parts as comma-joined keys and an optional note. The date is the

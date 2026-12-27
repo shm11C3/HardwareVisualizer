@@ -21,7 +21,7 @@ use tokio::time::{Duration, MissedTickBehavior, interval};
 
 use crate::archive_data::{
   AmbientData, FanArchiveRow, GpuData, HardwareArchiveRow, HardwareData,
-  ProcessGpuStatData, ProcessStatData,
+  ProcessExecutable, ProcessGpuStatData, ProcessStatData,
 };
 use hardviz_core::collector::ProcessGpuCollector;
 use hardviz_core::event_bus::EventBus;
@@ -299,6 +299,15 @@ pub async fn cleanup_old_data(retention_days: u32) {
   if let Err(e) = dispatch::process_gpu_stats::delete_old_data(retention_days).await {
     log_error!(
       "Failed to delete old process GPU stats data",
+      "persistence::archive::cleanup_old_data",
+      Some(e.to_string())
+    );
+  }
+
+  // After `PROCESS_STATS` above: a path goes with the last record of its name.
+  if let Err(e) = dispatch::process_executables::delete_unarchived().await {
+    log_error!(
+      "Failed to delete unarchived process executables",
       "persistence::archive::cleanup_old_data",
       Some(e.to_string())
     );
@@ -715,6 +724,10 @@ impl ArchiveTracker {
 
     let process_rows = self.collect_process_rows();
     self.clear_process_gpu_usage();
+    let executables = process_executables(
+      &process_rows.stats,
+      hardviz_core::platform::process_executable::executable_path,
+    );
     write_process_rows(
       process_rows,
       |stats| database::process_stats::insert(stats, tick_timestamp),
@@ -723,6 +736,13 @@ impl ArchiveTracker {
       },
     )
     .await;
+    if let Err(e) = database::process_executables::record(executables).await {
+      log_error!(
+        "Failed to record process executables",
+        "persistence::archive::write_archive",
+        Some(e.to_string())
+      );
+    }
 
     // Ambient rows are keyed to the tick, not to each sensor's own
     // observation time, so they join the hardware row for this minute.
@@ -930,6 +950,31 @@ impl ArchiveTracker {
       acc.gpu_usage = ProcessGpuUsageSpan::default();
     }
   }
+}
+
+/// The executable of each archived process name, one per name: the first in
+/// ranking order that `path_of` can still find. A process that exited within the
+/// minute has none, and the path an earlier minute recorded stays.
+fn process_executables(
+  stats: &[ProcessStatData],
+  path_of: impl Fn(u32, &str) -> Option<String>,
+) -> Vec<ProcessExecutable> {
+  let mut executables: Vec<ProcessExecutable> = Vec::new();
+  for stat in stats {
+    if executables
+      .iter()
+      .any(|known| known.process_name == stat.process_name)
+    {
+      continue;
+    }
+    if let Some(path) = path_of(stat.pid as u32, &stat.process_name) {
+      executables.push(ProcessExecutable {
+        process_name: stat.process_name.clone(),
+        path,
+      });
+    }
+  }
+  executables
 }
 
 /// Writes one cycle's process rows, then their GPU rows and collection
@@ -1901,6 +1946,31 @@ mod tests {
   }
 
   // ── collect_process_rows / rank_top_processes ──
+
+  #[test]
+  fn process_executables_keep_one_findable_path_per_name() {
+    let named = |pid, name: &str| ProcessStatData {
+      process_name: name.into(),
+      ..make_process_stat(pid, 1.0, 1, 1)
+    };
+    let stats = [
+      named(1, "exited"),
+      named(2, "app"),
+      named(3, "app"),
+      named(4, "app"),
+    ];
+
+    let executables =
+      process_executables(&stats, |pid, _| (pid > 2).then(|| format!("/bin/{pid}")));
+
+    assert_eq!(
+      executables,
+      [ProcessExecutable {
+        process_name: "app".into(),
+        path: "/bin/3".into(),
+      }]
+    );
+  }
 
   #[test]
   fn rank_top_processes_dedupes_across_metrics() {

@@ -719,6 +719,22 @@ pub async fn get_workload_periods(
 }
 
 ///
+/// ## Get the icons of archived processes by name, as PNG data URLs
+///
+#[command]
+#[specta::specta]
+pub async fn get_process_icons(
+  app: tauri::AppHandle,
+  names: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+  use crate::app::database_availability::ensure_database_available;
+  use crate::services::process_icon_service;
+
+  ensure_database_available(&app)?;
+  process_icon_service::fetch_process_icons(names).await
+}
+
+///
 /// ## Get GPU names that have archive records
 ///
 #[command]

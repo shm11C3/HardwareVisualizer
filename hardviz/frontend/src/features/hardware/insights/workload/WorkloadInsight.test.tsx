@@ -9,11 +9,15 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
-import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
+import {
+  buildProcessIcons,
+  buildWorkloadPeriods,
+} from "@/e2e/fixtures/archive";
 import { WorkloadInsight } from "./WorkloadInsight";
 
 const mocks = vi.hoisted(() => ({
   getWorkloadPeriods: vi.fn(),
+  getProcessIcons: vi.fn(),
   getDataArchiveSeries: vi.fn(),
   getGpuArchiveSeries: vi.fn(),
   setStore: vi.fn(),
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/rspc/bindings", () => ({
   commands: {
     getWorkloadPeriods: mocks.getWorkloadPeriods,
+    getProcessIcons: mocks.getProcessIcons,
     getDataArchiveSeries: mocks.getDataArchiveSeries,
     getGpuArchiveSeries: mocks.getGpuArchiveSeries,
   },
@@ -98,6 +103,11 @@ const compareApps = () =>
 describe("WorkloadInsight", () => {
   beforeEach(() => {
     mocks.getWorkloadPeriods.mockReset();
+    mocks.getProcessIcons.mockReset();
+    mocks.getProcessIcons.mockImplementation(async (names: string[]) => ({
+      status: "ok",
+      data: buildProcessIcons(names),
+    }));
     mocks.setStore.mockReset();
     mocks.getDataArchiveSeries.mockReset();
     mocks.getDataArchiveSeries.mockResolvedValue({ status: "ok", data: [] });
@@ -124,6 +134,36 @@ describe("WorkloadInsight", () => {
     expect(
       within(days[0]).getAllByTestId("activity-timeline-bar"),
     ).toHaveLength(2);
+  });
+
+  it("shows each application's icon, or a generic one when none is recorded", async () => {
+    await renderReady();
+
+    const [encoder, game] = screen.getAllByTestId("activity-card");
+    expect(
+      (await within(game).findByTestId("process-icon")).getAttribute("src"),
+    ).toBe(buildProcessIcons(["fixture-game"])["fixture-game"]);
+    expect(within(encoder).getByTestId("process-icon-generic")).toBeDefined();
+    // Every name is asked for once, however many periods it has.
+    expect(mocks.getProcessIcons).toHaveBeenCalledTimes(1);
+    expect(new Set(mocks.getProcessIcons.mock.calls[0][0]).size).toBe(
+      mocks.getProcessIcons.mock.calls[0][0].length,
+    );
+
+    compareApps();
+    const rows = screen.getAllByTestId("workload-application-row");
+    expect(within(rows[3]).getByTestId("process-icon")).toBeDefined();
+  });
+
+  it("keeps the history when the icons cannot be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.getProcessIcons.mockResolvedValue({ status: "error", error: "no" });
+    await renderReady();
+
+    await waitFor(() => expect(logged).toHaveBeenCalled());
+    expect(screen.getAllByTestId("activity-card")).toHaveLength(2);
+    expect(screen.queryByTestId("process-icon")).toBeNull();
+    logged.mockRestore();
   });
 
   it("shows the GPU usage that lists an app whose CPU usage is low", async () => {

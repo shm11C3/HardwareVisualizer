@@ -157,6 +157,8 @@ export const commands = {
 	getProcessStatsInPeriod: (start: string, end: string) => typedError<ProcessStatRecord[], string>(__TAURI_INVOKE("get_process_stats_in_period", { start, end })),
 	// ## Get the Workload Periods between two timestamps
 	getWorkloadPeriods: (start: string, end: string) => typedError<WorkloadPeriods, string>(__TAURI_INVOKE("get_workload_periods", { start, end })),
+	// ## Get the icons of archived processes by name, as PNG data URLs
+	getProcessIcons: (names: string[]) => typedError<{ [key in string]: string }, string>(__TAURI_INVOKE("get_process_icons", { names })),
 	// ## Get GPU names that have archive records
 	getGpuArchiveNames: () => typedError<string[], string>(__TAURI_INVOKE("get_gpu_archive_names")),
 	// ## Get the long-range cooling trend (90-day / 1-year)
