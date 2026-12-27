@@ -41,7 +41,7 @@ Crate ownership and dependency direction are owned by
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md),
 and the scoped `hardviz/core/AGENTS.md` and `hardviz/app/AGENTS.md`. For
 hardware access, the direction is **Commands → Services →
-`hardviz_core::platform` → `hardviz_core::infrastructure` / OS APIs**. App wire
+`hardviz_core::platform` → `hardviz_core::providers` / OS APIs**. App wire
 DTOs and their `From<core::...>` conversions are generated from the allowlist
 or implemented at the boundary; follow ADR 0009.
 

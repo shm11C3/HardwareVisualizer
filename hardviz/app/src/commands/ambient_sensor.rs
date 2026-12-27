@@ -56,7 +56,7 @@ pub async fn get_ambient_sensor_candidates(
 /// apart.
 #[cfg(any(target_os = "windows", test))]
 fn to_candidate(
-  sensor: hardviz_core::infrastructure::providers::switchbot_meter::DiscoveredSensor,
+  sensor: hardviz_core::providers::switchbot_meter::DiscoveredSensor,
   selected: bool,
   temperature_unit: &TemperatureUnit,
 ) -> AmbientSensorCandidate {
@@ -84,7 +84,7 @@ fn to_candidate(
 mod tests {
   use super::*;
   use chrono::Utc;
-  use hardviz_core::infrastructure::providers::switchbot_meter::DiscoveredSensor;
+  use hardviz_core::providers::switchbot_meter::DiscoveredSensor;
 
   fn heard(temperature_celsius: f32) -> DiscoveredSensor {
     DiscoveredSensor {

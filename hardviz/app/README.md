@@ -125,7 +125,7 @@ Within the App crate, the layering follows the existing
 
 ```text
 Commands → Services → (Core API)         ─ App-owned
-                    ↘ (Core: Platform → Infrastructure → OS APIs)
+                    ↘ (Core: Platform → Providers → OS APIs)
 ```
 
 The `platform/` and `infrastructure/providers/` directories that the

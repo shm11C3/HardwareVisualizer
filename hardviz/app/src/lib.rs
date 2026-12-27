@@ -529,11 +529,9 @@ pub(crate) fn setup_environmental_sensors(
   app: &tauri::AppHandle,
   core_settings: &hardviz_core::settings::CoreSettings,
   runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
-  use hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry;
-  use hardviz_core::infrastructure::providers::switchbot_meter::{
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
+  use hardviz_core::providers::environmental::EnvironmentalSensorRegistry;
+  use hardviz_core::providers::switchbot_meter::{
     SwitchBotMeterProvider, SwitchBotScanController,
   };
 
@@ -575,9 +573,7 @@ pub(crate) fn setup_environmental_sensors(
   _app: &tauri::AppHandle,
   _core_settings: &hardviz_core::settings::CoreSettings,
   _runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
   Arc::default()
 }
 

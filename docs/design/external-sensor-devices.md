@@ -75,7 +75,7 @@ ANE and package power only.
 
 | Concern                                                               | Owner                                                                                                                                                |
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Detection, safety gates, decode, admitted ranges, resume rule         | One Core provider per spec under `hardviz/core/src/infrastructure/providers/linux/`, written by the clean-room implementer role from the pinned spec |
+| Detection, safety gates, decode, admitted ranges, resume rule         | One Core provider per spec under `hardviz/core/src/providers/linux/`, written by the clean-room implementer role from the pinned spec |
 | Device and reading model, raw SI units                                | Core `models`                                                                                                                                        |
 | Per-endpoint provider state (Kraken resume rule, label qualification) | The provider instance, owned by the collector below                                                                                                  |
 | Rate floor, aggregation of providers, the one sampling owner          | An on-demand Core collector in `hardviz/core/src/collector/`, held by App `WorkersState` like `LiveStorageHealthCollector` (ADR 0006, Design Rule 8) |

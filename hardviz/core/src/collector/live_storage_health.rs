@@ -26,7 +26,7 @@ use crate::storage_health::{attr_value_f32, attr_value_u64, storage_device_id};
 use crate::utils::sync::lock_unpoisoned;
 
 #[cfg(target_os = "windows")]
-use crate::infrastructure::providers::windows::device_io::{self, NvmeHealthLogReader};
+use crate::providers::windows::device_io::{self, NvmeHealthLogReader};
 
 /// Minimum interval between live collection passes. Calls inside the
 /// window return the cached reading instead of issuing device queries.

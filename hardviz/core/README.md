@@ -29,7 +29,7 @@ execution in [`hardviz-component-setup`](component-setup/README.md).
   Storage Health Record share.
 - Hold the subset of on-disk settings whose values change Core behavior.
 - Expose the platform abstraction (Windows / Linux / macOS) and the
-  infrastructure-level providers (sysinfo, NVAPI, WMI, procfs, …) used by it.
+  low-level providers (sysinfo, NVAPI, WMI, procfs, …) used by it.
 
 ## Design rules
 
@@ -77,8 +77,8 @@ hardviz/core/src/
 │   ├── traits.rs            Memory / GPU / Network / Motherboard traits
 │   ├── factory.rs           PlatformFactory (compile-time OS selection)
 │   ├── windows/  linux/  macos/
-├── infrastructure/        ← External I/O backing the platform layer
-│   └── providers/           sysinfo / NVAPI / WMI / procfs / DRM / …
+├── providers/             ← External I/O backing the platform layer
+│                            (sysinfo / NVAPI / WMI / procfs / DRM / …)
 ├── monitoring/            ← Monitoring state types
 ├── models/                ← Shared data types (MetricsSnapshot, GpuMetric, …)
 ├── enums/                 ← Cross-cutting enums (errors, hardware, settings)
@@ -102,7 +102,7 @@ starts an app-local PawnIO provider or a second archive owner.
 
 ## Provider inventory
 
-`hardviz/core/src/infrastructure/providers/` contains lower-level data access helpers
+`hardviz/core/src/providers/` contains lower-level data access helpers
 used by the platform layer and Core services.
 
 Cross-platform providers:

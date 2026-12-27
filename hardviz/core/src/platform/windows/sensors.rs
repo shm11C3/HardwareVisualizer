@@ -1,17 +1,17 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::infrastructure::providers::windows::pawn_io::cpu::temperature::{
-  CpuPackageTemperature, CpuPackageTemperatureError, CpuTemperatureSource,
-};
-use crate::infrastructure::providers::windows::pawn_io::super_io::motherboard::{
-  MotherboardSensorError, MotherboardSensorReadout,
-};
 use crate::log_warn;
 use crate::models::{
   AttemptResult, CpuTemperatureNotAnswered, ExternalComponentGuidanceCandidate,
   MotherboardNotAnswered, MotherboardSensorCollection, OptionalSensorProviderOutcomes,
   PowerDraw, ProviderAttemptOutcome, SensorAvailability, SensorSupport,
   SensorTemperature, TemperatureSample,
+};
+use crate::providers::windows::pawn_io::cpu::temperature::{
+  CpuPackageTemperature, CpuPackageTemperatureError, CpuTemperatureSource,
+};
+use crate::providers::windows::pawn_io::super_io::motherboard::{
+  MotherboardSensorError, MotherboardSensorReadout,
 };
 use crate::sensor_service::windows::SampleError;
 
@@ -104,7 +104,7 @@ fn motherboard_guidance_candidates(
 /// exists, otherwise the hottest zone.
 #[cfg(feature = "full")]
 pub fn sample_temperatures() -> TemperatureSample {
-  use crate::infrastructure::providers::windows::thermal_zone;
+  use crate::providers::windows::thermal_zone;
 
   thermal_zone::init_thermal_zone_sampler();
   let sensor_temperatures = thermal_zone::read_thermal_zones_cached();
@@ -120,7 +120,7 @@ fn merge_service_and_acpi(
 ) -> TemperatureSample {
   if sample.cpu_temperature.is_none() {
     sample.cpu_temperature =
-      crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(&acpi);
+      crate::providers::acpi_thermal_zone::select_cpu_temperature(&acpi);
     if sample.cpu_temperature.is_some() {
       sample.availability = SensorAvailability::Available;
       sample.guidance_candidates.clear();
@@ -246,9 +246,7 @@ pub(crate) fn build_temperature_sample(
       let unsupported =
         matches!(&pawnio_error, CpuPackageTemperatureError::Unsupported(_));
       let cpu_temperature =
-        crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(
-          &sensor_temperatures,
-        );
+        crate::providers::acpi_thermal_zone::select_cpu_temperature(&sensor_temperatures);
       let availability = if cpu_temperature.is_none() {
         let reason = match &pawnio_error {
           CpuPackageTemperatureError::Unsupported(_) => format!(
@@ -314,13 +312,11 @@ mod tests {
   use super::*;
   use crate::models::CpuPackageThermalStatus;
 
-  use crate::infrastructure::providers::windows::pawn_io::client::{
-    ACCESS_ISABUS_MUTEX, MutexError,
-  };
-  use crate::infrastructure::providers::windows::pawn_io::cpu::temperature::{
+  use crate::models::{ConfigurationSequence, MotherboardSensorSample};
+  use crate::providers::windows::pawn_io::client::{ACCESS_ISABUS_MUTEX, MutexError};
+  use crate::providers::windows::pawn_io::cpu::temperature::{
     CpuTemperatureFailureCause, CpuTemperatureFallbackReason,
   };
-  use crate::models::{ConfigurationSequence, MotherboardSensorSample};
 
   /// The attempt classification before reasons existed, from the visible
   /// availability: answered exactly when it is available.
@@ -699,9 +695,9 @@ mod tests {
   fn temperature_sample_prefers_pawnio_cpu_package() {
     let sample = build_temperature_sample(
       Ok(
-        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuPackageTemperature {
+        crate::providers::windows::pawn_io::cpu::temperature::CpuPackageTemperature {
           temperature_celsius: 61.25,
-          source: crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureSource::IntelDtsPackageMsr,
+          source: crate::providers::windows::pawn_io::cpu::temperature::CpuTemperatureSource::IntelDtsPackageMsr,
           thermal_status: Some(crate::models::CpuPackageThermalStatus {
             thermal_status: true,
             prochot_or_forcepr_asserted: false,
@@ -915,7 +911,7 @@ mod tests {
   fn temperature_sample_suppresses_guidance_for_unsupported_cpu_path() {
     let sample = build_temperature_sample(
       Err(CpuPackageTemperatureError::Unsupported(
-        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x0f),
+        crate::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x0f),
       )),
       Vec::new(),
     );

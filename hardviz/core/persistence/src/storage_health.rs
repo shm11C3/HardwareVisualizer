@@ -465,17 +465,17 @@ fn local_date_string() -> String {
 
 #[cfg(target_os = "linux")]
 fn collect_platform_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  hardviz_core::infrastructure::providers::linux::smart::get_smart_info_with_guidance()
+  hardviz_core::providers::linux::smart::get_smart_info_with_guidance()
 }
 
 #[cfg(target_os = "macos")]
 fn collect_platform_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  hardviz_core::infrastructure::providers::macos::smart::get_smart_info_with_guidance()
+  hardviz_core::providers::macos::smart::get_smart_info_with_guidance()
 }
 
 #[cfg(target_os = "windows")]
 fn collect_platform_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  hardviz_core::infrastructure::providers::windows::smart::get_smart_info_with_guidance()
+  hardviz_core::providers::windows::smart::get_smart_info_with_guidance()
 }
 
 #[cfg(test)]
