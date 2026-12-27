@@ -12,12 +12,17 @@ runs:
     # 2.12.6 rejects config keys it does not know. Settings that need a newer
     # CLI go in a platform file that Windows does not read, such as
     # hardviz/app/tauri.linux.conf.json.
+    #
+    # pwsh, not bash: safe-chain wraps npm with npm.cmd, which bash does not
+    # resolve. Jobs that use safe-chain check the wrapper in setup-node.
     - name: Install the Tauri CLI for Windows installers
-      shell: bash
+      shell: pwsh
       env:
         WINDOWS_TAURI_CLI_VERSION: "2.12.6"
       run: |
-        npm install --no-save --no-audit --no-fund "@tauri-apps/cli@${WINDOWS_TAURI_CLI_VERSION}"
-        installed="$(npx --no-install tauri --version)"
-        echo "$installed"
-        [ "$installed" = "tauri-cli ${WINDOWS_TAURI_CLI_VERSION}" ]
+        npm install --no-save --no-audit --no-fund "@tauri-apps/cli@$env:WINDOWS_TAURI_CLI_VERSION"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $installed = npx --no-install tauri --version
+        $installed
+        if ($installed -notcontains "tauri-cli $env:WINDOWS_TAURI_CLI_VERSION") { exit 1 }
