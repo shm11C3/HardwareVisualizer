@@ -409,7 +409,7 @@ mod detection {
       },
     );
     MetricSummary {
-      avg: (covered > 0.0).then(|| weighted / covered),
+      avg: (covered > 0.0).then_some(weighted / covered),
       max,
       recorded_minutes: count,
     }

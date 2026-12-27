@@ -311,7 +311,7 @@ impl ReadingAccumulator {
   }
 
   fn avg(&self) -> Option<f32> {
-    (self.count > 0).then(|| (self.sum / self.count as f64) as f32)
+    (self.count > 0).then_some((self.sum / self.count as f64) as f32)
   }
 
   pub(crate) fn finish_band(self) -> BandSummary {
