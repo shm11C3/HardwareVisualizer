@@ -25,6 +25,8 @@ pub(crate) enum Line {
 pub(crate) struct OutputReader {
   pending: Vec<u8>,
   too_long: bool,
+  /// The start of a row that a status line interrupted.
+  interrupted: String,
   layout: Option<Layout>,
 }
 
@@ -48,6 +50,7 @@ impl OutputReader {
       if ended {
         let line = std::mem::take(&mut self.pending);
         if std::mem::take(&mut self.too_long) {
+          self.interrupted.clear();
           each(Line::Malformed);
         } else if let Some(line) = self.line(&line) {
           each(line);
@@ -60,17 +63,19 @@ impl OutputReader {
     // A name can hold bytes that are not UTF-8; the name itself is not used.
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim_end_matches('\r');
+
+    if let Some((before, overflowed)) = split_status(text) {
+      self.interrupted.push_str(before);
+      return Some(Line::OverflowedPresents(overflowed));
+    }
+
+    let text = std::mem::take(&mut self.interrupted) + text;
     if text.is_empty() {
       return None;
     }
     let columns = text.split(',').collect::<Vec<_>>();
-
-    // Rows always have more columns than a status line, whatever the name is.
     if columns.len() < Layout::MIN_COLUMNS {
-      return Some(match text.strip_prefix(STATUS_PREFIX) {
-        Some(status) => overflowed_presents(status),
-        None => Line::Malformed,
-      });
+      return Some(Line::Malformed);
     }
 
     let Some(layout) = &self.layout else {
@@ -81,12 +86,15 @@ impl OutputReader {
   }
 }
 
-fn overflowed_presents(status: &str) -> Line {
-  status
-    .split([' ', ','])
-    .find_map(|field| field.strip_prefix(OVERFLOWED))
-    .and_then(|count| count.parse().ok())
-    .map_or(Line::Malformed, Line::OverflowedPresents)
+/// Splits a line that ends in a status into the text before it and the number of
+/// overflowed presents. PresentMon can print a status in the middle of a row.
+///
+/// A program's name cannot look like this: PresentMon writes it together with
+/// the columns after it, so the line would not end in the status.
+fn split_status(line: &str) -> Option<(&str, u64)> {
+  let (before, status) = line.rsplit_once(STATUS_PREFIX)?;
+  let (_, overflowed) = status.rsplit_once(OVERFLOWED)?;
+  Some((before, overflowed.parse().ok()?))
 }
 
 /// Where each needed column is, counted from the end of a row.
@@ -307,8 +315,6 @@ mod tests {
     for bad in [
       "text\n",
       &long,
-      // A status line that PresentMon printed in the middle of a row.
-      "hvplain.exe,30496,0x1,DXGI[ETW Status] EventsLost=0, OverflowedPresents=0\n",
       &ROW.replace("30496", "-1"),
       &ROW.replace("Composed: Flip", "Something new"),
       &ROW.replace("3.9450", "inf"),
@@ -320,6 +326,37 @@ mod tests {
         "{bad}"
       );
     }
+  }
+
+  #[test]
+  fn a_status_line_printed_inside_a_row_loses_neither() {
+    // PresentMon writes a row in several calls, and its status from another
+    // thread. Seen up to seven times in 45 seconds at 3,700 rows per second.
+    let row = ROW.trim_end();
+    let written_at_once = row.find(",0,Composed").unwrap();
+    let status = STATUS.replace("Presents=0", "Presents=7");
+    let mut checked = 0;
+    for (at, _) in row
+      .match_indices(',')
+      .filter(|(at, _)| *at >= written_at_once)
+    {
+      let (start, rest) = row.split_at(at);
+      let text = format!("{HEADER}{start}{status}{rest}\r\n{ROW}");
+      assert_eq!(
+        read(&[text.as_bytes()]),
+        [
+          Line::OverflowedPresents(7),
+          Line::Frame(expected()),
+          Line::Frame(expected())
+        ],
+        "{start}"
+      );
+      checked += 1;
+    }
+    assert_eq!(checked, 17);
+
+    let text = format!("{HEADER}{row}{status}\r\n{ROW}");
+    assert_eq!(read(&[text.as_bytes()]).len(), 3, "before the line end");
   }
 
   #[test]
