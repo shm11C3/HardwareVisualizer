@@ -211,12 +211,18 @@ Never subtract GPU busy time from frame time and call the rest CPU time.
 Each hypothesis needs all of its evidence in the slow frames. Evidence against
 it is always shown, even when the hypothesis is supported.
 
+The GPU work of other programs is the exception. It is known only for intervals of
+about 100 ms, so it is judged for the intervals that contain the slow frames. When
+an interval mixes slow and ordinary frames, the evidence cannot say which of them
+the other program delayed. Both GPU hypotheses then remain, and the result is
+indeterminate.
+
 | Hypothesis | Needs | Evidence against it | Easily confused with | Experiment |
 | --- | --- | --- | --- | --- |
 | **GPU work of this application** | GPU busy for nearly the whole frame, and little GPU work from other programs | Substantial GPU work from another program | Shared GPU | Lower the rendering resolution. Frame time should fall |
-| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the slow frames | GPU work of this application | Close the other program |
-| **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Lower the rendering resolution. Frame time should not change. Then lower a setting that costs CPU time |
-| **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync |
+| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the intervals with slow frames | GPU work of this application | Close the other program |
+| **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall |
+| **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync. The frame rate should rise |
 | **Waiting for a processor** | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | Ready time equally long in ordinary frames | CPU work of one thread | Close the program that ran instead |
 | **Waiting for storage or memory** | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes | The request belongs to unrelated work | Any other wait | Depends on the request |
 
@@ -224,8 +230,9 @@ it is always shown, even when the hypothesis is supported.
   supported GPU or CPU work hypothesis when it affects that device in the same
   interval. Alone, it is only an observation.
 - **Without scheduler evidence**, the CPU work, processor and storage hypotheses
-  are not testable. The result says only that the application spent the time
-  before `Present`, for an unknown reason. It is not reported as a CPU limit.
+  are not testable. The result says only how much of the frame passed before
+  `Present` and how much inside it, as measured, with the reason unknown. Neither
+  part is reported as a CPU limit.
 - **A wait without a known reason** stays "waiting, reason unknown".
 
 ### When the result is indeterminate
@@ -245,7 +252,8 @@ resolve it. The result is indeterminate when:
   shown, with the experiment that separates them
 
 An indeterminate result still offers an experiment when one could help. Lowering
-the rendering resolution, for example, needs no scheduler evidence.
+the rendering resolution, for example, needs no scheduler evidence. It tells GPU
+work from everything else, but it cannot tell CPU work from a cap.
 
 ### What the user sees
 
@@ -261,8 +269,9 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > **Also possible:** A frame cap that busy-waits. These measurements cannot tell
 > it from CPU work.
 >
-> **Try next:** Lower only the rendering resolution and record again. If the frame
-> rate stays the same, GPU work is unlikely to be the limit.
+> **Try next:** Turn off every frame cap, in the game and in the graphics driver,
+> and record again. If the frame rate rises, the cap was the limit. If it stays
+> the same, CPU work is the more likely limit.
 
 It contains no confidence percentage, no share of blame between devices, and no
 advice to buy hardware.
