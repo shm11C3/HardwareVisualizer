@@ -165,6 +165,10 @@ pub(super) async fn serve(
   Ok(())
 }
 
+fn has_waiting_frames(payload: &Payload) -> bool {
+  matches!(payload, Payload::FrameCapture(Some(batch)) if batch.remaining > 0)
+}
+
 async fn backoff_or_stop(stop: &mut watch::Receiver<bool>, duration: Duration) {
   if *stop.borrow_and_update() {
     return;
@@ -346,6 +350,7 @@ async fn connection(
       }
     };
 
+    let more_frames = has_waiting_frames(&payload);
     let reply = Reply {
       version: VERSION,
       generation,
@@ -361,8 +366,11 @@ async fn connection(
     };
     write_result.map_err(|_| "Slow sensor client")??;
 
-    // A client cannot turn IPC requests into unbounded hardware work.
-    backoff_or_stop(&mut stop, Duration::from_millis(250)).await;
+    // A client cannot turn IPC requests into unbounded hardware work. Frames
+    // that are already recorded need none, and can outnumber one reply per pause.
+    if !more_frames {
+      backoff_or_stop(&mut stop, Duration::from_millis(250)).await;
+    }
     if *stop.borrow() {
       return Ok(());
     }
@@ -372,6 +380,25 @@ async fn connection(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_waiting_frames_skip_the_pause_after_a_reply() {
+    let batch = |remaining| {
+      Payload::FrameCapture(Some(Box::new(FrameBatch {
+        state: CaptureState::Recording,
+        qpc_frequency: 1,
+        frames: Vec::new(),
+        remaining,
+        loss: None,
+        unidentified_rows: 0,
+        malformed_rows: 0,
+      })))
+    };
+    assert!(has_waiting_frames(&batch(1)));
+    assert!(!has_waiting_frames(&batch(0)));
+    assert!(!has_waiting_frames(&Payload::FrameCapture(None)));
+    assert!(!has_waiting_frames(&Payload::CpuCcdTemperatures(None)));
+  }
 
   #[tokio::test]
   async fn excess_clients_leave_the_listener_available_and_its_name_owned() {
