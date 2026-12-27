@@ -314,8 +314,7 @@ test.describe("cooling hardware changes", () => {
   });
 
   test("recording needs the native database", async ({ page }) => {
-    // SQLite after a failed conversion; the required conversion dialog
-    // covers the app in `sqliteAuthoritative`.
+    // SQLite after a failed conversion.
     await openCoolingTab(page, "/?databaseConversion=actionRequired");
 
     await expect(

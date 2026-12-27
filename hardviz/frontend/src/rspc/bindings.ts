@@ -253,6 +253,11 @@ export const commands = {
 	/** Delete the Hardware Change recorded on `date`. */
 	deleteHardwareChange: (date: string, options?: InvokeOptions) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("delete_hardware_change", { date }, options)),
 	getDatabaseConversionState: (options?: InvokeOptions) => __TAURI_INVOKE<DatabaseConversionState>("get_database_conversion_state", undefined, options),
+	/**
+	 * The free space a conversion started now would need, by the same estimate its
+	 * preflight enforces, so a user can see it before deciding to convert.
+	 */
+	getDatabaseConversionSpace: (options?: InvokeOptions) => typedError<DatabaseConversionSpace, string>(__TAURI_INVOKE("get_database_conversion_space", undefined, options)),
 	/** The SQLite recovery copy still on disk, or `null` when there is none. */
 	getSqliteRecoveryCopy: (options?: InvokeOptions) => typedError<SqliteRecoveryCopy_Serialize | null, string>(__TAURI_INVOKE("get_sqlite_recovery_copy", undefined, options)),
 	/** Permanently delete the SQLite recovery copy. Refuses unless the native database is selected and working. */
@@ -1556,6 +1561,12 @@ export type CpuInfo = {
 };
 
 export type DataArchiveHardwareType = "cpu" | "cpuTemperature" | "cpuPower" | "gpuPower" | "anePower" | "packagePower" | "memory";
+
+/**  The free disk space a conversion needs and what the database volume has. */
+export type DatabaseConversionSpace = {
+	requiredBytes: number,
+	availableBytes: number,
+};
 
 /**
  *  Wire mirror of `app::native_lifecycle::DatabaseLifecycleState`, widened

@@ -101,23 +101,7 @@ pub(crate) const WORK_DEBRIS_PREFIX: &str = ".hardwarevisualizer-duckdb-";
 /// the same [`WORK_DEBRIS_PREFIX`] with its own fail-stop sweep rather than
 /// calling this function.
 pub(crate) fn discard_stale_conversion_work(workspace: &Path) {
-  let Ok(entries) = std::fs::read_dir(workspace) else {
-    return;
-  };
-  for entry in entries.filter_map(Result::ok) {
-    let file_name = entry.file_name();
-    let Some(file_name) = file_name.to_str() else {
-      continue;
-    };
-    if !file_name.starts_with(WORK_DEBRIS_PREFIX)
-      || file_name.starts_with(LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX)
-    {
-      continue;
-    }
-    if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-      continue;
-    }
-    let path = entry.path();
+  for path in stale_conversion_work(workspace) {
     match std::fs::remove_dir_all(&path) {
       Ok(()) => log_info!(
         "discarded stale conversion work directory before starting a new attempt",
@@ -131,6 +115,46 @@ pub(crate) fn discard_stale_conversion_work(workspace: &Path) {
       ),
     }
   }
+}
+
+/// The directories [`discard_stale_conversion_work`] removes.
+fn stale_conversion_work(workspace: &Path) -> Vec<PathBuf> {
+  let Ok(entries) = std::fs::read_dir(workspace) else {
+    return Vec::new();
+  };
+  entries
+    .filter_map(Result::ok)
+    .filter(|entry| {
+      entry.file_name().to_str().is_some_and(|name| {
+        name.starts_with(WORK_DEBRIS_PREFIX)
+          && !name.starts_with(LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX)
+      }) && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    })
+    .map(|entry| entry.path())
+    .collect()
+}
+
+/// The space a new attempt frees before its preflight, by removing what
+/// [`discard_stale_conversion_work`] matches.
+pub(crate) fn stale_conversion_work_bytes(workspace: &Path) -> u64 {
+  fn directory_bytes(directory: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+      return 0;
+    };
+    entries
+      .filter_map(Result::ok)
+      .map(|entry| match entry.metadata() {
+        Ok(metadata) if metadata.is_dir() => directory_bytes(&entry.path()),
+        Ok(metadata) => metadata.len(),
+        Err(_) => 0,
+      })
+      .sum()
+  }
+
+  stale_conversion_work(workspace)
+    .iter()
+    .map(|directory| directory_bytes(directory))
+    .sum()
 }
 
 /// A one-shot, driver-wide cancellation flag, checked between steps.
@@ -2587,13 +2611,17 @@ mod tests {
 
     std::fs::create_dir(&stale_driver).unwrap();
     std::fs::write(stale_driver.join("candidate.duckdb"), b"partial").unwrap();
-    std::fs::create_dir(&stale_finalize).unwrap();
+    std::fs::create_dir_all(stale_finalize.join("spill")).unwrap();
+    std::fs::write(stale_finalize.join("spill").join("block"), b"temp").unwrap();
     std::fs::create_dir(&unrelated_dir).unwrap();
     std::fs::create_dir(&legacy_runtime_spill).unwrap();
     std::fs::write(&unrelated_file, b"not a directory, must survive").unwrap();
 
+    assert_eq!(stale_conversion_work_bytes(directory.path()), 11);
+
     discard_stale_conversion_work(directory.path());
 
+    assert_eq!(stale_conversion_work_bytes(directory.path()), 0);
     assert!(!stale_driver.exists());
     assert!(!stale_finalize.exists());
     assert!(legacy_runtime_spill.is_dir());

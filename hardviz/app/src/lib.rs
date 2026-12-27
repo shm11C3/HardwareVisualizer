@@ -437,6 +437,7 @@ fn build_specta_builder() -> Builder<Wry> {
       cooling_insight::update_hardware_change,
       cooling_insight::delete_hardware_change,
       database_conversion::get_database_conversion_state,
+      database_conversion::get_database_conversion_space,
       database_conversion::get_sqlite_recovery_copy,
       database_conversion::remove_sqlite_recovery_copy,
       database_conversion::start_database_conversion,
