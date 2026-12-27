@@ -335,8 +335,12 @@ Startup flow:
    planned, the native default applies even if it failed. A failed upgrade
    rolls back and is reported as action required. The upgrade is one-way: a
    build that predates it stops on the upgraded database with the existing
-   version-mismatch report, and the data is kept. App then inspects the
-   durable selection record.
+   version-mismatch report, and the data is kept. If an earlier
+   build finished a conversion file but never selected it, and this build has
+   raised the schema version since, App moves that file to a
+   `hardwarevisualizer-native-backup-*` folder, so SQLite is authoritative
+   again and the conversion starts over. App then inspects the durable
+   selection record.
 2. On a genuinely fresh install (no source, native database, or marker file
    exists yet), App creates and durably selects a native database directly;
    a fresh install never starts on SQLite.

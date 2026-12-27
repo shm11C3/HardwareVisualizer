@@ -29,7 +29,8 @@ use hardviz_persistence::database::native_database::{
   AuthorityFacts, AuthorityInconsistency, AuthorityPaths, AuthorityRecovery,
   AuthorityState, MarkerFacts, NativeDatabase, NativeMetadataFacts,
   NativeSchemaDefinition, NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome,
-  NativeState, inspect_authority, observe_authority, repair_authority_marker,
+  NativeState, archive_unselected_native_for_rebuild_blocking, inspect_authority,
+  observe_authority, repair_authority_marker,
   upgrade_selected_native_database_and_observe,
 };
 
@@ -346,8 +347,10 @@ pub struct NativeStartupPreparation {
 /// database is still the authority.
 ///
 /// Runs before anything opens the native database, like
-/// [`inspect_startup_authority`]. An unselected or absent database, or one
-/// already at this version, is left alone.
+/// [`inspect_startup_authority`]. An absent database, or one already at this
+/// version, is left alone. An unselected one from an older schema version is
+/// moved to a backup, so the conversion starts over from SQLite; see
+/// [`holds_superseded_conversion_output`].
 pub fn prepare_native_startup(
   paths: &AuthorityPaths,
   schema: NativeSchemaDefinition,
@@ -382,12 +385,14 @@ pub fn prepare_native_startup(
       )
     }
   };
-  let inspected_state = match observed_facts {
-    Some(facts) => {
-      inspect_startup_authority_from_facts(paths, expected_schema_version, facts)
-    }
-    None => inspect_startup_authority(paths, expected_schema_version),
-  };
+  let mut facts =
+    observed_facts.unwrap_or_else(|| observe_authority(paths, expected_schema_version));
+  if holds_superseded_conversion_output(&facts) {
+    set_aside_superseded_conversion_output(paths);
+    facts = observe_authority(paths, expected_schema_version);
+  }
+  let inspected_state =
+    inspect_startup_authority_from_facts(paths, expected_schema_version, facts);
   let default_retention_days = if native_authority_planned
     || is_fresh_profile(paths)
     || matches!(inspected_state, DatabaseLifecycleState::NativeAuthoritative)
@@ -400,6 +405,53 @@ pub fn prepare_native_startup(
     schema_upgrade,
     default_retention_days,
     inspected_state,
+  }
+}
+
+/// Whether an earlier build finished a conversion file, never selected it, and
+/// this build has raised the schema version since.
+///
+/// The file cannot be resumed at the old version, and SQLite still holds every
+/// row it was copied from. Left in place it stops startup before the SQLite
+/// migrations run, and the explicit rebuild then refuses the unmigrated source,
+/// so only Reset would remain. A file from a newer build is not covered: that is
+/// a downgrade, and the newer build can still resume it.
+fn holds_superseded_conversion_output(facts: &AuthorityFacts) -> bool {
+  facts.source_database_present
+    && matches!(facts.marker, MarkerFacts::Absent)
+    && matches!(
+      facts.native_metadata,
+      NativeMetadataFacts::Present {
+        state: NativeState::FinalizedUnselected,
+        schema_version,
+        ..
+      } | NativeMetadataFacts::Legacy {
+        state: NativeState::FinalizedUnselected,
+        schema_version,
+      } if schema_version < facts.expected_schema_version
+    )
+}
+
+/// Move the superseded file to a backup folder beside it. The caller observes
+/// the files again: if the move was refused, the file is still there and startup
+/// reports it as before.
+fn set_aside_superseded_conversion_output(paths: &AuthorityPaths) {
+  // An interrupted reconciliation also leaves its work directory, which the
+  // backup refuses to run beside. No build reads one again.
+  if let Some(directory) = paths.native_database.parent() {
+    crate::app::native_conversion::discard_stale_conversion_work(directory);
+  }
+  match archive_unselected_native_for_rebuild_blocking(paths) {
+    Ok(backup) => log_info!(
+      "moved an unselected native database from an older schema version to a backup",
+      "app::native_lifecycle::set_aside_superseded_conversion_output",
+      Some(backup.display().to_string())
+    ),
+    Err(error) => log_error!(
+      "failed to back up an unselected native database from an older schema version",
+      "app::native_lifecycle::set_aside_superseded_conversion_output",
+      Some(error.to_string())
+    ),
   }
 }
 
@@ -1119,6 +1171,43 @@ mod tests {
       .set_state(DatabaseLifecycleState::NativeAuthoritative)
       .await;
     assert_eq!(owner.state(), DatabaseLifecycleState::NativeAuthoritative);
+  }
+
+  #[test]
+  fn only_an_older_unselected_file_beside_its_source_is_superseded() {
+    let facts = |state, schema_version| AuthorityFacts {
+      source_database_present: true,
+      native_database_present: true,
+      native_database_file_name: "hv-database.duckdb".to_owned(),
+      native_write_ahead_log_present: false,
+      work_directory_present: false,
+      marker: MarkerFacts::Absent,
+      native_metadata: NativeMetadataFacts::Legacy {
+        state,
+        schema_version,
+      },
+      expected_schema_version: 2,
+    };
+    let unselected = NativeState::FinalizedUnselected;
+
+    assert!(holds_superseded_conversion_output(&facts(unselected, 1)));
+    // Resumable by this build, and by the newer build that wrote it.
+    assert!(!holds_superseded_conversion_output(&facts(unselected, 2)));
+    assert!(!holds_superseded_conversion_output(&facts(unselected, 3)));
+    // The selected file is the user's history, and without a source there is
+    // nothing to convert again.
+    assert!(!holds_superseded_conversion_output(&facts(
+      NativeState::Selected,
+      1
+    )));
+    assert!(!holds_superseded_conversion_output(&AuthorityFacts {
+      source_database_present: false,
+      ..facts(unselected, 1)
+    }));
+    assert!(!holds_superseded_conversion_output(&AuthorityFacts {
+      marker: MarkerFacts::Unreadable,
+      ..facts(unselected, 1)
+    }));
   }
 
   #[test]
