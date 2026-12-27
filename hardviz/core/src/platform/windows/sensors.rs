@@ -173,13 +173,25 @@ pub fn sample_temperatures() -> TemperatureSample {
   let sensor_temperatures = thermal_zone::read_thermal_zones_cached();
   let service = crate::sensor_service::windows::temperature()
     .unwrap_or_else(temperature_service_failure);
-  let mut sample = merge_service_and_acpi(service, sensor_temperatures);
-  lock_unpoisoned(&TEMPERATURE_GUIDANCE).apply(
+  gate_and_merge_temperatures(
+    &mut lock_unpoisoned(&TEMPERATURE_GUIDANCE),
     Instant::now(),
-    &sample.availability,
-    &mut sample.guidance_candidates,
-  );
-  sample
+    service,
+    sensor_temperatures,
+  )
+}
+
+/// Gate the service sample before ACPI fills it, because an ACPI reading does
+/// not show that the PawnIO path has ever answered.
+#[cfg(any(feature = "full", test))]
+fn gate_and_merge_temperatures(
+  gate: &mut GuidanceGate,
+  now: Instant,
+  mut service: TemperatureSample,
+  acpi: Vec<SensorTemperature>,
+) -> TemperatureSample {
+  gate.apply(now, &service.availability, &mut service.guidance_candidates);
+  merge_service_and_acpi(service, acpi)
 }
 
 #[cfg(any(feature = "full", test))]
@@ -708,6 +720,25 @@ mod tests {
       Err(SampleError::Connecting)
     ));
     assert!(offers_guidance(&mut gate, start, dropped_connection()));
+  }
+
+  #[test]
+  fn an_acpi_reading_is_not_an_answer_of_the_pawnio_path() {
+    let now = Instant::now();
+    let failed =
+      || temperature_service_failure(SampleError::Unavailable("not installed".into()));
+    let zone = vec![SensorTemperature {
+      name: "CPU".into(),
+      temperature: 45.0,
+    }];
+    let mut gate = GuidanceGate::new();
+
+    let filled = gate_and_merge_temperatures(&mut gate, now, failed(), zone);
+    assert_eq!(filled.availability, SensorAvailability::Available);
+    assert!(filled.guidance_candidates.is_empty());
+
+    let unfilled = gate_and_merge_temperatures(&mut gate, now, failed(), Vec::new());
+    assert_eq!(unfilled.guidance_candidates.len(), 1);
   }
 
   #[test]
