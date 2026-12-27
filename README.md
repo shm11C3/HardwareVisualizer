@@ -24,13 +24,14 @@ Web: <https://hardviz.com/>
 > - GitHub Releases: https://github.com/shm11C3/HardwareVisualizer/releases
 > - Official website: https://hardviz.com/
 >
-> Any other distribution (e.g. third-party mirrors or listings on download sites such as
-> SourceForge) is **not affiliated** with this project.
+> SourceForge also hosts an automatic
+> [mirror of the GitHub Releases](https://sourceforge.net/projects/hardwarevisualizer.mirror/).
+> It is run by SourceForge, not by this project. If you download from it, check the file against
+> `SHA256SUMS.txt` from GitHub Releases, as described in the
+> [download verification guide](docs/download-verification.md).
 >
-> In particular, the SourceForge project named `Hardware Visualizer`
-> (`https://sourceforge.net/projects/hardware-visualizer/`) was created without my
-> involvement. I cannot verify the authenticity or safety of the ZIP archives
-> published there. Use them at your own risk.
+> Any other distribution (e.g. other third-party mirrors or download sites) is
+> **not affiliated** with this project.
 
 ## Table of Contents
 
