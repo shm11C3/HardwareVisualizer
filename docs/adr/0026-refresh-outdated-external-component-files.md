@@ -25,9 +25,9 @@ tag the specification was verified against.
 
 1. **Setup can tell a current file from an outdated one.** Core pins the
    SHA-256 of each module file in the pinned release and in every earlier
-   upstream release that shipped it. A present file is *current* when it
-   matches the pinned release, *outdated* when it matches an earlier release
-   and not the pinned one, and *unrecognized* otherwise. A file that is newer
+   upstream release that shipped it. A present file is _current_ when it
+   matches the pinned release, _outdated_ when it matches an earlier release
+   and not the pinned one, and _unrecognized_ otherwise. A file that is newer
    than the pinned release is unrecognized by construction, because no later
    release is listed.
 2. **Outdated files are replaced; nothing else is.** A refresh downloads and

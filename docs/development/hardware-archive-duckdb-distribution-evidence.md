@@ -32,25 +32,25 @@ cargo build --release --locked --offline -p hardviz-core --lib
 cargo build --release --locked --offline -p hardviz-core --lib --features duckdb-archive
 ```
 
-| Measurement | Without | With feature | Delta |
-| --- | ---: | ---: | ---: |
-| `hardviz-core` rlib bytes | 18,349,744 | 23,281,552 | +4,931,808 |
-| rlib gzip -9 bytes | 4,507,872 | 5,715,878 | +1,208,006 |
-| `target/` KiB | 548,796 | 1,038,660 | +489,864 |
-| `libduckdb-sys` static archive bytes | 0 | 70,018,256 | +70,018,256 |
-| Clean build s | 159.35 | 233.30 | +73.95 |
+| Measurement                          |    Without | With feature |       Delta |
+| ------------------------------------ | ---------: | -----------: | ----------: |
+| `hardviz-core` rlib bytes            | 18,349,744 |   23,281,552 |  +4,931,808 |
+| rlib gzip -9 bytes                   |  4,507,872 |    5,715,878 |  +1,208,006 |
+| `target/` KiB                        |    548,796 |    1,038,660 |    +489,864 |
+| `libduckdb-sys` static archive bytes |          0 |   70,018,256 | +70,018,256 |
+| Clean build s                        |     159.35 |       233.30 |      +73.95 |
 
 The rlib is not shipped and the compiled DuckDB C++ sits in the separate static
 archive, before linking, LTO or stripping, so **no row here is the installed
 size delta**. **The timings are not usable**: three other agent lanes compiled
 this workspace concurrently (load 6.9–102 on 10 cores), and the with-feature
-build reports a *faster* no-op rebuild (0.53 s vs 1.60 s) and touched-source
+build reports a _faster_ no-op rebuild (0.53 s vs 1.60 s) and touched-source
 rebuild (9.34 s vs 37.00 s) than the strictly smaller baseline — physically
 implausible, and itself the evidence that contention dominated.
 
 Dependency growth: 432 → 473 crates, **41 added** (at the measured commit;
 `-e normal,build` omits proc-macro edges, so the real graph is wider — see the
-licence section). `ureq`, `zip`, `zopfli` and `zlib-rs` enter only as *build*
+licence section). `ureq`, `zip`, `zopfli` and `zlib-rs` enter only as _build_
 dependencies of `libduckdb-sys`; the `arrow-*` crates link in. Because
 `hardviz/core/Cargo.toml` uses `default-features = false, features = ["bundled"]`, the
 `cc` backend compiles the manifest's `base` section together with the
@@ -108,7 +108,7 @@ Crate metadata cannot describe the vendored C++, and no tooling fix changes
 that. The `duckdb.tar.gz` ships **no** `LICENSE`, `COPYING` or `NOTICE` file,
 yet 21 libraries compile into the binary — MIT, Apache-2.0, BSD-3-Clause,
 BSD-2-Clause, Zlib, BSL-1.0, the Unlicense, the PostgreSQL License, a Bison
-skeleton under GPL-2.0-or-later *with* its special exception, and three
+skeleton under GPL-2.0-or-later _with_ its special exception, and three
 dual-licensed libraries (`mbedtls`, `zstd`, `pcg`). Each offers a
 GPL-3.0-compatible arm, so nothing conflicts with the application's
 GPL-3.0-or-later licence, but all carry attribution obligations. This is a
@@ -151,15 +151,15 @@ no-outbound-telemetry principle.
 
 ## Supported-target matrix
 
-Feature-enabled coverage only. Every released installer is a feature-*disabled*
+Feature-enabled coverage only. Every released installer is a feature-_disabled_
 build, on every target.
 
-| Target | Compiled | Executed | Binary linked | Installer |
-| --- | --- | --- | --- | --- |
-| Windows x64 | yes (`lint-core`, `lint-tauri`) | yes (`test-core`) | no | no |
-| Linux x64 | yes | yes | no | no |
-| macOS arm64 | yes | yes | no | no |
-| macOS x64 | **no** | no | no | no |
+| Target      | Compiled                        | Executed          | Binary linked | Installer |
+| ----------- | ------------------------------- | ----------------- | ------------- | --------- |
+| Windows x64 | yes (`lint-core`, `lint-tauri`) | yes (`test-core`) | no            | no        |
+| Linux x64   | yes                             | yes               | no            | no        |
+| macOS arm64 | yes                             | yes               | no            | no        |
+| macOS x64   | **no**                          | no                | no            | no        |
 
 `test-core` runs `cargo test -p hardviz-core --features duckdb-archive` on all
 three runner platforms. macOS x64 appears in no CI matrix at all; the
@@ -178,14 +178,14 @@ bucket; see
 and [its sccache section](local-build-cache.md#ci-caches-the-duckdb-c-build-with-sccache-backed-by-cloudflare-r2).
 The analysis below describes the configuration this evidence was gathered
 under.) Reading `src/config.ts` at the
-pinned SHA `6323deb1`, `add-job-id-key: false` removes *only* the job id: the
+pinned SHA `6323deb1`, `add-job-id-key: false` removes _only_ the job id: the
 key always ends with `-${runnerOS}-${runnerArch}` ("to avoid cross-contamination
 of cache", per the source comment), and `add-rust-environment-hash-key` — on by
 default and not overridden here — further folds in the rust version, env and
 lockfile hashes. Windows, Linux and macOS therefore never share an entry. What
-the shared key does is make all Rust jobs on the *same* platform, toolchain and
+the shared key does is make all Rust jobs on the _same_ platform, toolchain and
 lockfile share one, and no pull request saves; within such a group a `develop`
-job *without* the feature can save an entry lacking the DuckDB objects that a
+job _without_ the feature can save an entry lacking the DuckDB objects that a
 later same-platform job restores, so the compile cost is not reliably amortised.
 
 Smallest change closing the linked-binary gap. **Not applied.**
@@ -246,7 +246,7 @@ stable storage. Proposed validation, in increasing cost:
    NTFS path is crash-consistent under a device that drops post-cut writes.
 
 A QEMU guest with `cache=writeback` killed host-side is **not** a valid
-power-loss test: those writes were already accepted into the *host* page cache,
+power-loss test: those writes were already accepted into the _host_ page cache,
 so killing the process loses nothing and the host writes them back anyway. A
 physical power cut remains the only proof that a drive honours the flush, and is
 out of scope. macOS has no `dm-log-writes` equivalent, so beyond tier 1 there is
@@ -257,8 +257,8 @@ compaction, corruption outside the WAL, or a second concurrent instance.
 ## File format compatibility
 
 `VERSION_NUMBER` is 64 with a readable range of `[64, 68]`.
-`SerializationCompatibility::Default()` returns `v0.10.2` (serialization version
-1) unless `DUCKDB_LATEST_STORAGE` or `DUCKDB_ALTERNATIVE_VERIFY` is defined, and
+`SerializationCompatibility::Default()` returns `v0.10.2` (serialization
+version 1) unless `DUCKDB_LATEST_STORAGE` or `DUCKDB_ALTERNATIVE_VERIFY` is defined, and
 `build_bundled_cc.rs` defines neither, so `GetVersionNumber()` returns 64. Files
 this application creates carry header version 64, the oldest format this engine
 emits.

@@ -67,9 +67,9 @@ side to it. The only way out was to delete the history.
 
 ## Alternatives Considered
 
-| Alternative | Why not selected |
-| --- | --- |
-| Let the user choose per record whether to start over | Adds a state to every record, and allows a strip that compares today against a configuration the user said is gone. |
-| Overwrite the one pinned row at each change | Deleting a change could then only re-derive the previous baseline from rows that may have aged out, so the restored reference could differ from the one the user had. |
-| Add a period key column to `cooling_baseline` | ADR 0030 decision 3: an existing SQLite-sourced table gains no native-only column before v2.0.0. |
-| Keep using the Insights data reset | Deletes the history the user may still want. |
+| Alternative                                          | Why not selected                                                                                                                                                      |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Let the user choose per record whether to start over | Adds a state to every record, and allows a strip that compares today against a configuration the user said is gone.                                                   |
+| Overwrite the one pinned row at each change          | Deleting a change could then only re-derive the previous baseline from rows that may have aged out, so the restored reference could differ from the one the user had. |
+| Add a period key column to `cooling_baseline`        | ADR 0030 decision 3: an existing SQLite-sourced table gains no native-only column before v2.0.0.                                                                      |
+| Keep using the Insights data reset                   | Deletes the history the user may still want.                                                                                                                          |

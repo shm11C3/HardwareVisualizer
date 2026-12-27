@@ -14,13 +14,13 @@ cargo perf-test -- --binary hardviz/app/target/release/hardware-visualizer.exe
 
 ## CLI Options
 
-| Option                 | Default                | Description                        |
-| ---------------------- | ---------------------- | ---------------------------------- |
-| `--binary <PATH>`      | _(required)_           | Path to the target binary          |
-| `--config <PATH>`      | `perf-monitor/perf-thresholds.toml` | Path to the threshold config file  |
-| `--warmup <SECONDS>`   | From config (15)       | Minimum warmup before stabilization |
-| `--duration <SECONDS>` | From config (60)       | Measurement duration               |
-| `--output <FORMAT>`    | `text`                 | Output format: `text` or `json`    |
+| Option                 | Default                             | Description                         |
+| ---------------------- | ----------------------------------- | ----------------------------------- |
+| `--binary <PATH>`      | _(required)_                        | Path to the target binary           |
+| `--config <PATH>`      | `perf-monitor/perf-thresholds.toml` | Path to the threshold config file   |
+| `--warmup <SECONDS>`   | From config (15)                    | Minimum warmup before stabilization |
+| `--duration <SECONDS>` | From config (60)                    | Measurement duration                |
+| `--output <FORMAT>`    | `text`                              | Output format: `text` or `json`     |
 
 ### Examples
 
@@ -115,13 +115,13 @@ Memory samples track both the launched app process RSS and the total process-tre
 
 ### Metrics
 
-| Metric           | Description                                                              |
-| ---------------- | ------------------------------------------------------------------------ |
-| CPU Avg / P95    | Launched process CPU usage normalized by logical CPU count (0-100%)      |
-| App Memory Avg / P95 | Launched app process Resident Set Size (RSS) in MB                   |
-| Total Memory Avg / P95 | Total process-tree RSS in MB, including WebView                  |
-| Memory Growth    | Median of the last five RSS samples minus the median of the first five samples for each memory budget |
-| Memory Breakdown | Parent, WebView, and other helper RSS breakdown in text and JSON reports |
+| Metric                 | Description                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| CPU Avg / P95          | Launched process CPU usage normalized by logical CPU count (0-100%)                                   |
+| App Memory Avg / P95   | Launched app process Resident Set Size (RSS) in MB                                                    |
+| Total Memory Avg / P95 | Total process-tree RSS in MB, including WebView                                                       |
+| Memory Growth          | Median of the last five RSS samples minus the median of the first five samples for each memory budget |
+| Memory Breakdown       | Parent, WebView, and other helper RSS breakdown in text and JSON reports                              |
 
 ### Exit Code
 

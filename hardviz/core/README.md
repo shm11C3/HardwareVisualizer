@@ -199,6 +199,6 @@ hardviz/app/ (App)
 ## References
 
 - Epic: [#1402 — split backend into Tauri-independent Core and thin App
-  adapters][issue-1402]
+adapters][issue-1402]
 - Architecture: [`docs/architecture/backend.md`](../../docs/architecture/backend.md)
 - App crate: [`hardviz/app/README.md`](../app/README.md)

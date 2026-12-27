@@ -53,10 +53,10 @@ The privileged Windows sensor service therefore compiles all of Core. For
 `x86_64-pc-windows-msvc`, measured with `cargo tree --prune`:
 
 | Normal dependency tree of `hardviz-sensor-service` | Packages |
-| --- | ---: |
-| `develop` | 191 |
-| without `sqlx` | 157 |
-| also without `reqwest`, `rustls` and `zip` | 90 |
+| -------------------------------------------------- | -------: |
+| `develop`                                          |      191 |
+| without `sqlx`                                     |      157 |
+| also without `reqwest`, `rustls` and `zip`         |       90 |
 
 `btleplug`, used only by the SwitchBot BLE provider, is 11 of the 157. ADR
 0029 already forbids the service from downloading or installing components,
@@ -69,10 +69,10 @@ yet its binary contains that code.
    the process it runs in differ from the rest of Core, and a measurement
    shows what leaving removes. Two parts qualify:
 
-   | Part | Moves to | Why it is separate |
-   | --- | --- | --- |
-   | Persistence: SQLite and DuckDB engines, dispatch boundary, migration execution, Hardware Archive, Storage Health Record and cooling rollup workers and queries, `duckdb-archive` feature | `hardviz-persistence` | `sqlx` and DuckDB; ADR 0025 later removes SQLite from this crate alone |
-   | External Component Setup status, download, extraction, installation and refresh | `hardviz-component-setup` | `reqwest`, `rustls` and `zip`; runs only in the App binary (the Settings action, and the installer setup and upgrade refresh of ADRs 0024 and 0026), never in the service |
+   | Part                                                                                                                                                                                     | Moves to                  | Why it is separate                                                                                                                                                        |
+   | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Persistence: SQLite and DuckDB engines, dispatch boundary, migration execution, Hardware Archive, Storage Health Record and cooling rollup workers and queries, `duckdb-archive` feature | `hardviz-persistence`     | `sqlx` and DuckDB; ADR 0025 later removes SQLite from this crate alone                                                                                                    |
+   | External Component Setup status, download, extraction, installation and refresh                                                                                                          | `hardviz-component-setup` | `reqwest`, `rustls` and `zip`; runs only in the App binary (the Settings action, and the installer setup and upgrade refresh of ADRs 0024 and 0026), never in the service |
 
    The sensor-service host and server run in one process only, but moving
    them out removes nothing, so they stay (see [Migration](#migration)).
@@ -162,13 +162,13 @@ clean-room PawnIO items `pub` instead. The slice was dropped.
 
 Not planned, each with the condition that would reopen it:
 
-| Part | Why it stays in `hardviz-core` | Reopen when |
-| --- | --- | --- |
-| Collector and monitoring state | No dependency of its own, and the App always runs it. Inside the base crate nothing imports `collector`, so moving it would be mechanical, but `hardviz-persistence` would then depend on its new crate for `ProcessGpuCollector`. | A binary needs Core without the collector and the collector costs something there |
-| Platform implementations and providers | The service runs them, so a separate crate removes nothing from it | A binary needs the platform traits without the implementations |
-| Sensor-service host and server | Moving them into the service binary removes no dependency, and their calls into the service's samplers would become `pub` API that App code could call | The server needs a dependency the App should not compile, or the samplers can move without widening Core's API |
-| Sensor-service protocol and framing | They need only `serde` and models | A consumer outside Core needs them |
-| SwitchBot BLE provider | `btleplug` is 11 of 157 packages after slice 1 and, by the same pruning, 13 of 90 after slice 2 | The service tree measured after slice 2 shows that share matters |
+| Part                                   | Why it stays in `hardviz-core`                                                                                                                                                                                                     | Reopen when                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Collector and monitoring state         | No dependency of its own, and the App always runs it. Inside the base crate nothing imports `collector`, so moving it would be mechanical, but `hardviz-persistence` would then depend on its new crate for `ProcessGpuCollector`. | A binary needs Core without the collector and the collector costs something there                              |
+| Platform implementations and providers | The service runs them, so a separate crate removes nothing from it                                                                                                                                                                 | A binary needs the platform traits without the implementations                                                 |
+| Sensor-service host and server         | Moving them into the service binary removes no dependency, and their calls into the service's samplers would become `pub` API that App code could call                                                                             | The server needs a dependency the App should not compile, or the samplers can move without widening Core's API |
+| Sensor-service protocol and framing    | They need only `serde` and models                                                                                                                                                                                                  | A consumer outside Core needs them                                                                             |
+| SwitchBot BLE provider                 | `btleplug` is 11 of 157 packages after slice 1 and, by the same pruning, 13 of 90 after slice 2                                                                                                                                    | The service tree measured after slice 2 shows that share matters                                               |
 
 ## Alternatives Considered
 

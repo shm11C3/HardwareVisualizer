@@ -32,18 +32,18 @@ which yields per-state residency deltas for the interval.
 Each P-state corresponds to a specific clock frequency.
 The mapping is read once at startup from the **PMGR** (Power Manager) IOKit node:
 
-| Key | Value |
-|-----|-------|
+| Key                 | Value              |
+| ------------------- | ------------------ |
 | IOKit service class | `AppleARMIODevice` |
-| Registry entry name | `pmgr` |
-| Property | `voltage-states9` |
+| Registry entry name | `pmgr`             |
+| Property            | `voltage-states9`  |
 
 `voltage-states9` is a packed binary blob of 8-byte records:
 
-| Offset | Size | Field |
-|--------|------|-------|
-| 0 | 4 bytes | Frequency (little-endian, Hz) |
-| 4 | 4 bytes | Voltage (little-endian) |
+| Offset | Size    | Field                         |
+| ------ | ------- | ----------------------------- |
+| 0      | 4 bytes | Frequency (little-endian, Hz) |
+| 4      | 4 bytes | Voltage (little-endian)       |
 
 Frequencies are in Hz. Index 0 is the OFF state; indices 1–N map to P1–PN.
 

@@ -175,7 +175,7 @@ workspace root and operate on the full workspace, including `hardviz-core`.
 ## References
 
 - Epic: [#1402 — split backend into Tauri-independent Core and thin App
-  adapters][issue-1402]
+adapters][issue-1402]
 - Backend architecture: [`docs/architecture/backend.md`](../../docs/architecture/backend.md)
 - Core crate: [`hardviz/core/README.md`](../core/README.md)
 - Top-level user-facing README: [`README.md`](../../README.md)

@@ -143,13 +143,13 @@ Replacing the SQLite epoch oracle is a separate decision. Until it is made,
 
 ## Alternatives and trade-offs
 
-| Alternative | Why not selected |
-| --- | --- |
-| Remove in a 1.x minor once most users have converted | "Most" cannot be measured without telemetry, and the updater can move an unconverted install straight onto that release. |
-| Keep both engines indefinitely | Every new family is implemented twice and proven bit-identical forever, and it turns the temporary topology ADR 0022 accepted into the permanent split it rejected. |
-| Convert silently at startup in a late 1.x, then remove | A multi-gigabyte conversion needs disk space, time and a visible failure path; starting it without the user's choice breaks DP-06. Requiring conversion remains possible, but as an explicit step. |
-| Keep a read-only SQLite importer in 2.x | An importer is the candidate builder, finalization and reconciliation under another name, so most of the machinery and its tests would stay. |
-| Keep one updater endpoint and rely on the detector alone | Every unconverted install that updates lands on v2.0.0, and the only remedy is installing 1.x over it: a downgrade nobody tested, as the routine path for an unknown number of users. |
+| Alternative                                              | Why not selected                                                                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remove in a 1.x minor once most users have converted     | "Most" cannot be measured without telemetry, and the updater can move an unconverted install straight onto that release.                                                                           |
+| Keep both engines indefinitely                           | Every new family is implemented twice and proven bit-identical forever, and it turns the temporary topology ADR 0022 accepted into the permanent split it rejected.                                |
+| Convert silently at startup in a late 1.x, then remove   | A multi-gigabyte conversion needs disk space, time and a visible failure path; starting it without the user's choice breaks DP-06. Requiring conversion remains possible, but as an explicit step. |
+| Keep a read-only SQLite importer in 2.x                  | An importer is the candidate builder, finalization and reconciliation under another name, so most of the machinery and its tests would stay.                                                       |
+| Keep one updater endpoint and rely on the detector alone | Every unconverted install that updates lands on v2.0.0, and the only remedy is installing 1.x over it: a downgrade nobody tested, as the routine path for an unknown number of users.              |
 
 ## Consequences
 
