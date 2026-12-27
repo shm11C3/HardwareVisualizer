@@ -167,6 +167,20 @@ The reasons are live only. A per-minute share of time limited is not archived,
 because one sample a second misses limits that come and go within it; a history
 would need the driver's own time counters.
 
+## Revision: the GPU instrument shows only clock limits worth attention
+
+Reason: the driver reports limits during normal operation too. A GeForce RTX
+5080 at 0 to 2% usage and 322 to 660 MHz, far below its power limit and at
+33 °C, reported a reliability limit in all of 15 samples taken a second apart.
+Shown as a clock limit, that reads as a fault and explains nothing.
+
+Decision: this replaces what #2982 decided to show. The GPU instrument names
+only the power limit, the temperature limit and a hardware slowdown. It shows no
+line for any other reason, when no reason is active, or when the GPU's reasons
+cannot be read. It does not say "no limit" in those cases, because the driver
+may be reporting one. Core still collects every reason, and the reasons stay
+live only. The clocks keep saying when they are unsupported.
+
 ## Consequences
 
 ### Positive
