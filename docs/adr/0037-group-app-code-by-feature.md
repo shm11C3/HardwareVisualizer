@@ -54,6 +54,7 @@ module, and the frontend groups its code under `features/`
    │       └── models.rs       wire DTOs
    ├── settings/               shared by most features
    ├── identity/, database/    shared App foundations
+   ├── external_component_guidance/, report_evidence/    state several features use
    ├── adapters/, tray/, workers/, app/, lifecycle.rs
    └── lib.rs                  composition root
    ```
@@ -65,13 +66,16 @@ module, and the frontend groups its code under `features/`
    `adapters/`, `tray/`) → features → shared modules. A feature does not
    import another feature. Code two features need moves to a shared module, or
    to Core when it is a hardware fact. Two parts that need each other are one
-   feature. The upward imports of today are resolved as follows:
+   feature. The imports of today that break this rule are resolved as follows:
 
    | Import | Resolution |
    | --- | --- |
    | `app::database_availability` and the `app::native_lifecycle` state it reads | Move to the shared `database/`. They need only the schema definitions and Core |
    | `tray::widget::TrayWidgetSettings`, `commands::settings::AppState` | Move to the shared `settings/`, which persists and holds them |
    | `workers::WorkersState` in a feature command | The feature gets its own managed state for the one handle it uses, in the slice that moves it. `WorkersState` keeps the workers that shutdown drains |
+   | `ReportEvidenceCache`, written by the hardware details, Storage Health and external sensor reads and read by the compatibility report | Moves to a shared `report_evidence/`. It takes plain evidence values, not the DTOs of the features that write it |
+   | `ExternalComponentGuidanceState` and the guidance key normalizer, used by hardware commands, settings and `adapters/` | Move to a shared `external_component_guidance/`. The guidance and setup commands form the feature |
+   | Settings commands that act on a feature: the SwitchBot source and the guidance acknowledgement | Move to the ambient sensor and External Component features, which call the shared settings writer. `settings/` imports no feature and no composition module |
    | Commands that drive the whole process: database conversion, application restart and quit, update installation | Not features. They stay with the composition code they call |
 4. **Settings stay shared.** Settings types and `settings_service` are used
    across commands, services, adapters, analytics and the tray, and one writer
@@ -99,11 +103,14 @@ Each slice moves one feature in one PR, changes no behavior, and leaves
 3. **Review the pilot.** Continue only if the feature reads better in one
    place. Otherwise revise or drop this record and move the pilot back.
 4. **Settings and the features whose files already line up**: `settings/` with
-   the types it takes over, then External Component guidance and setup, and
-   background images.
+   the types it takes over and without the feature commands it gives up, then
+   External Component guidance and setup, the ambient sensor, and background
+   images.
 5. **Split `commands/hardware.rs`** into live hardware, the compatibility
    report with external sensor devices, Storage Health with volume capacity,
-   and Hardware Archive history. These slices decide real boundaries.
+   and Hardware Archive history. `report_evidence/` leaves the compatibility
+   service first, because three of these features use it. These slices decide
+   real boundaries.
 6. **`analytics/`** moves last, if at all. `.review-policy.yaml` requires a
    maintainer's approval by its path, so the move must update that rule in the
    same PR.
