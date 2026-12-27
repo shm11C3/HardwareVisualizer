@@ -1408,6 +1408,19 @@
             "keep": "Keep Current Setting",
             "footnote": "This notice appears only once. You can change the Hardware Archive Retention Period under Insights at any time."
           }
+        },
+        "sqliteRecoveryCopy": {
+          "title": "Old Database Copy",
+          "description": "This is your history from before the database was converted. The app no longer uses it, but keeps it in case something goes wrong. Once you have checked that your history looks right, you can remove it to free disk space.",
+          "size": "Size: {{size}}",
+          "lastUsed": "Last used: {{date}}",
+          "remove": "Remove Old Copy…",
+          "confirmTitle": "Remove the old database copy?",
+          "confirmDescription": "This permanently deletes the {{size}} copy and cannot be undone. The history shown in the app is not affected.",
+          "cancel": "Cancel",
+          "confirm": "Remove",
+          "removing": "Removing…",
+          "failed": "The old copy could not be removed completely."
         }
       },
       "about": {
