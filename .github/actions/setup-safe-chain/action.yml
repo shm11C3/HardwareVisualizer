@@ -61,3 +61,7 @@ runs:
 
         # raw.githubusercontent.com returns short bursts of HTTP 503.
         curl -fsSL --retry 5 "https://raw.githubusercontent.com/AikidoSec/safe-chain/${{ inputs.safe-chain-version }}/install-scripts/install-safe-chain.sh" | sh -s -- --ci
+
+        # The installer exits before setup-ci when the cache already restored
+        # this version, which leaves npm unwrapped.
+        "$HOME/.safe-chain/bin/safe-chain" setup-ci
