@@ -59,7 +59,7 @@ workflows:
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.91.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
+        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.7'
@@ -90,7 +90,7 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
+        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/pr-branch-name.yml': []
     '.github/workflows/pr-labeler.yml':
         - 'actions/labeler@v7.0.0'
@@ -100,7 +100,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.2.0'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
+        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/review-orchestrator.yml': []
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
@@ -231,8 +231,8 @@ dependencies:
         commit: 'sha1-501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c'
         owner_id: 43724913
         repo_id: 442947557
-    'tauri-apps/tauri-action@v1.0.0':
-        ref: 'v1.0.0'
-        commit: 'sha1-1deb371b0cd8bd54025b384f1cd735e725c4060f'
+    'tauri-apps/tauri-action@v1.0.1':
+        ref: 'v1.0.1'
+        commit: 'sha1-2bdb93444bec41549fade7826d20ae1631b599eb'
         owner_id: 54536011
         repo_id: 277927923
