@@ -129,7 +129,7 @@ describe("Insights help", () => {
   afterEach(cleanup);
 
   it.each([
-    ["workload", "Help: Workload"],
+    ["workload", "Help: Activity"],
     ["GPU A", "Help: GPU"],
   ])("explains the selected tab: %s", (target, title) => {
     mocks.target = target;

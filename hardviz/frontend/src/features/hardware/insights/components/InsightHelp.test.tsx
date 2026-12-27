@@ -27,7 +27,7 @@ describe("InsightHelp", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Help" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Help: Workload" });
+    const dialog = screen.getByRole("dialog", { name: "Help: Activity" });
     const { getByRole, getByText } = within(dialog);
     for (const name of Object.values(en.pages.insights.help.sections)) {
       expect(getByRole("heading", { name })).toBeTruthy();
