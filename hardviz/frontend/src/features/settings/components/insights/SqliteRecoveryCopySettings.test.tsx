@@ -56,6 +56,17 @@ describe("SqliteRecoveryCopySettings", () => {
     expect(screen.getByText("lastUsed:September 13, 2026")).toBeInTheDocument();
   });
 
+  it("reports a failed read instead of hiding the entry, and retries", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    mockGet.mockResolvedValueOnce({ status: "error", error: "denied" });
+    render(<SqliteRecoveryCopySettings />);
+    expect(await screen.findByTestId("load-failure")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "retry" }));
+    expect(await screen.findByText("size:1 GB")).toBeInTheDocument();
+    expect(screen.queryByTestId("load-failure")).not.toBeInTheDocument();
+  });
+
   it("removes nothing until confirmed", async () => {
     render(<SqliteRecoveryCopySettings />);
     await openConfirmation();

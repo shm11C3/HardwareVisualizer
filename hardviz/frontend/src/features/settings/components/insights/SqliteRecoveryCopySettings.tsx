@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { LoadFailure } from "@/components/LoadFailure";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -14,7 +15,8 @@ import { formatBytes } from "@/lib/formatter";
 import { commands, type SqliteRecoveryCopy } from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
-const readCopy = async (): Promise<SqliteRecoveryCopy | null> => {
+/** The copy, `null` when there is none, or `"failed"` when unknown. */
+const readCopy = async (): Promise<SqliteRecoveryCopy | null | "failed"> => {
   try {
     const result = await commands.getSqliteRecoveryCopy();
     if (!isError(result)) return result.data;
@@ -22,7 +24,7 @@ const readCopy = async (): Promise<SqliteRecoveryCopy | null> => {
   } catch (error) {
     console.error("Failed to read the SQLite recovery copy:", error);
   }
-  return null;
+  return "failed";
 };
 
 /**
@@ -31,23 +33,42 @@ const readCopy = async (): Promise<SqliteRecoveryCopy | null> => {
  */
 export const SqliteRecoveryCopySettings = () => {
   const { t, i18n } = useTranslation();
-  const [copy, setCopy] = useState<SqliteRecoveryCopy | null>(null);
+  const [copy, setCopy] = useState<SqliteRecoveryCopy | null | "failed">(null);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let isCancelled = false;
-    void readCopy().then((next) => {
-      if (!isCancelled) setCopy(next);
-    });
-    return () => {
-      isCancelled = true;
-    };
+  const mountedRef = useRef(false);
+  const load = useCallback(async () => {
+    const next = await readCopy();
+    if (mountedRef.current) setCopy(next);
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void load();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [load]);
 
   if (copy === null) {
     return null;
+  }
+
+  if (copy === "failed") {
+    return (
+      <div className="py-4">
+        <h4 className="text-xl font-bold">
+          {t("pages.settings.insights.sqliteRecoveryCopy.title")}
+        </h4>
+        <LoadFailure
+          className="mt-4"
+          message={t("shared.loadFailed")}
+          onRetry={load}
+        />
+      </div>
+    );
   }
 
   const size = formatBytes(copy.sizeBytes, 1).join(" ");
@@ -75,7 +96,8 @@ export const SqliteRecoveryCopySettings = () => {
       setCopy(null);
     } else {
       setError(failure);
-      setCopy((await readCopy()) ?? copy);
+      const next = await readCopy();
+      if (next !== null && next !== "failed") setCopy(next);
     }
     setRemoving(false);
   };
