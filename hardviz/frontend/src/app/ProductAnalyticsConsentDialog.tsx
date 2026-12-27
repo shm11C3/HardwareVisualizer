@@ -32,6 +32,7 @@ const SENT_CATEGORIES = [
   "settings",
   "hardware",
   "sensors",
+  "database",
   "installation",
 ] as const;
 

@@ -194,6 +194,7 @@ contract lists, not each value
 | Settings in use           | `FeatureOn`, `Navigation`, `PerformanceView`                                                                          |
 | Hardware vendor class     | `CpuVendor`, `GpuVendor`                                                                                              |
 | Sensor provider outcome   | `ProviderAvailable`, and `ProviderNotAnswered` reason classes                                                         |
+| Database in use           | `Database`, from consent version 3                                                                                    |
 
 The two version fields move separately:
 
@@ -254,8 +255,8 @@ buttons have the same visual weight and no default emphasis. The description
 names in plain words what is sent, one line per Data Category (screen and
 capability counts; which features, navigation, and Performance view are in
 use; CPU and GPU vendor class; whether each Windows sensor provider works and,
-if not, which step failed; app version, OS family, CPU architecture, the month
-consent was given, and rotating per-day and per-month tokens). It says when
+if not, which step failed; which database keeps the history; app version, OS
+family, CPU architecture, the month consent was given, and rotating per-day and per-month tokens). It says when
 the user is asked again and that a new item of the same kind is only listed in
 the changelog. It names what is never sent (hardware
 readings, device model names, serial numbers, persistent device or user
@@ -348,12 +349,14 @@ ProviderNotAnswered(NotAnswered)                      contract v2
     SuperIoReason = ServiceUnavailable | PawnIoUnavailable | NoChip
                   | UnrecognizedNuvotonLineage | UnrecognizedIte
                   | Refused | AccessFailed
+Database(Database)                                    contract v3
+  Database = Sqlite | Duckdb | Unavailable
 ```
 
 Wire names are `feature_on.<feature>`, `navigation.<layout>`,
 `view.performance.<view>`, `hardware.cpu_vendor.<vendor>`,
-`hardware.gpu_vendor.<vendor>`, `provider_available.<provider>`, and
-`provider_not_answered.<provider>.<reason>`.
+`hardware.gpu_vendor.<vendor>`, `provider_available.<provider>`,
+`provider_not_answered.<provider>.<reason>`, and `database.<database>`.
 
 Reason classes name the stage of the attempt that failed, never the chip:
 
@@ -371,6 +374,15 @@ The entry sequence is what Core observed, so `unrecognized_*` is a class of
 the configuration interface, not a vendor guess from the chip ID. There is no
 `unknown` reason: an older sensor service fails the protocol version check
 and is `service_unavailable`.
+
+`Database` counts the installations still on SQLite before its support ends
+([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)). It is
+classified from the native database lifecycle state: `Duckdb` when the native database is
+authoritative, `Sqlite` when SQLite answers, which includes a conversion that
+is running, failed, or was cancelled, and `Unavailable` when neither answers.
+The last keeps such an installation in the Flag Census. A build without the
+native database reports `Sqlite`. The size, the path, and the failure reason
+are never part of it.
 
 Flag rules:
 
@@ -405,8 +417,8 @@ Flag rules:
   flag means "attempted and did not answer". From contract v2 a Windows set
   carries, per provider, exactly one flag among `provider_available.<provider>`
   and the `provider_not_answered.<provider>.<reason>` flags. `Navigation`, `PerformanceView`,
-  and `CpuVendor` are exclusive groups: a complete set carries exactly one
-  variant of each. `GpuVendor` is a multi-valued group: each vendor present
+  `CpuVendor`, and from contract v3 `Database` are exclusive groups: a complete
+  set carries exactly one variant of each. `GpuVendor` is a multi-valued group: each vendor present
   on the machine is its own flag, so a machine with an integrated and a
   discrete GPU reports two, and a machine with no enumerated GPU reports
   none. `ProviderAvailable` is sampled only on the OS family where the
@@ -560,12 +572,12 @@ also carries the State Flags; `reportedMonth` and `reportedDay` are written
 when those batches are
 sealed. A sealed batch that is retried keeps whatever it carried.
 
-Payload (contract v2):
+Payload (contract v3):
 
 ```json
 {
-  "schemaVersion": 2,
-  "consentVersion": 2,
+  "schemaVersion": 3,
+  "consentVersion": 3,
   "batchId": "0f2d1a7c-....",
   "appVersion": "1.12.0",
   "osFamily": "windows",
@@ -584,7 +596,8 @@ Payload (contract v2):
     "hardware.cpu_vendor.amd",
     "hardware.gpu_vendor.nvidia",
     "provider_available.pawnio_cpu",
-    "provider_not_answered.superio.no_chip"
+    "provider_not_answered.superio.no_chip",
+    "database.sqlite"
   ],
   "counters": [
     { "day": "2026-11-03", "name": "screen_view.performance", "count": 12 }
@@ -731,8 +744,8 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   published list, `day` within two days of the Worker's UTC date,
   `cohortMonth` not after `installation.month` and not before the service
   went live. A `flags` array must hold exactly one variant of each exclusive
-  group, and `provider_available.*` and `provider_not_answered.*` are valid
-  only with `osFamily = windows`; from schema version 2 a Windows set holds
+  group its schema version has, and `provider_available.*` and
+  `provider_not_answered.*` are valid only with `osFamily = windows`; from schema version 2 a Windows set holds
   exactly one of them per provider. Every counter `count` is between 1 and a
   published per-batch maximum. The body must be declared
   `application/json`: browsers send `text/plain`, form, and multipart bodies
@@ -863,13 +876,14 @@ A State Flag rate is computed per `(day, os_family)` against the Flag Census
 of that day and OS family, and only from the per-flag totals the service
 stores.
 
-| Group                                                                                 | Rate                                                        | Complement                                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FeatureOn` (independent)                                                             | Flag total / census                                         | Off rate is `1 - rate`                                                                                                                                                                                                                                                            |
-| `Navigation`, `PerformanceView`, `CpuVendor` (exclusive)                              | Variant total / census; the shares sum to 1                 | None; every census entry has exactly one variant                                                                                                                                                                                                                                  |
-| `GpuVendor` (multi-valued)                                                            | Installations with at least one GPU of that vendor / census | `1 - rate` is "no GPU of that vendor"; the shares can sum to more than 1, and no "no GPU" share is derived                                                                                                                                                                        |
-| `ProviderAvailable` (independent, Windows only)                                       | Flag total / Windows census                                 | `1 - rate` is "attempted and did not answer"; no rate exists for other OS families                                                                                                                                                                                                |
-| `ProviderNotAnswered` (per provider with `ProviderAvailable`, Windows only, schema 2) | Reason total / Windows census of schema-2-or-later batches  | The outcome breakdown uses that census alone: its answered share is `1 -` the provider's summed reason shares, because every such set carries exactly one outcome per provider. It is never added to the `ProviderAvailable` rate above, whose census also holds schema-1 batches |
+| Group                                                                                 | Rate                                                                     | Complement                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FeatureOn` (independent)                                                             | Flag total / census                                                      | Off rate is `1 - rate`                                                                                                                                                                                                                                                            |
+| `Navigation`, `PerformanceView`, `CpuVendor` (exclusive)                              | Variant total / census; the shares sum to 1                              | None; every census entry has exactly one variant                                                                                                                                                                                                                                  |
+| `Database` (exclusive, schema 3)                                                      | Variant total / census of schema-3-or-later batches; the shares sum to 1 | None; every such census entry has exactly one variant                                                                                                                                                                                                                             |
+| `GpuVendor` (multi-valued)                                                            | Installations with at least one GPU of that vendor / census              | `1 - rate` is "no GPU of that vendor"; the shares can sum to more than 1, and no "no GPU" share is derived                                                                                                                                                                        |
+| `ProviderAvailable` (independent, Windows only)                                       | Flag total / Windows census                                              | `1 - rate` is "attempted and did not answer"; no rate exists for other OS families                                                                                                                                                                                                |
+| `ProviderNotAnswered` (per provider with `ProviderAvailable`, Windows only, schema 2) | Reason total / Windows census of schema-2-or-later batches               | The outcome breakdown uses that census alone: its answered share is `1 -` the provider's summed reason shares, because every such set carries exactly one outcome per provider. It is never added to the `ProviderAvailable` rate above, whose census also holds schema-1 batches |
 
 Active Installations are never the denominator. A day's count includes
 installations whose complete flag set never arrived: a session that ended

@@ -11,7 +11,7 @@ use hardviz_core::models::{
 };
 
 use super::vocabulary::{
-  CpuReason, CpuVendor, Feature, GpuVendor, Navigation, NotAnswered, OsFamily,
+  CpuReason, CpuVendor, Database, Feature, GpuVendor, Navigation, NotAnswered, OsFamily,
   PerformanceView, Provider, StateFlag, SuperIoReason,
 };
 use crate::enums::settings::NavigationLayout;
@@ -93,6 +93,7 @@ pub(crate) struct FlagSources {
   pub(crate) gpu_vendors: Option<Vec<GpuVendor>>,
   /// Outcomes from the latest `MetricsSnapshot`; `None` before the first.
   pub(crate) providers: Option<OptionalSensorProviderOutcomes>,
+  pub(crate) database: Option<Database>,
 }
 
 /// Samples the day's complete flag set, or `None` while a source is
@@ -107,6 +108,7 @@ pub(crate) fn sample(
   let preferences = sources.preferences.as_ref()?;
   let cpu_vendor = sources.cpu_vendor?;
   let gpu_vendors = sources.gpu_vendors.as_ref()?;
+  let database = sources.database?;
   let providers = match os_family {
     OsFamily::Windows => Some(provider_flags(sources.providers.as_ref()?)?),
     OsFamily::Macos | OsFamily::Linux => None,
@@ -123,6 +125,7 @@ pub(crate) fn sample(
   flags.push(StateFlag::CpuVendor(cpu_vendor));
   flags.extend(gpu_vendors.iter().copied().map(StateFlag::GpuVendor));
   flags.extend(providers.into_iter().flatten());
+  flags.push(StateFlag::Database(database));
   flags.sort_unstable();
   flags.dedup();
   Some(flags)
@@ -191,6 +194,24 @@ impl From<MotherboardNotAnswered> for SuperIoReason {
   }
 }
 
+/// The database that answers in `state`. An attempt to convert that failed or
+/// was cancelled leaves SQLite in use, as [`database_available`] decides.
+///
+/// [`database_available`]: crate::app::database_availability::database_available
+#[cfg(feature = "duckdb-archive")]
+pub(crate) fn database_in_use(
+  state: &crate::app::native_lifecycle::DatabaseLifecycleState,
+) -> Database {
+  use crate::app::database_availability::database_available;
+  use crate::app::native_lifecycle::DatabaseLifecycleState;
+
+  match state {
+    DatabaseLifecycleState::NativeAuthoritative => Database::Duckdb,
+    state if database_available(state).is_ok() => Database::Sqlite,
+    _ => Database::Unavailable,
+  }
+}
+
 /// Classifies a CPU vendor string from the App's CPU info. Every string the
 /// mapping does not name is `Other`, so a raw vendor never reaches the wire.
 pub(crate) fn cpu_vendor_class(vendor: &str) -> CpuVendor {
@@ -244,6 +265,7 @@ mod tests {
         cpu_package_temperature: cpu,
         motherboard_sensors: motherboard,
       }),
+      database: Some(Database::Sqlite),
     }
   }
 
@@ -251,7 +273,7 @@ mod tests {
     flags.iter().map(|flag| flag.wire_name()).collect()
   }
 
-  fn exclusive_group_counts(flags: &[StateFlag]) -> [usize; 3] {
+  fn exclusive_group_counts(flags: &[StateFlag]) -> [usize; 4] {
     [
       flags
         .iter()
@@ -264,6 +286,10 @@ mod tests {
       flags
         .iter()
         .filter(|flag| matches!(flag, StateFlag::CpuVendor(_)))
+        .count(),
+      flags
+        .iter()
+        .filter(|flag| matches!(flag, StateFlag::Database(_)))
         .count(),
     ]
   }
@@ -362,9 +388,10 @@ mod tests {
         "hardware.gpu_vendor.amd",
         "provider_available.pawnio_cpu",
         "provider_not_answered.superio.no_chip",
+        "database.sqlite",
       ]
     );
-    assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
+    assert_eq!(exclusive_group_counts(&flags), [1, 1, 1, 1]);
   }
 
   #[test]
@@ -416,7 +443,7 @@ mod tests {
     ] {
       let flags = sample(&settled(Some(cpu), Some(board)), OsFamily::Windows).unwrap();
       assert_eq!(provider_names(&flags), expected);
-      assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
+      assert_eq!(exclusive_group_counts(&flags), [1, 1, 1, 1]);
     }
   }
 
@@ -436,7 +463,7 @@ mod tests {
         };
         let flags = sample(&sources, os_family).unwrap();
         assert!(provider_names(&flags).is_empty());
-        assert_eq!(exclusive_group_counts(&flags), [1, 1, 1]);
+        assert_eq!(exclusive_group_counts(&flags), [1, 1, 1, 1]);
       }
     }
   }
@@ -459,6 +486,61 @@ mod tests {
     let mut no_gpu = settled(Some(Answered), Some(Answered));
     no_gpu.gpu_vendors = None;
     assert_eq!(sample(&no_gpu, OsFamily::Windows), None);
+  }
+
+  #[test]
+  fn an_undetermined_database_leaves_the_set_absent() {
+    let mut undetermined = settled(Some(Answered), Some(Answered));
+    undetermined.database = None;
+    for os_family in [OsFamily::Windows, OsFamily::Macos, OsFamily::Linux] {
+      assert_eq!(sample(&undetermined, os_family), None);
+    }
+  }
+
+  #[cfg(feature = "duckdb-archive")]
+  #[test]
+  fn each_lifecycle_state_maps_to_the_database_that_answers() {
+    use crate::app::native_lifecycle::{
+      ConversionProgress, DatabaseLifecycleState, LifecycleIssue,
+    };
+    let step = ConversionProgress::Preflight;
+    let message = "disk full".to_string();
+    for (state, database) in [
+      (
+        DatabaseLifecycleState::SqliteAuthoritative,
+        Database::Sqlite,
+      ),
+      (
+        DatabaseLifecycleState::ConversionRecoverable { resumable: true },
+        Database::Sqlite,
+      ),
+      (DatabaseLifecycleState::Converting(step), Database::Sqlite),
+      (
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionFailed {
+          step,
+          message: message.clone(),
+        }),
+        Database::Sqlite,
+      ),
+      (
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionCancelled {
+          step,
+        }),
+        Database::Sqlite,
+      ),
+      (
+        DatabaseLifecycleState::NativeAuthoritative,
+        Database::Duckdb,
+      ),
+      (
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::NativeOpenFailed {
+          message,
+        }),
+        Database::Unavailable,
+      ),
+    ] {
+      assert_eq!(database_in_use(&state), database, "{state:?}");
+    }
   }
 
   #[test]

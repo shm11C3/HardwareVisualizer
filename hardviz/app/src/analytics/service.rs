@@ -509,6 +509,7 @@ pub(crate) mod test_support {
             hardviz_core::models::MotherboardNotAnswered::NoChip,
           )),
         }),
+        database: Some(crate::analytics::vocabulary::Database::Sqlite),
       }))
     }
   }

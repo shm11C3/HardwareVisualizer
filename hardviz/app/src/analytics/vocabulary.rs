@@ -97,6 +97,18 @@ pub(crate) enum StateFlag {
   GpuVendor(GpuVendor),
   ProviderAvailable(Provider),
   ProviderNotAnswered(NotAnswered),
+  Database(Database),
+}
+
+/// The database the app keeps its history in, for the retirement of SQLite
+/// (ADR 0025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Database {
+  Sqlite,
+  Duckdb,
+  /// No database answers, so the app needs the user's action. Its own value
+  /// keeps the installation in the Flag Census.
+  Unavailable,
 }
 
 /// An Application Preference a user switches on or off.
@@ -243,6 +255,11 @@ impl StateFlag {
           SuperIoReason::Refused => "provider_not_answered.superio.refused",
           SuperIoReason::AccessFailed => "provider_not_answered.superio.access_failed",
         },
+      },
+      Self::Database(database) => match database {
+        Database::Sqlite => "database.sqlite",
+        Database::Duckdb => "database.duckdb",
+        Database::Unavailable => "database.unavailable",
       },
     }
   }
@@ -398,6 +415,10 @@ mod tests {
       ]
       .map(|reason| StateFlag::ProviderNotAnswered(NotAnswered::SuperIo(reason))),
     );
+    flags.extend(
+      [Database::Sqlite, Database::Duckdb, Database::Unavailable]
+        .map(StateFlag::Database),
+    );
     flags
   }
 
@@ -474,6 +495,9 @@ mod tests {
         "provider_not_answered.superio.unrecognized_ite",
         "provider_not_answered.superio.refused",
         "provider_not_answered.superio.access_failed",
+        "database.sqlite",
+        "database.duckdb",
+        "database.unavailable",
       ]
     );
   }
