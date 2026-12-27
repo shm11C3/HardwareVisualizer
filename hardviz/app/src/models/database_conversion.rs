@@ -70,6 +70,14 @@ pub enum DatabaseConversionState {
   ActionRequired { reason: String, diagnostic: String },
 }
 
+/// The free disk space a conversion needs and what the database volume has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseConversionSpace {
+  pub required_bytes: u64,
+  pub available_bytes: u64,
+}
+
 #[cfg(feature = "duckdb-archive")]
 impl From<crate::app::native_lifecycle::DatabaseLifecycleState>
   for DatabaseConversionState

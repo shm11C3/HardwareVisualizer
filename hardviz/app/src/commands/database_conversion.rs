@@ -16,13 +16,24 @@
 
 use tauri::command;
 
-use crate::models::database_conversion::DatabaseConversionState;
+use crate::models::database_conversion::{
+  DatabaseConversionSpace, DatabaseConversionState,
+};
 
 #[command]
 pub async fn get_database_conversion_state(
   app: tauri::AppHandle,
 ) -> DatabaseConversionState {
   imp::get_database_conversion_state(app).await
+}
+
+/// The free space a conversion started now would need, by the same estimate its
+/// preflight enforces, so a user can see it before deciding to convert.
+#[command]
+pub async fn get_database_conversion_space(
+  app: tauri::AppHandle,
+) -> Result<DatabaseConversionSpace, String> {
+  imp::get_database_conversion_space(app).await
 }
 
 /// Start a conversion attempt if one is not already running. Returns
@@ -65,12 +76,15 @@ mod imp {
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   };
   use crate::database::{native_paths, native_schema};
-  use crate::models::database_conversion::DatabaseConversionState;
+  use crate::models::database_conversion::{
+    DatabaseConversionSpace, DatabaseConversionState,
+  };
   use crate::workers::WorkersState;
   use crate::{log_error, log_info};
   use hardviz_persistence::database::candidate_database::verify_source_schema;
   use hardviz_persistence::database::native_database::{
-    NativeDatabaseError, archive_unselected_native_for_rebuild, plan_conversion_space,
+    ConversionSpacePlan, NativeDatabaseError, archive_unselected_native_for_rebuild,
+    plan_conversion_space,
   };
 
   pub(super) async fn get_database_conversion_state(
@@ -80,6 +94,47 @@ mod imp {
       app.state::<NativeLifecycleOwner>().state(),
       app.state::<ConversionRuntime>().unverified_sqlite_source(),
     )
+  }
+
+  pub(super) async fn get_database_conversion_space(
+    app: tauri::AppHandle,
+  ) -> Result<DatabaseConversionSpace, String> {
+    let finalized_already_exists = matches!(
+      app.state::<NativeLifecycleOwner>().state(),
+      DatabaseLifecycleState::ConversionRecoverable { resumable: true }
+    );
+    tauri::async_runtime::spawn_blocking(move || {
+      conversion_space(plan_conversion_space(
+        &native_paths::authority_paths().source_database,
+        &native_paths::database_directory(),
+        None,
+        finalized_already_exists,
+      ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+  }
+
+  /// Too little space is an answer here, not a failure.
+  fn conversion_space(
+    plan: Result<ConversionSpacePlan, NativeDatabaseError>,
+  ) -> Result<DatabaseConversionSpace, String> {
+    match plan {
+      Ok(ConversionSpacePlan {
+        required_bytes,
+        available_bytes,
+        ..
+      })
+      | Err(NativeDatabaseError::InsufficientWorkspace {
+        required_bytes,
+        available_bytes,
+        ..
+      }) => Ok(DatabaseConversionSpace {
+        required_bytes,
+        available_bytes,
+      }),
+      Err(error) => Err(error.to_string()),
+    }
   }
 
   pub(super) async fn start_database_conversion(
@@ -454,6 +509,21 @@ mod imp {
     use super::*;
 
     #[test]
+    fn a_volume_too_full_to_convert_still_reports_both_numbers() {
+      assert_eq!(
+        conversion_space(Err(NativeDatabaseError::InsufficientWorkspace {
+          path: std::path::PathBuf::new(),
+          required_bytes: 3_000,
+          available_bytes: 1_000,
+        })),
+        Ok(DatabaseConversionSpace {
+          required_bytes: 3_000,
+          available_bytes: 1_000,
+        })
+      );
+    }
+
+    #[test]
     fn restart_after_retry_only_when_a_startup_blocking_issue_recovers() {
       use hardviz_persistence::database::native_database::AuthorityInconsistency;
 
@@ -513,12 +583,20 @@ mod imp {
 
 #[cfg(not(feature = "duckdb-archive"))]
 mod imp {
-  use crate::models::database_conversion::DatabaseConversionState;
+  use crate::models::database_conversion::{
+    DatabaseConversionSpace, DatabaseConversionState,
+  };
 
   pub(super) async fn get_database_conversion_state(
     _app: tauri::AppHandle,
   ) -> DatabaseConversionState {
     DatabaseConversionState::NotSupported
+  }
+
+  pub(super) async fn get_database_conversion_space(
+    _app: tauri::AppHandle,
+  ) -> Result<DatabaseConversionSpace, String> {
+    Err("this build does not include the native database conversion feature".to_string())
   }
 
   pub(super) async fn start_database_conversion(

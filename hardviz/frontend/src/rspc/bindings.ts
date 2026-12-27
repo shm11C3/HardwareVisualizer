@@ -252,6 +252,11 @@ export const commands = {
 	deleteHardwareChange: (date: string, options?: InvokeOptions) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("delete_hardware_change", { date }, options)),
 	getDatabaseConversionState: (options?: InvokeOptions) => __TAURI_INVOKE<DatabaseConversionState>("get_database_conversion_state", undefined, options),
 	/**
+	 * The free space a conversion started now would need, by the same estimate its
+	 * preflight enforces, so a user can see it before deciding to convert.
+	 */
+	getDatabaseConversionSpace: (options?: InvokeOptions) => typedError<DatabaseConversionSpace, string>(__TAURI_INVOKE("get_database_conversion_space", undefined, options)),
+	/**
 	 * Start a conversion attempt if one is not already running. Returns
 	 * immediately; the frontend polls [`get_database_conversion_state`] for
 	 * progress, the same state vocabulary a startup recovery reads.
@@ -1550,6 +1555,12 @@ export type CpuInfo = {
 };
 
 export type DataArchiveHardwareType = "cpu" | "cpuTemperature" | "cpuPower" | "gpuPower" | "anePower" | "packagePower" | "memory";
+
+/**  The free disk space a conversion needs and what the database volume has. */
+export type DatabaseConversionSpace = {
+	requiredBytes: number,
+	availableBytes: number,
+};
 
 /**
  *  Wire mirror of `app::native_lifecycle::DatabaseLifecycleState`, widened

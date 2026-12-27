@@ -28,6 +28,9 @@ vi.mock("react-i18next", () => ({
       if (options && "days" in options) {
         return `${key}:${options["days"]}`;
       }
+      if (options && "required" in options) {
+        return `${key}:${options["required"]}:${options["available"]}`;
+      }
       if (options && "step" in options) {
         return `${key}:${options["step"]}`;
       }
@@ -69,6 +72,25 @@ vi.mock("@/features/settings/hooks/useDatabaseConversionNoticeShown", () => ({
   ],
 }));
 
+let mockReminderDue = true;
+let mockReminderPending = false;
+const mockAnswerReminder = vi.fn();
+vi.mock("./useDatabaseConversionReminder", () => ({
+  useDatabaseConversionReminder: () => ({
+    due: mockReminderDue,
+    pending: mockReminderPending,
+    answer: () => {
+      mockReminderDue = false;
+      mockAnswerReminder();
+    },
+  }),
+}));
+
+const mockGetSpace = vi.fn();
+vi.mock("@/rspc/bindings", () => ({
+  commands: { getDatabaseConversionSpace: () => mockGetSpace() },
+}));
+
 import { DatabaseConversionPromptDialog } from "./DatabaseConversionPromptDialog";
 
 describe("DatabaseConversionPromptDialog", () => {
@@ -83,6 +105,10 @@ describe("DatabaseConversionPromptDialog", () => {
     mockHardwareArchiveEnabled = true;
     mockNoticeShown = false;
     mockNoticeShownPending = false;
+    mockReminderDue = true;
+    mockReminderPending = false;
+    // Never settles, so tests that do not look at it get no late update.
+    mockGetSpace.mockReturnValue(new Promise(() => {}));
     mockSetNoticeShown.mockImplementation(async () => {});
   });
 
@@ -113,7 +139,7 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("is required even while Insights recording is disabled", () => {
+  it("appears even while Insights recording is disabled", () => {
     mockState = { kind: "sqliteAuthoritative" };
     mockHardwareArchiveEnabled = false;
     render(<DatabaseConversionPromptDialog />);
@@ -125,7 +151,7 @@ describe("DatabaseConversionPromptDialog", () => {
     { kind: "sqliteAuthoritative" },
     { kind: "conversionRecoverable", resumable: true },
   ] as DatabaseConversionState[])(
-    "requires the conversion, with Convert as the only action, for %o",
+    "offers Convert and Later, and closes only through a button, for %o",
     (state) => {
       mockState = state;
       render(<DatabaseConversionPromptDialog />);
@@ -137,12 +163,69 @@ describe("DatabaseConversionPromptDialog", () => {
       expect(
         screen.getByText("pages.settings.insights.databaseConversion.convert"),
       ).toBeInTheDocument();
-      expect(screen.getAllByRole("button")).toHaveLength(1);
+      expect(
+        screen.getByText("databaseConversionPrompt.later"),
+      ).toBeInTheDocument();
 
       fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
       expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     },
   );
+
+  it("stays hidden until the reminder is due, then opens", () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    mockReminderDue = false;
+    const { rerender } = render(<DatabaseConversionPromptDialog />);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    mockReminderDue = true;
+    rerender(<DatabaseConversionPromptDialog />);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("Later closes it, records the answer and gives up the slot", () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    const onRequestChange = vi.fn();
+    render(
+      <DatabaseConversionPromptDialog onRequestChange={onRequestChange} />,
+    );
+
+    fireEvent.click(screen.getByText("databaseConversionPrompt.later"));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockAnswerReminder).toHaveBeenCalledTimes(1);
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(onRequestChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shows the space needed, and warns when the disk has less", async () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    mockGetSpace.mockResolvedValue({
+      status: "ok",
+      data: { requiredBytes: 3 * 1024 ** 3, availableBytes: 1024 ** 3 },
+    });
+    render(<DatabaseConversionPromptDialog />);
+
+    expect(
+      await screen.findByText(
+        "databaseConversionPrompt.space.summary:3 GB:1 GB",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("databaseConversionPrompt.space.insufficient"),
+    ).toBeInTheDocument();
+  });
+
+  it("says so when the space needed could not be read", async () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    mockGetSpace.mockResolvedValue({ status: "error", error: "no source" });
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    render(<DatabaseConversionPromptDialog />);
+
+    expect(
+      await screen.findByText("databaseConversionPrompt.space.failed"),
+    ).toBeInTheDocument();
+  });
 
   it("reports when the startup prompt opens and closes", () => {
     mockState = { kind: "sqliteAuthoritative" };
@@ -174,6 +257,17 @@ describe("DatabaseConversionPromptDialog", () => {
       <DatabaseConversionPromptDialog onPendingChange={onPendingChange} />,
     );
     expect(onPendingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("reports pending until the last answer is known", () => {
+    mockState = { kind: "sqliteAuthoritative" };
+    mockReminderDue = false;
+    mockReminderPending = true;
+    const onPendingChange = vi.fn();
+    render(
+      <DatabaseConversionPromptDialog onPendingChange={onPendingChange} />,
+    );
+    expect(onPendingChange).toHaveBeenLastCalledWith(true);
   });
 
   it("stays pending while it will open but is still held back", () => {
@@ -240,7 +334,7 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(screen.getByText("databaseConversionPrompt.title")).toHaveFocus();
   });
 
-  it("puts Continue for Now and Try Again in the same footer row after a failure", () => {
+  it("puts Later and Try Again in the same footer row after a failure", () => {
     mockState = { kind: "sqliteAuthoritative" };
     const { rerender } = render(<DatabaseConversionPromptDialog />);
 
@@ -251,7 +345,7 @@ describe("DatabaseConversionPromptDialog", () => {
     };
     rerender(<DatabaseConversionPromptDialog />);
 
-    const proceed = screen.getByText("databaseConversionPrompt.continueForNow");
+    const proceed = screen.getByText("databaseConversionPrompt.later");
     const retry = screen.getByText(
       "pages.settings.insights.databaseConversion.retry",
     );
@@ -328,32 +422,11 @@ describe("DatabaseConversionPromptDialog", () => {
       screen.getByText("pages.settings.insights.databaseConversion.retry"),
     ).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByText("databaseConversionPrompt.continueForNow"),
-    );
+    fireEvent.click(screen.getByText("databaseConversionPrompt.later"));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("asks again on the next launch after continuing past a failure", () => {
-    mockState = { kind: "sqliteAuthoritative" };
-    const { rerender, unmount } = render(<DatabaseConversionPromptDialog />);
-    mockState = {
-      kind: "actionRequired",
-      reason: "conversionFailed",
-      diagnostic: "detail",
-    };
-    rerender(<DatabaseConversionPromptDialog />);
-    fireEvent.click(
-      screen.getByText("databaseConversionPrompt.continueForNow"),
-    );
-    unmount();
-
-    mockState = { kind: "conversionRecoverable", resumable: true };
-    render(<DatabaseConversionPromptDialog />);
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-  });
-
-  it("offers only retry after a cancellation, so Cancel is not a way out", () => {
+  it("offers Later beside retry after a cancellation", () => {
     mockState = { kind: "sqliteAuthoritative" };
     const { rerender } = render(<DatabaseConversionPromptDialog />);
 
@@ -367,9 +440,8 @@ describe("DatabaseConversionPromptDialog", () => {
     expect(
       screen.getByText("pages.settings.insights.databaseConversion.retry"),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText("databaseConversionPrompt.continueForNow"),
-    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("databaseConversionPrompt.later"));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("lets the user continue when the conversion could not be started", () => {
@@ -377,9 +449,7 @@ describe("DatabaseConversionPromptDialog", () => {
     mockError = "the database producer event bus is not ready yet";
     render(<DatabaseConversionPromptDialog />);
 
-    fireEvent.click(
-      screen.getByText("databaseConversionPrompt.continueForNow"),
-    );
+    fireEvent.click(screen.getByText("databaseConversionPrompt.later"));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
@@ -413,7 +483,7 @@ describe("DatabaseConversionPromptDialog", () => {
     ["with the completion notice", true],
     ["without the completion notice", false],
   ])(
-    "says the update is done instead of required once converted, %s",
+    "says the update is done instead of upcoming once converted, %s",
     (_name, justCompleted) => {
       mockState = { kind: "sqliteAuthoritative" };
       const { rerender } = render(<DatabaseConversionPromptDialog />);

@@ -14,6 +14,8 @@ import {
 } from "@/features/settings/components/insights/DatabaseConversionStateBody";
 import { useDatabaseConversion } from "@/features/settings/hooks/useDatabaseConversion";
 import { useDatabaseConversionNoticeShown } from "@/features/settings/hooks/useDatabaseConversionNoticeShown";
+import { DatabaseConversionSpaceNote } from "./DatabaseConversionSpaceNote";
+import { useDatabaseConversionReminder } from "./useDatabaseConversionReminder";
 
 type DatabaseConversionPromptDialogProps = {
   settingsLoaded?: boolean;
@@ -26,24 +28,23 @@ type DatabaseConversionPromptDialogProps = {
 };
 
 /**
- * App-root, required step for the #2136 native database conversion: an
- * install still on SQLite must convert before using the app, because v2.0.0
- * can no longer read a SQLite archive (ADR 0025). It is required even while
- * Insights recording is off, since the stored history still has to move.
+ * App-root reminder for the #2136 native database conversion. A later 1.x
+ * release will require it, because v2.0.0 can no longer read a SQLite archive
+ * (ADR 0025); until then this announces that to every install still on SQLite,
+ * including one with Insights recording off, whose stored history still has to
+ * move.
  *
- * The conversion still starts only from the user's click, never on its own
- * (DP-06). There is no "Later", and cancelling leads back to retry. The one
- * way past is a conversion that failed or could not start (a full disk, for
- * example): a fault the user may be unable to fix now must not lock them out
- * of the monitor. That lasts for this launch only and persists nothing, so
- * the next launch asks again. States that cannot be converted from here, such
- * as an unverified SQLite source, do not open this; Settings explains them.
+ * It opens after each app update and again a week after the last answer
+ * (`useDatabaseConversionReminder`), and states the free disk space the
+ * conversion needs. The conversion starts only from the user's click (DP-06).
+ * States that cannot be converted from here, such as an unverified SQLite
+ * source, do not open this; Settings explains them.
  *
  * `deferred` hides this while another startup AlertDialog is open, so modals
- * never stack; App decides which ones count. Once offered it keeps requesting
+ * never stack; App decides which ones count. Until answered it keeps requesting
  * its slot, so it returns after an interrupting close request is answered, and
  * a running conversion continues meanwhile. `onPendingChange` reports true until
- * the conversion state is known, so a dialog that yields to this one can wait
+ * it is known whether this opens, so a dialog that yields to this one can wait
  * instead of opening first and being replaced.
  *
  * Renders the same in-place flow the Settings section does
@@ -62,8 +63,8 @@ export const DatabaseConversionPromptDialog = ({
   const conversion = useDatabaseConversion();
   const [noticeShown, , noticeShownPending] =
     useDatabaseConversionNoticeShown();
+  const reminder = useDatabaseConversionReminder();
   const [open, setOpen] = useState(false);
-  const [everOffered, setEverOffered] = useState(false);
 
   // Before paint, so App defers other dialogs in the same frame.
   useLayoutEffect(() => {
@@ -74,36 +75,32 @@ export const DatabaseConversionPromptDialog = ({
     conversion.state.kind === "sqliteAuthoritative" ||
     conversion.state.kind === "conversionRecoverable";
   const isConverted = conversion.state.kind === "nativeAuthoritative";
-  const wouldOpen = settingsLoaded && isInitialState;
-  const eligible = wouldOpen && !deferred;
+  const wouldOpen = settingsLoaded && isInitialState && reminder.due;
 
   useLayoutEffect(() => {
-    onRequestChange?.(open || (wouldOpen && !everOffered));
-  }, [open, wouldOpen, everOffered, onRequestChange]);
+    onRequestChange?.(open || wouldOpen);
+  }, [open, wouldOpen, onRequestChange]);
 
-  // Opens once, in the same render that first finds it eligible, so there is
-  // no commit where a dialog that yields to this one sees it as not pending
-  // and not yet open.
-  if (!everOffered && eligible) {
+  // Opens in the same render that first finds it eligible, so there is no
+  // commit where a dialog that yields to this one sees it as not pending and
+  // not yet open.
+  if (!open && wouldOpen && !deferred) {
     setOpen(true);
-    setEverOffered(true);
   }
 
-  // Pending until the state is known, and also while this prompt will open
-  // once it is no longer deferred.
-  const pending = !conversion.settled || (wouldOpen && !everOffered);
+  // Pending until the state and the last answer are known, and also while this
+  // reminder will open once it is no longer deferred.
+  const pending =
+    !conversion.settled || reminder.pending || (wouldOpen && !open);
   useLayoutEffect(() => {
     onPendingChange?.(pending);
   }, [pending, onPendingChange]);
 
-  const close = () => setOpen(false);
+  const close = () => {
+    reminder.answer();
+    setOpen(false);
+  };
 
-  // A cancellation is the user's own choice, not a failure, so it does not
-  // open the way past the required step.
-  const cannotConvertNow =
-    (conversion.state.kind === "actionRequired" &&
-      conversion.state.reason !== "conversionCancelled") ||
-    (isInitialState && conversion.error !== null);
   // `nativeAuthoritative`'s only other exit is the completion notice's own
   // two buttons - but the notice does not render every time this state is
   // reached: `justCompleted` may already be false (this dialog observed
@@ -136,9 +133,11 @@ export const DatabaseConversionPromptDialog = ({
   // none: Cancel sits alone in its footer row. Completion normally has
   // none either - the completion notice's own two buttons are its own
   // row - except the `isNativeWithoutNotice` fallback above.
-  const footerSecondaryAction = cannotConvertNow ? (
+  const canPostpone =
+    isInitialState || conversion.state.kind === "actionRequired";
+  const footerSecondaryAction = canPostpone ? (
     <Button type="button" variant="outline" onClick={close}>
-      {t("databaseConversionPrompt.continueForNow")}
+      {t("databaseConversionPrompt.later")}
     </Button>
   ) : isNativeWithoutNotice ? (
     <Button type="button" variant="outline" onClick={close}>
@@ -148,8 +147,8 @@ export const DatabaseConversionPromptDialog = ({
 
   return (
     <AlertDialog open={open && !deferred}>
-      {/* Radix moves focus only to an AlertDialogCancel, and this required step
-          has none. Without this, focus stays on the app behind the dialog. */}
+      {/* Radix moves focus only to an AlertDialogCancel, and this dialog has
+          none. Without this, focus stays on the app behind the dialog. */}
       <AlertDialogContent
         className="max-h-[85vh] overflow-y-auto text-foreground"
         onOpenAutoFocus={(event) => {
@@ -177,6 +176,8 @@ export const DatabaseConversionPromptDialog = ({
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>
+
+        {isInitialState && <DatabaseConversionSpaceNote />}
 
         <DatabaseConversionStateBody
           {...conversion}
