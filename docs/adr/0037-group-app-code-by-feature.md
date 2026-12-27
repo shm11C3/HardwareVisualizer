@@ -76,7 +76,11 @@ module, and the frontend groups its code under `features/`
    | `ReportEvidenceCache`, written by the hardware details, Storage Health and external sensor reads and read by the compatibility report | Moves to a shared `report_evidence/`. It takes plain evidence values, not the DTOs of the features that write it |
    | `ExternalComponentGuidanceState` and the guidance key normalizer, used by hardware commands, settings and `adapters/` | Move to a shared `external_component_guidance/`. The guidance and setup commands form the feature |
    | Settings commands that act on a feature: the SwitchBot source and the guidance acknowledgement | Move to the ambient sensor and External Component features, which call the shared settings writer. `settings/` imports no feature and no composition module |
+   | `set_product_analytics_consent`, which calls `AnalyticsService` | Moves next to the analytics commands. Analytics uses settings, not the reverse |
+   | `set_elevated_startup_mode`, which restarts the App | Moves to the composition code that owns restart, and calls the shared settings writer |
+   | `window_appearance_service`, called by the transparency and blur commands and at startup | Moves into `settings/`. It only applies saved settings to the window |
    | Commands that drive the whole process: database conversion, application restart and quit, update installation | Not features. They stay with the composition code they call |
+
 4. **Settings stay shared.** Settings types and `settings_service` are used
    across commands, services, adapters, analytics and the tray, and one writer
    owns the settings document. Splitting them by feature would split that
@@ -98,15 +102,14 @@ Each slice moves one feature in one PR, changes no behavior, and leaves
 2. **Pilot: `cooling_insight`.** It takes the command, service and model files of
    that name, and `models/hardware_change.rs`: only Cooling Insight uses the
    Hardware Change DTOs, and they build on its own. After slice 1 it needs no
-   other boundary change. The slice also adds a test that fails when a feature imports another feature or a
-   composition module, because the Rust module system does not forbid that
-   inside a crate.
+   other boundary change. The slice also adds a test that fails when a feature
+   imports another feature or a composition module, because the Rust module
+   system does not forbid that inside a crate.
 3. **Review the pilot.** Continue only if the feature reads better in one
    place. Otherwise revise or drop this record and move the pilot back.
 4. **Settings and the features whose files already line up**: `settings/` with
-   the types it takes over and without the feature commands it gives up, then
-   External Component guidance and setup, the ambient sensor, and background
-   images.
+   the types it takes over and without the commands it gives up, then External
+   Component guidance and setup, the ambient sensor, and background images.
 5. **Split `commands/hardware.rs`** into live hardware, the compatibility
    report with external sensor devices, Storage Health with volume capacity,
    and Hardware Archive history. `report_evidence/` leaves the compatibility
@@ -114,7 +117,8 @@ Each slice moves one feature in one PR, changes no behavior, and leaves
    real boundaries.
 6. **`analytics/`** moves last, if at all. `.review-policy.yaml` requires a
    maintainer's approval by its path, so the move must update that rule in the
-   same PR.
+   same PR. Its CPU read must also stop going through `hardware_service`, which
+   becomes feature code in slice 5.
 
 Until a feature moves, its code stays where it is. New features start under
 `features/` once the pilot is accepted.
