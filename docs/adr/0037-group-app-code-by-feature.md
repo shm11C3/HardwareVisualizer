@@ -1,0 +1,127 @@
+# Group App Code by Feature
+
+Status: proposed
+
+This record changes how the App crate (`hardviz/app/src/`) is divided into
+modules. The Core / App ownership of [ADR 0002](0002-core-app-split.md), the
+Core crates of [ADR 0033](0033-split-core-into-base-and-feature-crates.md) and
+the generated IPC contract are unchanged.
+
+## Context
+
+The App crate is divided by technical role: `commands/`, `services/`,
+`models/`, `enums/` and `adapters/`. A change to one product feature
+therefore spreads over several directories:
+
+- `cooling_insight`, `external_component_setup`, `external_component_guidance`
+  and `background_image` each have a file in `commands/`, `services/` and
+  `models/`.
+- Of the 46 commits that touched a role directory between 2026-11-23, when
+  `hardviz/app/src` got its current path, and 2026-12-27, 26 touched more than
+  one. The count includes `workers/` and `app/`.
+
+A role directory also hides which feature owns a file:
+
+- `commands/hardware.rs` holds 32 commands for live usage, hardware details,
+  the compatibility report, Storage Health, volume capacity and the Hardware
+  Archive.
+- `services/external_sensor_device_service.rs` writes the evidence cache of
+  `services/hardware_compatibility_service.rs`, whose tests call back into it.
+  Nothing in the layout shows that the two belong together.
+
+Two parts already have the other shape. `analytics/` keeps its logic in one
+module, and the frontend groups its code under `features/`
+([ADR 0027](0027-frontend-layer-boundaries-and-state-ownership.md)).
+
+## Decision
+
+1. **App code that serves one product feature lives in one module**,
+   `hardviz/app/src/features/<feature>/`. The roles become files inside it, and
+   a feature has only the files it needs:
+
+   ```text
+   hardviz/app/src/
+   ├── features/
+   │   └── cooling_insight/
+   │       ├── mod.rs
+   │       ├── commands.rs     Tauri commands
+   │       ├── service.rs      use cases and Core API calls
+   │       └── models.rs       wire DTOs
+   ├── settings/               shared by most features
+   ├── identity/, database/    shared App foundations
+   ├── adapters/, tray/, workers/, app/, lifecycle.rs
+   └── lib.rs                  composition root
+   ```
+
+2. **The role rules stay.** Commands validate and delegate, services hold the
+   use case, and presentation conversion stays at the App boundary. Only the
+   place of the files changes.
+3. **Imports point one way**: composition (`lib.rs`, `app/`, `workers/`,
+   `adapters/`, `tray/`) → features → shared modules. A feature does not
+   import another feature. Code two features need moves to a shared module, or
+   to Core when it is a hardware fact. Two parts that need each other are one
+   feature.
+4. **Settings stay shared.** Settings types and `settings_service` are used
+   across commands, services, adapters, analytics and the tray, and one writer
+   owns the settings document. Splitting them by feature would split that
+   writer.
+5. **A feature is a product capability, not a hardware kind or a screen.** Use
+   the terms of [CONTEXT.md](../../CONTEXT.md). GPU, memory and network reads
+   that serve the same live view belong to one feature.
+6. **Core keeps its own axis.** `platform/` and `providers` isolate the
+   differences between operating systems and vendors, and one provider serves
+   many features. ADR 0033 decides when a part of Core leaves the base crate.
+
+## Migration
+
+Each slice moves one feature in one PR, changes no behavior, and leaves
+`hardviz/frontend/src/rspc/bindings.ts` unchanged.
+
+1. **Pilot: `cooling_insight`.** Its command, service and model files already
+   share a name, so the slice tests the layout and not a new boundary. It also
+   adds a test that fails when one feature imports another, because the Rust
+   module system does not forbid that inside a crate.
+2. **Review the pilot.** Continue only if the feature reads better in one
+   place. Otherwise revise or drop this record and move the pilot back.
+3. **Features whose files already line up**: External Component guidance and
+   setup, background images, and database conversion.
+4. **Split `commands/hardware.rs`** into live hardware, the compatibility
+   report with external sensor devices, Storage Health with volume capacity,
+   and Hardware Archive history. These slices decide real boundaries.
+5. **`analytics/`** moves last, if at all. `.review-policy.yaml` requires a
+   maintainer's approval by its path, so the move must update that rule in the
+   same PR.
+
+Until a feature moves, its code stays where it is. New features start under
+`features/` once the pilot is accepted.
+
+## Alternatives Considered
+
+- **Keep the role directories.** No migration cost, and a reader who looks for
+  "all commands" finds them in one place. `collect_commands![...]` in `lib.rs`
+  already gives that list, while no place lists the parts of one feature.
+- **Split only the large files.** Dividing `commands/hardware.rs` alone makes
+  that file smaller, but each feature stays spread over the role directories.
+- **One crate per App feature.** Cargo would enforce the import direction, but
+  ADR 0033 splits crates by dependency, privilege or process, and App features
+  differ in none of them.
+- **Group Core by feature too.** A provider such as NVML serves live
+  monitoring, the archive and performance analysis, so most providers would
+  have no single owner.
+- **Move everything in one PR.** It would conflict with every open App change
+  and leave no point at which to judge the layout.
+
+## Consequences
+
+- A feature change stays mostly inside one directory, and a new edge between
+  features becomes visible.
+- Until the migration ends, the App has two layouts.
+- Module paths change with each slice. Tauri generates helper items beside each
+  command, so `collect_commands![...]` must name the module that defines the
+  command.
+- Each slice updates the App sections of
+  [`docs/architecture/backend.md`](../architecture/backend.md) and
+  [`hardviz/app/README.md`](../../hardviz/app/README.md) for what it moves.
+- Deciding whether code belongs to a feature or a shared module becomes a
+  recurring review question. Shared modules need an owner's name; a general
+  `common` module would recreate the current problem.
