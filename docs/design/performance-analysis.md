@@ -155,9 +155,9 @@ Before choosing classifier thresholds or claiming an accuracy percentage,
 validate measurement error, loss, workload attribution, per-class precision
 and recall, the rate of indeterminate results, and collection overhead using
 controlled workloads and relevant real machines. The monitor cannot distort
-the result it asks users to improve. Detailed test procedures, candidate
-thresholds and evidence matrices belong in #3215 and the eventual verification
-artifacts, rather than in this concept document.
+the result it asks users to improve. This document holds the rules that turn
+evidence into an answer. Detailed test procedures, candidate thresholds and
+measured results belong in #3215 and the eventual verification artifacts.
 
 ## Analysis logic for the frame rate goal (proposed)
 
@@ -193,8 +193,8 @@ condition that is present all the time does not explain an occasional spike.
 
 | Observation | Proves | Does not prove |
 | --- | --- | --- |
-| GPU busy for nearly the whole frame | The GPU had no free time in that frame | That the work belonged to this application. Another program's work raises the value too |
-| GPU busy for a small part of the frame | Something other than GPU work held the frame back | That the CPU was the limit |
+| GPU busy for nearly the whole frame | The GPU had no free time in that frame | That the work belonged to this application. In [the measurements](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113089684), another program's work raised the value too |
+| GPU busy for a small part of the frame | The GPU spent little of that frame on this application's work | That the GPU was free, or that the CPU was the limit |
 | Long time before `Present` (`CPUBusy`) | The application had not presented yet | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included |
 | Long time inside `Present` (`CPUWait`) | The application was held in `Present` | Whether the GPU queue, VSync or a cap held it |
 | Zero for every GPU value | Nothing. PresentMon writes zero when it saw no GPU work | An idle GPU |
@@ -209,18 +209,23 @@ Never subtract GPU busy time from frame time and call the rest CPU time.
 
 ### Hypotheses
 
+"Free GPU time" below needs two observations: the GPU was busy for a small part of
+the frame, and other programs did little GPU work around it. Without the second
+one, it is not established.
+
 Each hypothesis needs all of its evidence in the slow frames. Evidence against
 it is always shown, even when the hypothesis is supported.
 
 The GPU work of other programs is the exception. It is known only for intervals of
 about 100 ms, so it is judged for the intervals that contain the slow frames. When
-an interval mixes slow and ordinary frames, the evidence cannot say which of them
-the other program delayed. Both GPU hypotheses then remain, and the result is
-indeterminate.
+another program did substantial GPU work in an interval that mixes slow and
+ordinary frames, the evidence cannot say which of them it delayed. Both GPU
+hypotheses then remain, and the result is indeterminate. When other programs did
+little GPU work in the interval, this problem does not arise.
 
 | Hypothesis | Needs | Evidence against it | Easily confused with | Experiment |
 | --- | --- | --- | --- | --- |
-| **GPU work of this application** | GPU busy for nearly the whole frame, and little GPU work from other programs | Substantial GPU work from another program | Shared GPU | Lower the rendering resolution. Frame time should fall |
+| **GPU work of this application** | GPU busy for nearly the whole frame, and little GPU work from other programs | Substantial GPU work from another program | Shared GPU | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
 | **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval | The other program's work is absent from the intervals with slow frames | GPU work of this application | Close the other program |
 | **CPU work of one thread** | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it | Frame times that cluster at a fixed interval | A cap that busy-waits | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall |
 | **Frame cap or VSync** | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval | Widely spread frame times | CPU work of constant length | Turn off the cap or VSync. The frame rate should rise |
@@ -245,8 +250,10 @@ resolve it. The result is indeterminate when:
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
 - values are missing, and without them no hypothesis is supported or the supported
-  ones cannot be separated. A value that only another hypothesis needs does not
-  make the result indeterminate
+  ones cannot be separated
+- a hypothesis is supported, but the cause it is easily confused with is not
+  testable. Without scheduler evidence, for example, a frame cap cannot be told
+  from CPU work of constant length
 - GPU busy time lies between "nearly the whole frame" and "a small part". The
   saved MSFS 2024 and Cities: Skylines II recordings all lie there
 - the application draws to several swap chains and the main one is unclear
@@ -255,8 +262,9 @@ resolve it. The result is indeterminate when:
   shown, with the experiment that separates them
 
 An indeterminate result still offers an experiment when one could help. Lowering
-the rendering resolution, for example, needs no scheduler evidence. It tells GPU
-work from everything else, but it cannot tell CPU work from a cap.
+the rendering resolution, for example, needs no scheduler evidence. A shorter frame
+time points to GPU work that depends on the resolution. An unchanged one does not
+rule out other GPU work, and it cannot tell CPU work from a cap.
 
 ### What the user sees
 
@@ -264,8 +272,8 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 
 > **Target:** 60 fps. **Measured:** 45 fps. Most frames missed the budget.
 >
-> **Observed:** The GPU was free for 70% of each slow frame. One thread of the
-> game was running for 96% of it.
+> **Observed:** The GPU was busy for 30% of each slow frame, and other programs
+> hardly used it. One thread of the game was running for 96% of the frame.
 >
 > **Possible limit:** CPU work of one thread.
 >
@@ -307,6 +315,10 @@ one needs cases whose cause is known without using these rules:
 - **Real games with one imposed limit**, such as a cap, a much higher rendering
   resolution, or a second program that loads the GPU or the CPU
 - **Cases without a limit**, where the target is met
+
+An imposed limit counts as the known cause only when it is shown to control the
+run. A cap, for example, counts only if the same scene runs faster than the cap
+without it. Other runs are not used to measure the rates.
 
 For each cause, report three rates together: correct, wrong and indeterminate. A
 correct rate alone hides both guessing and refusing to answer. A wrong diagnosis
