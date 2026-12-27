@@ -15,23 +15,6 @@ HardwareVisualizer is a desktop app for monitoring your computer's hardware in r
 
 Web: <https://hardviz.com/>
 
-> [!NOTE]
->
-> ## Official downloads & security notice
->
-> HardwareVisualizer is officially distributed **only** through the channels below:
->
-> - GitHub Releases: https://github.com/shm11C3/HardwareVisualizer/releases
-> - Official website: https://hardviz.com/
->
-> Any other distribution (e.g. third-party mirrors or listings on download sites such as
-> SourceForge) is **not affiliated** with this project.
->
-> In particular, the SourceForge project named `Hardware Visualizer`
-> (`https://sourceforge.net/projects/hardware-visualizer/`) was created without my
-> involvement. I cannot verify the authenticity or safety of the ZIP archives
-> published there. Use them at your own risk.
-
 ## Table of Contents
 
 - [HardwareVisualizer](#hardwarevisualizer)
