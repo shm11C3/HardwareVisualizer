@@ -358,7 +358,9 @@ Startup flow:
    from a schema this build could not verify (#2269).
 6. On a later boot that finds the native database already authoritative and
    verified, App retires the SQLite source in place (renamed with a
-   `.retired` suffix) rather than deleting it.
+   `.retired` suffix) rather than deleting it. Only the user removes that
+   copy, from Settings, and App refuses unless the native database is selected
+   and still answers.
 
 ### Converting an existing SQLite archive to native
 

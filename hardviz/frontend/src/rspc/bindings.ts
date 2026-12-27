@@ -251,6 +251,10 @@ export const commands = {
 	/** Delete the Hardware Change recorded on `date`. */
 	deleteHardwareChange: (date: string, options?: InvokeOptions) => typedError<HardwareChangeWriteOutcome, string>(__TAURI_INVOKE("delete_hardware_change", { date }, options)),
 	getDatabaseConversionState: (options?: InvokeOptions) => __TAURI_INVOKE<DatabaseConversionState>("get_database_conversion_state", undefined, options),
+	/** The SQLite recovery copy still on disk, or `null` when there is none. */
+	getSqliteRecoveryCopy: (options?: InvokeOptions) => typedError<SqliteRecoveryCopy_Serialize | null, string>(__TAURI_INVOKE("get_sqlite_recovery_copy", undefined, options)),
+	/** Permanently delete the SQLite recovery copy. Refuses unless the native database is selected and working. */
+	removeSqliteRecoveryCopy: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("remove_sqlite_recovery_copy", undefined, options)),
 	/**
 	 * Start a conversion attempt if one is not already running. Returns
 	 * immediately; the frontend polls [`get_database_conversion_state`] for
@@ -2542,6 +2546,23 @@ export type Screen = "dashboard" | "performance" | "systemSpecifications" | "usa
 export type SensorSupport = "unknown" | "supported" | "unsupported";
 
 export type SizeUnit = "B" | "KB" | "MB" | "GB";
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy = SqliteRecoveryCopy_Serialize | SqliteRecoveryCopy_Deserialize;
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy_Deserialize = {
+	sizeBytes: number,
+	/**  Unix milliseconds of the last write to it, or `null` when unknown. */
+	lastModifiedMs?: number | null,
+};
+
+/**  The SQLite database kept after a conversion, as history from before it. */
+export type SqliteRecoveryCopy_Serialize = {
+	sizeBytes: number,
+	/**  Unix milliseconds of the last write to it, or `null` when unknown. */
+	lastModifiedMs: number | null,
+};
 
 export type StorageHealthDeviceHistory = StorageHealthDeviceHistory_Serialize | StorageHealthDeviceHistory_Deserialize;
 
