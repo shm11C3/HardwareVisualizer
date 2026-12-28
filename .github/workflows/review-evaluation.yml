@@ -1,0 +1,90 @@
+# Compares Claude reviewer setups of review-orchestrator on past commits of this repository:
+# how many problems that Claude once missed each setup reports, and what else it reports.
+# Manual only, because every run costs Claude API usage. It posts nothing to pull requests.
+#
+# The evaluation set, the setups and how to read the result:
+# https://github.com/shm11C3/review-orchestrator/blob/main/eval/README.md
+name: Review Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewers:
+        description: Setups to compare
+        type: choice
+        options:
+          - baseline both
+          - baseline rules two-stage both
+        default: baseline both
+      limit:
+        description: Number of commits to review (31 is the whole set)
+        default: "3"
+      runs:
+        description: Reviews of each commit by each setup
+        default: "1"
+
+permissions: {}
+
+concurrency:
+  group: review-evaluation
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    # Claude is reached through GitHub OIDC, as in review-orchestrator.yml: the federation
+    # rule trusts only this environment, which accepts only develop.
+    environment: review-orchestrator
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Code from this checkout runs with the Claude credential, so it is pinned by commit SHA.
+      - name: Check out review-orchestrator
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: shm11C3/review-orchestrator
+          ref: 1df54ffb047817ea78605d1f981857650547bfe5 # main after shm11C3/review-orchestrator#73
+          path: review-orchestrator
+          persist-credentials: false
+
+      # Only read as data. The evaluation fetches the pull request heads that no branch holds.
+      - name: Check out the history to review
+        uses: actions/checkout@v7.0.1
+        with:
+          path: reviewed
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Review the commits
+        working-directory: review-orchestrator
+        env:
+          REVIEWERS: ${{ inputs.reviewers }}
+          LIMIT: ${{ inputs.limit }}
+          RUNS: ${{ inputs.runs }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          args=()
+          for reviewer in $REVIEWERS; do
+            args+=(--reviewer "$reviewer")
+          done
+          node dist/cli.js eval-review \
+            --cases eval/hardware-visualizer.jsonl --clone ../reviewed --policy eval/policy.yaml \
+            "${args[@]}" --limit "$LIMIT" --runs "$RUNS" --concurrency 3 \
+            --out "$RUNNER_TEMP/review-evaluation.jsonl" --report "$GITHUB_STEP_SUMMARY"
+
+      # Kept also when the run stops early: the finished reviews are already paid for.
+      - name: Upload every finding
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: review-evaluation
+          path: ${{ runner.temp }}/review-evaluation.jsonl
+          retention-days: 90
