@@ -60,14 +60,16 @@ pub fn process_cpu_threshold_percent(logical_processors: usize) -> f64 {
 /// logical processors.
 const PROCESS_CPU_HEAVY_SHARE_PERCENT: f64 = 25.0;
 
-/// The fewest logical processors' worth of CPU time in a heavy minute. On a CPU
-/// with few of them 25 % is one or two, which an updater or a virus scan also
-/// uses for a minute at a time.
+/// How many logical processors a heavy minute keeps busy at least, each counted
+/// at [`PROCESS_CPU_THRESHOLD_OF_ONE_PROCESSOR`]. On a CPU with few of them
+/// 25 % is one or two, which an updater or a virus scan also uses for a minute
+/// at a time.
 const PROCESS_CPU_HEAVY_MIN_PROCESSORS: usize = 4;
 
 /// The summed CPU usage, as a percentage of the whole CPU, that makes one
-/// minute enough to keep a period: a quarter of the CPU and at least four
-/// logical processors' worth, or all of a CPU that has fewer.
+/// minute enough to keep a period: [`process_cpu_threshold_percent`] times the
+/// processor count clamped to 1-4, and never less than 25 %. That is 90 % with
+/// up to four logical processors, 45 % with eight and 25 % from fifteen.
 ///
 /// Replayed on 70 days of a 16-thread machine's archive, this kept 18 more
 /// periods, nearly all of them builds and test runs. Two processors' worth

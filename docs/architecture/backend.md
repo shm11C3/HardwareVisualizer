@@ -570,8 +570,10 @@ one thread of a many-thread CPU. The App passes the processor count from
 `HistoryStore`, the one that normalizes process usage; the archive does not
 record it, so minutes from before a CPU change are read with the new count.
 A run is kept at five counted minutes, or at one heavy minute, because a fast
-machine finishes a benchmark or a build in less. A heavy minute uses a quarter
-of the CPU, and at least four logical processors' worth, or half of a GPU.
+machine finishes a benchmark or a build in less. A heavy minute uses half of a
+GPU, or reaches the heavy CPU threshold: 90% of one logical processor times the
+processor count clamped to 1-4, and never less than 25% of the whole CPU. That
+is 90% with up to four logical processors, 45% with eight and 25% from fifteen.
 Both tests average GPU usage over the whole minute, so a few seconds of use do
 not make a busy minute, but a period shows its own GPU usage the way Process
 Insight does: averaged over the seconds the readings covered, leaving out a
