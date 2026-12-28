@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ActionFailure } from "@/components/ActionFailure";
 import { Button } from "@/components/ui/button";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
+import { snapshotRange } from "@/features/hardware/insights/workload/model/workloadPeriod";
 import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 
 /** Opens Insight Snapshot on the period, and says so here if it could not. */
@@ -24,7 +25,7 @@ export const OpenInSnapshot = ({
         variant="link"
         className="h-auto gap-1 p-0"
         onClick={() => {
-          onOpenInSnapshot({ start: period.start, end: period.end })
+          onOpenInSnapshot(snapshotRange(period))
             .then(() => setFailed(false))
             .catch((error) => {
               console.error("Failed to open Insight Snapshot", error);

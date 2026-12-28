@@ -17,7 +17,10 @@
 //!   (`PROCESS_GPU_COVERAGE`, #3169), in a minute collection did not cover.
 //! - **A period** joins one name's high-load minutes while each gap between
 //!   them is at most [`MAX_GAP_MINUTES`], across process restarts, and keeps
-//!   the run once it holds [`MIN_HIGH_LOAD_MINUTES`].
+//!   the run once it holds [`MIN_HIGH_LOAD_MINUTES`], or a single heavy minute:
+//!   one at [`process_cpu_heavy_threshold_percent`] or
+//!   [`PROCESS_GPU_HEAVY_THRESHOLD_PERCENT`]. A fast machine finishes a
+//!   benchmark or a build in less than the minimum, however hard it works.
 //!
 //! A period is an observation of the archive, not a record of when a program
 //! ran: ADR 0019 keeps process records as `(pid, process_name)` observations
@@ -53,16 +56,45 @@ pub fn process_cpu_threshold_percent(logical_processors: usize) -> f64 {
   PROCESS_CPU_THRESHOLD_OF_ONE_PROCESSOR * 100.0 / logical_processors.max(1) as f64
 }
 
+/// The share of the whole CPU that makes a minute heavy on a CPU with many
+/// logical processors.
+const PROCESS_CPU_HEAVY_SHARE_PERCENT: f64 = 25.0;
+
+/// How many logical processors a heavy minute keeps busy at least, each counted
+/// at [`PROCESS_CPU_THRESHOLD_OF_ONE_PROCESSOR`]. On a CPU with few of them
+/// 25 % is one or two, which an updater or a virus scan also uses for a minute
+/// at a time.
+const PROCESS_CPU_HEAVY_MIN_PROCESSORS: usize = 4;
+
+/// The summed CPU usage, as a percentage of the whole CPU, that makes one
+/// minute enough to keep a period: [`process_cpu_threshold_percent`] times the
+/// processor count clamped to 1-4, and never less than 25 %. That is 90 % with
+/// up to four logical processors, 45 % with eight and 25 % from fifteen.
+///
+/// Replayed on 70 days of a 16-thread machine's archive, this kept 18 more
+/// periods, nearly all of them builds and test runs. Two processors' worth
+/// kept about 200, mostly background downloads and scans.
+pub fn process_cpu_heavy_threshold_percent(logical_processors: usize) -> f64 {
+  let processors = logical_processors.clamp(1, PROCESS_CPU_HEAVY_MIN_PROCESSORS);
+  PROCESS_CPU_HEAVY_SHARE_PERCENT
+    .max(process_cpu_threshold_percent(logical_processors) * processors as f64)
+}
+
 /// The GPU usage, summed over every archived process of one name and every
 /// GPU and engine, that makes a minute count. Provisional until real
 /// recordings confirm it (#3162); video decode counts toward it.
 pub const PROCESS_GPU_THRESHOLD_PERCENT: f64 = 20.0;
 
+/// The GPU usage, summed the same way, that makes one minute enough to keep a
+/// period. Provisional: no recording of short GPU loads was available to check
+/// it against.
+pub const PROCESS_GPU_HEAVY_THRESHOLD_PERCENT: f64 = 50.0;
+
 /// The longest run of quiet minutes (a loading screen, a menu) that still
 /// joins two stretches of high load into one period.
 pub const MAX_GAP_MINUTES: i64 = 5;
 
-/// The fewest high-load minutes a period holds.
+/// The fewest high-load minutes a period without a heavy minute holds.
 pub const MIN_HIGH_LOAD_MINUTES: u32 = 5;
 
 /// Process names that host many unrelated programs, so the name alone cannot
@@ -161,8 +193,9 @@ pub struct WorkloadPeriod {
 /// comparison Core makes, so no stored stamp text reaches a caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkloadPeriods {
-  /// The processor count the CPU threshold was applied with
-  /// ([`process_cpu_threshold_percent`]).
+  /// The processor count the CPU thresholds were applied with
+  /// ([`process_cpu_threshold_percent`],
+  /// [`process_cpu_heavy_threshold_percent`]).
   pub logical_processors: usize,
   pub periods: Vec<WorkloadPeriod>,
 }
@@ -319,9 +352,18 @@ mod detection {
       || gpu_usage.is_some_and(|gpu| gpu >= PROCESS_GPU_THRESHOLD_PERCENT)
   }
 
+  /// Whether a minute is enough to keep a period by itself. A minute whose GPU
+  /// use is unknown has no GPU row, so only its CPU can make it heavy.
+  fn is_heavy(minute: &NameMinute, logical_processors: usize) -> bool {
+    minute.cpu_usage >= process_cpu_heavy_threshold_percent(logical_processors)
+      || minute
+        .gpu
+        .is_some_and(|gpu| gpu.minute_usage() >= PROCESS_GPU_HEAVY_THRESHOLD_PERCENT)
+  }
+
   /// Turn name-minutes into Workload Periods, oldest first, each carrying the
-  /// names of the periods it overlaps. `cpu_threshold` is
-  /// [`process_cpu_threshold_percent`] of this machine.
+  /// names of the periods it overlaps. `logical_processors` sets the
+  /// CPU thresholds.
   ///
   /// For the high-load test only, a minute whose GPU use is known
   /// ([`GpuRecording::known`]) and that has no GPU row for the name counts as
@@ -330,8 +372,9 @@ mod detection {
   pub(crate) fn detect_periods(
     minutes: Vec<NameMinute>,
     recording: GpuRecording,
-    cpu_threshold: f64,
+    logical_processors: usize,
   ) -> Vec<DetectedPeriod> {
+    let cpu_threshold = process_cpu_threshold_percent(logical_processors);
     let mut by_name: BTreeMap<String, Vec<NameMinute>> = BTreeMap::new();
     for minute in minutes {
       let gpu_usage = recording
@@ -358,11 +401,12 @@ mod detection {
             &process_name,
             std::mem::take(&mut run),
             recording,
+            logical_processors,
           ));
         }
         run.push(minute);
       }
-      periods.extend(close_run(&process_name, run, recording));
+      periods.extend(close_run(&process_name, run, recording, logical_processors));
     }
 
     periods.sort_by(|a, b| (a.start, &a.process_name).cmp(&(b.start, &b.process_name)));
@@ -380,9 +424,14 @@ mod detection {
     process_name: &str,
     run: Vec<NameMinute>,
     recording: GpuRecording,
+    logical_processors: usize,
   ) -> Option<DetectedPeriod> {
     let count = u32::try_from(run.len()).unwrap_or(u32::MAX);
-    if count < MIN_HIGH_LOAD_MINUTES {
+    if count < MIN_HIGH_LOAD_MINUTES
+      && !run
+        .iter()
+        .any(|minute| is_heavy(minute, logical_processors))
+    {
       return None;
     }
     let first = run.first()?;
@@ -467,17 +516,16 @@ mod tests {
   use super::detection::is_high_load;
   use super::*;
 
-  /// The threshold of a 16-thread CPU: 5.625 % of the whole.
-  fn cpu_threshold() -> f64 {
-    process_cpu_threshold_percent(16)
-  }
+  /// A 16-thread CPU: a high-load minute is 5.625 % of the whole, a heavy one
+  /// 25 %.
+  const LOGICAL_PROCESSORS: usize = 16;
 
   /// [`super::detect_periods`] on a 16-thread CPU.
   fn detect_periods(
     minutes: Vec<NameMinute>,
     recording: GpuRecording,
   ) -> Vec<DetectedPeriod> {
-    super::detect_periods(minutes, recording, cpu_threshold())
+    super::detect_periods(minutes, recording, LOGICAL_PROCESSORS)
   }
 
   const BASE: &str = "2026-12-01T20:00:00Z";
@@ -516,16 +564,17 @@ mod tests {
     }
   }
 
-  /// `count` consecutive minutes from `first`, each above the CPU threshold.
+  /// `count` consecutive minutes from `first`, each above the CPU threshold and
+  /// under the heavy one.
   fn busy(name: &str, first: i64, count: i64) -> Vec<NameMinute> {
     (first..first + count)
-      .map(|offset| minute(name, offset, 30.0, None))
+      .map(|offset| minute(name, offset, 15.0, None))
       .collect()
   }
 
   #[test]
   fn either_threshold_makes_a_minute_count() {
-    let cpu = cpu_threshold();
+    let cpu = process_cpu_threshold_percent(LOGICAL_PROCESSORS);
     assert!(is_high_load(cpu, None, cpu));
     assert!(is_high_load(0.0, Some(PROCESS_GPU_THRESHOLD_PERCENT), cpu));
     assert!(!is_high_load(cpu - 0.1, Some(19.9), cpu));
@@ -565,6 +614,48 @@ mod tests {
   }
 
   #[test]
+  fn one_heavy_minute_makes_a_period() {
+    let cpu = vec![minute("benchmark.exe", 0, 25.0, None)];
+    let periods = detect_periods(cpu, GpuRecording::default());
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0].high_load_minutes, 1);
+    assert_eq!(periods[0].start, at_minute(-1));
+    assert_eq!(periods[0].end, at_minute(0));
+
+    let gpu = |usage| vec![minute("benchmark.exe", 0, 1.0, Some((usage, 60.0)))];
+    let recording = rows_since(at_minute(0));
+    assert_eq!(detect_periods(gpu(50.0), recording).len(), 1);
+    assert!(detect_periods(gpu(49.0), recording).is_empty());
+    // 90 % for 30 s is a 45 % minute.
+    let burst = vec![minute("benchmark.exe", 0, 1.0, Some((90.0, 30.0)))];
+    assert!(detect_periods(burst, recording).is_empty());
+
+    // The lighter minutes around it belong to the same period.
+    let mut mixed = busy("compiler", 0, 2);
+    mixed.push(minute("compiler", 2, 80.0, None));
+    let periods = detect_periods(mixed, GpuRecording::default());
+    assert_eq!(periods[0].high_load_minutes, 3);
+  }
+
+  #[test]
+  fn a_heavy_minute_is_a_quarter_of_the_cpu_and_at_least_four_threads() {
+    for (logical_processors, percent) in [
+      (1, 90.0),
+      (2, 90.0),
+      (4, 90.0),
+      (8, 45.0),
+      (16, 25.0),
+      (64, 25.0),
+    ] {
+      assert_eq!(
+        process_cpu_heavy_threshold_percent(logical_processors),
+        percent,
+        "{logical_processors} processors"
+      );
+    }
+  }
+
+  #[test]
   fn a_gap_of_five_quiet_minutes_joins_and_six_splits() {
     // Minutes 0-4 busy, 5-9 quiet, 10-14 busy: one period.
     let mut joined = busy("game.exe", 0, 5);
@@ -583,7 +674,7 @@ mod tests {
   #[test]
   fn a_late_tick_does_not_split_a_period() {
     let mut minutes = busy("game.exe", 0, 5);
-    let mut late = minute("game.exe", 10, 30.0, None);
+    let mut late = minute("game.exe", 10, 15.0, None);
     late.at += Duration::seconds(20);
     minutes.push(late);
     minutes.extend(busy("game.exe", 11, 4));

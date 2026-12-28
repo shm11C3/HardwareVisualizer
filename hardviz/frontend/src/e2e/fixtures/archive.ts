@@ -254,6 +254,8 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
       cpu_percent: 5.625,
       logical_processors: 16,
       gpu_percent: 20,
+      heavy_cpu_percent: 25,
+      heavy_gpu_percent: 50,
       max_gap_minutes: 5,
       min_high_load_minutes: 5,
     },

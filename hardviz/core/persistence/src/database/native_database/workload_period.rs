@@ -44,7 +44,7 @@ pub async fn select_workload_periods(
         let recording = gpu_recording(connection)?;
         let minutes = high_load_name_minutes(connection, &start, &end, cpu_threshold)?;
         transaction.check_cancelled()?;
-        let detected = detect_periods(minutes, recording, cpu_threshold);
+        let detected = detect_periods(minutes, recording, logical_processors);
         let mut systems = system_summaries(connection, &detected)?;
         let mut gpus = gpu_summaries(connection, &detected)?;
         let periods = detected

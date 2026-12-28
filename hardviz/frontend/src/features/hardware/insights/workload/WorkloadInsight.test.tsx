@@ -201,6 +201,9 @@ describe("WorkloadInsight", () => {
         /about one CPU thread \(5\.6% of this PC's CPU\) or 20% of the GPU/,
       ),
     ).toBeTruthy();
+    expect(
+      screen.getByText(/at least 25% of the CPU or 50% of the GPU, 1 minute/),
+    ).toBeTruthy();
   });
 
   it("explains a low CPU percentage as the threads it amounts to", async () => {

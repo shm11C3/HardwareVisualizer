@@ -3,6 +3,7 @@ import {
   archivedUnitSymbol,
   displayArchivedValue,
 } from "@/features/hardware/insights/model/snapshotAxis";
+import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import type {
   WorkloadMetricSummary_Serialize as WorkloadMetricSummary,
   WorkloadPeriod_Serialize as WorkloadPeriod,
@@ -118,6 +119,27 @@ export const workloadMetricSummary = (
     case "gpuDedicatedMemory":
       return gpu?.dedicated_memory ?? notRecorded;
   }
+};
+
+const SHORT_PERIOD_MS = 5 * 60 * 1000;
+
+/**
+ * The range Insight Snapshot opens for a period: the period itself, or, when it
+ * is under five minutes, five more on each side. The archive holds one reading
+ * a minute, so a benchmark that ran for one has no curve to read by itself.
+ */
+export const snapshotRange = ({
+  start,
+  end,
+}: Pick<WorkloadPeriod, "start" | "end">): SnapshotPeriod => {
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  return to - from >= SHORT_PERIOD_MS
+    ? { start, end }
+    : {
+        start: new Date(from - SHORT_PERIOD_MS).toISOString(),
+        end: new Date(to + SHORT_PERIOD_MS).toISOString(),
+      };
 };
 
 /** Largest first, with a value that was not recorded last, never as zero. */
