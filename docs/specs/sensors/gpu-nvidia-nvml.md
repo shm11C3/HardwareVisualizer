@@ -1,10 +1,10 @@
-# Spec: NVIDIA GPU power and fan speed through NVML on Windows and Linux
+# Spec: NVIDIA GPU power on Windows and Linux and fan speed on Linux through NVML
 
 | Field | Value |
 | --- | --- |
 | Revision | 1 |
 | Status | Implementation-ready (rev 1) |
-| Scope | Experimental, read-only GPU power on Windows and Linux and per-fan speed in percent, through the NVIDIA Management Library (NVML) installed with the driver. Fan RPM, power limits, fan control, every NVML set call, and hotspot or memory-junction temperature are out of scope. |
+| Scope | Experimental, read-only GPU power on Windows and Linux and per-fan speed in percent on Linux, through the NVIDIA Management Library (NVML) installed with the driver. NVML fan speed on Windows (the existing NVAPI reading stays the only source there), fan RPM, power limits, fan control, every NVML set call, and hotspot or memory-junction temperature are out of scope. |
 | Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan) |
 
 ## Sources
@@ -26,7 +26,8 @@
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Power, Windows and Linux | S1 covers the unit, meaning and averaging. No observation on hardware through this application. | Experimental |
-| Fan percent per fan, Windows and Linux | S1 covers the unit and meaning. No observation on hardware through this application. | Experimental |
+| Fan percent per fan, Linux | S1 covers the unit and meaning. No observation on hardware through this application. | Experimental |
+| Fan percent, Windows | S1 covers it, but the application already publishes an NVAPI fan percent there. One GPU must not have two sources. | Unsupported in this revision |
 | Fan RPM | S1: Maxwell or newer, through a versioned structure whose layout is not recorded here. | Unsupported in this revision |
 | Hotspot and memory-junction temperature | S1 documents no such reading for consumer GPUs. | Unsupported |
 
@@ -54,7 +55,8 @@
 2. Power: watts are the returned value divided by 1000. Admit 0 to
    2000 W; outside that range power is Unavailable. The bound is an
    application plausibility limit, not a vendor limit.
-3. Fan: read the fan count, then each index from 0 to count − 1 with the
+3. Fan, Linux only (make no NVML fan call on Windows): read the fan
+   count, then each index from 0 to count − 1 with the
    indexed call. Admit 0 to 200 percent and do not clamp values above 100.
 4. If the indexed call or the fan count is missing or not supported, read
    the unindexed call once and publish one fan. If a card has several
@@ -73,8 +75,9 @@
   turns (S1).
 - Power requires power-management support on the device, so some models
   return result 3 (S1).
-- NVML percent and NVAPI cooler level are different interfaces. One GPU
-  must keep one source, so that its history does not mix them.
+- NVML percent and NVAPI cooler level are different interfaces. On
+  Windows, NVAPI stays the only fan source, so that a GPU's history does
+  not mix them.
 
 ## Safety notes
 
@@ -90,9 +93,10 @@
    The header lists "newer than Maxwell" among the reasons for result 3
    on the indexed fan call, which reads like a wording error because the
    call is described for all discrete products with fans.
-2. Non-blocking for #2979: the existing NVAPI percent stays in place until the maintainer decides.
-   On Windows the application shows the first NVAPI cooler. Moving to
-   NVML adds the other fans but could change the displayed percent.
+2. Non-blocking for #2979: this revision leaves the Windows fan reading unchanged.
+   On Windows the application shows the first NVAPI cooler. A later
+   revision could move to NVML, which adds the other fans but could change
+   the displayed percent. That is a maintainer decision.
 3. Non-blocking for #2978: a missing library already leaves NVML channels unavailable.
    The header describes `nvml.dll` under the NVIDIA program folder, while
    the application loads it only from the system directory. The oldest

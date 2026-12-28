@@ -66,7 +66,8 @@ All files are read-only text in the hwmon device directory.
 2. For `coretemp`, read the labels and classify each channel by label, not
    by index. There is one device per CPU package (S2).
 3. For `k10temp`, select the channel labelled `Tdie`, otherwise `Tctl`,
-   otherwise the unlabelled `temp1_input`.
+   otherwise the unlabelled `temp1_input`. The selected value is that
+   device's CPU temperature and takes part in the headline.
 4. Read `tempX_input`, parse a signed decimal integer and divide by 1000
    to get °C.
 5. Admit −40 to 120 °C, the limits the application already uses for CPU
@@ -74,9 +75,11 @@ All files are read-only text in the hwmon device directory.
    these limits only that channel is Unavailable for the cycle.
 6. A read error, including `ENODATA`, makes the channel Unavailable. It
    never becomes 0 and never repeats an earlier value.
-7. Headline: the package channel. Without one, the highest admitted core.
-   With several packages, the highest package; keep each package as its
-   own reading.
+7. Headline: first take one value per hwmon device, then use the highest
+   of them. For `coretemp` that value is the package channel, or without
+   one the highest admitted core. For `k10temp` it is the channel selected
+   in step 3. Keep each device as its own reading. Do not assume that two
+   `k10temp` devices are two packages, because no source here maps them.
 8. Read at the application's normal cycle, at most once per second. The
    driver itself refreshes `coretemp` at most once per second (S4,
    lead-only), so faster reads add nothing.

@@ -21,7 +21,7 @@ an adapter below level 8 would otherwise never have one.
 | S2 | Same commit: `Sample/PMLog/PMLog.cpp` (display names of the sensor identifiers) | Primary vendor sample, public interface facts only |
 | S3 | Same commit: ADL 18.1 and ADL 15 release notes and API documentation | Primary: deprecation of the snapshot call, its replacement, and the fixed defects listed under Quirks |
 | S4 | AMD, [ADLX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/ADLX/tree/58f816d5e2d362cdd8ab6962bda0d16d0705d79f), commit `58f816d5e2d362cdd8ab6962bda0d16d0705d79f`: `SDK/Include/IPerformanceMonitoring.h`, GPU power and total board power descriptions | Primary for a different AMD interface. Corroborates that AMD reports board power in watts; it does not define the ADL entry |
-| S5 | LibreHardwareMonitor, commit `c511dc8cae1714c4f81bfb87f2997e5fd47acf51`, AMD GPU sensor support | **lead-only (copyleft)**: the unit of the ADL board-power entry and that it carries a usable value on Navi 3x and newer |
+| S5 | LibreHardwareMonitor, commit `c511dc8cae1714c4f81bfb87f2997e5fd47acf51`, AMD GPU sensor support | **lead-only (copyleft)**: the unit of the ADL board-power and memory-temperature entries, and that the board-power entry carries a usable value on Navi 3x and newer |
 
 ## Detection
 
@@ -38,7 +38,7 @@ an adapter below level 8 would otherwise never have one.
 | Board power, entry 73 | S1 and S2: identifier and name. The watt unit is lead-only (S5), corroborated by S4. No observation on hardware. | Experimental |
 | ASIC power, entry 23, only when entry 73 is not supported | S1: identifier and watt unit. No observation on hardware. | Experimental |
 | Fan RPM, entry 14, and fan percent, entry 15 | S1: identifiers and units. No observation on hardware. | Experimental |
-| Hotspot, entry 27, and memory temperature, entry 9 | S1: identifiers. Hotspot is documented in °C; the memory entry uses the unit of the values the application already reads. | Experimental |
+| Hotspot, entry 27, and memory temperature, entry 9 | S1: identifiers. The hotspot unit is documented in S1; the °C unit of the memory entry is lead-only (S5). No observation on hardware. | Experimental |
 | Integrated GPUs | An APU power entry (46) exists in S1, but its relation to the CPU package is not documented. | Unsupported |
 | Shared-memory PMLog session | S3: needs start and stop calls that hold driver-side state. | Unsupported in this revision |
 
@@ -50,7 +50,7 @@ selected by its sensor identifier as a zero-based index (S1).
 
 | Entry | Meaning | Units / encoding | Source |
 | --- | --- | --- | --- |
-| 9 | Memory temperature | °C, integer | S1 |
+| 9 | Memory temperature | °C, integer | S1 for the identifier; S5 (lead-only) for the unit |
 | 14 | Current fan speed | RPM, integer | S1 |
 | 15 | Ratio of the current fan RPM to the maximum RPM | percent, integer | S1 |
 | 23 | Current ASIC power draw | W, integer | S1 |
@@ -120,7 +120,9 @@ selected by its sensor identifier as a zero-based index (S1).
 2. Non-blocking for #2978: the scope stays Experimental and the value is range-checked.
    The ADL header does not state the unit of entry 73. A capture that
    compares entry 73 with AMD Software on one card would settle it.
-3. Non-blocking for #2978: the two quantities are labelled separately.
+3. Non-blocking for #2981: the scope stays Experimental and the value is range-checked.
+   The ADL header does not state the unit of entry 9 either.
+4. Non-blocking for #2978: the two quantities are labelled separately.
    Which GPU generations support entry 73, entry 23 or both is not
    documented.
 

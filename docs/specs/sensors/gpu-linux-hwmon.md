@@ -69,9 +69,12 @@
    the GPU. Label it GPU chip power, because the source defines it as SoC
    power and not board power.
 5. Intel power: divide the energy difference of two successive samples in
-   joules (µJ / 1,000,000) by the elapsed monotonic seconds. Restart from
-   a new baseline when the energy decreased, the interval exceeds 10 s,
-   or the GPU was not active in between. On `xe`, `energy1_input` is card
+   joules (µJ / 1,000,000) by the elapsed monotonic seconds. With each
+   sample, also read the device's `power/runtime_suspended_time`, the
+   total suspended time in ms (S1). Restart from a new baseline when the
+   energy decreased, the interval exceeds 10 s, a cycle in between was
+   skipped by step 2, or the suspended time changed or cannot be read.
+   On `xe`, `energy1_input` is card
    power; when it is absent, `energy2_input` is GPU package power, with
    its own label. On `i915`, `energy1_input` covers the whole device.
 6. Admit power from 0 to 2000 W and fans from 0 to 20000 RPM. The limits
@@ -99,8 +102,9 @@
 
 - Reading needs no privileges. Never write a hwmon attribute; `pwm1` and
   the power limits are writable by root.
-- The runtime state can change between step 2 and the read. That race can
-  wake the GPU at most once per cycle and changes no setting.
+- The runtime state can change between step 2 and the read. If the
+  GPU suspends during that time, one or more reads of the cycle can wake
+  it. The gate reduces this risk but does not remove it.
 
 ## Open questions
 
