@@ -994,6 +994,7 @@ jobs:
           if (-not (Get-ChildItem target/ci/bundle/nsis/*-setup.exe)) { throw "No NSIS installer was produced" }
           $msi = Get-ChildItem target/ci/bundle/msi/*.msi | Select-Object -First 1
           if (-not $msi) { throw "No MSI was produced" }
+          ./hardviz/app/windows/wix/check-main-template.ps1 $msi.FullName
           ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
           ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
 
