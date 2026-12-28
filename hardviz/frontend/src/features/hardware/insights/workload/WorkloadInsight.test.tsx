@@ -192,12 +192,29 @@ describe("WorkloadInsight", () => {
 
     // The encoder's CPU usage stays under the rule; its GPU usage does not.
     const [encoder] = screen.getAllByTestId("activity-card");
-    expect(encoder.textContent).toContain("Avg 12.0 % / Max 22.0 %");
+    expect(encoder.textContent).toContain("Avg 3.1 % / Max 4.8 %");
     expect(encoder.textContent).toContain("Avg 24.0 % / Max 31.0 %");
     expect(encoder.textContent).toContain("Mainly GPU");
+    expect(encoder.textContent).not.toContain("CPU threads on average");
     expect(
-      screen.getByText(/at least 25% of the CPU or 20% of the GPU/),
+      screen.getByText(
+        /about one CPU thread \(5\.6% of this PC's CPU\) or 20% of the GPU/,
+      ),
     ).toBeTruthy();
+  });
+
+  it("explains a low CPU percentage as the threads it amounts to", async () => {
+    await renderReady();
+
+    fireEvent.click(screen.getByRole("button", { name: /javaw\.exe/ }));
+
+    const card = screen
+      .getAllByTestId("activity-card")
+      .find((candidate) => candidate.textContent?.includes("javaw.exe"));
+    expect(card?.textContent).toContain("Avg 6.4 % / Max 8.1 %");
+    expect(card?.textContent).toContain(
+      "Equal to about 1.0 CPU threads on average",
+    );
   });
 
   it("reads a day's load only once the day is open", async () => {

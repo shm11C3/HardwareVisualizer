@@ -2,6 +2,7 @@ import { CpuIcon, GraphicsCardIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import {
+  averageCpuThreads,
   type WorkloadDriver,
   workloadDriver,
 } from "@/features/hardware/insights/workload/model/activityDay";
@@ -44,6 +45,9 @@ export const ActivityCard = ({
   const { t } = useTranslation();
   const { settings } = useSettingsAtom();
   const driver = workloadDriver(period, rule);
+  // One busy thread is a few percent of a many-thread CPU, so the percentage
+  // alone does not show why a period is listed for its CPU usage.
+  const cpuThreads = averageCpuThreads(period, rule);
   const DriverIcon = driver === "cpu" ? CpuIcon : GraphicsCardIcon;
   const machine = cardMetrics.flatMap((metric) => {
     const value = formatWorkloadValue(
@@ -85,6 +89,13 @@ export const ActivityCard = ({
       </div>
       <div className="space-y-2">
         <UsageBar resource="cpu" period={period} />
+        {driver === "cpu" && cpuThreads != null && (
+          <div className="text-xs text-muted-foreground tabular-nums">
+            {t("pages.insights.workload.averageThreads", {
+              threads: cpuThreads.toFixed(1),
+            })}
+          </div>
+        )}
         <UsageBar resource="gpu" period={period} />
       </div>
       {machine.length > 0 && (

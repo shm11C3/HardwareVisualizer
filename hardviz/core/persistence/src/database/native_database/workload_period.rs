@@ -23,8 +23,8 @@ use super::stored_text::datetime;
 use crate::HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 use crate::workload_period::{
   DetectedPeriod, GpuMinute, GpuRecording, GpuSummary, MetricSummary, NameMinute,
-  PROCESS_CPU_THRESHOLD_PERCENT, PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary,
-  WorkloadPeriods, detect_periods,
+  PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary, WorkloadPeriods, detect_periods,
+  process_cpu_threshold_percent,
 };
 
 /// The Workload Periods between `start` and `end`, both inclusive.
@@ -33,16 +33,18 @@ pub async fn select_workload_periods(
   cancellation: NativeCancellation,
   start: String,
   end: String,
+  logical_processors: usize,
 ) -> Result<WorkloadPeriods, NativeDatabaseError> {
+  let cpu_threshold = process_cpu_threshold_percent(logical_processors);
   database
     .request_read(cancellation, move |context| {
       context.with_transaction(|transaction| {
         transaction.check_cancelled()?;
         let connection = transaction.connection();
         let recording = gpu_recording(connection)?;
-        let minutes = high_load_name_minutes(connection, &start, &end)?;
+        let minutes = high_load_name_minutes(connection, &start, &end, cpu_threshold)?;
         transaction.check_cancelled()?;
-        let detected = detect_periods(minutes, recording);
+        let detected = detect_periods(minutes, recording, cpu_threshold);
         let mut systems = system_summaries(connection, &detected)?;
         let mut gpus = gpu_summaries(connection, &detected)?;
         let periods = detected
@@ -55,7 +57,10 @@ pub async fn select_workload_periods(
             )
           })
           .collect();
-        Ok(WorkloadPeriods { periods })
+        Ok(WorkloadPeriods {
+          logical_processors,
+          periods,
+        })
       })
     })
     .await
@@ -107,6 +112,7 @@ fn high_load_name_minutes(
   connection: &Connection,
   start: &str,
   end: &str,
+  cpu_threshold: f64,
 ) -> Result<Vec<NameMinute>, NativeDatabaseError> {
   let mut statement = connection
     .prepare(
@@ -142,7 +148,7 @@ fn high_load_name_minutes(
         end,
         start,
         end,
-        PROCESS_CPU_THRESHOLD_PERCENT,
+        cpu_threshold,
         HARDWARE_ARCHIVE_INTERVAL_SECONDS as f64,
         PROCESS_GPU_THRESHOLD_PERCENT
       ],

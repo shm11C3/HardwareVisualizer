@@ -672,6 +672,7 @@ pub async fn get_process_stats_in_period(
 #[command]
 pub async fn get_workload_periods(
   app: tauri::AppHandle,
+  history: tauri::State<'_, Arc<HistoryStore>>,
   start: String,
   end: String,
 ) -> Result<WorkloadPeriods, String> {
@@ -682,9 +683,13 @@ pub async fn get_workload_periods(
   let start = normalize_datetime_string(&start)?;
   let end = normalize_datetime_string(&end)?;
 
-  archive_history_service::fetch_workload_periods(&start, &end)
-    .await
-    .map(Into::into)
+  archive_history_service::fetch_workload_periods(
+    &start,
+    &end,
+    history.logical_processor_count(),
+  )
+  .await
+  .map(Into::into)
 }
 
 /// ## Get the icons of archived processes by name, as PNG data URLs

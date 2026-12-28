@@ -97,6 +97,19 @@ export const fillTimeline = (
   );
 };
 
+/**
+ * The period's average CPU usage as a number of fully used CPU threads, or
+ * `null` when it was not recorded. It is an amount of CPU time: the archive
+ * does not say how many threads shared it.
+ */
+export const averageCpuThreads = (
+  period: WorkloadPeriod,
+  rule: WorkloadPeriodRule,
+): number | null => {
+  const { avg } = period.process_cpu_usage;
+  return avg == null ? null : (avg / 100) * rule.logical_processors;
+};
+
 /** What a period mainly used: the reason it is in the list. */
 export type WorkloadDriver = "cpu" | "gpu";
 

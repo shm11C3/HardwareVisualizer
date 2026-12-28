@@ -1416,6 +1416,7 @@ pub mod workload_period {
   pub async fn select_workload_periods(
     start: String,
     end: String,
+    logical_processors: usize,
   ) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
     match super::native_only_backend().await? {
       NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
@@ -1426,6 +1427,7 @@ pub mod workload_period {
           super::super::native_database::NativeCancellation::new(),
           start,
           end,
+          logical_processors,
         )
         .await
         .map(NativeOnly::Available)
@@ -1433,7 +1435,7 @@ pub mod workload_period {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (start, end);
+        let _ = (start, end, logical_processors);
         match never {}
       }
     }
@@ -1451,6 +1453,7 @@ pub mod workload_period {
         select_workload_periods(
           "2026-09-01T00:00:00+00:00".to_owned(),
           "2026-09-02T00:00:00+00:00".to_owned(),
+          16,
         )
         .await
         .unwrap(),
