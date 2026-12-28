@@ -685,7 +685,7 @@
             "metrics": [
               {
                 "term": "Activity",
-                "meaning": "At least 5 minutes in total in which one app used 25% or more of the CPU, or 20% or more of the GPU. Pauses of up to 5 minutes count as the same activity."
+                "meaning": "At least 5 minutes in total in which one app used about one CPU thread's worth of processing or more, or 20% or more of the GPU. Pauses of up to 5 minutes count as the same activity."
               },
               {
                 "term": "Time under load",
@@ -698,6 +698,7 @@
             ],
             "limits": [
               "An app with low CPU usage can be listed because it used the GPU. Check its App GPU usage.",
+              "One CPU thread is a small part of a CPU with many threads: about 6% of a 16-thread CPU. So an app that works on one thread is listed at a low percentage.",
               "The same app appears once for each separate time in History.",
               "It is not a record of when an app was started or closed.",
               "Activity history needs the native database."
@@ -1115,7 +1116,7 @@
         "title": "Activity",
         "heading": "Activity history",
         "description": "Look back at the apps that kept using the CPU or GPU, and when. Open a time to see its usage and temperature graphs.",
-        "rule": "An app is listed once it used at least {{cpu}}% of the CPU or {{gpu}}% of the GPU for {{minutes}} minutes in total. Pauses of up to {{gap}} minutes count as the same activity.",
+        "rule": "An app is listed once it used at least about one CPU thread ({{cpu}}% of this PC's CPU) or {{gpu}}% of the GPU for {{minutes}} minutes in total. Pauses of up to {{gap}} minutes count as the same activity.",
         "view": {
           "history": "History",
           "applications": "Compare apps"
@@ -1127,6 +1128,7 @@
         },
         "machine": "PC readings at the time",
         "averageAndPeak": "Avg {{average}} / Max {{peak}}",
+        "averageThreads": "Equal to about {{threads}} CPU threads on average",
         "metric": "PC reading to show",
         "gpu": "GPU",
         "metrics": {

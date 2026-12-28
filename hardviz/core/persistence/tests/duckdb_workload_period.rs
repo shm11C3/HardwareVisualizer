@@ -26,6 +26,8 @@ use native_support::app_native_schema;
 const BASE: &str = "2026-12-01T20:00:00.250Z";
 const RANGE_START: &str = "2026-12-01T19:00:00.000Z";
 const RANGE_END: &str = "2026-12-01T22:00:00.000Z";
+/// One busy thread is 6.25 % of this CPU.
+const LOGICAL_PROCESSORS: usize = 16;
 
 fn minute(offset: i64) -> DateTime<Utc> {
   BASE.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(offset)
@@ -147,6 +149,7 @@ async fn select(database: &NativeDatabase) -> WorkloadPeriods {
     NativeCancellation::new(),
     RANGE_START.to_owned(),
     RANGE_END.to_owned(),
+    LOGICAL_PROCESSORS,
   )
   .await
   .unwrap()
@@ -191,7 +194,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   // A parallel compile: no single rustc passes the CPU threshold, their sum
   // does. It pauses at minute 23, a quiet minute inside the period.
   for offset in 20..27 {
-    let cpu_usage = if offset == 23 { 2.0 } else { 15.0 };
+    let cpu_usage = if offset == 23 { 2.0 } else { 4.0 };
     write_minute(
       &database,
       offset,
@@ -257,8 +260,8 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   assert_eq!(
     compile.process_cpu_usage,
     MetricSummary {
-      avg: Some(30.0),
-      max: Some(30.0),
+      avg: Some(8.0),
+      max: Some(8.0),
       recorded_minutes: 6,
     }
   );

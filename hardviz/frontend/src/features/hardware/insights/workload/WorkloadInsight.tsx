@@ -194,7 +194,7 @@ const WorkloadPeriodsView = ({
         </p>
         <p className="text-sm text-muted-foreground">
           {t("pages.insights.workload.rule", {
-            cpu: rule.cpu_percent,
+            cpu: rule.cpu_percent.toFixed(1),
             gpu: rule.gpu_percent,
             minutes: rule.min_high_load_minutes,
             gap: rule.max_gap_minutes,

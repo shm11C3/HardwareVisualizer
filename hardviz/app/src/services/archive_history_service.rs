@@ -186,8 +186,9 @@ pub async fn fetch_process_gpu_stats(
 pub async fn fetch_workload_periods(
   start: &str,
   end: &str,
+  logical_processors: usize,
 ) -> Result<NativeOnly<WorkloadPeriods>, String> {
-  workload_period::workload_periods(start.to_owned(), end.to_owned())
+  workload_period::workload_periods(start.to_owned(), end.to_owned(), logical_processors)
     .await
     .map_err(|e| {
       archive_read_failure(

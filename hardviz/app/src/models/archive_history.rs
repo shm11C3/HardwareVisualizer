@@ -11,9 +11,9 @@ use hardviz_persistence::database::archive_queries::{
 use hardviz_persistence::database::dispatch::NativeOnly;
 use hardviz_persistence::workload_period::{
   GpuSummary as CoreGpuSummary, MAX_GAP_MINUTES, MIN_HIGH_LOAD_MINUTES,
-  MetricSummary as CoreMetricSummary, PROCESS_CPU_THRESHOLD_PERCENT,
-  PROCESS_GPU_THRESHOLD_PERCENT, SystemSummary as CoreSystemSummary,
-  WorkloadPeriod as CoreWorkloadPeriod, WorkloadPeriods as CoreWorkloadPeriods,
+  MetricSummary as CoreMetricSummary, PROCESS_GPU_THRESHOLD_PERCENT,
+  SystemSummary as CoreSystemSummary, WorkloadPeriod as CoreWorkloadPeriod,
+  WorkloadPeriods as CoreWorkloadPeriods, process_cpu_threshold_percent,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -378,22 +378,28 @@ impl From<CoreWorkloadPeriod> for WorkloadPeriod {
   }
 }
 
-/// What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes.
+/// What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU, about one of its `logical_processors`, or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
 pub struct WorkloadPeriodRule {
   #[specta(type = super::FiniteNumber)]
   pub cpu_percent: f64,
+  pub logical_processors: u32,
   pub gpu_percent: f64,
   pub max_gap_minutes: u32,
   pub min_high_load_minutes: u32,
 }
 
-const WORKLOAD_PERIOD_RULE: WorkloadPeriodRule = WorkloadPeriodRule {
-  cpu_percent: PROCESS_CPU_THRESHOLD_PERCENT,
-  gpu_percent: PROCESS_GPU_THRESHOLD_PERCENT,
-  max_gap_minutes: MAX_GAP_MINUTES as u32,
-  min_high_load_minutes: MIN_HIGH_LOAD_MINUTES,
-};
+impl WorkloadPeriodRule {
+  fn for_processors(logical_processors: usize) -> Self {
+    Self {
+      cpu_percent: process_cpu_threshold_percent(logical_processors),
+      logical_processors: u32::try_from(logical_processors).unwrap_or(u32::MAX),
+      gpu_percent: PROCESS_GPU_THRESHOLD_PERCENT,
+      max_gap_minutes: MAX_GAP_MINUTES as u32,
+      min_high_load_minutes: MIN_HIGH_LOAD_MINUTES,
+    }
+  }
+}
 
 /// The Workload Periods of a range, oldest first. They are derived from per-process GPU history, which exists only on the native database (ADR 0030), so `needsNativeDatabase` is its own answer, distinct from an empty range and from a read failure.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -410,7 +416,7 @@ impl From<NativeOnly<CoreWorkloadPeriods>> for WorkloadPeriods {
   fn from(periods: NativeOnly<CoreWorkloadPeriods>) -> Self {
     match periods {
       NativeOnly::Available(periods) => Self::Available {
-        rule: WORKLOAD_PERIOD_RULE,
+        rule: WorkloadPeriodRule::for_processors(periods.logical_processors),
         periods: periods.periods.into_iter().map(Into::into).collect(),
       },
       NativeOnly::NeedsNativeDatabase => Self::NeedsNativeDatabase,
@@ -430,6 +436,7 @@ mod tests {
       recorded_minutes: 10,
     };
     let periods = WorkloadPeriods::from(NativeOnly::Available(CoreWorkloadPeriods {
+      logical_processors: 16,
       periods: vec![CoreWorkloadPeriod {
         process_name: "javaw.exe".into(),
         generic_runtime: true,
@@ -455,7 +462,8 @@ mod tests {
 
     let json = serde_json::to_value(&periods).unwrap();
     assert_eq!(json["kind"], "available");
-    assert_eq!(json["rule"]["cpu_percent"], PROCESS_CPU_THRESHOLD_PERCENT);
+    assert_eq!(json["rule"]["cpu_percent"], 5.625);
+    assert_eq!(json["rule"]["logical_processors"], 16);
     assert_eq!(json["rule"]["gpu_percent"], PROCESS_GPU_THRESHOLD_PERCENT);
     let period = &json["periods"][0];
     assert_eq!(period["start"], "2026-12-01T19:59:00.250Z");
