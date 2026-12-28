@@ -29,9 +29,9 @@
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; labels and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
-| `i915` package temperature, fan and energy | S3, wake behavior lead-only (S5). No observation on hardware. | Experimental |
-| `xe` package and memory temperature, fans and energy | S4, wake behavior lead-only (S5). No observation on hardware. | Experimental |
+| `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; the hwmon name, the labels, `power1_input` version presence and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
+| `i915` package temperature, fan and energy | S3 covers the hwmon name, meaning and units; wake behavior is lead-only (S5). No observation on hardware. | Experimental |
+| `xe` package and memory temperature, fans and energy | S4 covers meaning and units; the hwmon name and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
 | Integrated GPUs | S2: APU power includes the CPU. | Unsupported |
 
 ## Register map (facts)

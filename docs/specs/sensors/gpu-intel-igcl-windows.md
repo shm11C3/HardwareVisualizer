@@ -75,7 +75,8 @@ integer types (S1).
 
 1. Load the library once and call `ctlInit` once with application version
    1.1 (`0x00010001`), structure version 0, flag bit 0 set (use Level
-   Zero) and a zero UID. Keep the handle for the life of the provider.
+   Zero) and a zero UID. Keep the handle until shutdown or until step 9
+   discards it.
 2. Call `ctlEnumerateDevices` with a zero count to get the count, then
    again to fill the handles.
 3. For each handle, zero the adapter-properties structure, set its size
@@ -100,12 +101,17 @@ integer types (S1).
 8. Fan: publish each supported item with the RPM unit, admitting 0 to
    20000 RPM. 0 is a stopped fan. Do not convert percent to RPM.
 9. On device lost, not initialized or device unavailable, drop the energy
-   baseline and leave all channels Unavailable for the cycle. Enumerate
-   again after device lost or not initialized.
+   baseline and leave all channels Unavailable for the cycle.
+   - After device lost, repeat steps 2 and 3 in a later cycle.
+   - After either not-initialized result, discard every adapter handle,
+     call `ctlClose` once on the old API handle and ignore its result, then
+     repeat steps 1 to 3. Wait at least 30 s between such attempts.
+   - After device unavailable, keep the handles and try again in the next
+     cycle.
 10. On shutdown call `ctlClose` once.
 
-The limits in steps 6 to 8 are application plausibility limits, not
-vendor limits.
+The limits in steps 6 to 8 and the wait in step 9 are application policy,
+not vendor limits.
 
 ## Quirks
 

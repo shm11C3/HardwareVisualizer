@@ -38,9 +38,9 @@ model names never gate a read.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | `coretemp` with a package channel (Sandy Bridge and newer) | S2 covers labels, units and package meaning. The name and the behavior on an invalid reading are lead-only (S4). No observation on hardware. | Experimental |
-| `coretemp` without a package channel | S2: core channels only. The highest core is a derived value. | Experimental, labelled as the highest core |
+| `coretemp` without a package channel | S2: core channels only. The highest core is a derived value. The name and the behavior on an invalid reading are lead-only (S4). No observation on hardware. | Experimental, labelled as the highest core |
 | `k10temp` with `Tdie` or `Tctl` labels (Zen) | S3 covers the meaning. Name, labels and clamping are lead-only (S5). No observation on hardware. | Experimental |
-| `k10temp` without labels | S3: on families 10h–16h the value is a control temperature on an arbitrary scale, not a die temperature. | Experimental, labelled `Tctl` |
+| `k10temp` without labels | S3: on families 10h–16h the value is a control temperature on an arbitrary scale, not a die temperature. The name, the absence of labels and the clamping are lead-only (S5). No observation on hardware. | Experimental, labelled `Tctl` |
 | `Tccd` channels | Owned by the Vermeer draft, blocked on per-read validity. | Not this document |
 
 ## Register map (facts)
