@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: shm11C3/review-orchestrator
-          ref: b5143ecf37086acbf96126674ab628431cfef449 # shm11C3/review-orchestrator#73
+          ref: 9183df3d9ad3d751f9c78df71c78eec36ca77fa7 # shm11C3/review-orchestrator#73
           path: review-orchestrator
           persist-credentials: false
 
