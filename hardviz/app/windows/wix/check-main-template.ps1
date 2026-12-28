@@ -1,6 +1,9 @@
 #!/usr/bin/env pwsh
-# Assert that main.wxs is still the pinned Tauri CLI's own MSI template minus
-# the Start menu shortcut icon, and that a built MSI carries the result.
+# Assert that main.wxs is still the installed Tauri CLI's own MSI template minus
+# the Start menu shortcut icon, and that a built MSI carries the result. Run it
+# from the repository root with the CLI that built the MSI: the Windows
+# installers use a different version than package.json
+# (.github/actions/setup-windows-tauri-cli).
 #
 # Taskbar pins copy the shortcut's icon path. Upstream points it at
 # Installer\{ProductCode}\ProductIcon, which every upgrade deletes, so existing
@@ -15,16 +18,17 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Join-Path $PSScriptRoot "../../../.."
-$cliVersion = (Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json).devDependencies."@tauri-apps/cli"
+# npx wrappers may print lines of their own.
+$cliVersion = npx --no-install tauri --version | ForEach-Object { if ($_ -cmatch "^tauri-cli (\d+\.\d+\.\d+\S*)$") { $Matches[1] } }
+if (@($cliVersion).Count -ne 1) { throw "Cannot read the installed Tauri CLI version" }
 $upstreamUrl = "https://raw.githubusercontent.com/tauri-apps/tauri/tauri-cli-v$cliVersion/crates/tauri-bundler/src/bundle/windows/msi/main.wxs"
 $upstream = (Invoke-WebRequest -Uri $upstreamUrl -MaximumRetryCount 3 -RetryIntervalSec 5).Content.TrimEnd() -split "\r?\n"
 $expected = @($upstream | Where-Object { $_ -cnotmatch '^\s*Icon="ProductIcon"\s*$' })
 $actual = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "main.wxs") | Where-Object { $_ -cnotmatch '^\s*<!-- HardwareVisualizer: ' })
 
-$difference = @(Compare-Object $expected $actual -CaseSensitive)
-if ($difference.Count -gt 0) {
-  $difference | Format-Table -AutoSize -Wrap | Out-String | Write-Host
+# Order matters too: the last matching RegistrySearch wins.
+if (($expected -join "`n") -cne ($actual -join "`n")) {
+  Compare-Object $expected $actual -CaseSensitive -SyncWindow 5 | Format-Table -AutoSize -Wrap | Out-String | Write-Host
   throw "main.wxs differs from the Tauri CLI $cliVersion template; port the upstream changes from $upstreamUrl"
 }
 

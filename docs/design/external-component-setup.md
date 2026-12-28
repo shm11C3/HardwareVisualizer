@@ -298,7 +298,7 @@ installed and its fallbacks unchanged.
   `hardviz/app/windows/wix/check-external-component-setup.ps1`, which sits next
   to the fragment it checks. The MSI template is a copy of Tauri's
   (`hardviz/app/windows/wix/main.wxs`); `check-main-template.ps1` fails when it
-  drifts from the pinned Tauri CLI. The interactive
+  drifts from the Tauri CLI that builds the installer. The interactive
   behaviour needs a manual run on Windows whenever the Tauri bundler templates
   change: the dialog appears pre-selected, opting out runs nothing, the MSI
   setup runs without a second prompt, silent installs run nothing, and a
