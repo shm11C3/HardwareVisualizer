@@ -7,9 +7,11 @@
 | Scope | Experimental, read-only GPU power, fan speed (RPM and percent), hotspot temperature and memory temperature of discrete AMD GPUs on Windows, from the PMLog snapshot of the driver-installed AMD Display Library (ADL). Integrated GPUs, limits, fan control, every ADL set call and the ADL shared-memory log session are out of scope. |
 | Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan), [#2981](https://github.com/shm11C3/HardwareVisualizer/issues/2981) (hotspot and memory) |
 
-The application already takes this snapshot for clocks, usage and
-temperatures. This document adds the meaning of further entries in the
-same snapshot, so no new driver call is needed.
+The application already uses this call for clocks, usage and temperatures,
+but only for some adapters: at Overdrive level 8 or above, or when an
+older ADL query gave no answer. This document adds the meaning of further
+entries. It also requires the snapshot for every admitted adapter, because
+an adapter below level 8 would otherwise never have one.
 
 ## Sources
 
@@ -63,8 +65,12 @@ selected by its sensor identifier as a zero-based index (S1).
 
 ## Read procedure and decode
 
-1. Take one snapshot per adapter and sampling cycle, and decode every
-   channel from it. Do not call the driver again for these channels.
+1. Take one snapshot per admitted adapter and sampling cycle, whatever its
+   Overdrive level, and decode every channel of this document from it.
+   Where the clock, usage or temperature path needs a snapshot in the same
+   cycle, share this one. The Overdrive level never gates these channels:
+   the supported field of each entry does. How the existing paths choose
+   between PMLog and the older queries does not change.
 2. If the call fails, every channel of that adapter is Unavailable for
    the cycle. Do not reuse an earlier value.
 3. An entry whose supported field is 0 is Unsupported on that GPU. Its
