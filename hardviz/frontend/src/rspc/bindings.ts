@@ -2917,11 +2917,13 @@ export type WorkloadMetricSummary_Serialize = {
 /**  One Workload Period (#3162): archived minutes in which the processes of one name kept the CPU or GPU busy, observed at minute resolution rather than a record of when a program ran. `start` and `end` are RFC 3339 instants; the process usages are summed over the archived processes of the name, so they can be lower than the real use; `gpu_usage_recorded` is false when per-process GPU usage was not recorded for the whole period. */
 export type WorkloadPeriod = WorkloadPeriod_Serialize | WorkloadPeriod_Deserialize;
 
-/**  What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU, about one of its `logical_processors`, or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes. */
+/**  What makes a stretch of minutes a Workload Period, so the screen can state the rule it applied: a minute counts once the processes of one name together use `cpu_percent` of the whole CPU, about one of its `logical_processors`, or `gpu_percent` GPU, quiet gaps of up to `max_gap_minutes` are joined, and a period holds at least `min_high_load_minutes` such minutes, or one minute at `heavy_cpu_percent` or `heavy_gpu_percent`. */
 export type WorkloadPeriodRule = {
 	cpu_percent: number,
 	logical_processors: number,
 	gpu_percent: number | null,
+	heavy_cpu_percent: number,
+	heavy_gpu_percent: number,
 	max_gap_minutes: number,
 	min_high_load_minutes: number,
 };

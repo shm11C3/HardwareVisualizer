@@ -6,6 +6,7 @@ import {
   formatWorkloadValue,
   groupWorkloadApplications,
   resolveWorkloadGpuName,
+  snapshotRange,
   summarizeWorkloadMetric,
   totalHighLoadMinutes,
   type WorkloadApplication,
@@ -27,6 +28,24 @@ const names = (list: WorkloadApplication[]) =>
   list.map((app) => app.processName);
 
 describe("workloadPeriod", () => {
+  it("opens a short period with the minutes around it, a longer one as it is", () => {
+    expect(
+      snapshotRange({
+        start: "2026-12-20T12:00:00.250Z",
+        end: "2026-12-20T12:01:00.250Z",
+      }),
+    ).toEqual({
+      start: "2026-12-20T11:55:00.250Z",
+      end: "2026-12-20T12:06:00.250Z",
+    });
+
+    const fiveMinutes = {
+      start: "2026-12-20T12:00:00.250Z",
+      end: "2026-12-20T12:05:00.250Z",
+    };
+    expect(snapshotRange(fiveMinutes)).toEqual(fiveMinutes);
+  });
+
   it("orders applications by their latest activity by default", () => {
     expect(
       names(groupWorkloadApplications(periods(), defaultWorkloadSort, null)),

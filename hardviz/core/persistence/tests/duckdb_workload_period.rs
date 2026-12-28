@@ -274,6 +274,30 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
 }
 
 #[tokio::test]
+async fn a_benchmark_that_ends_within_a_minute_is_a_period() {
+  let directory = tempfile::tempdir().unwrap();
+  let database = open_database(directory.path()).await;
+  write_minute(
+    &database,
+    0,
+    vec![process(100, "benchmark", 60.0), process(7, "updater", 12.0)],
+    Vec::new(),
+    60.0,
+  )
+  .await;
+
+  let periods = select(&database).await;
+
+  // The updater's one minute is high load but not heavy.
+  assert_eq!(periods.periods.len(), 1);
+  let benchmark = &periods.periods[0];
+  assert_eq!(benchmark.process_name, "benchmark");
+  assert_eq!((benchmark.start, benchmark.end), (minute(-1), minute(0)));
+  assert_eq!(benchmark.system.cpu_temperature.recorded_minutes, 1);
+  database.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_gpu_collection_outage_is_not_read_as_zero_gpu() {
   let directory = tempfile::tempdir().unwrap();
   let database = open_database(directory.path()).await;

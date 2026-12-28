@@ -196,6 +196,8 @@ const WorkloadPeriodsView = ({
           {t("pages.insights.workload.rule", {
             cpu: rule.cpu_percent.toFixed(1),
             gpu: rule.gpu_percent,
+            heavyCpu: Math.round(rule.heavy_cpu_percent),
+            heavyGpu: Math.round(rule.heavy_gpu_percent),
             minutes: rule.min_high_load_minutes,
             gap: rule.max_gap_minutes,
           })}
