@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | The driver-installed NVML library loads through the application's existing restricted path (`nvml.dll` from the Windows system directory; the Linux provider's existing library) and initializes | mechanism: the driver provides this interface | Existing application policy |
 | The device handle is resolved from the PCI address of the GPU the application already lists | mechanism: attributes each reading to the right GPU | Existing application policy |
-| Linux: the PCI device's `power/runtime_status` is `active` | safety: a query must not wake a sleeping GPU | Existing application policy |
+| Linux: the GPU passes the provider's existing runtime-power check, unchanged. A GPU listed through DRM is skipped while `power/runtime_status` is `suspended` or `suspending`; a GPU found only on the PCI bus must report `active` | safety: a query must not wake a sleeping GPU | Existing application policy |
 | The needed function is exported by the library | mechanism, per channel: older drivers lack newer functions | S1 (result code 13) |
 | The call returns success (0) | mechanism, per channel | S1 |
 
