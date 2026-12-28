@@ -128,4 +128,19 @@ describe("activityDay", () => {
     expect(workloadDriver(period(1), rule)).toBe("cpu");
     expect(workloadDriver(period(60), rule)).toBe("gpu");
   });
+
+  it("does not let GPU usage under the rule outweigh one busy CPU thread", () => {
+    const using = (cpu: number, gpu: number): WorkloadPeriod => ({
+      ...periods[0],
+      high_load_minutes: 60,
+      process_cpu_usage: { avg: cpu, max: 7, recorded_minutes: 60 },
+      process_gpu_usage: { avg: gpu, max: gpu, recorded_minutes: 60 },
+    });
+
+    expect(workloadDriver(using(6.25, 10), rule)).toBe("cpu");
+    // The GPU meets the rule too, and is used more.
+    expect(workloadDriver(using(6.25, 40), rule)).toBe("gpu");
+    // The CPU only touched the rule; its average does not meet it.
+    expect(workloadDriver(using(3, 18), rule)).toBe("gpu");
+  });
 });
