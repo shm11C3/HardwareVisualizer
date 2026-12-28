@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | The hwmon directory belongs to the PCI device of a GPU the application already lists | mechanism: attributes the reading to the right GPU | S1 |
 | The hwmon `name` is `amdgpu`, `i915` or `xe`; a per-engine name such as `i915_gtN` is not accepted | mechanism: selects the channel meaning | S3; `amdgpu` and `xe` S5 (lead-only) |
-| The PCI device's `power/runtime_status` is `active`, checked immediately before the reads | safety: a read can wake a suspended GPU | S1; S5 (lead-only) |
+| The PCI device's `power/runtime_status` is `active`, or `unsupported` (runtime power management is disabled), checked immediately before the reads | safety: a read can wake a suspended GPU | S1; S5 (lead-only) |
 | The GPU is discrete under the application's existing classification | mechanism: on an APU the power value includes the CPU | S2 |
 | The attribute exists and, for `amdgpu` temperatures, its label matches | mechanism, per channel | S2–S4; labels S5 (lead-only) |
 
