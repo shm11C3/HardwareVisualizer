@@ -15,7 +15,7 @@
 | S2 | Linux v7.4-rc2 AMDGPU documentation, [GPU power/thermal controls and monitoring](https://docs.kernel.org/gpu/amdgpu/thermal.html), section HWMON Interfaces (its text is maintained in `drivers/gpu/drm/amd/pm/amdgpu_pm.c`) | Primary: published driver interface |
 | S3 | Linux v7.4-rc2 [`i915` hwmon ABI](https://github.com/torvalds/linux/blob/v7.4-rc2/Documentation/ABI/testing/sysfs-driver-intel-i915-hwmon) | Primary: published driver interface |
 | S4 | Linux v7.4-rc2 [`xe` hwmon ABI](https://github.com/torvalds/linux/blob/v7.4-rc2/Documentation/ABI/testing/sysfs-driver-intel-xe-hwmon) | Primary: published driver interface |
-| S5 | Linux `amdgpu`, `i915` and `xe` hwmon sources, v7.4-rc2, and `amdgpu` at v6.1, v6.6 and v6.13 | **lead-only (copyleft)**: label strings, runtime-power behavior of a read, version differences |
+| S5 | Linux `amdgpu`, `i915` and `xe` hwmon sources, v7.4-rc2, and `amdgpu` at v6.1, v6.6 and v6.13 | **lead-only (copyleft)**: label strings, hwmon directory only on discrete Intel GPUs, runtime-power behavior of a read, version differences |
 
 ## Detection
 
@@ -24,15 +24,16 @@
 | The hwmon directory belongs to the PCI device of a GPU the application already lists | mechanism: attributes the reading to the right GPU | S1 |
 | The hwmon `name` is `amdgpu`, `i915` or `xe`; a per-engine name such as `i915_gtN` is not accepted | mechanism: selects the channel meaning | S3; `amdgpu` and `xe` S5 (lead-only) |
 | The PCI device's `power/runtime_status` is `active`, or `unsupported` (runtime power management is disabled), checked immediately before the reads | safety: a read can wake a suspended GPU | S1; S5 (lead-only) |
-| The GPU is discrete under the application's existing classification | mechanism: on an APU the power value includes the CPU | S2 |
+| `amdgpu`: `freq2_input` exists and `in1_input` does not. The memory clock is documented for discrete GPUs only and the northbridge voltage for APUs only | mechanism: on an APU the power value includes the CPU | S2 |
+| `i915` and `xe`: the accepted hwmon directory exists. The drivers create it for discrete GPUs only, so its presence identifies a discrete GPU | mechanism: excludes integrated GPUs | S5 (lead-only) |
 | The attribute exists and, for `amdgpu` temperatures, its label matches | mechanism, per channel | S2–S4; labels S5 (lead-only) |
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; the hwmon name, the labels, `power1_input` version presence and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
-| `i915` package temperature, fan and energy | S3 covers the hwmon name, meaning and units; wake behavior is lead-only (S5). No observation on hardware. | Experimental |
-| `xe` package and memory temperature, fans and energy | S4 covers meaning and units; the hwmon name and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
-| Integrated GPUs | S2: APU power includes the CPU. | Unsupported |
+| `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; the hwmon name, the labels, the server APU exception in Quirks, `power1_input` version presence and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
+| `i915` package temperature, fan and energy | S3 covers the hwmon name, meaning and units; the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
+| `xe` package and memory temperature, fans and energy | S4 covers meaning and units; the hwmon name, the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
+| Integrated GPUs | S2: APU power includes the CPU. Intel integrated GPUs have no such hwmon directory (S5, lead-only). | Unsupported |
 
 ## Register map (facts)
 
@@ -55,7 +56,10 @@
 ## Read procedure and decode
 
 1. Resolve the hwmon directory from the GPU's PCI device. The `hwmonN`
-   number is not stable and is never an identity.
+   number is not stable and is never an identity. Apply the discrete GPU
+   gates by the presence of the named files only, without reading them.
+   Do not use the displayed GPU name: the application currently names
+   every Intel GPU on Linux as integrated.
 2. Read `power/runtime_status`. Unless it is `active`, read nothing from
    hwmon in this cycle and mark the channels Unavailable (Inactive GPU).
    If the state is `unsupported`, runtime power management is disabled
@@ -87,6 +91,9 @@
 
 ## Quirks
 
+- Some AMD server APUs expose `freq2_input` and no `in1_input` (S5,
+  lead-only), so the gate admits them as discrete. Their power value
+  includes the CPU (S2).
 - `amdgpu` junction and memory temperatures exist only on SOC15 discrete
   GPUs (S2).
 - Before v6.13 an `amdgpu` read resumes a suspended GPU. From v6.13 the
