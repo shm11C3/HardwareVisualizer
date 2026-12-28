@@ -27,6 +27,7 @@
         "type": "downloadBootstrapper"
       },
       "wix": {
+        "template": "windows/wix/main.wxs",
         "fragmentPaths": [
           "windows/wix/external-component-setup.wxs",
           "windows/wix/sensor-service.wxs"
