@@ -3,7 +3,7 @@
 
 use gpui::{App, Pixels, Window, px};
 
-use crate::settings::Settings;
+use crate::view_state::ViewState;
 
 const MENU_CLOSED: f32 = 64.;
 const MENU_OPEN: f32 = 232.;
@@ -41,7 +41,7 @@ pub fn menu_may_open(window: &Window) -> bool {
 }
 
 pub fn is_menu_open(window: &Window, cx: &App) -> bool {
-  menu_may_open(window) && Settings::get(cx).values().menu_expanded
+  menu_may_open(window) && ViewState::get(cx).menu_open
 }
 
 pub fn menu_width(window: &Window, cx: &App) -> Pixels {

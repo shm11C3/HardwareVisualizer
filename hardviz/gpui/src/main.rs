@@ -17,6 +17,7 @@ mod plural;
 mod settings;
 mod theme;
 mod ui;
+mod view_state;
 mod views;
 
 use std::{
@@ -43,8 +44,9 @@ use crate::{
   i18n::{Language, Text},
   instance::Launch,
   live::Live,
-  settings::{Placement, Settings},
+  settings::Settings,
   ui::icon::Assets,
+  view_state::{Placement, ViewState},
   views::{
     notice::{Notice, Unconverted},
     shell::{self, Shell},
@@ -106,6 +108,8 @@ fn default_data_directory() -> Option<PathBuf> {
 struct Started {
   backend: Arc<Backend>,
   settings: Settings,
+  /// `None` in demo mode, which saves nothing.
+  view_state_file: Option<PathBuf>,
   receiver: Receiver<Arc<MetricsSnapshot>>,
   /// Held until the database is closed.
   _lock: Option<File>,
@@ -133,6 +137,7 @@ fn start(
     return Ok(Start::Ready(Started {
       backend: Arc::new(backend),
       settings: Settings::in_memory(),
+      view_state_file: None,
       receiver,
       _lock: None,
     }));
@@ -162,6 +167,7 @@ fn start(
   Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,
+    view_state_file: Some(directory.join("store.json")),
     receiver,
     _lock: Some(lock),
   }))
@@ -271,6 +277,7 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
   let Started {
     backend,
     settings,
+    view_state_file,
     receiver,
     _lock,
   } = started;
@@ -285,11 +292,12 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
     })
     .detach();
     prepare(settings, cx);
+    ViewState::load(view_state_file, cx);
     cx.set_global(shared);
     shell::bind_keys(cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
-    let bounds = window_bounds(Settings::get(cx).values().window, cx);
+    let bounds = window_bounds(ViewState::get(cx).window, cx);
     open(
       window_options(bounds),
       shown_again,

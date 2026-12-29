@@ -17,7 +17,7 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{
   backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, StorageHealth},
-  settings::Settings,
+  view_state::ViewState,
 };
 
 /// Samples across a live chart, one per second.
@@ -181,7 +181,7 @@ impl Live {
     });
     Self {
       _snapshots: snapshots,
-      selected_gpu: Settings::get(cx).values().selected_gpu.clone(),
+      selected_gpu: ViewState::get(cx).selected_gpu.clone(),
       ..Self::empty()
     }
   }
@@ -245,9 +245,8 @@ impl Live {
   }
 
   pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
-    Settings::update(cx, |values| values.selected_gpu = Some(id));
-    // What was saved, which is the old choice when saving failed.
-    self.selected_gpu = Settings::get(cx).values().selected_gpu.clone();
+    self.selected_gpu = Some(id.clone());
+    ViewState::update(cx, |state| state.selected_gpu = Some(id));
     cx.notify();
   }
 

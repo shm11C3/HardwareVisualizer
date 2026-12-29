@@ -6,6 +6,7 @@ use gpui::{
   px,
 };
 use gpui_component::tooltip::Tooltip;
+use serde::{Deserialize, Serialize};
 
 use super::{
   insights::Insights, performance::Performance, settings::SettingsView,
@@ -14,12 +15,12 @@ use super::{
 use crate::{
   i18n::{Text, t},
   live::{Inventory, Live},
-  settings::{Placement, Settings},
   theme::Palette,
   ui::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
   },
+  view_state::{Placement, ViewState},
 };
 
 actions!(
@@ -32,9 +33,13 @@ actions!(
   ]
 );
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Saved under the names 1.x uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Screen {
+  #[default]
   Performance,
+  #[serde(rename = "systemSpecifications")]
   Specifications,
   Insights,
   Settings,
@@ -85,7 +90,7 @@ fn remember_placement(window: &Window, cx: &mut App) {
     height: bounds.size.height.as_f32(),
     maximized,
   };
-  Settings::update(cx, |values| values.window = Some(placement));
+  ViewState::update(cx, |state| state.window = Some(placement));
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -137,7 +142,7 @@ impl Shell {
     });
 
     let shell = Self {
-      screen: Screen::Performance,
+      screen: ViewState::get(cx).screen,
       focus,
       live,
       inventory,
@@ -155,6 +160,7 @@ impl Shell {
       return;
     }
     self.screen = screen;
+    ViewState::update(cx, |state| state.screen = screen);
     self.sync_visibility(window, cx);
     cx.notify();
   }
@@ -252,7 +258,7 @@ impl Shell {
       .focus_visible(|style| style.border_1().border_color(palette.foreground))
       .tooltip(move |window, cx| Tooltip::new(toggle_label).build(window, cx))
       .on_click(|_, _, cx| {
-        Settings::update(cx, |values| values.menu_expanded = !values.menu_expanded);
+        ViewState::update(cx, |state| state.menu_open = !state.menu_open);
       })
       .child(icon(toggle, px(16.), palette.foreground));
 

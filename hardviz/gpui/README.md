@@ -35,8 +35,8 @@ To look at real history, close the installed app and copy `hv-database.duckdb`,
 folder, then pass that folder. Without `settings.json`, history older than a year is deleted at
 startup, and Storage Health lists each drive twice.
 
-`settings.json` has the format of 1.x. The app reads the settings it has a use for, and writes only
-the ones that are changed.
+`settings.json` and `store.json` (the open screen, the side menu, the chosen GPU and the window) have
+the format of 1.x. The app reads the values it has a use for, and writes only the ones that change.
 
 It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
 22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
