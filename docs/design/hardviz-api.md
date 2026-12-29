@@ -205,8 +205,9 @@ stream has ids such as a Windows device instance path, and the archive selects
 by name.
 
 - Results do not contain internal ids. They change with the driver path and
-  describe the machine more than a client needs. The application gives each GPU a
-  short id such as `gpu-1`, valid until it restarts.
+  describe the machine more than a client needs. In the current values, the
+  application gives each GPU a short id such as `gpu-1`, valid until it restarts.
+  `inventory` has no ids, because a client would join the two by them.
 - Every GPU also has its name. History is keyed by that name. When two GPUs share
   one name, the answer says that their history is combined.
 - `inventory` and `current` are not joined for the client. Their GPUs match only

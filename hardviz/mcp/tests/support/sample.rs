@@ -92,7 +92,6 @@ impl QueryService for Sample {
                 slot_count: Some(4),
             }),
             gpus: vec![Gpu {
-                id: "gpu-1".into(),
                 name: Name::new(GPU_NAME),
                 vendor: Some(Name::new("Sample")),
                 dedicated_memory_bytes: Some(12_884_901_888),

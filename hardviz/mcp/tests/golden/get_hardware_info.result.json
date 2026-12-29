@@ -14,7 +14,6 @@
   "gpus": [
     {
       "dedicated_memory_bytes": 12884901888,
-      "id": "gpu-1",
       "name": "Sample Graphics 9000",
       "vendor": "Sample"
     }

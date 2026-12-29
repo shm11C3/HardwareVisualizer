@@ -285,9 +285,8 @@ pub struct Memory {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub struct Gpu {
-    /// Short id such as "gpu-1", valid until HardwareVisualizer restarts. It is
-    /// the same id as in the current readings.
-    pub id: String,
+    /// The current readings of a GPU match this entry only if the name occurs
+    /// once here and once there. GPUs with the same name cannot be told apart.
     pub name: Name,
     pub vendor: Option<Name>,
     pub dedicated_memory_bytes: Option<u64>,

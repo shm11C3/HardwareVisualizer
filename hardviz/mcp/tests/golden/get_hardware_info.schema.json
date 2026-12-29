@@ -62,11 +62,8 @@
               "minimum": 0,
               "type": ["integer", "null"]
             },
-            "id": {
-              "description": "Short id such as \"gpu-1\", valid until HardwareVisualizer restarts. It is\nthe same id as in the current readings.",
-              "type": "string"
-            },
             "name": {
+              "description": "The current readings of a GPU match this entry only if the name occurs\nonce here and once there. GPUs with the same name cannot be told apart.",
               "maxLength": 128,
               "type": "string"
             },
@@ -75,7 +72,7 @@
               "type": ["string", "null"]
             }
           },
-          "required": ["id", "name", "vendor", "dedicated_memory_bytes"],
+          "required": ["name", "vendor", "dedicated_memory_bytes"],
           "type": "object"
         },
         "type": "array"
