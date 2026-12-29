@@ -80,10 +80,16 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
   let detected = listed
     .iter()
     .flatten()
-    .map(|device| DetectedDrive {
-      device_path: device.device_path.clone(),
-      serial_number: device.serial_number.clone(),
-      can_report_health: device_io::can_report_health(&device.device_path),
+    .map(|device| {
+      let descriptor = device_io::device_descriptor(&device.device_path);
+      DetectedDrive {
+        device_path: device.device_path.clone(),
+        serial_number: device.serial_number.clone(),
+        bus_name: descriptor
+          .and_then(|descriptor| u16::try_from(descriptor.BusType.0).ok())
+          .map(bus_type_name),
+        can_report_health: device_io::can_report_health(descriptor.as_ref()),
+      }
     })
     .collect::<Vec<_>>();
   let devices = device_io::devices_or_fallback(listed);
@@ -101,6 +107,8 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
 struct DetectedDrive {
   device_path: String,
   serial_number: Option<String>,
+  /// `None` when the drive did not answer the bus query.
+  bus_name: Option<&'static str>,
   /// False for drives such as USB sticks and virtual disks. Leaving one unread
   /// does not run the slower sources.
   can_report_health: bool,
@@ -135,13 +143,23 @@ impl DriveCollection<'_> {
     match collect_from_source(label, &mut source) {
       Ok(disks) if self.disks.is_empty() => self.disks = disks,
       Ok(disks) => {
-        for disk in disks {
-          if self
+        for mut disk in disks {
+          let Some(drive) = self
             .find_detected(&disk)
-            .is_some_and(|drive| self.is_unread(drive))
-          {
-            self.disks.push(disk);
+            .filter(|drive| self.is_unread(drive))
+          else {
+            continue;
+          };
+          // The history id is made from the protocol and the serial number.
+          // Each source names the protocol of one drive differently, so take
+          // both from Windows.
+          if let Some(bus_name) = drive.bus_name {
+            disk.protocol = Some(bus_name.to_string());
           }
+          if drive.serial_number.is_some() {
+            disk.serial_number.clone_from(&drive.serial_number);
+          }
+          self.disks.push(disk);
         }
       }
       Err(detail) => {
@@ -596,7 +614,7 @@ fn query_storage_management_cim_info() -> Result<Vec<SmartDiskInfo>, String> {
             (None, None) => None,
           }
         });
-        let protocol = disk.bus_type.map(cim_bus_type_name);
+        let protocol = disk.bus_type.map(bus_type_name);
 
         SmartDiskInfo {
           device_name: trimmed(disk.friendly_name.as_deref())
@@ -646,7 +664,8 @@ fn cim_health_status(value: Option<u16>) -> SmartHealthStatus {
   }
 }
 
-fn cim_bus_type_name(value: u16) -> &'static str {
+/// Names a bus type. MSFT_PhysicalDisk and STORAGE_BUS_TYPE share the values.
+fn bus_type_name(value: u16) -> &'static str {
   match value {
     1 => "SCSI",
     2 => "ATAPI",
@@ -809,6 +828,8 @@ fn trimmed(value: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
+  use crate::storage_health::storage_device_id;
   use std::cell::RefCell;
 
   fn smart_disk(device_name: &str) -> SmartDiskInfo {
@@ -952,6 +973,7 @@ mod tests {
     DetectedDrive {
       device_path: path.to_string(),
       serial_number: Some(serial.to_string()),
+      bus_name: None,
       can_report_health: true,
     }
   }
@@ -961,7 +983,10 @@ mod tests {
   }
 
   fn sata_drive() -> DetectedDrive {
-    detected(r"\\.\PHYSICALDRIVE1", SATA_SERIAL)
+    DetectedDrive {
+      bus_name: Some("SATA"),
+      ..detected(r"\\.\PHYSICALDRIVE1", SATA_SERIAL)
+    }
   }
 
   fn usb_drive() -> DetectedDrive {
@@ -1102,6 +1127,47 @@ mod tests {
       device_names(&outcome),
       [r"\\.\PHYSICALDRIVE0", "Example SATA"]
     );
+  }
+
+  #[test]
+  fn filled_drive_keeps_one_history_id_whichever_source_reads_it() {
+    let nvme = Ok(vec![nvme_from_device_io()]);
+    let sata = |device_name: &str, serial: &str, protocol: &str| {
+      Ok(vec![SmartDiskInfo {
+        protocol: Some(protocol.to_string()),
+        ..reported(device_name, serial)
+      }])
+    };
+    let answers = [
+      [
+        nvme.clone(),
+        sata(r"\\.\PHYSICALDRIVE1", SATA_SERIAL, "IDE"),
+        unavailable(),
+        unavailable(),
+      ],
+      [
+        nvme.clone(),
+        unavailable(),
+        sata("/dev/sdb", "SATA-SERIAL", "ATA"),
+        unavailable(),
+      ],
+      [
+        nvme,
+        unavailable(),
+        unavailable(),
+        sata("Example SATA", SATA_SERIAL, "SATA"),
+      ],
+    ];
+
+    let ids = answers.map(|answers| {
+      let (_, outcome) = collect_answers(&[nvme_drive(), sata_drive()], answers);
+      let disks = outcome.disks.expect("both drives should be read");
+      assert_eq!(disks.len(), 2);
+      storage_device_id(&disks[1], &[0x42; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES])
+    });
+
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[1], ids[2]);
   }
 
   #[test]

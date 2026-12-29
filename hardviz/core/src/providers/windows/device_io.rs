@@ -271,15 +271,19 @@ fn collect_from_devices<R: NvmeHealthLogReader>(
   }
 }
 
+/// The bus type and removable flag of a drive, or `None` when it does not answer.
+pub(crate) fn device_descriptor(device_path: &str) -> Option<STORAGE_DEVICE_DESCRIPTOR> {
+  let handle = StorageHandle::open(device_path).ok()?;
+  query_device_descriptor(handle.raw()).ok()
+}
+
 /// Whether a Storage Health source is expected to read this drive. A drive
 /// that does not answer the query counts as one, so an internal drive is not
 /// skipped by mistake.
-pub(crate) fn can_report_health(device_path: &str) -> bool {
-  StorageHandle::open(device_path)
-    .and_then(|handle| query_device_descriptor(handle.raw()))
-    .map_or(true, |descriptor| {
-      descriptor.RemovableMedia == 0 && bus_can_report_health(descriptor.BusType)
-    })
+pub(crate) fn can_report_health(descriptor: Option<&STORAGE_DEVICE_DESCRIPTOR>) -> bool {
+  descriptor.is_none_or(|descriptor| {
+    descriptor.RemovableMedia == 0 && bus_can_report_health(descriptor.BusType)
+  })
 }
 
 fn bus_can_report_health(bus_type: STORAGE_BUS_TYPE) -> bool {
