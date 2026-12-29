@@ -51,18 +51,18 @@ minimised and tray states have not been measured.
    analytics reports how many installations are still on SQLite
    ([ADR 0028](0028-opt-in-product-analytics.md)). The maintainer decides from
    that share when conversion becomes required, when the bridge release ships and
-   when the updater offers v2.0.0. These steps are on hold until then. ADR 0025
-   removes SQLite in v2.0.0, so if too many installations remain in January, the
-   date of v2.0.0 is part of the same decision.
+   when v2.0.0 ships. The updater offers v2.0.0 from its release. January is a
+   target: the date may move for the share, a missing feature or a platform.
 
    The share does not replace the safeguards. The updater offers 2.x only from
    the bridge release, and only when nothing is left to convert. A v2.0.0
    installed by hand or by a package manager over unconverted history stops and
    changes nothing. All preconditions in ADR 0025 still have to be met first.
-6. **Each platform switches when it passes the release gates** in the tracking
-   issue. Until then it stays on the bridge release. A serious fix for users
-   who still wait for 2.x ships as a later 1.x release, which then becomes the
-   bridge release.
+6. **Windows, macOS on Apple Silicon and Linux switch together**, when all three
+   pass the release gates in the tracking issue. Intel Macs are no longer
+   supported. They and systems below the new minimum stay on the bridge release.
+   A serious fix before v2.0.0 ships as a later 1.x release, which then becomes
+   the bridge release.
 7. **GPUI and its component library are pinned to exact versions** and upgraded
    as planned work. GPUI is pre-1.0 and allows breaking changes in any release.
 
@@ -87,12 +87,12 @@ Tauri supplies more than the window. These parts need an owner before v2.0.0:
 
 ## Alternatives
 
-| Alternative                                            | Why not selected                                                                                                                                                         |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Keep Tauri and React                                   | It keeps the two languages, the generated bindings and the WebView handling. It remains the fallback: if a platform does not pass its gates, that platform stays on 1.x. |
-| Ship the GPUI interface in a 1.x release               | The SQLite conversion screens would have to be written again in GPUI, only to be removed in v2.0.0.                                                                      |
-| Ship both interfaces and let the user choose           | Every feature would be written and tested twice, and both would have to share one database owner.                                                                        |
-| Replace the screens one at a time inside the Tauri app | The GPUI screens would need a window of their own beside the WebView, so users would meet two interfaces during the change.                                              |
+| Alternative                                            | Why not selected                                                                                                                         |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep Tauri and React                                   | It keeps the two languages, the generated bindings and the WebView handling. It remains the fallback if the release gates cannot be met. |
+| Ship the GPUI interface in a 1.x release               | The SQLite conversion screens would have to be written again in GPUI, only to be removed in v2.0.0.                                      |
+| Ship both interfaces and let the user choose           | Every feature would be written and tested twice, and both would have to share one database owner.                                        |
+| Replace the screens one at a time inside the Tauri app | The GPUI screens would need a window of their own beside the WebView, so users would meet two interfaces during the change.              |
 
 ## Consequences
 

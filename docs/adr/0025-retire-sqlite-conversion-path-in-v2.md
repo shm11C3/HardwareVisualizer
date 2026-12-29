@@ -38,13 +38,13 @@ again until the required step ships.
 
 Amended by [ADR 0038](0038-replace-tauri-and-react-with-gpui.md) (2026-12-29):
 the six-month window in Decision 3 no longer applies, and v2.0.0 is planned for
-January 2027. The window was measured in time because adoption could not be
-measured. That has changed: since v1.14.0, product analytics reports which
-database an installation uses
-([ADR 0028](0028-opt-in-product-analytics.md), contract version 3). The
-maintainer decides from the share still on SQLite when conversion becomes
-required and when the bridge release and v2.0.0 ship. The required step and the
-bridge release are on hold until then.
+January 2027, a target that may move. The window was measured in time because
+adoption could not be measured. That has changed: since v1.14.0, product
+analytics reports which database an installation uses ([ADR
+0028](0028-opt-in-product-analytics.md), contract version 3). The maintainer
+decides from the share still on SQLite when conversion becomes required and when
+the bridge release and v2.0.0 ship. The required step and the bridge release are
+on hold until then.
 
 The share covers only installations on v1.14.0 or later that opted in, so older
 versions, which are the least likely to have converted, are missing from it. It
