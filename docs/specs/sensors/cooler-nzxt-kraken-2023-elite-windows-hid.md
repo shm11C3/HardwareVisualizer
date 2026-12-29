@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
-| Scope | Experimental, read-only coolant temperature, pump RPM and fan RPM for the NZXT Kraken 2023 Elite (USB `1E71:300C`) on Windows. The application opens the cooler's vendor-defined HID collection with a shared read-only handle. It sends nothing to the device and decodes the `0x75` status responses that another program's requests produce, in practice NZXT CAM. Readings exist only while such a program polls the cooler; otherwise the channels are Unavailable. Pump and fan duty are recorded but not published. Sending any output or feature report, `HidD_GetInputReport`, the WinUSB interface `MI_00`, every other NZXT identity on Windows, and the Linux paths (owned by the Kraken X53–Z53 Linux hwmon specification) are out of scope or Unsupported. |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
+| Scope | Experimental, read-only coolant temperature, pump RPM and fan RPM for the NZXT Kraken 2023 Elite (USB `1E71:300C`) on Windows. The application opens the cooler's vendor-defined HID collection with a shared read-only handle. It sends nothing to the device and decodes the `0x75` status responses that another program's requests produce, in practice NZXT CAM. Readings exist only while such a program polls the cooler; otherwise the channels are Unavailable. Pump and fan duty are recorded but not published. Sending any output or feature report, `HidD_GetInputReport`, the WinUSB interface `MI_00`, every other NZXT identity on Windows (see the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md)), and the Linux paths (owned by the Kraken X53–Z53 Linux hwmon specification) are out of scope or Unsupported. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 NZXT publishes no protocol documentation for this cooler. The meaning
@@ -20,8 +20,8 @@ This document does not change the
 [NZXT Kraken X42–X72 specification](cooler-nzxt-kraken-x42-x72.md)
 or the
 [NZXT Kraken X53–Z53 Linux hwmon specification](cooler-nzxt-kraken-x53-z53-linux-hwmon.md)
-scopes. Both still keep Windows direct HID access Unsupported for every
-identity other than the one scoped here.
+scopes. The other Kraken generations are covered on Windows by the
+[Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md).
 
 ## Sources
 
@@ -44,7 +44,8 @@ for the Windows facts below and for the observed report variant.
 | `1E71:300C` (Kraken Elite, bus-reported description; firmware revision `0201`) | Composite device. `MI_00`: vendor class `FF` on `WINUSB`. `MI_01`: HID class `03` on `HidUsb` | One collection on `MI_01`: usage page `0xFF00`, usage `0x0001`; input, output and feature report length 64 bytes; input report IDs `0x11 0x13 0xFF 0x71 0x75 0x31 0x33 0x37 0x39 0xE3`; output and feature report IDs `0x10 0x12 0xF2 0xFE 0x70 0x72 0x74 0xE2 0x30 0x32 0x36 0x38`; every value cap is 63 opaque 8-bit fields on usage page `0xFF00` | This specification, `MI_01` only. Experimental. `MI_00` is never opened. |
 | `1E71:2012` (NZXT RGB Controller) | HID class `03` on `HidUsb` | Same usage page, usage and report lengths as above; other report IDs | Unsupported: no status-report evidence. Nothing is opened. |
 | `1E71:201B` (NZXT Motherboard, the baseboard's own NZXT device) | HID class `03` on `HidUsb` | Same as `1E71:2012` | Unsupported: no status-report evidence. Nothing is opened. |
-| Every other NZXT identity on Windows, including `1E71:170E`, `2007`, `2014`, `3008`, `300E`, `3012`, `3014` | Not captured | Not captured | Unsupported. Follow-up per identity: needs its own Windows capture equal to E1. |
+| `1E71:170E`, `2007`, `2014`, `3008`, `300E`, `3012`, `3014` | Not captured | Not captured | Not this document: [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). |
+| Every other NZXT identity on Windows | Not captured | Not captured | Unsupported. |
 
 The bus-reported description, the firmware revision `0201`, the board
 and the CAM version are evidence identities. They never gate a read.
@@ -364,3 +365,4 @@ at 2.342 s: `75 02`, serial, `00 00 00 00 01`, then bytes 15–26
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12-06 | Initial version. Propose Implementation-ready for one Experimental Windows scope: a passive, shared read-only open of the `1E71:300C` vendor-defined HID collection that decodes the `0x75` variant `0x02` status responses produced by another program's requests, in practice NZXT CAM, and sends nothing. Record the Windows device inventory, the observed report variant, the decode with a value cross-check against CAM (E1), the 3 s freshness and release bounds measured from the time each read was issued, the 50 ms to 3 s read-wait window that rejects reports completing at once or observed late (a queued report observed 50 ms or later can still pass, Open question 13), per-channel plausibility, the 30 s retry delay, the open-order argument and every remaining unknown as a non-blocking Open question. Duty is decoded but not published. |
+| 2 | 2026-12-29 | Point the other Kraken generations to the new Kraken Windows HID specification. The scope, gates and read procedure of `1E71:300C` are unchanged. |

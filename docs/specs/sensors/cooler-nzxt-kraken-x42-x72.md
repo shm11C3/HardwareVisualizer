@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 3 |
-| Status | Implementation-ready (rev 3) |
-| Scope | Experimental, read-only coolant temperature, fan RPM and pump RPM for the NZXT Kraken X42, X52, X62 and X72 (USB vendor `0x1E71`, product `0x170E`) through an already bound Linux `nzxt-kraken2` hwmon endpoint. Records the device's unsolicited status report and the Windows HID transport facts. Windows direct HID access, Linux `hidraw` access and every other NZXT generation are Unsupported by this revision; the Generation inventory gives each one a disposition. No fan, pump, lighting or firmware command is in scope. |
+| Revision | 4 |
+| Status | Implementation-ready (rev 4) |
+| Scope | Experimental, read-only coolant temperature, fan RPM and pump RPM for the NZXT Kraken X42, X52, X62 and X72 (USB vendor `0x1E71`, product `0x170E`) through an already bound Linux `nzxt-kraken2` hwmon endpoint. Records the device's unsolicited status report and the Windows HID transport facts. Windows is covered by the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). Linux `hidraw` access and every other NZXT generation are Unsupported by this document; the Generation inventory gives each one a disposition. No fan, pump, lighting or firmware command is in scope. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 NZXT publishes no protocol documentation for these coolers. Every
@@ -43,13 +43,13 @@ mechanism. Product names are evidence; they never select a path.
 
 | Generation | USB identity (vendor:product) | Status report mechanism | Disposition in this revision |
 | --- | --- | --- | --- |
-| Kraken X42, X52, X62, X72 | `1E71:170E` | Unsolicited input report twice a second. No host request starts or refreshes it. (S3, S5) | This specification. Linux bound hwmon: Experimental. Windows direct HID and Linux `hidraw`: Unsupported (see Detection). |
+| Kraken X42, X52, X62, X72 | `1E71:170E` | Unsolicited input report twice a second. No host request starts or refreshes it. (S3, S5) | This specification. Linux bound hwmon: Experimental. Windows: passive read in the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). Linux `hidraw`: Unsupported (see Detection). |
 | Kraken M22 | `1E71:1715` | Same product family as `1E71:170E`; the device has no pump or fan control and reports no liquid temperature. (S6) | Nothing to read. Unsupported. The `nzxt-kraken2` driver does not bind it. (S3) |
-| Kraken X53, X63, X73 | `1E71:2007`, `1E71:2014` | The device must be initialized by the host before it is monitored; the Linux driver sends initialization output reports at bind. A later hwmon read on this kind sends no output report. (S7, S9) | Unsupported. Follow-up: a separate specification for the already bound Linux `nzxt-kraken3` endpoint of this kind. Windows needs the initialization writes and is also subject to the CAM finding (S10). |
-| Kraken Z53, Z63, Z73 | `1E71:3008` | Initialization at bind, and a host status request for each status report; a stale Linux hwmon read makes the driver send that request. (S7, S9) | Unsupported. Follow-up: requires evidence that the status request leaves pump, fan, lighting and LCD state unchanged. |
-| Kraken 2023 and Kraken 2023 Elite | `1E71:300E`, `1E71:300C` | Same mechanism as the Z-series row. (S7, S9) | Linux bound hwmon: see the X53–Z53 Linux hwmon specification. Windows, `1E71:300C` only: a passive read that sends nothing and decodes the status responses to CAM's requests is specified in the Kraken 2023 Elite Windows HID specification (S16). Windows direct HID otherwise Unsupported. |
-| Kraken 2024 Elite RGB | `1E71:3012` | Same mechanism as the Z-series row; bound by `nzxt-kraken3` on `master`, not at v6.18. (S7, S9) | Unsupported. Same follow-up as the Z-series row. |
-| Kraken 2024 Plus | `1E71:3014` | Listed by liquidctl with the 2023 channel layout; not in the Linux driver. (S7, S9) | Unsupported. Same follow-up as the Z-series row. |
+| Kraken X53, X63, X73 | `1E71:2007`, `1E71:2014` | The device must be initialized by the host before it is monitored; the Linux driver sends initialization output reports at bind. A later hwmon read on this kind sends no output report. (S7, S9) | Unsupported. Follow-up: a separate specification for the already bound Linux `nzxt-kraken3` endpoint of this kind. Windows: passive read in the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). |
+| Kraken Z53, Z63, Z73 | `1E71:3008` | Initialization at bind, and a host status request for each status report; a stale Linux hwmon read makes the driver send that request. (S7, S9) | Unsupported. Follow-up: requires evidence that the status request leaves pump, fan, lighting and LCD state unchanged. Windows: passive read, without requests, in the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). |
+| Kraken 2023 and Kraken 2023 Elite | `1E71:300E`, `1E71:300C` | Same mechanism as the Z-series row. (S7, S9) | Linux bound hwmon: see the X53–Z53 Linux hwmon specification. Windows, `1E71:300C` only: a passive read that sends nothing and decodes the status responses to CAM's requests is specified in the Kraken 2023 Elite Windows HID specification (S16). Windows, `1E71:300E`: passive read in the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md). |
+| Kraken 2024 Elite RGB | `1E71:3012` | Same mechanism as the Z-series row; bound by `nzxt-kraken3` on `master`, not at v6.18. (S7, S9) | Unsupported here. Same follow-up and same Windows document as the Z-series row. |
+| Kraken 2024 Plus | `1E71:3014` | Listed by liquidctl with the 2023 channel layout; not in the Linux driver. (S7, S9) | Unsupported here. Same follow-up and same Windows document as the Z-series row. |
 | GRID+ V3 and Smart Device (V1) | `1E71:1711`, `1E71:1714` | No status reports until a host initialization request. That request makes the device detect connected fans and select each channel's DC or PWM control mode. Reports then arrive five times a second. The Linux driver is out of tree. (S8) | Unsupported: the only evidenced way to start reports changes fan control state. Follow-up under #2527 for GRID V3. |
 | Asetek-based Kraken X31, X41, X61, X40, X60 | `2433:B200`, shared with other Asetek 690LC products | Vendor USB protocol of a different manufacturer, not the NZXT HID protocol. (S8) | Outside the NZXT HID inventory of #2527. Unsupported; needs its own follow-up. |
 
@@ -76,7 +76,7 @@ excludes such a device from this scope.
 | --- | --- | --- |
 | Linux, already bound `nzxt-kraken2` hwmon endpoint on HID device `1E71:170E` | Public ABI: S1, S2. Lead-only S3: USB match, hwmon name `kraken2`, channel labels, decode of the unsolicited report into the three inputs, two-second staleness measured in jiffies and its no-data error, no output report at bind or read, `hidraw` retention and the hwmon parent. Lead-only S4: HID device name and `HID_ID` formats. Lead-only S5: twice-a-second cadence and no Get_Report answer. Lead-only S14: jiffies advance from `CLOCK_MONOTONIC`, so the staleness window excludes suspended time; the resume rule in Quirks depends on this fact together with the S3 window (the clock semantics themselves are primary S14 and S15). Independent observation S13 (kernel 6.5.3, ASUS ROG Maximus XI HERO) corroborates the USB identity with a HID-class interface, the chip name, the HID adapter, the three labels and plausible values; it is not maintainer-accepted. No maintainer-accepted hardware dump exists. | Experimental |
 | Linux `hidraw` access to `1E71:170E` | Not specified: the bound driver is the evidenced owner of the device, and raw device-node access needs permissions this scope does not assume. | Unsupported |
-| Windows direct HID read of `1E71:170E` | The transport facts are recorded below. NZXT states that CAM needs exclusive access and loses its connection when a monitoring tool grabs the device (S10); see Open questions 1–3. | Unsupported |
+| Windows direct HID read of `1E71:170E` | The transport facts are recorded below. NZXT states that CAM needs exclusive access and loses its connection when a monitoring tool grabs the device (S10); see Open questions 1–3. | Not this document: passive read in the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md) |
 | Every other NZXT generation | See the Generation inventory. | Unsupported |
 
 ## Device status report (facts)
@@ -244,10 +244,11 @@ endpoint is found again.
   after the hold start, and steps 4 and 6 exclude a suspend since
   then. The rule needs no driver internals.
 
-## Windows HID transport (facts, scope Unsupported)
+## Windows HID transport (facts)
 
-These facts are recorded for the follow-up. No Windows implementation
-is admitted by this revision.
+This document admits no Windows implementation. The passive read is
+specified in the
+[Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md).
 
 - Enumeration: obtain the HID interface class GUID with
   `HidD_GetHidGuid`, list present interfaces with `SetupDiGetClassDevs`
@@ -293,8 +294,9 @@ is admitted by this revision.
 - Linux coexistence: user-space tools keep using the `hidraw` node
   alongside the driver (S3). A tool that detaches the USB HID driver
   removes the endpoint, which this scope reports as Unavailable.
-- Windows: do not open the device. S10 makes an open handle a
-  possible cause of lost cooling control in CAM.
+- Windows: this scope opens no device. The passive read of the
+  [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md)
+  covers S10 with a shared read-only handle.
 
 ## Synthetic fixture acceptance
 
@@ -326,7 +328,8 @@ the S13 observation.
 ## Open questions
 
 1. Non-blocking for #2527 Linux hwmon scope: only the Windows scope
-   depends on it, and that scope stays Unsupported.
+   depends on it, and the [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md)
+   accepts it for an Experimental passive read.
    CAM's open mode and its failure behavior are unknown. S10 says CAM
    needs exclusive access and loses its connection when another
    program grabs the device. Unknown: the sharing mode CAM requests,
@@ -446,3 +449,4 @@ the S13 observation.
 | 1 | 2026-11-28 | Initial version. Propose Implementation-ready for the Experimental Linux `nzxt-kraken2` hwmon scope on USB `1E71:170E` only. Record the status report framing and Windows HID transport facts, keep Windows and `hidraw` access Unsupported because of the CAM exclusive-access finding, and give every NZXT generation named in #2527 a disposition. |
 | 2 | 2026-11-28 | Record that the driver's two-second staleness window excludes suspended time (S3, S14) and add the resume rule based on `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` (S15), with fixtures. The rule reads `CLOCK_BOOTTIME`, `CLOCK_MONOTONIC`, `CLOCK_BOOTTIME` after the input reads, so a suspend before or during a sample, including inside the clock reads, withholds that sample, and a pair spanning more than 50 ms is untrusted; and holds every newly observed endpoint for 3 s because no sourced fact shows a fresh driver binding. The Linux scope row names the lead-only jiffies fact (S14). Make the class-link fixture match the ownership gate: the hwmon `device` link resolves to the HID device and the class link to the hwmon child. Open questions 10 and 11 record the remaining exposure without changing the rule: a suspend after a sample's last clock read, single suspends up to just under 150 ms that the thresholds miss, and the sum of several such suspends, with a stated age bound. |
 | 3 | 2026-12-06 | Add S16, local Windows evidence for the Kraken 2023 Elite (`1E71:300C`) with CAM 4.76.9, and the specification built on it. Open questions 1–3 record what S16 answers for that identity and that they stay open for `1E71:170E`. The Kraken 2023 Elite inventory row points to the new Windows passive-read scope. No fact or scope of this document changes; Windows direct HID access to `1E71:170E` stays Unsupported. |
+| 4 | 2026-12-29 | Point Windows to the new Kraken Windows HID specification, which specifies a passive, shared read-only read for this identity and the later generations. The Linux scope, gates and read procedure are unchanged. |
