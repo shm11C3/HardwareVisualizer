@@ -46,12 +46,12 @@ twice.
 
 Each start writes a log file, in the folder 1.x uses. Files older than 90 days are deleted.
 
-| System | Folder |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\HardwareVisualizer\logs` |
-| macOS | `~/Library/Logs/HardwareVisualizer` |
-| Linux | `$XDG_DATA_HOME/HardwareVisualizer/logs`, usually in `~/.local/share` |
-| With `--data-dir` | `logs` in that folder |
+| System            | Folder                                                                |
+| ----------------- | --------------------------------------------------------------------- |
+| Windows           | `%LOCALAPPDATA%\HardwareVisualizer\logs`                              |
+| macOS             | `~/Library/Logs/HardwareVisualizer`                                   |
+| Linux             | `$XDG_DATA_HOME/HardwareVisualizer/logs`, usually in `~/.local/share` |
+| With `--data-dir` | `logs` in that folder                                                 |
 
 `RUST_LOG` changes what is logged. `--demo` logs to the terminal only.
 
