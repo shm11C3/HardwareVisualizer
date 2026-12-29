@@ -40,6 +40,9 @@ const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 struct Workers {
   monitor: Option<SystemMonitorController>,
   archive: Option<ArchiveController>,
+  /// Archive workers that were switched off and may still be writing their last
+  /// summary, which needs the database open.
+  stopping: Vec<JoinHandle<()>>,
   cooling: Option<CoolingRollupController>,
   storage: Option<StorageHealthController>,
   cleanup: Option<JoinHandle<()>>,
@@ -76,13 +79,14 @@ impl Machine {
     if has_archive {
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
-      let retention_days = settings.values().retention_days;
-      workers.cleanup = Some(runtime.spawn(async move {
-        // Days that were not rolled up yet must be read before they are deleted.
-        if first_rollup.await == Ok(true) {
-          cleanup_old_data(retention_days).await;
-        }
-      }));
+      workers.cleanup = settings.retention_days().map(|days| {
+        runtime.spawn(async move {
+          // Days that were not rolled up yet must be read before they are deleted.
+          if first_rollup.await == Ok(true) {
+            cleanup_old_data(days).await;
+          }
+        })
+      });
       workers.storage = storage_key.map(|key| {
         StorageHealthController::setup(
           runtime.clone(),
@@ -131,7 +135,8 @@ impl Machine {
         Some(Arc::clone(&self.process_gpu)),
       ));
     } else if !enabled && let Some(archive) = workers.archive.take() {
-      runtime.spawn(archive.terminate());
+      workers.stopping.retain(|task| !task.is_finished());
+      workers.stopping.push(runtime.spawn(archive.terminate()));
     }
   }
 
@@ -146,6 +151,9 @@ impl Machine {
       }
       if let Some(archive) = workers.archive {
         archive.terminate().await;
+      }
+      for stopping in workers.stopping {
+        let _ = stopping.await;
       }
       if let Some(cooling) = workers.cooling {
         cooling.terminate().await;

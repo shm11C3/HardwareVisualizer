@@ -153,6 +153,13 @@ impl Settings {
     self.values.storage_health_identity.hash_key_bytes().ok()
   }
 
+  /// How long to keep history, or `None` when the file could not be read. The
+  /// default must not stand in for the user's choice there: it would delete what
+  /// they asked to keep.
+  pub fn retention_days(&self) -> Option<u32> {
+    self.path.as_ref().map(|_| self.values.retention_days)
+  }
+
   pub fn values(&self) -> &Values {
     &self.values
   }
@@ -241,6 +248,7 @@ mod tests {
     assert_eq!(settings.path, None);
     assert_eq!(settings.problem, Some(Text::SettingsLoadFailed));
     assert_eq!(settings.storage_identity_key(), None);
+    assert_eq!(settings.retention_days(), None);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{ not json");
   }
 
@@ -256,7 +264,11 @@ mod tests {
   #[test]
   fn an_older_file_without_newer_keys_keeps_its_values() {
     let path = directory("partial").join("settings.json");
-    std::fs::write(&path, r#"{"temperatureUnit":"F","theme":"darkPlus"}"#).unwrap();
+    std::fs::write(
+      &path,
+      r#"{"temperatureUnit":"F","theme":"darkPlus","retentionDays":1095}"#,
+    )
+    .unwrap();
     let settings = Settings::load(path);
     assert_eq!(
       settings.values().temperature_unit,
@@ -264,5 +276,6 @@ mod tests {
     );
     assert_eq!(settings.values().theme, ThemeChoice::DarkPlus);
     assert!(settings.values().record_history);
+    assert_eq!(settings.retention_days(), Some(1_095));
   }
 }

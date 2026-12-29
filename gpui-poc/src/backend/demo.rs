@@ -70,6 +70,7 @@ struct Moment {
   gpu: f32,
   gpu_temperature: f32,
   gpu_memory_gib: f32,
+  integrated_gpu: f32,
 }
 
 fn moment(time: i64) -> Moment {
@@ -84,6 +85,7 @@ fn moment(time: i64) -> Moment {
     gpu,
     gpu_temperature: 34. + gpu * 0.38 + wave(seconds / 5., 6.),
     gpu_memory_gib: 1.4 + gpu * 0.07,
+    integrated_gpu: 3. + 3. * wave(seconds, 8.),
   }
 }
 
@@ -143,7 +145,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
       GpuMetric {
         gpu_id: "demo:1".into(),
         gpu_name: INTEGRATED_GPU_NAME.into(),
-        gpu_usage: Some((3. + 3. * wave(seconds, 8.)).round()),
+        gpu_usage: Some(now.integrated_gpu.round()),
         gpu_temperature: None,
         gpu_source: "Demo".into(),
         gpu_dedicated_memory_usage_kb: None,
@@ -371,7 +373,9 @@ pub fn storage_health() -> StorageHealth {
   let live = LiveStorageHealth {
     device_id: "demo:a".into(),
     display_name: "Example SSD 1TB".into(),
-    temperature_celsius: Some(43.),
+    temperature_celsius: Some(
+      44. + 4. * wave((Utc::now().timestamp() % 86_400) as f32, 7.),
+    ),
     available_spare_percent: Some(100.),
     percentage_used: Some(7.),
     media_errors: Some(0),
@@ -390,7 +394,7 @@ pub fn gpu_names() -> Vec<String> {
   vec![GPU_NAME.into(), INTEGRATED_GPU_NAME.into()]
 }
 
-pub fn history(range: Range) -> History {
+pub fn history(range: Range, gpu: Option<&str>) -> History {
   let buckets = range.buckets();
   let now = Utc::now().timestamp_millis();
   // The machine was off for a while in the small hours, which must read as a
@@ -431,17 +435,33 @@ pub fn history(range: Range) -> History {
         .collect(),
     }
   };
+  let gpu = gpu.map(|name| {
+    if name == INTEGRATED_GPU_NAME {
+      // Reports usage and nothing else, as on the live screen.
+      let missing = Band {
+        average: vec![None; buckets.len()],
+        range: vec![None; buckets.len()],
+      };
+      GpuHistory {
+        usage: band(2., 100., |m| m.integrated_gpu),
+        temperature: missing.clone(),
+        memory: missing,
+      }
+    } else {
+      GpuHistory {
+        usage: band(8., 100., |m| m.gpu),
+        temperature: band(3., 90., |m| m.gpu_temperature),
+        memory: band(0.4, GPU_MEMORY_GIB, |m| m.gpu_memory_gib),
+      }
+    }
+  });
   let minutes = (range.end - range.start).num_minutes();
   History {
     range,
     cpu: band(9., 100., |m| m.cpu),
     memory: band(2., 100., |m| m.memory),
     cpu_temperature: band(4., 95., |m| m.cpu_temperature),
-    gpu: Some(GpuHistory {
-      usage: band(8., 100., |m| m.gpu),
-      temperature: band(3., 90., |m| m.gpu_temperature),
-      memory: band(0.4, GPU_MEMORY_GIB, |m| m.gpu_memory_gib),
-    }),
+    gpu,
     processes: PROCESSES
       .iter()
       .enumerate()
@@ -534,9 +554,20 @@ mod tests {
   #[test]
   fn generated_history_covers_every_bucket() {
     let range = Selection::Latest(Period::Day).resolve(Utc::now());
-    let history = history(range);
+    let history = history(range, Some(GPU_NAME));
     assert_eq!(history.cpu.average.len(), history.buckets.len());
     assert_eq!(history.cpu.range.len(), history.buckets.len());
     assert!(history.cpu.average.iter().any(Option::is_none));
+  }
+
+  #[test]
+  fn each_adapter_has_its_own_history() {
+    let range = Selection::Latest(Period::Day).resolve(Utc::now());
+    let read = |name| history(range, Some(name)).gpu.unwrap();
+    let (discrete, integrated) = (read(GPU_NAME), read(INTEGRATED_GPU_NAME));
+    assert_ne!(discrete.usage, integrated.usage);
+    assert!(!integrated.usage.is_empty());
+    assert!(integrated.temperature.is_empty() && integrated.memory.is_empty());
+    assert_eq!(history(range, None).gpu, None);
   }
 }

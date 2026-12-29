@@ -146,11 +146,6 @@ impl Shell {
       return;
     }
     self.screen = screen;
-    if screen == Screen::Specifications {
-      self
-        .inventory
-        .update(cx, |inventory, cx| inventory.refresh(cx));
-    }
     self.sync_visibility(window, cx);
     cx.notify();
   }
@@ -160,12 +155,16 @@ impl Shell {
     let is_visible = window.visibility() == WindowVisibility::Visible;
     let table = is_visible && self.screen == Screen::Performance && !is_compact(window);
     let insights = is_visible && self.screen == Screen::Insights;
+    let specifications = is_visible && self.screen == Screen::Specifications;
     self
       .live
       .update(cx, |live, cx| live.set_processes_visible(table, cx));
     self
       .insights
       .update(cx, |view, cx| view.set_visible(insights, cx));
+    self.inventory.update(cx, |inventory, cx| {
+      inventory.set_visible(specifications, cx)
+    });
   }
 
   fn item(

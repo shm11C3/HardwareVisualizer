@@ -21,6 +21,7 @@ pub const WINDOW: usize = 60;
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
 const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
+const STORAGE_HEALTH_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The last [`WINDOW`] samples of one reading, newest last. `None` marks a
 /// second without a reading.
@@ -235,8 +236,8 @@ impl Live {
   }
 }
 
-/// Facts about the machine that do not change while the app runs. Each part
-/// arrives on its own, so one slow query does not hold back the rest.
+/// Facts about the machine, most of which do not change while the app runs. Each
+/// part arrives on its own, so one slow query does not hold back the rest.
 pub struct Inventory {
   pub cpu: Loadable<Cpu>,
   pub memory: Loadable<MemoryInfo>,
@@ -246,6 +247,7 @@ pub struct Inventory {
   pub motherboard: Loadable<MotherboardInfo>,
   pub platform: Loadable<Platform>,
   pub network: Loadable<Vec<NetworkInfo>>,
+  storage_health_poll: Option<Task<()>>,
 }
 
 impl Inventory {
@@ -259,6 +261,7 @@ impl Inventory {
       motherboard: Loadable::Loading,
       platform: Loadable::Loading,
       network: Loadable::Loading,
+      storage_health_poll: None,
     };
     let backend = Backend::get(cx);
     Self::read(cx, backend.cpu(), "cpu", |i| &mut i.cpu);
@@ -272,7 +275,38 @@ impl Inventory {
     inventory
   }
 
-  /// Read again whatever can change or has failed, when the screen is opened.
+  /// Drive temperatures are shown as current, so they are read again for as long
+  /// as someone can see them.
+  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.storage_health_poll.is_some() == visible {
+      return;
+    }
+    if !visible {
+      self.storage_health_poll = None;
+      return;
+    }
+    self.refresh(cx);
+    self.storage_health_poll = Some(cx.spawn(async move |this, cx| {
+      loop {
+        cx.background_executor()
+          .timer(STORAGE_HEALTH_INTERVAL)
+          .await;
+        let result = cx
+          .update(|cx| Backend::get(cx).storage_health())
+          .settle()
+          .await;
+        let applied = this.update(cx, |inventory, cx| {
+          inventory.storage_health.settle(result, "storage health");
+          cx.notify();
+        });
+        if applied.is_err() {
+          break;
+        }
+      }
+    }));
+  }
+
+  /// Read again whatever can change or has failed.
   pub fn refresh(&mut self, cx: &mut Context<Self>) {
     let backend = Backend::get(cx);
     if self.cpu.is_failed() {

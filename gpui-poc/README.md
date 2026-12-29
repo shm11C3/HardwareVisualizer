@@ -22,8 +22,12 @@ HardwareVisualizer: a native history database has a single owner.
 
 To look at real history, close the installed app and copy `hv-database.duckdb`,
 `hv-database.duckdb.wal` if there is one, and `hv-database.authority.json` into a new folder, then
-pass that folder. Leave `settings.json` behind: the PoC does not know every value the app writes. Without
-it drives get a new identity, so Storage Health lists each of them twice.
+pass that folder. Leave the app's `settings.json` behind: the PoC does not know every
+value the app writes. Without it drives get a new identity, so Storage Health lists each of them
+twice.
+
+At startup the PoC deletes history older than a year unless told otherwise. If the copy goes further
+back, put a `settings.json` with `{ "retentionDays": 36500 }` in the folder before the first start.
 
 Only Windows has been tried so far.
 

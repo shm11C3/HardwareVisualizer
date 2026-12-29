@@ -219,7 +219,7 @@ impl Backend {
     fetch!(
       self,
       |machine| machine.history(range, gpu),
-      demo::history(range)
+      demo::history(range, gpu.as_deref())
     )
   }
 
