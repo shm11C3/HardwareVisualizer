@@ -62,6 +62,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
+- `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/ui/`: gauge, chart and other drawing parts.
 - `src/views/`: the screens.

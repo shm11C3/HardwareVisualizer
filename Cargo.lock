@@ -3651,6 +3651,7 @@ dependencies = [
  "tracing-subscriber",
  "unic-langid",
  "windows 0.101.0",
+ "zbus 6.8.0",
 ]
 
 [[package]]
