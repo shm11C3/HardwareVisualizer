@@ -95,7 +95,7 @@ impl Render for Unconverted {
           .font_weight(FontWeight::SEMIBOLD)
           .child(t(cx, Text::UnconvertedTitle)),
       )
-      .child(t(cx, Text::UnconvertedBody))
+      .child(message::unconverted_body(cx, CONVERTING_VERSION))
       .child(
         step("1.").child(
           div()
