@@ -28,6 +28,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 [build-dependencies]
 intl_pluralrules = "7.0.2"
 serde_json = "1.0.150"
+tauri-winres = "0.3.6"
 unic-langid = "0.9.6"
 
 # Its own workspace root: the PoC must not change the shipped lockfile.

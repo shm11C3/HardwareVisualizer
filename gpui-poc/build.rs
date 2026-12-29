@@ -29,9 +29,29 @@ fn main() {
   println!("cargo:rerun-if-changed=lang");
   println!("cargo:rerun-if-changed=build.rs");
   println!("cargo:rerun-if-changed=src/plural.rs");
+  describe_windows_executable();
   let languages = read_languages(Path::new("lang"));
   let output = Path::new(&std::env::var("OUT_DIR").unwrap()).join("lang.rs");
   fs::write(output, generate(&languages)).unwrap();
+}
+
+/// The icon and version Explorer, Task Manager and an installer show, and the
+/// DLL search rule of the shipped app (`hardviz/app/build.rs`): imports resolve
+/// from System32 only, so a DLL planted beside the executable is not loaded.
+fn describe_windows_executable() {
+  const ICON: &str = "../hardviz/app/icons/icon.ico";
+  println!("cargo:rerun-if-changed={ICON}");
+  if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+    return;
+  }
+  println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+  tauri_winres::WindowsResource::new()
+    .set("ProductName", "HardwareVisualizer GPUI PoC")
+    .set("FileDescription", "HardwareVisualizer GPUI PoC")
+    // GPUI loads the window icon from id 1.
+    .set_icon_with_id(ICON, "1")
+    .compile()
+    .expect("compile the Windows version and icon resource");
 }
 
 fn read_languages(root: &Path) -> Vec<Language> {
