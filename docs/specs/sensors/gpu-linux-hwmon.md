@@ -33,7 +33,7 @@
 | `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; the hwmon name, the labels, the server APU exception in Quirks, `power1_input` version presence and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
 | `i915` package temperature, fan and energy | S3 covers the hwmon name, meaning and units; the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
 | `xe` package and memory temperature, fans and energy | S4 covers meaning and units; the hwmon name, the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
-| Voltage of `amdgpu`, `i915` and `xe` | S2–S4 cover meaning and units. The `vddgfx` label and the GPUs without the channel are lead-only (S5). No observation on hardware. | Experimental |
+| Voltage of `amdgpu`, `i915` and `xe` | S2–S4 cover meaning and units. The `amdgpu` and `xe` hwmon names, the `vddgfx` label, the `amdgpu` GPUs without the channel, the server APU exception in Quirks, the discrete-only hwmon directory of `i915` and `xe`, and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
 | Integrated GPUs | S2: APU power includes the CPU. Intel integrated GPUs have no such hwmon directory (S5, lead-only). | Unsupported |
 
 ## Register map (facts)

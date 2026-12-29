@@ -75,15 +75,17 @@ it as millivolts and uses it only when it is above 0.
 ## Read procedure and decode
 
 1. Take one snapshot per admitted adapter and sampling cycle, whatever its
-   Overdrive level, and decode every channel of this document from it.
-   Where the clock, usage or temperature path needs a snapshot in the same
-   cycle, share this one. The Overdrive level never gates these channels:
+   Overdrive level, and decode every channel of this document from it,
+   except the older core-voltage source of step 8. Where the clock, usage
+   or temperature path needs a snapshot in the same cycle, share this one. The Overdrive level never gates these channels:
    the supported field of each entry does. How the existing paths choose
    between PMLog and the older queries does not change.
-2. If the call fails, every channel of that adapter is Unavailable for
-   the cycle. Do not reuse an earlier value.
+2. If the call fails, every snapshot channel of that adapter is
+   Unavailable for the cycle. Do not reuse an earlier value. Core voltage
+   follows step 8 when that step selects the older source.
 3. An entry whose supported field is 0 is Unsupported on that GPU. Its
-   value field is never published, even when it is 0.
+   value field is never published, even when it is 0. For entry 21, core
+   voltage then follows step 8.
 4. Admit a value only when it is not 65535 and lies in the range: power
    0 to 2000 W, fan 0 to 20000 RPM, fan 0 to 100 percent, temperature
    above 0 and up to 150 °C, voltage above 0 and up to 2000 mV. Outside the range only that channel is
@@ -104,7 +106,9 @@ it as millivolts and uses it only when it is above 0.
    Overdrive 5 field, with the same unit and range, only when entry 21 is
    marked not supported in a successful snapshot, or when the snapshot
    call is not exported or returns −8. Choose the source once per adapter
-   and keep it. A value of 0 is Unavailable, never 0 V.
+   and keep it. Any other snapshot failure does not select the older
+   source: the voltage is then Unavailable for the cycle. A value of 0 is
+   Unavailable, never 0 V.
 
 ## Quirks
 
