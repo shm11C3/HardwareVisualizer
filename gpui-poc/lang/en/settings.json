@@ -1,0 +1,22 @@
+{
+  "general": "General",
+  "languageLabel": "Language",
+  "followSystem": "System Default",
+  "colorMode": "Color Mode",
+  "light": "Light",
+  "dark": "Dark",
+  "darkPlus": "Dark+",
+  "temperatureUnit": "Temperature Unit",
+  "celsius": "Celsius (°C)",
+  "fahrenheit": "Fahrenheit (°F)",
+  "recordHistory": "Record history",
+  "recordHistoryHint": "Saves a one-minute summary for Insights. Takes effect immediately.",
+  "retention": "Retention Period",
+  "retentionHint": "Older history is deleted the next time the app starts.",
+  "settingWriteFailed": "Could not save this setting. The previous value was restored.",
+  "settingsLoadFailed": "Could not read the settings file. Defaults are in use and nothing will be written to it.",
+  "about": "About",
+  "aboutPoc": "Proof of concept of the HardwareVisualizer UI on GPUI. It keeps its own settings and history and never opens those of the installed app.",
+  "days_one": "{{count}} day",
+  "days_other": "{{count}} days"
+}

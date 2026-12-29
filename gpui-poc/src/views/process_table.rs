@@ -18,7 +18,7 @@ use gpui_component::{
 use crate::{
   format,
   history::ProcessHistoryRow,
-  i18n::{Text, t},
+  i18n::{Language, Text, t},
   settings::Settings,
   theme::Palette,
   ui::{
@@ -367,7 +367,7 @@ impl ProcessTable {
             };
             let name = row.name.clone();
             sized(column, kind)
-              .id(column.title(kind).in_language(crate::i18n::Language::En))
+              .id(column.title(kind).in_language(Language::En))
               .px_2()
               .child(cell)
               .when(missing || column == Column::Pid, |cell| {

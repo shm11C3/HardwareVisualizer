@@ -14,7 +14,7 @@ use hardviz_core::models::{
 use super::process_table::{Kind, ProcessTable, Row};
 use crate::{
   format,
-  i18n::{Text, pick, t},
+  i18n::{Text, message, t},
   live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW},
   settings::Settings,
   theme::{Palette, color, metric},
@@ -213,11 +213,7 @@ impl Performance {
       });
     }
     if let Some(level) = gpu.latest.gpu_cooler_level {
-      facts.push(pick(
-        cx,
-        format!("fan {level}%"),
-        format!("ファン {level}%"),
-      ));
+      facts.push(message::fan_level(cx, level));
     }
     facts
   }
@@ -315,7 +311,7 @@ impl Performance {
     let moment = match hover {
       Some(index) => {
         let seconds = WINDOW - 1 - index;
-        pick(cx, format!("{seconds} s ago"), format!("{seconds} 秒前"))
+        message::seconds_ago(cx, seconds)
       }
       None => t(cx, Text::LastMinute).to_owned(),
     };

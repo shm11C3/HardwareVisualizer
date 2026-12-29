@@ -7,7 +7,7 @@ use gpui::{App, Global};
 use hardviz_core::settings::StorageHealthIdentitySettings;
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{Language, Text};
+use crate::i18n::{Language, Text, saved_language};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +59,7 @@ pub const RETENTION_CHOICES: [u32; 4] = [30, 90, 365, 1095];
 #[serde(default, rename_all = "camelCase")]
 pub struct Values {
   /// `None` follows the OS language.
+  #[serde(deserialize_with = "saved_language")]
   pub language: Option<Language>,
   pub theme: ThemeChoice,
   pub temperature_unit: TemperatureUnit,

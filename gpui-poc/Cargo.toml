@@ -19,8 +19,13 @@ serde_json = "1.0.150"
 chrono = "0.4.44"
 sysinfo = "0.40.5"
 sys-locale = "0.3.2"
+intl_pluralrules = "7.0.2"
+unic-langid = "0.9.6"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
+
+[build-dependencies]
+serde_json = "1.0.150"
 
 # Its own workspace root: the PoC must not change the shipped lockfile.
 [workspace]

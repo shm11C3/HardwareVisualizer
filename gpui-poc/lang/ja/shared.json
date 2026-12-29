@@ -1,0 +1,10 @@
+{
+  "usage": "使用率",
+  "temperature": "温度",
+  "maximum": "最大",
+  "memory": "メモリ",
+  "retry": "再試行",
+  "loading": "読み込み中...",
+  "average": "平均",
+  "demo": "デモデータ"
+}

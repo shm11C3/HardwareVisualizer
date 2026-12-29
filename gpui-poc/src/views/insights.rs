@@ -23,7 +23,7 @@ use crate::{
   backend::{Backend, Cooling},
   format,
   history::{Band, History, Period, Range, Selection},
-  i18n::{Language, Text, pick, t},
+  i18n::{Language, Text, language, message, t},
   live::{Live, Loadable},
   settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
@@ -362,17 +362,7 @@ impl Insights {
     if self.selection == Selection::Latest(self.period)
       && self.period.days() > i64::from(retention)
     {
-      parts.push(
-        note(
-          pick(
-            cx,
-            format!("History older than {retention} days is deleted, so the earlier part of this range is empty."),
-            format!("{retention} 日より古い履歴は削除されるため、この期間の前半は空になります。"),
-          ),
-          cx,
-        )
-        .into_any_element(),
-      );
+      parts.push(note(message::history_deleted(cx, retention), cx).into_any_element());
     }
     let history = match &self.history {
       Loadable::Ready(history) => history,
@@ -739,7 +729,16 @@ impl Insights {
         .collect();
       let last = days.len() - 1;
       let mut times: Vec<(usize, SharedString)> = [0, last / 3, last * 2 / 3, last]
-        .map(|index| (index, days[index].date.format("%m/%d").to_string().into()))
+        .map(|index| {
+          (
+            index,
+            days[index]
+              .date
+              .format(language(cx).short_date_pattern())
+              .to_string()
+              .into(),
+          )
+        })
         .to_vec();
       times.dedup_by_key(|(index, _)| *index);
       Chart::new(
@@ -872,13 +871,14 @@ fn moment(milliseconds: i64, range: Range, language: Language) -> String {
   };
   let time: DateTime<Local> = time.with_timezone(&Local);
   let days = (range.end - range.start).num_days();
-  let pattern = match (days, language) {
-    (0, _) if range.start.with_timezone(&Local).date_naive() == time.date_naive() => {
-      "%H:%M"
+  let pattern = match days {
+    0 if range.start.with_timezone(&Local).date_naive() == time.date_naive() => "%H:%M",
+    0..14 => {
+      return time
+        .format(&format!("{} %H:%M", language.short_date_pattern()))
+        .to_string();
     }
-    (0..14, _) => "%m/%d %H:%M",
-    (_, Language::Ja) => "%Y/%m/%d",
-    (_, Language::En) => "%Y-%m-%d",
+    _ => language.date_pattern(),
   };
   time.format(pattern).to_string()
 }
@@ -908,11 +908,7 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
       };
       (
         palette.muted_foreground,
-        pick(
-          cx,
-          format!("Establishing baseline ({qualifying} / {required} days)"),
-          format!("ベースライン確立中 ({qualifying} / {required} 日)"),
-        ),
+        message::cooling_establishing(cx, qualifying, required),
       )
     }
     CoolingDeltaObservation::NotComparable => (
@@ -921,33 +917,15 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
     ),
     CoolingDeltaObservation::WithinRange => (
       color(metric::GOOD),
-      pick(
-        cx,
-        format!("No sustained rise above the baseline ({difference})."),
-        format!("ベースラインからの持続的な上昇はありません ({difference})"),
-      ),
+      message::cooling_within_range(cx, difference),
     ),
     CoolingDeltaObservation::SustainedMildRise => (
       color(metric::WARNING),
-      pick(
-        cx,
-        format!("Idle temperature has been {difference} above baseline for {days} days."),
-        format!(
-          "アイドル時温度がベースラインより {difference} 高い状態が {days} 日間続いています"
-        ),
-      ),
+      message::cooling_mild_rise(cx, days, difference),
     ),
     CoolingDeltaObservation::SustainedLargeRise => (
       color(metric::CRITICAL),
-      pick(
-        cx,
-        format!(
-          "Idle temperature has been substantially higher than baseline ({difference}) for {days} days."
-        ),
-        format!(
-          "アイドル時温度がベースラインより {difference} 大幅に高い状態が {days} 日間続いています"
-        ),
-      ),
+      message::cooling_large_rise(cx, days, difference),
     ),
   };
   let window = match delta.baseline_state {

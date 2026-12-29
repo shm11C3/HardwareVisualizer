@@ -8,7 +8,7 @@ use gpui_component::{scroll::ScrollableElement, switch::Switch};
 
 use crate::{
   backend::Backend,
-  i18n::{Language, Text, pick, t},
+  i18n::{Language, Text, message, t},
   settings::{RETENTION_CHOICES, Settings, TemperatureUnit, ThemeChoice},
   theme::Palette,
   ui::{
@@ -64,7 +64,7 @@ impl Render for SettingsView {
     let problem = settings.problem;
 
     let languages = std::iter::once(t(cx, Text::FollowSystem))
-      .chain(Language::ALL.map(Language::native_name))
+      .chain(Language::ALL.iter().map(|language| language.native_name()))
       .map(SharedString::from)
       .collect::<Vec<_>>();
     let language = values
@@ -115,8 +115,7 @@ impl Render for SettingsView {
 
     let retention = segmented(
       "retention",
-      RETENTION_CHOICES
-        .map(|days| pick(cx, format!("{days} days"), format!("{days} 日")).into()),
+      RETENTION_CHOICES.map(|days| message::days(cx, days).into()),
       position(&RETENTION_CHOICES, &values.retention_days),
       |index, _, cx| {
         if let Some(days) = RETENTION_CHOICES.get(*index) {
