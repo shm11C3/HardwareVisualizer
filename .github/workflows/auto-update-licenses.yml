@@ -18,7 +18,7 @@ jobs:
             runs-on: windows-latest
 
           - platform: linux
-            runs-on: ubuntu-22.04
+            runs-on: ubuntu-26.04
 
           - platform: macos
             runs-on: macos-latest

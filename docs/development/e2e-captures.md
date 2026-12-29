@@ -242,7 +242,7 @@ Native prerequisites:
 - macOS: desktop `tauri-driver` coverage is not practical because WKWebView has
   no corresponding desktop WebDriver path.
 
-The `test-e2e-native` CI job runs only on `ubuntu-22.04`. It uploads
+The `test-e2e-native` CI job runs only on `ubuntu-26.04`. It uploads
 `test-results/captures/` as the `e2e-native-captures` artifact with
 `if: always()`, so evidence survives failures. Native captures are not
 published through `.github/scripts/ci/comment-e2e-captures.sh`; that PR comment
