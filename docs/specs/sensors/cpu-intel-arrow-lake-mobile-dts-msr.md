@@ -38,9 +38,9 @@ Package thermal management and the brand string are not gates.
 
 | Scope (exact signature) | Status | Default enablement |
 | --- | --- | --- |
-| `0x000C0652`: Arrow Lake H | S1–S3 and S5. The target field is lead-only (S7) for this product. Observed on Core Ultra 9 285H on P-, E- and low-power E-cores (S6). | Experimental |
-| `0x000B0650`: Arrow Lake U | As above. Observed on Core Ultra 7 265U on all three core kinds (S6). | Experimental |
-| `0x000D0651`: Wildcat Lake (Core Series 3) | S3–S5. The target field is lead-only (S7). Observed on Core 7 350 and Core 5 320 on P- and low-power E-cores (S6). | Experimental |
+| `0x000C0652`: Arrow Lake H | S1–S3 and S5. The target field and its independence from the offset are lead-only (S7) for this product. Observed on Core Ultra 9 285H on P-, E- and low-power E-cores (S6). | Experimental |
+| `0x000B0650`: Arrow Lake U | S1–S3 and S5. The target field and its independence from the offset are lead-only (S7) for this product. Observed on Core Ultra 7 265U on all three core kinds (S6). | Experimental |
+| `0x000D0651`: Wildcat Lake (Core Series 3) | S3–S5. The target field and its independence from the offset are lead-only (S7). Observed on Core 7 350 and Core 5 320 on P- and low-power E-cores (S6). | Experimental |
 | `0x000C06C3`: Panther Lake | S6 shows the capability bits and core types but has no MSR words. No Intel signature table was found. | Disabled |
 | Any other signature, or a cleared capability or hybrid bit | Outside the evidence. | Disabled under this specification |
 
@@ -73,7 +73,8 @@ Package thermal management and the brand string are not gates.
 
 - The offset field in the captures is 8 °C on the 285H, 5 °C on the 265U
   and 6 °C on both Wildcat Lake systems (S6). Subtracting it would make
-  every reading too low.
+  every reading too low, because the offset is not part of the readout
+  (S7, lead-only).
 - The low-power E-cores have their own core entry and appear after the
   other cores in the captures (S6). Some systems can park them, so a
   failed pin leaves only that core Unavailable.
@@ -88,7 +89,9 @@ There are no writes, log clears or thermal-control changes (S8).
 ## Observed readback
 
 Low 32 bits of the words (S6). All cores of one system share the target
-word. The values confirm the field positions, not sensor accuracy.
+word. The values are consistent with the field positions. S6 has no
+independent temperature reference, so they do not prove the decode or the
+sensor accuracy, and the target field stays lead-only (S7).
 
 | System | Core kind, logical processor | `0x1A2` (line) | `0x19C` (line) | Decoded |
 | --- | --- | --- | --- | --- |
