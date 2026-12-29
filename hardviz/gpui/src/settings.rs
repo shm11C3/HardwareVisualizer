@@ -77,13 +77,6 @@ pub struct Values {
   pub theme: ThemeChoice,
   #[serde(deserialize_with = "or_default")]
   pub temperature_unit: TemperatureUnit,
-  #[serde(deserialize_with = "or_default")]
-  pub menu_expanded: bool,
-  /// Core's id of the GPU the live screen shows.
-  #[serde(deserialize_with = "or_default")]
-  pub selected_gpu: Option<String>,
-  #[serde(deserialize_with = "or_default")]
-  pub window: Option<Placement>,
   /// Core reads and writes its own sections.
   #[serde(skip)]
   pub core: CoreSettings,
@@ -107,16 +100,6 @@ impl Values {
   }
 }
 
-/// Where the window was when it was closed, in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Placement {
-  pub x: f32,
-  pub y: f32,
-  pub width: f32,
-  pub height: f32,
-  pub maximized: bool,
-}
-
 impl Default for Values {
   fn default() -> Self {
     let mut core = CoreSettings::default();
@@ -126,9 +109,6 @@ impl Default for Values {
       language: None,
       theme: ThemeChoice::default(),
       temperature_unit: TemperatureUnit::default(),
-      menu_expanded: false,
-      selected_gpu: None,
-      window: None,
       core,
     }
   }
