@@ -317,7 +317,7 @@ The planned read-only query boundary of the running application. In v2.0.0 it is
 _Avoid_: REST API, MCP server, web API, SDK
 
 **MCP Server**:
-The planned mode of the HardwareVisualizer executable that an AI client starts to reach HardvizAPI over the Model Context Protocol. It holds no data.
+The planned process that an AI client starts to reach HardvizAPI over the Model Context Protocol. It holds no data.
 _Avoid_: HardvizAPI, AI assistant, agent, plugin
 
 ### Product Analytics

@@ -167,8 +167,11 @@ unsupported until Core can say so.
 
 ### Time
 
-- All times are UTC in RFC 3339 form. The answer also names the PC's time zone
-  offset, so a client can understand "yesterday".
+- All times in an answer are UTC in RFC 3339 form. `capabilities` also returns the
+  PC's IANA time zone name, so a client can work out the start and end of a local
+  day such as "yesterday". One current offset would be wrong for a day on the other
+  side of a daylight-saving change. If the name cannot be read, it is `unknown`.
+- A query's start and end carry their own UTC offset.
 - `current` has the time of the snapshot and its age in milliseconds. The
   application computes the age, so clocks do not have to agree.
 - A snapshot older than 5 seconds is marked `stale`. This happens after sleep or
@@ -361,14 +364,15 @@ GPUI application.
 
 Item 1 also settles the condition in ADR 0039, decision 3. A small Windows GUI
 executable that serves the item 1 tools over stdio is started by real AI clients.
-Item 3 does not start before this passes. If it fails, item 3 builds a separate
-executable from the same crate, and item 4 signs, installs and updates it.
+Item 3 starts once the result is known. If the trial passes, item 3 adds the
+`--mcp` mode. If it fails, item 3 builds a separate executable from the same crate,
+and item 4 signs, installs and updates it.
 
 | #   | Work                                                                                                                      | Needs                                       |
 | --- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | 1   | `hardviz/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data; the Windows trial | This decision                               |
 | 2   | The endpoint and its client on three platforms, peer checks and limits                                                    | 1                                           |
-| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode                   | 1 with the trial passed, 2, GPUI foundation |
+| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode or its fallback   | 1 with the trial result, 2, GPUI foundation |
 | 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines             | 3, GPUI installers and updater              |
 | 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                     | 3                                           |
 | 6   | `process_usage` and `workload_periods`                                                                                    | 5, #3312                                    |
