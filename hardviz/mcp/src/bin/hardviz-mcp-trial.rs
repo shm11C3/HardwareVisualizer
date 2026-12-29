@@ -9,5 +9,5 @@
 mod sample;
 
 fn main() -> std::io::Result<()> {
-    hardviz_mcp::McpServer::new(sample::Sample, env!("CARGO_PKG_VERSION")).run_stdio()
+  hardviz_mcp::McpServer::new(sample::Sample, env!("CARGO_PKG_VERSION")).run_stdio()
 }
