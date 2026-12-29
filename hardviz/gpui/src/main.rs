@@ -14,6 +14,7 @@ mod history;
 mod i18n;
 mod instance;
 mod live;
+mod logging;
 mod plural;
 mod settings;
 mod theme;
@@ -38,7 +39,6 @@ use tokio::{
   runtime::Handle,
   sync::{broadcast::Receiver, mpsc::UnboundedReceiver},
 };
-use tracing_subscriber::EnvFilter;
 
 use crate::{
   backend::{Backend, SharedBackend},
@@ -129,25 +129,28 @@ fn start(
       _lock: None,
     }));
   }
-  // A folder given by hand is somebody's copy, which has nothing to do with the
-  // instance that owns the usual one.
-  if options.data_directory.is_none() {
-    match instance::claim(IDENTIFIER)? {
-      Launch::First(launches) => *shown_again = Some(launches),
-      Launch::HandedOver => return Ok(Start::HandedOver),
-    }
-  }
+  let is_copy = options.data_directory.is_some();
   let folders = options
     .data_directory
     .map(Folders::at)
     .or_else(Folders::of_this_user)
     .ok_or("no user data directory; pass --data-dir")?;
+  logging::init(Some(folders.logs));
+  // A folder given by hand is somebody's copy, which has nothing to do with the
+  // instance that owns the usual one.
+  if !is_copy {
+    match instance::claim(IDENTIFIER)? {
+      Launch::First(launches) => *shown_again = Some(launches),
+      Launch::HandedOver => return Ok(Start::HandedOver),
+    }
+  }
   let settings_file = folders.data.join("settings.json");
   // Before the first write: the version that converts has to find the folder as
   // it was left.
   if backend::is_unconverted(&folders.data) {
     return Ok(Start::Unconverted(Settings::load(settings_file)));
   }
+  tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
   for folder in [&folders.data, &folders.view_state] {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
   }
@@ -222,8 +225,6 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
 }
 
 fn main() -> Result<(), String> {
-  let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
-  tracing_subscriber::fmt().with_env_filter(filter).init();
   if std::env::args()
     .skip(1)
     .any(|argument| is_installer_call(&argument))
@@ -246,6 +247,8 @@ fn main() -> Result<(), String> {
   let mut shown_again = None;
   let started = parse(std::env::args().skip(1))
     .and_then(|options| start(options, runtime.handle(), &mut shown_again));
+  // For a mistake in the arguments, which name the folder of the log file.
+  logging::init(None);
   match started {
     Ok(Start::Ready(started)) => run(started, shown_again),
     Ok(Start::HandedOver) => {}
