@@ -18,12 +18,12 @@ mod views;
 use std::{
   fs::{File, TryLockError},
   path::{Path, PathBuf},
-  sync::Arc,
+  sync::{Arc, OnceLock},
   time::{Duration, Instant},
 };
 
 use gpui::{
-  App, Application, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds,
+  App, Application, Bounds, Entity, QuitMode, TitlebarOptions, Window, WindowBounds,
   WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::Root;
@@ -45,6 +45,9 @@ use crate::{
 
 /// Folder name under the user's data directory. Never the shipped app's.
 const IDENTIFIER: &str = "HardwareVisualizerGpuiPoc";
+
+/// Why no window could be opened. Read after the event loop has ended.
+static WINDOW_PROBLEM: OnceLock<String> = OnceLock::new();
 
 /// Longer than a normal shutdown takes.
 const LOCK_WAIT: Duration = Duration::from_secs(8);
@@ -185,6 +188,9 @@ fn main() -> Result<(), String> {
   {
     return Err("setting up external components is not part of this version".to_owned());
   }
+  if !has_display() {
+    return Err("no display: neither WAYLAND_DISPLAY nor DISPLAY is set".to_owned());
+  }
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
@@ -205,7 +211,7 @@ fn main() -> Result<(), String> {
     }
   }
   runtime.shutdown_background();
-  Ok(())
+  WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err)
 }
 
 fn run(started: Started) {
@@ -231,12 +237,10 @@ fn run(started: Started) {
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let bounds = window_bounds(Settings::get(cx).values().window, cx);
-    cx.open_window(window_options(bounds), move |window, cx| {
+    open(window_options(bounds), cx, move |window, cx| {
       let shell = cx.new(|cx| Shell::new(live, window, cx));
       cx.new(|cx| Root::new(shell, window, cx))
-    })
-    .detach_and_log_err(cx);
-    cx.activate(true);
+    });
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();
@@ -247,13 +251,38 @@ fn show_problem(problem: String) {
     prepare(Settings::in_memory(), cx);
     let bounds = Bounds::centered(None, size(px(560.), px(200.)), cx);
     let options = window_options(WindowBounds::Windowed(bounds));
-    cx.open_window(options, move |window, cx| {
+    open(options, cx, move |window, cx| {
       let notice = cx.new(|_| Notice(problem));
       cx.new(|cx| Root::new(notice, window, cx))
-    })
-    .detach_and_log_err(cx);
-    cx.activate(true);
+    });
   });
+}
+
+/// Opens the only window. Without it the app would keep running with nothing to
+/// see or close, so a failure ends it.
+fn open(
+  options: WindowOptions,
+  cx: &mut App,
+  root: impl FnOnce(&mut Window, &mut App) -> Entity<Root> + 'static,
+) {
+  let window = cx.open_window(options, root);
+  cx.spawn(async move |cx| {
+    if let Err(error) = window.await {
+      let _ = WINDOW_PROBLEM.set(format!("could not open a window: {error:#}"));
+      cx.update(|cx| cx.quit());
+    }
+  })
+  .detach();
+  cx.activate(true);
+}
+
+/// Without a display GPUI runs on, with windows that nobody can see.
+fn has_display() -> bool {
+  let named = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+  !cfg!(target_os = "linux")
+    || ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+      .into_iter()
+      .any(named)
 }
 
 fn application() -> Application {

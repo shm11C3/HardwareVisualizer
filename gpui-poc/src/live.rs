@@ -304,6 +304,12 @@ pub struct Inventory {
   pending: HashSet<&'static str>,
 }
 
+/// Core names a type it could not read "Unknown", which is no fact to show.
+pub fn memory_type(memory: &MemoryInfo) -> Option<String> {
+  let kind = &memory.memory_type;
+  (!kind.is_empty() && !kind.eq_ignore_ascii_case("unknown")).then(|| kind.clone())
+}
+
 impl Inventory {
   pub fn new(cx: &mut Context<Self>) -> Self {
     let mut inventory = Self {
@@ -439,6 +445,24 @@ mod tests {
   use hardviz_core::models::{
     GpuClockLimits, GpuClocks, OptionalSensorProviderOutcomes, PowerDraw, SensorSupport,
   };
+
+  #[test]
+  fn an_unknown_memory_type_is_not_a_fact() {
+    let kind = |name: &str| {
+      memory_type(&MemoryInfo {
+        size: "16 GB".into(),
+        clock: 0,
+        clock_unit: "MHz".into(),
+        memory_count: 0,
+        total_slots: 0,
+        memory_type: name.into(),
+        is_detailed: false,
+      })
+    };
+    assert_eq!(kind("unknown"), None);
+    assert_eq!(kind("Unknown"), None);
+    assert_eq!(kind("DDR5").as_deref(), Some("DDR5"));
+  }
 
   fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
     GpuMetric {

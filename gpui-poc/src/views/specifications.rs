@@ -13,7 +13,7 @@ use crate::{
   backend::{Backend, StorageHealth},
   format,
   i18n::{Text, language, t},
-  live::{Inventory, Loadable},
+  live::{Inventory, Loadable, memory_type},
   settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
@@ -88,16 +88,19 @@ fn cpu_facts(inventory: &Inventory) -> Vec<Fact> {
   let Some(cpu) = inventory.cpu.ready() else {
     return Vec::new();
   };
-  vec![
+  let mut facts = vec![
     (Text::Name, cpu.info.name.clone()),
     (Text::Vendor, cpu.info.vendor.clone()),
     (Text::CoreCount, cpu.info.core_count.to_string()),
     (Text::ThreadCount, cpu.threads.to_string()),
-    (
+  ];
+  if cpu.info.clock > 0 {
+    facts.push((
       Text::ClockSpeed,
       format!("{} {}", cpu.info.clock, cpu.info.clock_unit),
-    ),
-  ]
+    ));
+  }
+  facts
 }
 
 fn gpu_facts(inventory: &Inventory) -> Vec<Vec<Fact>> {
@@ -123,10 +126,11 @@ fn memory_facts(inventory: &Inventory) -> Vec<Fact> {
   let Some(memory) = inventory.memory.ready() else {
     return Vec::new();
   };
-  let mut facts = vec![
-    (Text::MemoryType, memory.memory_type.clone()),
-    (Text::TotalMemory, memory.size.clone()),
-  ];
+  let mut facts = Vec::new();
+  if let Some(kind) = memory_type(memory) {
+    facts.push((Text::MemoryType, kind));
+  }
+  facts.push((Text::TotalMemory, memory.size.clone()));
   if memory.total_slots > 0 {
     facts.push((
       Text::MemoryCount,

@@ -18,7 +18,7 @@ use super::process_table::{Kind, ProcessTable, Row};
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Slide, WINDOW},
+  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Slide, WINDOW, memory_type},
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
@@ -140,7 +140,9 @@ impl Performance {
   ) -> Div {
     let mut facts = Vec::new();
     if let Some(cpu) = self.inventory.read(cx).cpu.ready() {
-      facts.push(format!("{} {}", cpu.info.clock, cpu.info.clock_unit));
+      if cpu.info.clock > 0 {
+        facts.push(format!("{} {}", cpu.info.clock, cpu.info.clock_unit));
+      }
       facts.push(format!("{}C/{}T", cpu.info.core_count, cpu.threads));
     }
     if let Some(watts) = snapshot.power_draw.cpu_watts {
@@ -179,7 +181,7 @@ impl Performance {
   ) -> Div {
     let mut facts = Vec::new();
     if let Some(memory) = self.inventory.read(cx).memory.ready() {
-      facts.push(memory.memory_type.clone());
+      facts.extend(memory_type(memory));
       if memory.clock > 0 {
         facts.push(format!("{} {}", memory.clock, memory.clock_unit));
       }
