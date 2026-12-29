@@ -25,15 +25,22 @@ pub trait QueryService: Send + Sync + 'static {
 }
 
 /// Why a query has no answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
 pub enum QueryError {
   /// No endpoint: the application is not running or External Access is off.
   AppUnavailable,
+  /// The two ends are different builds, usually because the application was
+  /// updated while the MCP server kept running.
+  IncompatibleVersion,
   /// The application is starting and has no snapshot yet.
   NotReady,
   InvalidQuery {
     detail: String,
   },
+  /// Too many queries at once.
+  Busy,
+  Timeout,
   /// The cause is in the application's log, never in the answer.
   Internal,
 }
@@ -42,8 +49,11 @@ impl QueryError {
   pub fn code(&self) -> &'static str {
     match self {
       Self::AppUnavailable => "app_unavailable",
+      Self::IncompatibleVersion => "incompatible_version",
       Self::NotReady => "not_ready",
       Self::InvalidQuery { .. } => "invalid_query",
+      Self::Busy => "busy",
+      Self::Timeout => "timeout",
       Self::Internal => "internal",
     }
   }
@@ -52,8 +62,11 @@ impl QueryError {
   pub fn message(&self) -> Cow<'static, str> {
     match self {
       Self::AppUnavailable => "HardwareVisualizer is not running, or External Access is turned off in its settings. Start HardwareVisualizer and turn on External Access. Close to Tray keeps it running after its window is closed.".into(),
+      Self::IncompatibleVersion => "HardwareVisualizer was updated while this AI client was running. Restart the AI client.".into(),
       Self::NotReady => "HardwareVisualizer is still starting and has no readings yet. Try again in a few seconds.".into(),
       Self::InvalidQuery { detail } => format!("The query is not valid: {detail}").into(),
+      Self::Busy => "HardwareVisualizer is answering too many queries. Try again in a few seconds.".into(),
+      Self::Timeout => "HardwareVisualizer took too long to answer. Try again.".into(),
       Self::Internal => "HardwareVisualizer could not answer. Its log file has the details.".into(),
     }
   }
@@ -256,7 +269,7 @@ pub enum Support {
 }
 
 /// A null field was not reported by the PC. It does not mean zero or absent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Inventory {
   pub cpu: Option<Cpu>,
   pub memory: Option<Memory>,

@@ -47,8 +47,7 @@ impl<S: QueryService> McpServer<S> {
   /// them. Nothing else in the process may write to standard output.
   pub fn run_stdio(self) -> std::io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
-      // rmcp sets timers while it shuts down.
-      .enable_time()
+      .enable_all()
       .build()?;
     let served = runtime.block_on(self.serve_on(rmcp::transport::stdio()));
     // Reading standard input blocks a thread that nothing can interrupt, so
