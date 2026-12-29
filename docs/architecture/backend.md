@@ -539,6 +539,23 @@ process observations. It is not a complete process audit log, and persistence
 code should preserve that expectation unless a new feature explicitly changes
 the product contract.
 
+Each minute the archive ranks apps, not processes (#3312). It adds up the
+processes of one exact name and takes the top five names each by CPU, memory and
+GPU. Of a chosen name it stores the largest processes until they hold 95% of its
+use, up to 1000 for CPU and GPU and up to five for memory. Only a parallel build
+comes near 1000: Activity adds up these rows, so a low limit would hide a build
+of many short compilers. CPU usage, and memory for the ranking, are averaged
+over the whole minute, not only over the part in which the process ran, so the
+short-lived processes of a build do not add up to more than the machine used.
+The stored memory is the average while the process ran. The sum of a name's
+stored memory is therefore not its use: it leaves out the processes after the
+fifth, and it counts processes that ran one after another as if they had run
+together. Linux threads are left out, because
+their process already includes them. `PROCESS_STATS.execution_sec` is 0 when the
+running time could not be read; a view shows that as unknown. Minutes archived
+before this change were ranked per process, also by running time, and leave out
+processes that ran for more than 30 days.
+
 Per-process GPU usage is the first native-only family (ADR 0030, #2720),
 added by native schema version 2. `PROCESS_GPU_STATS` holds one row per
 archived process that had GPU readings in an archive minute, written in the
@@ -595,7 +612,7 @@ recorded and, from the first `PROCESS_GPU_COVERAGE` row on, when it has no
 coverage row; minutes archived before coverage existed keep the earlier rule,
 under which every minute from the first GPU row on is known. A period inherits Process
 Insight's limits: it is an observation at minute resolution, not a process
-lifetime, and the summed usage covers only the archived top processes.
+lifetime, and the summed usage covers only the archived processes.
 
 An Archive Export (#3314) is `hardviz-persistence`'s `archive_export` module: it
 writes the recorded minutes of a period to a CSV file. It reads one day at a

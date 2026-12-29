@@ -78,6 +78,7 @@ pub struct ProcessStatData {
   pub process_name: String,
   pub cpu_usage: f32,
   pub memory_usage: i32,
+  /// How long the process had been running. 0 means unknown.
   pub execution_sec: i32,
 }
 

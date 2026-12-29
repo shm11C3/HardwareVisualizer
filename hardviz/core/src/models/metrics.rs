@@ -498,6 +498,8 @@ pub struct MetricsSnapshot {
   pub power_draw: PowerDraw,
   /// Whether CPU package-power collection is supported by this hardware.
   pub cpu_power_support: SensorSupport,
+  /// Every process. Linux threads are left out, because their process's own
+  /// entry already includes them.
   pub processes: Vec<ProcessSample>,
   /// Seconds since the previous snapshot in which per-process GPU usage was
   /// collected (`BackgroundGpuUsage::collected_seconds`). A process without

@@ -31,6 +31,8 @@ documentation.
 - [Performance capture in the sensor service (proposed)](adr/0036-performance-capture-in-the-sensor-service.md)
 - [Windows sensor service Design Doc](design/windows-sensor-service.md)
 - [External sensor devices Design Doc](design/external-sensor-devices.md)
+- [HardvizAPI and local MCP server decision](adr/0039-hardviz-api-and-local-mcp-server.md)
+- [HardvizAPI and MCP server Design Doc](design/hardviz-api.md)
 - [Storage Insight Design Doc (proposal)](design/storage-insight.md)
 - [Windows sensor service release-note copy](release/windows-sensor-service.md) /
   [Japanese](release/windows-sensor-service.ja.md)

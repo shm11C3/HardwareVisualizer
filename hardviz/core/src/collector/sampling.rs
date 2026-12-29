@@ -188,6 +188,7 @@ pub fn sample_system(
     let processes: Vec<ProcessSample> = sys
       .processes()
       .iter()
+      .filter(|(_, process)| !is_user_thread(process.thread_kind()))
       .map(|(pid, process)| ProcessSample {
         pid: pid.as_u32(),
         name: process.name().to_string_lossy().into_owned(),
@@ -200,9 +201,11 @@ pub fn sample_system(
       })
       .collect();
 
-    let process_history_input: Vec<_> = processes
+    // The live process list still shows every entry, threads included.
+    let process_history_input: Vec<_> = sys
+      .processes()
       .iter()
-      .map(|p| (sysinfo::Pid::from_u32(p.pid), p.cpu_usage, p.memory_kb))
+      .map(|(pid, process)| (*pid, process.cpu_usage(), process.memory() as f32 / 1024.0))
       .collect();
 
     (
@@ -224,6 +227,12 @@ pub fn sample_system(
     processors_usage,
     processes,
   })
+}
+
+/// sysinfo lists the threads of a Linux process beside it, each with the memory
+/// of the whole process. The process's own entry already includes them.
+fn is_user_thread(kind: Option<sysinfo::ThreadKind>) -> bool {
+  kind == Some(sysinfo::ThreadKind::Userland)
 }
 
 fn calculate_average_cpu_usage(cpus: &[sysinfo::Cpu]) -> f32 {
@@ -845,6 +854,50 @@ mod tests {
         ((SENTINEL_MEMORY_KB + process_sample.memory_kb) / 2.0) / 1024.0
       )
     );
+  }
+
+  #[test]
+  fn only_user_threads_are_left_out_of_the_process_samples() {
+    assert!(is_user_thread(Some(sysinfo::ThreadKind::Userland)));
+    assert!(!is_user_thread(Some(sysinfo::ThreadKind::Kernel)));
+    assert!(!is_user_thread(None));
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn sample_system_leaves_threads_to_the_live_list() {
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || stopped.recv());
+    let own_pid = std::process::id();
+    let thread_ids: Vec<u32> = std::fs::read_dir("/proc/self/task")
+      .unwrap()
+      .map(|entry| {
+        entry
+          .unwrap()
+          .file_name()
+          .to_str()
+          .unwrap()
+          .parse()
+          .unwrap()
+      })
+      .filter(|tid| *tid != own_pid)
+      .collect();
+    assert!(!thread_ids.is_empty());
+
+    let store = HistoryStore::new();
+    let sample = sample_system(&store, &ProcessGpuUsage::new()).unwrap();
+    let live = store.process_list();
+    drop(stop);
+    let _ = thread.join();
+
+    assert!(sample.processes.iter().any(|p| p.pid == own_pid));
+    assert!(
+      sample
+        .processes
+        .iter()
+        .all(|p| !thread_ids.contains(&p.pid))
+    );
+    assert!(live.iter().any(|p| thread_ids.contains(&(p.pid as u32))));
   }
 
   // ── build_gpu_metrics ──
