@@ -4,7 +4,7 @@
 | --- | --- |
 | Revision | 1 |
 | Status | Draft — not implementation-ready |
-| Scope | Disabled candidates for Experimental, read-only coolant temperature, pump RPM and, where the cooler reports it, fan RPM on Windows for the NZXT Kraken X42, X52, X62, X72 (`1E71:170E`), X53, X63, X73 (`1E71:2007`, `1E71:2014`), Z53, Z63, Z73 (`1E71:3008`), 2023 (`1E71:300E`), 2024 Elite RGB (`1E71:3012`) and 2024 Plus (`1E71:3014`). The application opens the HID collection with a shared read-only handle and sends nothing. Duty, firmware version, lighting, LCD, every output or feature report, the Kraken 2023 Elite (`1E71:300C`, own document) and Linux are out of scope. This document authorizes no Windows read: Open question 1 blocks every identity. |
+| Scope | Disabled candidates for Experimental, read-only coolant temperature, pump RPM and, where the cooler reports it, fan RPM on Windows for the NZXT Kraken X42, X52, X62, X72 (`1E71:170E`), X53, X63, X73 (`1E71:2007`, `1E71:2014`), Z53, Z63, Z73 (`1E71:3008`), 2023 (`1E71:300E`), 2024 Elite RGB (`1E71:3012`) and 2024 Plus (`1E71:3014`). The application opens the HID collection with a shared read-only handle and sends nothing. Duty, firmware version, lighting, LCD, every output or feature report, the Kraken 2023 Elite (`1E71:300C`, own document) and Linux are out of scope. This document authorizes no Windows read: Open question 1 blocks every identity, and Open question 2 also blocks X42 to X72. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 This document extends the passive read of the
@@ -217,7 +217,8 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    declared input report IDs, and capture status reports from the
    collection that declares the ID. That settles the generation and adds
    a usage gate. No device write is needed.
-2. Non-blocking for #2527: the scope is Experimental, shares read and write, never sends anything, and CAM shared the one cooler that was observed (S4).
+2. Blocking for `1E71:170E`: S1 requires evidence of CAM's behavior and a maintainer decision before Windows opens that cooler.
+   Non-blocking for the other identities: the scope would be Experimental, shares read and write, never sends anything, and CAM shared the one cooler that was observed (S4).
    Whether CAM shares these coolers too was not observed. The exposure is
    a CAM that asks for exclusive access and starts after the application.
    On X42–X72 and initialized X53–X73 it lasts as long as readings are
@@ -242,4 +243,4 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-12-29 | Initial version, Draft. Records Disabled candidates for the identities above, blocked by Open question 1. |
+| 1 | 2026-12-29 | Initial version, Draft. Records Disabled candidates for the identities above, blocked by Open question 1, and for X42 to X72 also by Open question 2. |

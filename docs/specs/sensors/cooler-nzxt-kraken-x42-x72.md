@@ -294,12 +294,8 @@ a Disabled candidate of the
 - Linux coexistence: user-space tools keep using the `hidraw` node
   alongside the driver (S3). A tool that detaches the USB HID driver
   removes the endpoint, which this scope reports as Unavailable.
-- Windows: this scope opens no device. The Disabled candidate of the
-  [draft Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md)
-  would hold a shared read-only handle while readings are requested. The
-  conflict of S10 stays open for this identity: if CAM asks for exclusive
-  access during that time, it can fail to connect, and the pump and fan
-  duty the cooler then keeps is not known.
+- Windows: do not open the device. S10 makes an open handle a
+  possible cause of lost cooling control in CAM.
 
 ## Synthetic fixture acceptance
 
@@ -338,9 +334,9 @@ the S13 observation.
    program grabs the device. Unknown: the sharing mode CAM requests,
    whether a read-only handle with full sharing held by another
    process causes the loss, and what pump and fan duty the cooler
-   keeps after CAM loses its connection. A handle listing of a
-   running CAM and a controlled test would settle it. They are not
-   required for the Experimental passive read.
+   keeps after CAM loses its connection. Enabling Windows needs
+   evidence that answers these, such as a handle listing of a running
+   CAM and a controlled test, and a maintainer decision.
    Evidence for another identity only: on a Kraken 2023 Elite
    (`1E71:300C`) with CAM 4.76.9, CAM opens the HID collection with one
    read and one write handle whose share modes both admit another
