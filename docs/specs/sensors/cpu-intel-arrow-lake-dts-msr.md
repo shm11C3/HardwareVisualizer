@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 2 |
-| Status | Implementation-ready (rev 2) |
+| Revision | 3 |
+| Status | Implementation-ready (rev 3) |
 | Scope | Experimental read-only Windows core DTS for Intel Core Ultra processors with full signature `0x000C0662` (the 200S, 200S Plus, 200HX and 200HX Plus product lines), one active Windows processor group and one physical package. |
 | Issue phase | [#2514](https://github.com/shm11C3/HardwareVisualizer/issues/2514) |
 
@@ -17,6 +17,10 @@ identities. The
 [specification gate](README.md#status-transition-draft--implementation-ready)
 requires maintainer approval before this revision can be used for
 implementation.
+
+The H and U signatures `0x000C0652` and `0x000B0650` are covered by the
+[mobile specification](cpu-intel-arrow-lake-mobile-dts-msr.md). They stay
+outside the scope of this document.
 
 ## Sources
 
@@ -163,3 +167,4 @@ its Windows affinity lifecycle or its fallback behavior.
 | --- | --- | --- |
 | 1 | 2026-11-09 | Initial Experimental readiness proposal for five exact Arrow Lake SKUs with signature `0x000C0662`. |
 | 2 | 2026-11-09 | Replace the five exact brand gates with the signature, capability and core-type mechanism gates of ADR 0031. Keep the five observed brands and their S5 captures as evidence identities inside the Status column, add the gate-kind table, and rewrite the brand fixtures so the brand never changes admission. |
+| 3 | 2026-12-29 | Point to the mobile specification for the H and U signatures. No scope changes here. |
