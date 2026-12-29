@@ -88,10 +88,8 @@ mod tests {
 
   #[test]
   fn the_view_state_of_1_x_is_used_and_the_rest_of_it_kept() {
-    let folder =
-      std::env::temp_dir().join(format!("hardviz-gpui-view-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("store.json");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.json");
     let saved_by_1_x = json!({
       "display": "systemSpecifications",
       "sideMenuOpen": true,
