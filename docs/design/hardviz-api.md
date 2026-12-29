@@ -104,8 +104,10 @@ measurement before release.
 
 ### Compatibility
 
-The MCP tools are the public side. Within 2.x a tool keeps its name and the meaning
-of its fields; new tools, fields and metrics can be added. Golden files of every
+The MCP tools are the public side, and they start as a preview. A preview tool can
+change its name or fields in any release. The settings, the user guide and the
+server's own description say "preview", and the release notes list each change. A
+later decision ends the preview and promises compatibility. Golden files of every
 tool's schema and result are checked in CI, so a change is visible in review.
 
 HardvizAPI has one version number and no compatibility rules. Both ends are the same
@@ -220,7 +222,8 @@ by name.
 
 The client adds `app_unavailable` when it cannot connect. That means the
 application is not running or External Access is off. The endpoint does not exist
-in either case, so the message names both.
+in either case, so the message names both and mentions Close to Tray, which keeps
+the application running. History is not available while the application is closed.
 
 ## Access and privacy
 
@@ -228,11 +231,28 @@ in either case, so the message names both.
 
 One section, External Access, with:
 
-- one switch. The text beside it lists what can be read, process names included,
-  and says that programs running under this account can read it, and that an AI client may send it to its provider;
-- the last query time and the name the client gave itself, kept in memory only;
+- one switch, marked as a preview;
+- the last query time and the name the client gave itself, kept in memory only. No
+  history of queries is stored;
 - setup text for supported clients with the correct path filled in, and a copy
   button. The application does not edit other programs' configuration.
+
+Turning the switch on for the first time opens a confirmation. The endpoint is
+created only after the user confirms; closing the dialog leaves External Access
+off. The dialog says:
+
+1. what can be read: hardware, current readings, recorded history, and which
+   programs were used and when. Data that this release does not return yet is
+   marked as such;
+2. who can read it: every program running under this account, not only the AI
+   client that is set up;
+3. where it may go: HardwareVisualizer sends nothing, but an AI client may send
+   what it reads to its provider, and that cannot be undone.
+
+The same text stays readable in the section afterwards. The application remembers
+that the user confirmed, and which version of the text. If a later release returns
+data that the confirmed text did not name, that data needs its own decision (ADR
+0039, decision 5).
 
 ### What is never returned
 
@@ -254,16 +274,16 @@ never places them in a tool description or an instruction.
 
 ### Threats
 
-| Threat                                         | Handling                                                                                                |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Another user on the PC reads data              | ACL or directory mode, and the peer check                                                               |
-| Another user imitates the application          | The client checks the owner of the endpoint                                                             |
-| A web page or another machine connects         | No network endpoint exists                                                                              |
-| A sandboxed or low-integrity program connects  | Refused by the medium label on Windows. On macOS and Linux it depends on the sandbox                    |
-| Another program of the same user reads data    | Accepted and stated in the setting. Such a program can already list processes and read the user's files |
-| A client floods the endpoint                   | The [limits](#limits); the collector and database writes do not wait for a query                        |
-| A process name carries instructions for the AI | Returned as data only. The user's AI client must handle it                                              |
-| A broken query crashes the application         | Size checked first, strict parsing, fuzz tests of the decoder, a failed query ends only its connection  |
+| Threat                                         | Handling                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Another user on the PC reads data              | ACL or directory mode, and the peer check                                                                    |
+| Another user imitates the application          | The client checks the owner of the endpoint                                                                  |
+| A web page or another machine connects         | No network endpoint exists                                                                                   |
+| A sandboxed or low-integrity program connects  | Refused by the medium label on Windows. On macOS and Linux it depends on the sandbox                         |
+| Another program of the same user reads data    | Accepted and stated in the confirmation. Such a program can already list processes and read the user's files |
+| A client floods the endpoint                   | The [limits](#limits); the collector and database writes do not wait for a query                             |
+| A process name carries instructions for the AI | Returned as data only. The user's AI client must handle it                                                   |
+| A broken query crashes the application         | Size checked first, strict parsing, fuzz tests of the decoder, a failed query ends only its connection       |
 
 ## MCP adapter
 
@@ -332,15 +352,20 @@ unchanged.
 Each item is one issue and usually one pull request. The first two do not need the
 GPUI application.
 
-| #   | Work                                                                                                          | Needs                               |
-| --- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| 1   | `hardviz/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data        | This decision                       |
-| 2   | The endpoint and its client on three platforms, peer checks and limits                                        | 1                                   |
-| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode       | 2, GPUI foundation                  |
-| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines | 3, GPUI installers and updater      |
-| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                         | 3                                   |
-| 6   | `process_usage` and `workload_periods`                                                                        | 5, #3312                            |
-| 7   | `cooling_insight`                                                                                             | 3, the new Cooling verdict in #3303 |
+Item 1 also settles the condition in ADR 0039, decision 3. A small Windows GUI
+executable that serves the item 1 tools over stdio is started by real AI clients.
+Item 3 does not start before this passes. If it fails, item 3 builds a separate
+executable from the same crate, and item 4 signs, installs and updates it.
+
+| #   | Work                                                                                                                      | Needs                                       |
+| --- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1   | `hardviz/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data; the Windows trial | This decision                               |
+| 2   | The endpoint and its client on three platforms, peer checks and limits                                                    | 1                                           |
+| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode                   | 1 with the trial passed, 2, GPUI foundation |
+| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines             | 3, GPUI installers and updater              |
+| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                     | 3                                           |
+| 6   | `process_usage` and `workload_periods`                                                                                    | 5, #3312                                    |
+| 7   | `cooling_insight`                                                                                                         | 3, the new Cooling verdict in #3303         |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
 All seven are planned for v2.0.0, but none is a release gate: if GPUI and its
@@ -354,7 +379,8 @@ HardvizAPI, and add version negotiation and documentation then.
 ## Not verified yet
 
 - The application is a Windows GUI executable. It should use the pipes its parent
-  gives it, but this has not been tried with real clients.
+  gives it, but this has not been tried, neither on Windows nor with real clients.
+  ADR 0039, decision 3 depends on it.
 - Sandboxed AI clients, such as Flatpak or macOS App Sandbox builds, may be unable
   to start the adapter or reach the socket.
 - Whether Windows Installer closes adapters by itself when an MSI is run by hand.
