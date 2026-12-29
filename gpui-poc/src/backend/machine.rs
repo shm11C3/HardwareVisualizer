@@ -25,7 +25,7 @@ use hardviz_persistence::{
   cleanup_old_data,
   database::{db, dispatch},
 };
-use tokio::{runtime::Handle, task::JoinHandle};
+use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth, database};
 use crate::{
@@ -39,13 +39,47 @@ const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Default)]
 struct Workers {
   monitor: Option<SystemMonitorController>,
-  archive: Option<ArchiveController>,
-  /// Archive workers that were switched off and may still be writing their last
-  /// summary, which needs the database open.
-  stopping: Vec<JoinHandle<()>>,
+  recorder: Option<Recorder>,
   cooling: Option<CoolingRollupController>,
   storage: Option<StorageHealthController>,
   cleanup: Option<JoinHandle<()>>,
+}
+
+/// The task that runs the archive worker while recording is on.
+struct Recorder {
+  enabled: watch::Sender<bool>,
+  task: JoinHandle<()>,
+}
+
+impl Recorder {
+  fn start(
+    runtime: Handle,
+    bus: EventBus,
+    process_gpu: Arc<ProcessGpuCollector>,
+  ) -> Self {
+    let (enabled, mut changes) = watch::channel(false);
+    let task = runtime.clone().spawn(async move {
+      while changes.wait_for(|enabled| *enabled).await.is_ok() {
+        let archive = ArchiveController::setup_with_environmental_sensors(
+          &bus,
+          runtime.clone(),
+          Arc::default(),
+          Some(Arc::clone(&process_gpu)),
+        );
+        let _ = changes.wait_for(|enabled| !*enabled).await;
+        // A worker writes a last summary and then withdraws its demand for GPU
+        // readings. The next one must not start before that.
+        archive.terminate().await;
+      }
+    });
+    Self { enabled, task }
+  }
+
+  async fn terminate(self) {
+    self.enabled.send_replace(false);
+    drop(self.enabled);
+    let _ = self.task.await;
+  }
 }
 
 pub struct Machine {
@@ -77,6 +111,12 @@ impl Machine {
     let storage_key = settings.storage_identity_key();
 
     if has_archive {
+      let recorder =
+        Recorder::start(runtime.clone(), bus.clone(), Arc::clone(&process_gpu));
+      recorder
+        .enabled
+        .send_replace(settings.values().record_history);
+      workers.recorder = Some(recorder);
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
       workers.cleanup = settings.retention_days().map(|days| {
@@ -106,37 +146,26 @@ impl Machine {
     workers.monitor = Some(SystemMonitorController::setup(
       Arc::clone(&history),
       Arc::clone(&process_gpu),
-      bus.clone(),
-      runtime.clone(),
+      bus,
+      runtime,
     ));
 
-    let machine = Self {
+    Self {
       history,
       process_gpu,
       live_storage,
       has_archive,
       workers: Mutex::new(workers),
-    };
-    machine.set_recording(&runtime, &bus, settings.values().record_history);
-    machine
+    }
   }
 
   pub fn has_archive(&self) -> bool {
     self.has_archive
   }
 
-  pub fn set_recording(&self, runtime: &Handle, bus: &EventBus, enabled: bool) {
-    let mut workers = lock_unpoisoned(&self.workers);
-    if enabled && self.has_archive && workers.archive.is_none() {
-      workers.archive = Some(ArchiveController::setup_with_environmental_sensors(
-        bus,
-        runtime.clone(),
-        Arc::default(),
-        Some(Arc::clone(&self.process_gpu)),
-      ));
-    } else if !enabled && let Some(archive) = workers.archive.take() {
-      workers.stopping.retain(|task| !task.is_finished());
-      workers.stopping.push(runtime.spawn(archive.terminate()));
+  pub fn set_recording(&self, enabled: bool) {
+    if let Some(recorder) = &lock_unpoisoned(&self.workers).recorder {
+      recorder.enabled.send_replace(enabled);
     }
   }
 
@@ -149,11 +178,8 @@ impl Machine {
       if let Some(monitor) = workers.monitor {
         let _ = tokio::time::timeout(MONITOR_STOP_TIMEOUT, monitor.terminate()).await;
       }
-      if let Some(archive) = workers.archive {
-        archive.terminate().await;
-      }
-      for stopping in workers.stopping {
-        let _ = stopping.await;
+      if let Some(recorder) = workers.recorder {
+        recorder.terminate().await;
       }
       if let Some(cooling) = workers.cooling {
         cooling.terminate().await;

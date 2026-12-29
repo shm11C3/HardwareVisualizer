@@ -371,13 +371,20 @@ impl Inventory {
     if matches.next().is_some() {
       return None;
     }
-    let megabytes: f32 = gpu
-      .memory_size_dedicated
-      .strip_suffix(" MB")?
-      .parse()
-      .ok()?;
-    (megabytes > 0.).then_some(megabytes / 1024.)
+    gibibytes(&gpu.memory_size_dedicated)
   }
+}
+
+/// Core reports the size as text, in MB or GB depending on the OS, or as "N/A".
+fn gibibytes(size: &str) -> Option<f32> {
+  let (value, unit) = size.split_once(' ')?;
+  let value: f32 = value.parse().ok()?;
+  let gibibytes = match unit {
+    "GB" => value,
+    "MB" => value / 1024.,
+    _ => return None,
+  };
+  (gibibytes > 0.).then_some(gibibytes)
 }
 
 #[cfg(test)]
@@ -421,6 +428,14 @@ mod tests {
       external_component_guidance_candidates: Vec::new(),
       optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
     })
+  }
+
+  #[test]
+  fn a_memory_size_is_read_in_either_unit() {
+    assert_eq!(gibibytes("8192 MB"), Some(8.));
+    assert_eq!(gibibytes("8.0 GB"), Some(8.));
+    assert_eq!(gibibytes("0 bytes"), None);
+    assert_eq!(gibibytes("N/A"), None);
   }
 
   #[test]

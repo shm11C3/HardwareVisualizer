@@ -89,7 +89,6 @@ pub enum Source {
 
 pub struct Backend {
   runtime: Handle,
-  bus: EventBus,
   source: Source,
 }
 
@@ -114,10 +113,9 @@ impl Backend {
     // Room for the minute of history the generator publishes at once.
     let bus = EventBus::with_capacity(128);
     let receiver = bus.subscribe();
-    runtime.spawn(demo::publish(bus.clone()));
+    runtime.spawn(demo::publish(bus));
     let backend = Self {
       runtime,
-      bus,
       source: Source::Demo,
     };
     (backend, receiver)
@@ -131,11 +129,9 @@ impl Backend {
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
-    let machine =
-      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+    let machine = machine::Machine::start(runtime.clone(), bus, directory, settings);
     let backend = Self {
       runtime,
-      bus,
       source: Source::Machine(machine),
     };
     (backend, receiver)
@@ -159,7 +155,7 @@ impl Backend {
 
   pub fn set_recording(&self, enabled: bool) {
     if let Source::Machine(machine) = &self.source {
-      machine.set_recording(&self.runtime, &self.bus, enabled);
+      machine.set_recording(enabled);
     }
   }
 

@@ -217,7 +217,7 @@ pub fn processes() -> Processes {
     .iter()
     .enumerate()
     .map(|(index, (name, cpu, gpu, memory))| {
-      let jitter = 1. + 0.2 * wave(time as f32 % 1_000., index as f32);
+      let jitter = 1. + 0.2 * wave((time % 1_000) as f32, index as f32);
       ProcessInfo {
         pid: 1_204 + index as i32 * 772,
         name: (*name).into(),
