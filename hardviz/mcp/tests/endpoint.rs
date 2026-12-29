@@ -30,13 +30,22 @@ impl Identifier {
   }
 }
 
-/// The endpoint removes its own directory, not the one of the application.
+/// Removes what the endpoint leaves: the directory of the application, and
+/// everything after a process that was killed.
 impl Drop for Identifier {
   fn drop(&mut self) {
+    let mut parents = Vec::new();
     if let Some(home) = std::env::home_dir() {
-      for parent in [".config", "Library/Application Support"] {
-        let _ = std::fs::remove_dir_all(home.join(parent).join(&self.0));
-      }
+      parents.push(home.join(".config"));
+      parents.push(home.join("Library/Application Support"));
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(process) = std::fs::metadata("/proc/self") {
+      let user = std::os::unix::fs::MetadataExt::uid(&process);
+      parents.push(format!("/run/user/{user}").into());
+    }
+    for parent in parents {
+      let _ = std::fs::remove_dir_all(parent.join(&self.0));
     }
   }
 }
