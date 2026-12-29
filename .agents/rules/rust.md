@@ -1,5 +1,5 @@
 ---
-scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml"
+scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,hardviz/mcp/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml"
 ---
 
 # Rust coding instructions (HardwareVisualizer)

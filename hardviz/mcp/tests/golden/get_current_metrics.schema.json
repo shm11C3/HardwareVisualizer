@@ -1,0 +1,251 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Returns the latest readings: usage, temperature, power, clocks and fans. It is one moment, not an average or a trend. Check `stale` and `age_milliseconds` before describing the PC as it is now.",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "metrics": {
+        "description": "The metrics to return. Leave it out to get all of them.",
+        "items": {
+          "enum": [
+            "cpu.usage",
+            "cpu.temperature",
+            "cpu.power",
+            "memory.usage",
+            "gpu.usage",
+            "gpu.temperature",
+            "gpu.power",
+            "gpu.memory.dedicated",
+            "gpu.clock.core",
+            "gpu.clock.memory",
+            "gpu.clock.limits",
+            "gpu.fan.level",
+            "ane.power",
+            "package.power",
+            "motherboard.temperature",
+            "motherboard.fan"
+          ],
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": ["array", "null"]
+      }
+    },
+    "type": "object"
+  },
+  "name": "get_current_metrics",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "age_milliseconds": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "readings": {
+        "items": {
+          "properties": {
+            "metric": {
+              "enum": [
+                "cpu.usage",
+                "cpu.temperature",
+                "cpu.power",
+                "memory.usage",
+                "gpu.usage",
+                "gpu.temperature",
+                "gpu.power",
+                "gpu.memory.dedicated",
+                "gpu.clock.core",
+                "gpu.clock.memory",
+                "gpu.clock.limits",
+                "gpu.fan.level",
+                "ane.power",
+                "package.power",
+                "motherboard.temperature",
+                "motherboard.fan"
+              ],
+              "type": "string"
+            },
+            "reading": {
+              "description": "Only `available` carries a value, so a missing reading cannot be read as\nzero.",
+              "oneOf": [
+                {
+                  "properties": {
+                    "state": {
+                      "const": "available",
+                      "type": "string"
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "enum": [
+                                  "power_limit",
+                                  "thermal",
+                                  "idle",
+                                  "other"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "const": "hardware_slowdown",
+                                "description": "The hardware cut the clocks itself for a reason other than temperature.",
+                                "type": "string"
+                              },
+                              {
+                                "const": "voltage_reliability",
+                                "description": "The voltage or reliability limit of the GPU or its board.",
+                                "type": "string"
+                              },
+                              {
+                                "const": "clock_setting",
+                                "description": "A clock the user, an application or the display setup asked for.",
+                                "type": "string"
+                              },
+                              {
+                                "const": "sync_boost",
+                                "description": "The clocks follow another GPU.",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      ],
+                      "description": "A number in the unit of the metric, or a list for `reason_list`."
+                    }
+                  },
+                  "required": ["state", "value"],
+                  "type": "object"
+                },
+                {
+                  "description": "This PC supports the reading, but there is no value now.",
+                  "properties": {
+                    "state": {
+                      "const": "unavailable",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                },
+                {
+                  "description": "This PC cannot provide the reading.",
+                  "properties": {
+                    "state": {
+                      "const": "unsupported",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                },
+                {
+                  "description": "There is no value, and HardwareVisualizer cannot tell why. Do not report\nit as unsupported.",
+                  "properties": {
+                    "state": {
+                      "const": "unknown",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              ]
+            },
+            "subject": {
+              "description": "What was measured.",
+              "oneOf": [
+                {
+                  "description": "The whole PC.",
+                  "properties": {
+                    "kind": {
+                      "const": "machine",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind"],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "description": "Short id such as \"gpu-1\", valid until HardwareVisualizer restarts.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "gpu",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 128,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id", "name"],
+                  "type": "object"
+                },
+                {
+                  "description": "A motherboard sensor, identified by its source and name together.",
+                  "properties": {
+                    "kind": {
+                      "const": "sensor",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 128,
+                      "type": "string"
+                    },
+                    "source": {
+                      "maxLength": 128,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "source", "name"],
+                  "type": "object"
+                }
+              ]
+            },
+            "unit": {
+              "enum": [
+                "percent",
+                "celsius",
+                "watt",
+                "byte",
+                "megahertz",
+                "rpm",
+                "reason_list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["metric", "unit", "subject", "reading"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "stale": {
+        "description": "True when the readings are older than 5 seconds, for example just after\nthe PC woke up. They then do not describe the PC as it is now.",
+        "type": "boolean"
+      },
+      "taken_at": {
+        "description": "When the readings were taken, in UTC.",
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": ["taken_at", "age_milliseconds", "stale", "readings"],
+    "type": "object"
+  },
+  "title": "Get current metrics"
+}

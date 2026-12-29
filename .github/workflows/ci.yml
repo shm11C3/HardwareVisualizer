@@ -89,6 +89,7 @@ jobs:
             backend:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'hardviz/mcp/**'
               - 'hardviz/app/**'
               - 'Cargo.*'
               - '.cargo/**'
@@ -99,6 +100,7 @@ jobs:
             core:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'hardviz/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -158,6 +160,7 @@ jobs:
               - '!**/*.md'
             backend-deps:
               - 'hardviz/sensor-service/Cargo.toml'
+              - 'hardviz/mcp/Cargo.toml'
               - 'hardviz/core/Cargo.toml'
               - 'hardviz/core/*/Cargo.toml'
               - 'hardviz/app/Cargo.toml'
@@ -232,6 +235,7 @@ jobs:
               - '!hardviz/frontend/tsconfig*.json'
               - '!hardviz/core/**'
               - '!hardviz/sensor-service/**'
+              - '!hardviz/mcp/**'
               - '!hardviz/app/**'
               - '!Cargo.*'
               - '!.cargo/**'
@@ -396,7 +400,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-sensor-service --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-sensor-service -p hardviz-mcp --all-targets -- -D warnings
 
       - name: Check Core clippy (feature-off, Windows sensor-service surface)
         if: matrix.platform == 'windows-latest'
@@ -436,7 +440,7 @@ jobs:
           components: ""
           cache-key: core-test
 
-      # Neither crate depends on DuckDB, so there is no C++ build to expect.
+      # None of these crates depends on DuckDB, so there is no C++ build to expect.
       - name: Cache sccache (R2)
         if: env.R2_CACHE_ALLOWED == 'true'
         uses: $/.github/actions/cache-sccache
@@ -453,7 +457,7 @@ jobs:
 
       # Scheduling rules live in .config/nextest.toml.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-sensor-service --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-sensor-service -p hardviz-mcp --profile ci
 
   #
   # hardviz-persistence tests (SQLite and DuckDB)

@@ -1,0 +1,34 @@
+{
+  "cpu": {
+    "core_count": 8,
+    "name": "Sample Processor 5",
+    "vendor": "Sample"
+  },
+  "drives": [
+    {
+      "free_bytes": 412316860416,
+      "kind": "ssd",
+      "size_bytes": 1000204886016
+    }
+  ],
+  "gpus": [
+    {
+      "dedicated_memory_bytes": 12884901888,
+      "id": "gpu-1",
+      "name": "Sample Graphics 9000",
+      "vendor": "Sample"
+    }
+  ],
+  "memory": {
+    "clock_megahertz": null,
+    "memory_type": "DDR5",
+    "module_count": 2,
+    "slot_count": 4,
+    "total_bytes": 34359738368
+  },
+  "motherboard": {
+    "bios_version": null,
+    "manufacturer": "Sample",
+    "product": "Board X"
+  }
+}
