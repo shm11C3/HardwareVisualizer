@@ -154,11 +154,15 @@ impl Shell {
   fn sync_visibility(&self, window: &Window, cx: &mut Context<Self>) {
     let is_visible = window.visibility() == WindowVisibility::Visible;
     let table = is_visible && self.screen == Screen::Performance && !is_compact(window);
+    let performance = is_visible && self.screen == Screen::Performance;
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
     self
       .live
       .update(cx, |live, cx| live.set_processes_visible(table, cx));
+    self
+      .performance
+      .update(cx, |view, cx| view.set_visible(performance, cx));
     self
       .insights
       .update(cx, |view, cx| view.set_visible(insights, cx));

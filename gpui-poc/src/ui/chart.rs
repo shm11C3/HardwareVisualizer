@@ -94,12 +94,54 @@ impl Axis {
   }
 }
 
+/// Where the points are across the plot.
+#[derive(Debug, Clone, Copy)]
+pub struct Span {
+  /// Number of points between the left and the right edge, both included.
+  visible: usize,
+  /// How many points the last one is beyond the right edge.
+  ahead: f32,
+}
+
+impl Span {
+  pub fn moving(visible: usize, ahead: f32) -> Self {
+    Self { visible, ahead }
+  }
+
+  /// Every point, from edge to edge.
+  fn all(count: usize) -> Self {
+    Self::moving(count, 0.)
+  }
+
+  fn steps(self) -> f32 {
+    self.visible.saturating_sub(1).max(1) as f32
+  }
+
+  /// 0 at the left edge and 1 at the right edge.
+  fn fraction(self, index: usize, count: usize) -> f32 {
+    let last = count.saturating_sub(1) as f32;
+    // A single point has no right edge to sit at.
+    if self.visible <= 1 {
+      return 0.;
+    }
+    1. - (last - self.ahead - index as f32) / self.steps()
+  }
+
+  /// The point nearest to a place across the plot.
+  fn index(self, fraction: f32, count: usize) -> usize {
+    let last = count.saturating_sub(1);
+    let index = last as f32 - self.ahead - (1. - fraction) * self.steps();
+    (index.round().max(0.) as usize).min(last)
+  }
+}
+
 #[derive(IntoElement)]
 pub struct Chart {
   series: Vec<Series>,
   axis: Axis,
-  /// Position along the points and the label under it.
-  times: Vec<(usize, SharedString)>,
+  span: Option<Span>,
+  /// Place across the plot, from 0 to 1, and the label under it.
+  times: Vec<(f32, SharedString)>,
   hover: Option<usize>,
   selection: Option<(usize, usize)>,
   on_event: Option<Handler>,
@@ -110,6 +152,7 @@ impl Chart {
     Self {
       series,
       axis,
+      span: None,
       times: Vec::new(),
       hover: None,
       selection: None,
@@ -117,7 +160,24 @@ impl Chart {
     }
   }
 
+  pub fn span(mut self, span: Span) -> Self {
+    self.span = Some(span);
+    self
+  }
+
+  /// Labels under single points.
   pub fn times(mut self, times: Vec<(usize, SharedString)>) -> Self {
+    let count = self.count();
+    let all = Span::all(count);
+    self.times = times
+      .into_iter()
+      .map(|(index, label)| (all.fraction(index, count), label))
+      .collect();
+    self
+  }
+
+  /// Labels that stay in place while the points move.
+  pub fn fixed_times(mut self, times: Vec<(f32, SharedString)>) -> Self {
     self.times = times;
     self
   }
@@ -180,7 +240,9 @@ impl Chart {
   ) {
     let palette = Palette::get(cx);
     let count = self.count();
-    let x = |index: usize| x_at(plot, index, count);
+    let span = self.span.unwrap_or(Span::all(count));
+    let across = |fraction: f32| plot.left() + plot.size.width * fraction;
+    let x = |index: usize| across(span.fraction(index, count));
     let y = |value: f32| plot.bottom() - plot.size.height * self.axis.fraction(value);
 
     for (value, label) in &self.axis.ticks {
@@ -190,8 +252,8 @@ impl Chart {
       let at = point(plot.left() - px(6.), y(*value) - px(7.));
       paint_label(label, at, Align::Right, plot, window, cx);
     }
-    for (index, label) in &self.times {
-      let at = point(x(*index), plot.bottom() + px(4.));
+    for (fraction, label) in &self.times {
+      let at = point(across(*fraction), plot.bottom() + px(4.));
       paint_label(label, at, Align::Center, plot, window, cx);
     }
 
@@ -232,22 +294,21 @@ impl Chart {
 
     if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
       window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
-      listen(plot, count, hitbox, handler, window);
+      listen(plot, span, count, hitbox, handler, window);
     }
   }
 }
 
 fn listen(
   plot: Bounds<Pixels>,
+  span: Span,
   count: usize,
   hitbox: Hitbox,
   handler: Handler,
   window: &mut Window,
 ) {
   let index_at = move |position: Point<Pixels>| {
-    let fraction = (position.x - plot.left()) / plot.size.width;
-    let last = count.saturating_sub(1);
-    ((fraction * last as f32).round().max(0.) as usize).min(last)
+    span.index((position.x - plot.left()) / plot.size.width, count)
   };
   window.on_mouse_event({
     let (hitbox, handler) = (hitbox.clone(), Rc::clone(&handler));
@@ -281,10 +342,6 @@ fn listen(
       handler(ChartEvent::Release, window, cx);
     }
   });
-}
-
-fn x_at(plot: Bounds<Pixels>, index: usize, count: usize) -> Pixels {
-  plot.left() + plot.size.width * (index as f32 / count.saturating_sub(1).max(1) as f32)
 }
 
 fn paint_series(
@@ -451,6 +508,7 @@ fn paint_label(
 pub struct Sparkline {
   pub color: Hsla,
   pub points: Vec<Option<f32>>,
+  pub span: Span,
 }
 
 impl RenderOnce for Sparkline {
@@ -468,13 +526,15 @@ impl RenderOnce for Sparkline {
         let plot = bounds.inset(px(1.));
         let count = self.points.len();
         let series = Series::line(self.color, self.points);
-        paint_series(
-          &series,
-          plot,
-          &|index| x_at(plot, index, count),
-          &|value| plot.bottom() - plot.size.height * (value / 100.).clamp(0., 1.),
-          window,
-        );
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+          paint_series(
+            &series,
+            plot,
+            &|index| plot.left() + plot.size.width * self.span.fraction(index, count),
+            &|value| plot.bottom() - plot.size.height * (value / 100.).clamp(0., 1.),
+            window,
+          );
+        });
       },
     )
     .size_full()
@@ -498,6 +558,21 @@ mod tests {
     assert_eq!(slopes[1], 0.);
     assert_eq!(slopes[2], 0.);
     assert_eq!(tangents(&[(0., 5.)]), vec![0.]);
+  }
+
+  #[test]
+  fn points_reach_from_edge_to_edge_and_are_found_again() {
+    let all = Span::all(5);
+    assert_eq!(all.fraction(0, 5), 0.);
+    assert_eq!(all.fraction(4, 5), 1.);
+    assert_eq!(Span::all(1).fraction(0, 1), 0.);
+    // The last two of seven points are half a point and one and a half away.
+    let moving = Span::moving(5, 1.5);
+    assert_eq!(moving.fraction(4, 7), 0.875);
+    for index in 1..5 {
+      assert_eq!(all.index(all.fraction(index, 5), 5), index);
+      assert_eq!(moving.index(moving.fraction(index, 7), 7), index);
+    }
   }
 
   #[test]

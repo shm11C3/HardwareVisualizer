@@ -3,7 +3,7 @@
 use std::{
   collections::{HashSet, VecDeque},
   sync::Arc,
-  time::Duration,
+  time::{Duration, Instant},
 };
 
 use gpui::{Context, EventEmitter, Task};
@@ -20,32 +20,75 @@ use crate::{
   settings::Settings,
 };
 
-/// Samples on a live chart, one per second.
+/// Samples across a live chart, one per second.
 pub const WINDOW: usize = 60;
+/// Samples kept: those across the chart, and those still outside its edges while
+/// it moves.
+const KEPT: usize = WINDOW + 3;
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
 const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
 const STORAGE_HEALTH_INTERVAL: Duration = Duration::from_secs(10);
 
-/// The last [`WINDOW`] samples of one reading, newest last. `None` marks a
+/// The last [`KEPT`] samples of one reading, newest last. `None` marks a
 /// second without a reading.
 #[derive(Debug, Clone, Default)]
 pub struct Ring(VecDeque<Option<f32>>);
 
 impl Ring {
   fn push(&mut self, value: Option<f32>) {
-    if self.0.len() == WINDOW {
+    if self.0.len() == KEPT {
       self.0.pop_front();
     }
     self.0.push_back(value);
   }
 
-  /// Always [`WINDOW`] long, so the newest sample sits at the right edge from
-  /// the first second.
+  /// Always the same length, so the newest sample has the same place from the
+  /// first second.
   pub fn points(&self) -> Vec<Option<f32>> {
-    std::iter::repeat_n(None, WINDOW - self.0.len())
+    std::iter::repeat_n(None, KEPT - self.0.len())
       .chain(self.0.iter().copied())
       .collect()
+  }
+}
+
+/// Moves the live charts to the left at a constant speed, one sample per second.
+///
+/// The right edge shows the reading of [`Self::DELAY`] seconds ago. The curve
+/// into a sample depends on the one after it, so drawing it earlier would bend a
+/// line that is already on screen.
+#[derive(Debug, Clone, Copy)]
+pub struct Slide {
+  /// Samples the newest one was outside the right edge at `since`.
+  ahead: f32,
+  since: Instant,
+}
+
+impl Slide {
+  pub const DELAY: usize = 2;
+  /// Where a sample waits until the next one arrives.
+  const REST: f32 = 1.;
+  /// Beyond this the chart would run out of samples on the left.
+  const LIMIT: f32 = 2.5;
+
+  fn new(now: Instant) -> Self {
+    Self {
+      ahead: Self::REST,
+      since: now,
+    }
+  }
+
+  /// A sample arrived. One that is a little late or early changes how far the
+  /// chart has to go, not its speed.
+  fn advance(&mut self, now: Instant) {
+    self.ahead = (self.ahead(now) + 1.).min(Self::LIMIT);
+    self.since = now;
+  }
+
+  /// Samples the newest one is outside the right edge.
+  pub fn ahead(&self, now: Instant) -> f32 {
+    let moved = now.saturating_duration_since(self.since).as_secs_f32();
+    (self.ahead - moved).max(Self::REST)
   }
 }
 
@@ -99,6 +142,7 @@ pub struct Live {
   pub cpu: Ring,
   pub memory: Ring,
   pub gpus: Vec<Gpu>,
+  pub slide: Slide,
   selected_gpu: Option<String>,
   pub processes: Loadable<Vec<ProcessInfo>>,
   pub memory_bytes: Option<MemoryBytes>,
@@ -123,6 +167,7 @@ impl Live {
           Ok(snapshot) => {
             let applied = this.update(cx, |live, cx| {
               live.apply(snapshot);
+              live.slide.advance(Instant::now());
               cx.notify();
             });
             if applied.is_err() {
@@ -147,6 +192,7 @@ impl Live {
       cpu: Ring::default(),
       memory: Ring::default(),
       gpus: Vec::new(),
+      slide: Slide::new(Instant::now()),
       selected_gpu: None,
       processes: Loadable::Loading,
       memory_bytes: None,
@@ -442,14 +488,46 @@ mod tests {
   fn a_ring_is_right_aligned_and_keeps_the_last_minute() {
     let mut ring = Ring::default();
     ring.push(Some(1.));
-    assert_eq!(ring.points().len(), WINDOW);
-    assert_eq!(ring.points()[WINDOW - 1], Some(1.));
+    assert_eq!(ring.points().len(), KEPT);
+    assert_eq!(ring.points()[KEPT - 1], Some(1.));
     assert_eq!(ring.points()[0], None);
     for value in 0..100 {
       ring.push(Some(value as f32));
     }
-    assert_eq!(ring.points()[0], Some(40.));
-    assert_eq!(ring.points()[WINDOW - 1], Some(99.));
+    assert_eq!(ring.points()[0], Some(100. - KEPT as f32));
+    assert_eq!(ring.points()[KEPT - 1], Some(99.));
+    ring.push(None);
+    assert_eq!(ring.points()[KEPT - 1], None);
+  }
+
+  #[test]
+  fn a_late_or_early_sample_does_not_make_the_chart_jump() {
+    let start = Instant::now();
+    let at = |seconds: f32| start + Duration::from_secs_f32(seconds);
+    let mut slide = Slide::new(start);
+    slide.advance(at(0.));
+    let mut before = slide.ahead(at(0.));
+    // Each arrival moves the newest sample by exactly one, whenever it comes.
+    for arrival in [1., 2.03, 2.98, 4.] {
+      let reached = slide.ahead(at(arrival));
+      slide.advance(at(arrival));
+      assert!((slide.ahead(at(arrival)) - reached - 1.).abs() < 0.001);
+      assert!(reached < before);
+      before = slide.ahead(at(arrival));
+    }
+  }
+
+  #[test]
+  fn a_chart_without_new_samples_stops_and_never_runs_out_on_the_left() {
+    let start = Instant::now();
+    let mut slide = Slide::new(start);
+    slide.advance(start);
+    assert_eq!(slide.ahead(start + Duration::from_secs(9)), Slide::REST);
+    for _ in 0..5 {
+      slide.advance(start);
+    }
+    // The oldest sample is still at or beyond the left edge.
+    assert!(KEPT as f32 - 1. - slide.ahead(start) >= WINDOW as f32 - 1.);
   }
 
   #[test]
@@ -459,7 +537,7 @@ mod tests {
     live.apply(snapshot(Vec::new()));
     let silent = live.gpu().unwrap();
     assert!(!silent.is_live());
-    assert_eq!(silent.usage.points()[WINDOW - 1], None);
+    assert_eq!(silent.usage.points()[KEPT - 1], None);
     live.apply(snapshot(Vec::new()));
     live.apply(snapshot(Vec::new()));
     assert!(live.gpu().is_none());

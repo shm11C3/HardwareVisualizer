@@ -249,10 +249,42 @@ fn application() -> Application {
     .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
+/// Whether the user turned animations off for the whole system. GPUI leaves this
+/// to the app.
+#[cfg(windows)]
+fn system_reduces_motion() -> bool {
+  use windows::{
+    Win32::UI::WindowsAndMessaging::{
+      SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+      SystemParametersInfoW,
+    },
+    core::BOOL,
+  };
+
+  let mut animates = BOOL(1);
+  // SAFETY: this action writes one BOOL to the pointer, which is valid for it.
+  let read = unsafe {
+    SystemParametersInfoW(
+      SPI_GETCLIENTAREAANIMATION,
+      0,
+      Some((&raw mut animates).cast()),
+      SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+    )
+  };
+  read.is_ok() && !animates.as_bool()
+}
+
+/// Not read on macOS and Linux yet.
+#[cfg(not(windows))]
+fn system_reduces_motion() -> bool {
+  false
+}
+
 fn prepare(settings: Settings, cx: &mut App) {
   gpui_component::init(cx);
   gpui_component::set_locale(settings.language().code());
   cx.set_global(settings);
+  cx.set_reduce_motion(system_reduces_motion());
   theme::apply(cx);
 }
 

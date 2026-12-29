@@ -2,9 +2,12 @@
 //! graphs and processes when there is room, and three plain rows when the window
 //! is made small enough to keep beside other work.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
   AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement,
-  Render, Role, SharedString, Styled, Window, div, prelude::*, px, relative,
+  Render, Role, SharedString, StyleRefinement, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
@@ -15,11 +18,11 @@ use super::process_table::{Kind, ProcessTable, Row};
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW},
+  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Slide, WINDOW},
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
-    chart::{Axis, Chart, ChartEvent, Series, Sparkline},
+    chart::{Axis, Chart, ChartEvent, Series, Span, Sparkline},
     gauge::Gauge,
     icon::Icon,
     layout::{columns, content_width, is_compact, is_narrow},
@@ -41,12 +44,28 @@ const CARD_GAPS: f32 = 24.;
 const GAUGE_MARGINS: f32 = 40.;
 const CORE_WIDTH: f32 = 180.;
 const SENSOR_WIDTH: f32 = 250.;
+/// Between two steps of the moving charts. A chart moves by less than 20 pixels
+/// per second, so more steps would not look smoother.
+const STEP: Duration = Duration::from_millis(33);
 
 pub struct Performance {
   live: Entity<Live>,
   inventory: Entity<Inventory>,
   table: Entity<ProcessTable>,
   hover: Option<usize>,
+  /// Redraws the charts while someone can see them move.
+  motion: Option<Task<()>>,
+}
+
+/// What a live chart shows of the kept samples.
+fn span(live: &Live, cx: &App) -> Span {
+  // Without motion the newest reading stays at the right edge.
+  let ahead = if cx.reduce_motion() {
+    0.
+  } else {
+    live.slide.ahead(Instant::now())
+  };
+  Span::moving(WINDOW, ahead)
 }
 
 impl Performance {
@@ -71,7 +90,22 @@ impl Performance {
       inventory,
       table,
       hover: None,
+      motion: None,
     }
+  }
+
+  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    let moves = visible && !cx.reduce_motion();
+    if self.motion.is_some() == moves {
+      return;
+    }
+    self.motion = moves.then(|| {
+      cx.spawn(async move |this, cx| {
+        while this.update(cx, |_, cx| cx.notify()).is_ok() {
+          cx.background_executor().timer(STEP).await;
+        }
+      })
+    });
   }
 
   fn cards(
@@ -127,6 +161,7 @@ impl Performance {
         usage: Some(snapshot.cpu_usage),
         temperature: snapshot.cpu_temperature,
         points: live.cpu.points(),
+        span: span(live, cx),
         facts,
         note: (cfg!(windows) && estimated).then_some(Text::EstimatedTemperature),
       },
@@ -170,6 +205,7 @@ impl Performance {
         usage: Some(snapshot.memory_usage),
         temperature: None,
         points: live.memory.points(),
+        span: span(live, cx),
         facts,
         note: None,
       },
@@ -196,6 +232,7 @@ impl Performance {
         usage: gpu.latest.gpu_usage,
         temperature: gpu.latest.gpu_temperature,
         points: gpu.usage.points(),
+        span: span(live, cx),
         facts: self.gpu_facts(gpu, cx),
         note: (!gpu.is_live()).then_some(Text::GpuStale),
       },
@@ -296,7 +333,7 @@ impl Performance {
         .flex()
         .gap_4()
         .children(lines.iter().map(|(name, hue, points)| {
-          let value = points[hover.unwrap_or(WINDOW - 1)];
+          let value = hover.map_or(points.last(), |index| points.get(index));
           div()
             .flex()
             .items_center()
@@ -311,12 +348,16 @@ impl Performance {
                 .bg(color(*hue)),
             )
             .child(*name)
-            .child(numeric(format::percent(value)).w(px(36.)).text_right())
+            .child(
+              numeric(format::percent(value.copied().flatten()))
+                .w(px(36.))
+                .text_right(),
+            )
         }));
     let moment = match hover {
       Some(index) => {
-        let seconds = WINDOW - 1 - index;
-        message::seconds_ago(cx, seconds)
+        let newest = lines.first().map_or(0, |(_, _, points)| points.len() - 1);
+        message::seconds_ago(cx, newest.saturating_sub(index))
       }
       None => t(cx, Text::LastMinute).to_owned(),
     };
@@ -324,9 +365,16 @@ impl Performance {
       .into_iter()
       .map(|(_, hue, points)| Series::line(color(hue), points).area())
       .collect();
-    let times = [45, 30, 15, 0]
-      .map(|ago| (WINDOW - 1 - ago, format!("{} s", -(ago as i32)).into()))
-      .to_vec();
+    let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
+    let times = [60, 45, 30, 15, 0]
+      .into_iter()
+      .filter(|ago| (edge..edge + WINDOW).contains(ago))
+      .map(|ago| {
+        let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
+        (fraction, format!("{} s", -(ago as i32)).into())
+      })
+      .collect();
+    let span = span(live, cx);
 
     card(cx)
       .child(
@@ -360,7 +408,8 @@ impl Performance {
           }))
           .child(
             Chart::new(series, Axis::percent())
-              .times(times)
+              .span(span)
+              .fixed_times(times)
               .hover(hover)
               .on_event({
                 let this = cx.weak_entity();
@@ -391,7 +440,12 @@ impl Performance {
       Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
         .text_color(Palette::get(cx).danger)
         .into_any_element(),
-      Loadable::Ready(_) => self.table.clone().into_any_element(),
+      // Reused while the charts move, because nothing in it changed.
+      Loadable::Ready(_) => self
+        .table
+        .clone()
+        .cached(StyleRefinement::default().size_full())
+        .into_any_element(),
     };
     card(cx)
       .child(
@@ -421,6 +475,7 @@ struct Instrument {
   usage: Option<f32>,
   temperature: Option<f32>,
   points: Vec<Option<f32>>,
+  span: Span,
   facts: Vec<String>,
   note: Option<Text>,
 }
@@ -477,6 +532,7 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
       .child(div().h(px(36.)).child(Sparkline {
         color: data.color,
         points: data.points,
+        span: data.span,
       }))
       .child(
         div()
@@ -714,6 +770,7 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
               .child(Sparkline {
                 color: color(hue),
                 points,
+                span: span(live, cx),
               }),
           )
       },
