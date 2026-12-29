@@ -89,9 +89,9 @@ register by 100 (S1, S2, S5).
    next sample. A failed call makes only that channel Unavailable.
 6. Fan: admit 0 to 20 000 RPM. 0 is an Inactive Fan Reading. A larger
    value is omitted.
-7. Temperature: admit 1 to 125 °C. Anything else is Unavailable. When a
-   temperature is 0 in the first three samples, stop reading it until the
-   next discovery.
+7. Temperature: admit 1 to 125 °C. Anything else, including 0,
+   is Unavailable for that sample. The feature is read again in the next
+   sample, because a sleeping GPU can report 0 and recover.
 8. The channel identity is the feature ID.
 9. When three samples in a row fail completely, discard the discovery
    result and start again at step 3 after 10 min.
@@ -138,7 +138,7 @@ stated.
 | `NumOfFans` 4 with a `FanId` array of 2 | Two IDs are used; no read beyond the array. |
 | No fan qualifies | No temperature is read; next discovery after 10 min. |
 | Capability data lists `0x05050000` = 0 | GPU temperature not read. |
-| `0x05050000` not listed and returns 0 three times | Unavailable, then not read again until the next discovery. |
+| `0x05050000` not listed; returns 0 three times, then 47 | Unavailable three times, then 47 °C. |
 | `0x05040000` returns 0 or 130 | Unavailable. |
 | `0x04030001` returns 65535 | Omitted. |
 | Both fans return 2400 | Both published. |
