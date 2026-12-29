@@ -8,6 +8,8 @@ mod database;
 mod demo;
 mod machine;
 
+pub use database::is_unconverted;
+
 use std::{path::Path, sync::Arc};
 
 use gpui::{App, Global};

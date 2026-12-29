@@ -1,0 +1,6 @@
+{
+  "alreadyRunning": "HardwareVisualizer (GPUI PoC) is already running with this data folder.",
+  "unconvertedTitle": "Your history has to be converted first",
+  "unconvertedBody": "This version cannot read history in the old database format. Nothing was changed. Install HardwareVisualizer {{version}}, choose Convert Now under Settings > Insights, then install this version again.",
+  "downloadVersion": "Download version {{version}}"
+}

@@ -9,9 +9,10 @@ use hardviz_persistence::database::{
   },
   dispatch::{self, NativeOnly},
   native_database::{
-    AuthorityPaths, AuthorityRecovery, AuthorityState, create_empty_native_database,
-    discard_interrupted_fresh_creation_work, inspect_authority, observe_authority,
-    repair_authority_marker, upgrade_selected_native_database,
+    AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
+    NativeState, create_empty_native_database, discard_interrupted_fresh_creation_work,
+    inspect_authority, observe_authority, repair_authority_marker,
+    upgrade_selected_native_database,
   },
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
@@ -22,12 +23,38 @@ use crate::history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, R
 /// Days of daily summaries on the Cooling tab.
 const COOLING_DAYS: u32 = 90;
 
+fn paths(directory: &Path) -> AuthorityPaths {
+  AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb")
+}
+
+/// Whether the history in `directory` is still the SQLite one of 1.x, which only
+/// 1.x can convert (ADR 0025). Writes nothing.
+pub fn is_unconverted(directory: &Path) -> bool {
+  let paths = paths(directory);
+  // The usual case, without opening the native database once more.
+  if !paths.source_database.is_file() {
+    return false;
+  }
+  let facts = observe_authority(&paths, NATIVE_SCHEMA_VERSION);
+  !may_be_selected(&facts.native_metadata, &facts.marker)
+}
+
+fn may_be_selected(native: &NativeMetadataFacts, marker: &MarkerFacts) -> bool {
+  match native {
+    NativeMetadataFacts::Present { state, .. }
+    | NativeMetadataFacts::Legacy { state, .. } => *state == NativeState::Selected,
+    NativeMetadataFacts::Absent | NativeMetadataFacts::Invalid => false,
+    // The marker is written last, so with one the conversion was finished and
+    // the file only cannot be read right now.
+    NativeMetadataFacts::Unreadable => *marker != MarkerFacts::Absent,
+  }
+}
+
 /// Open the database in `directory`, creating it on the first run. Anything
 /// other than an empty folder or a healthy native database is reported, never
 /// repaired by guessing.
 pub async fn open(directory: &Path) -> Result<(), String> {
-  let paths =
-    AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb");
+  let paths = paths(directory);
   let version = NATIVE_SCHEMA_VERSION;
   let definition = get_native_schema();
 
@@ -316,6 +343,70 @@ mod tests {
   use super::*;
   use crate::history::{Period, Selection};
   use chrono::TimeZone;
+
+  /// Every file with its content.
+  fn contents(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(directory)
+      .unwrap()
+      .map(|entry| entry.unwrap())
+      .map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap()))
+      .collect();
+    files.sort();
+    files
+  }
+
+  #[tokio::test]
+  async fn an_unconverted_history_is_recognized_and_left_alone() {
+    let directory =
+      std::env::temp_dir().join(format!("hardviz-gpui-sqlite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(!is_unconverted(&directory));
+    assert!(!directory.exists());
+
+    std::fs::create_dir_all(&directory).unwrap();
+    let paths = paths(&directory);
+    assert!(!is_unconverted(&directory));
+    std::fs::write(&paths.source_database, b"SQLite format 3\0").unwrap();
+    std::fs::write(directory.join("settings.json"), b"{}").unwrap();
+    let before = contents(&directory);
+    assert!(is_unconverted(&directory));
+    assert_eq!(contents(&directory), before);
+
+    // An interrupted conversion.
+    std::fs::write(&paths.native_database, b"half a copy").unwrap();
+    let before = contents(&directory);
+    assert!(is_unconverted(&directory));
+    assert_eq!(contents(&directory), before);
+
+    // 1.x keeps the old file until it has started once with the converted one.
+    std::fs::remove_file(&paths.native_database).unwrap();
+    std::fs::remove_file(&paths.source_database).unwrap();
+    create_empty_native_database(paths.clone(), get_native_schema())
+      .await
+      .unwrap();
+    std::fs::write(&paths.source_database, b"SQLite format 3\0").unwrap();
+    let before = contents(&directory);
+    assert!(!is_unconverted(&directory));
+    assert_eq!(contents(&directory), before);
+    std::fs::remove_dir_all(&directory).unwrap();
+  }
+
+  #[test]
+  fn only_a_finished_conversion_counts_as_selected() {
+    let native = |state| NativeMetadataFacts::Legacy {
+      state,
+      schema_version: 1,
+    };
+    let selected = |native| may_be_selected(&native, &MarkerFacts::Absent);
+    assert!(selected(native(NativeState::Selected)));
+    assert!(!selected(native(NativeState::FinalizedUnselected)));
+    assert!(!selected(NativeMetadataFacts::Absent));
+    assert!(!selected(NativeMetadataFacts::Invalid));
+    // A locked file is not a missing conversion.
+    let unreadable = NativeMetadataFacts::Unreadable;
+    assert!(!may_be_selected(&unreadable, &MarkerFacts::Absent));
+    assert!(may_be_selected(&unreadable, &MarkerFacts::Unreadable));
+  }
 
   #[test]
   fn a_band_keeps_gaps_and_ignores_points_outside_the_range() {
