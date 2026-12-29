@@ -296,7 +296,10 @@ specified in the
   removes the endpoint, which this scope reports as Unavailable.
 - Windows: this scope opens no device. The passive read of the
   [Kraken Windows HID specification](cooler-nzxt-kraken-windows-hid.md)
-  covers S10 with a shared read-only handle.
+  holds a shared read-only handle while readings are requested. The
+  conflict of S10 stays open for this identity: if CAM asks for exclusive
+  access during that time, it can fail to connect, and the pump and fan
+  duty the cooler then keeps is not known.
 
 ## Synthetic fixture acceptance
 

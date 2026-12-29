@@ -27,7 +27,7 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | --- | --- | --- |
 | S1 | [Kraken X42–X72 specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-x42-x72.md) revision 3: Sources S3, S5, S6 and S10 to S12 there, sections Device status report and Windows HID transport | The report of `1E71:170E` and its cadence are **lead-only (copyleft)** there. S10 there is NZXT's statement that CAM needs exclusive access and loses its connection when another program grabs the device. The Microsoft documentation there is primary for HID enumeration, reading and sharing |
 | S2 | [Kraken X53–Z53 Linux hwmon specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-x53-z53-linux-hwmon.md) revision 2: Sources S2 and S5 there, sections Generation inventory and Status report | **lead-only (copyleft)**: which identities stream and which answer requests, the report layout, the minimum length of 20 bytes and the fault encoding |
-| S3 | liquidctl, commit `292dc561361cfbc0cdee155c26662131fe160989`: [`kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/liquidctl/driver/kraken3.py) SHA-256 `90042ec0e97f36367e0b8faa3e734908b996a7c489a20052bda28461866d1a22`, [`test_kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/tests/test_kraken3.py) `146477162c3b96d0c41011095513624d1109374c94a25666e0b7c6c0a0fd81d7`, [`kraken-x3-z3-guide.md`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/docs/kraken-x3-z3-guide.md) `733f72d217fc79698f391ef4d10d7d66480f6b7ad721f37830be0c039cb7d6de` | **lead-only (copyleft)**: user-captured status reports of an X53-generation cooler (byte 1 `0x02`) and a Z53-generation cooler (byte 1 `0x01`), a captured fault report, 64-byte reads, the identity `1E71:3014` with the 2023 layout, initialization needed after power-on |
+| S3 | liquidctl, commit `292dc561361cfbc0cdee155c26662131fe160989`: [`kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/liquidctl/driver/kraken3.py) SHA-256 `90042ec0e97f36367e0b8faa3e734908b996a7c489a20052bda28461866d1a22`, [`test_kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/tests/test_kraken3.py) `146477162c3b96d0c41011095513624d1109374c94a25666e0b7c6c0a0fd81d7`, [`kraken-x3-z3-guide.md`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/docs/kraken-x3-z3-guide.md) `733f72d217fc79698f391ef4d10d7d66480f6b7ad721f37830be0c039cb7d6de` | **lead-only (copyleft)**: user-captured status reports of an X53-generation cooler (byte 1 `0x02`) and a Z53-generation cooler (byte 1 `0x01`), a captured fault report, 64-byte reads, the identity `1E71:3014` with the 2023 layout and the same status request as the Z53 generation, initialization needed after power-on |
 | S4 | [Kraken 2023 Elite Windows HID specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, with its local evidence E1 | Hardware observation on `1E71:300C` with CAM 4.76.9: CAM shares reading, a second reader receives the reports, CAM keeps working, byte 1 is `0x02`. Not evidence for another identity |
 | S5 | [Passive Windows HID specification for Aqua Computer and ARCTIC](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooling-devices-passive-windows-hid.md) revision 1, section Read procedure, and Source S9 there | Repository procedure reused here, with the clock that counts sleep (`GetTickCount64`, primary there) |
 
@@ -52,7 +52,7 @@ version never gate.
 | X42, X52, X62, X72 `1E71:170E` | A, 7 | On their own, twice a second | Lead-only S1: prefix, offsets, cadence. No Windows observation. | Experimental |
 | X53, X63, X73 `1E71:2007`, `1E71:2014` | B, 20 | On their own after host initialization | Lead-only S2, S3: prefix, offsets, fault encoding, need for initialization. No Windows observation through this application. | Experimental |
 | Z53, Z63, Z73 `1E71:3008`; 2023 `1E71:300E`; 2024 Elite RGB `1E71:3012` | B with fan, 25 | Only as answers to a host request | Lead-only S2, S3: prefix, offsets, fault encoding, need for a request. S4 observed the same behavior on `1E71:300C` only. | Experimental |
-| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone. The Linux driver does not list this identity. | Experimental |
+| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone: the identity uses the 2023 layout (prefix, offsets, fault encoding) and needs a request. No captured report (Open question 5). The Linux driver does not list this identity. | Experimental |
 | 2023 Elite `1E71:300C` | — | — | Owned by S4. Not changed here. | Not this document |
 | Kraken M22, GRID+ V3, Smart Device, RGB controllers, other `1E71` identities | — | — | No cooling status report, or reports that need state-changing requests (S1). | Unsupported |
 | Any output or feature report, `HidD_GetInputReport`, `HidD_FlushQueue`, a handle with write access, or a non-HID interface | — | — | Not needed for the readings. | Unsupported |
@@ -194,10 +194,16 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    after a cold power-on CAM may not have applied one yet. A handle
    listing and a start of CAM after the application would settle it per
    generation.
-2. Non-blocking for #2527: a wrong collection yields no accepted report, so nothing is published.
+2. Non-blocking for #2527: the scope is Experimental and only reads, and a wrong collection can publish a value only in the case below.
    Usage page, usage, collection count and report length on Windows are
-   not recorded for these identities. One `HidP_GetCaps` capture per
-   cooler would add the gate.
+   not recorded for these identities, so no source rules out a wrong
+   collection. If the status collection passes the length gate, a second
+   passing collection makes the choice ambiguous and neither is opened.
+   A wrong collection is therefore opened only when the status collection
+   itself is missing or fails the length gate. Its reports would then
+   also need the status prefix and plausible values to be published,
+   which is unlikely but not excluded. One `HidP_GetCaps` capture per
+   cooler would add a usage gate.
 3. Non-blocking for #2527: both observed values of byte 1 are accepted and every other value is ignored.
    What byte 1 means, and which value each generation sends to CAM, is not
    recorded.
