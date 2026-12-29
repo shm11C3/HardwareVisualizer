@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
-| Scope | Experimental, read-only GPU power, fan speed and temperatures of discrete AMD and Intel GPUs through the already bound kernel `amdgpu`, `i915` or `xe` hwmon endpoint. Integrated GPUs, power limits, fan control, every write and NVIDIA GPUs (see [NVML](gpu-nvidia-nvml.md)) are out of scope. |
-| Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan), [#2981](https://github.com/shm11C3/HardwareVisualizer/issues/2981) (AMD hotspot and memory), [#2984](https://github.com/shm11C3/HardwareVisualizer/issues/2984) (Intel Arc) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
+| Scope | Experimental, read-only GPU power, fan speed, temperatures and voltage of discrete AMD and Intel GPUs through the already bound kernel `amdgpu`, `i915` or `xe` hwmon endpoint. Integrated GPUs, power limits, fan control, every write and NVIDIA GPUs (see [NVML](gpu-nvidia-nvml.md)) are out of scope. |
+| Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan), [#2981](https://github.com/shm11C3/HardwareVisualizer/issues/2981) (AMD hotspot and memory), [#2984](https://github.com/shm11C3/HardwareVisualizer/issues/2984) (Intel Arc), [#2983](https://github.com/shm11C3/HardwareVisualizer/issues/2983) (voltage) |
 
 ## Sources
 
@@ -15,7 +15,7 @@
 | S2 | Linux v7.4-rc2 AMDGPU documentation, [GPU power/thermal controls and monitoring](https://docs.kernel.org/gpu/amdgpu/thermal.html), section HWMON Interfaces (its text is maintained in `drivers/gpu/drm/amd/pm/amdgpu_pm.c`) | Primary: published driver interface |
 | S3 | Linux v7.4-rc2 [`i915` hwmon ABI](https://github.com/torvalds/linux/blob/v7.4-rc2/Documentation/ABI/testing/sysfs-driver-intel-i915-hwmon) | Primary: published driver interface |
 | S4 | Linux v7.4-rc2 [`xe` hwmon ABI](https://github.com/torvalds/linux/blob/v7.4-rc2/Documentation/ABI/testing/sysfs-driver-intel-xe-hwmon) | Primary: published driver interface |
-| S5 | Linux `amdgpu`, `i915` and `xe` hwmon sources, v7.4-rc2, and `amdgpu` at v6.1, v6.6 and v6.13 | **lead-only (copyleft)**: label strings, hwmon directory only on discrete Intel GPUs, runtime-power behavior of a read, version differences |
+| S5 | Linux `amdgpu`, `i915` and `xe` hwmon sources, v7.4-rc2, and `amdgpu` at v6.1, v6.6 and v6.13 | **lead-only (copyleft)**: label strings, hwmon directory only on discrete Intel GPUs, runtime-power behavior of a read, version differences, and which `amdgpu` GPUs have no voltage channel |
 
 ## Detection
 
@@ -26,13 +26,14 @@
 | The PCI device's `power/runtime_status` is `active`, or `unsupported` (runtime power management is disabled), checked immediately before the reads | safety: a read can wake a suspended GPU | S1; S5 (lead-only) |
 | `amdgpu`: `freq2_input` exists and `in1_input` does not. The memory clock is documented for discrete GPUs only and the northbridge voltage for APUs only | mechanism: on an APU the power value includes the CPU | S2 |
 | `i915` and `xe`: the accepted hwmon directory exists. The drivers create it for discrete GPUs only, so its presence identifies a discrete GPU | mechanism: excludes integrated GPUs | S5 (lead-only) |
-| The attribute exists and, for `amdgpu` temperatures, its label matches | mechanism, per channel | S2–S4; labels S5 (lead-only) |
+| The attribute exists and, for `amdgpu` temperatures and voltage, its label matches | mechanism, per channel | S2–S4; labels S5 (lead-only) |
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | `amdgpu` power, fan, junction and memory temperature | S2 covers meaning and units; the hwmon name, the labels, the server APU exception in Quirks, `power1_input` version presence and wake behavior are lead-only (S5). No observation on hardware for the new channels. | Experimental |
 | `i915` package temperature, fan and energy | S3 covers the hwmon name, meaning and units; the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
 | `xe` package and memory temperature, fans and energy | S4 covers meaning and units; the hwmon name, the discrete-only hwmon directory and wake behavior are lead-only (S5). No observation on hardware. | Experimental |
+| Voltage of `amdgpu`, `i915` and `xe` | S2–S4 cover meaning and units. The `vddgfx` label and the GPUs without the channel are lead-only (S5). No observation on hardware. | Experimental |
 | Integrated GPUs | S2: APU power includes the CPU. Intel integrated GPUs have no such hwmon directory (S5, lead-only). | Unsupported |
 
 ## Register map (facts)
@@ -44,9 +45,12 @@
 | `amdgpu` | `fan1_input` | Fan speed | RPM | not checked | S2 |
 | `amdgpu` | `pwm1` | Fan level | 0 to 255 | not checked | S2 |
 | `amdgpu` | `temp[1-3]_input` with label `edge`, `junction` or `mem` | Edge, hotspot and memory temperature | m°C | not checked | S2; labels S5 (lead-only) |
+| `amdgpu` | `in0_input` with label `vddgfx` | Voltage on the GPU | mV | not checked | S2; label S5 (lead-only) |
+| `i915` | `in0_input` | Current voltage | mV | 6.2 | S3 |
 | `i915` | `temp1_input` | GPU package temperature | m°C | 6.12 | S3 |
 | `i915` | `fan1_input` | Fan speed | RPM | 6.12 | S3 |
 | `i915` | `energy1_input` | Energy of the whole device | µJ | 6.2 | S3 |
+| `xe` | `in1_input` | GPU package voltage | mV | 6.8 | S4 |
 | `xe` | `temp2_input` | GPU package temperature | m°C | 6.15 | S4 |
 | `xe` | `temp3_input` | Memory temperature | m°C | 6.15 | S4 |
 | `xe` | `fan1_input` to `fan3_input` | Speed of each fan | RPM | 6.16 | S4 |
@@ -86,7 +90,11 @@
 7. Fans: publish RPM with its unit. When `fan1_input` is absent, `pwm1` ÷
    255 × 100 is the fan level in percent, shown as percent and never as
    RPM. 0 RPM is a stopped fan, except for the shared-line case in Quirks.
-8. Any read error makes only that channel Unavailable. A missing attribute
+8. Voltage: volts are the value divided by 1000. Admit above 0 and up to
+   2 V; 0 is Unavailable. Label `xe` as GPU package voltage and the
+   others as GPU voltage. The `amdgpu` gate still needs `in1_input` to be
+   absent; on `xe` that name is the voltage itself.
+9. Any read error makes only that channel Unavailable. A missing attribute
    is Unsupported. Neither becomes 0.
 
 ## Quirks
@@ -96,6 +104,9 @@
   includes the CPU (S2).
 - `amdgpu` junction and memory temperatures exist only on SOC15 discrete
   GPUs (S2).
+- `amdgpu` has no voltage channel on its oldest supported GPUs (SI, KV)
+  or on compute parts with several dies (S5, lead-only). The missing
+  attribute is Unsupported.
 - Before v6.13 an `amdgpu` read resumes a suspended GPU. From v6.13 the
   driver refuses the read instead (S5, lead-only). `i915` and `xe` reads
   wake the device (S5, lead-only). The gate in step 2 covers all of them.
@@ -115,7 +126,7 @@
 
 ## Open questions
 
-1. Non-blocking for #2978, #2979, #2981 and #2984: a mismatch shows no value.
+1. Non-blocking for #2978, #2979, #2981, #2983 and #2984: a mismatch shows no value.
    No capture of the new channels exists. One capture per driver with the
    attribute names, labels and values would supply the first evidence.
 2. Non-blocking for #2984: the gate avoids waking a sleeping card.
@@ -131,3 +142,4 @@
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12-28 | Initial version, implementation-ready for the Experimental scopes above |
+| 2 | 2026-12-29 | Add the voltage channels of the three drivers (#2983). |

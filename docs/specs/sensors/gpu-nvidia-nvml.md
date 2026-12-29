@@ -2,16 +2,17 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only GPU power on Windows and Linux and per-fan speed in percent on Linux, through the NVIDIA Management Library (NVML) installed with the driver. NVML fan speed on Windows (the existing NVAPI reading stays the only source there), fan RPM, power limits, fan control, every NVML set call, and hotspot or memory-junction temperature are out of scope. |
-| Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan) |
+| Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan), [#2983](https://github.com/shm11C3/HardwareVisualizer/issues/2983) (voltage disposition only) |
 
 ## Sources
 
 | ID | Source | Notes |
 | --- | --- | --- |
 | S1 | NVIDIA, `nvml.h` (NVML API version 13) as published in [go-nvml](https://github.com/NVIDIA/go-nvml/blob/d8926450596cd05419bc23354cccea439d663680/gen/nvml/nvml.h), commit `d8926450596cd05419bc23354cccea439d663680`: `nvmlDeviceGetPowerUsage`, `nvmlDeviceGetNumFans`, `nvmlDeviceGetFanSpeed`, `nvmlDeviceGetFanSpeed_v2`, `nvmlDeviceGetFanSpeedRPM`, result codes | Primary vendor header |
+| S2 | NVIDIA, [`nvapi.h`](https://github.com/NVIDIA/nvapi/blob/51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e/nvapi.h), commit `51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e`: performance state structures | Primary vendor header, used only for the voltage disposition |
 
 ## Detection
 
@@ -29,6 +30,7 @@
 | Fan percent per fan, Linux | S1 covers the unit and meaning. No observation on hardware through this application. | Experimental |
 | Fan percent, Windows | S1 covers it, but the application already publishes an NVAPI fan percent there. One GPU must not have two sources. | Unsupported in this revision |
 | Fan RPM | S1: Maxwell or newer, through a versioned structure whose layout is not recorded here. | Unsupported in this revision |
+| GPU core voltage | S1 has no GPU voltage reading. S2 gives the voltages set for each performance state, which is a table and not a measurement. | Unsupported |
 | Hotspot and memory-junction temperature | S1 documents no such reading for consumer GPUs. | Unsupported |
 
 ## Register map (facts)
@@ -107,3 +109,4 @@
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12-28 | Initial version, implementation-ready for the Experimental scopes above |
+| 2 | 2026-12-29 | Record why GPU core voltage (#2983) is Unsupported. No reading changes. |

@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
-| Scope | Experimental, read-only GPU temperature, memory temperature, card power, GPU chip power and fan RPM of discrete Intel GPUs on 64-bit Windows, from the telemetry call of the driver-installed Intel Graphics Control Library (IGCL). Integrated GPUs, overclocking, fan control, every IGCL set call and the version 2 telemetry call are out of scope. |
-| Issue phase | [#2984](https://github.com/shm11C3/HardwareVisualizer/issues/2984) (temperature), with the Intel follow-up of [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power) and [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
+| Scope | Experimental, read-only GPU temperature, memory temperature, card power, GPU chip power, fan RPM and GPU voltage of discrete Intel GPUs on 64-bit Windows, from the telemetry call of the driver-installed Intel Graphics Control Library (IGCL). Integrated GPUs, overclocking, fan control, every IGCL set call and the version 2 telemetry call are out of scope. |
+| Issue phase | [#2984](https://github.com/shm11C3/HardwareVisualizer/issues/2984) (temperature), with the Intel follow-up of [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power) and [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan) and [#2983](https://github.com/shm11C3/HardwareVisualizer/issues/2983) (voltage) |
 
 ## Sources
 
@@ -29,7 +29,7 @@
 
 | Scope | Status | Default enablement |
 | --- | --- | --- |
-| Discrete GPU: GPU and memory temperature, card and GPU chip power, fan RPM | S1 covers meaning, units and support flags; S4 derives the layout. No observation on hardware. | Experimental |
+| Discrete GPU: GPU and memory temperature, card and GPU chip power, fan RPM, GPU voltage | S1 covers meaning, units and support flags; S4 derives the layout. No observation on hardware. | Experimental |
 | Integrated GPU | S1 identifies it, but no source separates its reading from the CPU package. | Unsupported; the temperature stays empty |
 | 32-bit process, or a driver without `ControlLib.dll` | S2 | Unsupported |
 
@@ -50,6 +50,7 @@ convention. Offsets are in bytes (S1, S4).
 | --- | --- | --- | --- | --- |
 | `timeStamp` | 8 | Time since 1970-01-01 UTC, at least 1 ms accuracy | 7, seconds | S1, S4 |
 | `gpuEnergyCounter` | 32 | Monotonic energy used by the GPU chip | 6, joules | S1, S4 |
+| `gpuVoltage` | 56 | Momentary voltage that feeds the GPU chip, measured at the power supply output; the chip input is lower | 3, volts, or 13, millivolts | S1, S4 |
 | `gpuCurrentTemperature` | 104 | GPU chip temperature from the sensor with the highest value | 5, °C | S1, S4 |
 | `vramCurrentTemperature` | 352 | Memory temperature from the sensor with the highest value | 5, °C | S1, S4 |
 | `totalCardEnergyCounter` | 384 | Energy used by the whole card | 6, joules | S1, S4 |
@@ -75,7 +76,7 @@ integer types (S1).
 
 1. Load the library once and call `ctlInit` once with application version
    1.1 (`0x00010001`), structure version 0, flag bit 0 set (use Level
-   Zero) and a zero UID. Keep the handle until shutdown or until step 9
+   Zero) and a zero UID. Keep the handle until shutdown or until step 10
    discards it.
 2. Call `ctlEnumerateDevices` with a zero count to get the count, then
    again to fill the handles.
@@ -100,7 +101,9 @@ integer types (S1).
    supported, publish the GPU chip counter, labelled GPU chip power.
 8. Fan: publish each supported item with the RPM unit, admitting 0 to
    20000 RPM. 0 is a stopped fan. Do not convert percent to RPM.
-9. On device lost, not initialized or device unavailable, drop the energy
+9. Voltage: volts are the value as reported for unit 3, or divided by
+   1000 for unit 13. Admit above 0 and up to 2 V. Label it GPU voltage.
+10. On device lost, not initialized or device unavailable, drop the energy
    baseline and leave all channels Unavailable for the cycle.
    - After device lost, repeat steps 2 and 3 in a later cycle.
    - After either not-initialized result, discard every adapter handle,
@@ -108,9 +111,9 @@ integer types (S1).
      repeat steps 1 to 3. Wait at least 30 s between such attempts.
    - After device unavailable, keep the handles and try again in the next
      cycle.
-10. On shutdown call `ctlClose` once.
+11. On shutdown call `ctlClose` once.
 
-The limits in steps 6 to 8 and the wait in step 9 are application policy,
+The limits in steps 6 to 9 and the wait in step 10 are application policy,
 not vendor limits.
 
 ## Quirks
@@ -153,3 +156,4 @@ not vendor limits.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12-28 | Initial version, implementation-ready for the Experimental scopes above |
+| 2 | 2026-12-29 | Add the GPU voltage item (#2983). Renumber the last two read steps. |
