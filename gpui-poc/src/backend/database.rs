@@ -13,6 +13,7 @@ use hardviz_persistence::database::{
     discard_interrupted_fresh_creation_work, inspect_authority, observe_authority,
     repair_authority_marker, upgrade_selected_native_database,
   },
+  native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
 
 use super::Cooling;
@@ -21,19 +22,14 @@ use crate::history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, R
 /// Days of daily summaries on the Cooling tab.
 const COOLING_DAYS: u32 = 90;
 
-/// The schema the shipped app records with. The file has no dependency on the
-/// app crate, which is also how Core's integration tests load it.
-#[path = "../../../hardviz/app/src/database/native_schema_definitions.rs"]
-mod schema;
-
 /// Open the database in `directory`, creating it on the first run. Anything
 /// other than an empty folder or a healthy native database is reported, never
 /// repaired by guessing.
 pub async fn open(directory: &Path) -> Result<(), String> {
   let paths =
     AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb");
-  let version = schema::NATIVE_SCHEMA_VERSION;
-  let definition = schema::get_native_schema();
+  let version = NATIVE_SCHEMA_VERSION;
+  let definition = get_native_schema();
 
   let is_empty = ![
     &paths.source_database,
@@ -61,8 +57,8 @@ pub async fn open(directory: &Path) -> Result<(), String> {
 }
 
 fn prepare_existing(paths: &AuthorityPaths) -> Result<(), String> {
-  let version = schema::NATIVE_SCHEMA_VERSION;
-  upgrade_selected_native_database(paths, schema::get_native_schema())
+  let version = NATIVE_SCHEMA_VERSION;
+  upgrade_selected_native_database(paths, get_native_schema())
     .map_err(|e| e.to_string())?;
   let mut state = inspect_authority(&observe_authority(paths, version));
   if let AuthorityState::Inconsistent {
