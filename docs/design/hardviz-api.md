@@ -11,6 +11,9 @@ A user can turn on External Access, connect an AI client they already use, and
 get answers based on the same readings HardwareVisualizer shows, including when
 a reading is missing, old or not supported.
 
+The MCP server comes first. HardvizAPI is the internal boundary behind it and has
+only the queries it needs. Opening it to scripts and other tools is later work.
+
 ## Processes
 
 ```mermaid
@@ -19,31 +22,29 @@ flowchart LR
     ai["Client"]
   end
   subgraph adapter["HardwareVisualizer --mcp, one per client"]
-    mcp["hardviz/mcp"] --> apiclient["hardviz/api client"]
+    mcp["MCP tools"] --> apiclient["Query client"]
   end
   subgraph app["HardwareVisualizer, one per user"]
-    endpoint["hardviz/api endpoint"] --> queries["Query service"]
+    endpoint["HardvizAPI endpoint"] --> queries["Query service"]
     queries --> live["Latest snapshot"]
     queries --> facts["Hardware inventory"]
     queries --> db["Database dispatch"]
     collector["Core collector"] --> live
   end
-  script["Script or CLI, later"] -.-> endpoint
   ai <-->|"MCP over stdio"| mcp
   apiclient <-->|"Pipe or socket, same user"| endpoint
 ```
 
-| Concern                                                  | Owner                                   |
-| -------------------------------------------------------- | --------------------------------------- |
-| Readings, history, analysis                              | Core, unchanged                         |
-| Contract types, framing, endpoint, peer check, client    | `hardviz/api/`                          |
-| Mapping Core data to the contract, access policy, limits | Application, outside its interface code |
-| External Access preference                               | Application, in `settings.json`         |
-| MCP protocol, tool names and descriptions                | `hardviz/mcp/`                          |
-| Starting and ending the `--mcp` process                  | The AI client                           |
+| Concern                                                       | Owner                                   |
+| ------------------------------------------------------------- | --------------------------------------- |
+| Readings, history, analysis                                   | Core, unchanged                         |
+| Mapping Core data to the query types, access policy, limits   | Application, outside its interface code |
+| External Access preference                                    | Application, in `settings.json`         |
+| MCP tools, query types, framing, endpoint, peer check, client | `hardviz/mcp/`                          |
+| Starting and ending the `--mcp` process                       | The AI client                           |
 
-`hardviz/api/` depends on no other crate in the workspace. The endpoint takes the
-query service as a trait, so the contract, transport and adapter can be built and
+`hardviz/mcp/` depends on no other crate in the workspace. The endpoint takes the
+query service as a trait, so the tools, queries and transport can be built and
 tested against generated data before the GPUI application is ready.
 
 ## Transport
@@ -85,7 +86,7 @@ Details that are easy to get wrong:
 
 ### Limits
 
-Starting values, kept as constants in `hardviz/api/` and confirmed by
+Starting values, kept as constants in `hardviz/mcp/` and confirmed by
 measurement before release.
 
 | Limit                                 | Value                                        |
@@ -99,24 +100,19 @@ measurement before release.
 | Series per query                      | 8                                            |
 | Processes or periods per answer       | 20 by default, 100 at most                   |
 
-## Contract
+## Queries and results
 
-### Versions
+### Compatibility
 
-Every query carries the contract version as `major.minor`, and every answer
-carries the application version and its contract version.
+The MCP tools are the public side. Within 2.x a tool keeps its name and the meaning
+of its fields; new tools, fields and metrics can be added. Golden files of every
+tool's schema and result are checked in CI, so a change is visible in review.
 
-- A different major version is refused with `incompatible_version`, naming both
-  versions. The adapter tells the user to restart the AI client, because the
-  usual cause is an adapter that is older than the updated application.
-- A minor version only adds: queries, optional fields, metrics or enum values. A
-  client ignores fields it does not know and reads an unknown enum value as
-  `unknown`.
-- The endpoint refuses a query field it does not know instead of ignoring it. An
-  ignored filter would return a wrong answer that looks right.
-
-Golden files of every query and answer are checked in CI, so a contract change
-is visible in review.
+HardvizAPI has one version number and no compatibility rules. Both ends are the same
+executable, so they differ only when an adapter keeps running across an update.
+The endpoint then answers `incompatible_version`, and the adapter tells the user to
+restart the AI client. The endpoint refuses a query field it does not know, because
+an ignored filter would return a wrong answer that looks right.
 
 ### Queries
 
@@ -202,7 +198,7 @@ Live GPU ids and the archive use different keys
 stream has ids such as a Windows device instance path, and the archive selects
 by name.
 
-- The contract does not expose internal ids. They change with the driver path and
+- Results do not contain internal ids. They change with the driver path and
   describe the machine more than a client needs. The application gives each GPU a
   short id such as `gpu-1`, valid until it restarts.
 - Every GPU also has its name. History is keyed by that name. When two GPUs share
@@ -217,7 +213,7 @@ by name.
 | ---------------------- | ---------------------------------------------------------------- |
 | `not_ready`            | The application is starting and has no snapshot yet              |
 | `invalid_query`        | Unknown metric, reversed range, too many points; names the field |
-| `incompatible_version` | See [Versions](#versions)                                        |
+| `incompatible_version` | See [Compatibility](#compatibility)                              |
 | `history_unavailable`  | The database is closed, converting or failed                     |
 | `busy`, `timeout`      | A limit was reached                                              |
 | `internal`             | Logged in the application; the answer has no internal text       |
@@ -336,21 +332,24 @@ unchanged.
 Each item is one issue and usually one pull request. The first two do not need the
 GPUI application.
 
-| #   | Work                                                                                                                       | Needs                               |
-| --- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| 1   | `hardviz/api/`: contract, golden files, endpoint and client on three platforms, peer checks, limits, generated data source | This decision                       |
-| 2   | `hardviz/mcp/`: Phase 1 tools, both MCP generations, tested against the generated source                                   | 1                                   |
-| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode                    | 2, GPUI foundation                  |
-| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines              | 3, GPUI installers and updater      |
-| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                      | 3                                   |
-| 6   | `process_usage` and `workload_periods`                                                                                     | 5, #3312                            |
-| 7   | `cooling_insight`                                                                                                          | 3, the new Cooling verdict in #3303 |
+| #   | Work                                                                                                          | Needs                               |
+| --- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| 1   | `hardviz/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data        | This decision                       |
+| 2   | The endpoint and its client on three platforms, peer checks and limits                                        | 1                                   |
+| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode       | 2, GPUI foundation                  |
+| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines | 3, GPUI installers and updater      |
+| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                         | 3                                   |
+| 6   | `process_usage` and `workload_periods`                                                                        | 5, #3312                            |
+| 7   | `cooling_insight`                                                                                             | 3, the new Cooling verdict in #3303 |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
 All seven are planned for v2.0.0, but none is a release gate: if GPUI and its
 gates are ready first, the rest follows in 2.x.
 Current readings alone answer few of the questions in the issue; history is what
 an AI client cannot get elsewhere.
+
+After that, and outside v2.0.0: decide from use of the MCP server whether to publish
+HardvizAPI, and add version negotiation and documentation then.
 
 ## Not verified yet
 

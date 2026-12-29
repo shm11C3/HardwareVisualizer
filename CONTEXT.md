@@ -309,11 +309,11 @@ _Avoid_: Auto-update, driver update, silent setup, module sync
 ### External Access
 
 **External Access**:
-The Application Preference that lets other programs of the same operating-system user read HardwareVisualizer's data through HardvizAPI. It is off by default and planned. See ADR 0039.
+The Application Preference that lets AI clients of the same operating-system user read HardwareVisualizer's data through the MCP Server. It is off by default and planned. See ADR 0039.
 _Avoid_: remote access, sharing, sync, cloud connection
 
 **HardvizAPI**:
-The planned read-only contract through which other local programs query readings, history and analysis from the running application. It does not depend on MCP.
+The planned read-only query boundary of the running application. In v2.0.0 it is internal and serves only the MCP Server; opening it to other programs is later work.
 _Avoid_: REST API, MCP server, web API, SDK
 
 **MCP Server**:

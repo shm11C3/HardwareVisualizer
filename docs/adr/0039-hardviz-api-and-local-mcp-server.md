@@ -7,17 +7,18 @@ Nothing described here is implemented. The record covers Phases 0 to 2 of
 waits for [#3214](https://github.com/shm11C3/HardwareVisualizer/issues/3214).
 It assumes the single GPUI process of v2.0.0
 ([#3304](https://github.com/shm11C3/HardwareVisualizer/pull/3304), ADR 0038,
-not merged yet). The contract, the threats and the work order are in the
+not merged yet). The queries, the threats and the work order are in the
 [Design Doc](../design/hardviz-api.md).
 
 The maintainer decided the scope on 2026-12-29: v2.0.0 aims to include Phases 0
 to 2, but does not wait for them. What is not ready when the GPUI application
-passes its release gates follows in a later 2.x release.
+passes its release gates follows in a later 2.x release. In v2.0.0 the MCP server
+comes before the API: HardvizAPI is built only as far as the MCP server needs it,
+and opening it to other programs comes later.
 
 ## Context
 
-Users want to ask their own AI client about their PC, and scripts should be able
-to read the same data. Readings and history exist only inside the running
+Users want to ask their own AI client about their PC. Readings and history exist only inside the running
 application. It owns the only collector, and the native database allows one owner
 ([ADR 0022](0022-prioritize-native-duckdb-archive-qualification.md)). Another
 process therefore has to ask the application.
@@ -28,7 +29,7 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 
 ## Decision
 
-1. **HardvizAPI is a read-only contract served by the running application.** It
+1. **HardvizAPI is a read-only query boundary inside the running application.** It
    has fixed, typed queries. There is no SQL, no file access, no command and no
    write. It never starts a collector, wakes a sensor, elevates or creates
    demand for a reading. If the application is not running, there is no answer.
@@ -54,13 +55,17 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 7. **HardwareVisualizer still sends nothing off the machine** (DP-01). The user's
    AI client may forward what it reads to its provider. The setting says so
    before it can be turned on.
-8. **Two new crates outside Core.** `hardviz/api/` holds the contract, the
-   transport and the client. `hardviz/mcp/` holds the MCP adapter and depends
-   only on `hardviz/api/`, so the compiler prevents it from reaching Core or the
-   database. The application maps Core's data to the contract. Core knows neither
-   crate.
-9. **It ships in 2.x only.** Building it for the 1.x interface would mean writing
-   the settings and the application side twice.
+8. **The MCP tools are the public interface in v2.0.0; HardvizAPI is internal.** Its
+   only client is the MCP server, which is the same executable. It is not
+   documented for other programs, carries no compatibility promise, and can change
+   in any release. Publishing it for scripts and other tools is a later decision
+   with its own versioning rules, once the MCP server shows which queries are used.
+9. **One new crate outside Core.** `hardviz/mcp/` holds the query types, the
+   transport and the MCP adapter. It depends on no other crate in the workspace,
+   so the compiler prevents it from reaching Core or the database. The
+   application maps Core's data to the query types. Core does not know the crate.
+10. **It ships in 2.x only.** Building it for the 1.x interface would mean writing
+    the settings and the application side twice.
 
 ## Alternatives
 
@@ -72,13 +77,16 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 | The MCP server opens the database read-only        | It would be a second owner beside the live one, which the project forbids, and it has no current readings.                                                                                                                                      |
 | Serve from the Windows sensor service              | It is privileged, Windows only, and must not hold user data ([ADR 0029](0029-windows-sensor-service.md)).                                                                                                                                       |
 | A headless background service that always answers  | It moves collection and the database out of the application, which is a much larger change. Close to Tray already keeps the application running.                                                                                                |
+| Publish HardvizAPI in v2.0.0 as well               | It needs version negotiation, documentation and long-term compatibility before anyone has asked for a query the MCP server lacks.                                                                                                               |
+| A crate for the API and another for MCP            | They separate two consumers, and there is only one. The split stays easy, because the query types do not use the MCP library.                                                                                                                   |
 | A second switch for process data                   | It protects users who want to share readings but not program names. The maintainer chose the simpler setting: many questions, such as what slowed the PC down, need process names.                                                              |
 | Approve each client separately                     | See decision 6. The client's name is reported by the client itself. The setting shows it as information, not as an identity.                                                                                                                    |
 
 ## Consequences
 
-- The contract is public. Within one major version it can only grow. A new
-  metric is cheap; a renamed one is not.
+- The names and results of the MCP tools are what users and their clients come to
+  rely on, so changing them needs care. The queries behind them can change freely.
+- Scripts and other tools wait. They can use the MCP server meanwhile.
 - Users see one more HardwareVisualizer process for each connected AI client.
 - A running `--mcp` process keeps the installed executable in use. The updater
   has to end those processes before it starts the installer.
