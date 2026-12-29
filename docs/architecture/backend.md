@@ -274,8 +274,8 @@ feature backed by such a family reports that it needs the native database,
 instead of returning empty data: its dispatch function answers
 `dispatch::NativeOnly::NeedsNativeDatabase`, as every build without
 `duckdb-archive` does.
-`duckdb-archive` is a default Cargo feature on `develop`, so release builds
-built from `develop` compile with it today (PR #2224, merged); the latest
+`duckdb-archive` is a default Cargo feature on `main`, so release builds
+built from `main` compile with it today (PR #2224, merged); the latest
 published release, v1.10.1, predates that change and does not include it.
 
 Persistence is split:
@@ -368,7 +368,7 @@ Startup flow:
 
 Converting an existing SQLite-backed install to the native database is driven
 by an App-owned lifecycle owner (`hardviz/app/src/app/native_conversion.rs`,
-on `develop`) and is never started automatically; it begins only when the user
+on `main`) and is never started automatically; it begins only when the user
 starts it through its Tauri commands (#2136). While SQLite is authoritative, a
 dialog after each app update, and a week after the last answer, announces that a
 later 1.x release will require the conversion and states the free space it needs

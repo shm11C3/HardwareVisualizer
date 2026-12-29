@@ -11,7 +11,6 @@ reviews:
     auto_incremental_review: false
     drafts: false
     base_branches:
-      - "develop"
       - "main"
       - "^v1\\.x$"
     # No ignore_usernames: CodeRabbit applies that author filter before label matching, so it

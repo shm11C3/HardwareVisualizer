@@ -9,7 +9,7 @@ on:
       - "scripts/diagnostics/**.sh"
       - ".github/workflows/diagnostics-scripts.yml"
   push:
-    branches: [develop, main]
+    branches: [main]
     paths:
       - "scripts/diagnostics/**.sh"
       - ".github/workflows/diagnostics-scripts.yml"

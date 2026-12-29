@@ -34,7 +34,6 @@ on:
       - "package.json"
   push:
     branches:
-      - develop
       - main
     paths:
       - "**/AGENTS.md"

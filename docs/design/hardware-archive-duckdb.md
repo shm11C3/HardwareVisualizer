@@ -3,8 +3,8 @@
 Status: recommended direction under
 [ADR 0022](../adr/0022-prioritize-native-duckdb-archive-qualification.md).
 Status update (2026-09-23): the conversion path and dispatch boundary
-described here are implemented on `develop`. `duckdb-archive` is now a
-default Cargo feature on `develop`, so release builds built from `develop`
+described here are implemented on `main`. `duckdb-archive` is now a
+default Cargo feature on `main`, so release builds built from `main`
 compile with it (PR #2224, merged); the latest published release, v1.10.1,
 predates that change and does not include it. PR #2220 (merged) shipped the
 explicit user-started conversion trigger. See

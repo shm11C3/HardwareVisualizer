@@ -256,5 +256,5 @@ reduces that work without reusing stale UI. A first-time cache fill can be
 slower than a build without compiler caching.
 
 Bindings regeneration checks its Rust producers, build inputs, the generated
-`hardviz/frontend/src/rspc/bindings.ts`, CI automation, unclassified files and develop pushes.
+`hardviz/frontend/src/rspc/bindings.ts`, CI automation, unclassified files and main pushes.
 Ordinary frontend consumers do not trigger that separate Rust job.

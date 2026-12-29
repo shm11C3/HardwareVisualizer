@@ -35,7 +35,7 @@ jobs:
   # The Claude reviewers call the Claude API through GitHub OIDC (Anthropic workload
   # identity federation), with no stored API key. The federation rule trusts only the
   # subject repo:shm11C3/HardwareVisualizer:environment:review-orchestrator; that
-  # environment's deployment branches are limited to develop, and its variables hold the
+  # environment's deployment branches are limited to main, and its variables hold the
   # rule and organization IDs. No secrets are passed.
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
@@ -46,7 +46,7 @@ jobs:
       pull-requests: write
       checks: write
       issues: write
-      # review-gate is also published as a commit status: the develop ruleset requires it,
+      # review-gate is also published as a commit status: the main ruleset requires it,
       # and a check run made with the workflow token is not always seen by branch rules.
       statuses: write
       id-token: write

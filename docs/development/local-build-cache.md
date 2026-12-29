@@ -80,7 +80,7 @@ runs, so on GitHub-hosted runners the stock layout applies whatever any Cargo
 configuration says. rust-cache saves and prunes only the workspace `target/`
 directories it is told about; it does not read `build.build-dir`. While the
 repository still set the shared `build-dir` described above, CI run
-34850128330 (`test-core`, windows-latest) restored a 697 MB `develop` entry
+34850128330 (`test-core`, windows-latest) restored a 697 MB `main` entry
 whose "Cache Paths" were `$CARGO_HOME` registry/git/bin plus `target/`, then
 compiled all 249 crates into
 `C:\Users\runneradmin\.cargo\build\shared\...\debug\deps` in 13 m 53 s: the
@@ -94,19 +94,19 @@ The action reads the pinned channel from `rust-toolchain.toml` before invoking
 `dtolnay/rust-toolchain`; the workflow does not carry a second version that
 can drift from the toolchain Cargo actually selects. It also takes a required
 `cache-key` input, one per job kind
-(`core-test`, `tauri-lint`, ...). Only `develop` saves, and the first job to
+(`core-test`, `tauri-lint`, ...). Only `main` saves, and the first job to
 finish with a given key is the only one that saves it, so a key shared by a
 `clippy` job and a `test` job stores whichever finished first, which the other
 cannot reuse. Per-kind keys cost one entry per kind, platform, and lockfile
 hash. rust-cache does not hash the virtual workspace's root `Cargo.toml`, so
 the action exports `RUST_CACHE_CARGO_PROFILES`, a hash of that file's
 `[profile.*]` tables, into rust-cache's environment hash. Without it a profile
-change kept the old key, `develop` never saved the rebuilt `target/`, and every
+change kept the old key, `main` never saved the rebuilt `target/`, and every
 later job recompiled what the change touched. The repository cache limit is
 configured to 64 GB (GitHub's default is 10 GB) so one complete platform/job
 generation fits without eviction churn.
 Pull requests remain restore-only because their merge-ref caches cannot serve
-`develop` or sibling pull requests.
+`main` or sibling pull requests.
 
 Every restore writes the shared key, exact-hit result, target-cache setting,
 and restore duration to the job summary and emits the same fields as a notice.
@@ -117,21 +117,21 @@ duration as separate signals: an exact hit proves the intended entry survived,
 but runner disk, linking, and test execution can still make a hit slow.
 
 `publish.yml` runs on tag pushes and manual `workflow_dispatch`; save-if is
-false for a tag push (not a branch ref) but a manual dispatch on `develop`
+false for a tag push (not a branch ref) but a manual dispatch on `main`
 does satisfy it. Either way its rust-cache step reuses `tauri-build-release`
-(populated by `ci.yml`'s `test-build` job on `develop`, which builds the same
+(populated by `ci.yml`'s `test-build` job on `main`, which builds the same
 `release` profile) instead of a job-specific key that a tag-triggered run could
 never save to.
 
 A key also has to stay with one Cargo profile, because each profile compiles
 into its own `target/` subdirectory. `test-build` used to share `tauri-build`
-between pull requests (`ci` profile) and `develop` pushes (`release` profile),
+between pull requests (`ci` profile) and `main` pushes (`release` profile),
 and `test-windows-installer` (`ci` profile) used it too. Whichever finished
 first decided the profile the entry held; later runs got an exact hit and never
-saved again. In CI run 48710403452 `develop`'s Windows release build restored
+saved again. In CI run 48710403452 `main`'s Windows release build restored
 an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s. Pull
-requests and `test-windows-installer` now use `tauri-build-ci` and `develop`
-pushes use `tauri-build-release`. Because only `develop` saves, the
+requests and `test-windows-installer` now use `tauri-build-ci` and `main`
+pushes use `tauri-build-release`. Because only `main` saves, the
 `warm-tauri-build-ci-cache` job repeats the pull-request build there on every
 push so that `tauri-build-ci` has an entry to restore.
 
@@ -259,7 +259,7 @@ a fork or Dependabot does not use the repository's R2 credentials. The CI
 and CodeQL callers skip the R2 action for those `pull_request` runs, and the
 action itself also skips when any of its four R2 inputs is missing. They
 therefore build without the compiler cache rather than configuring an empty
-S3 backend. Same-repository branches and `develop` can use R2 when the bucket,
+S3 backend. Same-repository branches and `main` can use R2 when the bucket,
 endpoint, and both credentials are configured. The action runs after
 rust-cache on purpose: rust-cache folds `RUST*` environment variables into
 its key, so exporting `RUSTC_WRAPPER` earlier would split the rust-cache key

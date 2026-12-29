@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     # Claude is reached through GitHub OIDC, as in review-orchestrator.yml: the federation
-    # rule trusts only this environment, which accepts only develop.
+    # rule trusts only this environment, which accepts only main.
     environment: review-orchestrator
     permissions:
       contents: read

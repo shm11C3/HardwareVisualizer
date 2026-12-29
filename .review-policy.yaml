@@ -12,7 +12,7 @@
 #   nor the level asks for a second approval; the gate keeps it where the final diff
 #   itself needs a maintainer's look.
 #
-# Enforced: the review-gate check reports success, pending or action_required, and develop
+# Enforced: the review-gate check reports success, pending or action_required, and main
 # requires it. The orchestrator starts CodeRabbit (with the `coderabbit-review` label) only
 # where a strategy asks for it; CodeRabbit's own automatic review stays off
 # (.coderabbit.yml). Downgrade classes stay in shadow until the report supports trusting

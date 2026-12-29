@@ -4,7 +4,6 @@ on:
   pull_request:
   push:
     branches:
-      - develop
       - main
       - v1.x
 
@@ -111,7 +110,7 @@ jobs:
             # crate, a base-crate module it imports, or a shared Rust input
             # changes. test-e2e-ci-policy.mjs fails when the crate imports a
             # module this list misses. Modules those imports use in turn are
-            # left out; pushes to develop still run every test.
+            # left out; pushes to main still run every test.
             persistence:
               - 'hardviz/core/persistence/**'
               - 'hardviz/core/Cargo.toml'
@@ -865,10 +864,10 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          # Pull requests build the `ci` profile and develop pushes the `release`
+          # Pull requests build the `ci` profile and main pushes the `release`
           # profile, and each profile has its own target/ subdirectory. With one
           # key, whichever job saved first decided which profile the entry held
-          # for every later run, so the other kind rebuilt everything: develop's
+          # for every later run, so the other kind rebuilt everything: main's
           # Windows release build recompiled 324 crates on every push against an
           # entry test-windows-installer had saved with the `ci` profile only.
           # tauri-build-ci is saved by warm-tauri-build-ci-cache below.
@@ -1000,10 +999,10 @@ jobs:
           ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
           ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
 
-  # Only develop saves rust-cache entries, and develop's test-build builds the
+  # Only main saves rust-cache entries, and main's test-build builds the
   # `release` profile, so without this job nothing would save the `ci` profile
   # that test-build and test-windows-installer compile on pull requests.
-  # test-windows-installer runs on develop only for some changes; this job runs
+  # test-windows-installer runs on main only for some changes; this job runs
   # on every push and repeats test-build's pull-request build. It is not a gate:
   # a failure here also fails test-build on the pull request that caused it.
   warm-tauri-build-ci-cache:
