@@ -72,7 +72,11 @@ fn create(folder: &Path) -> io::Result<File> {
   fs::create_dir_all(folder)?;
   delete_old(folder)?;
   let now = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-  File::create(folder.join(format!("app_log_{now}.log")))
+  // Two starts within a second share the file.
+  File::options()
+    .append(true)
+    .create(true)
+    .open(folder.join(format!("app_log_{now}.log")))
 }
 
 fn delete_old(folder: &Path) -> io::Result<()> {
@@ -121,5 +125,24 @@ mod tests {
     assert!(exists("notes.txt"));
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
     fs::remove_dir_all(&folder).unwrap();
+  }
+
+  #[test]
+  fn a_second_start_right_away_keeps_the_log_of_the_first() {
+    let folder = tempfile::tempdir().unwrap();
+    for message in ["first", "second"] {
+      let mut file = create(folder.path()).unwrap();
+      file.write_all(message.as_bytes()).unwrap();
+    }
+    let mut files: Vec<_> = fs::read_dir(folder.path())
+      .unwrap()
+      .map(|file| file.unwrap().path())
+      .collect();
+    files.sort();
+    let logs: String = files
+      .iter()
+      .map(|file| fs::read_to_string(file).unwrap())
+      .collect();
+    assert_eq!(logs, "firstsecond");
   }
 }
