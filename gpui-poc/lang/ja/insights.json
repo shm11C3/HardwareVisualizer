@@ -23,10 +23,9 @@
   "coolingNoDays": "日ごとの集計は、記録を始めて丸 1 日が過ぎると表示されます。",
   "idle": "アイドル",
   "baseline": "ベースライン",
-  "historyDeleted_other": "{{count}} 日より古い履歴は削除されるため、この期間の前半は空になります。",
+  "historyDeleted_other": "{{count}} 日より古い履歴は削除されるため、この期間のうち古い部分は空になります。",
   "coolingEstablishing": "ベースライン確立中 ({{qualifying}} / {{required}} 日)",
   "coolingWithinRange": "ベースラインからの持続的な上昇はありません ({{difference}})",
   "coolingMildRise_other": "アイドル時温度がベースラインより {{difference}} 高い状態が {{count}} 日間続いています",
-  "coolingLargeRise_other": "アイドル時温度がベースラインより {{difference}} 大幅に高い状態が {{count}} 日間続いています",
-  "activity": "アクティビティ"
+  "coolingLargeRise_other": "アイドル時温度がベースラインより {{difference}} 大幅に高い状態が {{count}} 日間続いています"
 }

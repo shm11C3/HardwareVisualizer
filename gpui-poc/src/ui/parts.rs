@@ -17,13 +17,16 @@ use crate::{
   theme::{CARD_RADIUS, Palette},
 };
 
+/// On every side of a card.
+pub const CARD_PADDING: f32 = 16.;
+
 pub fn card(cx: &App) -> Div {
   div()
     .flex()
     .flex_col()
     .rounded(px(CARD_RADIUS))
     .bg(Palette::get(cx).card)
-    .p_4()
+    .p(px(CARD_PADDING))
 }
 
 /// Icon and small heading at the top of a card.

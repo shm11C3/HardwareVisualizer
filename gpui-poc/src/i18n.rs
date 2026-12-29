@@ -4,11 +4,10 @@
 use std::sync::OnceLock;
 
 use gpui::App;
-use intl_pluralrules::{PluralCategory, PluralRuleType, PluralRules};
+use intl_pluralrules::PluralRules;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use unic_langid::LanguageIdentifier;
 
-use crate::settings::Settings;
+use crate::{plural, settings::Settings};
 
 #[allow(clippy::match_single_binding)]
 mod generated {
@@ -76,23 +75,13 @@ pub fn t(cx: &App, text: Text) -> &'static str {
   text.in_language(language(cx))
 }
 
-/// The CLDR plural form of `count`, for example `few` for 3 in Russian.
 fn plural_form(language: Language, count: i64) -> &'static str {
   static RULES: [OnceLock<Option<PluralRules>>; Language::ALL.len()] =
     [const { OnceLock::new() }; Language::ALL.len()];
-  let rules = RULES[language as usize].get_or_init(|| {
-    let identifier: LanguageIdentifier = language.code().parse().ok()?;
-    PluralRules::create(identifier, PluralRuleType::CARDINAL).ok()
-  });
-  let category = rules.as_ref().and_then(|rules| rules.select(count).ok());
-  match category {
-    Some(PluralCategory::ZERO) => "zero",
-    Some(PluralCategory::ONE) => "one",
-    Some(PluralCategory::TWO) => "two",
-    Some(PluralCategory::FEW) => "few",
-    Some(PluralCategory::MANY) => "many",
-    Some(PluralCategory::OTHER) | None => "other",
-  }
+  RULES[language as usize]
+    .get_or_init(|| plural::rules(language.code()))
+    .as_ref()
+    .map_or("other", |rules| plural::form(rules, count))
 }
 
 #[cfg(test)]
@@ -108,14 +97,21 @@ mod tests {
   }
 
   #[test]
-  fn every_language_has_plural_rules() {
+  fn a_regional_language_uses_the_plurals_of_its_language() {
+    let form = |tag, count| plural::rules(tag).map(|rules| plural::form(&rules, count));
+    assert_eq!(form("pt-BR", 1), Some("one"));
+    assert_eq!(form("zh-Hant", 1), Some("other"));
+    assert_eq!(form("not a tag", 1), None);
+  }
+
+  #[test]
+  fn every_date_pattern_can_be_drawn() {
     for language in Language::ALL {
-      let identifier: LanguageIdentifier = language.code().parse().unwrap();
-      assert!(
-        PluralRules::create(identifier, PluralRuleType::CARDINAL).is_ok(),
-        "{}",
-        language.code()
-      );
+      for pattern in [language.date_pattern(), language.short_date_pattern()] {
+        let mut items = chrono::format::StrftimeItems::new(pattern);
+        let is_valid = !items.any(|item| item == chrono::format::Item::Error);
+        assert!(is_valid, "{}: {pattern}", language.code());
+      }
     }
   }
 

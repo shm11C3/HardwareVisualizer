@@ -9,6 +9,7 @@ mod format;
 mod history;
 mod i18n;
 mod live;
+mod plural;
 mod settings;
 mod theme;
 mod ui;
@@ -22,8 +23,8 @@ use std::{
 };
 
 use gpui::{
-  App, Application, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point,
-  prelude::*, px, size,
+  App, Application, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds,
+  WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::Root;
 use hardviz_core::models::MetricsSnapshot;
@@ -241,7 +242,11 @@ fn show_problem(problem: String) {
 }
 
 fn application() -> Application {
-  gpui_platform::application().with_assets(Assets)
+  gpui_platform::application()
+    .with_assets(Assets)
+    // By default macOS keeps an app without windows running, and nothing here
+    // could open one again.
+    .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
 fn prepare(settings: Settings, cx: &mut App) {

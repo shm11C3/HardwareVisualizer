@@ -9,6 +9,9 @@ use std::{
   path::Path,
 };
 
+#[path = "src/plural.rs"]
+mod plural;
+
 /// Every key is defined here, and a missing translation shows this language.
 const SOURCE: &str = "en";
 const LANGUAGE_FILE: &str = "language.json";
@@ -25,6 +28,7 @@ struct Language {
 fn main() {
   println!("cargo:rerun-if-changed=lang");
   println!("cargo:rerun-if-changed=build.rs");
+  println!("cargo:rerun-if-changed=src/plural.rs");
   let languages = read_languages(Path::new("lang"));
   let output = Path::new(&std::env::var("OUT_DIR").unwrap()).join("lang.rs");
   fs::write(output, generate(&languages)).unwrap();
@@ -47,7 +51,11 @@ fn read_language(folder: &Path) -> Language {
   let mut strings = Strings::new();
   for entry in fs::read_dir(folder).unwrap() {
     let file = entry.unwrap().path();
-    if file.file_name().unwrap() == LANGUAGE_FILE {
+    // Skips what a file manager or an editor leaves behind.
+    let is_json = file
+      .extension()
+      .is_some_and(|extension| extension == "json");
+    if !is_json || file.file_name().unwrap() == LANGUAGE_FILE {
       continue;
     }
     for (key, value) in read(&file) {
@@ -145,15 +153,17 @@ fn check(language: &Language, messages: &BTreeMap<&str, Message>) {
       "lang/{code}: {key}: unknown placeholders {unknown:?}, missing {missing:?}"
     );
   }
-  for name in messages
-    .iter()
-    .filter(|(_, m)| m.is_plural)
-    .map(|(n, _)| *n)
-  {
+  let rules = plural::rules(code)
+    .unwrap_or_else(|| panic!("lang/{code}: no plural rules for this language"));
+  // The forms repeat well before 200 in every language.
+  let mut needed: BTreeSet<&str> = (0..=200).map(|n| plural::form(&rules, n)).collect();
+  needed.insert("other");
+  for (name, _) in messages.iter().filter(|(_, message)| message.is_plural) {
     let has_form = |form: &str| language.strings.contains_key(&format!("{name}_{form}"));
+    let missing: Vec<_> = needed.iter().filter(|form| !has_form(form)).collect();
     assert!(
-      has_form("other") || !FORMS.iter().any(|form| has_form(form)),
-      "lang/{code}: {name} has no form \"other\""
+      missing.is_empty() || !FORMS.iter().any(|form| has_form(form)),
+      "lang/{code}: {name} is missing the plural forms {missing:?}"
     );
   }
   let untranslated: Vec<_> = messages

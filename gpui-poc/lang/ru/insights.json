@@ -36,6 +36,5 @@
   "coolingLargeRise_one": "Температура в простое значительно выше базовой ({{difference}}) уже {{count}} день.",
   "coolingLargeRise_few": "Температура в простое значительно выше базовой ({{difference}}) уже {{count}} дня.",
   "coolingLargeRise_many": "Температура в простое значительно выше базовой ({{difference}}) уже {{count}} дней.",
-  "coolingLargeRise_other": "Температура в простое значительно выше базовой ({{difference}}) уже {{count}} дня.",
-  "activity": "Активность"
+  "coolingLargeRise_other": "Температура в простое значительно выше базовой ({{difference}}) уже {{count}} дня."
 }

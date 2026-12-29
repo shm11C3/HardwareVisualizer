@@ -14,10 +14,15 @@ No Rust changes are needed. The app offers the language in Settings and picks it
   order.
 - A key ending in `_one`, `_few`, `_many` or another
   [CLDR plural form](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html)
-  is one form of the same message. Use the forms your language has; `_other` is always required.
+  is one form of the same message. Use every form
+  your language has, and always `_other`. `en/` has only the English ones.
 - The split into files is only for reading. Keys are unique across the folder.
 
-The build fails on a key that English does not have and on placeholders that do not match.
+The build fails on a key that English does not have, on placeholders that do not match and on a
+message without all of its plural forms.
+
+Two folders for one language, such as `zh-Hans` and `zh-Hant`, both work in Settings, but when the OS
+reports neither tag exactly the first one is picked.
 
 In code, a text without placeholders is `t(cx, Text::SomeKey)`. One with placeholders is a function
 whose arguments the compiler checks: `message::some_key(cx, value)`.

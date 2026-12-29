@@ -23,12 +23,17 @@ use crate::{
     gauge::Gauge,
     icon::Icon,
     layout::{columns, content_width, is_compact, is_narrow},
-    parts::{card, heading, note, numeric, pill, placeholder, screen_title, skeleton},
+    parts::{
+      CARD_PADDING, card, heading, note, numeric, pill, placeholder, screen_title,
+      skeleton,
+    },
   },
 };
 
 /// From this width the graph and the process list sit side by side.
 const WIDE: f32 = 1_140.;
+/// Between the graph and the process list.
+const GAP: f32 = 12.;
 const GAUGE: f32 = 116.;
 /// Gaps between the three cards.
 const CARD_GAPS: f32 = 24.;
@@ -746,6 +751,10 @@ impl Render for Performance {
     }
     let width = content_width(window, cx);
     let wide = width >= WIDE;
+    let processes = if wide { (width - GAP) / 2. } else { width };
+    self.table.update(cx, |table, _| {
+      table.set_width(processes - 2. * CARD_PADDING);
+    });
 
     let graph = self.graph(window, cx);
     let live = self.live.read(cx);
@@ -754,7 +763,7 @@ impl Render for Performance {
       div()
         .flex()
         .flex_none()
-        .gap_3()
+        .gap(px(GAP))
         .h(px(420.))
         .child(graph.flex_1().min_w_0())
         .child(self.processes(live, cx).flex_1().min_w_0())

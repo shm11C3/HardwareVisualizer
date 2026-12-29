@@ -147,15 +147,28 @@ impl Range {
     (first..=last).map(|index| index * self.bucket_ms).collect()
   }
 
-  /// The period covered by the buckets between two chart positions, or `None`
-  /// when the positions are the same: a click is not a zoom.
-  pub fn zoom(self, from: usize, to: usize) -> Option<Selection> {
+  /// When the bucket at a chart position starts.
+  pub fn bucket_start(self, position: usize) -> i64 {
+    let first = self.start.timestamp_millis().div_euclid(self.bucket_ms);
+    (first + position as i64) * self.bucket_ms
+  }
+
+  /// The chart position of a time, or the nearest one when it is off the chart.
+  pub fn position(self, milliseconds: i64) -> usize {
+    let index = |time: i64| time.div_euclid(self.bucket_ms);
+    let first = index(self.start.timestamp_millis());
+    let last = index(self.end.timestamp_millis());
+    (index(milliseconds).clamp(first, last) - first) as usize
+  }
+
+  /// The period from one bucket to another, both given by their start, or `None`
+  /// when they are the same: a click is not a zoom.
+  pub fn zoom(self, from: i64, to: i64) -> Option<Selection> {
     if from == to {
       return None;
     }
-    let buckets = self.buckets();
-    let start = *buckets.get(from.min(to))?;
-    let end = *buckets.get(from.max(to))? + self.bucket_ms;
+    let start = from.min(to);
+    let end = from.max(to) + self.bucket_ms;
     // Below ten rows a chart says nothing the tooltip did not.
     let end = end.max(start + 10 * MINUTE_MS);
     Some(Selection::Fixed {
@@ -246,16 +259,32 @@ mod tests {
   #[test]
   fn a_click_does_not_zoom_and_a_drag_works_in_both_directions() {
     let range = Selection::Latest(Period::Day).resolve(at(0));
-    assert_eq!(range.zoom(5, 5), None);
-    let forward = range.zoom(5, 20);
+    let (from, to) = (range.bucket_start(5), range.bucket_start(20));
+    assert_eq!(range.zoom(from, from), None);
+    let forward = range.zoom(from, to);
     assert!(forward.is_some());
-    assert_eq!(forward, range.zoom(20, 5));
+    assert_eq!(forward, range.zoom(to, from));
+  }
+
+  #[test]
+  fn a_bucket_keeps_its_time_when_the_period_moves_on() {
+    let before = Selection::Latest(Period::Hour).resolve(at(0));
+    let after = Selection::Latest(Period::Hour).resolve(at(1));
+    let pressed = before.bucket_start(10);
+    assert_eq!(pressed, before.buckets()[10]);
+    assert_eq!(before.position(pressed), 10);
+    assert_eq!(after.position(pressed), 9);
+    // One that has left the chart is drawn at its edge.
+    assert_eq!(after.position(before.bucket_start(0)), 0);
   }
 
   #[test]
   fn a_zoom_never_goes_below_the_recorded_resolution() {
     let range = Selection::Latest(Period::Hour).resolve(at(0));
-    let zoomed = range.zoom(3, 4).unwrap().resolve(at(0));
+    let zoomed = range
+      .zoom(range.bucket_start(3), range.bucket_start(4))
+      .unwrap()
+      .resolve(at(0));
     assert_eq!(zoomed.end - zoomed.start, Duration::minutes(10));
     assert_eq!(zoomed.bucket_ms, MINUTE_MS);
   }

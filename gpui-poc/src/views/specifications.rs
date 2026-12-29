@@ -2,8 +2,7 @@
 
 use gpui::{
   AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-  ParentElement, Render, SharedString, Styled, Task, Window, div, prelude::*, px,
-  relative,
+  ParentElement, Render, SharedString, Styled, Task, Window, div, px, relative,
 };
 use gpui_component::{button::Button, scroll::ScrollableElement};
 use hardviz_core::models::hardware::{
@@ -15,7 +14,7 @@ use crate::{
   format,
   i18n::{Text, t},
   live::{Inventory, Loadable},
-  settings::Settings,
+  settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
     icon::{Icon, icon},
@@ -242,6 +241,18 @@ fn report(inventory: &Inventory, cx: &App) -> String {
     let lines = volumes.iter().map(volume_line).collect::<Vec<_>>();
     blocks.push(format!("{}\n{}", t(cx, Text::Storage), lines.join("\n")));
   }
+  if let Some(health) = inventory.storage_health.ready() {
+    let drives = current_drives(health, cx);
+    let lines = drives
+      .iter()
+      .map(|drive| drive.text(cx))
+      .collect::<Vec<_>>();
+    blocks.push(format!(
+      "{}\n{}",
+      t(cx, Text::StorageHealth),
+      lines.join("\n")
+    ));
+  }
   blocks.push(block(
     t(cx, Text::Motherboard),
     &motherboard_facts(inventory),
@@ -257,7 +268,7 @@ fn report(inventory: &Inventory, cx: &App) -> String {
     blocks.push(block(&title, &network_facts(adapter, cx)));
   }
   // A section whose read failed or has not finished has only its title.
-  blocks.retain(|block| block.contains('\n'));
+  blocks.retain(|block| block.lines().nth(1).is_some());
   blocks.join("\n\n")
 }
 
@@ -328,57 +339,60 @@ fn is_stale(date: &str, today: chrono::NaiveDate) -> bool {
     .map_or(true, |date| (today - date).num_days() > STALE_AFTER_DAYS)
 }
 
-fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
-  let today = chrono::Local::now().date_naive();
-  if health.records.is_empty() {
-    return note(t(cx, Text::StorageHealthNone), cx);
-  }
-  div()
-    .grid()
-    .grid_cols(columns)
-    .gap_3()
-    .children(health.records.iter().map(|record| {
+/// What the page says about one drive, on screen and in the copied text.
+#[derive(Debug, PartialEq)]
+struct Drive {
+  name: String,
+  status: StorageHealthStatus,
+  date: String,
+  is_stale: bool,
+  facts: Vec<Fact>,
+  warnings: Vec<String>,
+}
+
+fn drives(
+  health: &StorageHealth,
+  today: chrono::NaiveDate,
+  unit: TemperatureUnit,
+) -> Vec<Drive> {
+  health
+    .records
+    .iter()
+    .map(|record| {
       let live = health
         .live
         .iter()
         .find(|live| live.device_id == record.device_id)
         .and_then(|live| live.temperature_celsius);
-      drive(record, live, is_stale(&record.date, today), cx)
-    }))
+      drive(record, live, is_stale(&record.date, today), unit)
+    })
+    .collect()
 }
 
 fn drive(
   record: &StorageHealthRecord,
   live_temperature: Option<f32>,
   is_stale: bool,
-  cx: &App,
-) -> Div {
-  let palette = Palette::get(cx);
-  let unit = Settings::get(cx).values().temperature_unit;
-  let status = if is_stale {
-    StorageHealthStatus::Unknown
-  } else {
-    record.health_status.clone()
-  };
-  let (symbol, hue, label) = health_look(status);
-  let mut values: Vec<(Text, String)> = Vec::new();
+  unit: TemperatureUnit,
+) -> Drive {
+  let mut facts = Vec::new();
   // A daily value must not pass for a current one.
   let recorded = record.temperature_celsius.filter(|_| !is_stale);
   if let Some((label, celsius)) = live_temperature
     .map(|celsius| (Text::Temperature, celsius))
     .or(recorded.map(|celsius| (Text::RecordedTemperature, celsius)))
   {
-    values.push((label, format::temperature(Some(celsius), unit)));
+    facts.push((label, format::temperature(Some(celsius), unit)));
   }
   if !is_stale {
     if let Some(wear) = record.percentage_used {
-      values.push((Text::Wear, format!("{wear:.0}%")));
+      facts.push((Text::Wear, format!("{wear:.0}%")));
     }
     if let Some(spare) = record.available_spare_percent {
-      values.push((Text::Spare, format!("{spare:.0}%")));
+      facts.push((Text::Spare, format!("{spare:.0}%")));
     }
     if let Some(hours) = record.power_on_hours {
-      values.push((Text::PowerOn, format!("{hours} h")));
+      facts.push((Text::PowerOn, format!("{hours} h")));
     }
     // Counters are news only once they are above zero.
     for (label, count) in [
@@ -389,10 +403,75 @@ fn drive(
       (Text::UnsafeShutdowns, record.unsafe_shutdown_count),
     ] {
       if let Some(count) = count.filter(|count| *count > 0) {
-        values.push((label, count.to_string()));
+        facts.push((label, count.to_string()));
       }
     }
   }
+  Drive {
+    name: record.display_name.clone(),
+    status: if is_stale {
+      StorageHealthStatus::Unknown
+    } else {
+      record.health_status.clone()
+    },
+    date: record.date.clone(),
+    is_stale,
+    facts,
+    warnings: if is_stale {
+      Vec::new()
+    } else {
+      record.warning_reasons.clone()
+    },
+  }
+}
+
+impl Drive {
+  /// When the record is from, such as "Recorded 2026-12-29".
+  fn dated(&self, cx: &App) -> String {
+    let label = if self.is_stale {
+      Text::Stale
+    } else {
+      Text::RecordedOn
+    };
+    format!("{} {}", t(cx, label), self.date)
+  }
+
+  fn text(&self, cx: &App) -> String {
+    let (_, _, status) = health_look(self.status.clone());
+    let facts = self
+      .facts
+      .iter()
+      .map(|(label, value)| format!("{}: {value}", t(cx, *label)));
+    let line = [t(cx, status).to_owned(), self.dated(cx)]
+      .into_iter()
+      .chain(facts)
+      .chain(self.warnings.iter().cloned())
+      .collect::<Vec<_>>()
+      .join(", ");
+    format!("{}: {line}", self.name)
+  }
+}
+
+fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
+  if health.records.is_empty() {
+    return note(t(cx, Text::StorageHealthNone), cx);
+  }
+  div().grid().grid_cols(columns).gap_3().children(
+    current_drives(health, cx)
+      .iter()
+      .map(|drive| drive_card(drive, cx)),
+  )
+}
+
+fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
+  let unit = Settings::get(cx).values().temperature_unit;
+  drives(health, chrono::Local::now().date_naive(), unit)
+}
+
+fn drive_card(drive: &Drive, cx: &App) -> Div {
+  let palette = Palette::get(cx);
+  let (symbol, hue, label) = health_look(drive.status.clone());
+  let dated = drive.dated(cx);
   div()
     .flex()
     .flex_col()
@@ -411,13 +490,13 @@ fn drive(
             .truncate()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(record.display_name.clone()),
+            .child(drive.name.clone()),
         )
         .child(note(t(cx, label), cx))
-        .child(if is_stale {
-          pill(format!("{} {}", t(cx, Text::Stale), record.date), cx)
+        .child(if drive.is_stale {
+          pill(dated, cx)
         } else {
-          note(format!("{} {}", t(cx, Text::RecordedOn), record.date), cx).ml_auto()
+          note(dated, cx).ml_auto()
         }),
     )
     .child(
@@ -425,7 +504,7 @@ fn drive(
         .flex()
         .flex_wrap()
         .gap_2()
-        .children(values.into_iter().map(|(label, value)| {
+        .children(drive.facts.iter().map(|(label, value)| {
           div()
             .min_w(px(76.))
             .px_2()
@@ -433,21 +512,23 @@ fn drive(
             .rounded(px(8.))
             .bg(palette.muted.opacity(0.5))
             .child(
-              note(t(cx, label), cx)
+              note(t(cx, *label), cx)
                 .text_size(px(11.))
                 .line_height(px(14.)),
             )
-            .child(numeric(value).text_size(px(13.)).line_height(px(18.)))
+            .child(
+              numeric(value.clone())
+                .text_size(px(13.))
+                .line_height(px(18.)),
+            )
         })),
     )
-    .when(!is_stale, |card| {
-      card.children(
-        record
-          .warning_reasons
-          .iter()
-          .map(|reason| note(reason.clone(), cx).text_color(palette.foreground)),
-      )
-    })
+    .children(
+      drive
+        .warnings
+        .iter()
+        .map(|warning| note(warning.clone(), cx).text_color(palette.foreground)),
+    )
 }
 
 fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
@@ -685,6 +766,8 @@ impl Render for Specifications {
 
 #[cfg(test)]
 mod tests {
+  use hardviz_core::models::hardware::StorageWarningLevel;
+
   use super::*;
 
   #[test]
@@ -694,5 +777,52 @@ mod tests {
     assert!(!is_stale("2026-12-27", today));
     assert!(is_stale("2026-12-26", today));
     assert!(is_stale("not a date", today));
+  }
+
+  fn record() -> StorageHealthRecord {
+    StorageHealthRecord {
+      device_id: "a".into(),
+      display_name: "Drive".into(),
+      model: None,
+      protocol: None,
+      capacity_bytes: None,
+      date: "2026-12-29".into(),
+      health_status: StorageHealthStatus::Warning,
+      warning_level: StorageWarningLevel::Warning,
+      temperature_celsius: Some(41.),
+      power_on_hours: None,
+      percentage_used: Some(83.),
+      available_spare_percent: None,
+      reallocated_sector_count: None,
+      current_pending_sector_count: None,
+      offline_uncorrectable_count: None,
+      media_errors: Some(0),
+      error_log_entries: None,
+      unsafe_shutdown_count: None,
+      host_writes_bytes: None,
+      warning_reasons: vec!["worn".into()],
+      collected_at: String::new(),
+    }
+  }
+
+  #[test]
+  fn a_recorded_temperature_never_passes_for_a_current_one() {
+    let temperature = |live, is_stale| {
+      let drive = drive(&record(), live, is_stale, TemperatureUnit::Celsius);
+      drive.facts.first().map(|(label, _)| *label)
+    };
+    assert_eq!(temperature(Some(44.), false), Some(Text::Temperature));
+    assert_eq!(temperature(None, false), Some(Text::RecordedTemperature));
+    assert_eq!(temperature(None, true), None);
+  }
+
+  #[test]
+  fn an_old_record_says_nothing_about_the_drive_now() {
+    let current = drive(&record(), None, false, TemperatureUnit::Celsius);
+    assert_eq!(current.status, StorageHealthStatus::Warning);
+    assert_eq!(current.warnings, ["worn"]);
+    let old = drive(&record(), None, true, TemperatureUnit::Celsius);
+    assert_eq!(old.status, StorageHealthStatus::Unknown);
+    assert!(old.facts.is_empty() && old.warnings.is_empty());
   }
 }

@@ -23,7 +23,6 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    layout::content_width,
     parts::{numeric, placeholder},
   },
 };
@@ -33,8 +32,6 @@ const ROW_HEIGHT: f32 = 32.;
 const SCROLLBAR: f32 = 16.;
 const SEARCH_WIDTH: f32 = 220.;
 const NAME_WIDTH: f32 = 140.;
-/// Content width from which there is room for the PID.
-const PID_FROM: f32 = 620.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -92,10 +89,10 @@ enum Column {
 impl Column {
   /// PID is the first to go when the names need the room.
   fn shown(kind: Kind, width: f32) -> impl Iterator<Item = Self> {
-    Self::all(kind)
-      .iter()
-      .copied()
-      .filter(move |column| *column != Self::Pid || width >= PID_FROM)
+    let all = Self::all(kind).iter().copied();
+    let others: f32 = all.clone().filter_map(|column| column.width(kind)).sum();
+    let has_pid = width >= others + NAME_WIDTH + SCROLLBAR;
+    all.filter(move |column| *column != Self::Pid || has_pid)
   }
 
   fn all(kind: Kind) -> &'static [Self] {
@@ -131,12 +128,13 @@ impl Column {
   fn width(self, kind: Kind) -> Option<f32> {
     let extra = match kind {
       Kind::Live => 0.,
-      Kind::History => 40.,
+      Kind::History => 64.,
     };
     match self {
       Self::Name => None,
       Self::Pid => Some(72.),
-      Self::Cpu | Self::Gpu | Self::Memory => Some(104. + extra),
+      Self::Cpu | Self::Gpu => Some(120. + extra),
+      Self::Memory => Some(88. + extra),
       Self::Time => Some(150.),
     }
   }
@@ -226,6 +224,7 @@ pub struct ProcessTable {
   sort: Sort,
   search: Entity<InputState>,
   scroll: UniformListScrollHandle,
+  width: f32,
   _search_changed: Subscription,
 }
 
@@ -256,6 +255,7 @@ impl ProcessTable {
       sort: Sort::first_click(Column::Cpu),
       search,
       scroll: UniformListScrollHandle::new(),
+      width: 0.,
       _search_changed: search_changed,
     }
   }
@@ -263,6 +263,11 @@ impl ProcessTable {
   pub fn set_rows(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
     self.rows = rows;
     self.arrange(cx);
+  }
+
+  /// The width the owner gives the table, which decides what fits in it.
+  pub fn set_width(&mut self, width: f32) {
+    self.width = width;
   }
 
   /// The search field, which the owner places beside its own heading.
@@ -397,8 +402,8 @@ fn sized(column: Column, kind: Kind) -> gpui::Div {
 }
 
 impl Render for ProcessTable {
-  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let width = content_width(window, cx);
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let width = self.width;
     let header = self.header(width, cx).into_any_element();
     let body = if self.visible.is_empty() {
       placeholder(t(cx, Text::NoMatchingProcess), cx).into_any_element()
@@ -478,6 +483,16 @@ mod tests {
       pids(&arrange(&rows, "", sort.click(Column::Gpu))),
       [2, 3, 1]
     );
+  }
+
+  #[test]
+  fn the_pid_gives_way_to_the_names() {
+    let has_pid = |kind, width| Column::shown(kind, width).any(|c| c == Column::Pid);
+    assert!(has_pid(Kind::Live, 560.));
+    assert!(!has_pid(Kind::Live, 540.));
+    // History has a wider set of columns.
+    assert!(!has_pid(Kind::History, 880.));
+    assert!(has_pid(Kind::History, 900.));
   }
 
   #[test]

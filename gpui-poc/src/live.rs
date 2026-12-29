@@ -1,6 +1,10 @@
 //! The last minute of readings, shared by every live view.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+  collections::{HashSet, VecDeque},
+  sync::Arc,
+  time::Duration,
+};
 
 use gpui::{Context, EventEmitter, Task};
 use hardviz_core::models::{
@@ -195,8 +199,9 @@ impl Live {
   }
 
   pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
-    Settings::update(cx, |values| values.selected_gpu = Some(id.clone()));
-    self.selected_gpu = Some(id);
+    Settings::update(cx, |values| values.selected_gpu = Some(id));
+    // What was saved, which is the old choice when saving failed.
+    self.selected_gpu = Settings::get(cx).values().selected_gpu.clone();
     cx.notify();
   }
 
@@ -248,11 +253,14 @@ pub struct Inventory {
   pub platform: Loadable<Platform>,
   pub network: Loadable<Vec<NetworkInfo>>,
   storage_health_poll: Option<Task<()>>,
+  /// Parts being read. A part is never read twice at once, so an older answer
+  /// cannot replace a newer one.
+  pending: HashSet<&'static str>,
 }
 
 impl Inventory {
   pub fn new(cx: &mut Context<Self>) -> Self {
-    let inventory = Self {
+    let mut inventory = Self {
       cpu: Loadable::Loading,
       memory: Loadable::Loading,
       gpus: Loadable::Loading,
@@ -262,16 +270,16 @@ impl Inventory {
       platform: Loadable::Loading,
       network: Loadable::Loading,
       storage_health_poll: None,
+      pending: HashSet::new(),
     };
-    let backend = Backend::get(cx);
-    Self::read(cx, backend.cpu(), "cpu", |i| &mut i.cpu);
-    Self::read(cx, backend.memory(), "memory", |i| &mut i.memory);
-    Self::read(cx, backend.gpus(), "gpus", |i| &mut i.gpus);
-    Self::read(cx, backend.motherboard(), "motherboard", |i| {
+    inventory.read(cx, Backend::cpu, "cpu", |i| &mut i.cpu);
+    inventory.read(cx, Backend::memory, "memory", |i| &mut i.memory);
+    inventory.read(cx, Backend::gpus, "gpus", |i| &mut i.gpus);
+    inventory.read(cx, Backend::motherboard, "motherboard", |i| {
       &mut i.motherboard
     });
-    Self::read(cx, backend.platform(), "platform", |i| &mut i.platform);
-    Self::read_changing(cx);
+    inventory.read(cx, Backend::platform, "platform", |i| &mut i.platform);
+    inventory.read_changing(cx);
     inventory
   }
 
@@ -291,15 +299,8 @@ impl Inventory {
         cx.background_executor()
           .timer(STORAGE_HEALTH_INTERVAL)
           .await;
-        let result = cx
-          .update(|cx| Backend::get(cx).storage_health())
-          .settle()
-          .await;
-        let applied = this.update(cx, |inventory, cx| {
-          inventory.storage_health.settle(result, "storage health");
-          cx.notify();
-        });
-        if applied.is_err() {
+        let started = this.update(cx, |inventory, cx| inventory.read_storage_health(cx));
+        if started.is_err() {
           break;
         }
       }
@@ -308,45 +309,53 @@ impl Inventory {
 
   /// Read again whatever can change or has failed.
   pub fn refresh(&mut self, cx: &mut Context<Self>) {
-    let backend = Backend::get(cx);
     if self.cpu.is_failed() {
-      Self::read(cx, backend.cpu(), "cpu", |i| &mut i.cpu);
+      self.read(cx, Backend::cpu, "cpu", |i| &mut i.cpu);
     }
     if self.memory.is_failed() {
-      Self::read(cx, backend.memory(), "memory", |i| &mut i.memory);
+      self.read(cx, Backend::memory, "memory", |i| &mut i.memory);
     }
     if self.gpus.is_failed() {
-      Self::read(cx, backend.gpus(), "gpus", |i| &mut i.gpus);
+      self.read(cx, Backend::gpus, "gpus", |i| &mut i.gpus);
     }
     if self.motherboard.is_failed() {
-      Self::read(cx, backend.motherboard(), "motherboard", |i| {
+      self.read(cx, Backend::motherboard, "motherboard", |i| {
         &mut i.motherboard
       });
     }
     if self.platform.is_failed() {
-      Self::read(cx, backend.platform(), "platform", |i| &mut i.platform);
+      self.read(cx, Backend::platform, "platform", |i| &mut i.platform);
     }
-    Self::read_changing(cx);
+    self.read_changing(cx);
   }
 
-  fn read_changing(cx: &mut Context<Self>) {
-    let backend = Backend::get(cx);
-    Self::read(cx, backend.storage(), "storage", |i| &mut i.storage);
-    Self::read(cx, backend.storage_health(), "storage health", |i| {
+  fn read_changing(&mut self, cx: &mut Context<Self>) {
+    self.read(cx, Backend::storage, "storage", |i| &mut i.storage);
+    self.read_storage_health(cx);
+    self.read(cx, Backend::network, "network", |i| &mut i.network);
+  }
+
+  fn read_storage_health(&mut self, cx: &mut Context<Self>) {
+    self.read(cx, Backend::storage_health, "storage health", |i| {
       &mut i.storage_health
     });
-    Self::read(cx, backend.network(), "network", |i| &mut i.network);
   }
 
   fn read<T: 'static>(
+    &mut self,
     cx: &mut Context<Self>,
-    fetch: Fetch<T>,
+    start: fn(&Backend) -> Fetch<T>,
     what: &'static str,
     part: fn(&mut Self) -> &mut Loadable<T>,
   ) {
+    if !self.pending.insert(what) {
+      return;
+    }
+    let fetch = start(&Backend::get(cx));
     cx.spawn(async move |this, cx| {
       let result = fetch.settle().await;
       let _ = this.update(cx, |inventory, cx| {
+        inventory.pending.remove(what);
         part(inventory).settle(result, what);
         cx.notify();
       });

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use gpui::{
   AnyElement, App, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
   SharedString, Styled, Task, Window, div, prelude::*, px,
@@ -28,7 +28,8 @@ use crate::{
     icon::Icon,
     layout::content_width,
     parts::{
-      card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
+      CARD_PADDING, card, heading, load_failure, note, numeric, placeholder, segmented,
+      skeleton,
     },
   },
   views::process_table::{Kind, ProcessTable, Row},
@@ -43,8 +44,10 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 #[derive(Debug, Clone, Copy)]
 struct Drag {
   chart: &'static str,
-  from: usize,
-  to: usize,
+  /// Bucket starts rather than chart positions: a refresh during the drag moves
+  /// the buckets to other positions.
+  from: i64,
+  to: i64,
 }
 
 pub struct HistoryView {
@@ -99,24 +102,6 @@ impl HistoryView {
     } else {
       self.reading = None;
       self.is_refreshing = false;
-    }
-  }
-
-  /// Show a time another tab points at.
-  pub fn show(
-    &mut self,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    gpu: Option<String>,
-    cx: &mut Context<Self>,
-  ) {
-    if gpu.is_some() {
-      self.gpu = gpu;
-    }
-    self.selection = Selection::Fixed { start, end };
-    self.hover = None;
-    if self.is_visible {
-      self.read(Duration::ZERO, cx);
     }
   }
 
@@ -211,8 +196,8 @@ impl HistoryView {
       ChartEvent::Press(index) => {
         self.drag = Some(Drag {
           chart,
-          from: index,
-          to: index,
+          from: range.bucket_start(index),
+          to: range.bucket_start(index),
         });
       }
       ChartEvent::Drag(index) => {
@@ -221,7 +206,7 @@ impl HistoryView {
         let Some(drag) = self.drag.as_mut().filter(|drag| drag.chart == chart) else {
           return;
         };
-        drag.to = index;
+        drag.to = range.bucket_start(index);
         self.hover = Some(index);
       }
       ChartEvent::Release => {
@@ -499,7 +484,11 @@ impl HistoryView {
       )
       .times(times)
       .hover(hover)
-      .selection(self.drag.map(|drag| (drag.from, drag.to)))
+      .selection(
+        self
+          .drag
+          .map(|drag| (range.position(drag.from), range.position(drag.to))),
+      )
       .on_event({
         let (this, id) = (cx.weak_entity(), metric.id);
         move |event, _, cx| {
@@ -656,6 +645,9 @@ impl Render for HistoryView {
     // Windows does not report the pointer leaving the window as a move.
     let is_pointed_at = window.is_window_hovered();
     let hover = self.hover.filter(|_| is_pointed_at || self.drag.is_some());
+    self.table.update(cx, |table, _| {
+      table.set_width(width - 2. * CARD_PADDING);
+    });
     column(self.parts(width, hover, cx))
   }
 }

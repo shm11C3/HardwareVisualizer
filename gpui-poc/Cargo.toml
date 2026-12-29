@@ -9,7 +9,8 @@ publish = false
 hardviz-core = { path = "../hardviz/core" }
 hardviz-persistence = { path = "../hardviz/core/persistence" }
 gpui = "0.3.0"
-gpui_platform = "0.3.0"
+# Without these macOS draws no text and Linux has no window backend.
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 gpui-component = "1.1.0"
 # The default icon bundle; gpui-component itself does not request it.
 gpui-kit-assets = "1.1.0"
@@ -25,7 +26,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 
 [build-dependencies]
+intl_pluralrules = "7.0.2"
 serde_json = "1.0.150"
+unic-langid = "0.9.6"
 
 # Its own workspace root: the PoC must not change the shipped lockfile.
 [workspace]

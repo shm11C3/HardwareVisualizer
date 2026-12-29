@@ -33,13 +33,13 @@ Only Windows has been tried so far.
 
 ## Screens
 
-| Screen                | What it covers                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors            |
-| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button             |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period |
-| Insights: Cooling     | The observation sentence and the daily CPU temperature                                    |
-| Settings              | Language, color mode, temperature unit, history recording and retention                   |
+| Screen                | What it covers                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                       |
+| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                        |
+| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period            |
+| Insights: Cooling     | The observation sentence and the daily CPU temperature                                               |
+| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, history recording and retention |
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens.
@@ -48,6 +48,7 @@ compact view. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens.
 
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
+- `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
 - `src/live.rs`: live state shared by the screens.
 - `src/ui/`: gauge, chart and other drawing parts.
 - `src/views/`: the screens.
