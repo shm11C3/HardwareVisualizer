@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Revision | 2 |
-| Status | Implementation-ready (rev 2) |
+| Status | Superseded by cpu-intel-skylake-client-dts-msr.md |
 | Scope | Proposed Experimental Windows core DTS for exact signature `0x000506E3` on the factory ASUS Z170-P D3 DDR3-only board, with one active processor group and one physical package. |
 | Issue phase | [#2514](https://github.com/shm11C3/HardwareVisualizer/issues/2514) |
 
@@ -139,4 +139,4 @@ absolute accuracy nor attest operation on the DDR3 board.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-10 | Propose Implementation-ready status for one Experimental Skylake desktop DDR3-only board, pending maintainer approval. |
-| 2 | 2026-12-29 | Point to the client signature specification, which replaces the board gate and adds DDR4 systems. No register fact changes. |
+| 2 | 2026-12-29 | Point to the client signature specification, which replaces the board gate and adds DDR4 systems. Set the status to superseded. No register fact changes. |

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Revision | 3 |
-| Status | Implementation-ready (rev 3) |
+| Status | Superseded by cpu-intel-skylake-client-dts-msr.md |
 | Scope | Proposed Experimental Windows core DTS for `0x000906E9` on the factory ASUS STRIX Z270F GAMING LGA1151/Z270 platform, with one active processor group and one physical package. |
 | Issue phase | [#2514](https://github.com/shm11C3/HardwareVisualizer/issues/2514) |
 
@@ -138,4 +138,4 @@ Service verification are separate.
 | --- | --- | --- |
 | 1 | 2026-11-10 | Propose Implementation-ready status for the exact Kaby Lake-S board mechanism, pending maintainer approval. |
 | 2 | 2026-11-11 | Reuse the existing one-retry board lookup behavior for query errors and worker disconnection. Pin fail-closed recovery and final cache fixtures. |
-| 3 | 2026-12-29 | Point to the client signature specification, which replaces the board gate. No register fact changes. |
+| 3 | 2026-12-29 | Point to the client signature specification, which replaces the board gate. Set the status to superseded. No register fact changes. |
