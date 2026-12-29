@@ -11,7 +11,7 @@ on:
       - "scripts/install/**"
       - ".github/workflows/install-script.yml"
   push:
-    branches: [develop, main]
+    branches: [main]
     paths:
       - "scripts/install/**"
       - ".github/workflows/install-script.yml"

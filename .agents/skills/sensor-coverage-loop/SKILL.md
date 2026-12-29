@@ -93,7 +93,7 @@ reject Edit and Write calls on any worktree other than the session's own.
 Run `git fetch origin` before any step below that reads an `origin/` ref.
 
 1. Before spawning, put the orchestrator's worktree on a branch at
-   `origin/develop`, because isolated worktrees fork from its HEAD.
+   `origin/main`, because isolated worktrees fork from its HEAD.
 2. Launch every agent that writes files with isolated worktrees. A worktree
    the orchestrator creates with `git worktree add` is not writable by a
    subagent.
@@ -129,11 +129,11 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    agent can attest to it), and pushed branches without a PR. Skip a candidate only when its change itself is already merged,
    judged per change rather than per branch: a commit is merged when its
    branch PR merged with no later commits (`gh pr list --state merged --head
-   <branch>`) or the same change is already on `origin/develop`, and
+   <branch>`) or the same change is already on `origin/main`, and
    uncommitted changes are merged only when that diff is already on
-   `origin/develop`. Squash-merged commits still look ahead of `origin`, and
+   `origin/main`. Squash-merged commits still look ahead of `origin`, and
    new work on a merged branch must still be harvested: rebuild it on a new
-   branch from the current `origin/develop` with only the later work
+   branch from the current `origin/main` with only the later work
    (cherry-pick its later commits), never from the merged branch. Harvest the rest in
    step 2 when the daily documentation PR limit or the implementation lane
    limit allows, before refilling any lane.
@@ -145,7 +145,7 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    - For an implementation: rerun the CI-equivalent fmt, clippy with
      `--all-targets`, and the focused tests.
    - To group related specs from several agents, cherry-pick their commits onto
-     one new branch from the current `origin/develop`, keep every agent's rows
+     one new branch from the current `origin/main`, keep every agent's rows
      in the specs README, and rerun the spec checks on the result. Send later
      fixes to a spec-author agent launched from that branch.
    - Push, then open a PR. Spec PRs use the standard template and list the

@@ -42,14 +42,14 @@ raw register dumps that Phase 3 / Phase 4 spec authoring needs.
 
 # 前提
 
-- #1732 は develop にマージ済み（merge commit d8bb4bb8）。develop で作業する。
+- #1732 は develop にマージ済み（merge commit d8bb4bb8）。main（旧 develop）で作業する。
 - Backend Tauri command: `get_super_io_chip_id_diagnostics`
 - TypeScript binding: `commands.getSuperIoChipIdDiagnostics()`
 - 既に Nuvoton系で 非昇格access-denied / 昇格chip-id 取得済み。残りを埋める。
 
 # やること
 
-1. develop を checkout する。
+1. main を checkout する。
 2. Windows環境でビルド/起動する。
 3. PawnIO runtime / `LpcIO.bin` or `LpcIO.amx` の配置状況を確認する。
 4. HardwareVisualizer を通常権限で起動して command を実行する。

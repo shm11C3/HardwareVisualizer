@@ -125,7 +125,7 @@ jobs:
         with:
           components: ""
           targets: ${{ matrix.rust-targets || '' }}
-          # Reuse the key ci.yml's test-build job populates on develop pushes,
+          # Reuse the key ci.yml's test-build job populates on main pushes,
           # which build the same `release` profile.
           # publish.yml only runs on tag pushes (see the `on:` block above), so
           # save-if (default-branch only) is always false here: a dedicated

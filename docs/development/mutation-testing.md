@@ -36,12 +36,12 @@ also requires:
 cargo install --locked cargo-nextest cargo-mutants
 ```
 
-From a clean checkout of the branch, on Windows. Replace `develop` with the
+From a clean checkout of the branch, on Windows. Replace `main` with the
 pull request's base branch when it is a stacked branch:
 
 ```bash
 mkdir -p target
-git diff origin/develop...HEAD > target/mutants.diff
+git diff origin/main...HEAD > target/mutants.diff
 cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup --in-diff target/mutants.diff --in-place --exclude linux --exclude macos
 ```
 
