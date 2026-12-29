@@ -2,12 +2,14 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Proposed Experimental Windows core DTS for exact signature `0x000506E3` on the factory ASUS Z170-P D3 DDR3-only board, with one active processor group and one physical package. |
 | Issue phase | [#2514](https://github.com/shm11C3/HardwareVisualizer/issues/2514) |
 
 This proposal applies the non-hybrid procedure in [Intel core DTS](cpu-intel-core-dts-msr.md) revision 6 to a single desktop board with a documented DDR3-only memory interface.
+
+> **Superseded for implementation.** The [client signature specification](cpu-intel-skylake-client-dts-msr.md) covers `0x000506E3` on every board and replaces the board gate below ([ADR 0031](../../adr/0031-runtime-sensor-gates-follow-hardware-mechanism.md)). This document stays as the evidence record for one board.
 
 ## Sources
 
@@ -137,3 +139,4 @@ absolute accuracy nor attest operation on the DDR3 board.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-10 | Propose Implementation-ready status for one Experimental Skylake desktop DDR3-only board, pending maintainer approval. |
+| 2 | 2026-12-29 | Point to the client signature specification, which replaces the board gate and adds DDR4 systems. No register fact changes. |
