@@ -76,9 +76,12 @@ reading from setting. Only the method ID in the input buffer does.
    no value for that channel in this sample.
 5. Keep one outstanding call. If it takes longer than 5 s, the sample has
    failed. Start no new one until it has returned.
-6. Discovery, once: call each of the five IDs. A channel exists when its
-   result passes the presence gate. When none does, close the handle and
-   try again no sooner than 10 min later.
+6. Discovery: call each of the five IDs. A channel exists when its
+   result passes the presence gate, and stays until step 12. When no ID
+   passes, close the handle and try again no sooner than 10 min later.
+   When only some pass, keep sampling those and call each other ID again,
+   once every 10 min, because a failed call or a missing presence bit can
+   be temporary. These calls follow step 5.
 7. Sample at most every 2 s and only while readings are requested, with
    one call per existing channel. If the calls of one sample together took
    longer than 500 ms, wait at least 10 s before the next sample.
@@ -122,7 +125,8 @@ All fixtures are synthetic. The device opens unless stated.
 | Request for the CPU fan | Input buffer `44 53 54 53 08 00 00 00 13 00 11 00 00 00 00 00`. |
 | CPU fan returns `0x00010018` | 2400 RPM. |
 | GPU fan returns `0x00010000` | GPU fan Inactive. |
-| Middle fan returns `0x00000000` in discovery | No middle fan channel. |
+| Middle fan returns `0x00000000` in every discovery call | No middle fan channel. |
+| CPU fan passes; the GPU fan call fails in discovery and returns `0x00010018` 10 min later | CPU fan sampled throughout; GPU fan channel from the second call on. |
 | CPU fan returns `0x00000018` | Presence bit missing: no value. |
 | CPU fan returns `0x00010078`, then `0x00010079` | 12 000 RPM, then omitted. |
 | Any ID returns `0xFFFFFFFF` or `0xFFFFFFFE` | Not present, although the presence bit is set. |

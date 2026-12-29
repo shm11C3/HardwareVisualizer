@@ -174,7 +174,8 @@ active unless stated. Cases name route B where it applies.
 | `0x04030001` returns 65535 | Omitted. |
 | Both fans return 2400 | Both published. |
 | Call for one feature fails | Only that channel is Unavailable. |
-| Class defines no `GetFeatureValue` | No method is called; no channels. |
+| Class defines no `GetFeatureValue`; no table rows | No method is called; no channels. |
+| Class defines no `GetFeatureValue`; discovery queries succeed; table rows (3, 0) and (4, 1) | Route B. |
 | Call pending for 6 s | Sample failed; no other call while it is pending. |
 | No fan qualifies in route A; table rows (3, 0) and (4, 1) | Route B. |
 | No fan qualifies in route A; table rows (0, 0) and (0, 1) | Route B. |
