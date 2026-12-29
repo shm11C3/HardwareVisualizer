@@ -2,8 +2,8 @@
 
 Status: accepted
 
-The maintainer chose the direction and the January 2027 target on 2026-12-29.
-Nothing here ships yet. The proof of concept is
+The maintainer chose the direction and the target of February to March 2027 on
+2026-12-29. Nothing here ships yet. The proof of concept is
 [#3301](https://github.com/shm11C3/HardwareVisualizer/pull/3301).
 
 Tracking issue: [#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303).
@@ -39,9 +39,18 @@ tracking issue.
 ## Decision
 
 1. **v2.0.0 replaces the Tauri, WebView and React interface with one GPUI
-   application.** Core's sensor code and the Windows sensor service stay as they
-   are. Core's persistence loses only what ADR 0025 removes. The interface calls
-   Core's Rust API directly and never calls OS or vendor APIs for readings.
+   application.** The change of interface leaves Core's sensor code and the
+   Windows sensor service as they are, and takes from Core's persistence only
+   what ADR 0025 removes. The interface calls Core's Rust API directly and never
+   calls OS or vendor APIs for readings.
+
+   Replacing the interface is not the whole release: v2.0.0 also adds value for
+   users. A new feature is tracked in its own issue and may extend Core, the
+   sensor service and the native schema under its own ADR. Performance Analysis
+   ([#3214](https://github.com/shm11C3/HardwareVisualizer/issues/3214)) and
+   HardvizAPI with a local MCP server
+   ([#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246)) are
+   candidates; whether v2.0.0 needs them is open.
 2. **What a shipped feature is for is kept; its shipped form is not.** Some early
    features were kept simple on purpose to save effort. Where users would be
    better served, v2.0.0 rebuilds the feature instead of copying it. The
@@ -55,12 +64,13 @@ tracking issue.
 4. **1.x keeps the Tauri interface.** The bridge release of
    [ADR 0025](0025-retire-sqlite-conversion-path-in-v2.md) is a Tauri release.
    v2.0.0 is the first GPUI release, and it contains no SQLite conversion.
-5. **v2.0.0 is planned for January 2027, and SQLite ends when the data allows
-   it.** ADR 0025's six-month wait no longer applies. Since v1.14.0, product
-   analytics reports how many installations are still on SQLite
+5. **v2.0.0 is planned for February to March 2027, earlier if it is ready, and
+   SQLite ends when the data allows it.** ADR 0025's six-month wait no longer
+   applies. Since v1.14.0, product analytics reports how many installations are
+   still on SQLite
    ([ADR 0028](0028-opt-in-product-analytics.md)). The maintainer decides from
    that share when conversion becomes required, when the bridge release ships and
-   when v2.0.0 ships. The updater offers v2.0.0 from its release. January is a
+   when v2.0.0 ships. The updater offers v2.0.0 from its release. This is a
    target: the date may move for the share, a missing feature or a platform.
 
    The share does not replace the safeguards. The updater offers 2.x only from
