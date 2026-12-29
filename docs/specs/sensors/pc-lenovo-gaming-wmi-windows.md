@@ -38,7 +38,7 @@ The product name, BIOS version and embedded controller ID never gate.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Fan RPM, features `0x04030001` to `0x04030004` | Lead-only S1–S5: classes, feature IDs, capability bits, encoding, labels. S3 is a Windows program for model years 2021 to 2024. No observation through this application. | Experimental |
-| CPU and GPU temperature, features `0x05040000` and `0x05050000` | Lead-only S3–S5. The kernel sources S1 and S2 do not cover them. No observation through this application. | Experimental |
+| CPU and GPU temperature, features `0x05040000` and `0x05050000` | Lead-only S3 and S5: the two feature IDs, their labels and the unit °C; S4 uses the same IDs. Lead-only S1 and S2: the class, its method and the capability bits. The fan gates, which must pass first, depend on S1 and S2 for the capability data, the fan IDs and the fan list. S1 and S2 do not list the two temperature IDs. No observation through this application. | Experimental |
 | Feature `0x05010000` | Processor socket temperature, a constant 0 or another part, depending on the model (S4, S5). | Unsupported |
 | Older models with `LENOVO_FAN_METHOD` only | Other method and fan numbering. | Unsupported; follow-up |
 | Direct embedded controller access | The register map changes per model, and a wrong map gives false RPM (S5). | Unsupported |

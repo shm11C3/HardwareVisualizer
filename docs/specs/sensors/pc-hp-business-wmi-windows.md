@@ -77,8 +77,8 @@ accepted because S1 lets the unit decide.
 `3`, `4`, `5`, `6`, `7`, `12`, `13`, `14`, `16`, `20` and `23` make a
 channel Unavailable (S3): degraded, stressed, predictive failure, error,
 non-recoverable error, no contact, lost communication, aborted,
-supporting entity in error, and "completed" (17) added to degraded (20)
-or to error (23). Every other code is accepted, because `2` (OK) is the
+and supporting entity in error. 20 and 23 are excluded as a precaution
+(Open question 6). Every other code is accepted, because `2` (OK) is the
 only healthy code observed and S1 defines states such as "Unknown".
 
 ## Read procedure and decode
@@ -102,8 +102,9 @@ only healthy code observed and S1 defines states such as "Unknown".
    0 °C or a value outside the range is Unavailable.
 7. Fan: admit 0 to 20 000 RPM, rounded to a whole number. 0 is an Inactive
    Fan Reading. A larger value is omitted.
-8. The channel identity is `Name`. When two instances have the same
-   `Name`, add a number in enumeration order. An empty `Name` omits the
+8. The channel identity is `Name`. When two instances of one quantity
+   have the same `Name`, omit both, because the class has no other
+   property that identifies an instance (S3). An empty `Name` omits the
    channel.
 
 The cadence, bounds and value ranges are product policy.
@@ -143,7 +144,7 @@ All fixtures are synthetic. Unlisted properties are status 2, modifier 0.
 | Fan reading 0, status 12 | Unavailable, not 0 RPM. |
 | Temperature reading 0, or 126 | Unavailable. |
 | Status 20 or 23 | Unavailable. |
-| Two instances named `Rear Fan` | Two channels with stable numbers. |
+| Two instances named `Rear Fan` | Both omitted; others unaffected. |
 | Modifier 9 | Channel omitted; others unaffected. |
 | Type 3, units 5 (volts) | Not published. |
 | Class absent | No channels, no error shown; next check after 10 min. |
@@ -168,6 +169,10 @@ All fixtures are synthetic. Unlisted properties are status 2, modifier 0.
 5. Non-blocking for #2510: the implementation design decides placement.
    Whether these readings join the motherboard lists or get their own
    source group is not a hardware fact.
+6. Non-blocking for #2510: both codes only hide a reading.
+   S3 reads the codes 20 and 23 as "completed" (17) added to degraded (3)
+   or error (6). S1 reserves these values and does not define them that
+   way.
 
 ## Revision history
 

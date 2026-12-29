@@ -33,7 +33,7 @@ so both routes are Experimental.
 | Route A: operation `0x02` succeeds, and its fan count and temperature count are each at most 16 and not both 0 | mechanism: the firmware's own resource list | S1, S2 |
 | Route B: class `DDVWmiMethodFunction` in `root\WMI` has an instance with `Active` = TRUE, and `ReturnVersion` returns 2 or 3 | mechanism: the interface version whose buffers are known | S5, S6 |
 | Route B: a buffer passes every check of the Route B decode | mechanism: the buffer layout | S5, S6 |
-| Route A has not qualified | mechanism: the two routes can describe the same fans, so only one is read | Product policy |
+| Route B: route A has not qualified, or none of its resource IDs could be read | mechanism: the two routes can describe the same fans, so only one is read | Product policy |
 | Each value is in its admitted range | mechanism (plausibility), per channel | [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 The product name, BIOS version and manufacturer string never gate.
@@ -107,8 +107,9 @@ One byte `0xFF` follows the last entry (S5).
    a call takes longer than 5 s, the sample has failed. Start no new call
    until it has returned.
 3. Discovery, once: qualify route A and read its IDs with operation
-   `0x03` for index 0 to fans + temperatures − 1. An ID that fails or
-   repeats within its kind is skipped. If route A does not qualify, or no
+   `0x03` for index 0 to fans + temperatures − 1. An ID that
+   repeats within its kind is skipped. An index whose read fails is read
+   again after 10 min, at most three times, while route A is in use. If route A does not qualify, or no
    ID remains, qualify route B. If neither qualifies, try again no
    sooner than 10 min later.
 4. Sample at most every 2 s and only while readings are requested. If the
@@ -171,6 +172,8 @@ All fixtures are synthetic.
 | `0x0604` returns `0xFFFFFFFF` or `0xFFFFFFFE` | GPU temperature Unavailable; others published. |
 | `0x0604` returns 0 or 200 | GPU temperature Unavailable. |
 | `0x02` returns `0x00001102` (17 temperatures) or `0xFFFFFFFF` | Route A does not qualify; route B is tried. |
+| Route A qualifies, every `0x03` call fails, route B class present | Route B is qualified and read. |
+| `0x03` for index 1 fails once, the others succeed | The other channels are read; index 1 is read again after 10 min and its channel then appears. |
 | Class present without `Thermal_Information` | Route A does not qualify; no method is called. |
 | Resource ID result `0x00000132` | ID `0x32`. |
 | Route A and route B classes both present, A qualifies | Only route A is read. |
@@ -189,9 +192,11 @@ All fixtures are synthetic.
    Whether the firmware methods are safe when Alienware Command Center or
    Dell software calls the same class at the same moment is not recorded.
    S3 and S4 run on the same class without a documented conflict.
-2. Non-blocking for #2510: a wrong layout is rejected by the buffer checks.
-   No Windows program using route B was found. A capture of the three
-   methods on a Dell notebook would confirm it.
+2. Non-blocking for #2510: route B is Experimental, needs a known interface version, and shows values under the firmware label only.
+   No Windows program using route B was found. The buffer checks cover
+   length and terminator, not the meaning of the fields, so a different
+   layout of the same size could pass and give wrong values. A capture of
+   the three methods on a Dell notebook would confirm the layout.
 3. Non-blocking for #2510: slow firmware is throttled by step 4.
    The duration of these calls is not recorded.
 4. Non-blocking for #2510: an unlisted model with the same interface is read through the same self-description.
