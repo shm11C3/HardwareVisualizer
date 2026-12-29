@@ -142,13 +142,14 @@ triage:
       reviews they skip. Judge those like code: L2 inside an existing procedure, L3 when
       a procedure's conditions change. Wording that leaves what agents do unchanged stays L1.
 
-# Claude reviews first to save CodeRabbit quota. Every Claude call uses Opus, with the
-# effort rising with the level (#3094): L2 gets a medium-effort review; at L3 CodeRabbit runs
-# only when the high-effort review reports a high or critical finding or is unavailable. L4
-# changes the design itself, so the high-effort review and CodeRabbit both run. The reviewer
-# names carry the effort, so `report` keeps their precision apart from the earlier Haiku and
-# Sonnet reviewers. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
-# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. They post their
+# L2 gets a medium-effort Claude review. At L3 and L4 CodeRabbit alone gives the first
+# review, because it currently finds more than the Claude review does; the high-effort
+# Claude review then covers later pushes, and stands in when CodeRabbit is rate limited,
+# fails or stays silent. The two do not review the same commit side by side. Every Claude
+# review uses Opus, with the effort rising with the level (#3094). The reviewer names carry
+# the effort, so `report` keeps their precision apart from the earlier Haiku and Sonnet
+# reviewers. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
+# without a token they are unavailable, which hands L2 to CodeRabbit. They post their
 # review on the pull request. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
@@ -160,19 +161,17 @@ strategies:
     reviewers: [claude-opus-medium]
     fallback: coderabbit
     block_on: { min_severity: high }
+  # handoff: the first reviewer reviews the pull request once, the second takes over.
+  # Waiting keeps the run alive, so the workflow's timeout-minutes must cover it.
   L3:
-    type: cascade
-    reviewers: [claude-opus-high, coderabbit]
-    escalate_on: { min_severity: high }
-    fallback: coderabbit
+    type: handoff
+    reviewers: [coderabbit, claude-opus-high]
+    wait_minutes: 15
     block_on: { min_severity: high }
-    # CodeRabbit also reviews a fixed 30% of L3 pull requests (chosen per PR, stable across
-    # pushes), so `report` can show what the Opus review misses. An unavailable sample never
-    # blocks; a CodeRabbit finding Opus did not report flags review-miss:candidate.
-    sample: { reviewers: [coderabbit], rate: 0.3 }
   L4:
-    type: review
-    reviewers: [claude-opus-high, coderabbit]
+    type: handoff
+    reviewers: [coderabbit, claude-opus-high]
+    wait_minutes: 15
     block_on: { min_severity: high }
 
 reviewers:
