@@ -1,3 +1,4 @@
+use super::device_io;
 use super::wmi_provider::wmi_query_in_namespace;
 use crate::log_warn;
 use crate::models::external_component_guidance::{
@@ -11,6 +12,7 @@ use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutco
 use crate::providers::smartctl;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::ptr;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -74,12 +76,127 @@ pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
 }
 
 pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
+  let listed = device_io::enumerate_storage_devices_strict();
+  let detected = listed
+    .iter()
+    .flatten()
+    .map(|device| DetectedDrive {
+      device_path: device.device_path.clone(),
+      serial_number: device.serial_number.clone(),
+      can_report_health: device_io::can_report_health(&device.device_path),
+    })
+    .collect::<Vec<_>>();
+  let devices = device_io::devices_or_fallback(listed);
+
   collect_with_fallbacks_with_guidance(
-    super::device_io::get_smart_info,
+    &detected,
+    || device_io::get_smart_info(&devices),
     query_wmi_smart_info,
     smartctl::collect_smart_info_from_scan,
     query_storage_management_cim_info,
   )
+}
+
+/// A drive Windows listed before the sources were asked.
+struct DetectedDrive {
+  device_path: String,
+  serial_number: Option<String>,
+  /// False for drives such as USB sticks and virtual disks. Leaving one unread
+  /// does not run the slower sources.
+  can_report_health: bool,
+}
+
+struct DriveCollection<'a> {
+  /// Empty when Windows could not list the drives. The first source that
+  /// returns a drive is then the only one used.
+  detected: &'a [DetectedDrive],
+  disks: Vec<SmartDiskInfo>,
+  failures: Vec<String>,
+}
+
+impl DriveCollection<'_> {
+  /// Asks `source` unless no drive is left to read, and returns why it gave
+  /// nothing.
+  ///
+  /// Everything the first successful source reports is kept. A later source
+  /// only fills a detected drive that is still unread, matched by physical
+  /// drive path or by a serial number that one detected drive has. Any other
+  /// entry could be a drive that is already listed, and would start a second
+  /// history for it.
+  fn ask(
+    &mut self,
+    label: &'static str,
+    mut source: impl FnMut() -> Result<Vec<SmartDiskInfo>, String>,
+  ) -> Option<String> {
+    if self.is_complete() {
+      return None;
+    }
+
+    match collect_from_source(label, &mut source) {
+      Ok(disks) if self.disks.is_empty() => self.disks = disks,
+      Ok(disks) => {
+        for disk in disks {
+          if self
+            .find_detected(&disk)
+            .is_some_and(|drive| self.is_unread(drive))
+          {
+            self.disks.push(disk);
+          }
+        }
+      }
+      Err(detail) => {
+        self.failures.push(detail.clone());
+        return Some(detail);
+      }
+    }
+    None
+  }
+
+  fn is_complete(&self) -> bool {
+    !self.disks.is_empty() && self.unread().is_empty()
+  }
+
+  /// Empty when a listed disk matches no detected drive: it may be the one that
+  /// looks unread.
+  fn unread(&self) -> Vec<&DetectedDrive> {
+    if self
+      .disks
+      .iter()
+      .any(|disk| self.find_detected(disk).is_none())
+    {
+      return Vec::new();
+    }
+    self
+      .detected
+      .iter()
+      .filter(|drive| self.is_unread(drive))
+      .collect()
+  }
+
+  fn is_unread(&self, drive: &DetectedDrive) -> bool {
+    drive.can_report_health
+      && !self.disks.iter().any(|disk| {
+        self
+          .find_detected(disk)
+          .is_some_and(|found| ptr::eq(found, drive))
+      })
+  }
+
+  fn find_detected(&self, disk: &SmartDiskInfo) -> Option<&DetectedDrive> {
+    if let Some(drive) = self
+      .detected
+      .iter()
+      .find(|drive| drive.device_path.eq_ignore_ascii_case(&disk.device_name))
+    {
+      return Some(drive);
+    }
+
+    let serial = normalized_serial(disk.serial_number.as_deref())?;
+    let mut matches = self.detected.iter().filter(|drive| {
+      normalized_serial(drive.serial_number.as_deref()).as_ref() == Some(&serial)
+    });
+    matches.next().filter(|_| matches.next().is_none())
+  }
 }
 
 #[cfg(test)]
@@ -95,15 +212,22 @@ where
   S: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
   C: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
 {
-  collect_with_fallbacks_with_guidance(&mut device_io, &mut wmi, &mut smartctl, &mut cim)
-    .disks
+  collect_with_fallbacks_with_guidance(
+    &[],
+    &mut device_io,
+    &mut wmi,
+    &mut smartctl,
+    &mut cim,
+  )
+  .disks
 }
 
 fn collect_with_fallbacks_with_guidance<D, W, S, C>(
-  mut device_io: D,
-  mut wmi: W,
-  mut smartctl: S,
-  mut cim: C,
+  detected: &[DetectedDrive],
+  device_io: D,
+  wmi: W,
+  smartctl: S,
+  cim: C,
 ) -> SmartInfoCollectionOutcome
 where
   D: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
@@ -111,77 +235,84 @@ where
   S: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
   C: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
 {
-  let mut failures = Vec::new();
+  let mut collection = DriveCollection {
+    detected,
+    disks: Vec::new(),
+    failures: Vec::new(),
+  };
 
-  if let Some(disks) =
-    collect_from_source("DeviceIoControl", &mut device_io, &mut failures)
-  {
+  collection.ask("DeviceIoControl", device_io);
+  collection.ask("Windows WMI", wmi);
+  let smartctl_failure = collection.ask("smartctl", smartctl);
+  let read_before_cim = collection.disks.len();
+  collection.ask("Storage Management CIM", cim);
+
+  if collection.disks.is_empty() {
     return SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates: Vec::new(),
+      disks: Err(format!(
+        "Failed to collect Windows storage health info: {}",
+        collection.failures.join("; ")
+      )),
+      guidance_candidates: smartctl_failure
+        .map(|detail| {
+          ExternalComponentGuidanceCandidate::smartctl_storage_health(
+            all_storage_health_signal_names(),
+            None,
+            detail,
+          )
+        })
+        .into_iter()
+        .collect(),
     };
   }
-  if let Some(disks) = collect_from_source("Windows WMI", &mut wmi, &mut failures) {
-    return SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates: Vec::new(),
-    };
-  }
 
-  let smartctl_failure_index = failures.len();
-  if let Some(disks) = collect_from_source("smartctl", &mut smartctl, &mut failures) {
-    return SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates: Vec::new(),
-    };
-  }
-  let smartctl_failure = failures.get(smartctl_failure_index).cloned();
-
-  if let Some(disks) =
-    collect_from_source("Storage Management CIM", &mut cim, &mut failures)
-  {
-    let guidance_candidates = smartctl_failure
-      .as_deref()
-      .and_then(|detail| smartctl_guidance_for_disks(&disks, detail))
-      .into_iter()
-      .collect();
-    return SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates,
-    };
+  let unread = collection
+    .unread()
+    .into_iter()
+    .map(|drive| drive.device_path.as_str())
+    .collect::<Vec<_>>();
+  if !unread.is_empty() {
+    log_warn!(
+      "Some detected drives have no Windows Storage Health reading",
+      "providers::windows::smart::collect_with_fallbacks_with_guidance",
+      Some(format!(
+        "{}: {}",
+        unread.join(", "),
+        collection.failures.join("; ")
+      ))
+    );
   }
 
   let guidance_candidates = smartctl_failure
-    .as_deref()
-    .map(|detail| {
-      ExternalComponentGuidanceCandidate::smartctl_storage_health(
-        all_storage_health_signal_names(),
-        None,
-        detail.to_string(),
+    .and_then(|detail| {
+      smartctl_guidance(
+        collection.disks[read_before_cim..]
+          .iter()
+          .map(missing_storage_health_signals)
+          .chain(unread.iter().map(|_| {
+            vec![
+              SIGNAL_SMART_OVERALL_HEALTH.to_string(),
+              SIGNAL_TEMPERATURE.to_string(),
+            ]
+          })),
+        detail,
       )
     })
     .into_iter()
     .collect();
 
   SmartInfoCollectionOutcome {
-    disks: Err(format!(
-      "Failed to collect Windows storage health info: {}",
-      failures.join("; ")
-    )),
+    disks: Ok(collection.disks),
     guidance_candidates,
   }
 }
 
-fn collect_from_source<F>(
+fn collect_from_source(
   label: &'static str,
-  source: &mut F,
-  failures: &mut Vec<String>,
-) -> Option<Vec<SmartDiskInfo>>
-where
-  F: FnMut() -> Result<Vec<SmartDiskInfo>, String>,
-{
+  source: &mut impl FnMut() -> Result<Vec<SmartDiskInfo>, String>,
+) -> Result<Vec<SmartDiskInfo>, String> {
   match source() {
-    Ok(disks) if !disks.is_empty() => Some(disks),
+    Ok(disks) if !disks.is_empty() => Ok(disks),
     Ok(_) => {
       let detail = format!("{label} returned no SMART devices");
       log_warn!(
@@ -189,8 +320,7 @@ where
         "providers::windows::smart::collect_from_source",
         Some(detail.clone())
       );
-      failures.push(detail);
-      None
+      Err(detail)
     }
     Err(e) => {
       let detail = format!("{label} failed: {e}");
@@ -199,25 +329,23 @@ where
         "providers::windows::smart::collect_from_source",
         Some(detail.clone())
       );
-      failures.push(detail);
-      None
+      Err(detail)
     }
   }
 }
 
-fn smartctl_guidance_for_disks(
-  disks: &[SmartDiskInfo],
-  diagnostic_detail: &str,
+fn smartctl_guidance(
+  missing_signals_by_drive: impl Iterator<Item = Vec<String>>,
+  diagnostic_detail: String,
 ) -> Option<ExternalComponentGuidanceCandidate> {
   let mut missing_signals = Vec::new();
   let mut affected_device_count = 0_u32;
 
-  for disk in disks {
-    let disk_missing = missing_storage_health_signals(disk);
-    if !disk_missing.is_empty() {
+  for drive_missing in missing_signals_by_drive {
+    if !drive_missing.is_empty() {
       affected_device_count += 1;
     }
-    for signal in disk_missing {
+    for signal in drive_missing {
       if !missing_signals.contains(&signal) {
         missing_signals.push(signal);
       }
@@ -228,7 +356,7 @@ fn smartctl_guidance_for_disks(
     ExternalComponentGuidanceCandidate::smartctl_storage_health(
       missing_signals,
       Some(affected_device_count),
-      diagnostic_detail.to_string(),
+      diagnostic_detail,
     )
   })
 }
@@ -665,6 +793,12 @@ fn normalize_identifier(value: &str) -> String {
     .collect()
 }
 
+fn normalized_serial(serial: Option<&str>) -> Option<String> {
+  serial
+    .map(normalize_identifier)
+    .filter(|serial| !serial.is_empty())
+}
+
 fn trimmed(value: Option<&str>) -> Option<String> {
   value
     .map(str::trim)
@@ -756,6 +890,7 @@ mod tests {
   #[test]
   fn guidance_candidate_is_returned_when_smartctl_fails_and_cim_lacks_health_signals() {
     let outcome = collect_with_fallbacks_with_guidance(
+      &[],
       || Err("unsupported".to_string()),
       || Ok(Vec::new()),
       || Err("smartctl is not installed".to_string()),
@@ -793,6 +928,7 @@ mod tests {
     ];
 
     let outcome = collect_with_fallbacks_with_guidance(
+      &[],
       || Err("unsupported".to_string()),
       || Ok(Vec::new()),
       || Err("Failed to execute smartctl: not found".to_string()),
@@ -800,6 +936,269 @@ mod tests {
     );
 
     assert!(outcome.disks.is_ok());
+    assert!(outcome.guidance_candidates.is_empty());
+  }
+
+  // Synthetic drives. The shapes follow what each source reports: DeviceIoControl
+  // and WMI name the physical drive path, smartctl a device node, and CIM the
+  // model. The Windows serial of an NVMe drive differs from the one smartctl
+  // reads.
+  const NVME_SERIAL: &str = "0000_0000_0000_0001.";
+  const NVME_SMARTCTL_SERIAL: &str = "NVMESERIAL";
+  const SATA_SERIAL: &str = "SATASERIAL";
+  const USB_SERIAL: &str = "USBSERIAL";
+
+  fn detected(path: &str, serial: &str) -> DetectedDrive {
+    DetectedDrive {
+      device_path: path.to_string(),
+      serial_number: Some(serial.to_string()),
+      can_report_health: true,
+    }
+  }
+
+  fn nvme_drive() -> DetectedDrive {
+    detected(r"\\.\PHYSICALDRIVE0", NVME_SERIAL)
+  }
+
+  fn sata_drive() -> DetectedDrive {
+    detected(r"\\.\PHYSICALDRIVE1", SATA_SERIAL)
+  }
+
+  fn usb_drive() -> DetectedDrive {
+    DetectedDrive {
+      can_report_health: false,
+      ..detected(r"\\.\PHYSICALDRIVE2", USB_SERIAL)
+    }
+  }
+
+  fn reported(device_name: &str, serial: &str) -> SmartDiskInfo {
+    SmartDiskInfo {
+      serial_number: Some(serial.to_string()),
+      ..smart_disk(device_name)
+    }
+  }
+
+  fn nvme_from_device_io() -> SmartDiskInfo {
+    reported(r"\\.\PHYSICALDRIVE0", NVME_SERIAL)
+  }
+
+  fn sata_from_wmi() -> SmartDiskInfo {
+    reported(r"\\.\PHYSICALDRIVE1", SATA_SERIAL)
+  }
+
+  /// Runs the collection with one fixed answer per source, and returns the
+  /// sources that were asked with the outcome.
+  fn collect_answers(
+    detected: &[DetectedDrive],
+    [device_io, wmi, smartctl, cim]: [Result<Vec<SmartDiskInfo>, String>; 4],
+  ) -> (Vec<&'static str>, SmartInfoCollectionOutcome) {
+    let asked = RefCell::new(Vec::new());
+    let answer = |name: &'static str, result: Result<Vec<SmartDiskInfo>, String>| {
+      let asked = &asked;
+      move || {
+        asked.borrow_mut().push(name);
+        result.clone()
+      }
+    };
+    let outcome = collect_with_fallbacks_with_guidance(
+      detected,
+      answer("device_io", device_io),
+      answer("wmi", wmi),
+      answer("smartctl", smartctl),
+      answer("cim", cim),
+    );
+    (asked.into_inner(), outcome)
+  }
+
+  fn device_names(outcome: &SmartInfoCollectionOutcome) -> Vec<&str> {
+    outcome
+      .disks
+      .as_ref()
+      .expect("some drives should be read")
+      .iter()
+      .map(|disk| disk.device_name.as_str())
+      .collect()
+  }
+
+  fn unavailable() -> Result<Vec<SmartDiskInfo>, String> {
+    Err("unavailable".to_string())
+  }
+
+  #[test]
+  fn sata_drive_beside_nvme_is_read_by_the_next_source() {
+    let (asked, outcome) = collect_answers(
+      &[nvme_drive(), sata_drive()],
+      [
+        Ok(vec![nvme_from_device_io()]),
+        Ok(vec![sata_from_wmi()]),
+        unavailable(),
+        unavailable(),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi"]);
+    assert_eq!(
+      device_names(&outcome),
+      [r"\\.\PHYSICALDRIVE0", r"\\.\PHYSICALDRIVE1"]
+    );
+    assert!(outcome.guidance_candidates.is_empty());
+  }
+
+  #[test]
+  fn sata_only_pc_stops_at_the_source_that_reads_it() {
+    let (asked, outcome) = collect_answers(
+      &[sata_drive()],
+      [
+        unavailable(),
+        Ok(vec![sata_from_wmi()]),
+        unavailable(),
+        unavailable(),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi"]);
+    assert_eq!(device_names(&outcome), [r"\\.\PHYSICALDRIVE1"]);
+  }
+
+  #[test]
+  fn slower_sources_are_not_asked_when_only_drives_without_health_are_unread() {
+    for drives in [vec![nvme_drive()], vec![nvme_drive(), usb_drive()]] {
+      let (asked, outcome) = collect_answers(
+        &drives,
+        [
+          Ok(vec![nvme_from_device_io()]),
+          unavailable(),
+          unavailable(),
+          unavailable(),
+        ],
+      );
+
+      assert_eq!(asked, ["device_io"]);
+      assert_eq!(device_names(&outcome), [r"\\.\PHYSICALDRIVE0"]);
+      assert!(outcome.guidance_candidates.is_empty());
+    }
+  }
+
+  #[test]
+  fn later_sources_add_only_the_unread_drive() {
+    // CIM lists every drive again and pads the serial; the USB stick is not
+    // one that was missing.
+    let (asked, outcome) = collect_answers(
+      &[nvme_drive(), sata_drive(), usb_drive()],
+      [
+        Ok(vec![nvme_from_device_io()]),
+        unavailable(),
+        unavailable(),
+        Ok(vec![
+          reported("Example NVMe", NVME_SERIAL),
+          reported("Example SATA", &format!("  {SATA_SERIAL} ")),
+          reported("Example USB", USB_SERIAL),
+        ]),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi", "smartctl", "cim"]);
+    assert_eq!(
+      device_names(&outcome),
+      [r"\\.\PHYSICALDRIVE0", "Example SATA"]
+    );
+  }
+
+  #[test]
+  fn smartctl_entry_of_a_drive_already_read_is_not_listed_again() {
+    let (asked, outcome) = collect_answers(
+      &[nvme_drive(), sata_drive()],
+      [
+        Ok(vec![nvme_from_device_io()]),
+        unavailable(),
+        Ok(vec![
+          reported("/dev/sda", NVME_SMARTCTL_SERIAL),
+          reported("/dev/sdb", SATA_SERIAL),
+        ]),
+        unavailable(),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi", "smartctl"]);
+    assert_eq!(device_names(&outcome), [r"\\.\PHYSICALDRIVE0", "/dev/sdb"]);
+  }
+
+  #[test]
+  fn collection_stops_when_a_listed_drive_matches_no_detected_drive() {
+    // The first smartctl entry is the NVMe drive under another serial, so the
+    // CIM entry of that drive would be a duplicate.
+    let (asked, outcome) = collect_answers(
+      &[nvme_drive(), sata_drive()],
+      [
+        unavailable(),
+        unavailable(),
+        Ok(vec![
+          reported("/dev/sda", NVME_SMARTCTL_SERIAL),
+          reported("/dev/sdb", SATA_SERIAL),
+        ]),
+        Ok(vec![reported("Example NVMe", NVME_SERIAL)]),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi", "smartctl"]);
+    assert_eq!(device_names(&outcome), ["/dev/sda", "/dev/sdb"]);
+  }
+
+  #[test]
+  fn serial_number_shared_by_two_detected_drives_is_not_a_match() {
+    let (_, outcome) = collect_answers(
+      &[
+        nvme_drive(),
+        sata_drive(),
+        detected(r"\\.\PHYSICALDRIVE3", SATA_SERIAL),
+      ],
+      [
+        Ok(vec![nvme_from_device_io()]),
+        unavailable(),
+        unavailable(),
+        Ok(vec![reported("Example SATA", SATA_SERIAL)]),
+      ],
+    );
+
+    assert_eq!(device_names(&outcome), [r"\\.\PHYSICALDRIVE0"]);
+  }
+
+  #[test]
+  fn drive_no_source_can_read_is_left_out_and_gets_smartctl_guidance() {
+    let (asked, outcome) = collect_answers(
+      &[nvme_drive(), sata_drive()],
+      [
+        Ok(vec![nvme_from_device_io()]),
+        unavailable(),
+        unavailable(),
+        unavailable(),
+      ],
+    );
+
+    assert_eq!(asked, ["device_io", "wmi", "smartctl", "cim"]);
+    assert_eq!(device_names(&outcome), [r"\\.\PHYSICALDRIVE0"]);
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(candidate.key, "smartctl:storage-health:v1");
+    assert_eq!(candidate.affected_device_count, Some(1));
+    assert_eq!(
+      candidate.missing_signals,
+      [SIGNAL_SMART_OVERALL_HEALTH, SIGNAL_TEMPERATURE]
+    );
+  }
+
+  #[test]
+  fn cim_entry_that_matches_no_detected_drive_is_not_also_counted_as_unread() {
+    let mut disk = smart_disk("Example SATA");
+    disk.temperature_celsius = Some(30);
+
+    let (_, outcome) = collect_answers(
+      &[sata_drive()],
+      [unavailable(), unavailable(), unavailable(), Ok(vec![disk])],
+    );
+
+    assert_eq!(device_names(&outcome), ["Example SATA"]);
     assert!(outcome.guidance_candidates.is_empty());
   }
 
