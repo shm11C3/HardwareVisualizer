@@ -22,6 +22,74 @@ const storageHealthRetentionPresets = [
   { labelKey: "fiveYears", value: 365 * 5 },
 ] as const;
 
+const maxRetentionDays = 100000;
+
+const parseRetentionDays = (value: string) => {
+  const days = Math.trunc(Number(value));
+  return days >= 1 && days <= maxRetentionDays ? days : null;
+};
+
+/**
+ * Edits a retention period as a draft and saves it on Enter or when the field
+ * loses focus. History older than the saved value is deleted at the next
+ * start, so a half-typed number must not be saved.
+ */
+const RetentionDaysInput = ({
+  id,
+  placeholder,
+  storedDays,
+  onSave,
+  disabled,
+}: {
+  id: string;
+  placeholder: string;
+  storedDays: number;
+  onSave: (days: number) => Promise<boolean>;
+  disabled?: boolean;
+}) => {
+  const [draft, setDraft] = useState(() => String(storedDays));
+
+  // Reset the draft when the stored value changes (e.g. a preset was chosen).
+  // Adjusting state during render avoids an extra effect pass.
+  const [syncedDays, setSyncedDays] = useState(storedDays);
+  if (syncedDays !== storedDays) {
+    setSyncedDays(storedDays);
+    setDraft(String(storedDays));
+  }
+
+  const commitDraft = async () => {
+    const days = parseRetentionDays(draft);
+    if (days === null || days === storedDays || !(await onSave(days))) {
+      setDraft(String(storedDays));
+    }
+  };
+
+  return (
+    <Input
+      id={id}
+      className="w-32"
+      type="number"
+      placeholder={placeholder}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => {
+        // Switching to another window or closing this one also fires blur, but
+        // the field stays the active element: the user has not left it yet.
+        if (document.activeElement === e.currentTarget) return;
+        void commitDraft();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+      }}
+      min={1}
+      max={maxRetentionDays}
+      disabled={disabled}
+    />
+  );
+};
+
 export const DataRetentionSettings = () => {
   const {
     settings,
@@ -38,22 +106,13 @@ export const DataRetentionSettings = () => {
   const storageHealthRetentionId = useId();
   const storageHealthRetentionDays =
     settings.storageHealth.retentionDays ?? 365 * 3;
-  const [storageHealthRetentionInput, setStorageHealthRetentionInput] =
-    useState(() => String(storageHealthRetentionDays));
 
-  // Reset the draft when the stored value changes (e.g. a save was normalized
-  // or rolled back). Adjusting state during render avoids an extra effect pass.
-  const [syncedRetentionDays, setSyncedRetentionDays] = useState(
-    storageHealthRetentionDays,
-  );
-  if (syncedRetentionDays !== storageHealthRetentionDays) {
-    setSyncedRetentionDays(storageHealthRetentionDays);
-    setStorageHealthRetentionInput(String(storageHealthRetentionDays));
-  }
-
-  const changeNumberOfDays = async (value: number) => {
-    await setHardwareArchiveRetentionDays(value);
-    markRestartRequired();
+  const changeHardwareArchiveRetentionDays = async (value: number) => {
+    const saved = await setHardwareArchiveRetentionDays(value);
+    if (saved) {
+      markRestartRequired();
+    }
+    return saved;
   };
 
   const handleScheduledDataDeletion = async (value: boolean) => {
@@ -67,46 +126,10 @@ export const DataRetentionSettings = () => {
     }
 
     const saved = await setStorageHealthRetentionDays(value);
-    if (!saved) {
-      return false;
+    if (saved) {
+      markRestartRequired();
     }
-
-    markRestartRequired();
-    return true;
-  };
-
-  const parseStorageHealthRetentionDays = (value: string) => {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed < 1) {
-      return null;
-    }
-
-    return Math.trunc(parsed);
-  };
-
-  const commitStorageHealthRetentionInput = async () => {
-    const nextValue = parseStorageHealthRetentionDays(
-      storageHealthRetentionInput,
-    );
-    if (nextValue === null) {
-      setStorageHealthRetentionInput(String(storageHealthRetentionDays));
-      return;
-    }
-
-    if (nextValue === storageHealthRetentionDays) {
-      setStorageHealthRetentionInput(String(storageHealthRetentionDays));
-      return;
-    }
-
-    const saved = await changeStorageHealthRetentionDays(nextValue);
-    if (!saved) {
-      setStorageHealthRetentionInput(String(storageHealthRetentionDays));
-    }
+    return saved;
   };
 
   return (
@@ -126,17 +149,13 @@ export const DataRetentionSettings = () => {
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <div>
             <div className="mt-2 flex items-center">
-              <Input
+              <RetentionDaysInput
                 id={holdingPeriodId}
-                className="w-32"
-                type="number"
                 placeholder={t(
                   "pages.settings.insights.holdingPeriod.placeHolder",
                 )}
-                value={settings.hardwareArchive.retentionDays}
-                onChange={(e) => changeNumberOfDays(Number(e.target.value))}
-                min={1}
-                max={100000}
+                storedDays={settings.hardwareArchive.retentionDays}
+                onSave={changeHardwareArchiveRetentionDays}
                 disabled={!settings.hardwareArchive.scheduledDataDeletion}
               />
               <span className="ml-2">{t("shared.time.days")}</span>
@@ -171,25 +190,13 @@ export const DataRetentionSettings = () => {
           {t("pages.settings.insights.storageHealth.retention.description")}
         </p>
         <div className="mt-2 flex items-center">
-          <Input
+          <RetentionDaysInput
             id={storageHealthRetentionId}
-            className="w-32"
-            type="number"
             placeholder={t(
               "pages.settings.insights.storageHealth.retention.placeHolder",
             )}
-            value={storageHealthRetentionInput}
-            onChange={(e) => setStorageHealthRetentionInput(e.target.value)}
-            onBlur={() => {
-              void commitStorageHealthRetentionInput();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.currentTarget.blur();
-              }
-            }}
-            min={1}
-            max={100000}
+            storedDays={storageHealthRetentionDays}
+            onSave={changeStorageHealthRetentionDays}
           />
           <span className="ml-2">{t("shared.time.days")}</span>
         </div>
@@ -204,14 +211,7 @@ export const DataRetentionSettings = () => {
                 size="sm"
                 variant={isSelected ? "default" : "outline"}
                 aria-pressed={isSelected}
-                onClick={async () => {
-                  const saved = await changeStorageHealthRetentionDays(
-                    preset.value,
-                  );
-                  if (saved) {
-                    setStorageHealthRetentionInput(String(preset.value));
-                  }
-                }}
+                onClick={() => changeStorageHealthRetentionDays(preset.value)}
               >
                 {t(
                   `pages.settings.insights.storageHealth.retention.presets.${preset.labelKey}`,
