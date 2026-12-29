@@ -11,6 +11,10 @@
 #   Changes are decided with the maintainer before they are written, so neither triage
 #   nor the level asks for a second approval; the gate keeps it where the final diff
 #   itself needs a maintainer's look.
+#   Three things ask for it whatever the paths: a large change (require_human_above), which
+#   usually carries design decisions, a review that could not read the whole diff, and a
+#   failed triage at a level without a reviewer (L0, L1), so that a change nobody has read
+#   does not pass while the models are unavailable.
 #
 # Enforced: the review-gate check reports success, pending or action_required, and main
 # requires it. The orchestrator starts CodeRabbit (with the `coderabbit-review` label) only
@@ -32,6 +36,12 @@ paths:
     - "e2e-native/**"
     - "hardviz/frontend/src/e2e/**"
   lockfiles: ["Cargo.lock", "package-lock.json"]
+
+# Added plus deleted lines; lock files never count. The level and the reviewers stay the
+# same, and each push needs a new approval.
+require_human_above:
+  changed_lines: 1000
+  exclude: ["docs/**", "**/*.md", "hardviz/frontend/src/rspc/bindings.ts"]
 
 rules:
   # Includes the clean-room sensor specs (docs/specs/sensors/**): spec-only PRs need no
@@ -183,8 +193,9 @@ reviewers:
     adapter: anthropic
     model: claude-opus-5-6
     effort: high
-    # Above this many characters the diff is cut, and a cut diff always ends in "request
-    # changes", which no maintainer approval clears. The default is 200000.
+    # Above this many characters the rest of the diff is not in the message; Claude reads it
+    # with a tool, and a maintainer is asked when it could not read everything. The default
+    # is 200000.
     max_patch_chars: 400000
   # Started with the `coderabbit-review` label (see .coderabbit.yml): CodeRabbit did not act
   # on an `@coderabbitai review` comment posted by github-actions[bot].
