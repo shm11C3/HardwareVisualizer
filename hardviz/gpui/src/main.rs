@@ -26,8 +26,8 @@ use std::{
 };
 
 use gpui::{
-  App, Application, Bounds, Entity, QuitMode, TitlebarOptions, Window, WindowBounds,
-  WindowOptions, point, prelude::*, px, size,
+  App, Application, Bounds, Context, Entity, Pixels, QuitMode, Render, TitlebarOptions,
+  Window, WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::Root;
 use hardviz_core::models::MetricsSnapshot;
@@ -45,7 +45,7 @@ use crate::{
   settings::{Placement, Settings},
   ui::icon::Assets,
   views::{
-    notice::Notice,
+    notice::{Notice, Unconverted},
     shell::{self, Shell},
   },
 };
@@ -110,8 +110,15 @@ struct Started {
   _lock: Option<File>,
 }
 
-/// `None` when another instance is running and shows its window instead.
-///
+enum Start {
+  Ready(Started),
+  /// Another instance is running and shows its window instead.
+  HandedOver,
+  /// The history is still SQLite, and nothing was written. The settings are only
+  /// for how the notice looks.
+  Unconverted(Settings),
+}
+
 /// `shown_again` asks to show the window, because the app was started again. It
 /// is set even when the rest fails: from the claim on, a second launch leaves
 /// everything to this process, whichever window it opens.
@@ -119,10 +126,10 @@ fn start(
   options: Options,
   runtime: &Handle,
   shown_again: &mut Option<UnboundedReceiver<()>>,
-) -> Result<Option<Started>, String> {
+) -> Result<Start, String> {
   if options.demo {
     let (backend, receiver) = Backend::demo(runtime.clone());
-    return Ok(Some(Started {
+    return Ok(Start::Ready(Started {
       backend: Arc::new(backend),
       settings: Settings::in_memory(),
       receiver,
@@ -134,18 +141,24 @@ fn start(
   if options.data_directory.is_none() {
     match instance::claim(IDENTIFIER)? {
       Launch::First(launches) => *shown_again = Some(launches),
-      Launch::HandedOver => return Ok(None),
+      Launch::HandedOver => return Ok(Start::HandedOver),
     }
   }
   let directory = options
     .data_directory
     .or_else(default_data_directory)
     .ok_or("no user data directory; pass --data-dir")?;
+  let settings_file = directory.join("settings.json");
+  // Before the first write: the version that converts has to find the folder as
+  // it was left.
+  if backend::is_unconverted(&directory) {
+    return Ok(Start::Unconverted(Settings::load(settings_file)));
+  }
   std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
   let lock = lock(&directory, LOCK_WAIT)?;
-  let mut settings = Settings::load(directory.join("settings.json"));
+  let mut settings = Settings::load(settings_file);
   let (backend, receiver) = Backend::machine(runtime.clone(), &directory, &mut settings);
-  Ok(Some(Started {
+  Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,
     receiver,
@@ -236,11 +249,17 @@ fn main() -> Result<(), String> {
   let started = parse(std::env::args().skip(1))
     .and_then(|options| start(options, runtime.handle(), &mut shown_again));
   match started {
-    Ok(Some(started)) => run(started, shown_again),
-    Ok(None) => {}
+    Ok(Start::Ready(started)) => run(started, shown_again),
+    Ok(Start::HandedOver) => {}
+    Ok(Start::Unconverted(settings)) => {
+      tracing::warn!("the history is still SQLite");
+      show_notice(settings, shown_again, px(280.), |_| Unconverted);
+    }
     Err(problem) => {
       tracing::error!(%problem, "could not start");
-      show_problem(problem, shown_again);
+      show_notice(Settings::in_memory(), shown_again, px(200.), |_| {
+        Notice(problem)
+      });
     }
   }
   runtime.shutdown_background();
@@ -284,13 +303,24 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
   backend.shutdown();
 }
 
-fn show_problem(problem: String, shown_again: Option<UnboundedReceiver<()>>) {
+/// A small window in place of the app.
+fn show_notice<V: Render>(
+  settings: Settings,
+  shown_again: Option<UnboundedReceiver<()>>,
+  height: Pixels,
+  view: impl FnOnce(&mut Context<V>) -> V + 'static,
+) {
   application().run(move |cx| {
-    prepare(Settings::in_memory(), cx);
-    let bounds = Bounds::centered(None, size(px(560.), px(200.)), cx);
-    let options = window_options(WindowBounds::Windowed(bounds));
+    prepare(settings, cx);
+    let size = size(px(560.), height);
+    let bounds = Bounds::centered(None, size, cx);
+    // The text and the button do not fit in less.
+    let options = WindowOptions {
+      window_min_size: Some(size),
+      ..window_options(WindowBounds::Windowed(bounds))
+    };
     open(options, shown_again, cx, move |window, cx| {
-      let notice = cx.new(|_| Notice(problem));
+      let notice = cx.new(view);
       cx.new(|cx| Root::new(notice, window, cx))
     });
   });

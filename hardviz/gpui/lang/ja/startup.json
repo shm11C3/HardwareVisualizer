@@ -1,0 +1,6 @@
+{
+  "alreadyRunning": "HardwareVisualizer (GPUI PoC) は、このデータフォルダーですでに起動しています。",
+  "unconvertedTitle": "先に履歴の変換が必要です",
+  "unconvertedBody": "このバージョンは、古い形式のデータベースにある履歴を読み込めません。データは何も変更していません。HardwareVisualizer {{version}} をインストールし、「設定」>「インサイト」の「今すぐ変換」で変換してから、このバージョンをもう一度インストールしてください。",
+  "downloadVersion": "バージョン {{version}} をダウンロード"
+}

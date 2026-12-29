@@ -12,7 +12,6 @@
   "noDataForPeriod": "選択された期間のデータは見つかりませんでした",
   "noProcessData": "選択された期間にプロセスデータが見つかりませんでした",
   "loadFailed": "データを読み込めませんでした。",
-  "alreadyRunning": "HardwareVisualizer (GPUI PoC) は、このデータフォルダーですでに起動しています。",
   "archiveUnavailable": "履歴データベースを開けなかったため、記録していません。",
   "recordingOff": "記録はオフです。履歴を残すには設定でオンにしてください。",
   "coolingLoadFailed": "ベースライン比較の取得に失敗しました。",

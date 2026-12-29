@@ -12,7 +12,6 @@
   "noDataForPeriod": "No data found for the selected period",
   "noProcessData": "No process data found for the selected period",
   "loadFailed": "Could not load the data.",
-  "alreadyRunning": "HardwareVisualizer (GPUI PoC) is already running with this data folder.",
   "archiveUnavailable": "The history database could not be opened, so nothing is being recorded.",
   "recordingOff": "Recording is off. Turn it on in Settings to keep history.",
   "coolingLoadFailed": "Failed to load the baseline comparison.",
