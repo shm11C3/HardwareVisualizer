@@ -46,12 +46,19 @@ minimised and tray states have not been measured.
 4. **1.x keeps the Tauri interface.** The bridge release of
    [ADR 0025](0025-retire-sqlite-conversion-path-in-v2.md) is a Tauri release.
    v2.0.0 is the first GPUI release, and it contains no SQLite conversion.
-5. **v2.0.0 is planned for January 2027, without ADR 0025's six-month wait.**
-   The wait gave users time to convert; it did not protect their data. The
-   updater offers 2.x only from the bridge release, and only when nothing is left
-   to convert. A v2.0.0 installed by hand or by a package manager over
-   unconverted history stops and changes nothing. All preconditions in ADR 0025
-   still have to be met first.
+5. **v2.0.0 is planned for January 2027, and SQLite ends when the data allows
+   it.** ADR 0025's six-month wait no longer applies. Since v1.14.0, product
+   analytics reports how many installations are still on SQLite
+   ([ADR 0028](0028-opt-in-product-analytics.md)). The maintainer decides from
+   that share when conversion becomes required, when the bridge release ships and
+   when the updater offers v2.0.0. These steps are on hold until then. ADR 0025
+   removes SQLite in v2.0.0, so if too many installations remain in January, the
+   date of v2.0.0 is part of the same decision.
+
+   The share does not replace the safeguards. The updater offers 2.x only from
+   the bridge release, and only when nothing is left to convert. A v2.0.0
+   installed by hand or by a package manager over unconverted history stops and
+   changes nothing. All preconditions in ADR 0025 still have to be met first.
 6. **Each platform switches when it passes the release gates** in the tracking
    issue. Until then it stays on the bridge release. A serious fix for users
    who still wait for 2.x ships as a later 1.x release, which then becomes the
