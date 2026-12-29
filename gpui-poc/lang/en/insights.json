@@ -30,5 +30,6 @@
   "coolingMildRise_one": "Idle temperature has been {{difference}} above baseline for {{count}} day.",
   "coolingMildRise_other": "Idle temperature has been {{difference}} above baseline for {{count}} days.",
   "coolingLargeRise_one": "Idle temperature has been substantially higher than baseline ({{difference}}) for {{count}} day.",
-  "coolingLargeRise_other": "Idle temperature has been substantially higher than baseline ({{difference}}) for {{count}} days."
+  "coolingLargeRise_other": "Idle temperature has been substantially higher than baseline ({{difference}}) for {{count}} days.",
+  "activity": "Activity"
 }
