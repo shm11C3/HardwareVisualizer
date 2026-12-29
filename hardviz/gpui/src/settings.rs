@@ -252,29 +252,27 @@ fn load(path: &Path) -> Result<Values, String> {
 fn save(path: &Path, saved: &Values, next: &Values) -> Result<(), String> {
   document::update(path, |document| {
     document::merge_changes(document, saved, next)?;
-    if next.core == saved.core {
-      return Ok(());
-    }
-    next.core.merge_into_document(document)
+    document::merge_changes(document, &saved.core, &next.core)
   })
 }
 
 #[cfg(test)]
 mod tests {
   use serde_json::Value;
+  use tempfile::TempDir;
 
   use super::*;
 
-  fn directory(name: &str) -> PathBuf {
-    let directory =
-      std::env::temp_dir().join(format!("hardviz-gpui-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
+  /// The file is not there yet. The folder goes away with the first value.
+  fn settings_file() -> (TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("settings.json");
+    (folder, path)
   }
 
   #[test]
   fn a_missing_file_gives_defaults_and_stays_writable() {
-    let path = directory("missing").join("settings.json");
+    let (_folder, path) = settings_file();
     let settings = Settings::load(path.clone());
     assert_eq!(settings.values(), &Values::default());
     assert_eq!(settings.path, Some(path));
@@ -283,7 +281,7 @@ mod tests {
 
   #[test]
   fn an_unreadable_file_is_never_overwritten() {
-    let path = directory("broken").join("settings.json");
+    let (_folder, path) = settings_file();
     std::fs::write(&path, "{ not json").unwrap();
     let mut settings = Settings::load(path.clone());
     assert_eq!(settings.path, None);
@@ -295,8 +293,7 @@ mod tests {
 
   #[test]
   fn the_storage_identity_survives_a_restart() {
-    let path = directory("identity").join("settings.json");
-    let _ = std::fs::remove_file(&path);
+    let (_folder, path) = settings_file();
     let first = Settings::load(path.clone()).storage_identity_key();
     assert!(first.is_some());
     assert_eq!(Settings::load(path).storage_identity_key(), first);
@@ -313,16 +310,17 @@ mod tests {
     "hardwareArchive": {
       "enabled": false,
       "scheduledDataDeletion": false,
-      "retentionDays": 90
+      "retentionDays": 90,
+      "laterPolicy": 1
     },
-    "storageHealth": { "enabled": false, "retentionDays": 400 },
+    "storageHealth": { "enabled": "no", "retentionDays": 400, "laterPolicy": 1 },
     "environmentalSensors": { "switchbotMeterEnabled": true, "laterVendor": 1 }
   }"#;
 
-  fn saved_by_1_x(name: &str) -> PathBuf {
-    let path = directory(name).join("settings.json");
+  fn saved_by_1_x() -> (TempDir, PathBuf) {
+    let (folder, path) = settings_file();
     std::fs::write(&path, SAVED_BY_1_X).unwrap();
-    path
+    (folder, path)
   }
 
   fn document(path: &Path) -> Value {
@@ -339,18 +337,18 @@ mod tests {
 
   #[test]
   fn the_settings_of_1_x_are_used() {
-    let settings = Settings::load(saved_by_1_x("used"));
+    let (_folder, path) = saved_by_1_x();
+    let settings = Settings::load(path);
     let values = settings.values();
     assert_eq!(settings.language().code(), "ja");
     assert_eq!(values.temperature_unit, TemperatureUnit::Fahrenheit);
     assert!(!values.core.hardware_archive.enabled);
-    assert!(!values.core.storage_health.enabled);
     assert_eq!(settings.delete_after(), None);
   }
 
   #[test]
   fn a_change_leaves_everything_else_as_it_was() {
-    let path = saved_by_1_x("change");
+    let (_folder, path) = saved_by_1_x();
     let mut expected = document(&path);
     change(&path, |values| {
       values.temperature_unit = TemperatureUnit::Celsius;
@@ -362,16 +360,13 @@ mod tests {
     let archive = &mut expected["hardwareArchive"];
     archive["retentionDays"] = 30.into();
     archive["scheduledDataDeletion"] = true.into();
-    let changed = document(&path);
-    assert_eq!(changed["hardwareArchive"], expected["hardwareArchive"]);
-    assert_eq!(changed["theme"], "nebula");
-    assert_eq!(changed["environmentalSensors"]["laterVendor"], 1);
+    assert_eq!(document(&path), expected);
     assert_eq!(Settings::load(path).delete_after(), Some(30));
   }
 
   #[test]
   fn following_the_system_language_removes_the_saved_one() {
-    let path = saved_by_1_x("language");
+    let (_folder, path) = saved_by_1_x();
     change(&path, |values| values.language = None);
     assert_eq!(document(&path).get("language"), None);
   }
@@ -386,7 +381,7 @@ mod tests {
 
   #[test]
   fn an_invalid_value_does_not_take_the_others_with_it() {
-    let path = directory("invalid").join("settings.json");
+    let (_folder, path) = settings_file();
     std::fs::write(
       &path,
       r#"{"language":"tlh","theme":"unheard-of","temperatureUnit":"F"}"#,
@@ -403,9 +398,19 @@ mod tests {
   }
 
   #[test]
+  fn an_invalid_retention_does_not_turn_deletion_on() {
+    let (_folder, path) = settings_file();
+    std::fs::write(
+      &path,
+      r#"{"hardwareArchive":{"scheduledDataDeletion":false,"retentionDays":"long"}}"#,
+    )
+    .unwrap();
+    assert_eq!(Settings::load(path).delete_after(), None);
+  }
+
+  #[test]
   fn a_first_start_saves_nothing_but_the_drive_identity() {
-    let path = directory("first").join("settings.json");
-    let _ = std::fs::remove_file(&path);
+    let (_folder, path) = settings_file();
     let mut settings = Settings::load(path.clone());
     assert!(settings.storage_identity_key().is_some());
     assert_eq!(settings.delete_after(), Some(365));

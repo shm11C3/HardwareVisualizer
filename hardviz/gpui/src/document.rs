@@ -52,18 +52,29 @@ pub fn merge_changes<T: Serialize>(
   saved: &T,
   next: &T,
 ) -> Result<(), String> {
-  let saved = fields(saved)?;
-  for (key, value) in fields(next)? {
-    if saved.get(&key) == Some(&value) {
-      continue;
-    }
-    if value.is_null() {
-      document.remove(&key);
-    } else {
-      document.insert(key, value);
+  merge(document, &fields(saved)?, fields(next)?);
+  Ok(())
+}
+
+fn merge(
+  document: &mut Map<String, Value>,
+  saved: &Map<String, Value>,
+  next: Map<String, Value>,
+) {
+  for (key, value) in next {
+    match (document.get_mut(&key), saved.get(&key), value) {
+      (_, Some(saved), value) if *saved == value => {}
+      (_, _, Value::Null) => {
+        document.remove(&key);
+      }
+      (Some(Value::Object(section)), Some(Value::Object(saved)), Value::Object(next)) => {
+        merge(section, saved, next)
+      }
+      (_, _, value) => {
+        document.insert(key, value);
+      }
     }
   }
-  Ok(())
 }
 
 fn fields(values: &impl Serialize) -> Result<Map<String, Value>, String> {

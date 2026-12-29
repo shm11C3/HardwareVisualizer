@@ -3646,6 +3646,7 @@ dependencies = [
  "sys-locale",
  "sysinfo 0.40.5",
  "tauri-winres",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
