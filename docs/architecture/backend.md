@@ -19,6 +19,8 @@ crates:
 - `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
   services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
   runtime wiring.
+- `hardviz/gpui/` (`hardviz-gpui`): the interface rebuilt with GPUI. It calls
+  the Core crates directly, does not depend on the App, and is not shipped yet.
 
 [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md) splits a part
 of Core into a feature crate at `hardviz/core/<name>/` only when its
@@ -32,6 +34,7 @@ Use this document together with:
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
 - [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
+- [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
 
 ## High-Level Flow
 

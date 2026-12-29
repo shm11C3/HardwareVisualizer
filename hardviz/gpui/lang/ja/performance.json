@@ -1,0 +1,21 @@
+{
+  "usageGraph": "使用率グラフ",
+  "lastMinute": "直近 60 秒",
+  "liveProcesses": "ライブプロセス",
+  "perCoreUsage": "コア別使用率",
+  "sensors": "センサー",
+  "cpuPower": "CPU 電力",
+  "gpuPower": "GPU 電力",
+  "anePower": "ANE 電力",
+  "packagePower": "パッケージ電力",
+  "fanStopped": "停止中",
+  "fanInvalid": "無効な値",
+  "noSensors": "取得できるセンサー値がありません。",
+  "sensorServiceMissing": "マザーボードセンサーの取得には HardwareVisualizer のセンサーサービスが必要です。",
+  "pawnIoMissing": "マザーボードセンサーの取得には PawnIO が必要です。",
+  "noGpu": "値を取得できる GPU がありません。",
+  "gpuStale": "このアダプターは現在値を報告していません。",
+  "estimatedTemperature": "ACPI サーマルゾーンからの推定値",
+  "fanLevel": "ファン {{level}}%",
+  "secondsAgo": "{{seconds}} 秒前"
+}

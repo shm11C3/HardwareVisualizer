@@ -169,6 +169,7 @@
   "files": {
     "includes": [
       "**",
+      "!hardviz/gpui/assets",
       "!**/src/rspc",
       "!.codex",
       "!.claude",

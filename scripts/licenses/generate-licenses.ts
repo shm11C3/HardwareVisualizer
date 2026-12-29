@@ -26,9 +26,6 @@ type CargoLicenseInfo = {
 
 type CargoMetadata = {
   packages: CargoPackage[];
-  resolve: {
-    nodes: CargoResolveNode[];
-  };
   workspace_members: string[];
 };
 
@@ -37,16 +34,6 @@ type CargoPackage = {
   name: string;
   version: string;
   manifest_path: string;
-};
-
-type CargoResolveNode = {
-  id: string;
-  deps: CargoResolveDep[];
-};
-
-type CargoResolveDep = {
-  pkg: string;
-  dep_kinds: { kind: string | null }[];
 };
 
 // ==========================
@@ -169,39 +156,31 @@ try {
   );
   const metadata: CargoMetadata = JSON.parse(metadataJson);
 
-  // Keep only crates reachable from a workspace member through a "normal"
-  // dependency edge (i.e. code that actually ships in the built binary).
-  // This must be derived from the resolved dependency graph's edge kinds
-  // (resolve.nodes[].deps[].dep_kinds), not from a crate's own target kinds:
-  // almost every crate declares "test"/"example"/"custom-build" targets for
-  // itself regardless of how *we* depend on it, so filtering on target kind
-  // misclassifies any dependency that merely ships its own tests/examples/
-  // build script alongside its library as "build/test only".
-  const nodesById = new Map(
-    metadata.resolve.nodes.map((node) => [node.id, node]),
+  // Keep only the crates that a release compiles through "normal" dependency
+  // edges, i.e. code that actually ships in the built binary. A crate's own
+  // target kinds do not tell: almost every crate declares "test"/"example"/
+  // "custom-build" targets for itself regardless of how *we* depend on it.
+  //
+  // `cargo tree` answers this, and `cargo metadata` does not: metadata
+  // resolves the features of the whole workspace together, so the crates that
+  // hardviz-gpui turns on in shared dependencies would be listed too. That
+  // crate is left out because no release contains it yet.
+  const treeText = execSync(
+    `cargo tree --workspace --exclude hardviz-gpui --edges normal --target all --prefix none${cargoFeatureArgs}`,
+    { encoding: "utf8", maxBuffer: 100 * 1024 * 1024 },
   );
   const workspaceMemberIds = new Set(metadata.workspace_members);
-
-  const reachableIds = new Set<string>();
-  const visit = (id: string) => {
-    if (reachableIds.has(id)) return;
-    reachableIds.add(id);
-    for (const dep of nodesById.get(id)?.deps ?? []) {
-      const isNormal = dep.dep_kinds.some(
-        (dk) => dk.kind === null || dk.kind === "normal",
-      );
-      if (isNormal) visit(dep.pkg);
-    }
-  };
-  for (const memberId of workspaceMemberIds) visit(memberId);
-
   // Exclude the workspace members themselves: they are the app, not a
   // third-party notice.
+  const memberKeys = new Set(
+    metadata.packages
+      .filter((pkg) => workspaceMemberIds.has(pkg.id))
+      .map((pkg) => `${pkg.name}@${pkg.version}`),
+  );
   const runtimeCrates = new Set<string>();
-  for (const pkg of metadata.packages) {
-    if (reachableIds.has(pkg.id) && !workspaceMemberIds.has(pkg.id)) {
-      runtimeCrates.add(`${pkg.name}@${pkg.version}`);
-    }
+  for (const [, name, version] of treeText.matchAll(/^(\S+) v(\S+)/gm)) {
+    const crateKey = `${name}@${version}`;
+    if (!memberKeys.has(crateKey)) runtimeCrates.add(crateKey);
   }
 
   const packageMap: Record<string, string> = {};

@@ -6,6 +6,7 @@ members = [
     "hardviz/core/component-setup",
     "hardviz/mcp",
     "hardviz/app",
+    "hardviz/gpui",
     "hardviz/sensor-service",
 ]
 exclude = ["perf-monitor"]

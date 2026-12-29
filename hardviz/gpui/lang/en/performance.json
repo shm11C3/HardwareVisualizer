@@ -1,0 +1,21 @@
+{
+  "usageGraph": "Usage graphs",
+  "lastMinute": "Last 60 seconds",
+  "liveProcesses": "Live processes",
+  "perCoreUsage": "Per-core usage",
+  "sensors": "Sensors",
+  "cpuPower": "CPU power",
+  "gpuPower": "GPU power",
+  "anePower": "ANE power",
+  "packagePower": "Package power",
+  "fanStopped": "Stopped",
+  "fanInvalid": "Invalid reading",
+  "noSensors": "No sensor readings are available.",
+  "sensorServiceMissing": "Motherboard sensors need the HardwareVisualizer sensor service.",
+  "pawnIoMissing": "Motherboard sensors need PawnIO.",
+  "noGpu": "No GPU is reporting readings.",
+  "gpuStale": "This adapter is not reporting live readings.",
+  "estimatedTemperature": "Estimated from an ACPI thermal zone",
+  "fanLevel": "fan {{level}}%",
+  "secondsAgo": "{{seconds}} s ago"
+}

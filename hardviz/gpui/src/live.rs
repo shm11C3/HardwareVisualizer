@@ -1,0 +1,581 @@
+//! The last minute of readings, shared by every live view.
+
+use std::{
+  collections::{HashSet, VecDeque},
+  sync::Arc,
+  time::{Duration, Instant},
+};
+
+use gpui::{Context, EventEmitter, Task};
+use hardviz_core::models::{
+  GpuMetric, MetricsSnapshot,
+  hardware::{
+    GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, StorageInfo,
+  },
+};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+use crate::{
+  backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, StorageHealth},
+  settings::Settings,
+};
+
+/// Samples across a live chart, one per second.
+pub const WINDOW: usize = 60;
+/// Samples kept: those across the chart, and those still outside its edges while
+/// it moves.
+const KEPT: usize = WINDOW + 3;
+/// Samples an adapter may miss before its readings are dropped.
+const GPU_MISSED_LIMIT: u8 = 3;
+const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
+const STORAGE_HEALTH_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The last [`KEPT`] samples of one reading, newest last. `None` marks a
+/// second without a reading.
+#[derive(Debug, Clone, Default)]
+pub struct Ring(VecDeque<Option<f32>>);
+
+impl Ring {
+  fn push(&mut self, value: Option<f32>) {
+    if self.0.len() == KEPT {
+      self.0.pop_front();
+    }
+    self.0.push_back(value);
+  }
+
+  /// Always the same length, so the newest sample has the same place from the
+  /// first second.
+  pub fn points(&self) -> Vec<Option<f32>> {
+    std::iter::repeat_n(None, KEPT - self.0.len())
+      .chain(self.0.iter().copied())
+      .collect()
+  }
+}
+
+/// Moves the live charts to the left at a constant speed, one sample per second.
+///
+/// The right edge shows the reading of [`Self::DELAY`] seconds ago. The curve
+/// into a sample depends on the one after it, so drawing it earlier would bend a
+/// line that is already on screen.
+#[derive(Debug, Clone, Copy)]
+pub struct Slide {
+  /// Samples the newest one was outside the right edge at `since`.
+  ahead: f32,
+  since: Instant,
+}
+
+impl Slide {
+  pub const DELAY: usize = 2;
+  /// Where a sample waits until the next one arrives.
+  const REST: f32 = 1.;
+  /// Beyond this the chart would run out of samples on the left.
+  const LIMIT: f32 = 2.5;
+
+  fn new(now: Instant) -> Self {
+    Self {
+      ahead: Self::REST,
+      since: now,
+    }
+  }
+
+  /// A sample arrived. One that is a little late or early changes how far the
+  /// chart has to go, not its speed.
+  fn advance(&mut self, now: Instant) {
+    self.ahead = (self.ahead(now) + 1.).min(Self::LIMIT);
+    self.since = now;
+  }
+
+  /// Samples the newest one is outside the right edge.
+  pub fn ahead(&self, now: Instant) -> f32 {
+    let moved = now.saturating_duration_since(self.since).as_secs_f32();
+    (self.ahead - moved).max(Self::REST)
+  }
+}
+
+pub struct Gpu {
+  pub latest: GpuMetric,
+  pub usage: Ring,
+  missed: u8,
+}
+
+impl Gpu {
+  /// `true` while the adapter answers. Until it is dropped, a silent adapter
+  /// keeps its last values and says so.
+  pub fn is_live(&self) -> bool {
+    self.missed == 0
+  }
+}
+
+/// A one-off read: running, done, or failed. Failure is a state of its own so
+/// it never looks like an endless load or an empty answer.
+pub enum Loadable<T> {
+  Loading,
+  Ready(T),
+  Failed,
+}
+
+impl<T> Loadable<T> {
+  pub fn ready(&self) -> Option<&T> {
+    match self {
+      Self::Ready(value) => Some(value),
+      Self::Loading | Self::Failed => None,
+    }
+  }
+
+  pub fn is_failed(&self) -> bool {
+    matches!(self, Self::Failed)
+  }
+
+  fn settle(&mut self, result: Result<T, String>, what: &str) {
+    *self = match result {
+      Ok(value) => Self::Ready(value),
+      Err(error) => {
+        tracing::warn!(%error, what, "read failed");
+        Self::Failed
+      }
+    };
+  }
+}
+
+pub struct Live {
+  pub latest: Option<Arc<MetricsSnapshot>>,
+  pub cpu: Ring,
+  pub memory: Ring,
+  pub gpus: Vec<Gpu>,
+  pub slide: Slide,
+  selected_gpu: Option<String>,
+  pub processes: Loadable<Vec<ProcessInfo>>,
+  pub memory_bytes: Option<MemoryBytes>,
+  processes_visible: bool,
+  process_poll: Option<Task<()>>,
+  _snapshots: Task<()>,
+}
+
+/// A new process list arrived, successfully or not.
+pub struct ProcessesRead;
+
+impl EventEmitter<ProcessesRead> for Live {}
+
+impl Live {
+  pub fn new(
+    mut receiver: Receiver<Arc<MetricsSnapshot>>,
+    cx: &mut Context<Self>,
+  ) -> Self {
+    let snapshots = cx.spawn(async move |this, cx| {
+      loop {
+        match receiver.recv().await {
+          Ok(snapshot) => {
+            let applied = this.update(cx, |live, cx| {
+              live.apply(snapshot);
+              live.slide.advance(Instant::now());
+              cx.notify();
+            });
+            if applied.is_err() {
+              break;
+            }
+          }
+          Err(RecvError::Lagged(_)) => {}
+          Err(RecvError::Closed) => break,
+        }
+      }
+    });
+    Self {
+      _snapshots: snapshots,
+      selected_gpu: Settings::get(cx).values().selected_gpu.clone(),
+      ..Self::empty()
+    }
+  }
+
+  fn empty() -> Self {
+    Self {
+      latest: None,
+      cpu: Ring::default(),
+      memory: Ring::default(),
+      gpus: Vec::new(),
+      slide: Slide::new(Instant::now()),
+      selected_gpu: None,
+      processes: Loadable::Loading,
+      memory_bytes: None,
+      processes_visible: false,
+      process_poll: None,
+      _snapshots: Task::ready(()),
+    }
+  }
+
+  fn apply(&mut self, snapshot: Arc<MetricsSnapshot>) {
+    self.cpu.push(Some(snapshot.cpu_usage));
+    self.memory.push(Some(snapshot.memory_usage));
+    for gpu in &mut self.gpus {
+      match snapshot.gpus.iter().find(|m| m.gpu_id == gpu.latest.gpu_id) {
+        Some(metric) => {
+          gpu.latest = metric.clone();
+          gpu.usage.push(metric.gpu_usage);
+          gpu.missed = 0;
+        }
+        None => {
+          gpu.usage.push(None);
+          gpu.missed += 1;
+        }
+      }
+    }
+    self.gpus.retain(|gpu| gpu.missed < GPU_MISSED_LIMIT);
+    for metric in &snapshot.gpus {
+      if self.gpus.iter().all(|g| g.latest.gpu_id != metric.gpu_id) {
+        let mut usage = Ring::default();
+        usage.push(metric.gpu_usage);
+        self.gpus.push(Gpu {
+          latest: metric.clone(),
+          usage,
+          missed: 0,
+        });
+      }
+    }
+    self.latest = Some(snapshot);
+  }
+
+  /// The chosen adapter, else the first one that reports usage.
+  pub fn gpu(&self) -> Option<&Gpu> {
+    let chosen = self
+      .selected_gpu
+      .as_ref()
+      .and_then(|id| self.gpus.iter().find(|gpu| gpu.latest.gpu_id == *id));
+    chosen
+      .or_else(|| self.gpus.iter().find(|g| g.latest.gpu_usage.is_some()))
+      .or_else(|| self.gpus.first())
+  }
+
+  pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
+    Settings::update(cx, |values| values.selected_gpu = Some(id));
+    // What was saved, which is the old choice when saving failed.
+    self.selected_gpu = Settings::get(cx).values().selected_gpu.clone();
+    cx.notify();
+  }
+
+  /// Per-process GPU usage costs a walk over every process, so it is read only
+  /// while someone can see the table.
+  pub fn set_processes_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.processes_visible == visible {
+      return;
+    }
+    self.processes_visible = visible;
+    self.process_poll = visible.then(|| {
+      cx.spawn(async move |this, cx| {
+        loop {
+          let fetch = cx.update(|cx| Backend::get(cx).processes());
+          let result = fetch.settle().await;
+          let applied = this.update(cx, |live, cx| {
+            match result {
+              Ok(processes) => {
+                live.processes = Loadable::Ready(processes.list);
+                live.memory_bytes = processes.memory.or(live.memory_bytes);
+              }
+              Err(error) => {
+                tracing::warn!(%error, "process list read failed");
+                live.processes = Loadable::Failed;
+              }
+            }
+            cx.emit(ProcessesRead);
+            cx.notify();
+          });
+          if applied.is_err() {
+            break;
+          }
+          cx.background_executor().timer(PROCESS_INTERVAL).await;
+        }
+      })
+    });
+  }
+}
+
+/// Facts about the machine, most of which do not change while the app runs. Each
+/// part arrives on its own, so one slow query does not hold back the rest.
+pub struct Inventory {
+  pub cpu: Loadable<Cpu>,
+  pub memory: Loadable<MemoryInfo>,
+  pub gpus: Loadable<Vec<GraphicInfo>>,
+  pub storage: Loadable<Vec<StorageInfo>>,
+  pub storage_health: Loadable<StorageHealth>,
+  pub motherboard: Loadable<MotherboardInfo>,
+  pub platform: Loadable<Platform>,
+  pub network: Loadable<Vec<NetworkInfo>>,
+  storage_health_poll: Option<Task<()>>,
+  /// Parts being read. A part is never read twice at once, so an older answer
+  /// cannot replace a newer one.
+  pending: HashSet<&'static str>,
+}
+
+/// Core names a type it could not read "Unknown", which is no fact to show.
+pub fn memory_type(memory: &MemoryInfo) -> Option<String> {
+  let kind = &memory.memory_type;
+  (!kind.is_empty() && !kind.eq_ignore_ascii_case("unknown")).then(|| kind.clone())
+}
+
+impl Inventory {
+  pub fn new(cx: &mut Context<Self>) -> Self {
+    let mut inventory = Self {
+      cpu: Loadable::Loading,
+      memory: Loadable::Loading,
+      gpus: Loadable::Loading,
+      storage: Loadable::Loading,
+      storage_health: Loadable::Loading,
+      motherboard: Loadable::Loading,
+      platform: Loadable::Loading,
+      network: Loadable::Loading,
+      storage_health_poll: None,
+      pending: HashSet::new(),
+    };
+    inventory.read(cx, Backend::cpu, "cpu", |i| &mut i.cpu);
+    inventory.read(cx, Backend::memory, "memory", |i| &mut i.memory);
+    inventory.read(cx, Backend::gpus, "gpus", |i| &mut i.gpus);
+    inventory.read(cx, Backend::motherboard, "motherboard", |i| {
+      &mut i.motherboard
+    });
+    inventory.read(cx, Backend::platform, "platform", |i| &mut i.platform);
+    inventory.read_changing(cx);
+    inventory
+  }
+
+  /// Drive temperatures are shown as current, so they are read again for as long
+  /// as someone can see them.
+  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.storage_health_poll.is_some() == visible {
+      return;
+    }
+    if !visible {
+      self.storage_health_poll = None;
+      return;
+    }
+    self.refresh(cx);
+    self.storage_health_poll = Some(cx.spawn(async move |this, cx| {
+      loop {
+        cx.background_executor()
+          .timer(STORAGE_HEALTH_INTERVAL)
+          .await;
+        let started = this.update(cx, |inventory, cx| inventory.read_storage_health(cx));
+        if started.is_err() {
+          break;
+        }
+      }
+    }));
+  }
+
+  /// Read again whatever can change or has failed.
+  pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    if self.cpu.is_failed() {
+      self.read(cx, Backend::cpu, "cpu", |i| &mut i.cpu);
+    }
+    if self.memory.is_failed() {
+      self.read(cx, Backend::memory, "memory", |i| &mut i.memory);
+    }
+    if self.gpus.is_failed() {
+      self.read(cx, Backend::gpus, "gpus", |i| &mut i.gpus);
+    }
+    if self.motherboard.is_failed() {
+      self.read(cx, Backend::motherboard, "motherboard", |i| {
+        &mut i.motherboard
+      });
+    }
+    if self.platform.is_failed() {
+      self.read(cx, Backend::platform, "platform", |i| &mut i.platform);
+    }
+    self.read_changing(cx);
+  }
+
+  fn read_changing(&mut self, cx: &mut Context<Self>) {
+    self.read(cx, Backend::storage, "storage", |i| &mut i.storage);
+    self.read_storage_health(cx);
+    self.read(cx, Backend::network, "network", |i| &mut i.network);
+  }
+
+  fn read_storage_health(&mut self, cx: &mut Context<Self>) {
+    self.read(cx, Backend::storage_health, "storage health", |i| {
+      &mut i.storage_health
+    });
+  }
+
+  fn read<T: 'static>(
+    &mut self,
+    cx: &mut Context<Self>,
+    start: fn(&Backend) -> Fetch<T>,
+    what: &'static str,
+    part: fn(&mut Self) -> &mut Loadable<T>,
+  ) {
+    if !self.pending.insert(what) {
+      return;
+    }
+    let fetch = start(&Backend::get(cx));
+    cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |inventory, cx| {
+        inventory.pending.remove(what);
+        part(inventory).settle(result, what);
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  /// Dedicated memory of `name` in GiB. Live and inventory reads identify
+  /// adapters differently, so only a name that is unique can be matched.
+  pub fn gpu_memory_gib(&self, name: &str) -> Option<f32> {
+    let mut matches = self.gpus.ready()?.iter().filter(|gpu| gpu.name == name);
+    let gpu = matches.next()?;
+    if matches.next().is_some() {
+      return None;
+    }
+    gibibytes(&gpu.memory_size_dedicated)
+  }
+}
+
+/// Core reports the size as text, in MB or GB depending on the OS, or as "N/A".
+fn gibibytes(size: &str) -> Option<f32> {
+  let (value, unit) = size.split_once(' ')?;
+  let value: f32 = value.parse().ok()?;
+  let gibibytes = match unit {
+    "GB" => value,
+    "MB" => value / 1024.,
+    _ => return None,
+  };
+  (gibibytes > 0.).then_some(gibibytes)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use hardviz_core::models::{
+    GpuClockLimits, GpuClocks, OptionalSensorProviderOutcomes, PowerDraw, SensorSupport,
+  };
+
+  #[test]
+  fn an_unknown_memory_type_is_not_a_fact() {
+    let kind = |name: &str| {
+      memory_type(&MemoryInfo {
+        size: "16 GB".into(),
+        clock: 0,
+        clock_unit: "MHz".into(),
+        memory_count: 0,
+        total_slots: 0,
+        memory_type: name.into(),
+        is_detailed: false,
+      })
+    };
+    assert_eq!(kind("unknown"), None);
+    assert_eq!(kind("Unknown"), None);
+    assert_eq!(kind("DDR5").as_deref(), Some("DDR5"));
+  }
+
+  fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
+    GpuMetric {
+      gpu_id: id.into(),
+      gpu_name: id.into(),
+      gpu_usage: usage,
+      gpu_temperature: None,
+      gpu_source: "test".into(),
+      gpu_dedicated_memory_usage_kb: None,
+      gpu_cooler_level: None,
+      gpu_clocks: GpuClocks::default(),
+      gpu_clock_limits: GpuClockLimits::Unknown,
+    }
+  }
+
+  fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
+    Arc::new(MetricsSnapshot {
+      cpu_usage: 10.,
+      memory_usage: 20.,
+      processors_usage: Vec::new(),
+      gpus,
+      power_draw: PowerDraw::default(),
+      cpu_power_support: SensorSupport::Unknown,
+      processes: Vec::new(),
+      process_gpu_collected_seconds: 0.,
+      cpu_temperature: None,
+      cpu_package_thermal_status: None,
+      sensor_temperatures: Vec::new(),
+      motherboard_temperatures: Vec::new(),
+      motherboard_fan_speeds: Vec::new(),
+      motherboard_fan_support: SensorSupport::Unknown,
+      super_io_identification: None,
+      external_component_guidance_candidates: Vec::new(),
+      optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+    })
+  }
+
+  #[test]
+  fn a_memory_size_is_read_in_either_unit() {
+    assert_eq!(gibibytes("8192 MB"), Some(8.));
+    assert_eq!(gibibytes("8.0 GB"), Some(8.));
+    assert_eq!(gibibytes("0 bytes"), None);
+    assert_eq!(gibibytes("N/A"), None);
+  }
+
+  #[test]
+  fn a_ring_is_right_aligned_and_keeps_the_last_minute() {
+    let mut ring = Ring::default();
+    ring.push(Some(1.));
+    assert_eq!(ring.points().len(), KEPT);
+    assert_eq!(ring.points()[KEPT - 1], Some(1.));
+    assert_eq!(ring.points()[0], None);
+    for value in 0..100 {
+      ring.push(Some(value as f32));
+    }
+    assert_eq!(ring.points()[0], Some(100. - KEPT as f32));
+    assert_eq!(ring.points()[KEPT - 1], Some(99.));
+    ring.push(None);
+    assert_eq!(ring.points()[KEPT - 1], None);
+  }
+
+  #[test]
+  fn a_late_or_early_sample_does_not_make_the_chart_jump() {
+    let start = Instant::now();
+    let at = |seconds: f32| start + Duration::from_secs_f32(seconds);
+    let mut slide = Slide::new(start);
+    slide.advance(at(0.));
+    let mut before = slide.ahead(at(0.));
+    // Each arrival moves the newest sample by exactly one, whenever it comes.
+    for arrival in [1., 2.03, 2.98, 4.] {
+      let reached = slide.ahead(at(arrival));
+      slide.advance(at(arrival));
+      assert!((slide.ahead(at(arrival)) - reached - 1.).abs() < 0.001);
+      assert!(reached < before);
+      before = slide.ahead(at(arrival));
+    }
+  }
+
+  #[test]
+  fn a_chart_without_new_samples_stops_and_never_runs_out_on_the_left() {
+    let start = Instant::now();
+    let mut slide = Slide::new(start);
+    slide.advance(start);
+    assert_eq!(slide.ahead(start + Duration::from_secs(9)), Slide::REST);
+    for _ in 0..5 {
+      slide.advance(start);
+    }
+    // The oldest sample is still at or beyond the left edge.
+    assert!(KEPT as f32 - 1. - slide.ahead(start) >= WINDOW as f32 - 1.);
+  }
+
+  #[test]
+  fn a_silent_adapter_leaves_a_gap_and_is_dropped_after_three_samples() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("a", Some(50.))]));
+    live.apply(snapshot(Vec::new()));
+    let silent = live.gpu().unwrap();
+    assert!(!silent.is_live());
+    assert_eq!(silent.usage.points()[KEPT - 1], None);
+    live.apply(snapshot(Vec::new()));
+    live.apply(snapshot(Vec::new()));
+    assert!(live.gpu().is_none());
+  }
+
+  #[test]
+  fn the_first_adapter_with_a_reading_is_chosen_until_the_user_picks() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("silent", None), gpu("busy", Some(5.))]));
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");
+    live.selected_gpu = Some("silent".into());
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "silent");
+    // A picked adapter that went away does not leave the card empty.
+    live.selected_gpu = Some("gone".into());
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");
+  }
+}

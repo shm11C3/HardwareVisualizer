@@ -1,0 +1,52 @@
+[package]
+name = "hardviz-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hardviz-core = { path = "../core" }
+hardviz-persistence = { path = "../core/persistence" }
+# GPUI and its component library move only as planned work.
+gpui = "=0.3.0"
+# Without these macOS draws no text and Linux has no window backend.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+gpui-component = "=1.1.0"
+# The default icon bundle; gpui-component itself does not request it.
+gpui-kit-assets = "=1.1.0"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+chrono = "0.4.44"
+sysinfo = "0.40.5"
+sys-locale = "0.3.2"
+intl_pluralrules = "7.0.2"
+unic-langid = "0.9.6"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The same version as GPUI's own D-Bus clients.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "service"] }
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[build-dependencies]
+intl_pluralrules = "7.0.2"
+serde_json = "1.0.150"
+tauri-winres = "0.3.6"
+unic-langid = "0.9.6"

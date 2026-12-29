@@ -1,0 +1,17 @@
+{
+  "name": "名前",
+  "pid": "PID",
+  "cpuUsage": "CPU 使用率",
+  "gpuUsage": "GPU 使用率",
+  "memoryUsage": "メモリ使用率",
+  "memoryAmount": "メモリ",
+  "avgCpuUsage": "平均 CPU 使用率",
+  "avgGpuUsage": "平均 GPU 使用率",
+  "avgMemory": "平均メモリ使用量",
+  "executionTime": "合計実行時間",
+  "searchProcess": "名前または PID で検索",
+  "noMatchingProcess": "一致するプロセスはありません。",
+  "processesFailed": "プロセス一覧を読み込めませんでした。自動的に再試行します。",
+  "gpuUnavailableHint": "利用不可、または計測中",
+  "gpuTotalHint": "全 GPU・全エンジンの合計です。100% を超えることがあります"
+}
