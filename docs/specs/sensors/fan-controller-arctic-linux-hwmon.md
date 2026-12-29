@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only fan RPM of the ten channels of the ARCTIC Fan Controller (USB `3904:F001`) through an already bound Linux `arctic_fan` hwmon endpoint. No host-to-device transaction occurs on this path. The `pwmN` attributes, fan control, Linux `hidraw` access and Windows direct HID access are out of scope or Unsupported. The Target inventory gives every #2530 target (Razer, AeroCool P7-H1, Heatmaster, T-Balancer) and the adjacent USB fan hubs a disposition. |
 | Issue phase | [#2530](https://github.com/shm11C3/HardwareVisualizer/issues/2530) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
@@ -20,6 +20,12 @@ so the only enabled scope is Experimental. This document follows the
 bound-endpoint pattern of the
 [NZXT Kraken X42–X72 specification](cooler-nzxt-kraken-x42-x72.md) and
 reuses its resume rule.
+
+Windows is covered by the
+[passive Windows HID specification](cooling-devices-passive-windows-hid.md),
+added after this document. The Windows rows, notes and Open questions
+below describe only this document's own scope and the evidence known at
+its first revision.
 
 ## Sources
 
@@ -55,7 +61,7 @@ are evidence.
 | 1 | Corsair Commander Pro, Obsidian 1000D controller (outside the LHM comparison inventory) | USB HID `1B1C:0C10`, `1B1C:1D00` (S13) | Linux in-tree `corsair-cpro` since v5.9, hwmon `corsaircpro`: four external temperature probes, six fans, three SATA voltages. Every input read is a device request; the `hidraw` node stays available and a concurrent `hidraw` user can swap replies. (S13) | Not specified here. Follow-up: a separate live-query specification in the pattern of the [Corsair PSU specification](psu-corsair-hxi-rmi-linux-hwmon.md). Highest installed-base candidate. |
 | 2 | Corsair Commander Core, Commander Core XT (outside the LHM comparison inventory) | USB, identity not recorded here | No in-tree Linux hwmon driver at v7.4-rc4 (S16). Windows access would share the device with Corsair iCUE, whose arbitration is unknown (see the Corsair PSU specification, Open question 1). | Unsupported. Follow-up. |
 | 3 | Razer PWM PC Fan Controller (RZ34-02140) | USB HID `1532:0F3C` (S10), eight PWM headers (S14) | No Linux driver (S16). On Windows every RPM reading is a host feature-report request followed by a feature-report read. LibreHardwareMonitor queries the firmware version when it opens the device, and serializes its requests with a named global mutex. Razer Synapse controls the device. (S10, S14) | Unsupported. Follow-up: needs evidence that the speed query changes no channel mode or duty, and Synapse arbitration evidence. |
-| 4 | ARCTIC Fan Controller (ACFAN00351A) | USB HID `3904:F001` (S1, S2, S8) | Unsolicited status report about once per second. Linux in-tree `arctic_fan` since v7.2. (S1, S2, S4) | This specification. Linux bound hwmon: Experimental. Windows direct HID and Linux `hidraw`: Unsupported (see Detection). Windows follow-up shares the passive input-report mechanism with row 5 and the Kraken Windows blocker (S11). |
+| 4 | ARCTIC Fan Controller (ACFAN00351A) | USB HID `3904:F001` (S1, S2, S8) | Unsolicited status report about once per second. Linux in-tree `arctic_fan` since v7.2. (S1, S2, S4) | This specification. Linux bound hwmon: Experimental. Linux `hidraw`: Unsupported (see Detection). Windows: see the [passive Windows HID specification](cooling-devices-passive-windows-hid.md). |
 | 5 | AeroCool P7-H1 hub | USB HID vendor `2E97`, products `0x1001`–`0x1008` (product minus `0x1000` is the hub number), interface 2 (S10); five fan connectors (S15) | No Linux driver (S16). Unsolicited 16-byte input reports with report ID 0 carry five RPM values; no host request. Monitoring only: the hub does not control fan speed (S15). (S10) | Unsupported. Follow-up: Windows passive HID read, together with the ARCTIC Windows follow-up. |
 | 6 | Heatmaster (legacy serial controller) | Silicon Labs CP210x USB-to-UART bridge `10C4:EA60`, a generic identity shared by unrelated devices (S10, S17) | Serial port at 38400 baud with text commands. Detection writes a probe byte and a text query to every port with that generic identity. After detection LibreHardwareMonitor also sends a write command that sets the device's update rate to 2 Hz. (S10) | Unsupported. Detection would write to devices that are not known to be a Heatmaster, and the evidenced read path changes device configuration. Follow-up only if a device-specific identity and a write-free read are evidenced. |
 | 7 | T-Balancer bigNG and miniNG (legacy) | FTDI FT232BM through the vendor FTD2XX library, a generic FTDI serial identity (S10, S17) | 19200 baud with RTS/CTS. Detection writes a request byte to every FT232BM device and checks a protocol-version field in a 284-byte response; every sample sends request bytes again. The response carries analog and digital temperature probes, flow meters and fans. (S10) | Unsupported for the same reason as row 6, and because it needs a proprietary library. Follow-up only if a device-specific identity is evidenced. |
@@ -91,7 +97,7 @@ read.
 | Duty bytes 1–10 of the status report | Device-reported duty (S10). Not exposed by the driver (S4). | Unsupported by this revision |
 | Fan control (`pwmN` writes) | Out of scope (#2530, specs README safety policy). | Never |
 | Linux `hidraw` access | No `hidraw` node exists while the driver is bound (S4, S6). With another driver bound, raw access is not specified. | Unsupported |
-| Windows direct HID read | See Windows notes and Open questions 1 and 2. | Unsupported |
+| Windows direct HID read | See the [passive Windows HID specification](cooling-devices-passive-windows-hid.md). | Not this document |
 | Every other target | See the Target inventory. | Unsupported |
 
 ## Device status report (facts)
@@ -252,9 +258,9 @@ found again and its first-observation hold ends.
 - ARCTIC ships no Linux control software. On Windows, SignalRGB and
   FanControl control the device (S2); they do not run on Linux.
 
-## Windows notes (scope Unsupported)
+## Windows notes (not this document's scope)
 
-No Windows implementation is admitted by this revision. Recorded for
+This document admits no Windows implementation. Recorded for
 the follow-up:
 
 - The device sends its status report without any host request (S1), so
@@ -281,7 +287,7 @@ the follow-up:
   all ten channels (S1), so it can change fans the user did not touch.
 - Never send an output, feature or Get_Report request to this device,
   on any platform.
-- Windows: do not open the device in this revision.
+- Windows: follow only the passive Windows HID specification.
 
 ## Synthetic fixture acceptance
 
@@ -379,3 +385,4 @@ S8 observation.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-29 | Initial version. Propose Implementation-ready for the Experimental Linux `arctic_fan` hwmon scope on USB `3904:F001`: ten fan RPM channels, no labels, no host-to-device traffic, the reused Kraken resume and first-observation rule, a 1.5 s stop rule and a 3 s per-sample deadline for reads that wait behind other processes' `pwmN` writes (unbounded with several queued writers), the off-UI sampling design with one outstanding sample per endpoint and discarded late results, and the 0 RPM Inactive classification. Rank and disposition every #2530 target and the adjacent USB fan hubs. |
+| 2 | 2026-12-29 | Point to the passive Windows HID specification for Windows. The Linux scope does not change. |

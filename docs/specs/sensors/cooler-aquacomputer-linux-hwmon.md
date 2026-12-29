@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only temperatures, pump and fan RPM, and coolant flow for the Aqua Computer D5 NEXT, QUADRO, OCTO, high flow NEXT and farbwerk 360 (USB vendor `0x0C70`) through an already bound Linux `aquacomputer_d5next` hwmon endpoint. On these devices every scoped read is served from the driver's cache of a status report that the device sends on its own, so no host-to-device transaction occurs on this path. Excludes software (virtual) sensors, power, voltage and current, water quality, conductivity and dissipated power, every attribute whose read queries the device (`pwmN`, `tempN_offset`, `fanN_pulses`), debugfs, Linux `hidraw` access and Windows access. Gives every #2528 target and every other identity of the driver a disposition in the Model inventory. No pump, fan, RGB, calibration or configuration command is in scope. |
 | Issue phase | [#2528](https://github.com/shm11C3/HardwareVisualizer/issues/2528) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
@@ -20,6 +20,12 @@ that cooler, the scoped devices push their readings, and a read
 returns a cached value without USB traffic. Unlike the
 [Corsair HXi/RMi PSU specification](psu-corsair-hxi-rmi-linux-hwmon.md),
 no read in scope causes a request to the device.
+
+Windows is covered by the
+[passive Windows HID specification](cooling-devices-passive-windows-hid.md),
+added after this document. The Windows rows, notes and Open questions
+below describe only this document's own scope and the evidence known at
+its first revision.
 
 ## Sources
 
@@ -87,7 +93,7 @@ read.
 | Software (virtual) temperature channels, power, voltage and current channels, high flow NEXT water quality, conductivity and dissipated power | Software sensors carry values the host sends to the device (S6 §9.3, S7 §9.3, S8 §13.5, S9 §8.8, S10 §9.3), not device measurements. The other readings are outside #2528. | Not read. |
 | `pwmN`, `tempN_offset`, `fanN_pulses`, debugfs entries | Each `pwmN`, `tempN_offset` or `fanN_pulses` read makes the driver request the device's control feature report (S3); these attributes are also writable (S1). Debugfs needs root. | Not read. |
 | Linux `hidraw` access | The bound driver is the evidenced reader; raw access needs permissions this scope does not assume and would add host traffic. | Unsupported |
-| Windows direct HID access | See Windows notes and Open questions 1–2. | Unsupported |
+| Windows direct HID access | See the [passive Windows HID specification](cooling-devices-passive-windows-hid.md). | Not this document |
 | Every other identity in the Model inventory | See the Model inventory. | Unsupported or Deferred as stated there |
 
 ## Device status report (facts, lead-only)
@@ -315,9 +321,9 @@ Attribution and presentation:
   and the host then has no bound endpoint, which this scope reports as
   Unavailable.
 
-## Windows notes (scope Unsupported)
+## Windows notes (not this document's scope)
 
-No Windows implementation is admitted by this revision. Recorded for
+This document admits no Windows implementation. Recorded for
 the follow-up, which depends on the external sensor device model
 proposed in PR #2827 and on Open questions 1–2:
 
@@ -349,7 +355,7 @@ proposed in PR #2827 and on Open questions 1–2:
   can make the driver query the device (S3).
 - Never send an output report, feature report or Get_Report request to
   any Aqua Computer device, on any platform.
-- Windows: do not open the device.
+- Windows: follow only the passive Windows HID specification.
 
 ## Synthetic fixture acceptance
 
@@ -462,3 +468,4 @@ first-observation hold.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-29 | Initial version. Propose Implementation-ready for one Experimental Linux `aquacomputer_d5next` hwmon scope keyed by mechanism: the pushed-status-report identities D5 NEXT, QUADRO, OCTO, high flow NEXT and farbwerk 360, read from the driver's cache without device traffic. Record the channel map with flow kept distinct from RPM, the excluded software sensors and device-querying attributes, the reuse of the Kraken resume rule, the short-report and per-version quirks, the Windows blockers, and a ranked disposition for every #2528 target and every other identity of the driver. Review corrections before merge: high flow NEXT has two physical and no virtual temperature channels; the resume rule withholds pre-suspend values only after a suspend it detects, and the undetected-suspend residual is Open question 10. |
+| 2 | 2026-12-29 | Point to the passive Windows HID specification for Windows. The Linux scope does not change. |
