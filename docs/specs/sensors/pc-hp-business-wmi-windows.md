@@ -44,7 +44,7 @@ never gate.
 | Voltage and current instances | Never seen in the field (S2). | Unsupported |
 | Chassis intrusion, `HPBIOS_PlatformEvents`, `HPBIOS_BIOSEvent` | Events, not readings. | Unsupported |
 | BIOS setting classes and methods of this namespace | They change settings. | Never opened |
-| HP machines without this class (consumer, OMEN, Victus) | Another firmware command interface, class `hpqBIntM` in `root\wmi`. Lead-only S8, S9: fan speed has two read commands with different encodings, `0x11` and `0x2D`. Linux chooses between them by board name, and no property of the machine that would do so is known. A neighboring read command, the fan count `0x10`, switches fan control to a user-defined state on some models. The place that its temperature command measures is not recorded. | Unsupported |
+| HP machines without this class (consumer, OMEN, Victus) | Another firmware command interface, class `hpqBIntM` in `root\wmi`. Lead-only S8, S9: fan speed has two read commands with different encodings, `0x11` and `0x2D`. Linux chooses between them by the baseboard name, which is an evidence identity and never gates (ADR 0031). No mechanism-based selector is known. The interface is not safe to probe: a command that looks like a read, the fan count `0x10`, can change fan control (Open question 7). The place that its temperature command measures is not recorded. | Unsupported |
 | MSI notebooks, class `MSI_ACPI` | Lead-only S7: the firmware method is not safe for concurrent calls, and Windows offers no lock shared with MSI Center. | Disabled (safety) |
 
 ## Class properties (facts)
@@ -175,6 +175,12 @@ All fixtures are synthetic. Unlisted properties are status 2, modifier 0.
    S3 reads the codes 20 and 23 as "completed" (17) added to degraded (3)
    or error (6). S1 reserves these values and does not define them that
    way.
+7. Non-blocking for #2510: the interface `hpqBIntM` stays Unsupported, and no command of it is sent.
+   According to S8 (**lead-only (copyleft)**), the fan count command
+   `0x10` also puts some notebooks into a user-defined thermal and fan
+   state, which ends 120 s later. Which models do this, and whether the
+   fan speed commands `0x11` and `0x2D` are free of side effects on every
+   model, is not verified.
 
 ## Revision history
 

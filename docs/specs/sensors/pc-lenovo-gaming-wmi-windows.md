@@ -82,12 +82,12 @@ register by 100 (S1, S2, S5).
 
 Route B (S3, S5). Each method takes one integer and returns one integer:
 
-| Method of `LENOVO_FAN_METHOD` | Parameter | Result | Reading |
-| --- | --- | --- | --- |
-| `Fan_GetCurrentFanSpeed` | `FanID` = 0 | `CurrentFanSpeed` | CPU fan, RPM |
-| `Fan_GetCurrentFanSpeed` | `FanID` = 1 | `CurrentFanSpeed` | GPU fan, RPM |
-| `Fan_GetCurrentSensorTemperature` | `SensorID` = 3 | `CurrentSensorTemperature` | CPU temperature, °C |
-| `Fan_GetCurrentSensorTemperature` | `SensorID` = 4 | `CurrentSensorTemperature` | GPU temperature, °C |
+| Method of `LENOVO_FAN_METHOD` | Parameter | Result | Reading | Source |
+| --- | --- | --- | --- | --- |
+| `Fan_GetCurrentFanSpeed` | `FanID` = 0 | `CurrentFanSpeed` | CPU fan, RPM | S3, S5 |
+| `Fan_GetCurrentFanSpeed` | `FanID` = 1 | `CurrentFanSpeed` | GPU fan, RPM | S3, S5 |
+| `Fan_GetCurrentSensorTemperature` | `SensorID` = 3 | `CurrentSensorTemperature` | CPU temperature, °C | S3, S5 |
+| `Fan_GetCurrentSensorTemperature` | `SensorID` = 4 | `CurrentSensorTemperature` | GPU temperature, °C | S3, S5 |
 
 The integer types are those that the class declares on the machine. Set
 the parameter by name and with the declared type.
