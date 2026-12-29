@@ -37,9 +37,9 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | Condition | Gate kind | Source |
 | --- | --- | --- |
 | A present HID device interface whose `HidD_GetAttributes`, on a zero-access handle, reports an identity of the next table | mechanism: selects the report layout | S1, S2, S3 |
-| On that handle, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum of that identity | mechanism: the collection can carry the status report | S1, S2 |
-| On that handle, `HidP_GetValueCaps` or `HidP_GetButtonCaps` for `HidP_Input` lists the `ReportID` of the layout: `0x04` for A, `0x75` for B | mechanism: the collection declares the status report | S6; report IDs S1, S2, S3; observed on `1E71:300C` (S4) |
-| Exactly one collection of that device passes the two rows above. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S5 |
+| On that handle, `HidP_GetValueCaps` or `HidP_GetButtonCaps` for `HidP_Input` lists the `ReportID` of the layout: `0x04` for A, `0x75` for B | mechanism: the collection carries the status report, see Status report | S6; report IDs S1, S2, S3; observed on `1E71:300C` (S4) |
+| Exactly one collection of that device passes the row above, whatever its report length. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S5 |
+| For that collection, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum of that identity | mechanism: the collection can carry the status report | S1, S2 |
 | `CreateFile` with the access and sharing of Read procedure step 2 succeeds | mechanism: other programs share reading | S1, S4 |
 | A completed read returns `InputReportByteLength` bytes and starts with the status prefix of the layout | mechanism: the status report; every other report is ignored | S1, S2, S3, S4 |
 | Layout B: bytes 15 and 16 are not both `0xFF` | mechanism: excludes the fault report | S2, S3 |
@@ -73,6 +73,13 @@ Offsets are decimal and count from the report ID at byte 0.
 | B | Pump RPM | 17–18, unsigned 16-bit little-endian | S2, S3 |
 | B with fan | Fan RPM | 23–24, unsigned 16-bit little-endian | S2, S3 |
 
+- The report ID alone identifies the status report of a cooler. The Linux
+  drivers bind by USB identity to every HID interface of it, whatever its
+  usage, and decode every report with this ID and the minimum length as
+  the status report (S1, S2; lead-only). So a collection that declares
+  this ID on one of these identities carries the status report. For
+  `1E71:3014`, which the Linux driver does not list, the pinned
+  liquidctl driver file accepts the same prefix and checks no usage (S3).
 - The meaning of byte 1 of layout B is not established. Both values occur
   with the same offsets: `0x02` on an X53-generation cooler (S3) and on
   the 2023 Elite answering CAM (S4), `0x01` on a Z53-generation cooler
@@ -87,9 +94,10 @@ Offsets are decimal and count from the report ID at byte 0.
 
 ## Read procedure and decode
 
-1. Enumerate present HID interfaces and apply the identity, length and
-   report ID gates on zero-access handles only. Group collections by parent device
-   instance. Readings of two coolers are never merged.
+1. Enumerate present HID interfaces and apply the identity, report
+   ID, uniqueness and length gates, in this order, on zero-access handles
+   only. Group collections by parent device instance. Readings of two
+   coolers are never merged.
 2. Open the collection with `GENERIC_READ` only, share mode
    `FILE_SHARE_READ | FILE_SHARE_WRITE`, `OPEN_EXISTING` and
    `FILE_FLAG_OVERLAPPED`. Never try another access or share mode.
@@ -180,8 +188,8 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 | Report accepted, then the PC sleeps for one hour and resumes | The set is not published after resume. |
 | `170E` collection with input report length 6; `2014` with 19; `3008` with 24 | Not opened. |
 | `170E` collection whose input capabilities list only report ID `0x75`; `2014` or `3008` that lists only `0x11` | Not opened. |
-| Two collections with the same parent pass the length gate, and only one declares the status report ID | That one is opened. |
-| Two collections with the same parent device instance pass the length and report ID gates | Neither is opened; the cooler is Unavailable. |
+| Two collections with the same parent device instance, only one declares the status report ID | That one is opened if it passes the length gate. |
+| Two collections with the same parent device instance declare the status report ID, one of them too short | Neither is opened; the cooler is Unavailable. |
 | `CreateFile` fails with a sharing violation | Unavailable; no other access mode; no retry before 30 s. |
 | Readings stop being requested | Read cancelled and handle closed. |
 | `1E71:300C`, `1E71:1715`, `1E71:2012` | Not opened by this scope. |
@@ -199,11 +207,11 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    after a cold power-on CAM may not have applied one yet. A handle
    listing and a start of CAM after the application would settle it per
    generation.
-2. Non-blocking for #2527: a collection that does not declare the status report ID is never opened, and two that declare it leave the cooler unopened.
+2. Non-blocking for #2527: the declared report ID selects the collection, and that ID identifies the status report (Status report).
    Usage page, usage, collection count and report length on Windows are
    not recorded for these identities. One capability capture per cooler
-   would add a usage gate and confirm the declared report ID. Until then,
-   a cooler that does not declare it stays Unavailable.
+   would add a usage gate and confirm the declared report ID. A cooler
+   that does not declare it, or declares it twice, stays Unavailable.
 3. Non-blocking for #2527: both observed values of byte 1 are accepted and every other value is ignored.
    What byte 1 means, and which value each generation sends to CAM, is not
    recorded.
