@@ -90,6 +90,10 @@ _Avoid_: Live process table, task manager
 A stretch of archived minutes in which the processes of one name, summed, used about one CPU thread's worth of processing or a fixed share of the GPU, joined across short quiet gaps and process restarts. It lasts at least five such minutes, or one minute of heavy load. It is read from the Hardware Archive at minute resolution and is an observation, not a record of when a program ran; a generic runtime name such as `javaw.exe` can stand for several programs. The Insights Screen shows Workload Periods to users as "Activity history" on its Activity tab.
 _Avoid_: Session, play time, run history, game log
 
+**Archive Export**:
+A CSV file with the minutes the Hardware Archive recorded in a chosen period, for a spreadsheet or another tool. One file holds one kind of record: the machine, its GPUs, its fans, the room temperature, or processes. It cannot be read back into the app.
+_Avoid_: Hardware Report, backup, data export, dump
+
 **Storage Insight**:
 A historical view on the Insights Screen of Storage Health Records and volume capacity history.
 _Avoid_: Storage Health Display, disk history

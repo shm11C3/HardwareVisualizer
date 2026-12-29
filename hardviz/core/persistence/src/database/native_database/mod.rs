@@ -6,6 +6,7 @@
 //! of - their SQLite counterparts until App lifecycle selection is implemented.
 
 pub mod ambient_archive;
+pub mod archive_export;
 mod archive_sql;
 mod binding;
 mod cell;

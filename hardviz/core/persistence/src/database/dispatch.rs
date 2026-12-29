@@ -1404,6 +1404,71 @@ pub mod process_executables {
   }
 }
 
+/// The reads behind an Archive Export (#3314), native-only because the export
+/// arrives with v2.0.0, which has no SQLite archive (ADR 0025). While SQLite
+/// answers, and in builds without `duckdb-archive`, both reads answer
+/// [`NativeOnly::NeedsNativeDatabase`].
+pub(crate) mod archive_export {
+  use super::*;
+  use crate::archive_export::{ArchiveExportKind, ArchiveExportRow, RecordedStamps};
+
+  pub(crate) async fn recorded_stamps(
+    kind: ArchiveExportKind,
+    start: String,
+    end: String,
+  ) -> Result<NativeOnly<Option<RecordedStamps>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::archive_export::recorded_stamps(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          kind,
+          start,
+          end,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (kind, start, end);
+        match never {}
+      }
+    }
+  }
+
+  pub(crate) async fn select_rows(
+    kind: ArchiveExportKind,
+    from: String,
+    to: String,
+  ) -> Result<NativeOnly<Vec<ArchiveExportRow>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::archive_export::select_rows(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          kind,
+          from,
+          to,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (kind, from, to);
+        match never {}
+      }
+    }
+  }
+}
+
 /// Workload Periods (#3162), derived on read from the Process Stats and
 /// per-process GPU families and native-only for the reason the GPU family is
 /// (ADR 0030): `super::native_database::workload_period` is its only engine.

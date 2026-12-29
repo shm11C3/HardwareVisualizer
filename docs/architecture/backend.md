@@ -597,6 +597,13 @@ under which every minute from the first GPU row on is known. A period inherits P
 Insight's limits: it is an observation at minute resolution, not a process
 lifetime, and the summed usage covers only the archived top processes.
 
+An Archive Export (#3314) is `hardviz-persistence`'s `archive_export` module: it
+writes the recorded minutes of a period to a CSV file. It reads one day at a
+time on the read lane, so a long period does not hold back the screens, and
+replaces the chosen file only when the new one is complete. Process names are
+only in the process kind, which is its own file. The read is native-only,
+because the export arrives with v2.0.0.
+
 `process_executables` (native schema version 10, #3283) holds the executable path last
 seen for each archived process name, native-only like the reads that use it, so
 a Workload Period can show the icon of a program that no longer runs. The
