@@ -52,6 +52,7 @@ hardviz/core/persistence/src/
 ├── lib.rs
 ├── archive.rs             ← Hardware Archive writer and cleanup
 ├── archive_data.rs        ← archive row mapping helpers
+├── archive_export.rs      ← Archive Export: a period of the archive as CSV
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── preflight.rs           ← SQLite schema-version compatibility check
 ├── storage_health.rs      ← daily Storage Health Record worker
