@@ -54,10 +54,10 @@ When submitting a Pull Request (PR), please:
 
 ## Branches And Releases
 
-| Branch | Holds | Releases |
-| ------ | ----- | -------- |
-| `main` (default) | v2.0.0 ([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) and everything 1.x and 2.x share | `v2.*` tags |
-| `v1.x` | The shipped Tauri application | Every further `v1.*` tag, including the bridge release of [ADR 0025](docs/adr/0025-retire-sqlite-conversion-path-in-v2.md) |
+| Branch           | Holds                                                                                                        | Releases                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `main` (default) | v2.0.0 ([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) and everything 1.x and 2.x share | `v2.*` tags                                                                                                                |
+| `v1.x`           | The shipped Tauri application                                                                                | Every further `v1.*` tag, including the bridge release of [ADR 0025](docs/adr/0025-retire-sqlite-conversion-path-in-v2.md) |
 
 Choose the base branch by the code the change touches:
 
