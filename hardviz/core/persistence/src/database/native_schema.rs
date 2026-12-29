@@ -6,10 +6,11 @@
 //! validated snapshot into these constrained tables before the result can be
 //! exercised as a native backend.
 //!
-//! Every interface that opens the database takes the definition from here, so
-//! that a version number names one set of tables whichever interface wrote the
-//! file. The ordered SQLite migrations stay with the App, the only interface
-//! that reads SQLite.
+//! Every interface on this branch that opens the database takes the definition
+//! from here. The `v1.x` branch has its own copy and opens the same database, so
+//! a version number must mean the same step on both branches: never use one for
+//! something else. The ordered SQLite migrations stay with the App, the only
+//! interface that reads SQLite.
 //!
 //! Original timestamp text stays stored verbatim. The `__hv_timestamp_epoch_ms`
 //! columns are derived query keys the finalizer fills from the stored text.

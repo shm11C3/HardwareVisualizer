@@ -312,6 +312,10 @@ Persistence is split:
   and conversion run the baseline and then every step, so all three paths
   produce one schema, and conversion creates native-only tables empty and
   leaves them out of the copy, the reconciliation and the row counts.
+- The `v1.x` branch has its own copy of the native schema definition, which a
+  change on `main` does not update. Both versions open the same database, so a
+  schema version must mean the same step on both branches: cherry-pick the step
+  with its number, in order, and never use a number for something else.
 
 Startup flow:
 
