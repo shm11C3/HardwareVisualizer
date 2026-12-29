@@ -120,7 +120,8 @@ Offsets are decimal and count from the report ID at byte 0.
    open.
 
 The time bounds, retry delay and value ranges are product policy. They
-equal those of S5, which explains each of them.
+equal those of S4, whose section Read procedure and decode explains the
+time bounds. The clock and the kept issue time are those of S5.
 
 ## Coexistence
 
