@@ -33,7 +33,6 @@ use crate::{
   settings::Settings,
 };
 
-const STORAGE_HEALTH_RETENTION_DAYS: u32 = 1_095;
 const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
@@ -109,17 +108,17 @@ impl Machine {
       }
     };
     let storage_key = settings.storage_identity_key();
+    let core = &settings.values().core;
+    let storage_key = storage_key.filter(|_| core.storage_health.enabled);
 
     if has_archive {
       let recorder =
         Recorder::start(runtime.clone(), bus.clone(), Arc::clone(&process_gpu));
-      recorder
-        .enabled
-        .send_replace(settings.values().record_history);
+      recorder.enabled.send_replace(core.hardware_archive.enabled);
       workers.recorder = Some(recorder);
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
-      workers.cleanup = settings.retention_days().map(|days| {
+      workers.cleanup = settings.delete_after().map(|days| {
         runtime.spawn(async move {
           // Days that were not rolled up yet must be read before they are deleted.
           if first_rollup.await == Ok(true) {
@@ -130,7 +129,7 @@ impl Machine {
       workers.storage = storage_key.map(|key| {
         StorageHealthController::setup(
           runtime.clone(),
-          STORAGE_HEALTH_RETENTION_DAYS,
+          core.storage_health.retention_days,
           key,
         )
       });
