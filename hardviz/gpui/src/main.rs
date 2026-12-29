@@ -10,6 +10,7 @@ mod backend;
 mod format;
 mod history;
 mod i18n;
+mod instance;
 mod live;
 mod plural;
 mod settings;
@@ -30,12 +31,16 @@ use gpui::{
 };
 use gpui_component::Root;
 use hardviz_core::models::MetricsSnapshot;
-use tokio::{runtime::Handle, sync::broadcast::Receiver};
+use tokio::{
+  runtime::Handle,
+  sync::{broadcast::Receiver, mpsc::UnboundedReceiver},
+};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
   backend::{Backend, SharedBackend},
   i18n::{Language, Text},
+  instance::Launch,
   live::Live,
   settings::{Placement, Settings},
   ui::icon::Assets,
@@ -101,20 +106,34 @@ struct Started {
   backend: Arc<Backend>,
   settings: Settings,
   receiver: Receiver<Arc<MetricsSnapshot>>,
+  /// Asks to show the window, because the app was started again.
+  shown_again: Option<UnboundedReceiver<()>>,
   /// Held until the database is closed.
   _lock: Option<File>,
 }
 
-fn start(options: Options, runtime: &Handle) -> Result<Started, String> {
+/// `None` when another instance is running and shows its window instead.
+fn start(options: Options, runtime: &Handle) -> Result<Option<Started>, String> {
   if options.demo {
     let (backend, receiver) = Backend::demo(runtime.clone());
-    return Ok(Started {
+    return Ok(Some(Started {
       backend: Arc::new(backend),
       settings: Settings::in_memory(),
       receiver,
+      shown_again: None,
       _lock: None,
-    });
+    }));
   }
+  // A folder given by hand is somebody's copy, which has nothing to do with the
+  // instance that owns the usual one.
+  let shown_again = if options.data_directory.is_none() {
+    match instance::claim(IDENTIFIER)? {
+      Launch::First(shown_again) => Some(shown_again),
+      Launch::HandedOver => return Ok(None),
+    }
+  } else {
+    None
+  };
   let directory = options
     .data_directory
     .or_else(default_data_directory)
@@ -123,12 +142,13 @@ fn start(options: Options, runtime: &Handle) -> Result<Started, String> {
   let lock = lock(&directory, LOCK_WAIT)?;
   let mut settings = Settings::load(directory.join("settings.json"));
   let (backend, receiver) = Backend::machine(runtime.clone(), &directory, &mut settings);
-  Ok(Started {
+  Ok(Some(Started {
     backend: Arc::new(backend),
     settings,
     receiver,
+    shown_again,
     _lock: Some(lock),
-  })
+  }))
 }
 
 /// Settings and history have one owner. An instance that was just closed may
@@ -213,7 +233,8 @@ fn main() -> Result<(), String> {
   let started =
     parse(std::env::args().skip(1)).and_then(|options| start(options, runtime.handle()));
   match started {
-    Ok(started) => run(started),
+    Ok(Some(started)) => run(started),
+    Ok(None) => {}
     Err(problem) => {
       tracing::error!(%problem, "could not start");
       show_problem(problem);
@@ -228,6 +249,7 @@ fn run(started: Started) {
     backend,
     settings,
     receiver,
+    shown_again,
     _lock,
   } = started;
   let shared = SharedBackend(Arc::clone(&backend));
@@ -246,10 +268,15 @@ fn run(started: Started) {
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let bounds = window_bounds(Settings::get(cx).values().window, cx);
-    open(window_options(bounds), cx, move |window, cx| {
-      let shell = cx.new(|cx| Shell::new(live, window, cx));
-      cx.new(|cx| Root::new(shell, window, cx))
-    });
+    open(
+      window_options(bounds),
+      shown_again,
+      cx,
+      move |window, cx| {
+        let shell = cx.new(|cx| Shell::new(live, window, cx));
+        cx.new(|cx| Root::new(shell, window, cx))
+      },
+    );
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();
@@ -260,7 +287,7 @@ fn show_problem(problem: String) {
     prepare(Settings::in_memory(), cx);
     let bounds = Bounds::centered(None, size(px(560.), px(200.)), cx);
     let options = window_options(WindowBounds::Windowed(bounds));
-    open(options, cx, move |window, cx| {
+    open(options, None, cx, move |window, cx| {
       let notice = cx.new(|_| Notice(problem));
       cx.new(|cx| Root::new(notice, window, cx))
     });
@@ -271,14 +298,28 @@ fn show_problem(problem: String) {
 /// see or close, so a failure ends it.
 fn open(
   options: WindowOptions,
+  shown_again: Option<UnboundedReceiver<()>>,
   cx: &mut App,
   root: impl FnOnce(&mut Window, &mut App) -> Entity<Root> + 'static,
 ) {
   let window = cx.open_window(options, root);
   cx.spawn(async move |cx| {
-    if let Err(error) = window.await {
-      let _ = WINDOW_PROBLEM.set(format!("could not open a window: {error:#}"));
-      cx.update(|cx| cx.quit());
+    let window = match window.await {
+      Ok(window) => window,
+      Err(error) => {
+        let _ = WINDOW_PROBLEM.set(format!("could not open a window: {error:#}"));
+        cx.update(|cx| cx.quit());
+        return;
+      }
+    };
+    let Some(mut shown_again) = shown_again else {
+      return;
+    };
+    while shown_again.recv().await.is_some() {
+      let _ = window.update(cx, |_, window, cx| {
+        cx.activate(true);
+        window.activate_window();
+      });
     }
   })
   .detach();

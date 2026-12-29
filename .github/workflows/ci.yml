@@ -628,7 +628,8 @@ jobs:
           tool: cargo-nextest
 
       - name: Run GPUI tests
-        run: cargo nextest run -p hardviz-gpui --profile ci
+        # The instance test needs a session bus on Linux.
+        run: ${{ matrix.platform == 'ubuntu-22.04' && 'dbus-run-session --' || '' }} cargo nextest run -p hardviz-gpui --profile ci
 
       - name: Start the executable and check that it draws
         shell: bash
