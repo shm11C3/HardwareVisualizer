@@ -1,0 +1,10 @@
+{
+  "usage": "Usage",
+  "temperature": "Temp",
+  "maximum": "Max",
+  "memory": "Memory",
+  "retry": "Try again",
+  "loading": "Loading...",
+  "average": "Avg",
+  "demo": "Demo data"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Name",
+  "pid": "PID",
+  "cpuUsage": "CPU Usage",
+  "gpuUsage": "GPU Usage",
+  "memoryUsage": "Memory Usage",
+  "memoryAmount": "Memory",
+  "avgCpuUsage": "Avg CPU Usage",
+  "avgGpuUsage": "Avg GPU Usage",
+  "avgMemory": "Avg Memory Usage",
+  "executionTime": "Total Execution Time",
+  "searchProcess": "Search by name or PID",
+  "noMatchingProcess": "No matching process.",
+  "processesFailed": "Could not load the process list. Retrying automatically.",
+  "gpuUnavailableHint": "Unavailable or still measuring",
+  "gpuTotalHint": "Total across all GPUs and engines; can exceed 100%"
+}

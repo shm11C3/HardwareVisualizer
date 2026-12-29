@@ -1,0 +1,153 @@
+//! Cards, headings and the messages every screen shares.
+
+use gpui::{
+  AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
+  ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+};
+use gpui_component::{
+  button::Button,
+  skeleton::Skeleton,
+  tab::{Tab, TabBar},
+};
+
+use super::icon::{Icon, icon};
+use crate::{
+  backend::Backend,
+  i18n::{Text, t},
+  theme::{CARD_RADIUS, Palette},
+};
+
+/// On every side of a card.
+pub const CARD_PADDING: f32 = 16.;
+
+pub fn card(cx: &App) -> Div {
+  div()
+    .flex()
+    .flex_col()
+    .rounded(px(CARD_RADIUS))
+    .bg(Palette::get(cx).card)
+    .p(px(CARD_PADDING))
+}
+
+/// Icon and small heading at the top of a card.
+pub fn heading(
+  symbol: Icon,
+  color: Hsla,
+  text: impl Into<SharedString>,
+  cx: &App,
+) -> Div {
+  div()
+    .flex()
+    .items_center()
+    .gap_2()
+    .min_w_0()
+    .child(icon(symbol, px(18.), color))
+    .child(
+      div()
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(Palette::get(cx).muted_foreground)
+        .whitespace_nowrap()
+        .child(text.into()),
+    )
+}
+
+/// Large title with its icon at the top of a screen.
+pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
+  let palette = Palette::get(cx);
+  div()
+    .flex()
+    .items_center()
+    .gap_3()
+    .child(icon(symbol, px(28.), palette.foreground))
+    .child(
+      div()
+        .text_size(px(26.))
+        .line_height(px(34.))
+        .font_weight(FontWeight::BOLD)
+        .child(t(cx, text)),
+    )
+    .when(Backend::get(cx).is_demo(), |title| {
+      title.child(pill(t(cx, Text::Demo), cx))
+    })
+}
+
+/// Digits that line up from one update to the next.
+pub fn numeric(text: impl Into<SharedString>) -> Div {
+  div().font_family("Consolas").child(text.into())
+}
+
+pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
+  numeric(text)
+    .px_2()
+    .py(px(2.))
+    .rounded_full()
+    .bg(Palette::get(cx).muted)
+    .text_size(px(12.))
+    .line_height(px(16.))
+    .whitespace_nowrap()
+}
+
+pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+  div()
+    .text_size(px(12.))
+    .line_height(px(18.))
+    .text_color(Palette::get(cx).muted_foreground)
+    .child(text.into())
+}
+
+/// Centered message where content would be.
+pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
+  div()
+    .flex()
+    .flex_col()
+    .flex_1()
+    .items_center()
+    .justify_center()
+    .gap_2()
+    .p_4()
+    .text_size(px(14.))
+    .text_color(Palette::get(cx).muted_foreground)
+    .text_center()
+    .child(text.into())
+}
+
+/// A failed read, with a way to try again.
+pub fn load_failure(
+  id: impl Into<ElementId>,
+  text: Text,
+  retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+  cx: &App,
+) -> Div {
+  placeholder(t(cx, text), cx)
+    .text_color(Palette::get(cx).danger)
+    .child(
+      Button::new(id)
+        .outline()
+        .label(t(cx, Text::Retry))
+        .on_click(retry),
+    )
+}
+
+pub fn skeleton(height: f32) -> AnyElement {
+  Skeleton::new()
+    .w_full()
+    .h(px(height))
+    .rounded(px(12.))
+    .into_any_element()
+}
+
+/// Pill-shaped choice between a few options, one of which is always active.
+pub fn segmented(
+  id: &'static str,
+  labels: impl IntoIterator<Item = SharedString>,
+  selected: usize,
+  on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> TabBar {
+  TabBar::new(id)
+    .segmented()
+    .selected_index(selected)
+    .on_click(on_select)
+    .children(labels.into_iter().map(|label| Tab::new().label(label)))
+}

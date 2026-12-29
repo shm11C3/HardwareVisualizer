@@ -1,0 +1,21 @@
+{
+  "general": "一般",
+  "languageLabel": "言語",
+  "followSystem": "システムの既定",
+  "colorMode": "カラーモード",
+  "light": "ライト",
+  "dark": "ダーク",
+  "darkPlus": "Dark+",
+  "temperatureUnit": "温度の単位",
+  "celsius": "摂氏（℃）",
+  "fahrenheit": "華氏（℉）",
+  "recordHistory": "履歴を記録する",
+  "recordHistoryHint": "インサイト用に 1 分ごとの集計を保存します。すぐに反映されます。",
+  "retention": "保持期間",
+  "retentionHint": "これより古い履歴は、次回の起動時に削除されます。",
+  "settingWriteFailed": "この設定を保存できませんでした。以前の値に戻しました。",
+  "settingsLoadFailed": "設定ファイルを読み込めませんでした。既定値で動作し、ファイルには書き込みません。",
+  "about": "本ソフトウェアについて",
+  "aboutPoc": "HardwareVisualizer の UI を GPUI で作り直す検証版です。設定と履歴は独立しており、インストール済みアプリのデータは開きません。",
+  "days_other": "{{count}} 日"
+}

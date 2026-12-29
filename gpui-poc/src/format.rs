@@ -1,0 +1,149 @@
+//! How numbers are written on screen.
+
+use crate::settings::TemperatureUnit;
+
+/// Shown where a reading does not exist. A missing reading is never `0`.
+pub const MISSING: &str = "—";
+
+pub fn percent(value: Option<f32>) -> String {
+  value.map_or_else(|| MISSING.into(), |value| format!("{}%", tenths(value)))
+}
+
+/// Whole numbers without decimals, everything else with one, as the existing
+/// process table does.
+fn tenths(value: f32) -> String {
+  let rounded = (value * 10.).round() / 10.;
+  if rounded.fract() == 0. {
+    format!("{rounded:.0}")
+  } else {
+    format!("{rounded:.1}")
+  }
+}
+
+pub fn temperature_value(celsius: f32, unit: TemperatureUnit) -> f32 {
+  match unit {
+    TemperatureUnit::Celsius => celsius,
+    TemperatureUnit::Fahrenheit => celsius * 9. / 5. + 32.,
+  }
+}
+
+pub fn unit_symbol(unit: TemperatureUnit) -> &'static str {
+  match unit {
+    TemperatureUnit::Celsius => "°C",
+    TemperatureUnit::Fahrenheit => "°F",
+  }
+}
+
+pub fn temperature(celsius: Option<f32>, unit: TemperatureUnit) -> String {
+  celsius.map_or_else(
+    || MISSING.into(),
+    |celsius| {
+      format!(
+        "{:.0}{}",
+        temperature_value(celsius, unit),
+        unit_symbol(unit)
+      )
+    },
+  )
+}
+
+/// A difference between two temperatures, which scales but does not shift.
+pub fn temperature_difference(celsius: f32, unit: TemperatureUnit) -> String {
+  let value = match unit {
+    TemperatureUnit::Celsius => celsius,
+    TemperatureUnit::Fahrenheit => celsius * 9. / 5.,
+  };
+  format!("{value:+.1}{}", unit_symbol(unit))
+}
+
+/// Process memory, in the unit that keeps the number short.
+pub fn mebibytes(value: f32) -> String {
+  if value >= 1024. {
+    format!("{:.1} GB", value / 1024.)
+  } else {
+    format!("{value:.0} MB")
+  }
+}
+
+pub fn gibibytes(bytes: u64) -> f32 {
+  bytes as f32 / (1024. * 1024. * 1024.)
+}
+
+/// Link speeds use decimal units.
+pub fn link_speed(bits_per_second: u64) -> String {
+  let megabits = bits_per_second as f64 / 1e6;
+  if megabits >= 1000. {
+    format!("{} Gb/s", tenths((megabits / 1000.) as f32))
+  } else {
+    format!("{megabits:.0} Mb/s")
+  }
+}
+
+pub fn duration(seconds: i64) -> String {
+  let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+  if hours > 0 {
+    format!("{hours}h {minutes:02}m")
+  } else if minutes > 0 {
+    format!("{minutes}m")
+  } else {
+    format!("{seconds}s")
+  }
+}
+
+/// Drop the vendor words from an adapter name, as the existing GPU pills do.
+pub fn short_gpu_name(name: &str) -> &str {
+  [
+    "NVIDIA GeForce ",
+    "NVIDIA ",
+    "AMD Radeon ",
+    "AMD ",
+    "Intel(R) ",
+  ]
+  .iter()
+  .find_map(|prefix| name.strip_prefix(prefix))
+  .unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_missing_reading_is_not_zero() {
+    assert_eq!(percent(None), MISSING);
+    assert_eq!(temperature(None, TemperatureUnit::Celsius), MISSING);
+    assert_eq!(percent(Some(0.)), "0%");
+  }
+
+  #[test]
+  fn percent_drops_a_zero_decimal() {
+    assert_eq!(percent(Some(12.)), "12%");
+    assert_eq!(percent(Some(3.24)), "3.2%");
+    assert_eq!(percent(Some(99.96)), "100%");
+  }
+
+  #[test]
+  fn a_difference_scales_without_the_offset() {
+    assert_eq!(temperature(Some(50.), TemperatureUnit::Fahrenheit), "122°F");
+    assert_eq!(
+      temperature_difference(5., TemperatureUnit::Fahrenheit),
+      "+9.0°F"
+    );
+  }
+
+  #[test]
+  fn units_step_up() {
+    assert_eq!(mebibytes(900.4), "900 MB");
+    assert_eq!(mebibytes(2048.), "2.0 GB");
+    assert_eq!(link_speed(2_500_000_000), "2.5 Gb/s");
+    assert_eq!(link_speed(866_000_000), "866 Mb/s");
+    assert_eq!(duration(59), "59s");
+    assert_eq!(duration(3_660), "1h 01m");
+  }
+
+  #[test]
+  fn gpu_names_lose_only_a_known_prefix() {
+    assert_eq!(short_gpu_name("NVIDIA GeForce RTX 5080"), "RTX 5080");
+    assert_eq!(short_gpu_name("Arc A770"), "Arc A770");
+  }
+}

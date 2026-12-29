@@ -1,0 +1,17 @@
+{
+  "name": "Имя",
+  "pid": "PID",
+  "cpuUsage": "Загрузка ЦП",
+  "gpuUsage": "Загрузка GPU",
+  "memoryUsage": "Использование памяти",
+  "memoryAmount": "Память",
+  "avgCpuUsage": "Средняя загрузка ЦП",
+  "avgGpuUsage": "Средняя загрузка GPU",
+  "avgMemory": "Память в среднем",
+  "executionTime": "Время работы",
+  "searchProcess": "Поиск по имени или PID",
+  "noMatchingProcess": "Подходящих процессов нет.",
+  "processesFailed": "Не удалось загрузить список процессов. Повторяем попытку автоматически.",
+  "gpuUnavailableHint": "Недоступно или идёт измерение",
+  "gpuTotalHint": "Сумма по всем GPU и движкам; может превышать 100%"
+}

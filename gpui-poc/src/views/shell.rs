@@ -1,0 +1,346 @@
+//! Window frame: the side menu and the screen it selects.
+
+use gpui::{
+  App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, ParentElement,
+  Render, Role, Styled, Window, WindowBounds, WindowVisibility, actions, div, prelude::*,
+  px,
+};
+use gpui_component::tooltip::Tooltip;
+
+use super::{
+  insights::Insights, performance::Performance, settings::SettingsView,
+  specifications::Specifications,
+};
+use crate::{
+  i18n::{Text, t},
+  live::{Inventory, Live},
+  settings::{Placement, Settings},
+  theme::Palette,
+  ui::{
+    icon::{Icon, icon},
+    layout::{is_compact, is_menu_open, menu_may_open, menu_width},
+  },
+};
+
+actions!(
+  hardviz,
+  [
+    ShowPerformance,
+    ShowSpecifications,
+    ShowInsights,
+    ShowSettings
+  ]
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+  Performance,
+  Specifications,
+  Insights,
+  Settings,
+}
+
+impl Screen {
+  /// Settings is pinned to the bottom of the menu, so it is not listed here.
+  const TOP: [Self; 3] = [Self::Performance, Self::Specifications, Self::Insights];
+
+  fn symbol(self) -> Icon {
+    match self {
+      Self::Performance => Icon::Gauge,
+      Self::Specifications => Icon::ComputerTower,
+      Self::Insights => Icon::ChartLine,
+      Self::Settings => Icon::Gear,
+    }
+  }
+
+  fn label(self) -> Text {
+    match self {
+      Self::Performance => Text::Performance,
+      Self::Specifications => Text::SystemSpecifications,
+      Self::Insights => Text::Insights,
+      Self::Settings => Text::Settings,
+    }
+  }
+}
+
+pub struct Shell {
+  screen: Screen,
+  focus: FocusHandle,
+  live: Entity<Live>,
+  inventory: Entity<Inventory>,
+  performance: Entity<Performance>,
+  specifications: Entity<Specifications>,
+  insights: Entity<Insights>,
+  settings: Entity<SettingsView>,
+}
+
+fn remember_placement(window: &Window, cx: &mut App) {
+  let bounds = window.window_bounds();
+  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
+  let bounds = bounds.get_bounds();
+  let placement = Placement {
+    x: bounds.origin.x.as_f32(),
+    y: bounds.origin.y.as_f32(),
+    width: bounds.size.width.as_f32(),
+    height: bounds.size.height.as_f32(),
+    maximized,
+  };
+  Settings::update(cx, |values| values.window = Some(placement));
+}
+
+pub fn bind_keys(cx: &mut App) {
+  cx.bind_keys(key_bindings());
+}
+
+fn key_bindings() -> [KeyBinding; 4] {
+  let keys = if cfg!(target_os = "macos") {
+    ["cmd-1", "cmd-2", "cmd-3", "cmd-,"]
+  } else {
+    ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-,"]
+  };
+  [
+    KeyBinding::new(keys[0], ShowPerformance, None),
+    KeyBinding::new(keys[1], ShowSpecifications, None),
+    KeyBinding::new(keys[2], ShowInsights, None),
+    KeyBinding::new(keys[3], ShowSettings, None),
+  ]
+}
+
+impl Shell {
+  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let inventory = cx.new(Inventory::new);
+    let performance =
+      cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
+    let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
+    let insights = cx.new(|cx| Insights::new(live.clone(), window, cx));
+    let settings = cx.new(SettingsView::new);
+    let focus = cx.focus_handle();
+    focus.focus(window, cx);
+
+    cx.observe_window_visibility(window, |this, _, window, cx| {
+      this.sync_visibility(window, cx);
+    })
+    .detach();
+    cx.observe_window_appearance(window, |_, _, cx| crate::theme::apply(cx))
+      .detach();
+    cx.observe_window_bounds(window, |this, window, cx| {
+      this.sync_visibility(window, cx);
+    })
+    .detach();
+
+    // A focused control that goes away would take the shortcuts with it.
+    cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
+      .detach();
+    window.on_window_should_close(cx, |window, cx| {
+      remember_placement(window, cx);
+      true
+    });
+
+    let shell = Self {
+      screen: Screen::Performance,
+      focus,
+      live,
+      inventory,
+      performance,
+      specifications,
+      insights,
+      settings,
+    };
+    shell.sync_visibility(window, cx);
+    shell
+  }
+
+  fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+    if self.screen == screen {
+      return;
+    }
+    self.screen = screen;
+    self.sync_visibility(window, cx);
+    cx.notify();
+  }
+
+  /// Expensive reads run only for what is on screen.
+  fn sync_visibility(&self, window: &Window, cx: &mut Context<Self>) {
+    let is_visible = window.visibility() == WindowVisibility::Visible;
+    let table = is_visible && self.screen == Screen::Performance && !is_compact(window);
+    let performance = is_visible && self.screen == Screen::Performance;
+    let insights = is_visible && self.screen == Screen::Insights;
+    let specifications = is_visible && self.screen == Screen::Specifications;
+    self
+      .live
+      .update(cx, |live, cx| live.set_processes_visible(table, cx));
+    self
+      .performance
+      .update(cx, |view, cx| view.set_visible(performance, cx));
+    self
+      .insights
+      .update(cx, |view, cx| view.set_visible(insights, cx));
+    self.inventory.update(cx, |inventory, cx| {
+      inventory.set_visible(specifications, cx)
+    });
+  }
+
+  fn item(
+    &self,
+    screen: Screen,
+    is_open: bool,
+    cx: &mut Context<Self>,
+  ) -> impl IntoElement {
+    let palette = Palette::get(cx);
+    let is_active = self.screen == screen;
+    let label = t(cx, screen.label());
+    let hue = if is_active {
+      palette.foreground
+    } else {
+      palette.muted_foreground
+    };
+    div()
+      .id(label)
+      .role(Role::Tab)
+      .aria_label(label)
+      .aria_selected(is_active)
+      .tab_index(0)
+      .flex()
+      .items_center()
+      .gap_3()
+      .h(px(40.))
+      .px(px(8.))
+      .rounded(px(12.))
+      .cursor_pointer()
+      .text_color(hue)
+      .text_size(px(15.))
+      .when(is_active, |item| {
+        item
+          .font_weight(FontWeight::BOLD)
+          .bg(palette.foreground.opacity(0.1))
+      })
+      .hover(|style| style.bg(palette.foreground.opacity(0.14)))
+      .focus_visible(|style| style.border_1().border_color(palette.foreground))
+      .when(!is_open, |item| {
+        item
+          .justify_center()
+          .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+      })
+      .on_click(cx.listener(move |this, _, window, cx| this.show(screen, window, cx)))
+      .child(icon(screen.symbol(), px(22.), hue))
+      .when(is_open, |item| item.child(div().truncate().child(label)))
+  }
+
+  fn menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let palette = Palette::get(cx);
+    let is_open = is_menu_open(window, cx);
+    let width = menu_width(window, cx);
+    let (toggle, toggle_label) = if is_open {
+      (Icon::CaretDoubleLeft, Text::CollapseMenu)
+    } else {
+      (Icon::CaretDoubleRight, Text::ExpandMenu)
+    };
+    let toggle_label = t(cx, toggle_label);
+    let toggle = div()
+      .id("toggle-menu")
+      .role(Role::Button)
+      .aria_label(toggle_label)
+      .aria_expanded(is_open)
+      .tab_index(0)
+      .flex()
+      .items_center()
+      .justify_center()
+      .size(px(32.))
+      .rounded(px(12.))
+      .cursor_pointer()
+      .hover(|style| style.bg(palette.foreground.opacity(0.14)))
+      .focus_visible(|style| style.border_1().border_color(palette.foreground))
+      .tooltip(move |window, cx| Tooltip::new(toggle_label).build(window, cx))
+      .on_click(|_, _, cx| {
+        Settings::update(cx, |values| values.menu_expanded = !values.menu_expanded);
+      })
+      .child(icon(toggle, px(16.), palette.foreground));
+
+    let items =
+      Screen::TOP.map(|screen| self.item(screen, is_open, cx).into_any_element());
+    let settings = self.item(Screen::Settings, is_open, cx);
+    div()
+      .id("menu")
+      .role(Role::Navigation)
+      .aria_label("HardwareVisualizer")
+      .flex()
+      .flex_col()
+      .flex_none()
+      .h_full()
+      .w(width)
+      .p_3()
+      .gap_2()
+      .bg(palette.accent)
+      .when(menu_may_open(window), |menu| {
+        menu.child(
+          div()
+            .flex()
+            .items_center()
+            .h(px(36.))
+            .map(|row| {
+              if is_open {
+                row.justify_between().child(
+                  div()
+                    .pl_2()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("HardwareVisualizer"),
+                )
+              } else {
+                row.justify_center()
+              }
+            })
+            .child(toggle),
+        )
+      })
+      .children(items)
+      .child(div().flex_1())
+      .child(settings)
+  }
+}
+
+impl Render for Shell {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let palette = Palette::get(cx);
+    // The small layout is only the readings; making the window larger brings the
+    // menu back.
+    let is_bare = self.screen == Screen::Performance && is_compact(window);
+    let screen = match self.screen {
+      Screen::Performance => self.performance.clone().into_any_element(),
+      Screen::Specifications => self.specifications.clone().into_any_element(),
+      Screen::Insights => self.insights.clone().into_any_element(),
+      Screen::Settings => self.settings.clone().into_any_element(),
+    };
+    div()
+      .id("shell")
+      .track_focus(&self.focus)
+      .on_action(cx.listener(|this, _: &ShowPerformance, window, cx| {
+        this.show(Screen::Performance, window, cx)
+      }))
+      .on_action(cx.listener(|this, _: &ShowSpecifications, window, cx| {
+        this.show(Screen::Specifications, window, cx)
+      }))
+      .on_action(cx.listener(|this, _: &ShowInsights, window, cx| {
+        this.show(Screen::Insights, window, cx)
+      }))
+      .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+        this.show(Screen::Settings, window, cx)
+      }))
+      .relative()
+      .flex()
+      .size_full()
+      .bg(palette.background)
+      .text_color(palette.foreground)
+      .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
+      .child(div().flex_1().min_w_0().h_full().child(screen))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  /// GPUI panics at startup on a shortcut it cannot parse.
+  #[test]
+  fn the_shortcuts_can_be_parsed() {
+    assert_eq!(super::key_bindings().len(), 4);
+  }
+}
