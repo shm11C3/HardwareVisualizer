@@ -650,6 +650,7 @@ mod tests {
       }],
       power_draw: Default::default(),
       cpu_power_support: hardviz_core::models::SensorSupport::Supported,
+      cpu_fastest_core_clock_mhz: None,
       motherboard_fan_support: hardviz_core::models::SensorSupport::Supported,
       super_io_identification: None,
       external_component_guidance_candidates: vec![],
