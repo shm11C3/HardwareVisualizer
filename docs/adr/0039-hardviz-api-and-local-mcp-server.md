@@ -10,8 +10,8 @@ It assumes the single GPUI process of v2.0.0
 not merged yet). The contract, the threats and the work order are in the
 [Design Doc](../design/hardviz-api.md).
 
-Two points need the maintainer before this becomes accepted: whether process
-data has its own switch (decision 5), and which phases v2.0.0 includes.
+Which phases v2.0.0 includes is still the maintainer's decision. This becomes
+accepted after it.
 
 ## Context
 
@@ -41,10 +41,11 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 4. **External Access is off by default.** While it is off, the endpoint does not
    exist. Turning it off closes the endpoint and every open connection at once.
    The application enforces access, not the MCP server.
-5. **Process data has its own switch, also off by default.** The main switch
-   covers hardware facts, current readings and hardware history. Process names
-   show what a person does on the PC, so they need a second choice. Data of a new
-   kind added later is never included in a choice the user already made.
+5. **One switch covers everything Phases 0 to 2 return**, process names included.
+   The maintainer decided this on 2026-12-29. Process names show what a person does
+   on the PC, so the text beside the switch names them, also in a release that does
+   not return them yet. A kind of data beyond that text, such as Analysis Runs in
+   Phase 3, needs its own decision on how to ask users who already turned it on.
 6. **The application does not tell programs of the same user apart.** Any program
    running as the user can read what is switched on. A key in the client's
    configuration file would be readable by the same programs, so it would promise
@@ -70,6 +71,7 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 | The MCP server opens the database read-only        | It would be a second owner beside the live one, which the project forbids, and it has no current readings.                                                                                                                                      |
 | Serve from the Windows sensor service              | It is privileged, Windows only, and must not hold user data ([ADR 0029](0029-windows-sensor-service.md)).                                                                                                                                       |
 | A headless background service that always answers  | It moves collection and the database out of the application, which is a much larger change. Close to Tray already keeps the application running.                                                                                                |
+| A second switch for process data                   | It protects users who want to share readings but not program names. The maintainer chose the simpler setting: many questions, such as what slowed the PC down, need process names.                                                              |
 | Approve each client separately                     | See decision 6. The client's name is reported by the client itself. The setting shows it as information, not as an identity.                                                                                                                    |
 
 ## Consequences

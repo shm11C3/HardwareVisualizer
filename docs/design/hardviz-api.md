@@ -120,15 +120,15 @@ is visible in review.
 
 ### Queries
 
-| Query              | Answer                                                                                                    | Switch    | Phase |
-| ------------------ | --------------------------------------------------------------------------------------------------------- | --------- | ----- |
-| `capabilities`     | Versions, platform, which data is switched on, metrics with their support state, history range and limits | Main      | 1     |
-| `inventory`        | CPU, memory, GPUs, motherboard, drives                                                                    | Main      | 1     |
-| `current`          | Latest value of the chosen metrics                                                                        | Main      | 1     |
-| `metric_history`   | Series for chosen metrics over an explicit time range                                                     | Main      | 2     |
-| `cooling_insight`  | The Cooling Insight verdict with its baseline, comparison dates and limits                                | Main      | 2     |
-| `process_usage`    | Top processes, now or over a time range                                                                   | Processes | 2     |
-| `workload_periods` | Workload Periods in a time range                                                                          | Processes | 2     |
+| Query              | Answer                                                                                            | Phase |
+| ------------------ | ------------------------------------------------------------------------------------------------- | ----- |
+| `capabilities`     | Versions, platform, available queries, metrics with their support state, history range and limits | 1     |
+| `inventory`        | CPU, memory, GPUs, motherboard, drives                                                            | 1     |
+| `current`          | Latest value of the chosen metrics                                                                | 1     |
+| `metric_history`   | Series for chosen metrics over an explicit time range                                             | 2     |
+| `cooling_insight`  | The Cooling Insight verdict with its baseline, comparison dates and limits                        | 2     |
+| `process_usage`    | Top processes, now or over a time range                                                           | 2     |
+| `workload_periods` | Workload Periods in a time range                                                                  | 2     |
 
 ### Metrics
 
@@ -216,7 +216,6 @@ by name.
 | Code                   | Meaning                                                          |
 | ---------------------- | ---------------------------------------------------------------- |
 | `not_ready`            | The application is starting and has no snapshot yet              |
-| `access_denied`        | The data is not switched on; names the switch                    |
 | `invalid_query`        | Unknown metric, reversed range, too many points; names the field |
 | `incompatible_version` | See [Versions](#versions)                                        |
 | `history_unavailable`  | The database is closed, converting or failed                     |
@@ -233,9 +232,8 @@ in either case, so the message names both.
 
 One section, External Access, with:
 
-- the main switch. The text beside it says that programs running under this
-  account can read the data, and that an AI client may send it to its provider;
-- the process switch, available only while the main switch is on;
+- one switch. The text beside it lists what can be read, process names included,
+  and says that programs running under this account can read it, and that an AI client may send it to its provider;
 - the last query time and the name the client gave itself, kept in memory only;
 - setup text for supported clients with the correct path filled in, and a copy
   button. The application does not edit other programs' configuration.
@@ -268,7 +266,7 @@ never places them in a tool description or an instruction.
 | A sandboxed or low-integrity program connects  | Refused by the medium label on Windows. On macOS and Linux it depends on the sandbox                    |
 | Another program of the same user reads data    | Accepted and stated in the setting. Such a program can already list processes and read the user's files |
 | A client floods the endpoint                   | The [limits](#limits); the collector and database writes do not wait for a query                        |
-| A process name carries instructions for the AI | Returned as data only. The user's AI client must handle it; the process switch is off by default        |
+| A process name carries instructions for the AI | Returned as data only. The user's AI client must handle it                                              |
 | A broken query crashes the application         | Size checked first, strict parsing, fuzz tests of the decoder, a failed query ends only its connection  |
 
 ## MCP adapter
@@ -345,7 +343,7 @@ GPUI application.
 | 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode                    | 2, GPUI foundation                  |
 | 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines              | 3, GPUI installers and updater      |
 | 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                      | 3                                   |
-| 6   | `process_usage` and `workload_periods` with the process switch                                                             | 5, #3312                            |
+| 6   | `process_usage` and `workload_periods`                                                                                     | 5, #3312                            |
 | 7   | `cooling_insight`                                                                                                          | 3, the new Cooling verdict in #3303 |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
