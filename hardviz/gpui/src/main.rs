@@ -106,34 +106,37 @@ struct Started {
   backend: Arc<Backend>,
   settings: Settings,
   receiver: Receiver<Arc<MetricsSnapshot>>,
-  /// Asks to show the window, because the app was started again.
-  shown_again: Option<UnboundedReceiver<()>>,
   /// Held until the database is closed.
   _lock: Option<File>,
 }
 
 /// `None` when another instance is running and shows its window instead.
-fn start(options: Options, runtime: &Handle) -> Result<Option<Started>, String> {
+///
+/// `shown_again` asks to show the window, because the app was started again. It
+/// is set even when the rest fails: from the claim on, a second launch leaves
+/// everything to this process, whichever window it opens.
+fn start(
+  options: Options,
+  runtime: &Handle,
+  shown_again: &mut Option<UnboundedReceiver<()>>,
+) -> Result<Option<Started>, String> {
   if options.demo {
     let (backend, receiver) = Backend::demo(runtime.clone());
     return Ok(Some(Started {
       backend: Arc::new(backend),
       settings: Settings::in_memory(),
       receiver,
-      shown_again: None,
       _lock: None,
     }));
   }
   // A folder given by hand is somebody's copy, which has nothing to do with the
   // instance that owns the usual one.
-  let shown_again = if options.data_directory.is_none() {
+  if options.data_directory.is_none() {
     match instance::claim(IDENTIFIER)? {
-      Launch::First(shown_again) => Some(shown_again),
+      Launch::First(launches) => *shown_again = Some(launches),
       Launch::HandedOver => return Ok(None),
     }
-  } else {
-    None
-  };
+  }
   let directory = options
     .data_directory
     .or_else(default_data_directory)
@@ -146,7 +149,6 @@ fn start(options: Options, runtime: &Handle) -> Result<Option<Started>, String> 
     backend: Arc::new(backend),
     settings,
     receiver,
-    shown_again,
     _lock: Some(lock),
   }))
 }
@@ -230,26 +232,26 @@ fn main() -> Result<(), String> {
 
   // A release build on Windows has no console, so mistakes in the arguments are
   // shown in the window as well.
-  let started =
-    parse(std::env::args().skip(1)).and_then(|options| start(options, runtime.handle()));
+  let mut shown_again = None;
+  let started = parse(std::env::args().skip(1))
+    .and_then(|options| start(options, runtime.handle(), &mut shown_again));
   match started {
-    Ok(Some(started)) => run(started),
+    Ok(Some(started)) => run(started, shown_again),
     Ok(None) => {}
     Err(problem) => {
       tracing::error!(%problem, "could not start");
-      show_problem(problem);
+      show_problem(problem, shown_again);
     }
   }
   runtime.shutdown_background();
   WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err)
 }
 
-fn run(started: Started) {
+fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
   let Started {
     backend,
     settings,
     receiver,
-    shown_again,
     _lock,
   } = started;
   let shared = SharedBackend(Arc::clone(&backend));
@@ -282,12 +284,12 @@ fn run(started: Started) {
   backend.shutdown();
 }
 
-fn show_problem(problem: String) {
+fn show_problem(problem: String, shown_again: Option<UnboundedReceiver<()>>) {
   application().run(move |cx| {
     prepare(Settings::in_memory(), cx);
     let bounds = Bounds::centered(None, size(px(560.), px(200.)), cx);
     let options = window_options(WindowBounds::Windowed(bounds));
-    open(options, None, cx, move |window, cx| {
+    open(options, shown_again, cx, move |window, cx| {
       let notice = cx.new(|_| Notice(problem));
       cx.new(|cx| Root::new(notice, window, cx))
     });
