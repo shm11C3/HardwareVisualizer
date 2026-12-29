@@ -25,10 +25,15 @@ change to Core ([ADR 0002](0002-core-app-split.md)).
 
 It covers part of the product. Of the 249 shipped features in the tracking
 issue, 17 are complete, 66 are partial or work differently, and 166 are missing.
-It has run on Windows only and has no installer. One 30-second comparison with
-v1.14.0 on one PC showed about 132 MB against 698 MB of private memory and no
-clear CPU difference. The two apps did not show the same screen, and the
-minimised and tray states have not been measured.
+It has run on Windows only, and its trial installers have not been installed.
+
+On one Windows PC it was compared with v1.14.0 in 30-second runs. With charts
+that move smoothly, the visible window used 8 to 9% of one core against 11 to
+13%, and 67 MB of private working set against about 270 MB. Its interface was
+drawn 0.95 seconds after the start against 1.45 seconds. A hidden window used
+about as much memory as v1.14.0 in the tray (65 to 70 MB against 63 MB). The two
+apps do not show the same content yet. The numbers and their limits are in the
+tracking issue.
 
 ## Decision
 
@@ -36,9 +41,12 @@ minimised and tray states have not been measured.
    application.** Core's sensor code and the Windows sensor service stay as they
    are. Core's persistence loses only what ADR 0025 removes. The interface calls
    Core's Rust API directly and never calls OS or vendor APIs for readings.
-2. **Every shipped feature is ported unless the maintainer decides otherwise.**
-   Merging, delaying or dropping one is a decision recorded in the tracking
-   issue, not a side effect of a pull request.
+2. **What a shipped feature is for is kept; its shipped form is not.** Some early
+   features were kept simple on purpose to save effort. Where users would be
+   better served, v2.0.0 rebuilds the feature instead of copying it. The
+   maintainer discusses each case and records it in the tracking issue. Merging,
+   delaying or dropping a feature is such a decision too, not a side effect of a
+   pull request.
 3. **An update keeps the user's installation and data.** v2.0.0 keeps the
    application identifier, executable name, MSI upgrade code, update signing key
    and data folders. It reads the existing settings and native history, and
@@ -106,7 +114,8 @@ Tauri supplies more than the window. These parts need an owner before v2.0.0:
 - GPUI raises the minimum systems to about Windows 10 1903 (Zed's stated minimum)
   and macOS 12 (the version its shaders are built for). Neither has been tested.
 - GPUI 0.3.0 wakes on every screen refresh on Windows, even with the window
-  hidden. The fixes are merged but not released. The release gate measures this.
+  hidden. The unreleased fixes made no measurable difference on the test PC, so
+  v2.0.0 does not wait for them. The release gate still measures this.
 - Until v2.0.0 ships, a feature added to the 1.x interface has to be written
   twice.
 - When v2.0.0 ships, this record replaces ADR 0009, ADR 0017 and
