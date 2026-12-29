@@ -1,8 +1,9 @@
 # HardvizAPI and MCP Server Design
 
 Status: decided under
-[ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). Nothing is
-implemented. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
+[ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
+exist in [`hardviz/mcp/`](../../hardviz/mcp/README.md) and answer from generated
+data. Nothing reaches the application or a package yet. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
 Phases 0 to 2.
 
 ## Product claim
@@ -170,7 +171,7 @@ unsupported until Core can say so.
 - All times in an answer are UTC in RFC 3339 form. `capabilities` also returns the
   PC's IANA time zone name, so a client can work out the start and end of a local
   day such as "yesterday". One current offset would be wrong for a day on the other
-  side of a daylight-saving change. If the name cannot be read, it is `unknown`.
+  side of a daylight-saving change. If the name cannot be read, it is null.
 - A query's start and end carry their own UTC offset.
 - `current` has the time of the snapshot and its age in milliseconds. The
   application computes the age, so clocks do not have to agree.
@@ -204,8 +205,9 @@ stream has ids such as a Windows device instance path, and the archive selects
 by name.
 
 - Results do not contain internal ids. They change with the driver path and
-  describe the machine more than a client needs. The application gives each GPU a
-  short id such as `gpu-1`, valid until it restarts.
+  describe the machine more than a client needs. In the current values, the
+  application gives each GPU a short id such as `gpu-1`, valid until it restarts.
+  `inventory` has no ids, because a client would join the two by them.
 - Every GPU also has its name. History is keyed by that name. When two GPUs share
   one name, the answer says that their history is combined.
 - `inventory` and `current` are not joined for the client. Their GPUs match only
@@ -310,7 +312,7 @@ One tool per query, with the prefix-free names from the issue: `get_capabilities
 [2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 removed the `initialize` handshake, and a client that knows only older versions
 cannot talk to a server that knows only the new one. `rmcp`, the official Rust SDK
-(Apache-2.0), serves both. In a trial with version 3.17.1 on Linux, one stdio
+(Apache-2.0), serves both. In a trial on Linux, one stdio
 server answered an `initialize` client on 2025-06-18, a `server/discover` client,
 and a direct call without either. The optimized trial binary was 1.8 MB, used
 about 1.9 MB of private memory and exited when its input closed. The trial had no

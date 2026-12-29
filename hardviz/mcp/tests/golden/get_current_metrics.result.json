@@ -1,0 +1,197 @@
+{
+  "age_milliseconds": 400,
+  "readings": [
+    {
+      "metric": "cpu.usage",
+      "reading": {
+        "state": "available",
+        "value": 12.5
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "cpu.temperature",
+      "reading": {
+        "state": "unknown"
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "celsius"
+    },
+    {
+      "metric": "cpu.power",
+      "reading": {
+        "state": "available",
+        "value": 48.0
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "watt"
+    },
+    {
+      "metric": "memory.usage",
+      "reading": {
+        "state": "available",
+        "value": 41.0
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "gpu.usage",
+      "reading": {
+        "state": "available",
+        "value": 0.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "gpu.temperature",
+      "reading": {
+        "state": "available",
+        "value": 38.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "celsius"
+    },
+    {
+      "metric": "gpu.power",
+      "reading": {
+        "state": "unavailable"
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "watt"
+    },
+    {
+      "metric": "gpu.memory.dedicated",
+      "reading": {
+        "state": "available",
+        "value": 1610612736.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "byte"
+    },
+    {
+      "metric": "gpu.clock.core",
+      "reading": {
+        "state": "available",
+        "value": 210.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "megahertz"
+    },
+    {
+      "metric": "gpu.clock.memory",
+      "reading": {
+        "state": "available",
+        "value": 405.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "megahertz"
+    },
+    {
+      "metric": "gpu.clock.limits",
+      "reading": {
+        "state": "available",
+        "value": ["idle"]
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "reason_list"
+    },
+    {
+      "metric": "gpu.fan.level",
+      "reading": {
+        "state": "available",
+        "value": 30.0
+      },
+      "subject": {
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "ane.power",
+      "reading": {
+        "state": "unsupported"
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "watt"
+    },
+    {
+      "metric": "package.power",
+      "reading": {
+        "state": "unavailable"
+      },
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "watt"
+    },
+    {
+      "metric": "motherboard.temperature",
+      "reading": {
+        "state": "available",
+        "value": 34.0
+      },
+      "subject": {
+        "kind": "sensor",
+        "name": "System 1",
+        "source": "Sample Super I/O"
+      },
+      "unit": "celsius"
+    },
+    {
+      "metric": "motherboard.fan",
+      "reading": {
+        "state": "available",
+        "value": 820.0
+      },
+      "subject": {
+        "kind": "sensor",
+        "name": "System 1",
+        "source": "Sample Super I/O"
+      },
+      "unit": "rpm"
+    }
+  ],
+  "stale": false,
+  "taken_at": "2027-01-01T00:00:00Z"
+}

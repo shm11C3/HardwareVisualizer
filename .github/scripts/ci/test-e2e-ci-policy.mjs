@@ -327,6 +327,22 @@ test("sensor-service is covered by CodeQL, CI lint/test, and excluded from uncla
   );
 });
 
+test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
+  assert.ok(filterMatches("core", "hardviz/mcp/src/server.rs"));
+  assert.equal(
+    filterMatches("unclassified", "hardviz/mcp/src/server.rs"),
+    false,
+  );
+  assert.match(block("lint-core"), /-p hardviz-mcp\b/);
+  assert.match(block("test-core"), /-p hardviz-mcp\b/);
+
+  const codeql = readFileSync(
+    new URL("../../workflows/codeql.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(codeql, /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/mcp\b/);
+});
+
 test("check-core-tauri-integration checks Windows, Linux, and macOS", () => {
   const integration = block("check-core-tauri-integration");
   assert.match(
