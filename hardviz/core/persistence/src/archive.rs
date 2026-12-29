@@ -37,21 +37,55 @@ use hardviz_core::{log_info, log_warn};
 /// minute of samples.
 pub const HARDWARE_ARCHIVE_INTERVAL_SECONDS: u64 = 60;
 
+/// How many apps (the processes of one name) each ranking archives per minute.
 const PROCESS_RECORD_LIMIT: usize = 5;
+/// Archiving stops at this share of an app's use, because its many remaining
+/// processes would add rows but almost no use.
+const APP_USAGE_COVERAGE: f64 = 0.95;
+/// Bounds the CPU or GPU rows of one app. Only a parallel build comes near it:
+/// it starts hundreds of short processes a minute, each a tiny share of the CPU,
+/// and a low limit would hide it from the Workload Periods, which sum these
+/// rows.
+const APP_PROCESS_LIMIT: usize = 1000;
+/// Memory gets a lower bound: every process holds some, so covering most of it
+/// would archive nearly the whole app each minute.
+const APP_MEMORY_PROCESS_LIMIT: usize = 5;
 const PROCESS_HISTORY_BUFFER: usize = 60;
+
+/// No PC keeps a process running for ten years. A start time that could not be
+/// read is 0, which makes the running time count from 1970.
+const MAX_PLAUSIBLE_RUN_TIME_SECS: u64 = 60 * 60 * 24 * 365 * 10;
 
 #[derive(Debug, Clone, Copy)]
 enum ProcessRankingMetric {
   Cpu,
   Memory,
-  ExecutionTime,
   /// GPU-heavy processes can use little CPU, so they need their own ranking
   /// to be archived at all (#2720).
   Gpu,
 }
 
 impl ProcessRankingMetric {
-  const ALL: [Self; 4] = [Self::Cpu, Self::Memory, Self::ExecutionTime, Self::Gpu];
+  const ALL: [Self; 3] = [Self::Cpu, Self::Memory, Self::Gpu];
+
+  /// What one process adds to its app's sum. GPU usage is weighted by its
+  /// covered seconds, the way a Workload Period sums a name's GPU usage.
+  fn usage(self, candidate: &ProcessCandidate) -> f64 {
+    match self {
+      Self::Cpu => f64::from(candidate.stat.cpu_usage),
+      Self::Memory => f64::from(candidate.minute_memory_kb),
+      Self::Gpu => candidate
+        .gpu
+        .map_or(0.0, |gpu| gpu.average * gpu.covered_seconds),
+    }
+  }
+
+  fn process_limit(self) -> usize {
+    match self {
+      Self::Cpu | Self::Gpu => APP_PROCESS_LIMIT,
+      Self::Memory => APP_MEMORY_PROCESS_LIMIT,
+    }
+  }
 }
 
 /// Background controller for the archive worker. Returned by
@@ -355,8 +389,12 @@ const PROCESS_GRACE_TICKS: u64 = HARDWARE_ARCHIVE_INTERVAL_SECONDS;
 struct ProcessAccumulator {
   name: String,
   run_time_secs: u64,
+  /// One entry per snapshot since the process appeared, 0 for a snapshot it
+  /// was missing from, so its CPU use can be averaged over the whole minute.
   cpu_history: VecDeque<f32>,
-  memory_kb_history: VecDeque<f32>,
+  /// One entry per snapshot like `cpu_history`, `None` for a snapshot the
+  /// process was missing from.
+  memory_kb_history: VecDeque<Option<f32>>,
   /// GPU usage accumulated since the previous write cycle. Empty unless a
   /// background GPU demand is on (#2720).
   gpu_usage: ProcessGpuUsageSpan,
@@ -627,9 +665,16 @@ impl ArchiveTracker {
       entry.run_time_secs = sample.run_time_secs;
       entry.last_seen_tick = now;
       push_capped(&mut entry.cpu_history, sample.cpu_usage);
-      push_capped(&mut entry.memory_kb_history, sample.memory_kb);
+      push_capped(&mut entry.memory_kb_history, Some(sample.memory_kb));
       if let Some(gpu_usage) = sample.gpu_usage {
         entry.gpu_usage.merge(gpu_usage);
+      }
+    }
+
+    for acc in self.processes.values_mut() {
+      if acc.last_seen_tick != now {
+        push_capped(&mut acc.cpu_history, 0.0);
+        push_capped(&mut acc.memory_kb_history, None);
       }
     }
   }
@@ -865,16 +910,23 @@ impl ArchiveTracker {
   /// that had GPU readings this minute (#2720).
   fn collect_process_rows(&self) -> ProcessArchiveRows {
     let core_divisor = self.cores.max(1.0);
+    // How many snapshots the process CPU rings cover: both have the same cap,
+    // and hold fewer right after startup.
+    let snapshots = self.cpu_history.len() as f32;
     let candidates: Vec<ProcessCandidate> = self
       .processes
       .iter()
       .filter_map(|(pid, acc)| {
-        if acc.cpu_history.is_empty() || acc.memory_kb_history.is_empty() {
+        let memory_kb = || acc.memory_kb_history.iter().copied().flatten();
+        if acc.cpu_history.is_empty() || memory_kb().next().is_none() {
           return None;
         }
-        let cpu_avg = acc.cpu_history.iter().sum::<f32>() / acc.cpu_history.len() as f32;
-        let mem_avg =
-          acc.memory_kb_history.iter().sum::<f32>() / acc.memory_kb_history.len() as f32;
+        // Over the whole minute, not only the snapshots the process was in:
+        // otherwise the short-lived processes of a build add up to more CPU
+        // than the machine has.
+        let cpu_avg = acc.cpu_history.iter().sum::<f32>() / snapshots;
+        let memory_kb_sum = memory_kb().sum::<f32>();
+        let mem_avg = memory_kb_sum / memory_kb().count() as f32;
         let gpu = acc
           .gpu_usage
           .average_percent()
@@ -885,25 +937,22 @@ impl ArchiveTracker {
         if cpu_avg == 0.0 && mem_avg == 0.0 && gpu.is_none_or(|gpu| gpu.average <= 0.0) {
           return None;
         }
-        let exec_time = acc.run_time_secs as i32;
-        if !is_valid_execution_time(exec_time) {
-          return None;
-        }
         Some(ProcessCandidate {
           stat: ProcessStatData {
             pid: *pid as i32,
             process_name: acc.name.clone(),
             cpu_usage: cpu_avg / core_divisor,
             memory_usage: mem_avg.round() as i32,
-            execution_sec: exec_time,
+            execution_sec: archived_execution_sec(acc.run_time_secs),
           },
+          minute_memory_kb: memory_kb_sum / snapshots,
           gpu,
         })
       })
       .collect();
 
-    let ranked = rank_top_processes(candidates);
-    let gpu = ranked
+    let selected = select_top_app_processes(&candidates);
+    let gpu = selected
       .iter()
       .filter_map(|candidate| {
         candidate.gpu.map(|gpu| ProcessGpuStatData {
@@ -915,7 +964,10 @@ impl ArchiveTracker {
       })
       .collect();
     ProcessArchiveRows {
-      stats: ranked.into_iter().map(|candidate| candidate.stat).collect(),
+      stats: selected
+        .into_iter()
+        .map(|candidate| candidate.stat.clone())
+        .collect(),
       gpu,
       gpu_collected_seconds: self.process_gpu_collected_seconds,
     }
@@ -979,7 +1031,7 @@ async fn write_process_rows<S, SF, G, GF, E>(
 
   // Coverage is a fact about the minute, not about its archived processes,
   // so a minute in which no process passed the archive filter still records
-  // it. Its GPU rows are a subset of the ranked processes, so it has none.
+  // it. Its GPU rows are a subset of the selected processes, so it has none.
   if !rows.stats.is_empty()
     && let Err(e) = insert_stats(rows.stats).await
   {
@@ -1001,7 +1053,7 @@ async fn write_process_rows<S, SF, G, GF, E>(
   }
 }
 
-/// One write cycle's process rows: [`ProcessStatData`] for every ranked
+/// One write cycle's process rows: [`ProcessStatData`] for every selected
 /// process, and [`ProcessGpuStatData`] for those with GPU readings.
 #[derive(Debug, Default, PartialEq)]
 struct ProcessArchiveRows {
@@ -1022,6 +1074,10 @@ struct ProcessGpuMinute {
 #[derive(Debug, Clone, PartialEq)]
 struct ProcessCandidate {
   stat: ProcessStatData,
+  /// Memory averaged over the whole minute, for ranking only. The stored
+  /// average covers the time the process ran, and would count processes that
+  /// ran one after another as if they had run together.
+  minute_memory_kb: f32,
   /// `None` when no GPU reading covered the process this minute; never a
   /// stand-in for 0.
   gpu: Option<ProcessGpuMinute>,
@@ -1042,54 +1098,70 @@ fn archivable_fan_rpm(fan: &MotherboardFanSpeed) -> Option<u32> {
   }
 }
 
-fn is_valid_execution_time(exec_time: i32) -> bool {
-  (0..=60 * 60 * 24 * 30).contains(&exec_time)
+/// The running time to archive, or 0 (unknown) when it is clearly wrong. The
+/// column takes no empty value, and a wrong time must not hide the process.
+fn archived_execution_sec(run_time_secs: u64) -> i32 {
+  if run_time_secs <= MAX_PLAUSIBLE_RUN_TIME_SECS {
+    run_time_secs as i32
+  } else {
+    0
+  }
 }
 
-fn rank_top_processes(candidates: Vec<ProcessCandidate>) -> Vec<ProcessCandidate> {
-  let mut result = Vec::new();
+/// The processes to archive: for each metric, the largest processes of the
+/// apps that used the most of it (#3312). Processes of one name are one app, as
+/// in a Workload Period.
+fn select_top_app_processes(candidates: &[ProcessCandidate]) -> Vec<&ProcessCandidate> {
+  let mut apps: HashMap<&str, Vec<&ProcessCandidate>> = HashMap::new();
+  for candidate in candidates {
+    apps
+      .entry(&candidate.stat.process_name)
+      .or_default()
+      .push(candidate);
+  }
+
+  let mut selected = Vec::new();
   let mut seen = HashSet::new();
-  for &metric in &ProcessRankingMetric::ALL {
-    let sorted = sort_by_metric(candidates.clone(), metric);
-    for candidate in sorted.into_iter().take(PROCESS_RECORD_LIMIT) {
-      if seen.insert(candidate.stat.pid) {
-        result.push(candidate);
+  for metric in ProcessRankingMetric::ALL {
+    let mut ranked: Vec<(f64, &Vec<&ProcessCandidate>)> = apps
+      .values()
+      .map(|processes| {
+        let total = processes.iter().map(|process| metric.usage(process)).sum();
+        (total, processes)
+      })
+      .filter(|(total, _)| *total > 0.0)
+      .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (total, processes) in ranked.into_iter().take(PROCESS_RECORD_LIMIT) {
+      for process in largest_processes(processes, metric, total) {
+        if seen.insert(process.stat.pid) {
+          selected.push(process);
+        }
       }
     }
-    if result.len() >= PROCESS_RECORD_LIMIT * ProcessRankingMetric::ALL.len() {
-      break;
-    }
   }
-  result
+  selected
 }
 
-fn sort_by_metric(
-  mut candidates: Vec<ProcessCandidate>,
+/// The largest processes of one app, until they hold [`APP_USAGE_COVERAGE`] of
+/// its `total` or reach the metric's limit.
+fn largest_processes<'a>(
+  processes: &[&'a ProcessCandidate],
   metric: ProcessRankingMetric,
-) -> Vec<ProcessCandidate> {
-  match metric {
-    ProcessRankingMetric::Cpu => {
-      candidates.sort_by(|a, b| b.stat.cpu_usage.total_cmp(&a.stat.cpu_usage))
-    }
-    ProcessRankingMetric::Memory => {
-      candidates.sort_by_key(|c| std::cmp::Reverse(c.stat.memory_usage))
-    }
-    ProcessRankingMetric::ExecutionTime => {
-      candidates.sort_by_key(|c| std::cmp::Reverse(c.stat.execution_sec))
-    }
-    ProcessRankingMetric::Gpu => {
-      // Only processes that used the GPU compete: without GPU readings
-      // (SQLite, no demand, unsupported platform) this metric adds nothing
-      // and the archive keeps its existing selection.
-      candidates.retain(|c| c.gpu.is_some_and(|gpu| gpu.average > 0.0));
-      candidates.sort_by(|a, b| gpu_average(b).total_cmp(&gpu_average(a)));
-    }
-  }
-  candidates
-}
-
-fn gpu_average(candidate: &ProcessCandidate) -> f64 {
-  candidate.gpu.map_or(0.0, |gpu| gpu.average)
+  total: f64,
+) -> Vec<&'a ProcessCandidate> {
+  let mut sorted = processes.to_vec();
+  sorted.sort_by(|a, b| metric.usage(b).total_cmp(&metric.usage(a)));
+  let mut covered = 0.0;
+  sorted
+    .into_iter()
+    .take(metric.process_limit())
+    .take_while(|process| {
+      let needed = covered < total * APP_USAGE_COVERAGE;
+      covered += metric.usage(process);
+      needed
+    })
+    .collect()
 }
 
 fn push_capped<T>(buf: &mut VecDeque<T>, value: T) {
@@ -1204,10 +1276,6 @@ mod tests {
       memory_usage: mem,
       execution_sec: exec,
     }
-  }
-
-  fn without_gpu(stat: ProcessStatData) -> ProcessCandidate {
-    ProcessCandidate { stat, gpu: None }
   }
 
   fn gpu_span(average: f64, covered_seconds: f64) -> ProcessGpuUsageSpan {
@@ -1365,12 +1433,11 @@ mod tests {
   #[test]
   fn a_gpu_heavy_process_with_little_cpu_is_archived_with_its_gpu_row() {
     let mut t = ArchiveTracker::new();
-    // Fifteen busier CPU, memory and runtime candidates fill the existing
-    // three rankings; only the GPU ranking can select the renderer.
+    // Fifteen busier processes fill the CPU and memory rankings; only the GPU
+    // ranking can select the renderer.
     let mut processes: Vec<_> = (1..=15)
       .map(|pid| ProcessSample {
         memory_kb: 10_000.0 * pid as f32,
-        run_time_secs: 600 * u64::from(pid),
         ..process_sample(pid, 50.0 + pid as f32, Some(gpu_span(0.0, 30.0)))
       })
       .collect();
@@ -1390,8 +1457,9 @@ mod tests {
   }
 
   #[test]
-  fn without_gpu_readings_the_selection_is_unchanged_and_no_gpu_rows_exist() {
-    // CPU selects 26-30, memory 1-5 and runtime 11-15: three disjoint fives.
+  fn without_gpu_readings_only_cpu_and_memory_select_and_no_gpu_rows_exist() {
+    // CPU selects 26-30 and memory 1-5. The oldest processes, 11-15, lead
+    // neither, and running time selects nobody.
     let samples: Vec<_> = (1..=30)
       .map(|pid| ProcessSample {
         memory_kb: (31 - pid) as f32 * 1024.0,
@@ -1407,7 +1475,7 @@ mod tests {
     assert!(rows.gpu.is_empty());
     let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
     pids.sort_unstable();
-    let expected: Vec<i32> = (1..=5).chain(11..=15).chain(26..=30).collect();
+    let expected: Vec<i32> = (1..=5).chain(26..=30).collect();
     assert_eq!(
       pids, expected,
       "the GPU ranking adds nobody without readings"
@@ -1906,13 +1974,17 @@ mod tests {
     t.ingest(snap_with_pid(42, "victim"));
 
     let acc = t.processes.get(&42).unwrap();
-    // The brief gap must not wipe the rolling history - only the new
-    // sample is appended.
-    assert_eq!(acc.cpu_history.len(), len_before + 1);
-    assert_eq!(acc.memory_kb_history.len(), len_before + 1);
+    // The brief gap must not wipe the rolling history. The three missed
+    // snapshots count as no CPU use, and as no memory reading.
+    assert_eq!(acc.cpu_history.len(), len_before + 4);
+    assert_eq!(acc.memory_kb_history.len(), len_before + 4);
+    assert_eq!(
+      acc.memory_kb_history.iter().flatten().count(),
+      len_before + 1
+    );
   }
 
-  // ── collect_process_rows / rank_top_processes ──
+  // ── collect_process_rows / select_top_app_processes ──
 
   #[test]
   fn process_executables_keep_one_findable_path_per_name() {
@@ -1939,24 +2011,336 @@ mod tests {
     );
   }
 
-  #[test]
-  fn rank_top_processes_dedupes_across_metrics() {
-    let stats = vec![
-      make_process_stat(1, 99.0, 999, 9999),
-      make_process_stat(2, 1.0, 1, 1),
-    ];
-    let ranked = rank_top_processes(stats.into_iter().map(without_gpu).collect());
-    let count_1 = ranked.iter().filter(|c| c.stat.pid == 1).count();
-    assert_eq!(count_1, 1);
+  fn app_sample(pid: u32, name: &str, cpu: f32, memory_kb: f32) -> ProcessSample {
+    ProcessSample {
+      name: name.into(),
+      memory_kb,
+      ..process_sample(pid, cpu, None)
+    }
+  }
+
+  /// Archives one minute whose snapshots all hold `processes`.
+  fn steady_minute(processes: Vec<ProcessSample>) -> ProcessArchiveRows {
+    let mut t = ArchiveTracker::new();
+    let snapshot = snapshot_with(processes);
+    for _ in 0..PROCESS_HISTORY_BUFFER {
+      t.ingest(&snapshot);
+    }
+    t.collect_process_rows()
+  }
+
+  fn cpu_sum(rows: &ProcessArchiveRows, name: &str) -> f32 {
+    rows
+      .stats
+      .iter()
+      .filter(|stat| stat.process_name == name)
+      .map(|stat| stat.cpu_usage)
+      .sum()
   }
 
   #[test]
-  fn rank_top_processes_caps_at_limit_times_metrics() {
-    let stats: Vec<_> = (0..30)
-      .map(|i| make_process_stat(i, i as f32, i * 10, i * 60))
+  fn many_small_processes_of_one_app_beat_one_medium_process() {
+    // Five medium processes would fill a ranking per process.
+    let mut processes: Vec<_> = (1..=5)
+      .map(|pid| app_sample(pid, &format!("medium{pid}"), 5.0, 0.0))
       .collect();
-    let ranked = rank_top_processes(stats.into_iter().map(without_gpu).collect());
-    assert!(ranked.len() <= PROCESS_RECORD_LIMIT * ProcessRankingMetric::ALL.len());
+    processes.extend((100..120).map(|pid| app_sample(pid, "browser", 1.0, 0.0)));
+
+    let rows = steady_minute(processes);
+
+    assert!(cpu_sum(&rows, "browser") >= 20.0 * 0.95);
+    let mediums = rows
+      .stats
+      .iter()
+      .filter(|stat| stat.process_name.starts_with("medium"))
+      .count();
+    assert_eq!(
+      mediums,
+      PROCESS_RECORD_LIMIT - 1,
+      "the browser took one place"
+    );
+  }
+
+  #[test]
+  fn thirty_two_equal_processes_keep_most_of_their_sum() {
+    let rows = steady_minute(
+      (1..=32)
+        .map(|pid| app_sample(pid, "cl", 3.0, 0.0))
+        .collect(),
+    );
+
+    assert!(cpu_sum(&rows, "cl") >= 32.0 * 3.0 * 0.95);
+  }
+
+  #[test]
+  fn an_app_of_countless_processes_stores_no_more_than_the_limit() {
+    let rows = steady_minute(
+      (1..=2 * APP_PROCESS_LIMIT as u32)
+        .map(|pid| app_sample(pid, "cl", 1.0, 0.0))
+        .collect(),
+    );
+
+    assert_eq!(rows.stats.len(), APP_PROCESS_LIMIT);
+  }
+
+  #[test]
+  fn a_process_that_dominates_its_app_is_stored_alone() {
+    let mut processes: Vec<_> = (2..=50)
+      .map(|pid| app_sample(pid, "browser", 0.01, 0.0))
+      .collect();
+    processes.push(app_sample(1, "browser", 90.0, 0.0));
+
+    let pids: Vec<_> = steady_minute(processes)
+      .stats
+      .iter()
+      .map(|stat| stat.pid)
+      .collect();
+
+    assert_eq!(pids, [1]);
+  }
+
+  #[test]
+  fn short_lived_processes_add_up_to_the_real_cpu_use() {
+    // A build keeps both cores busy for 50 of 60 seconds, with two new
+    // compilers each second.
+    let mut t = ArchiveTracker::new();
+    for second in 0..60 {
+      let processes = if second < 50 {
+        [2 * second, 2 * second + 1]
+          .map(|index| app_sample(1000 + index, "rustc", 100.0, 1024.0))
+          .to_vec()
+      } else {
+        Vec::new()
+      };
+      t.ingest(MetricsSnapshot {
+        processes,
+        ..make_snapshot(0.0, 0.0, 2)
+      });
+    }
+
+    let real_use = 100.0 * 50.0 / 60.0;
+    let archived = cpu_sum(&t.collect_process_rows(), "rustc");
+    assert!(archived <= real_use);
+    assert!(archived >= real_use * 0.95 - 0.01, "archived {archived}");
+  }
+
+  #[cfg(feature = "duckdb-archive")]
+  #[test]
+  fn a_short_build_of_many_short_compilers_is_a_workload_period() {
+    use crate::workload_period::{GpuRecording, NameMinute, detect_periods};
+
+    // Three minutes of 200 compilers each on 16 logical processors, every one
+    // seen for five seconds. sysinfo has no CPU usage for a process it sees for
+    // the first time.
+    let mut t = ArchiveTracker::new();
+    let mut minutes = Vec::new();
+    for second in 0u32..180 {
+      let processes = (second.saturating_sub(4)..=second)
+        .filter(|start| start % 3 == 0)
+        .flat_map(|start| {
+          let cpu = if start == second { 0.0 } else { 100.0 };
+          (0..10).map(move |n| app_sample(1000 + start * 10 + n, "cl.exe", cpu, 50_000.0))
+        })
+        .collect();
+      t.ingest(MetricsSnapshot {
+        processes,
+        ..make_snapshot(0.0, 0.0, 16)
+      });
+      if second % 60 == 59 {
+        let at = chrono::DateTime::from_timestamp(i64::from(second), 0).unwrap();
+        minutes.push(NameMinute {
+          process_name: "cl.exe".into(),
+          stamp: at.to_rfc3339(),
+          at,
+          cpu_usage: f64::from(cpu_sum(&t.collect_process_rows(), "cl.exe")),
+          gpu: None,
+          gpu_collected: false,
+        });
+      }
+    }
+
+    let periods = detect_periods(minutes, GpuRecording::default(), 16);
+
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0].high_load_minutes, 3);
+    // The compilers kept 13.3 of the 16 processors busy.
+    let cpu_usage = periods[0].process_cpu_usage.avg.unwrap();
+    assert!((75.0..=84.0).contains(&cpu_usage), "{cpu_usage}");
+  }
+
+  #[test]
+  fn cpu_right_after_startup_is_averaged_over_the_snapshots_so_far() {
+    let mut t = ArchiveTracker::new();
+    for processes in [
+      vec![app_sample(1, "app", 40.0, 1024.0)],
+      vec![
+        app_sample(1, "app", 40.0, 1024.0),
+        app_sample(2, "late", 40.0, 1024.0),
+      ],
+    ] {
+      t.ingest(snapshot_with(processes));
+    }
+
+    let rows = t.collect_process_rows();
+
+    assert_eq!(cpu_sum(&rows, "app"), 40.0);
+    assert_eq!(cpu_sum(&rows, "late"), 20.0);
+  }
+
+  #[test]
+  fn a_process_stops_counting_cpu_after_it_ended() {
+    let mut t = ArchiveTracker::new();
+    let running = snapshot_with(vec![app_sample(1, "app", 60.0, 1024.0)]);
+    for _ in 0..PROCESS_HISTORY_BUFFER {
+      t.ingest(&running);
+    }
+    assert_eq!(cpu_sum(&t.collect_process_rows(), "app"), 60.0);
+
+    // It ends one second into the next minute.
+    t.ingest(&running);
+    for _ in 1..PROCESS_HISTORY_BUFFER {
+      t.ingest(snapshot_with(vec![]));
+    }
+    assert_eq!(cpu_sum(&t.collect_process_rows(), "app"), 1.0);
+  }
+
+  #[test]
+  fn an_app_that_leads_only_by_memory_stores_five_rows() {
+    let rows = steady_minute(
+      (1..=91)
+        .map(|pid| app_sample(pid, "svchost", 0.0, 1000.0 + pid as f32))
+        .collect(),
+    );
+
+    let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [87, 88, 89, 90, 91], "the five largest");
+  }
+
+  #[test]
+  fn processes_that_ran_one_after_another_do_not_add_up_their_memory() {
+    // Five apps hold 200 MB all minute. A sixth starts a new 50 MB process
+    // every second, so it never holds more than 50 MB.
+    let mut t = ArchiveTracker::new();
+    for second in 0..PROCESS_HISTORY_BUFFER as u32 {
+      let mut processes: Vec<_> = (1..=5)
+        .map(|pid| app_sample(pid, &format!("steady{pid}"), 0.0, 200_000.0))
+        .collect();
+      processes.push(app_sample(100 + second, "helper", 0.0, 50_000.0));
+      t.ingest(snapshot_with(processes));
+    }
+
+    let rows = t.collect_process_rows();
+    let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [1, 2, 3, 4, 5]);
+  }
+
+  #[test]
+  fn a_process_that_ended_early_in_the_minute_ranks_by_its_share_of_it() {
+    // Five apps hold 200 MB. A sixth held 1 GB for the whole minute before and
+    // ends after 6 of 60 seconds, which is 100 MB over this minute.
+    let steady: Vec<_> = (1..=5)
+      .map(|pid| app_sample(pid, &format!("steady{pid}"), 0.0, 200_000.0))
+      .collect();
+    let mut with_ended = steady.clone();
+    with_ended.push(app_sample(6, "ended", 0.0, 1_000_000.0));
+    let mut t = ArchiveTracker::new();
+    for _ in 0..PROCESS_HISTORY_BUFFER + 6 {
+      t.ingest(snapshot_with(with_ended.clone()));
+    }
+    let row = |t: &ArchiveTracker| {
+      let rows = t.collect_process_rows();
+      rows.stats.into_iter().find(|stat| stat.pid == 6)
+    };
+    assert_eq!(row(&t).map(|stat| stat.memory_usage), Some(1_000_000));
+
+    // The stored value stays the average while the process ran.
+    t.ingest(snapshot_with(steady.clone()));
+    assert_eq!(row(&t).map(|stat| stat.memory_usage), Some(1_000_000));
+
+    for _ in 1..PROCESS_HISTORY_BUFFER - 6 {
+      t.ingest(snapshot_with(steady.clone()));
+    }
+    assert_eq!(row(&t), None);
+  }
+
+  #[test]
+  fn gpu_apps_are_ranked_by_usage_over_the_covered_time() {
+    // Five apps used 30 % for a minute; one used 90 % for a second.
+    let mut processes: Vec<_> = (1..=5)
+      .map(|pid| ProcessSample {
+        memory_kb: 0.0,
+        ..process_sample(pid, 0.0, Some(gpu_span(30.0, 60.0)))
+      })
+      .collect();
+    processes.push(ProcessSample {
+      memory_kb: 0.0,
+      ..process_sample(6, 0.0, Some(gpu_span(90.0, 1.0)))
+    });
+    let mut t = ArchiveTracker::new();
+    t.ingest(snapshot_with(processes));
+
+    let mut pids: Vec<_> = t
+      .collect_process_rows()
+      .gpu
+      .iter()
+      .map(|row| row.pid)
+      .collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [1, 2, 3, 4, 5]);
+  }
+
+  #[test]
+  fn rows_are_unique_and_every_gpu_row_has_its_process_row() {
+    // Three apps of forty processes that lead all three rankings, and one
+    // app that has only GPU use.
+    let mut processes: Vec<_> = (1..=120)
+      .map(|pid| ProcessSample {
+        name: format!("app{}", pid % 3),
+        memory_kb: 1024.0 * pid as f32,
+        ..process_sample(pid, 121.0 - pid as f32, Some(gpu_span(pid as f64, 60.0)))
+      })
+      .collect();
+    processes.extend((200..240).map(|pid| ProcessSample {
+      name: "encoder".into(),
+      memory_kb: 0.0,
+      ..process_sample(pid, 0.0, Some(gpu_span(50.0, 60.0)))
+    }));
+    let mut t = ArchiveTracker::new();
+    t.ingest(snapshot_with(processes));
+
+    let rows = t.collect_process_rows();
+
+    let identities: HashSet<_> = rows
+      .stats
+      .iter()
+      .map(|stat| (stat.pid, stat.process_name.as_str()))
+      .collect();
+    assert_eq!(identities.len(), rows.stats.len());
+    assert!(rows.gpu.iter().any(|row| row.process_name == "encoder"));
+    assert!(
+      rows
+        .gpu
+        .iter()
+        .all(|row| identities.contains(&(row.pid, row.process_name.as_str())))
+    );
+  }
+
+  #[test]
+  fn an_idle_old_process_is_not_selected() {
+    let mut processes: Vec<_> =
+      (1..=5).map(|pid| process_sample(pid, 10.0, None)).collect();
+    processes.push(ProcessSample {
+      memory_kb: 1.0,
+      run_time_secs: 60 * 60 * 24 * 20,
+      ..process_sample(6, 0.0, None)
+    });
+
+    let rows = steady_minute(processes);
+
+    assert_eq!(rows.stats.len(), 5);
+    assert!(rows.stats.iter().all(|stat| stat.pid != 6));
   }
 
   #[test]
@@ -2026,36 +2410,24 @@ mod tests {
   }
 
   #[test]
-  fn collect_process_stats_drops_invalid_run_time() {
-    let mut t = ArchiveTracker::new();
-    t.ingest(MetricsSnapshot {
-      cpu_usage: 0.0,
-      memory_usage: 0.0,
-      processors_usage: vec![0.0],
-      gpus: vec![],
-      process_gpu_collected_seconds: 0.0,
-      processes: vec![ProcessSample {
-        pid: 1,
-        name: "p".into(),
-        cpu_usage: 50.0,
-        memory_kb: 1024.0,
-        // exceed 30-day cap
-        run_time_secs: (60 * 60 * 24 * 31) as u64,
-        gpu_usage: None,
-      }],
-      cpu_temperature: None,
-      cpu_package_thermal_status: None,
-      sensor_temperatures: vec![],
-      motherboard_temperatures: vec![],
-      motherboard_fan_speeds: vec![],
-      power_draw: Default::default(),
-      cpu_power_support: Default::default(),
-      motherboard_fan_support: Default::default(),
-      super_io_identification: None,
-      external_component_guidance_candidates: vec![],
-      optional_sensor_providers: Default::default(),
-    });
-    assert!(t.collect_process_rows().stats.is_empty());
+  fn an_unusable_run_time_keeps_the_process() {
+    let sixty_days: u64 = 60 * 60 * 24 * 60;
+    // sysinfo counts from 1970 when it could not read the start time.
+    let since_1970: u64 = 1_800_000_000;
+    let archived = |run_time_secs| {
+      steady_minute(vec![ProcessSample {
+        run_time_secs,
+        ..process_sample(1, 50.0, None)
+      }])
+      .stats
+      .iter()
+      .map(|stat| stat.execution_sec)
+      .collect::<Vec<_>>()
+    };
+
+    assert_eq!(archived(sixty_days), [sixty_days as i32]);
+    assert_eq!(archived(since_1970), [0]);
+    assert_eq!(archived(u64::MAX), [0]);
   }
 
   // ── collect_gpu_data ──

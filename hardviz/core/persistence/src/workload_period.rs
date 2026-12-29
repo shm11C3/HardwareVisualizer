@@ -24,8 +24,8 @@
 //!
 //! A period is an observation of the archive, not a record of when a program
 //! ran: ADR 0019 keeps process records as `(pid, process_name)` observations
-//! and infers no process lifetime. The archive also keeps only the top
-//! processes of each ranking per minute, so a summed usage can be lower than
+//! and infers no process lifetime. The archive also keeps only the largest
+//! processes of each minute's top names, so a summed usage can be lower than
 //! what the machine really used. Both limits are the caller's to show.
 //!
 //! The Workload help in `hardviz/frontend/src/lang/` states the thresholds,
