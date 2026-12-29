@@ -1,0 +1,421 @@
+//! The last minute of readings, shared by every live view.
+
+use std::{collections::VecDeque, sync::Arc, time::Duration};
+
+use gpui::{Context, EventEmitter, Task};
+use hardviz_core::models::{
+  GpuMetric, MetricsSnapshot,
+  hardware::{
+    GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, StorageInfo,
+  },
+};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+use crate::{
+  backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, StorageHealth},
+  settings::Settings,
+};
+
+/// Samples on a live chart, one per second.
+pub const WINDOW: usize = 60;
+/// Samples an adapter may miss before its readings are dropped.
+const GPU_MISSED_LIMIT: u8 = 3;
+const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
+
+/// The last [`WINDOW`] samples of one reading, newest last. `None` marks a
+/// second without a reading.
+#[derive(Debug, Clone, Default)]
+pub struct Ring(VecDeque<Option<f32>>);
+
+impl Ring {
+  fn push(&mut self, value: Option<f32>) {
+    if self.0.len() == WINDOW {
+      self.0.pop_front();
+    }
+    self.0.push_back(value);
+  }
+
+  /// Always [`WINDOW`] long, so the newest sample sits at the right edge from
+  /// the first second.
+  pub fn points(&self) -> Vec<Option<f32>> {
+    std::iter::repeat_n(None, WINDOW - self.0.len())
+      .chain(self.0.iter().copied())
+      .collect()
+  }
+}
+
+pub struct Gpu {
+  pub latest: GpuMetric,
+  pub usage: Ring,
+  missed: u8,
+}
+
+impl Gpu {
+  /// `true` while the adapter answers. Until it is dropped, a silent adapter
+  /// keeps its last values and says so.
+  pub fn is_live(&self) -> bool {
+    self.missed == 0
+  }
+}
+
+/// A one-off read: running, done, or failed. Failure is a state of its own so
+/// it never looks like an endless load or an empty answer.
+pub enum Loadable<T> {
+  Loading,
+  Ready(T),
+  Failed,
+}
+
+impl<T> Loadable<T> {
+  pub fn ready(&self) -> Option<&T> {
+    match self {
+      Self::Ready(value) => Some(value),
+      Self::Loading | Self::Failed => None,
+    }
+  }
+
+  pub fn is_failed(&self) -> bool {
+    matches!(self, Self::Failed)
+  }
+
+  fn settle(&mut self, result: Result<T, String>, what: &str) {
+    *self = match result {
+      Ok(value) => Self::Ready(value),
+      Err(error) => {
+        tracing::warn!(%error, what, "read failed");
+        Self::Failed
+      }
+    };
+  }
+}
+
+pub struct Live {
+  pub latest: Option<Arc<MetricsSnapshot>>,
+  pub cpu: Ring,
+  pub memory: Ring,
+  pub gpus: Vec<Gpu>,
+  selected_gpu: Option<String>,
+  pub processes: Loadable<Vec<ProcessInfo>>,
+  pub memory_bytes: Option<MemoryBytes>,
+  processes_visible: bool,
+  process_poll: Option<Task<()>>,
+  _snapshots: Task<()>,
+}
+
+/// A new process list arrived, successfully or not.
+pub struct ProcessesRead;
+
+impl EventEmitter<ProcessesRead> for Live {}
+
+impl Live {
+  pub fn new(
+    mut receiver: Receiver<Arc<MetricsSnapshot>>,
+    cx: &mut Context<Self>,
+  ) -> Self {
+    let snapshots = cx.spawn(async move |this, cx| {
+      loop {
+        match receiver.recv().await {
+          Ok(snapshot) => {
+            let applied = this.update(cx, |live, cx| {
+              live.apply(snapshot);
+              cx.notify();
+            });
+            if applied.is_err() {
+              break;
+            }
+          }
+          Err(RecvError::Lagged(_)) => {}
+          Err(RecvError::Closed) => break,
+        }
+      }
+    });
+    Self {
+      _snapshots: snapshots,
+      selected_gpu: Settings::get(cx).values().selected_gpu.clone(),
+      ..Self::empty()
+    }
+  }
+
+  fn empty() -> Self {
+    Self {
+      latest: None,
+      cpu: Ring::default(),
+      memory: Ring::default(),
+      gpus: Vec::new(),
+      selected_gpu: None,
+      processes: Loadable::Loading,
+      memory_bytes: None,
+      processes_visible: false,
+      process_poll: None,
+      _snapshots: Task::ready(()),
+    }
+  }
+
+  fn apply(&mut self, snapshot: Arc<MetricsSnapshot>) {
+    self.cpu.push(Some(snapshot.cpu_usage));
+    self.memory.push(Some(snapshot.memory_usage));
+    for gpu in &mut self.gpus {
+      match snapshot.gpus.iter().find(|m| m.gpu_id == gpu.latest.gpu_id) {
+        Some(metric) => {
+          gpu.latest = metric.clone();
+          gpu.usage.push(metric.gpu_usage);
+          gpu.missed = 0;
+        }
+        None => {
+          gpu.usage.push(None);
+          gpu.missed += 1;
+        }
+      }
+    }
+    self.gpus.retain(|gpu| gpu.missed < GPU_MISSED_LIMIT);
+    for metric in &snapshot.gpus {
+      if self.gpus.iter().all(|g| g.latest.gpu_id != metric.gpu_id) {
+        let mut usage = Ring::default();
+        usage.push(metric.gpu_usage);
+        self.gpus.push(Gpu {
+          latest: metric.clone(),
+          usage,
+          missed: 0,
+        });
+      }
+    }
+    self.latest = Some(snapshot);
+  }
+
+  /// The chosen adapter, else the first one that reports usage.
+  pub fn gpu(&self) -> Option<&Gpu> {
+    let chosen = self
+      .selected_gpu
+      .as_ref()
+      .and_then(|id| self.gpus.iter().find(|gpu| gpu.latest.gpu_id == *id));
+    chosen
+      .or_else(|| self.gpus.iter().find(|g| g.latest.gpu_usage.is_some()))
+      .or_else(|| self.gpus.first())
+  }
+
+  pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
+    Settings::update(cx, |values| values.selected_gpu = Some(id.clone()));
+    self.selected_gpu = Some(id);
+    cx.notify();
+  }
+
+  /// Per-process GPU usage costs a walk over every process, so it is read only
+  /// while someone can see the table.
+  pub fn set_processes_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.processes_visible == visible {
+      return;
+    }
+    self.processes_visible = visible;
+    self.process_poll = visible.then(|| {
+      cx.spawn(async move |this, cx| {
+        loop {
+          let fetch = cx.update(|cx| Backend::get(cx).processes());
+          let result = fetch.settle().await;
+          let applied = this.update(cx, |live, cx| {
+            match result {
+              Ok(processes) => {
+                live.processes = Loadable::Ready(processes.list);
+                live.memory_bytes = processes.memory.or(live.memory_bytes);
+              }
+              Err(error) => {
+                tracing::warn!(%error, "process list read failed");
+                live.processes = Loadable::Failed;
+              }
+            }
+            cx.emit(ProcessesRead);
+            cx.notify();
+          });
+          if applied.is_err() {
+            break;
+          }
+          cx.background_executor().timer(PROCESS_INTERVAL).await;
+        }
+      })
+    });
+  }
+}
+
+/// Facts about the machine that do not change while the app runs. Each part
+/// arrives on its own, so one slow query does not hold back the rest.
+pub struct Inventory {
+  pub cpu: Loadable<Cpu>,
+  pub memory: Loadable<MemoryInfo>,
+  pub gpus: Loadable<Vec<GraphicInfo>>,
+  pub storage: Loadable<Vec<StorageInfo>>,
+  pub storage_health: Loadable<StorageHealth>,
+  pub motherboard: Loadable<MotherboardInfo>,
+  pub platform: Loadable<Platform>,
+  pub network: Loadable<Vec<NetworkInfo>>,
+}
+
+impl Inventory {
+  pub fn new(cx: &mut Context<Self>) -> Self {
+    let inventory = Self {
+      cpu: Loadable::Loading,
+      memory: Loadable::Loading,
+      gpus: Loadable::Loading,
+      storage: Loadable::Loading,
+      storage_health: Loadable::Loading,
+      motherboard: Loadable::Loading,
+      platform: Loadable::Loading,
+      network: Loadable::Loading,
+    };
+    let backend = Backend::get(cx);
+    Self::read(cx, backend.cpu(), "cpu", |i| &mut i.cpu);
+    Self::read(cx, backend.memory(), "memory", |i| &mut i.memory);
+    Self::read(cx, backend.gpus(), "gpus", |i| &mut i.gpus);
+    Self::read(cx, backend.motherboard(), "motherboard", |i| {
+      &mut i.motherboard
+    });
+    Self::read(cx, backend.platform(), "platform", |i| &mut i.platform);
+    Self::read_changing(cx);
+    inventory
+  }
+
+  /// Read again whatever can change or has failed, when the screen is opened.
+  pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    let backend = Backend::get(cx);
+    if self.cpu.is_failed() {
+      Self::read(cx, backend.cpu(), "cpu", |i| &mut i.cpu);
+    }
+    if self.memory.is_failed() {
+      Self::read(cx, backend.memory(), "memory", |i| &mut i.memory);
+    }
+    if self.gpus.is_failed() {
+      Self::read(cx, backend.gpus(), "gpus", |i| &mut i.gpus);
+    }
+    if self.motherboard.is_failed() {
+      Self::read(cx, backend.motherboard(), "motherboard", |i| {
+        &mut i.motherboard
+      });
+    }
+    if self.platform.is_failed() {
+      Self::read(cx, backend.platform(), "platform", |i| &mut i.platform);
+    }
+    Self::read_changing(cx);
+  }
+
+  fn read_changing(cx: &mut Context<Self>) {
+    let backend = Backend::get(cx);
+    Self::read(cx, backend.storage(), "storage", |i| &mut i.storage);
+    Self::read(cx, backend.storage_health(), "storage health", |i| {
+      &mut i.storage_health
+    });
+    Self::read(cx, backend.network(), "network", |i| &mut i.network);
+  }
+
+  fn read<T: 'static>(
+    cx: &mut Context<Self>,
+    fetch: Fetch<T>,
+    what: &'static str,
+    part: fn(&mut Self) -> &mut Loadable<T>,
+  ) {
+    cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |inventory, cx| {
+        part(inventory).settle(result, what);
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  /// Dedicated memory of `name` in GiB. Live and inventory reads identify
+  /// adapters differently, so only a name that is unique can be matched.
+  pub fn gpu_memory_gib(&self, name: &str) -> Option<f32> {
+    let mut matches = self.gpus.ready()?.iter().filter(|gpu| gpu.name == name);
+    let gpu = matches.next()?;
+    if matches.next().is_some() {
+      return None;
+    }
+    let megabytes: f32 = gpu
+      .memory_size_dedicated
+      .strip_suffix(" MB")?
+      .parse()
+      .ok()?;
+    (megabytes > 0.).then_some(megabytes / 1024.)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use hardviz_core::models::{
+    GpuClockLimits, GpuClocks, OptionalSensorProviderOutcomes, PowerDraw, SensorSupport,
+  };
+
+  fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
+    GpuMetric {
+      gpu_id: id.into(),
+      gpu_name: id.into(),
+      gpu_usage: usage,
+      gpu_temperature: None,
+      gpu_source: "test".into(),
+      gpu_dedicated_memory_usage_kb: None,
+      gpu_cooler_level: None,
+      gpu_clocks: GpuClocks::default(),
+      gpu_clock_limits: GpuClockLimits::Unknown,
+    }
+  }
+
+  fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
+    Arc::new(MetricsSnapshot {
+      cpu_usage: 10.,
+      memory_usage: 20.,
+      processors_usage: Vec::new(),
+      gpus,
+      power_draw: PowerDraw::default(),
+      cpu_power_support: SensorSupport::Unknown,
+      processes: Vec::new(),
+      process_gpu_collected_seconds: 0.,
+      cpu_temperature: None,
+      cpu_package_thermal_status: None,
+      sensor_temperatures: Vec::new(),
+      motherboard_temperatures: Vec::new(),
+      motherboard_fan_speeds: Vec::new(),
+      motherboard_fan_support: SensorSupport::Unknown,
+      super_io_identification: None,
+      external_component_guidance_candidates: Vec::new(),
+      optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+    })
+  }
+
+  #[test]
+  fn a_ring_is_right_aligned_and_keeps_the_last_minute() {
+    let mut ring = Ring::default();
+    ring.push(Some(1.));
+    assert_eq!(ring.points().len(), WINDOW);
+    assert_eq!(ring.points()[WINDOW - 1], Some(1.));
+    assert_eq!(ring.points()[0], None);
+    for value in 0..100 {
+      ring.push(Some(value as f32));
+    }
+    assert_eq!(ring.points()[0], Some(40.));
+    assert_eq!(ring.points()[WINDOW - 1], Some(99.));
+  }
+
+  #[test]
+  fn a_silent_adapter_leaves_a_gap_and_is_dropped_after_three_samples() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("a", Some(50.))]));
+    live.apply(snapshot(Vec::new()));
+    let silent = live.gpu().unwrap();
+    assert!(!silent.is_live());
+    assert_eq!(silent.usage.points()[WINDOW - 1], None);
+    live.apply(snapshot(Vec::new()));
+    live.apply(snapshot(Vec::new()));
+    assert!(live.gpu().is_none());
+  }
+
+  #[test]
+  fn the_first_adapter_with_a_reading_is_chosen_until_the_user_picks() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("silent", None), gpu("busy", Some(5.))]));
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");
+    live.selected_gpu = Some("silent".into());
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "silent");
+    // A picked adapter that went away does not leave the card empty.
+    live.selected_gpu = Some("gone".into());
+    assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");
+  }
+}

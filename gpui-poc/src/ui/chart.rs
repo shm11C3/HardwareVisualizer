@@ -1,0 +1,510 @@
+//! Line chart with gaps, a min-max band, a shared crosshair and drag-to-select.
+//!
+//! gpui-component's charts bridge missing values, which would draw a line over
+//! time nothing was recorded, so the chart is drawn here.
+
+use std::rc::Rc;
+
+use gpui::{
+  App, Bounds, ContentMask, CursorStyle, DispatchPhase, Hitbox, HitboxBehavior, Hsla,
+  IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+  Pixels, Point, RenderOnce, SharedString, Styled, TextAlign, Window, canvas, fill,
+  point, px, size,
+};
+
+use crate::theme::Palette;
+
+const LEFT_GUTTER: f32 = 40.;
+const BOTTOM_GUTTER: f32 = 20.;
+const TOP_GUTTER: f32 = 6.;
+const LABEL_SIZE: f32 = 11.;
+/// Opacity of the area under a line, as the existing chart effectively has.
+const AREA_OPACITY: f32 = 0.18;
+const BAND_OPACITY: f32 = 0.22;
+
+#[derive(Clone)]
+pub struct Series {
+  pub color: Hsla,
+  pub points: Vec<Option<f32>>,
+  /// Minimum and maximum behind the line.
+  pub band: Vec<Option<(f32, f32)>>,
+  /// Fill down to the axis.
+  pub area: bool,
+}
+
+impl Series {
+  pub fn line(color: Hsla, points: Vec<Option<f32>>) -> Self {
+    Self {
+      color,
+      points,
+      band: Vec::new(),
+      area: false,
+    }
+  }
+
+  pub fn area(mut self) -> Self {
+    self.area = true;
+    self
+  }
+
+  pub fn band(mut self, band: Vec<Option<(f32, f32)>>) -> Self {
+    self.band = band;
+    self
+  }
+}
+
+/// What the pointer did, as an index into the points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChartEvent {
+  Hover(usize),
+  Press(usize),
+  /// Moved with the button held.
+  Drag(usize),
+  Release,
+}
+
+type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
+
+/// Vertical scale and the labels along it.
+#[derive(Clone)]
+pub struct Axis {
+  pub minimum: f32,
+  pub maximum: f32,
+  pub ticks: Vec<(f32, SharedString)>,
+}
+
+impl Axis {
+  pub fn percent() -> Self {
+    Self::from_zero(100., |value| format!("{value:.0}%"))
+  }
+
+  /// Zero, half and full.
+  pub fn from_zero(maximum: f32, label: impl Fn(f32) -> String) -> Self {
+    let ticks =
+      [0., maximum / 2., maximum].map(|value| (value, SharedString::from(label(value))));
+    Self {
+      minimum: 0.,
+      maximum,
+      ticks: ticks.to_vec(),
+    }
+  }
+
+  fn fraction(&self, value: f32) -> f32 {
+    ((value - self.minimum) / (self.maximum - self.minimum)).clamp(0., 1.)
+  }
+}
+
+#[derive(IntoElement)]
+pub struct Chart {
+  series: Vec<Series>,
+  axis: Axis,
+  /// Position along the points and the label under it.
+  times: Vec<(usize, SharedString)>,
+  hover: Option<usize>,
+  selection: Option<(usize, usize)>,
+  on_event: Option<Handler>,
+}
+
+impl Chart {
+  pub fn new(series: Vec<Series>, axis: Axis) -> Self {
+    Self {
+      series,
+      axis,
+      times: Vec::new(),
+      hover: None,
+      selection: None,
+      on_event: None,
+    }
+  }
+
+  pub fn times(mut self, times: Vec<(usize, SharedString)>) -> Self {
+    self.times = times;
+    self
+  }
+
+  pub fn hover(mut self, index: Option<usize>) -> Self {
+    self.hover = index;
+    self
+  }
+
+  pub fn selection(mut self, selection: Option<(usize, usize)>) -> Self {
+    self.selection = selection;
+    self
+  }
+
+  pub fn on_event(
+    mut self,
+    handler: impl Fn(ChartEvent, &mut Window, &mut App) + 'static,
+  ) -> Self {
+    self.on_event = Some(Rc::new(handler));
+    self
+  }
+}
+
+impl RenderOnce for Chart {
+  fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    let interactive = self.on_event.is_some();
+    canvas(
+      move |bounds, window, _| {
+        let plot = plot_area(bounds);
+        interactive.then(|| window.insert_hitbox(plot, HitboxBehavior::Normal))
+      },
+      move |bounds, hitbox, window, cx| self.paint(plot_area(bounds), hitbox, window, cx),
+    )
+    .size_full()
+  }
+}
+
+/// The chart without its label gutters.
+fn plot_area(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+  Bounds::new(
+    bounds.origin + point(px(LEFT_GUTTER), px(TOP_GUTTER)),
+    size(
+      (bounds.size.width - px(LEFT_GUTTER)).max(px(1.)),
+      (bounds.size.height - px(BOTTOM_GUTTER + TOP_GUTTER)).max(px(1.)),
+    ),
+  )
+}
+
+impl Chart {
+  fn count(&self) -> usize {
+    self.series.first().map_or(0, |series| series.points.len())
+  }
+
+  fn paint(
+    self,
+    plot: Bounds<Pixels>,
+    hitbox: Option<Hitbox>,
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    let palette = Palette::get(cx);
+    let count = self.count();
+    let x = |index: usize| x_at(plot, index, count);
+    let y = |value: f32| plot.bottom() - plot.size.height * self.axis.fraction(value);
+
+    for (value, label) in &self.axis.ticks {
+      let line =
+        Bounds::new(point(plot.left(), y(*value)), size(plot.size.width, px(1.)));
+      window.paint_quad(fill(line, palette.muted_foreground.opacity(0.18)));
+      let at = point(plot.left() - px(6.), y(*value) - px(7.));
+      paint_label(label, at, Align::Right, plot, window, cx);
+    }
+    for (index, label) in &self.times {
+      let at = point(x(*index), plot.bottom() + px(4.));
+      paint_label(label, at, Align::Center, plot, window, cx);
+    }
+
+    window.with_content_mask(
+      Some(ContentMask {
+        bounds: plot.extend(gpui::Edges::all(px(1.))),
+      }),
+      |window| {
+        if let Some((from, to)) = self.selection {
+          let (left, right) = (x(from.min(to)), x(from.max(to)));
+          let area = Bounds::new(
+            point(left, plot.top()),
+            size(right - left, plot.size.height),
+          );
+          window.paint_quad(fill(area, palette.foreground.opacity(0.12)));
+        }
+        for series in &self.series {
+          paint_series(series, plot, &x, &y, window);
+        }
+        if let Some(index) = self.hover.filter(|index| *index < count) {
+          let line =
+            Bounds::new(point(x(index), plot.top()), size(px(1.), plot.size.height));
+          window.paint_quad(fill(line, palette.muted_foreground.opacity(0.6)));
+          for series in &self.series {
+            if let Some(value) = series.points[index] {
+              paint_dot(
+                point(x(index), y(value)),
+                px(4.),
+                palette.foreground,
+                window,
+              );
+              paint_dot(point(x(index), y(value)), px(3.), series.color, window);
+            }
+          }
+        }
+      },
+    );
+
+    if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
+      window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
+      listen(plot, count, hitbox, handler, window);
+    }
+  }
+}
+
+fn listen(
+  plot: Bounds<Pixels>,
+  count: usize,
+  hitbox: Hitbox,
+  handler: Handler,
+  window: &mut Window,
+) {
+  let index_at = move |position: Point<Pixels>| {
+    let fraction = (position.x - plot.left()) / plot.size.width;
+    let last = count.saturating_sub(1);
+    ((fraction * last as f32).round().max(0.) as usize).min(last)
+  };
+  window.on_mouse_event({
+    let (hitbox, handler) = (hitbox.clone(), Rc::clone(&handler));
+    move |event: &MouseMoveEvent, phase, window, cx| {
+      if phase != DispatchPhase::Bubble {
+        return;
+      }
+      let index = index_at(event.position);
+      if event.pressed_button == Some(MouseButton::Left) {
+        // Not limited to the plot, so a drag can overshoot its edge.
+        handler(ChartEvent::Drag(index), window, cx);
+      } else if hitbox.is_hovered(window) {
+        handler(ChartEvent::Hover(index), window, cx);
+      }
+    }
+  });
+  window.on_mouse_event({
+    let handler = Rc::clone(&handler);
+    move |event: &MouseDownEvent, phase, window, cx| {
+      if phase == DispatchPhase::Bubble
+        && event.button == MouseButton::Left
+        && hitbox.is_hovered(window)
+      {
+        handler(ChartEvent::Press(index_at(event.position)), window, cx);
+      }
+    }
+  });
+  // Not limited to the plot: a drag may end anywhere in the window.
+  window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+      handler(ChartEvent::Release, window, cx);
+    }
+  });
+}
+
+fn x_at(plot: Bounds<Pixels>, index: usize, count: usize) -> Pixels {
+  plot.left() + plot.size.width * (index as f32 / count.saturating_sub(1).max(1) as f32)
+}
+
+fn paint_series(
+  series: &Series,
+  plot: Bounds<Pixels>,
+  x: &impl Fn(usize) -> Pixels,
+  y: &impl Fn(f32) -> Pixels,
+  window: &mut Window,
+) {
+  for run in runs(&series.band) {
+    let upper: Vec<_> = run
+      .iter()
+      .map(|(i, (_, max))| point(x(*i), y(*max)))
+      .collect();
+    let lower: Vec<_> = run
+      .iter()
+      .rev()
+      .map(|(i, (min, _))| point(x(*i), y(*min)))
+      .collect();
+    let mut area = PathBuilder::fill();
+    area.move_to(upper[0]);
+    trace(&mut area, &upper);
+    area.line_to(lower[0]);
+    trace(&mut area, &lower);
+    area.close();
+    if let Ok(path) = area.build() {
+      window.paint_path(path, series.color.opacity(BAND_OPACITY));
+    }
+  }
+  for run in runs(&series.points) {
+    let points: Vec<_> = run
+      .iter()
+      .map(|(index, value)| point(x(*index), y(*value)))
+      .collect();
+    // A reading with gaps on both sides has no line to belong to.
+    if let [only] = points[..] {
+      paint_dot(only, px(1.5), series.color, window);
+      continue;
+    }
+    if series.area {
+      let mut area = PathBuilder::fill();
+      area.move_to(point(points[0].x, plot.bottom()));
+      area.line_to(points[0]);
+      trace(&mut area, &points);
+      area.line_to(point(points[points.len() - 1].x, plot.bottom()));
+      area.close();
+      if let Ok(path) = area.build() {
+        window.paint_path(path, series.color.opacity(AREA_OPACITY));
+      }
+    }
+    let mut line = PathBuilder::stroke(px(2.));
+    line.move_to(points[0]);
+    trace(&mut line, &points);
+    if let Ok(path) = line.build() {
+      window.paint_path(path, series.color);
+    }
+  }
+}
+
+/// Stretches of consecutive values, so a missing one breaks the line.
+fn runs<T: Copy>(values: &[Option<T>]) -> Vec<Vec<(usize, T)>> {
+  let mut runs: Vec<Vec<(usize, T)>> = Vec::new();
+  let mut open = false;
+  for (index, value) in values.iter().enumerate() {
+    match value {
+      Some(value) => {
+        if !open {
+          runs.push(Vec::new());
+        }
+        open = true;
+        if let Some(run) = runs.last_mut() {
+          run.push((index, *value));
+        }
+      }
+      None => open = false,
+    }
+  }
+  runs
+}
+
+/// Continue a path through `points` with the monotone cubic the existing charts
+/// use. The path must already be at the first point.
+fn trace(path: &mut PathBuilder, points: &[Point<Pixels>]) {
+  let slopes = tangents(
+    &points
+      .iter()
+      .map(|p| (p.x.as_f32(), p.y.as_f32()))
+      .collect::<Vec<_>>(),
+  );
+  for (index, pair) in points.windows(2).enumerate() {
+    let (from, to) = (pair[0], pair[1]);
+    let third = (to.x - from.x).as_f32() / 3.;
+    path.cubic_bezier_to(
+      to,
+      point(from.x + px(third), from.y + px(third * slopes[index])),
+      point(to.x - px(third), to.y - px(third * slopes[index + 1])),
+    );
+  }
+}
+
+/// Slope at each point, limited so the curve never overshoots its neighbours
+/// (Fritsch-Carlson). A percentage must not be drawn above 100.
+fn tangents(points: &[(f32, f32)]) -> Vec<f32> {
+  let secants: Vec<f32> = points
+    .windows(2)
+    .map(|pair| (pair[1].1 - pair[0].1) / (pair[1].0 - pair[0].0))
+    .collect();
+  let (Some(first), Some(last)) = (secants.first(), secants.last()) else {
+    return vec![0.; points.len()];
+  };
+  let mut slopes = vec![*first];
+  for pair in secants.windows(2) {
+    let (before, after) = (pair[0], pair[1]);
+    slopes.push(if before * after <= 0. {
+      0.
+    } else {
+      2. * before * after / (before + after)
+    });
+  }
+  slopes.push(*last);
+  slopes
+}
+
+pub fn paint_dot(
+  center: Point<Pixels>,
+  radius: Pixels,
+  color: Hsla,
+  window: &mut Window,
+) {
+  let bounds = Bounds::centered_at(center, size(radius * 2., radius * 2.));
+  window.paint_quad(fill(bounds, color).corner_radii(radius));
+}
+
+enum Align {
+  Center,
+  Right,
+}
+
+fn paint_label(
+  text: &SharedString,
+  at: Point<Pixels>,
+  align: Align,
+  plot: Bounds<Pixels>,
+  window: &mut Window,
+  cx: &mut App,
+) {
+  let mut run = window.text_style().to_run(text.len());
+  run.color = Palette::get(cx).muted_foreground;
+  let line = window
+    .text_system()
+    .shape_line(text.clone(), px(LABEL_SIZE), &[run], None);
+  let x = match align {
+    // Keep the outer labels inside the chart.
+    Align::Center => (at.x - line.width() / 2.)
+      .min(plot.right() - line.width())
+      .max(plot.left()),
+    Align::Right => at.x - line.width(),
+  };
+  let _ = line.paint(point(x, at.y), px(14.), TextAlign::Left, None, window, cx);
+}
+
+/// A small line without axes, for the instrument cards.
+#[derive(IntoElement)]
+pub struct Sparkline {
+  pub color: Hsla,
+  pub points: Vec<Option<f32>>,
+}
+
+impl RenderOnce for Sparkline {
+  fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    let baseline = Palette::get(cx).muted_foreground.opacity(0.2);
+    canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        let line = Bounds::new(
+          point(bounds.left(), bounds.bottom() - px(1.)),
+          size(bounds.size.width, px(1.)),
+        );
+        window.paint_quad(fill(line, baseline));
+        // Leave room for half the stroke at both ends of the scale.
+        let plot = bounds.inset(px(1.));
+        let count = self.points.len();
+        let series = Series::line(self.color, self.points);
+        paint_series(
+          &series,
+          plot,
+          &|index| x_at(plot, index, count),
+          &|value| plot.bottom() - plot.size.height * (value / 100.).clamp(0., 1.),
+          window,
+        );
+      },
+    )
+    .size_full()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_missing_value_breaks_the_line() {
+    let runs = runs(&[None, Some(1.), Some(2.), None, Some(3.)]);
+    assert_eq!(runs, vec![vec![(1, 1.), (2, 2.)], vec![(4, 3.)]]);
+    assert!(super::runs::<f32>(&[None, None]).is_empty());
+  }
+
+  #[test]
+  fn a_peak_is_flat_so_the_curve_does_not_overshoot() {
+    let slopes = tangents(&[(0., 0.), (1., 100.), (2., 100.), (3., 0.)]);
+    assert_eq!(slopes[1], 0.);
+    assert_eq!(slopes[2], 0.);
+    assert_eq!(tangents(&[(0., 5.)]), vec![0.]);
+  }
+
+  #[test]
+  fn an_axis_clamps_values_outside_it() {
+    let axis = Axis::percent();
+    assert_eq!(axis.fraction(130.), 1.);
+    assert_eq!(axis.fraction(-5.), 0.);
+    assert_eq!(axis.fraction(50.), 0.5);
+  }
+}

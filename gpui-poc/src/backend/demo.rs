@@ -1,0 +1,542 @@
+//! Generated data for `--demo`: a fictional machine that exercises every
+//! screen without showing anything about the one it runs on.
+//!
+//! Values are functions of time, so a history chart and the live screen agree
+//! and two screenshots of the same moment match.
+
+use std::{f32::consts::TAU, time::Duration};
+
+use chrono::{Local, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
+use hardviz_core::{
+  enums::hardware::DiskKind,
+  event_bus::EventBus,
+  models::{
+    FanSpeedStatus, GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot,
+    MotherboardFanSpeed, MotherboardTemperature, OptionalSensorProviderOutcomes,
+    PowerDraw, SensorSupport, SensorTemperature,
+    hardware::{
+      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
+      ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+      StorageWarningLevel,
+    },
+  },
+  utils::formatter::SizeUnit,
+};
+use hardviz_persistence::{
+  cooling_band_comparison::BandDeltaWindowSummary,
+  cooling_baseline::{BaselineState, RecentIdleSummary},
+  cooling_baseline_delta::{
+    AmbientAdjustedBaselineDelta, CoolingBaselineDelta, CoolingDeltaObservation,
+  },
+  cooling_delta_baseline::DeltaBaselineState,
+};
+
+use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth};
+use crate::history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range};
+
+const THREADS: usize = 16;
+const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";
+const INTEGRATED_GPU_NAME: &str = "AMD Radeon Graphics";
+const GPU_MEMORY_GIB: f32 = 12.;
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// Smooth noise in `-1..=1` that repeats the same for the same `time`.
+fn wave(time: f32, seed: f32) -> f32 {
+  ((time * TAU / 47. + seed).sin()
+    + (time * TAU / 19. + seed * 2.3).sin() * 0.6
+    + (time * TAU / 7.3 + seed * 5.1).sin() * 0.3)
+    / 1.9
+}
+
+/// How busy the machine is at `time` seconds since the epoch, `0..=1`: idle at
+/// night, two working blocks, and a heavier evening.
+fn load(time: i64) -> f32 {
+  let local = Utc
+    .timestamp_opt(time, 0)
+    .single()
+    .unwrap_or_default()
+    .with_timezone(&Local);
+  let hour = local.num_seconds_from_midnight() as f32 / 3600.;
+  let bump = |center: f32, width: f32| (-((hour - center) / width).powi(2)).exp();
+  let day = 0.45 * bump(10.5, 1.8) + 0.4 * bump(15., 2.) + 0.8 * bump(21., 1.4);
+  // Keep the live screen moving whatever the hour is.
+  (0.12 + day + 0.12 * wave((time % 86_400) as f32 / 60., 1.)).clamp(0.03, 1.)
+}
+
+struct Moment {
+  cpu: f32,
+  memory: f32,
+  cpu_temperature: f32,
+  gpu: f32,
+  gpu_temperature: f32,
+  gpu_memory_gib: f32,
+}
+
+fn moment(time: i64) -> Moment {
+  let busy = load(time);
+  let seconds = (time % 86_400) as f32;
+  let cpu = (busy * 70. + 9. * wave(seconds, 0.) + 6.).clamp(1., 100.);
+  let gpu = (busy * busy * 95. + 8. * wave(seconds, 4.) + 4.).clamp(0., 100.);
+  Moment {
+    cpu,
+    memory: (38. + busy * 26. + 1.5 * wave(seconds / 3., 2.)).clamp(0., 100.),
+    cpu_temperature: 36. + cpu * 0.42 + wave(seconds / 4., 3.),
+    gpu,
+    gpu_temperature: 34. + gpu * 0.38 + wave(seconds / 5., 6.),
+    gpu_memory_gib: 1.4 + gpu * 0.07,
+  }
+}
+
+pub async fn publish(bus: EventBus) {
+  // Fill the charts at once instead of making a viewer wait a minute.
+  let now = Utc::now().timestamp();
+  for time in now - 59..now {
+    bus.publish(snapshot(time));
+  }
+  let mut ticker = tokio::time::interval(Duration::from_secs(1));
+  loop {
+    ticker.tick().await;
+    bus.publish(snapshot(Utc::now().timestamp()));
+  }
+}
+
+fn snapshot(time: i64) -> MetricsSnapshot {
+  let now = moment(time);
+  let seconds = (time % 86_400) as f32;
+  let temperature = |name: &str, value: f32| MotherboardTemperature {
+    name: name.into(),
+    temperature: value.round(),
+    source: "Demo".into(),
+  };
+  let fan = |name: &str, rpm: u32, status| MotherboardFanSpeed {
+    name: name.into(),
+    rpm: Some(rpm),
+    status,
+    source: "Demo".into(),
+  };
+  let supported = SensorSupport::Supported;
+  MetricsSnapshot {
+    cpu_usage: now.cpu.round(),
+    memory_usage: now.memory.round(),
+    processors_usage: (0..THREADS)
+      .map(|core| {
+        let share = if core % 5 == 0 { 1.5 } else { 0.85 };
+        (now.cpu * share + 14. * wave(seconds, core as f32)).clamp(0., 100.)
+      })
+      .collect(),
+    gpus: vec![
+      GpuMetric {
+        gpu_id: "demo:0".into(),
+        gpu_name: GPU_NAME.into(),
+        gpu_usage: Some(now.gpu.round()),
+        gpu_temperature: Some(now.gpu_temperature.round()),
+        gpu_source: "Demo".into(),
+        gpu_dedicated_memory_usage_kb: Some(now.gpu_memory_gib * 1024. * 1024.),
+        gpu_cooler_level: Some((now.gpu * 0.7) as u32),
+        gpu_clocks: GpuClocks {
+          support: supported,
+          core_mhz: Some(300 + (now.gpu * 24.) as u32),
+          memory_mhz: Some(if now.gpu > 10. { 14_000 } else { 810 }),
+        },
+        gpu_clock_limits: GpuClockLimits::Reported(Vec::new()),
+      },
+      GpuMetric {
+        gpu_id: "demo:1".into(),
+        gpu_name: INTEGRATED_GPU_NAME.into(),
+        gpu_usage: Some((3. + 3. * wave(seconds, 8.)).round()),
+        gpu_temperature: None,
+        gpu_source: "Demo".into(),
+        gpu_dedicated_memory_usage_kb: None,
+        gpu_cooler_level: None,
+        gpu_clocks: GpuClocks::default(),
+        gpu_clock_limits: GpuClockLimits::Unsupported,
+      },
+    ],
+    power_draw: PowerDraw {
+      cpu_watts: Some(18. + now.cpu * 1.1),
+      ..PowerDraw::default()
+    },
+    cpu_power_support: supported,
+    processes: Vec::new(),
+    process_gpu_collected_seconds: 0.,
+    cpu_temperature: Some(now.cpu_temperature.round()),
+    cpu_package_thermal_status: None,
+    sensor_temperatures: vec![SensorTemperature {
+      name: "CPU Package (PawnIO AMD SMN)".into(),
+      temperature: now.cpu_temperature.round(),
+    }],
+    motherboard_temperatures: vec![
+      temperature("System", 33. + wave(seconds / 9., 1.)),
+      temperature("VRM", 41. + now.cpu * 0.2),
+      temperature("Chipset", 48. + wave(seconds / 9., 2.)),
+    ],
+    motherboard_fan_speeds: vec![
+      fan(
+        "CPU Fan",
+        700 + (now.cpu * 9.) as u32,
+        FanSpeedStatus::Active,
+      ),
+      fan(
+        "System Fan 1",
+        620 + (now.cpu * 3.) as u32,
+        FanSpeedStatus::Active,
+      ),
+      fan("System Fan 2", 0, FanSpeedStatus::Inactive),
+    ],
+    motherboard_fan_support: supported,
+    super_io_identification: None,
+    external_component_guidance_candidates: Vec::new(),
+    optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+  }
+}
+
+/// Name, share of CPU, share of GPU, and memory in MiB.
+const PROCESSES: [(&str, f32, Option<f32>, f32); 14] = [
+  ("game-client.exe", 0.42, Some(0.82), 6_420.),
+  ("browser.exe", 0.12, Some(0.05), 1_830.),
+  ("video-editor.exe", 0.1, Some(0.04), 2_410.),
+  ("compiler.exe", 0.09, None, 940.),
+  ("code-editor.exe", 0.06, Some(0.02), 1_120.),
+  ("chat.exe", 0.03, Some(0.01), 512.),
+  ("music-player.exe", 0.02, Some(0.), 288.),
+  ("window-manager.exe", 0.02, Some(0.03), 164.),
+  ("file-sync.exe", 0.01, None, 142.),
+  ("mail.exe", 0.01, None, 236.),
+  ("terminal.exe", 0.01, Some(0.), 88.),
+  ("system-service.exe", 0.01, None, 64.),
+  ("updater.exe", 0., None, 41.),
+  ("print-service.exe", 0., None, 12.),
+];
+
+pub fn processes() -> Processes {
+  let time = Utc::now().timestamp();
+  let now = moment(time);
+  let list = PROCESSES
+    .iter()
+    .enumerate()
+    .map(|(index, (name, cpu, gpu, memory))| {
+      let jitter = 1. + 0.2 * wave(time as f32 % 1_000., index as f32);
+      ProcessInfo {
+        pid: 1_204 + index as i32 * 772,
+        name: (*name).into(),
+        cpu_usage: (now.cpu * cpu * jitter * 10.).round() / 10.,
+        memory_usage: *memory,
+        gpu_usage: gpu.map(|gpu| (now.gpu * gpu * jitter * 10.).round() / 10.),
+      }
+    })
+    .collect();
+  Processes {
+    list,
+    memory: Some(MemoryBytes {
+      used: (now.memory / 100. * (32 * GIB) as f32) as u64,
+      total: 32 * GIB,
+    }),
+  }
+}
+
+pub fn cpu() -> Cpu {
+  Cpu {
+    info: CpuInfo {
+      name: "AMD Ryzen 7 9700X 8-Core Processor".into(),
+      vendor: "AMD".into(),
+      core_count: 8,
+      clock: 3_800,
+      clock_unit: "MHz".into(),
+      cpu_name: "CPU 1".into(),
+    },
+    threads: THREADS,
+  }
+}
+
+pub fn memory() -> MemoryInfo {
+  MemoryInfo {
+    size: "32.0 GB".into(),
+    clock: 6_000,
+    clock_unit: "MHz".into(),
+    memory_count: 2,
+    total_slots: 4,
+    memory_type: "DDR5".into(),
+    is_detailed: true,
+  }
+}
+
+pub fn gpus() -> Vec<GraphicInfo> {
+  let gpu = |name: &str, vendor: &str, dedicated: u32| GraphicInfo {
+    id: name.into(),
+    name: name.into(),
+    vendor_name: vendor.into(),
+    clock: 0,
+    memory_size: "16253 MB".into(),
+    memory_size_dedicated: format!("{dedicated} MB"),
+    core_count: None,
+  };
+  vec![
+    gpu(GPU_NAME, "NVIDIA", (GPU_MEMORY_GIB * 1024.) as u32),
+    gpu(INTEGRATED_GPU_NAME, "AMD", 512),
+  ]
+}
+
+pub fn storage() -> Vec<StorageInfo> {
+  let volume = |name: &str, size: f32, free: f32| StorageInfo {
+    name: name.into(),
+    size,
+    size_unit: SizeUnit::GBytes,
+    free,
+    free_unit: SizeUnit::GBytes,
+    storage_type: DiskKind::Ssd,
+    file_system: "NTFS".into(),
+  };
+  vec![
+    volume("C:\\", 952.87, 388.4),
+    volume("D:\\", 1_863.01, 214.6),
+  ]
+}
+
+pub fn motherboard() -> MotherboardInfo {
+  MotherboardInfo {
+    manufacturer: "Example Boards".into(),
+    product: "B850 DEMO".into(),
+    version: "1.0".into(),
+    serial_number: "DEMO-0000".into(),
+    bios_vendor: "Example BIOS".into(),
+    bios_version: "2.10".into(),
+    bios_release_date: "2026-09-01".into(),
+  }
+}
+
+pub fn network() -> Vec<NetworkInfo> {
+  vec![NetworkInfo {
+    description: Some("2.5GbE Controller".into()),
+    mac_address: Some("02:00:00:00:00:01".into()),
+    ipv4: vec!["192.0.2.10".into()],
+    ipv6: vec!["2001:db8::10".into()],
+    link_local_ipv6: vec!["fe80::10".into()],
+    ip_subnet: vec!["255.255.255.0".into()],
+    default_ipv4_gateway: vec!["192.0.2.1".into()],
+    default_ipv6_gateway: vec!["2001:db8::1".into()],
+    receive_link_speed_bps: Some(2_500_000_000),
+    transmit_link_speed_bps: Some(2_500_000_000),
+  }]
+}
+
+pub fn platform() -> Platform {
+  Platform {
+    name: "Windows 11 Pro".into(),
+    version: "11 (26200)".into(),
+    architecture: "x86_64".into(),
+  }
+}
+
+pub fn storage_health() -> StorageHealth {
+  let today = Local::now().format("%Y-%m-%d").to_string();
+  let collected_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+  let record = |id: &str, name: &str, wear: f32, status, level| StorageHealthRecord {
+    device_id: id.into(),
+    display_name: name.into(),
+    model: Some(name.into()),
+    protocol: Some("NVMe".into()),
+    capacity_bytes: Some(1_000_204_886_016),
+    date: today.clone(),
+    health_status: status,
+    warning_level: level,
+    temperature_celsius: Some(41.),
+    power_on_hours: Some(6_312),
+    percentage_used: Some(wear),
+    available_spare_percent: Some(100.),
+    reallocated_sector_count: None,
+    current_pending_sector_count: None,
+    offline_uncorrectable_count: None,
+    media_errors: Some(0),
+    error_log_entries: Some(0),
+    unsafe_shutdown_count: Some(14),
+    host_writes_bytes: Some(38_400_000_000_000),
+    warning_reasons: Vec::new(),
+    collected_at: collected_at.clone(),
+  };
+  let mut worn = record(
+    "demo:b",
+    "Example SSD 2TB",
+    83.,
+    StorageHealthStatus::Warning,
+    StorageWarningLevel::Warning,
+  );
+  worn.warning_reasons = vec!["NVMe percentage used is high (83%)".into()];
+  let good = record(
+    "demo:a",
+    "Example SSD 1TB",
+    7.,
+    StorageHealthStatus::Good,
+    StorageWarningLevel::None,
+  );
+  let live = LiveStorageHealth {
+    device_id: "demo:a".into(),
+    display_name: "Example SSD 1TB".into(),
+    temperature_celsius: Some(43.),
+    available_spare_percent: Some(100.),
+    percentage_used: Some(7.),
+    media_errors: Some(0),
+    unsafe_shutdown_count: Some(14),
+    power_on_hours: Some(6_312),
+    power_cycle_count: Some(820),
+    collected_at,
+  };
+  StorageHealth {
+    records: vec![worn, good],
+    live: vec![live],
+  }
+}
+
+pub fn gpu_names() -> Vec<String> {
+  vec![GPU_NAME.into(), INTEGRATED_GPU_NAME.into()]
+}
+
+pub fn history(range: Range) -> History {
+  let buckets = range.buckets();
+  let now = Utc::now().timestamp_millis();
+  // The machine was off for a while in the small hours, which must read as a
+  // gap and not as zero.
+  let recorded = |bucket: i64| {
+    let hour = Utc
+      .timestamp_millis_opt(bucket)
+      .single()
+      .unwrap_or_default()
+      .with_timezone(&Local)
+      .hour();
+    bucket <= now && !(2..6).contains(&hour)
+  };
+  let band = |spread: f32, limit: f32, value: fn(&Moment) -> f32| {
+    let points: Vec<Option<(f32, f32, f32)>> = buckets
+      .iter()
+      .map(|bucket| {
+        let whole_days = range.bucket_ms >= 86_400_000;
+        (whole_days || recorded(*bucket)).then(|| {
+          let average = value(&moment(bucket / 1000));
+          let reach = spread * (0.6 + 0.4 * wave(*bucket as f32 / 6e7, 9.).abs());
+          (
+            average,
+            (average - reach).max(0.),
+            (average + reach * 1.6).min(limit),
+          )
+        })
+      })
+      .collect();
+    Band {
+      average: points
+        .iter()
+        .map(|p| p.map(|(average, ..)| average))
+        .collect(),
+      range: points
+        .iter()
+        .map(|p| p.map(|(_, min, max)| (min, max)))
+        .collect(),
+    }
+  };
+  let minutes = (range.end - range.start).num_minutes();
+  History {
+    range,
+    cpu: band(9., 100., |m| m.cpu),
+    memory: band(2., 100., |m| m.memory),
+    cpu_temperature: band(4., 95., |m| m.cpu_temperature),
+    gpu: Some(GpuHistory {
+      usage: band(8., 100., |m| m.gpu),
+      temperature: band(3., 90., |m| m.gpu_temperature),
+      memory: band(0.4, GPU_MEMORY_GIB, |m| m.gpu_memory_gib),
+    }),
+    processes: PROCESSES
+      .iter()
+      .enumerate()
+      .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
+        pid: 1_204 + index as i64 * 772,
+        name: (*name).into(),
+        cpu: cpu * 48.,
+        gpu: gpu.map(|gpu| gpu * 61.),
+        memory_mib: *memory,
+        seconds: minutes * 60 * (14 - index as i64) / 20,
+      })
+      .collect(),
+    buckets,
+  }
+}
+
+pub fn cooling() -> Cooling {
+  let today = Local::now().date_naive();
+  let day = |back: u64| today - chrono::Days::new(back);
+  let days: Vec<CoolingDay> = (1..=75)
+    .rev()
+    .map(|back| {
+      let date: NaiveDate = day(back);
+      let drift = (75 - back) as f32 * 0.03;
+      let shift = wave(back as f32 * 3., 2.) * 1.6;
+      let recorded = !(31..34).contains(&back);
+      CoolingDay {
+        date,
+        average: recorded.then_some(48. + drift + shift),
+        range: recorded.then_some((37. + drift + shift, 78. + drift + shift * 2.)),
+        idle: recorded.then_some(39.5 + drift + shift * 0.4),
+      }
+    })
+    .collect();
+  Cooling {
+    days,
+    delta: CoolingBaselineDelta {
+      baseline_state: BaselineState::Established {
+        idle_temperature_avg: 39.6,
+        window_start_date: day(75),
+        window_end_date: day(68),
+        sample_minutes: 1_260,
+      },
+      recent: RecentIdleSummary {
+        window_start_date: day(7),
+        window_end_date: day(1),
+        idle_temperature_avg: Some(41.7),
+        sample_minutes: 1_104,
+      },
+      delta: Some(2.1),
+      observation: CoolingDeltaObservation::WithinRange,
+      daily_deltas: Vec::new(),
+      sustained_days: 0,
+      ambient_adjusted: AmbientAdjustedBaselineDelta {
+        baseline_state: DeltaBaselineState::Establishing {
+          qualifying_days: 0,
+          required_days: 7,
+        },
+        recent: BandDeltaWindowSummary {
+          delta_avg: None,
+          sample_minutes: 0,
+        },
+        delta: None,
+        comparable: false,
+      },
+    },
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::history::{Period, Selection};
+
+  #[test]
+  fn generated_values_stay_in_range_all_day() {
+    for time in (1_800_000_000..1_800_086_400).step_by(613) {
+      let snapshot = snapshot(time);
+      assert!((0. ..=100.).contains(&snapshot.cpu_usage));
+      assert!((0. ..=100.).contains(&snapshot.memory_usage));
+      assert!(
+        snapshot
+          .processors_usage
+          .iter()
+          .all(|v| (0. ..=100.).contains(v))
+      );
+    }
+  }
+
+  #[test]
+  fn generated_history_covers_every_bucket() {
+    let range = Selection::Latest(Period::Day).resolve(Utc::now());
+    let history = history(range);
+    assert_eq!(history.cpu.average.len(), history.buckets.len());
+    assert_eq!(history.cpu.range.len(), history.buckets.len());
+    assert!(history.cpu.average.iter().any(Option::is_none));
+  }
+}

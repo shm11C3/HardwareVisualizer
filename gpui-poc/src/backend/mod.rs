@@ -1,0 +1,229 @@
+//! Where the screens get their data: this machine, or generated demo data.
+//!
+//! Core needs a tokio runtime and GPUI has its own executor. Every read here is
+//! spawned on the runtime and returns a [`Fetch`] the UI awaits, so no screen
+//! touches tokio or blocks the UI thread.
+
+mod database;
+mod demo;
+mod machine;
+
+use std::{path::Path, sync::Arc};
+
+use gpui::{App, Global};
+use hardviz_core::{
+  event_bus::EventBus,
+  models::{
+    MetricsSnapshot,
+    hardware::{
+      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
+      ProcessInfo, StorageHealthRecord, StorageInfo,
+    },
+  },
+};
+use hardviz_persistence::cooling_baseline_delta::CoolingBaselineDelta;
+use tokio::{
+  runtime::Handle,
+  sync::broadcast::Receiver,
+  task::{JoinError, JoinHandle},
+};
+
+use crate::{
+  history::{CoolingDay, History, Range},
+  settings::Settings,
+};
+
+/// A read running on the runtime.
+pub struct Fetch<T>(JoinHandle<Result<T, String>>);
+
+impl<T> Fetch<T> {
+  pub async fn settle(self) -> Result<T, String> {
+    self
+      .0
+      .await
+      .unwrap_or_else(|error: JoinError| Err(error.to_string()))
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryBytes {
+  pub used: u64,
+  pub total: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Processes {
+  pub list: Vec<ProcessInfo>,
+  pub memory: Option<MemoryBytes>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Cpu {
+  pub info: CpuInfo,
+  pub threads: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Platform {
+  pub name: String,
+  pub version: String,
+  pub architecture: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Cooling {
+  pub delta: CoolingBaselineDelta,
+  pub days: Vec<CoolingDay>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StorageHealth {
+  pub records: Vec<StorageHealthRecord>,
+  pub live: Vec<LiveStorageHealth>,
+}
+
+pub enum Source {
+  Machine(machine::Machine),
+  Demo,
+}
+
+pub struct Backend {
+  runtime: Handle,
+  bus: EventBus,
+  source: Source,
+}
+
+#[derive(Clone)]
+pub struct SharedBackend(pub Arc<Backend>);
+
+impl Global for SharedBackend {}
+
+/// Run `read` on the runtime against this machine, or `demo` when the PoC was
+/// started with generated data.
+macro_rules! fetch {
+  ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {
+    match &$self.source {
+      Source::Machine($machine) => Fetch($self.runtime.spawn($read)),
+      Source::Demo => Fetch($self.runtime.spawn(async move { Ok($demo) })),
+    }
+  };
+}
+
+impl Backend {
+  pub fn demo(runtime: Handle) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
+    // Room for the minute of history the generator publishes at once.
+    let bus = EventBus::with_capacity(128);
+    let receiver = bus.subscribe();
+    runtime.spawn(demo::publish(bus.clone()));
+    let backend = Self {
+      runtime,
+      bus,
+      source: Source::Demo,
+    };
+    (backend, receiver)
+  }
+
+  /// Start reading this machine and recording into `directory`.
+  pub fn machine(
+    runtime: Handle,
+    directory: &Path,
+    settings: &mut Settings,
+  ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
+    let bus = EventBus::new();
+    let receiver = bus.subscribe();
+    let machine =
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+    let backend = Self {
+      runtime,
+      bus,
+      source: Source::Machine(machine),
+    };
+    (backend, receiver)
+  }
+
+  pub fn get(cx: &App) -> Arc<Self> {
+    cx.global::<SharedBackend>().0.clone()
+  }
+
+  pub fn is_demo(&self) -> bool {
+    matches!(self.source, Source::Demo)
+  }
+
+  /// `false` when the history database could not be opened.
+  pub fn has_archive(&self) -> bool {
+    match &self.source {
+      Source::Machine(machine) => machine.has_archive(),
+      Source::Demo => true,
+    }
+  }
+
+  pub fn set_recording(&self, enabled: bool) {
+    if let Source::Machine(machine) = &self.source {
+      machine.set_recording(&self.runtime, &self.bus, enabled);
+    }
+  }
+
+  /// Stop the workers in order and close the database. Blocks, so call it after
+  /// the UI has gone.
+  pub fn shutdown(&self) {
+    if let Source::Machine(machine) = &self.source {
+      machine.shutdown(&self.runtime);
+    }
+  }
+
+  pub fn processes(&self) -> Fetch<Processes> {
+    fetch!(self, |machine| machine.processes(), demo::processes())
+  }
+
+  pub fn cpu(&self) -> Fetch<Cpu> {
+    fetch!(self, |machine| machine.cpu(), demo::cpu())
+  }
+
+  pub fn memory(&self) -> Fetch<MemoryInfo> {
+    fetch!(self, |_machine| machine::memory(), demo::memory())
+  }
+
+  pub fn gpus(&self) -> Fetch<Vec<GraphicInfo>> {
+    fetch!(self, |_machine| machine::gpus(), demo::gpus())
+  }
+
+  pub fn storage(&self) -> Fetch<Vec<StorageInfo>> {
+    fetch!(self, |_machine| machine::storage(), demo::storage())
+  }
+
+  pub fn motherboard(&self) -> Fetch<MotherboardInfo> {
+    fetch!(self, |_machine| machine::motherboard(), demo::motherboard())
+  }
+
+  pub fn network(&self) -> Fetch<Vec<NetworkInfo>> {
+    fetch!(self, |_machine| machine::network(), demo::network())
+  }
+
+  pub fn platform(&self) -> Fetch<Platform> {
+    fetch!(self, |_machine| machine::platform(), demo::platform())
+  }
+
+  pub fn storage_health(&self) -> Fetch<StorageHealth> {
+    fetch!(
+      self,
+      |machine| machine.storage_health(),
+      demo::storage_health()
+    )
+  }
+
+  pub fn gpu_names(&self) -> Fetch<Vec<String>> {
+    fetch!(self, |machine| machine.gpu_names(), demo::gpu_names())
+  }
+
+  pub fn history(&self, range: Range, gpu: Option<String>) -> Fetch<History> {
+    fetch!(
+      self,
+      |machine| machine.history(range, gpu),
+      demo::history(range)
+    )
+  }
+
+  pub fn cooling(&self) -> Fetch<Cooling> {
+    fetch!(self, |machine| machine.cooling(), demo::cooling())
+  }
+}

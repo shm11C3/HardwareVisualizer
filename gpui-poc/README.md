@@ -1,0 +1,52 @@
+# HardwareVisualizer on GPUI (proof of concept)
+
+The HardwareVisualizer interface rebuilt with [GPUI](https://www.gpui.rs/), running
+`hardviz-core` in the same process instead of behind Tauri and a WebView. It exists to judge
+whether a migration is worth doing. It is not shipped, and it is a separate Cargo workspace so
+that nothing in `hardviz/` depends on it.
+
+## Run
+
+```sh
+cd gpui-poc
+cargo run --release              # this machine
+cargo run --release -- --demo    # generated data, nothing is read or saved
+```
+
+The first build takes several minutes, mostly DuckDB.
+
+Settings and history are kept in a folder of their own: `HardwareVisualizerGpuiPoc` under
+`%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux.
+`--data-dir <path>` uses another folder. Never point it at the folder of an installed
+HardwareVisualizer: a native history database has a single owner.
+
+To look at real history, close the installed app and copy `hv-database.duckdb`,
+`hv-database.duckdb.wal` if there is one, and `hv-database.authority.json` into a new folder, then
+pass that folder. Leave `settings.json` behind: the PoC does not know every value the app writes. Without
+it drives get a new identity, so Storage Health lists each of them twice.
+
+Only Windows has been tried so far.
+
+## Screens
+
+| Screen                | What it covers                                                                            |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors            |
+| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button             |
+| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period |
+| Insights: Cooling     | The observation sentence and the daily CPU temperature                                    |
+| Settings              | Language, color mode, temperature unit, history recording and retention                   |
+
+Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
+compact view. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens.
+
+## Layout
+
+- `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
+  generates a fictional machine, `database.rs` reads history.
+- `src/live.rs`: live state shared by the screens.
+- `src/ui/`: gauge, chart and other drawing parts.
+- `src/views/`: the screens.
+
+The icons in `assets/icons/` are from [Phosphor Icons](https://phosphoricons.com/) under the MIT
+license in `assets/icons/LICENSE-phosphor`.

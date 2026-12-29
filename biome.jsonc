@@ -169,6 +169,7 @@
   "files": {
     "includes": [
       "**",
+      "!gpui-poc/assets",
       "!**/src/rspc",
       "!.codex",
       "!.claude",
