@@ -1,25 +1,20 @@
-//! Stable native DuckDB schema supplied by the App database boundary.
+//! The stable native DuckDB schema.
 //!
 //! This is the authoritative runtime shape, not a translation of SQLite
 //! syntax. Candidate finalization
-//! ([`hardviz_persistence::database::native_database::finalize_candidate_database`])
-//! copies the validated snapshot into these constrained tables before the
-//! result can be exercised as a native backend. App owns the ordered schema
-//! definition for the same reason it owns the SQLite migration set; Core owns
-//! how the copy, the identity allocator and the queries behave.
+//! ([`super::native_database::finalize_candidate_database`]) copies the
+//! validated snapshot into these constrained tables before the result can be
+//! exercised as a native backend.
+//!
+//! Every interface that opens the database takes the definition from here, so
+//! that a version number names one set of tables whichever interface wrote the
+//! file. The ordered SQLite migrations stay with the App, the only interface
+//! that reads SQLite.
 //!
 //! Original timestamp text stays stored verbatim. The `__hv_timestamp_epoch_ms`
 //! columns are derived query keys the finalizer fills from the stored text.
 
-// App reads `NATIVE_SCHEMA_VERSION` at startup (`lib::resolve_native_authority`)
-// and `get_native_schema` from the conversion driver (#2135). Core's DuckDB
-// integration targets also load this file by path for their fixtures and each
-// uses only part of it. Moving the definition into Core would settle the lint
-// and put schema ownership on the wrong side of the boundary that also keeps
-// the ordered SQLite migration set here, so the lint is suppressed instead.
-#![allow(dead_code)]
-
-use hardviz_persistence::database::native_database::{
+use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
   NativeTimestampColumn,
 };
@@ -29,7 +24,7 @@ pub const NATIVE_SCHEMA_VERSION: u32 = 10;
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
 /// references `storage_devices`).
-pub(crate) const TABLES: &[&str] = &[
+const TABLES: &[&str] = &[
   "DATA_ARCHIVE",
   "GPU_DATA_ARCHIVE",
   "PROCESS_STATS",
@@ -55,7 +50,7 @@ pub(crate) const TABLES: &[&str] = &[
 /// `archive_queries::gpu_archive_series_sql` buckets its rows through
 /// `sqlite_epoch_milliseconds()`, so the native series query needs the same
 /// derived key rather than a second reading of SQLite's date-string grammar.
-pub(crate) const TIMESTAMPS: &[NativeTimestampColumn] = &[
+const TIMESTAMPS: &[NativeTimestampColumn] = &[
   NativeTimestampColumn {
     table: "DATA_ARCHIVE",
     source_column: "timestamp",
@@ -82,7 +77,7 @@ pub(crate) const TIMESTAMPS: &[NativeTimestampColumn] = &[
 /// allocator can reproduce it. `AutoIncrement` names the `sqlite_sequence` row
 /// whose high-water mark the finalizer imports; the remaining tables use plain
 /// `INTEGER PRIMARY KEY` rowid allocation.
-pub(crate) const IDENTITIES: &[NativeIdentity] = &[
+const IDENTITIES: &[NativeIdentity] = &[
   NativeIdentity {
     table: "DATA_ARCHIVE",
     column: "id",
@@ -131,7 +126,7 @@ pub(crate) const IDENTITIES: &[NativeIdentity] = &[
 /// its family, as the step in [`UPGRADES`] that creates it, together with a
 /// `NativeIdentityMode::NativeOnly` row in [`IDENTITIES`] when it has an
 /// allocated `id`.
-pub(crate) const NATIVE_ONLY_TABLES: &[&str] = &[
+const NATIVE_ONLY_TABLES: &[&str] = &[
   "PROCESS_GPU_STATS",
   "volume_capacity_samples",
   "volume_capacity_daily_records",
@@ -175,7 +170,7 @@ CREATE TABLE PROCESS_GPU_STATS (
 ///
 /// The upgrade is one-way: a build that predates a step stops on the
 /// upgraded database with a schema version mismatch, and the data is kept.
-pub(crate) const UPGRADES: &[NativeSchemaUpgrade] = &[
+const UPGRADES: &[NativeSchemaUpgrade] = &[
   NativeSchemaUpgrade {
     from: 1,
     to: 2,
@@ -268,8 +263,8 @@ CREATE TABLE volume_capacity_daily_records (
 ///
 /// One row per local date the user recorded a Hardware Change on. `date` is
 /// the local date text, so a record never depends on the time zone at read
-/// time. `parts` is the changed parts' keys (`hardviz_persistence::
-/// hardware_change::HardwareChangePart::key`) in display order, joined with
+/// time. `parts` is the changed parts' keys
+/// (`crate::hardware_change::HardwareChangePart::key`) in display order, joined with
 /// commas, and never empty; `note` is the user's note, `NULL` when they wrote
 /// none. The records are user-entered, so nothing expires them. The table has
 /// no `id`, so it needs no identity.
@@ -283,7 +278,7 @@ CREATE TABLE hardware_changes (
 
 /// Version 6 (#2543 slice 3): CPU package power and each fan's speed per
 /// CPU-load band, per completed local day, for every machine whether or not
-/// it has an ambient sensor (`hardviz_persistence::cooling_band_power_fan_rollup`).
+/// it has an ambient sensor (`crate::cooling_band_power_fan_rollup`).
 ///
 /// Written by the cooling rollup in the same transaction as the other
 /// projections of a day, and expired with them. `band` is
@@ -413,7 +408,7 @@ pub fn get_native_schema() -> NativeSchemaDefinition {
 /// `__hv_timestamp_epoch_ms` is nullable even where its source `timestamp` is
 /// NOT NULL: it must be NULL exactly when SQLite's `strftime` returns NULL for
 /// the stored text, and an absent conversion is not a guessable zero (DP-02).
-pub const NATIVE_SCHEMA_SQL: &str = r#"
+const NATIVE_SCHEMA_SQL: &str = r#"
 CREATE TABLE DATA_ARCHIVE (
   id BIGINT PRIMARY KEY,
   cpu_avg UNION(i BIGINT, r DOUBLE),
@@ -639,3 +634,126 @@ CREATE TABLE cooling_fan_covariate_daily_summary (
   PRIMARY KEY (date, source, fan_source, band)
 );
 "#;
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn stable_schema_names_every_current_domain_table_once() {
+    assert_eq!(TABLES.len(), 15);
+    for table in TABLES {
+      assert_eq!(
+        NATIVE_SCHEMA_SQL
+          .matches(&format!("CREATE TABLE {table} "))
+          .count(),
+        1,
+        "{table}"
+      );
+    }
+    assert_eq!(
+      NATIVE_SCHEMA_SQL.matches("CREATE TABLE ").count(),
+      TABLES.len()
+    );
+  }
+
+  #[test]
+  fn storage_devices_is_created_before_the_table_referencing_it() {
+    let parent = TABLES.iter().position(|t| *t == "storage_devices").unwrap();
+    let child = TABLES
+      .iter()
+      .position(|t| *t == "storage_health_daily_records")
+      .unwrap();
+    assert!(parent < child);
+  }
+
+  #[test]
+  fn only_writer_proven_mixed_measurements_use_tagged_unions() {
+    assert_eq!(
+      NATIVE_SCHEMA_SQL
+        .matches("UNION(i BIGINT, r DOUBLE)")
+        .count(),
+      10
+    );
+  }
+
+  #[test]
+  fn derived_epoch_columns_stay_nullable_so_an_unconvertible_stamp_reads_absent() {
+    assert_eq!(TIMESTAMPS.len(), 4);
+    assert_eq!(
+      NATIVE_SCHEMA_SQL
+        .matches("__hv_timestamp_epoch_ms BIGINT\n")
+        .count(),
+      4
+    );
+    assert!(!NATIVE_SCHEMA_SQL.contains("__hv_timestamp_epoch_ms BIGINT NOT NULL"));
+  }
+
+  #[test]
+  fn mutable_domain_keys_have_native_constraints() {
+    for constraint in [
+      "UNIQUE(device_id, date)",
+      "PRIMARY KEY (date, source)",
+      "PRIMARY KEY (date, source, band)",
+      "PRIMARY KEY (date, source, fan_source, band)",
+      "CHECK (id = 1)",
+    ] {
+      assert!(
+        NATIVE_SCHEMA_SQL.contains(constraint),
+        "missing {constraint}"
+      );
+    }
+  }
+
+  /// ADR 0030: the baseline DDL stays version 1, every later version is one
+  /// ordered step, and a native-only table is created by exactly one step and
+  /// never shares a name with a SQLite-sourced table.
+  #[test]
+  fn upgrade_steps_end_at_the_schema_version_and_create_native_only_tables() {
+    assert_eq!(
+      UPGRADES.last().map_or(1, |step| step.to),
+      NATIVE_SCHEMA_VERSION
+    );
+    assert_eq!(UPGRADES.first().map_or(1, |step| step.from), 1);
+    for pair in UPGRADES.windows(2) {
+      assert_eq!(pair[0].to, pair[1].from);
+    }
+    for table in NATIVE_ONLY_TABLES {
+      assert!(!TABLES.contains(table), "{table}");
+      assert!(!NATIVE_SCHEMA_SQL.contains(&format!("CREATE TABLE {table} ")));
+      assert_eq!(
+        UPGRADES
+          .iter()
+          .filter(|step| step.sql.contains(&format!("CREATE TABLE {table} ")))
+          .count(),
+        1,
+        "{table}"
+      );
+    }
+  }
+
+  #[test]
+  fn every_identity_names_a_declared_table() {
+    assert_eq!(IDENTITIES.len(), 7);
+    for identity in IDENTITIES {
+      assert!(
+        TABLES.contains(&identity.table) || NATIVE_ONLY_TABLES.contains(&identity.table),
+        "{}",
+        identity.table
+      );
+      assert_eq!(
+        NATIVE_ONLY_TABLES.contains(&identity.table),
+        identity.mode == NativeIdentityMode::NativeOnly,
+        "{}",
+        identity.table
+      );
+    }
+    let autoincrement = IDENTITIES
+      .iter()
+      .filter(|identity| {
+        matches!(identity.mode, NativeIdentityMode::AutoIncrement { .. })
+      })
+      .count();
+    assert_eq!(autoincrement, 3);
+  }
+}

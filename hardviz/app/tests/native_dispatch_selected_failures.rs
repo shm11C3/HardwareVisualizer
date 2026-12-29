@@ -17,6 +17,7 @@ use hardviz_persistence::database::native_database::{
   NativeDatabaseError, NativeDatabaseOptions, finalize_candidate_database,
   reconcile_native_database, select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,
@@ -24,7 +25,7 @@ use hardware_monitor_lib::app::native_conversion::{
 use hardware_monitor_lib::app::native_lifecycle::{
   DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
 };
-use hardware_monitor_lib::database::{migration, native_schema};
+use hardware_monitor_lib::database::migration;
 use hardware_monitor_lib::workers::WorkersState;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

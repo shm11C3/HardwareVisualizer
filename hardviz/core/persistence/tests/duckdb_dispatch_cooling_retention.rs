@@ -24,7 +24,8 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
-use native_support::{NativeFixture, app_native_schema};
+use hardviz_persistence::database::native_schema;
+use native_support::NativeFixture;
 
 /// `days` completed local days before today. The cleanup's cutoff is a
 /// local date, so the fixture is laid out relative to it rather than on
@@ -158,7 +159,7 @@ async fn cleanup_keeps_every_sources_first_qualifying_days_on_both_backends() {
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
   select_native_database(paths, verified).await.unwrap();
   assert_eq!(

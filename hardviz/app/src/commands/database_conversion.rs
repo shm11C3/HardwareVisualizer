@@ -89,7 +89,7 @@ mod imp {
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   };
   use crate::app::native_maintenance;
-  use crate::database::{native_paths, native_schema};
+  use crate::database::native_paths;
   use crate::models::database_conversion::{
     DatabaseConversionSpace, DatabaseConversionState, SqliteRecoveryCopy,
   };
@@ -100,6 +100,7 @@ mod imp {
     ConversionSpacePlan, NativeDatabaseError, archive_unselected_native_for_rebuild,
     plan_conversion_space,
   };
+  use hardviz_persistence::database::native_schema;
 
   pub(super) async fn get_database_conversion_state(
     app: tauri::AppHandle,

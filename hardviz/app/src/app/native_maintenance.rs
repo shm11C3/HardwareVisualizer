@@ -671,7 +671,7 @@ mod tests {
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::database::native_schema::get_native_schema(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
@@ -679,7 +679,7 @@ mod tests {
         &paths.source_database,
         &paths.native_database,
         crate::database::migration::get_migrations(),
-        crate::database::native_schema::get_native_schema(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
@@ -690,7 +690,7 @@ mod tests {
     }
 
     fn schema_version() -> u32 {
-      crate::database::native_schema::NATIVE_SCHEMA_VERSION
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION
     }
 
     fn assert_fresh(paths: &AuthorityPaths) {
@@ -734,7 +734,7 @@ mod tests {
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::database::native_schema::get_native_schema(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();

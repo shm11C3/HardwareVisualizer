@@ -21,6 +21,7 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
@@ -28,7 +29,7 @@ use hardviz_persistence::hardware_change_comparison;
 use hardviz_persistence::volume_capacity::{
   VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 
 fn at(text: &str) -> DateTime<Utc> {
   text.parse().unwrap()
@@ -121,7 +122,7 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
 
   // --- The window while selection is being recorded: the marker and the

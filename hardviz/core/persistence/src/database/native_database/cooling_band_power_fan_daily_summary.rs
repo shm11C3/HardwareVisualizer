@@ -327,7 +327,7 @@ mod tests {
     create_empty_native_database,
   };
 
-  /// The columns of the App's version 6 step. The production DDL itself is
+  /// The columns of the schema's version 6 step. The production DDL itself is
   /// exercised through dispatch in `tests/duckdb_dispatch.rs`.
   const SQL: &str = "
 CREATE TABLE cooling_band_power_daily_summary (

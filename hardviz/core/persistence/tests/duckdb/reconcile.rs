@@ -15,9 +15,8 @@ use hardviz_persistence::database::native_database::{
   inspect_authority, observe_authority, reconcile_native_database,
   repair_authority_marker, select_native_database,
 };
-use native_support::{
-  NativeFixture, app_migrations, app_native_schema, file_hash, open_pool, read_only,
-};
+use hardviz_persistence::database::native_schema;
+use native_support::{NativeFixture, app_migrations, file_hash, open_pool, read_only};
 use sqlx::{Executor, SqlitePool};
 
 /// The archive tables change in all three ways between a snapshot and the
@@ -432,7 +431,7 @@ async fn a_refused_cell_leaves_the_earlier_tables_untouched() {
 }
 
 /// A migration that ran after the file was finalized changes the shape of the
-/// rows. The structural comparison against the App-owned stable schema is what
+/// rows. The structural comparison against the stable schema is what
 /// catches it, and it runs for every table before the transaction opens.
 #[tokio::test]
 async fn a_source_schema_that_moved_on_is_refused_before_any_write() {
@@ -465,7 +464,7 @@ async fn a_source_schema_that_moved_on_is_refused_before_any_write() {
     &fixture.source,
     &fixture.finalized,
     migrations,
-    app_native_schema::get_native_schema(),
+    native_schema::get_native_schema(),
   )
   .await
   .unwrap_err();
@@ -562,7 +561,7 @@ async fn a_marker_lost_after_the_commit_is_repaired_from_the_database() {
     native_database: fixture.directory.path().join("other.duckdb"),
     ..paths
   };
-  let facts = observe_authority(&elsewhere, app_native_schema::NATIVE_SCHEMA_VERSION);
+  let facts = observe_authority(&elsewhere, native_schema::NATIVE_SCHEMA_VERSION);
   assert_eq!(
     inspect_authority(&facts),
     AuthorityState::Inconsistent {

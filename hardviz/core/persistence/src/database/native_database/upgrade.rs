@@ -3,7 +3,7 @@
 //!
 //! A selected database is the authority, so it cannot be rebuilt from SQLite
 //! the way an unselected one can; a new native-only table has to be added to
-//! it in place. The App supplies the ordered steps
+//! it in place. [`crate::database::native_schema`] defines the ordered steps
 //! ([`NativeSchemaDefinition::upgrades`]); this module runs the ones a
 //! database still needs.
 //!

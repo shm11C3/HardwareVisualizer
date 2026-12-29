@@ -334,7 +334,7 @@ mod tests {
     create_empty_native_database,
   };
 
-  /// The columns of the App's version 4 step. The production DDL itself is
+  /// The columns of the schema's version 4 step. The production DDL itself is
   /// written through dispatch in `tests/duckdb_dispatch.rs`.
   const SQL: &str = "
 CREATE TABLE volume_capacity_samples (

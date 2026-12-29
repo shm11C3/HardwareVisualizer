@@ -45,8 +45,7 @@ use crate::{log_error, log_info};
 /// this vocabulary is the next stacked change (#2135). Defining the
 /// vocabulary here, ahead of the driver that produces values in it, is what
 /// lets #2136 depend on a stable type rather than on the driver's internal
-/// shape; the lint is suppressed for the same reason it is on
-/// `database::native_schema`.
+/// shape.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConversionProgress {
@@ -803,7 +802,7 @@ mod tests {
     let paths = paths(directory.path());
     create_empty_native_database(
       paths.clone(),
-      crate::database::native_schema::get_native_schema(),
+      hardviz_persistence::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
@@ -812,7 +811,7 @@ mod tests {
     assert_eq!(
       default_hardware_archive_retention_days(
         &paths,
-        crate::database::native_schema::NATIVE_SCHEMA_VERSION
+        hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION
       ),
       hardviz_core::settings::HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS
     );
@@ -1284,7 +1283,7 @@ mod tests {
     finalize_candidate_database(
       &candidate,
       &paths.native_database,
-      crate::database::native_schema::get_native_schema(),
+      hardviz_persistence::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
@@ -1292,7 +1291,7 @@ mod tests {
       &paths.source_database,
       &paths.native_database,
       crate::database::migration::get_migrations(),
-      crate::database::native_schema::get_native_schema(),
+      hardviz_persistence::database::native_schema::get_native_schema(),
     )
     .await
     .unwrap();
@@ -1313,7 +1312,7 @@ mod tests {
 
     let state = inspect_startup_authority(
       &paths,
-      crate::database::native_schema::NATIVE_SCHEMA_VERSION,
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION,
     );
 
     assert_eq!(state, DatabaseLifecycleState::NativeAuthoritative);

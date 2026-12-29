@@ -25,10 +25,11 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 
 fn band(avg: f32, minutes: u32) -> BandSummary {
   BandSummary {
@@ -107,7 +108,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
   select_native_database(paths, verified).await.unwrap();
   assert_eq!(
