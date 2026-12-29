@@ -34,7 +34,7 @@ gate.
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | CPU fan `0x00110013`, GPU fan `0x00110014`, middle fan `0x00110031` | Lead-only S1 and S2: IDs, method, presence bit, encoding, labels. Lead-only S1: device, control code, buffers. No observation through this application. | Experimental |
-| CPU temperature `0x00120094`, GPU temperature `0x00120097` | Lead-only S1 alone: the two IDs, their labels and the unit °C. Lead-only S1 and S2: method and presence bit. No observation through this application. | Experimental |
+| CPU temperature `0x00120094`, GPU temperature `0x00120097` | Lead-only S1 alone: the two IDs, their labels, the unit °C, device, control code, buffers. Lead-only S1 and S2: method and presence bit. No observation through this application. | Experimental |
 | Thermal value `0x00110011` | Linux lists it in tenths of a kelvin; the measured place is not recorded (S2). | Unsupported |
 | Firmware that answers only the older fan method `AGFN` | Another argument layout; Linux finds no speed in manual mode (S2). | Unsupported |
 | WMI class `AsusAtkWmi_WMNB` in `root\wmi` | S1 uses it only to set states. The parameters of its read method are not recorded. | Unsupported |
