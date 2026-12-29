@@ -392,8 +392,9 @@ struct ProcessAccumulator {
   /// One entry per snapshot since the process appeared, 0 for a snapshot it
   /// was missing from, so its CPU use can be averaged over the whole minute.
   cpu_history: VecDeque<f32>,
-  /// Only the snapshots the process was in.
-  memory_kb_history: VecDeque<f32>,
+  /// One entry per snapshot like `cpu_history`, `None` for a snapshot the
+  /// process was missing from.
+  memory_kb_history: VecDeque<Option<f32>>,
   /// GPU usage accumulated since the previous write cycle. Empty unless a
   /// background GPU demand is on (#2720).
   gpu_usage: ProcessGpuUsageSpan,
@@ -666,7 +667,7 @@ impl ArchiveTracker {
       entry.run_time_secs = sample.run_time_secs;
       entry.last_seen_tick = now;
       push_capped(&mut entry.cpu_history, sample.cpu_usage);
-      push_capped(&mut entry.memory_kb_history, sample.memory_kb);
+      push_capped(&mut entry.memory_kb_history, Some(sample.memory_kb));
       if let Some(gpu_usage) = sample.gpu_usage {
         entry.gpu_usage.merge(gpu_usage);
       }
@@ -675,6 +676,7 @@ impl ArchiveTracker {
     for acc in self.processes.values_mut() {
       if acc.last_seen_tick != now {
         push_capped(&mut acc.cpu_history, 0.0);
+        push_capped(&mut acc.memory_kb_history, None);
       }
     }
   }
@@ -936,15 +938,16 @@ impl ArchiveTracker {
       .processes
       .iter()
       .filter_map(|(pid, acc)| {
-        if acc.cpu_history.is_empty() || acc.memory_kb_history.is_empty() {
+        let memory_kb = || acc.memory_kb_history.iter().copied().flatten();
+        if acc.cpu_history.is_empty() || memory_kb().next().is_none() {
           return None;
         }
         // Over the whole minute, not only the snapshots the process was in:
         // otherwise the short-lived processes of a build add up to more CPU
         // than the machine has.
         let cpu_avg = acc.cpu_history.iter().sum::<f32>() / snapshots;
-        let memory_kb_sum = acc.memory_kb_history.iter().sum::<f32>();
-        let mem_avg = memory_kb_sum / acc.memory_kb_history.len() as f32;
+        let memory_kb_sum = memory_kb().sum::<f32>();
+        let mem_avg = memory_kb_sum / memory_kb().count() as f32;
         let gpu = acc
           .gpu_usage
           .average_percent()
@@ -2005,9 +2008,13 @@ mod tests {
 
     let acc = t.processes.get(&42).unwrap();
     // The brief gap must not wipe the rolling history. The three missed
-    // snapshots count as no CPU use, and memory gets only the new sample.
+    // snapshots count as no CPU use, and as no memory reading.
     assert_eq!(acc.cpu_history.len(), len_before + 4);
-    assert_eq!(acc.memory_kb_history.len(), len_before + 1);
+    assert_eq!(acc.memory_kb_history.len(), len_before + 4);
+    assert_eq!(
+      acc.memory_kb_history.iter().flatten().count(),
+      len_before + 1
+    );
   }
 
   // ── collect_process_rows / select_top_app_processes ──
@@ -2260,6 +2267,35 @@ mod tests {
     let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
     pids.sort_unstable();
     assert_eq!(pids, [1, 2, 3, 4, 5]);
+  }
+
+  #[test]
+  fn a_process_that_ended_early_in_the_minute_ranks_by_its_share_of_it() {
+    // Five apps hold 200 MB. A sixth held 1 GB for the whole minute before and
+    // ends after 6 of 60 seconds, which is 100 MB over this minute.
+    let steady: Vec<_> = (1..=5)
+      .map(|pid| app_sample(pid, &format!("steady{pid}"), 0.0, 200_000.0))
+      .collect();
+    let mut with_ended = steady.clone();
+    with_ended.push(app_sample(6, "ended", 0.0, 1_000_000.0));
+    let mut t = ArchiveTracker::new();
+    for _ in 0..PROCESS_HISTORY_BUFFER + 6 {
+      t.ingest(snapshot_with(with_ended.clone()));
+    }
+    let row = |t: &ArchiveTracker| {
+      let rows = t.collect_process_rows();
+      rows.stats.into_iter().find(|stat| stat.pid == 6)
+    };
+    assert_eq!(row(&t).map(|stat| stat.memory_usage), Some(1_000_000));
+
+    // The stored value stays the average while the process ran.
+    t.ingest(snapshot_with(steady.clone()));
+    assert_eq!(row(&t).map(|stat| stat.memory_usage), Some(1_000_000));
+
+    for _ in 1..PROCESS_HISTORY_BUFFER - 6 {
+      t.ingest(snapshot_with(steady.clone()));
+    }
+    assert_eq!(row(&t), None);
   }
 
   #[test]
