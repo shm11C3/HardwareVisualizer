@@ -181,28 +181,16 @@ pub async fn export_csv(
   file.write_all(header(kind).as_bytes()).await?;
 
   let mut rows = 0;
-  if let Some(RecordedStamps {
-    first,
-    first_at,
-    last,
-  }) = recorded
+  for (from, to) in recorded
+    .into_iter()
+    .flat_map(|recorded| read_windows(recorded, end.clone()))
   {
-    // Every bound is compared with the stored text, so consecutive windows
-    // share their bound as text and no row falls between two of them.
-    let mut from = first;
-    let mut window_end = first_at;
-    while from <= last && from < end {
-      window_end += WINDOW;
-      let to = stamp_bound(&window_end).min(end.clone());
-      let window =
-        match dispatch::archive_export::select_rows(kind, from, to.clone()).await? {
-          NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-          NativeOnly::Available(window) => window,
-        };
-      rows += window.len() as u64;
-      file.write_all(lines(&window, &Local).as_bytes()).await?;
-      from = to;
-    }
+    let window = match dispatch::archive_export::select_rows(kind, from, to).await? {
+      NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
+      NativeOnly::Available(window) => window,
+    };
+    rows += window.len() as u64;
+    file.write_all(lines(&window, &Local).as_bytes()).await?;
   }
 
   // `flush` is what reports a write that failed in the background.
@@ -216,10 +204,35 @@ pub async fn export_csv(
   Ok(NativeOnly::Available(ArchiveExport { rows }))
 }
 
+/// The stamps from `recorded.first` up to `end` in parts of [`WINDOW`], each from
+/// its first bound up to its second. Every bound is compared with the stored text,
+/// so consecutive windows share their bound as text and no row falls between two
+/// of them.
+pub(crate) fn read_windows(
+  recorded: RecordedStamps,
+  end: String,
+) -> impl Iterator<Item = (String, String)> {
+  let RecordedStamps {
+    first,
+    first_at,
+    last,
+  } = recorded;
+  let mut from = first;
+  let mut window_end = first_at;
+  std::iter::from_fn(move || {
+    if from > last || from >= end {
+      return None;
+    }
+    window_end += WINDOW;
+    let to = stamp_bound(&window_end).min(end.clone());
+    Some((std::mem::replace(&mut from, to.clone()), to))
+  })
+}
+
 /// `at` in the spelling the archive writers store, which makes the byte-wise
 /// comparison with a stored stamp a comparison of the instants: `+`, `.` and the
 /// digits sort in that order, so a whole second comes before its fractions.
-fn stamp_bound(at: &DateTime<Utc>) -> String {
+pub(crate) fn stamp_bound(at: &DateTime<Utc>) -> String {
   at.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
