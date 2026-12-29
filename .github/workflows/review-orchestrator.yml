@@ -60,6 +60,6 @@ jobs:
       environment: review-orchestrator
       check-claude-auth: ${{ inputs.check-claude-auth || false }}
       app-id: "6454137"
-      app-slug: REPLACE_WITH_APP_SLUG
+      app-slug: hwv-reviewer
     secrets:
       REVIEW_APP_PRIVATE_KEY: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
