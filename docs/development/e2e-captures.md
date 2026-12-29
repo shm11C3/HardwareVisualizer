@@ -233,8 +233,8 @@ debugging and review only; they are not compared against visual baselines.
 Native prerequisites:
 
 - `tauri-driver`, installed with `cargo install tauri-driver --locked`.
-- Linux: `webkit2gtk-driver`, `xvfb`, and appindicator dependencies such as
-  `libayatana-appindicator3-dev`.
+- Linux: `webkitgtk-webdriver` (`webkit2gtk-driver` on Ubuntu 24.04 and older),
+  `xvfb`, and appindicator dependencies such as `libayatana-appindicator3-dev`.
 - Windows: a compatible EdgeDriver/WebView2 WebDriver setup is required for
   local experimentation, but Windows CI is not part of the initial native smoke.
   If `tauri-driver` finds an incompatible native driver first, set

@@ -1403,7 +1403,7 @@ jobs:
       - name: Setup Linux dependencies
         uses: $/.github/actions/setup-linux-deps
         with:
-          extra-packages: webkit2gtk-driver xvfb libayatana-appindicator3-dev
+          extra-packages: webkitgtk-webdriver xvfb libayatana-appindicator3-dev
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
