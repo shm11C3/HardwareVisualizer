@@ -36,6 +36,26 @@ its last answer. The reminder states the space needed and can be put off. An
 earlier "Later" does not silence it. The "Later" precondition below is open
 again until the required step ships.
 
+Amended by [ADR 0038](0038-replace-tauri-and-react-with-gpui.md) (2026-12-29):
+the six-month window in Decision 3 no longer applies, and v2.0.0 is planned for
+February to March 2027, a target that may move. The window was measured in time
+because adoption could not be measured. That has changed: since v1.14.0, product
+analytics reports which database an installation uses ([ADR
+0028](0028-opt-in-product-analytics.md), contract version 3). The maintainer
+decides from the share still on SQLite when conversion becomes required and when
+the bridge release and v2.0.0 ship. The required step and the bridge release are
+on hold until then.
+
+The share covers only installations on v1.14.0 or later that opted in, so older
+versions, which are the least likely to have converted, are missing from it. It
+therefore does not replace the safeguards. The split update endpoints in
+Decision 4 keep the in-app updater from moving an unconverted archive to 2.x,
+and the detector in Decision 5 stops a 2.x that was installed by hand or by a
+package manager. All preconditions below still have to be met first. If a fix is
+needed while users still wait for 2.x, a later 1.x release that contains the
+conversion takes over as the bridge release, and the existing endpoint serves
+that one.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are

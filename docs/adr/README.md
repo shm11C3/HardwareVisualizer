@@ -58,3 +58,4 @@ ADR status describes decision maturity, not implementation or release status.
 - [0035 Performance Analysis as a Sidebar Destination](0035-performance-analysis-destination.md)
 - [0036 Performance Capture in the Windows Sensor Service](0036-performance-capture-in-the-sensor-service.md)
 - [0037 Group App Code by Feature](0037-group-app-code-by-feature.md)
+- [0038 Replace the Tauri and React Interface with GPUI in v2.0.0](0038-replace-tauri-and-react-with-gpui.md)
