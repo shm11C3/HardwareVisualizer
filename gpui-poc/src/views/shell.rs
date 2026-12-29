@@ -90,10 +90,10 @@ fn remember_placement(window: &Window, cx: &mut App) {
 
 pub fn bind_keys(cx: &mut App) {
   cx.bind_keys([
-    KeyBinding::new("ctrl-1", ShowPerformance, None),
-    KeyBinding::new("ctrl-2", ShowSpecifications, None),
-    KeyBinding::new("ctrl-3", ShowInsights, None),
-    KeyBinding::new("ctrl-,", ShowSettings, None),
+    KeyBinding::new("secondary-1", ShowPerformance, None),
+    KeyBinding::new("secondary-2", ShowSpecifications, None),
+    KeyBinding::new("secondary-3", ShowInsights, None),
+    KeyBinding::new("secondary-,", ShowSettings, None),
   ]);
 }
 

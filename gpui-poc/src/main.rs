@@ -73,6 +73,12 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
   Ok(options)
 }
 
+/// The MSI of the shipped app runs these modes as LocalSystem and waits for them.
+/// A window would open where nobody can see or close it.
+fn is_installer_call(argument: &str) -> bool {
+  argument.starts_with("--external-component-")
+}
+
 fn default_data_directory() -> Option<PathBuf> {
   let from = |name| std::env::var_os(name).map(PathBuf::from);
   let base = if cfg!(windows) {
@@ -173,6 +179,12 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
 fn main() -> Result<(), String> {
   let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
   tracing_subscriber::fmt().with_env_filter(filter).init();
+  if std::env::args()
+    .skip(1)
+    .any(|argument| is_installer_call(&argument))
+  {
+    return Err("setting up external components is not part of this version".to_owned());
+  }
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
@@ -297,6 +309,12 @@ mod tests {
 
   fn arguments(list: &[&str]) -> Result<Options, String> {
     parse(list.iter().map(|argument| (*argument).to_owned()))
+  }
+
+  #[test]
+  fn installer_calls_are_recognized() {
+    assert!(is_installer_call("--external-component-refresh"));
+    assert!(!is_installer_call("--demo"));
   }
 
   #[test]

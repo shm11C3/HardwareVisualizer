@@ -43,7 +43,7 @@ Only Windows has been tried so far.
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. The live charts move at a constant speed, two seconds behind the numbers. With
-animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens.
+animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
 ## Layout
 
