@@ -48,7 +48,7 @@ const APP_USAGE_COVERAGE: f64 = 0.95;
 /// rows.
 const APP_PROCESS_LIMIT: usize = 1000;
 /// Memory gets a lower bound: every process holds some, so covering most of it
-/// would archive nearly the whole app each minute. Its sum is an "at least".
+/// would archive nearly the whole app each minute.
 const APP_MEMORY_PROCESS_LIMIT: usize = 5;
 const PROCESS_HISTORY_BUFFER: usize = 60;
 
@@ -73,7 +73,7 @@ impl ProcessRankingMetric {
   fn usage(self, candidate: &ProcessCandidate) -> f64 {
     match self {
       Self::Cpu => f64::from(candidate.stat.cpu_usage),
-      Self::Memory => f64::from(candidate.stat.memory_usage),
+      Self::Memory => f64::from(candidate.minute_memory_kb),
       Self::Gpu => candidate
         .gpu
         .map_or(0.0, |gpu| gpu.average * gpu.covered_seconds),
@@ -943,8 +943,8 @@ impl ArchiveTracker {
         // otherwise the short-lived processes of a build add up to more CPU
         // than the machine has.
         let cpu_avg = acc.cpu_history.iter().sum::<f32>() / snapshots;
-        let mem_avg =
-          acc.memory_kb_history.iter().sum::<f32>() / acc.memory_kb_history.len() as f32;
+        let memory_kb_sum = acc.memory_kb_history.iter().sum::<f32>();
+        let mem_avg = memory_kb_sum / acc.memory_kb_history.len() as f32;
         let gpu = acc
           .gpu_usage
           .average_percent()
@@ -963,6 +963,7 @@ impl ArchiveTracker {
             memory_usage: mem_avg.round() as i32,
             execution_sec: archived_execution_sec(acc.run_time_secs),
           },
+          minute_memory_kb: memory_kb_sum / snapshots,
           gpu,
         })
       })
@@ -1091,6 +1092,10 @@ struct ProcessGpuMinute {
 #[derive(Debug, Clone, PartialEq)]
 struct ProcessCandidate {
   stat: ProcessStatData,
+  /// Memory averaged over the whole minute, for ranking only. The stored
+  /// average covers the time the process ran, and would count processes that
+  /// ran one after another as if they had run together.
+  minute_memory_kb: f32,
   /// `None` when no GPU reading covered the process this minute; never a
   /// stand-in for 0.
   gpu: Option<ProcessGpuMinute>,
@@ -2236,6 +2241,25 @@ mod tests {
     let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
     pids.sort_unstable();
     assert_eq!(pids, [87, 88, 89, 90, 91], "the five largest");
+  }
+
+  #[test]
+  fn processes_that_ran_one_after_another_do_not_add_up_their_memory() {
+    // Five apps hold 200 MB all minute. A sixth starts a new 50 MB process
+    // every second, so it never holds more than 50 MB.
+    let mut t = ArchiveTracker::new();
+    for second in 0..PROCESS_HISTORY_BUFFER as u32 {
+      let mut processes: Vec<_> = (1..=5)
+        .map(|pid| app_sample(pid, &format!("steady{pid}"), 0.0, 200_000.0))
+        .collect();
+      processes.push(app_sample(100 + second, "helper", 0.0, 50_000.0));
+      t.ingest(snapshot_with(processes));
+    }
+
+    let rows = t.collect_process_rows();
+    let mut pids: Vec<_> = rows.stats.iter().map(|stat| stat.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [1, 2, 3, 4, 5]);
   }
 
   #[test]
