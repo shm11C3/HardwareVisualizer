@@ -10,9 +10,9 @@ and the app can switch to that website URL when it exists.
 Temporary in-app detail links:
 
 - PawnIO:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md#pawnio`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md#pawnio`
 - smartctl:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md#smartctl`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md#smartctl`
 
 HardwareVisualizer can collect many hardware signals without optional external
 components. Some deeper sensor paths depend on tools or drivers that are

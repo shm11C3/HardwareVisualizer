@@ -7,9 +7,9 @@
 暫定的なアプリ内詳細リンク:
 
 - PawnIO:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.ja.md#pawnio`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.ja.md#pawnio`
 - smartctl:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.ja.md#smartctl`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.ja.md#smartctl`
 
 HardwareVisualizer は、多くのハードウェア情報を任意の外部コンポーネントなしで取得できます。一部のより深いセンサー経路では、別途インストールされるツールやドライバーに依存します。HardwareVisualizer は、それらのコンポーネントを自動でインストール、同梱、有効化することはありません。Windows では、設定画面から求めた場合に限り External Component Setup が PawnIO をインストールできます。[HardwareVisualizer から PawnIO をインストールする](#hardwarevisualizer-から-pawnio-をインストールする) を参照してください。
 

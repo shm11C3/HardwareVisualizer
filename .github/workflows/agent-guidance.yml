@@ -35,6 +35,7 @@ on:
   push:
     branches:
       - develop
+      - main
     paths:
       - "**/AGENTS.md"
       - "CLAUDE.md"

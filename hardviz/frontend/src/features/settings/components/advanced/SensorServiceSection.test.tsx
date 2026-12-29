@@ -97,7 +97,7 @@ describe("SensorServiceSection", () => {
       }),
     );
     expect(mocks.open).toHaveBeenCalledWith(
-      "https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md#windows-sensor-service",
+      "https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md#windows-sensor-service",
     );
   });
 

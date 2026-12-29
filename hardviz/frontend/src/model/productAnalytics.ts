@@ -28,7 +28,7 @@ export const needsConsent = ({
   (consent === "granted" && consentVersion < currentConsentVersion);
 
 const REPO_URL = "https://github.com/shm11c3/HardwareVisualizer";
-const DOC_BASE = `${REPO_URL}/blob/develop/docs/user`;
+const DOC_BASE = `${REPO_URL}/blob/v1.x/docs/user`;
 
 export type ProductAnalyticsLinkKey =
   "dataContract" | "privacyNotice" | "clientSource" | "serviceSource";
@@ -50,7 +50,7 @@ export const productAnalyticsLinks = (
   return {
     privacyNotice: page,
     dataContract: ja ? page : `${page}#contract-version-2`,
-    clientSource: `${REPO_URL}/tree/develop/hardviz/app/src/analytics`,
+    clientSource: `${REPO_URL}/tree/v1.x/hardviz/app/src/analytics`,
     serviceSource: "https://github.com/shm11c3/hardviz-product-analytics",
   };
 };
