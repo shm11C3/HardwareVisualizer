@@ -58,3 +58,4 @@ ADR status describes decision maturity, not implementation or release status.
 - [0035 Performance Analysis as a Sidebar Destination](0035-performance-analysis-destination.md)
 - [0036 Performance Capture in the Windows Sensor Service](0036-performance-capture-in-the-sensor-service.md)
 - [0037 Group App Code by Feature](0037-group-app-code-by-feature.md)
+- [0039 HardvizAPI and a Local MCP Server](0039-hardviz-api-and-local-mcp-server.md)

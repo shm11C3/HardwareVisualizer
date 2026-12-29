@@ -306,6 +306,20 @@ _Avoid_: Auto-install, bundled driver, dependency bootstrap, silent install, fir
 The maintenance step that replaces files of an already installed external component that match an older upstream release with the pinned release, and changes nothing else. See ADR 0026 for when it runs.
 _Avoid_: Auto-update, driver update, silent setup, module sync
 
+### External Access
+
+**External Access**:
+The Application Preference that lets other programs of the same operating-system user read HardwareVisualizer's data through HardvizAPI. It is off by default and planned. See ADR 0039.
+_Avoid_: remote access, sharing, sync, cloud connection
+
+**HardvizAPI**:
+The planned read-only contract through which other local programs query readings, history and analysis from the running application. It does not depend on MCP.
+_Avoid_: REST API, MCP server, web API, SDK
+
+**MCP Server**:
+The planned mode of the HardwareVisualizer executable that an AI client starts to reach HardvizAPI over the Model Context Protocol. It holds no data.
+_Avoid_: HardvizAPI, AI assistant, agent, plugin
+
 ### Product Analytics
 
 **Product Analytics**:
