@@ -3,8 +3,8 @@
 | Field | Value |
 | --- | --- |
 | Revision | 1 |
-| Status | Implementation-ready (rev 1) |
-| Scope | Experimental, read-only coolant temperature, pump RPM and, where the cooler reports it, fan RPM on Windows for the NZXT Kraken X42, X52, X62, X72 (`1E71:170E`), X53, X63, X73 (`1E71:2007`, `1E71:2014`), Z53, Z63, Z73 (`1E71:3008`), 2023 (`1E71:300E`), 2024 Elite RGB (`1E71:3012`) and 2024 Plus (`1E71:3014`). The application opens the HID collection with a shared read-only handle and sends nothing. Duty, firmware version, lighting, LCD, every output or feature report, the Kraken 2023 Elite (`1E71:300C`, own document) and Linux are out of scope. |
+| Status | Draft — not implementation-ready |
+| Scope | Disabled candidates for Experimental, read-only coolant temperature, pump RPM and, where the cooler reports it, fan RPM on Windows for the NZXT Kraken X42, X52, X62, X72 (`1E71:170E`), X53, X63, X73 (`1E71:2007`, `1E71:2014`), Z53, Z63, Z73 (`1E71:3008`), 2023 (`1E71:300E`), 2024 Elite RGB (`1E71:3012`) and 2024 Plus (`1E71:3014`). The application opens the HID collection with a shared read-only handle and sends nothing. Duty, firmware version, lighting, LCD, every output or feature report, the Kraken 2023 Elite (`1E71:300C`, own document) and Linux are out of scope. This document authorizes no Windows read: Open question 1 blocks every identity. |
 | Issue phase | [#2527](https://github.com/shm11C3/HardwareVisualizer/issues/2527) (parent [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510)) |
 
 This document extends the passive read of the
@@ -31,14 +31,15 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | S4 | [Kraken 2023 Elite Windows HID specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, with its local evidence E1 | Hardware observation on `1E71:300C` with CAM 4.76.9: CAM shares reading, a second reader receives the reports, CAM keeps working, byte 1 is `0x02`. Its one collection declares the input report ID `0x75` in its capability arrays. Not evidence for another identity |
 | S5 | [Passive Windows HID specification for Aqua Computer and ARCTIC](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooling-devices-passive-windows-hid.md) revision 1, section Read procedure, and Source S9 there | Repository procedure reused here, with the clock that counts sleep (`GetTickCount64`, primary there) |
 | S6 | Microsoft Learn, [`HidP_GetValueCaps`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getvaluecaps), [`HidP_GetButtonCaps`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getbuttoncaps), [`HIDP_VALUE_CAPS`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_value_caps) and [`HIDP_BUTTON_CAPS`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_button_caps), read from the MicrosoftDocs source on 2026-12-29 | Primary: the capability arrays of a collection, taken from its preparsed data, name the report ID of the HID report that contains each usage |
+| S7 | Microsoft Learn, [Standard USB identifiers](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/standard-usb-identifiers), sections Single-interface and Multiple-interface USB devices, page dated 2024-11-05, read from the MicrosoftDocs source on 2026-12-29 | Primary: each interface of a composite device has its own device ID with `&MI_z(2)`; the device itself has none |
 
 ## Detection
 
 | Condition | Gate kind | Source |
 | --- | --- | --- |
 | A present HID device interface whose `HidD_GetAttributes`, on a zero-access handle, reports an identity of the next table | mechanism: selects the report layout | S1, S2, S3 |
-| On that handle, `HidP_GetValueCaps` or `HidP_GetButtonCaps` for `HidP_Input` lists the `ReportID` of the layout: `0x04` for A, `0x75` for B | mechanism: the collection carries the status report, see Status report | S6; report IDs S1, S2, S3; observed on `1E71:300C` (S4) |
-| Exactly one collection of that device passes the row above, whatever its report length. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S5 |
+| On that handle, `HidP_GetValueCaps` or `HidP_GetButtonCaps` for `HidP_Input` lists the `ReportID` of the layout: `0x04` for A, `0x75` for B | mechanism: the collection declares the report ID of the status report. This does not prove that it carries that report (Open question 1) | S6; report IDs S1, S2, S3; observed on `1E71:300C` (S4) |
+| Exactly one collection of that device passes the row above, whatever its report length. Collections belong to one device when `CM_Get_Parent` leads from them to the same USB device instance: follow parents from the collection, and past every instance ID that contains `&MI_`, to the first `USB\VID_…&PID_…` instance without `&MI_` | mechanism: the status collection is not ambiguous, also on a composite device with several HID interfaces | S5 (procedure), S7 |
 | For that collection, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum of that identity | mechanism: the collection can carry the status report | S1, S2 |
 | `CreateFile` with the access and sharing of Read procedure step 2 succeeds | mechanism: other programs share reading | S1, S4 |
 | A completed read returns `InputReportByteLength` bytes and starts with the status prefix of the layout | mechanism: the status report; every other report is ignored | S1, S2, S3, S4 |
@@ -46,15 +47,15 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | Each decoded value is in the range of the Read procedure | mechanism (plausibility), per channel | [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 Usage page and usage are not gates, because no source records them for
-these coolers (Open question 2). Model, firmware, serial number and CAM
+these coolers (Open question 1). Model, firmware, serial number and CAM
 version never gate.
 
 | Scope | Layout, minimum length | Reports arrive | Status | Default enablement |
 | --- | --- | --- | --- | --- |
-| X42, X52, X62, X72 `1E71:170E` | A, 7 | On their own, twice a second | Lead-only S1: prefix, offsets, cadence. No Windows observation. | Experimental |
-| X53, X63, X73 `1E71:2007`, `1E71:2014` | B, 20 | On their own after host initialization | Lead-only S2, S3: prefix, offsets, fault encoding, need for initialization. No Windows observation through this application. | Experimental |
-| Z53, Z63, Z73 `1E71:3008`; 2023 `1E71:300E`; 2024 Elite RGB `1E71:3012` | B with fan, 25 | Only as answers to a host request | Lead-only S2, S3: prefix, offsets, fault encoding, need for a request. S4 observed the same behavior on `1E71:300C` only. | Experimental |
-| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone: offsets, fault encoding and need for a request. The prefix is assumed from the other layout B coolers. No captured report (Open question 5). The Linux driver does not list this identity. | Experimental |
+| X42, X52, X62, X72 `1E71:170E` | A, 7 | On their own, twice a second | Lead-only S1: prefix, offsets, cadence. No Windows observation. | Disabled candidate |
+| X53, X63, X73 `1E71:2007`, `1E71:2014` | B, 20 | On their own after host initialization | Lead-only S2, S3: prefix, offsets, fault encoding, need for initialization. No Windows observation through this application. | Disabled candidate |
+| Z53, Z63, Z73 `1E71:3008`; 2023 `1E71:300E`; 2024 Elite RGB `1E71:3012` | B with fan, 25 | Only as answers to a host request | Lead-only S2, S3: prefix, offsets, fault encoding, need for a request. S4 observed the same behavior on `1E71:300C` only. | Disabled candidate |
+| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone: offsets, fault encoding and need for a request. The prefix is assumed from the other layout B coolers. No captured report (Open question 5). The Linux driver does not list this identity. | Disabled candidate |
 | 2023 Elite `1E71:300C` | — | — | Owned by S4. Not changed here. | Not this document |
 | Kraken M22, GRID+ V3, Smart Device, RGB controllers, other `1E71` identities | — | — | No cooling status report, or reports that need state-changing requests (S1). | Unsupported |
 | Any output or feature report, `HidD_GetInputReport`, `HidD_FlushQueue`, a handle with write access, or a non-HID interface | — | — | Not needed for the readings. | Unsupported |
@@ -78,7 +79,7 @@ Offsets are decimal and count from the report ID at byte 0.
   usage, and decode every report with this ID and the minimum length as
   the status report (S1, S2; lead-only). This supports the report ID
   gate, but does not prove that no other collection uses the same ID
-  (Open question 2).
+  (Open question 1).
 - For `1E71:3014`, which the Linux driver does not list, liquidctl
   requests the status like the 2023 and reads it at the same offsets, but
   checks no prefix (S3). The prefix is taken from the other coolers of
@@ -99,7 +100,7 @@ Offsets are decimal and count from the report ID at byte 0.
 
 1. Enumerate present HID interfaces and apply the identity, report
    ID, uniqueness and length gates, in this order, on zero-access handles
-   only. Group collections by parent device instance. Readings of two
+   only. Group collections by USB device instance, as in Detection. Readings of two
    coolers are never merged.
 2. Open the collection with `GENERIC_READ` only, share mode
    `FILE_SHARE_READ | FILE_SHARE_WRITE`, `OPEN_EXISTING` and
@@ -141,7 +142,7 @@ time bounds. The clock and the kept issue time are those of S5.
   4.76.9 opened the collection with sharing, and a held read-only handle
   did not disturb it (S4). CAM is one program for all these coolers, so
   the same behavior is expected, but it was not observed on them (Open
-  question 1).
+  question 2).
 - The application shares read and write, so it blocks only a program that
   asks for exclusive access. If CAM holds the cooler exclusively, step 3
   applies.
@@ -152,7 +153,7 @@ time bounds. The clock and the kept issue time are those of S5.
 - If CAM asked for exclusive access to a streaming cooler while the
   application holds it, CAM would fail to connect until the readings are
   no longer requested. What pump and fan duty the cooler then keeps is
-  not known (Open question 1).
+  not known (Open question 2).
 - Reports requested by other tools, such as liquidctl, are used like
   CAM's.
 
@@ -191,15 +192,32 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 | Report accepted, then the PC sleeps for one hour and resumes | The set is not published after resume. |
 | `170E` collection with input report length 6; `2014` with 19; `3008` with 24 | Not opened. |
 | `170E` collection whose input capabilities list only report ID `0x75`; `2014` or `3008` that lists only `0x11` | Not opened. |
-| Two collections with the same parent device instance, only one declares the status report ID | That one is opened if it passes the length gate. |
-| Two collections with the same parent device instance declare the status report ID, one of them too short | Neither is opened; the cooler is Unavailable. |
+| Two collections of one USB device instance, only one declares the status report ID | That one is opened if it passes the length gate. |
+| Two collections of one USB device instance declare the status report ID, one of them too short | Neither is opened; the cooler is Unavailable. |
+| Composite cooler: interfaces `MI_00` and `MI_01` each have a collection that declares the status report ID | Same USB device instance, so neither is opened; the cooler is Unavailable. |
+| Two coolers of one identity, each with one collection that declares the status report ID | Different USB device instances; both are opened and stay separate. |
 | `CreateFile` fails with a sharing violation | Unavailable; no other access mode; no retry before 30 s. |
 | Readings stop being requested | Read cancelled and handle closed. |
 | `1E71:300C`, `1E71:1715`, `1E71:2012` | Not opened by this scope. |
 
 ## Open questions
 
-1. Non-blocking for #2527: the scope is Experimental, shares read and write, never sends anything, and CAM shared the one cooler that was observed (S4).
+1. Blocking for every identity of this document.
+   No evidence shows that the selected collection is the one that carries
+   the status report. Interface layout, collection count, usage page,
+   usage and report lengths on Windows are not recorded for these
+   identities. The gates reject two collections of one cooler that
+   declare the status report ID. If the status collection is not
+   enumerated and another collection declares the same ID, that one is
+   selected, and its reports would be published when they also have the
+   status prefix and plausible values. No source reports such a
+   collection, and none excludes it.
+   To resolve: for one cooler of a generation, list every HID collection
+   with its device instance path, usage page, usage, report lengths and
+   declared input report IDs, and capture status reports from the
+   collection that declares the ID. That settles the generation and adds
+   a usage gate. No device write is needed.
+2. Non-blocking for #2527: the scope is Experimental, shares read and write, never sends anything, and CAM shared the one cooler that was observed (S4).
    Whether CAM shares these coolers too was not observed. The exposure is
    a CAM that asks for exclusive access and starts after the application.
    On X42–X72 and initialized X53–X73 it lasts as long as readings are
@@ -210,14 +228,6 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    after a cold power-on CAM may not have applied one yet. A handle
    listing and a start of CAM after the application would settle it per
    generation.
-2. Non-blocking for #2527: the scope is Experimental and only reads, and a wrong collection is accepted only in the case described here.
-   Usage page, usage, collection count and report length on Windows are
-   not recorded for these identities. The report ID gate selects the
-   wrong collection only if the status collection is not enumerated while
-   another collection of the same cooler declares the same report ID. Its
-   reports would also need the status prefix and plausible values. No
-   source reports such a collection, and none excludes it. One capability
-   capture per cooler would settle it and add a usage gate.
 3. Non-blocking for #2527: both observed values of byte 1 are accepted and every other value is ignored.
    What byte 1 means, and which value each generation sends to CAM, is not
    recorded.
@@ -232,4 +242,4 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 
 | Revision | Date | Change |
 | --- | --- | --- |
-| 1 | 2026-12-29 | Initial version, implementation-ready for the seven Experimental identities above. |
+| 1 | 2026-12-29 | Initial version, Draft. Records Disabled candidates for the identities above, blocked by Open question 1. |
