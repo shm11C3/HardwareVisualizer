@@ -100,10 +100,14 @@ fields are unsigned 16-bit big-endian (S1); ARCTIC fields are unsigned
    `InputReportByteLength` bytes. Issue the next one when it completes.
    Make no other call that reaches the device or its report queue.
 5. Take `GetTickCount64` just before issuing the read (I) and just after
-   its completion (P). It also counts sleep (S9). Accept a report that passes the gates
-   only when P − I is at least 50 ms and at most 3 s. Its receive time is
-   I. Ignore any other report. A report that completes at once may have
-   waited in the queue (S6).
+   its completion (P). It also counts sleep (S9). Accept a report that
+   passes the gates only when P − I is at least 50 ms and at most 3 s.
+   Its receive time is I. Ignore any other report. A report that
+   completes at once may have waited in the queue (S6).
+   When a read completes with P − I in that range but its report ID is
+   not `0x01`, keep its I for the next read instead of taking a new one.
+   The queue was empty after that I, so every later report is newer. In
+   all other cases the next read takes a new I.
 6. Decode the accepted report into one set that replaces the previous
    set:
    - Temperature: `0x7FFF` is Unavailable. Otherwise divide by 100.
@@ -123,7 +127,7 @@ fields are unsigned 16-bit big-endian (S1); ARCTIC fields are unsigned
 
 The time bounds, retry delay and value ranges are product policy. They
 equal those of S6, whose reports also arrive once a second. The clock
-differs from S6, whose clock stops during sleep.
+and the kept issue time differ from S6.
 
 ## Coexistence
 
@@ -137,7 +141,8 @@ differs from S6, whose clock stops during sleep.
   aquasuite could lose the device (Open question 1).
 - LibreHardwareMonitor, FanControl and SignalRGB can write ARCTIC duty
   values (S5). The acknowledgement report that follows has another report
-  ID and is ignored.
+  ID and is ignored. It does not make the next status report look queued
+  (step 5).
 - The freeze in S7 is why every read is overlapped and cancellable.
 
 ## Safety notes
@@ -163,6 +168,8 @@ reports arrive 1 s after the read was issued.
 | farbwerk 360, all four inputs `7F FF` | Four temperatures Unavailable, not 0. |
 | ARCTIC, 32 bytes, 11–12 `37 03`, 29–30 `00 00` | Fan 1 823 RPM Active, fan 10 Inactive. |
 | ARCTIC report with byte 0 `0x02` | Ignored; the previous set ages from its own receive time. |
+| ARCTIC read issued at 1.0 s; report `0x02` at 1.97 s; status report at 2.0 s | The status report is accepted with receive time 1.0 s. |
+| Report `0x02` completes 5 ms after its read was issued; status report 10 ms later | Both ignored; the second read had its own issue time. |
 | Temperature field `30 D4`, then `30 D5` | 125.0 °C, then omitted. |
 | D5 NEXT collection with input report length 117, or ARCTIC with 33 | Not opened. |
 | Two collections with the same parent device instance pass the length gate | Neither is opened; the device is Unavailable. |
