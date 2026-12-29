@@ -30,6 +30,12 @@ unsafe extern "C" {
 }
 
 use crate::models::PowerDraw;
+use crate::providers::cpu_clock::fastest_core_mhz;
+
+const GPU_STATS: &str = "GPU Stats";
+const GPU_PERFORMANCE_STATES: &str = "GPU Performance States";
+const CPU_STATS: &str = "CPU Stats";
+const CPU_CORE_PERFORMANCE_STATES: &str = "CPU Core Performance States";
 
 pub type WithError<T> = Result<T, Box<dyn std::error::Error>>;
 pub type CVoidRef = *const std::ffi::c_void;
@@ -166,13 +172,14 @@ fn copy_channels(group: &str, subgroup: Option<&str>) -> Option<CFDictionaryRef>
 }
 
 fn build_channels() -> WithError<CFMutableDictionaryRef> {
-  let gpu = copy_channels("GPU Stats", Some("GPU Performance States"));
-  #[cfg(target_arch = "aarch64")]
-  let energy = copy_channels("Energy Model", None);
-  #[cfg(not(target_arch = "aarch64"))]
-  let energy = None;
-  let base = gpu
-    .or(energy)
+  let mut groups = vec![copy_channels(GPU_STATS, Some(GPU_PERFORMANCE_STATES))];
+  if cfg!(target_arch = "aarch64") {
+    groups.push(copy_channels("Energy Model", None));
+    groups.push(copy_channels(CPU_STATS, Some(CPU_CORE_PERFORMANCE_STATES)));
+  }
+  let mut groups = groups.into_iter().flatten();
+  let base = groups
+    .next()
     .ok_or("IOReport channel groups are unavailable")?;
 
   unsafe {
@@ -184,13 +191,13 @@ fn build_channels() -> WithError<CFMutableDictionaryRef> {
     );
     CFRelease(base as _);
     if chan.is_null() {
-      if let Some(extra) = if gpu.is_some() { energy } else { gpu } {
+      for extra in groups {
         CFRelease(extra as _);
       }
       return Err("CFDictionaryCreateMutableCopy returned null".into());
     }
 
-    if let Some(extra) = if gpu.is_some() { energy } else { gpu } {
+    for extra in groups {
       IOReportMergeChannels(chan as _, extra, null());
       CFRelease(extra as _);
     }
@@ -231,12 +238,16 @@ pub struct GpuUsageIOReport {
   /// GPU DVFS frequencies for active P-states (P1, P2, …, PN) in MHz.
   /// Empty if the frequency table could not be read from PMGR.
   gpu_freqs: Vec<u32>,
+  cpu_clocks: CpuClockTables,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct IOReportSample {
   pub gpu_usage: Option<f32>,
   pub power: PowerDraw,
+  /// The clock of the fastest core, averaged over its active time since the
+  /// previous sample.
+  pub cpu_fastest_core_clock_mhz: Option<u32>,
 }
 
 impl GpuUsageIOReport {
@@ -268,6 +279,7 @@ impl GpuUsageIOReport {
       chan,
       prev: None,
       gpu_freqs,
+      cpu_clocks: CpuClockTables::read(),
     })
   }
 
@@ -315,8 +327,14 @@ impl GpuUsageIOReport {
     let elapsed = next.1.duration_since(prev.1).as_secs_f64();
     let gpu_usage = compute_gpu_usage_from_delta(delta, &self.gpu_freqs).ok();
     let power = compute_power_from_delta(delta, elapsed);
+    let cpu_fastest_core_clock_mhz =
+      compute_cpu_clock_from_delta(delta, &self.cpu_clocks);
     unsafe { CFRelease(delta as _) };
-    Ok(IOReportSample { gpu_usage, power })
+    Ok(IOReportSample {
+      gpu_usage,
+      power,
+      cpu_fastest_core_clock_mhz,
+    })
   }
 }
 
@@ -425,10 +443,10 @@ fn compute_gpu_usage_from_delta(
       continue;
     };
 
-    if get_group(item) != "GPU Stats" {
+    if get_group(item) != GPU_STATS {
       continue;
     }
-    if get_subgroup(item) != "GPU Performance States" {
+    if get_subgroup(item) != GPU_PERFORMANCE_STATES {
       continue;
     }
     if get_channel(item) != "GPUPH" {
@@ -512,6 +530,106 @@ fn compute_usage_unweighted(resid: &[(String, i64)]) -> WithError<f32> {
   }
   let usage = ((total - idle) as f32) / (total as f32);
   Ok(usage.clamp(0.0, 1.0))
+}
+
+/// The clock of each performance state in MHz, slowest first, for each kind of
+/// core. A table that could not be read is empty.
+#[derive(Default)]
+struct CpuClockTables {
+  efficiency: Vec<f64>,
+  performance: Vec<f64>,
+}
+
+impl CpuClockTables {
+  fn read() -> Self {
+    let table = |property| {
+      super::iokit_info::read_pmgr_dvfs_table(property)
+        .map(|raw| cpu_clocks_mhz(&raw))
+        .unwrap_or_default()
+    };
+    Self {
+      efficiency: table("voltage-states1-sram"),
+      performance: table("voltage-states5-sram"),
+    }
+  }
+
+  /// The table for one core, from its channel name such as `ECPU000`, or
+  /// `DIE_1_PCPU000` on a chip with several dies.
+  fn for_channel(&self, channel: &str) -> Option<&[f64]> {
+    if channel.contains("ECPU") {
+      Some(&self.efficiency)
+    } else if channel.contains("PCPU") {
+      Some(&self.performance)
+    } else {
+      None
+    }
+  }
+}
+
+/// Convert a raw table to MHz. Older chips list Hz and newer ones kHz; no CPU
+/// clock reaches 100 GHz in kHz or stays below 100 MHz in Hz, so the size of
+/// the value tells the unit.
+fn cpu_clocks_mhz(raw: &[u32]) -> Vec<f64> {
+  raw
+    .iter()
+    .map(|&clock| {
+      let per_mhz = if clock >= 100_000_000 { 1e6 } else { 1e3 };
+      f64::from(clock) / per_mhz
+    })
+    .collect()
+}
+
+fn compute_cpu_clock_from_delta(
+  delta: CFDictionaryRef,
+  tables: &CpuClockTables,
+) -> Option<u32> {
+  let arr = dict_get_array(delta, "IOReportChannels")?;
+  let mut cores = Vec::new();
+  for i in 0..unsafe { CFArrayGetCount(arr) } {
+    let Some(item) = array_get_dict(arr, i) else {
+      continue;
+    };
+    if get_group(item) == CPU_STATS && get_subgroup(item) == CPU_CORE_PERFORMANCE_STATES {
+      cores.push((get_channel(item), get_residencies(item)));
+    }
+  }
+  fastest_core_clock_mhz(&cores, tables)
+}
+
+/// The clock of the fastest core that ran during the interval.
+///
+/// One core that no table fits leaves the whole CPU without a clock: that core
+/// may be the fastest one, and the others would then pass for it.
+fn fastest_core_clock_mhz(
+  cores: &[(String, Vec<(String, i64)>)],
+  tables: &CpuClockTables,
+) -> Option<u32> {
+  let clocks = cores
+    .iter()
+    .map(|(channel, residencies)| {
+      active_core_clock_mhz(residencies, tables.for_channel(channel)?)
+    })
+    .collect::<Option<Vec<_>>>()?;
+  fastest_core_mhz(clocks)
+}
+
+/// The average clock of one core over the time it was active, 0 when it never
+/// was. `None` when `table` does not list exactly the active states.
+fn active_core_clock_mhz(residencies: &[(String, i64)], table: &[f64]) -> Option<f64> {
+  let active: Vec<f64> = residencies
+    .iter()
+    .filter(|(name, _)| !is_idle_state(name))
+    .map(|&(_, residency)| residency.max(0) as f64)
+    .collect();
+  if active.is_empty() || active.len() != table.len() {
+    return None;
+  }
+  let total: f64 = active.iter().sum();
+  if total <= 0.0 {
+    return Some(0.0);
+  }
+  let weighted: f64 = active.iter().zip(table).map(|(time, mhz)| time * mhz).sum();
+  Some(weighted / total)
 }
 
 fn is_idle_state(name: &str) -> bool {
@@ -681,5 +799,84 @@ mod tests {
     let freqs = vec![2000];
     let usage = compute_usage_freq_weighted(&resid, &freqs).unwrap();
     assert!(usage <= 1.0, "usage={usage}");
+  }
+
+  // ── CPU clock ──
+
+  fn core(channel: &str, residencies: [i64; 4]) -> (String, Vec<(String, i64)>) {
+    let states = ["IDLE", "DOWN", "V0P1", "V1P0"];
+    (
+      channel.to_owned(),
+      states
+        .into_iter()
+        .map(String::from)
+        .zip(residencies)
+        .collect(),
+    )
+  }
+
+  fn clock_tables() -> CpuClockTables {
+    CpuClockTables {
+      efficiency: vec![600.0, 2_000.0],
+      performance: vec![1_000.0, 3_000.0],
+    }
+  }
+
+  #[test]
+  fn cpu_clock_tables_are_read_in_hz_and_in_khz() {
+    assert_eq!(
+      cpu_clocks_mhz(&[600_000_000, 3_204_000_000]),
+      [600.0, 3_204.0]
+    );
+    assert_eq!(cpu_clocks_mhz(&[1_020_000, 4_512_000]), [1_020.0, 4_512.0]);
+  }
+
+  #[test]
+  fn cpu_clock_is_the_fastest_core_over_its_active_time() {
+    let cores = [
+      core("ECPU000", [0, 0, 0, 100]),
+      core("PCPU000", [900, 0, 25, 75]),
+      core("PCPU010", [500, 500, 0, 0]),
+    ];
+    assert_eq!(fastest_core_clock_mhz(&cores, &clock_tables()), Some(2_500));
+  }
+
+  #[test]
+  fn a_core_no_table_fits_leaves_the_cpu_without_a_clock() {
+    let efficiency = core("ECPU000", [0, 0, 0, 100]);
+    let unknown = [efficiency.clone(), core("XCPU000", [0, 0, 0, 100])];
+    assert_eq!(fastest_core_clock_mhz(&unknown, &clock_tables()), None);
+
+    let other_length = [efficiency, core("PCPU000", [0, 0, 0, 100])];
+    let tables = CpuClockTables {
+      performance: vec![1_000.0, 2_000.0, 3_000.0],
+      ..clock_tables()
+    };
+    assert_eq!(fastest_core_clock_mhz(&other_length, &tables), None);
+  }
+
+  #[test]
+  fn a_cpu_without_core_channels_has_no_clock() {
+    assert_eq!(fastest_core_clock_mhz(&[], &clock_tables()), None);
+  }
+
+  /// Needs an Apple Silicon Mac: a virtual machine has no core channels.
+  /// Prints what the clock is made of, to compare with `powermetrics`.
+  #[test]
+  #[ignore = "reads the real CPU clock"]
+  fn live_cpu_clock() {
+    let tables = CpuClockTables::read();
+    println!("efficiency: {:?}", tables.efficiency);
+    println!("performance: {:?}", tables.performance);
+    let mut sampler = GpuUsageIOReport::new().unwrap();
+    sampler.sample().unwrap();
+    let mut readings = Vec::new();
+    for _ in 0..20 {
+      std::thread::sleep(std::time::Duration::from_secs(1));
+      let clock = sampler.sample().unwrap().cpu_fastest_core_clock_mhz;
+      println!("{clock:?} MHz");
+      readings.extend(clock);
+    }
+    assert!(!readings.is_empty());
   }
 }

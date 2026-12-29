@@ -106,6 +106,10 @@ impl SuperIoPlatform for MacOSPlatform {
 
 #[async_trait]
 impl SensorPlatform for MacOSPlatform {
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    crate::providers::macos::gpu::read_cpu_fastest_core_clock_mhz_cached()
+  }
+
   fn sample_temperatures(&self) -> crate::models::TemperatureSample {
     crate::models::TemperatureSample::unsupported(
       "CPU and named sensor temperature sampling is not implemented for MacOSPlatform",

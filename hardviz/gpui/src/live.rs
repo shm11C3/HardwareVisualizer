@@ -486,6 +486,7 @@ mod tests {
       gpus,
       power_draw: PowerDraw::default(),
       cpu_power_support: SensorSupport::Unknown,
+      cpu_fastest_core_clock_mhz: None,
       processes: Vec::new(),
       process_gpu_collected_seconds: 0.,
       cpu_temperature: None,

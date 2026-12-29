@@ -110,7 +110,9 @@ Cross-platform providers:
 - `sysinfo_provider.rs` reads CPU and storage facts through `sysinfo`. The
   collector refreshes live CPU usage, memory, and process data on its periodic
   loop; the provider refreshes CPU frequency on demand when CPU hardware facts
-  are requested.
+  are requested. That value can be static; the live CPU clock in
+  `MetricsSnapshot` comes from the platform providers below, and
+  `cpu_clock.rs` picks the fastest core for all of them.
 - `smartctl.rs` wraps the external `smartctl` command and parses SMART data.
 
 Windows providers:
@@ -122,7 +124,8 @@ Windows providers:
   the driver's NVML library, with a bounded wait. `nvml_clock_limits.rs` holds
   the meaning of the reason bits for the Windows and Linux providers.
 - `windows/adl_provider.rs` reads AMD GPU sensors through AMD ADL.
-- `windows/pdh_provider.rs` reads GPU engine utilization through PDH.
+- `windows/pdh_provider.rs` reads GPU engine utilization and the live
+  CPU clock through PDH.
 - `windows/directx.rs` reads DXGI adapter data.
 - `windows/setupdi_provider.rs` enumerates display adapters and PCI BDF
   addresses through SetupDi.
@@ -132,6 +135,7 @@ Windows providers:
 Linux providers:
 
 - `linux/procfs.rs` reads procfs data such as memory facts.
+- `linux/cpufreq_sysfs.rs` reads the live CPU clock from the CPUFreq policies.
 - `linux/net_sys.rs` reads network interface facts from Linux system files and
   commands.
 - `linux/drm_sys.rs`, `linux/hwmon.rs`, `linux/kernel.rs`, and
@@ -148,7 +152,8 @@ macOS providers:
 - `macos/sysctl.rs` reads low-level values through `sysctlbyname`.
 - `macos/system_profiler_displays.rs` and
   `macos/system_profiler_memory.rs` parse `system_profiler` JSON output.
-- `macos/gpu.rs` and `macos/gpu_info.rs` read GPU usage and adapter facts.
+- `macos/gpu.rs` and `macos/gpu_info.rs` read GPU usage and adapter facts. The
+  IOReport sampler behind `gpu.rs` also reads power and the live CPU clock.
 - `macos/net_sys.rs` reads network interface facts from macOS OS APIs.
 - `macos/smart.rs` reads SMART data through `smartctl`, including diskutil
   candidate fallback.

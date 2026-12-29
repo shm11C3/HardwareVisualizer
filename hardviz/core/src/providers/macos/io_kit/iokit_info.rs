@@ -478,6 +478,13 @@ fn cfdata_to_string(d: CFTypeRef) -> String {
 /// index 1 = P1, index 2 = P2, …).
 /// Returns `None` if the PMGR node or `voltage-states9` property is not found.
 pub fn read_gpu_dvfs_freqs_mhz() -> Option<Vec<u32>> {
+  let freqs_hz = read_pmgr_dvfs_table("voltage-states9")?;
+  Some(freqs_hz.into_iter().map(|hz| hz / 1_000_000).collect())
+}
+
+/// Read one DVFS table of the PMGR IOKit node: the clock of each performance
+/// state in the raw unit of the chip, Hz or kHz.
+pub fn read_pmgr_dvfs_table(property: &str) -> Option<Vec<u32>> {
   let class_cstr = CString::new("AppleARMIODevice").ok()?;
 
   // IOServiceGetMatchingServices consumes the matching dictionary.
@@ -512,9 +519,8 @@ pub fn read_gpu_dvfs_freqs_mhz() -> Option<Vec<u32>> {
       continue;
     }
 
-    // Read "voltage-states9" (GPU DVFS table).
-    // Packed as 8-byte entries: 4-byte freq (LE, Hz) + 4-byte voltage (LE).
-    let key = CFString::new("voltage-states9");
+    // Packed as 8-byte entries: 4-byte freq (LE) + 4-byte voltage (LE).
+    let key = CFString::new(property);
     let prop = unsafe {
       IORegistryEntryCreateCFProperty(
         entry,
@@ -549,8 +555,7 @@ pub fn read_gpu_dvfs_freqs_mhz() -> Option<Vec<u32>> {
 
     let mut freqs = Vec::with_capacity(len / 8);
     for chunk in bytes.as_chunks::<8>().0 {
-      let freq_hz = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-      freqs.push(freq_hz / 1_000_000); // Hz → MHz
+      freqs.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
 
     unsafe { CFRelease(prop as _) };

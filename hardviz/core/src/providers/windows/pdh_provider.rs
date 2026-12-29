@@ -1,5 +1,5 @@
 ///
-/// PDH-based GPU engine utilization provider.
+/// PDH-based GPU engine utilization and CPU clock provider.
 ///
 /// Replaces the WMI-based `Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine`
 /// query with a direct PDH counter query for lower overhead and no COM dependency.
@@ -8,6 +8,7 @@
 /// call) and reused across subsequent polls so that only `CollectQueryData` +
 /// `GetFormattedCounterArrayW` run on each tick.
 ///
+use crate::providers::cpu_clock::fastest_core_mhz;
 use crate::{log_debug, log_error};
 use std::collections::HashMap;
 use std::error::Error;
@@ -144,11 +145,15 @@ impl<T> PdhSlot<T> {
         Ok(state) => *self = Self::Ready(state),
         Err(e) => {
           let message = e.to_string();
-          log_error!(
-            "init_error",
-            "pdh_provider::acquire_pdh_state",
-            Some(message.clone())
-          );
+          // A counter this Windows version lacks fails the same way on every
+          // retry, so only a new reason is logged.
+          if !matches!(self, Self::Failed { message: logged, .. } if *logged == message) {
+            log_error!(
+              "init_error",
+              "pdh_provider::acquire_pdh_state",
+              Some(message.clone())
+            );
+          }
           *self = Self::Failed {
             last_attempt: now,
             message: message.clone(),
@@ -169,30 +174,43 @@ impl<T> PdhSlot<T> {
 /// can recover on a later retry after [`INIT_RETRY_BACKOFF`].
 static PDH_STATE: Mutex<PdhSlot> = Mutex::new(PdhSlot::Uninitialized);
 
-/// Initialise the persistent query (called once under the lock).
-fn init_pdh_state() -> Result<PdhState, Box<dyn Error + Send>> {
+/// Open a query holding the one counter `counter_path` names. The caller owns
+/// the returned query and closes it.
+fn open_query(
+  counter_path: &str,
+) -> Result<(PDH_HQUERY, PDH_HCOUNTER), Box<dyn Error + Send>> {
+  let wide: Vec<u16> = counter_path
+    .encode_utf16()
+    .chain(std::iter::once(0))
+    .collect();
+  let mut query = PDH_HQUERY::default();
+  let mut counter = PDH_HCOUNTER::default();
+
+  // SAFETY: `wide` is null-terminated and outlives the call, and the query is
+  // closed on the only path that does not return it.
   unsafe {
-    let mut query: PDH_HQUERY = PDH_HQUERY::default();
     let status = PdhOpenQueryW(PCWSTR::null(), 0, &mut query);
     if status != 0 {
       return Err(pdh_err(format!("PdhOpenQueryW failed: 0x{status:08X}")));
     }
 
-    let counter_path = "\\GPU Engine(*)\\Utilization Percentage";
-    let wide: Vec<u16> = counter_path
-      .encode_utf16()
-      .chain(std::iter::once(0))
-      .collect();
-
-    let mut counter: PDH_HCOUNTER = PDH_HCOUNTER::default();
     let status = PdhAddEnglishCounterW(query, PCWSTR(wide.as_ptr()), 0, &mut counter);
     if status != 0 {
       PdhCloseQuery(query);
       return Err(pdh_err(format!(
-        "PdhAddEnglishCounterW failed: 0x{status:08X}"
+        "PdhAddEnglishCounterW failed for {counter_path}: 0x{status:08X}"
       )));
     }
+  }
 
+  Ok((query, counter))
+}
+
+/// Initialise the persistent query (called once under the lock).
+fn init_pdh_state() -> Result<PdhState, Box<dyn Error + Send>> {
+  let (query, counter) = open_query("\\GPU Engine(*)\\Utilization Percentage")?;
+
+  unsafe {
     // Prime: collect baseline → sleep → collect again so rate-based
     // counters and drivers that return 0 on the first sample are ready.
     let status = PdhCollectQueryData(query);
@@ -542,6 +560,120 @@ fn collect_and_read_by_luid(
       suffix = engine_type.as_pdh_suffix()
     ))),
   }
+}
+
+// ---------------------------------------------------------------------------
+// CPU clock
+// ---------------------------------------------------------------------------
+
+/// A query of its own beside the GPU one: that one is collected whenever a GPU
+/// value is asked for, and a collect here must span one collector tick.
+struct CpuClockState {
+  query: PDH_HQUERY,
+  counter: PDH_HCOUNTER,
+  buf: Vec<MaybeUninit<PDH_FMT_COUNTERVALUE_ITEM_W>>,
+  /// Whether a collect exists for the next one to be compared with.
+  has_baseline: bool,
+}
+
+// SAFETY: as for `PdhState`, the Mutex around the slot gives exclusive access.
+unsafe impl Send for CpuClockState {}
+
+impl Drop for CpuClockState {
+  fn drop(&mut self) {
+    // SAFETY: the state owns the open query and drops it once.
+    unsafe {
+      PdhCloseQuery(self.query);
+    }
+  }
+}
+
+static CPU_CLOCK_STATE: Mutex<PdhSlot<CpuClockState>> =
+  Mutex::new(PdhSlot::Uninitialized);
+
+/// The clock of the fastest core in MHz, averaged since the previous call.
+///
+/// `None` on the first call, which only sets the baseline, and when Windows
+/// lacks the counter or gives no value. The nominal clock of
+/// `CallNtPowerInformation` never stands in for it.
+#[expect(
+  clippy::disallowed_methods,
+  reason = "a panic may have interrupted the PDH query session, so a poisoned slot is no longer used"
+)]
+pub fn sample_fastest_core_clock_mhz() -> Option<u32> {
+  let mut slot = CPU_CLOCK_STATE.lock().ok()?;
+  let state = slot
+    .ensure_ready_with(Instant::now(), || {
+      let (query, counter) = open_query("\\Processor Information(*)\\Actual Frequency")?;
+      Ok(CpuClockState {
+        query,
+        counter,
+        buf: Vec::new(),
+        has_baseline: false,
+      })
+    })
+    .ok()?;
+
+  match collect_fastest_core_clock_mhz(state) {
+    Ok(clock) => clock,
+    Err(error) => {
+      log_debug!(
+        "CPU clock not read",
+        "pdh_provider::sample_fastest_core_clock_mhz",
+        Some(error.to_string())
+      );
+      None
+    }
+  }
+}
+
+fn collect_fastest_core_clock_mhz(
+  state: &mut CpuClockState,
+) -> Result<Option<u32>, Box<dyn Error + Send>> {
+  // SAFETY: the state holds an open query.
+  let status = unsafe { PdhCollectQueryData(state.query) };
+  if status != 0 {
+    return Err(pdh_err(format!(
+      "PdhCollectQueryData failed: 0x{status:08X}"
+    )));
+  }
+  if !std::mem::replace(&mut state.has_baseline, true) {
+    return Ok(None);
+  }
+
+  let counter = state.counter;
+  let item_count =
+    fetch_counter_array_with_retry(&mut state.buf, |buf_size, item_count, items| {
+      // SAFETY: the counter belongs to the open query, and `items` is either
+      // null for sizing or a buffer of `buf_size` bytes.
+      unsafe {
+        PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, buf_size, item_count, items)
+      }
+    })?;
+  // SAFETY: PDH initialised the first `item_count` items, and the helper
+  // checked that they fit in the buffer.
+  let items = unsafe {
+    std::slice::from_raw_parts(
+      state.buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
+      item_count,
+    )
+  };
+
+  // The `_Total` instances are averages, so they never exceed the fastest
+  // core and need no filter. PDH can answer 0 with a valid status, which
+  // `fastest_core_mhz` leaves out.
+  Ok(fastest_core_mhz(
+    items
+      .iter()
+      .filter(|item| {
+        matches!(
+          item.FmtValue.CStatus,
+          PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
+        )
+      })
+      // SAFETY: `PDH_FMT_DOUBLE` makes `doubleValue` the active field.
+      .map(|item| unsafe { item.FmtValue.Anonymous.doubleValue }),
+  ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,5 +1245,23 @@ mod tests {
     .expect_err("item_count exceeding buffer capacity must be rejected");
 
     assert!(err.to_string().contains("exceeding buffer capacity"));
+  }
+
+  /// Needs a physical Windows PC: a virtual machine may lack the counter or
+  /// report a clock that never changes. Prints 20 readings one second apart,
+  /// to compare with another tool.
+  #[test]
+  #[ignore = "reads the real CPU clock"]
+  fn live_cpu_clock() {
+    assert_eq!(sample_fastest_core_clock_mhz(), None, "only a baseline");
+    let mut readings = Vec::new();
+    for _ in 0..20 {
+      std::thread::sleep(Duration::from_secs(1));
+      let started = Instant::now();
+      let clock = sample_fastest_core_clock_mhz();
+      println!("{clock:?} MHz in {:?}", started.elapsed());
+      readings.extend(clock);
+    }
+    assert!(!readings.is_empty());
   }
 }

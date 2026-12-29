@@ -127,6 +127,15 @@ pub trait SensorPlatform: Send + Sync {
     Ok(Vec::new())
   }
 
+  /// Sample the live clock of the fastest CPU core in MHz. `None` when this
+  /// platform has no trustworthy live source or it did not answer. The
+  /// collector is the only caller, because some sources average over the time
+  /// since the previous call. May block, so make the call off the async
+  /// runtime, as the collector does.
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    None
+  }
+
   /// Sample CPU and named temperature sensors, always in raw degrees Celsius.
   /// May block, so make the call off the async runtime, as the collector does.
   fn sample_temperatures(&self) -> models::TemperatureSample;
