@@ -91,7 +91,7 @@ register by 100 (S1, S2, S5).
    value is omitted.
 7. Temperature: admit 1 to 125 °C. Anything else, including 0,
    is Unavailable for that sample. The feature is read again in the next
-   sample, because a sleeping GPU can report 0 and recover.
+   sample, because a 0 does not show that the sensor is absent.
 8. The channel identity is the feature ID.
 9. When three samples in a row fail completely, discard the discovery
    result and start again at step 3 after 10 min.
