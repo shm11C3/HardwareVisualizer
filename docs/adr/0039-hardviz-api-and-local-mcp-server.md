@@ -60,8 +60,10 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
    running as the user can read what is switched on. A key in the client's
    configuration file would be readable by the same programs, so it would promise
    protection it cannot give. The confirmation says this in plain words.
-7. **HardwareVisualizer still sends nothing off the machine** (DP-01). The user's
-   AI client may send what it reads to its provider, and data sent there cannot be
+7. **External Access sends nothing off the machine** (DP-01). It answers
+   only local queries. Product Analytics, which a user may have consented to
+   ([ADR 0028](0028-opt-in-product-analytics.md)), is separate and unchanged. The
+   user's AI client may send what it reads to its provider, and data sent there cannot be
    taken back. Turning External Access on for the first time therefore opens a
    confirmation that says what can be read, by whom, and where it may go. External
    Access stays off unless the user confirms.
@@ -104,7 +106,8 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
 - Scripts and other tools wait. They can use the MCP server meanwhile.
 - Users see one more HardwareVisualizer process for each connected AI client.
 - A running `--mcp` process keeps the installed executable in use. The updater
-  has to end those processes before it starts the installer.
+  has to end those processes and keep new ones from staying until the installer
+  is done.
 - A PC on which HardwareVisualizer is closed cannot be asked about yesterday. The
   message and the user guide point to Close to Tray.
 - History queries share one database read lane with the Insights screens, so

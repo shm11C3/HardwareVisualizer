@@ -246,8 +246,10 @@ off. The dialog says:
    marked as such;
 2. who can read it: every program running under this account, not only the AI
    client that is set up;
-3. where it may go: HardwareVisualizer sends nothing, but an AI client may send
-   what it reads to its provider, and that cannot be undone.
+3. where it may go: External Access itself sends nothing off the PC, but an AI
+   client may send what it reads to its provider, and that cannot be undone. The
+   text does not say that the application sends nothing at all, because a user may
+   have consented to Product Analytics.
 
 The same text stays readable in the section afterwards. The application remembers
 that the user confirmed, and which version of the text. If a later release returns
@@ -320,9 +322,14 @@ pinned and kept behind `hardviz/mcp/`.
   macOS it is not offered while the application runs from a temporary quarantine
   path.
 - An adapter keeps the executable in use, which can block an installer on
-  Windows. Before the updater starts an installer, it ends the `--mcp` processes
-  of the same executable. The MCP specification tells clients to restart a server
-  that exits. An installer run by hand has no such step and must be tested.
+  Windows. The MCP specification tells clients to restart a server that exits, so
+  ending the adapters once is not enough. The updater first writes an
+  update-in-progress marker, then ends the `--mcp` processes of the same
+  executable, then starts the installer. An `--mcp` process that finds the marker
+  exits at once. The marker expires after 10 minutes and the application removes it
+  at start, so a failed update does not block the adapter for good. A client that
+  restarts the adapter in a loop can still hold the file for a moment. That case,
+  and an installer run by hand, which has no such step, must be tested.
 - Uninstalling leaves a dead entry in the AI client's configuration. The user
   guide explains how to remove it.
 
@@ -365,7 +372,7 @@ executable from the same crate, and item 4 signs, installs and updates it.
 | 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines             | 3, GPUI installers and updater              |
 | 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                     | 3                                           |
 | 6   | `process_usage` and `workload_periods`                                                                                    | 5, #3312                                    |
-| 7   | `cooling_insight`                                                                                                         | 3, the new Cooling verdict in #3303         |
+| 7   | `cooling_insight`                                                                                                         | 3, 5, the new Cooling verdict in #3303      |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
 All seven are planned for v2.0.0, but none is a release gate: if GPUI and its
