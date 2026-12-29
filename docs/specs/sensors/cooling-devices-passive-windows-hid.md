@@ -15,7 +15,8 @@ which needs another program to poll the cooler. These devices do not.
 Aqua Computer publishes no protocol documentation, so its report layout
 is lead-only under
 [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.md).
-For ARCTIC the vendor documents the RPM encoding itself.
+For ARCTIC the vendor documents the RPM encoding itself, but the status
+report ID and length are lead-only.
 
 ## Sources
 
@@ -25,19 +26,21 @@ For ARCTIC the vendor documents the RPM encoding itself.
 | S2 | Linux [`drivers/hwmon/aquacomputer_d5next.c` at v7.3](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/hwmon/aquacomputer_d5next.c?h=v7.3), SHA-256 `faf226042e8d46d6e85b045882d85cac26dbfe538378045cd769f62f332ab50c` | **lead-only (copyleft)**: byte offsets of the fields |
 | S3 | liquidctl, commit `292dc561361cfbc0cdee155c26662131fe160989`, [`aquacomputer.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/liquidctl/driver/aquacomputer.py), SHA-256 `22b75d123c772dbdb20cf3c80ec6f7c76f20bc0aac98ce038e47e7fde199aec3` | **lead-only (copyleft)**: byte offsets, status report lengths, no initialization needed |
 | S4 | LibreHardwareMonitor, commit `2808d80564b6761e1b01f42fabfd966ed695fcbc`, [`AquaComputer`](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/2808d80564b6761e1b01f42fabfd966ed695fcbc/LibreHardwareMonitorLib/Hardware/Controller/AquaComputer): `D5Next.cs` SHA-256 `c558e58adb0939a56bed702da9221b5a9ef0febc31fe7b7aeebdcaa64880cdcb`, `Quadro.cs` `d73bd7be99392f10dd1aa8e7a209813eeb7484c0953ab9d001a2f003d5a27a3a`, `Octo.cs` `b1813e904a00bb58bdd4ef26f926d8bcbb0f8c914c7ff3db63d00550831b555c`, `HighFlowNext.cs` `015bdfad39b2c59d75584752404128274d5cf356ec7f8fc288b950da89e370be`, `Farbwerk360.cs` `9dc97dc929d5ba7ef9405b47fdc6ceeeb39cb7e78cdf7e10c090b2cb4061668e` | **lead-only (copyleft)**: byte offsets, and that a Windows program gets these readings by only reading input reports. Records the D5 NEXT report set: one input report, ID 1, 158 bytes |
-| S5 | [ARCTIC Fan Controller Linux hwmon specification](https://github.com/shm11C3/HardwareVisualizer/blob/0bfcc3ad4f6b9b98646a0dd95766f6169b13775a/docs/specs/sensors/fan-controller-arctic-linux-hwmon.md) revision 1: Sources S1, S2, S8 and S10 there, section on the status report | S1 there is kernel documentation written by ARCTIC: identity, cadence, 32-byte status report with ID `0x01`, ten RPM fields, 2-byte acknowledgement report, no Get_Report support. S2 there is the vendor manual |
+| S5 | [ARCTIC Fan Controller Linux hwmon specification](https://github.com/shm11C3/HardwareVisualizer/blob/0bfcc3ad4f6b9b98646a0dd95766f6169b13775a/docs/specs/sensors/fan-controller-arctic-linux-hwmon.md) revision 1: Sources S1, S2, S8 and S10 there, section on the status report | S1 there is kernel documentation written by ARCTIC: identity, cadence, ten RPM fields in bytes 11 to 30, 2-byte acknowledgement report, no Get_Report support. S2 there is the vendor manual. What this document takes from S10 there is **lead-only (copyleft)** |
 | S6 | [NZXT Kraken 2023 Elite Windows HID specification](https://github.com/shm11C3/HardwareVisualizer/blob/0bfcc3ad4f6b9b98646a0dd95766f6169b13775a/docs/specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1: Sources S2 to S5 and E1 there, sections Detection, Read procedure and Coexistence | Microsoft documentation for HID enumeration, `ReadFile`, buffering, sharing and the clock is primary there. Its passive read procedure and time bounds are reused |
 | S7 | HWiNFO forum, [HWiNFO64 Pro with aquasuite X.67](https://www.hwinfo.com/forum/threads/hwinfo64-pro-v-742-5030-with-aquacomputer-aquasuite-x-67-freezes-after-some-time.8795/), April 8, 2023, and Aqua Computer forum, [High flow NEXT and HWiNFO support](https://forum.aquacomputer.de/weitere-foren/english-forum/110949-high-flow-next-and-hwinfo-support/), January 26, 2021 | Independent user reports. HWiNFO and aquasuite read the same devices on one PC. In the first report HWiNFO froze after some time while aquasuite kept working |
+| S8 | Linux `drivers/hwmon/arctic_fan_controller.c` at v7.3, as recorded in Source S4 of the ARCTIC specification of S5 | **lead-only (copyleft)**: the ARCTIC status report has ID `0x01` and is exactly 32 bytes long |
+| S9 | Microsoft Learn, [Interrupt Time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time) | Primary: `GetTickCount64` gives elapsed time that accounts for sleep and hibernation. Unbiased interrupt time does not count them |
 
 ## Detection
 
 | Condition | Gate kind | Source |
 | --- | --- | --- |
 | A present HID device interface whose `HidD_GetAttributes`, on a zero-access handle, reports an identity of the next table | mechanism: selects the report layout | S1, S5, S6 |
-| On that handle, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum in the next table; for ARCTIC exactly 32 | mechanism: the collection can carry the status report | S2–S5 |
-| Exactly one collection of that device passes the row above | mechanism: the status collection is not ambiguous | S1 (one HID interface) |
+| On that handle, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum in the next table; for ARCTIC exactly 32 | mechanism: the collection can carry the status report | S2–S4; S8 (lead-only) for ARCTIC |
+| Exactly one collection of that device passes the row above. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S1 (one HID interface) |
 | `CreateFile` with the access and sharing of Read procedure step 2 succeeds | mechanism: other programs share reading | S6 |
-| A completed read returns `InputReportByteLength` bytes and byte 0 is `0x01` | mechanism: the status report; every other report ID is ignored | S1, S5 |
+| A completed read returns `InputReportByteLength` bytes and byte 0 is `0x01` | mechanism: the status report; every other report ID is ignored | S1 (lead-only); S8 (lead-only) for ARCTIC |
 | Each decoded value is in the range of the Read procedure | mechanism (plausibility), per channel | [ADR 0011](../../adr/0011-experimental-sensor-enablement.md) |
 
 Usage page and usage are not gates, because no source records them (Open
@@ -50,7 +53,7 @@ question 2). Product strings, firmware and serial number never gate.
 | OCTO `0C70:F011` | 226 | As above. Known length 327 (S3). | Experimental |
 | high flow NEXT `0C70:F012` | 89 | Lead-only S1, S2 and S4, which agree. Report length not recorded. | Experimental |
 | farbwerk 360 `0C70:F010` | 58 | Lead-only S1–S4, which agree. Known length 182 (S3). | Experimental |
-| ARCTIC Fan Controller `3904:F001` | 32, exact | S5, primary for identity, cadence and encoding. No observation through this application. | Experimental |
+| ARCTIC Fan Controller `3904:F001` | 32, exact | S5, primary for identity, cadence and encoding. The report ID `0x01` and the exact length 32 are lead-only (S8). No observation through this application. | Experimental |
 | Other `0C70` identities, including aquaero, LEAKSHIELD, aquastream, mps and farbwerk | — | Several HID interfaces, host-provided values, device queries or configurable inputs (S1). | Unsupported |
 | AeroCool P7-H1 hub | — | Pushes RPM reports, but its cadence is not recorded. | Unsupported |
 | Any output or feature report, `HidD_GetInputReport`, `HidD_FlushQueue`, or a handle with write access | — | Not needed for the readings. | Unsupported |
@@ -85,8 +88,9 @@ fields are unsigned 16-bit big-endian (S1); ARCTIC fields are unsigned
 ## Read procedure and decode
 
 1. Enumerate present HID interfaces and apply the identity and length
-   gates on zero-access handles only. Each qualifying device is one
-   device; readings of two devices are never merged.
+   gates on zero-access handles only. Group the collections by parent
+   device instance, never by vendor and product ID: two D5 NEXT pumps in
+   one PC are two devices (S1). Readings of two devices are never merged.
 2. Open the collection with `GENERIC_READ` only, share mode
    `FILE_SHARE_READ | FILE_SHARE_WRITE`, `OPEN_EXISTING` and
    `FILE_FLAG_OVERLAPPED`. Never try another access or share mode.
@@ -95,8 +99,8 @@ fields are unsigned 16-bit big-endian (S1); ARCTIC fields are unsigned
 4. Keep exactly one overlapped `ReadFile` pending, with a buffer of
    `InputReportByteLength` bytes. Issue the next one when it completes.
    Make no other call that reaches the device or its report queue.
-5. Take `QueryUnbiasedInterruptTime` just before issuing the read (I) and
-   just after its completion (P). Accept a report that passes the gates
+5. Take `GetTickCount64` just before issuing the read (I) and just after
+   its completion (P). It also counts sleep (S9). Accept a report that passes the gates
    only when P − I is at least 50 ms and at most 3 s. Its receive time is
    I. Ignore any other report. A report that completes at once may have
    waited in the queue (S6).
@@ -108,14 +112,18 @@ fields are unsigned 16-bit big-endian (S1); ARCTIC fields are unsigned
    - Flow: divide by 10 for liters per hour. It is never shown as RPM. 0
      is a reading of no detected flow and raises no alarm.
 7. Publish the current set only while its receive time is less than 3 s
-   old. Otherwise every channel is Unavailable. Sampling causes no I/O.
-8. Cancel the pending read and close the handle when no report was
-   accepted for 3 s, when a read fails, or when the readings are no
+   old by the same clock. Otherwise every channel is Unavailable. Time
+   asleep counts, so a set from before a longer sleep is not published
+   after resume. Sampling causes no I/O.
+8. Cancel the pending read and close the handle when 3 s have passed
+   since the receive time I of the last accepted report, or since the
+   open when there is none, when a read fails, or when the readings are no
    longer requested. In the first two cases wait 30 s before the next
    open.
 
 The time bounds, retry delay and value ranges are product policy. They
-equal those of S6, whose reports also arrive once a second.
+equal those of S6, whose reports also arrive once a second. The clock
+differs from S6, whose clock stops during sleep.
 
 ## Coexistence
 
@@ -142,8 +150,9 @@ equal those of S6, whose reports also arrive once a second.
 
 ## Synthetic fixture acceptance
 
-All fixtures are synthetic. Unlisted bytes are 0. Reports arrive 1 s
-after the read was issued unless stated.
+All fixtures are synthetic. Unless stated, byte 0 is `0x01`, the length
+is the known or minimum length of the device, unlisted bytes are 0, and
+reports arrive 1 s after the read was issued.
 
 | Case | Expected result |
 | --- | --- |
@@ -156,9 +165,12 @@ after the read was issued unless stated.
 | ARCTIC report with byte 0 `0x02` | Ignored; the previous set ages from its own receive time. |
 | Temperature field `30 D4`, then `30 D5` | 125.0 °C, then omitted. |
 | D5 NEXT collection with input report length 117, or ARCTIC with 33 | Not opened. |
-| Two collections of one device pass the length gate | Neither is opened; the device is Unavailable. |
+| Two collections with the same parent device instance pass the length gate | Neither is opened; the device is Unavailable. |
+| Two D5 NEXT collections with different parent device instances | Two independent devices; both are read. |
 | Read completes 10 ms or 3.4 s after it was issued | Report ignored. |
 | Accepted report with I = 10.0 s and no later one; samples at 12.9 s and 13.0 s | Published, then Unavailable; the handle closes at 13.0 s and the next open is no sooner than 43.0 s. |
+| Read issued at 10.0 s and accepted at 11.0 s, no later report | The handle closes at 13.0 s, 3 s after the issue time, not at 14.0 s. |
+| Report accepted, then the PC sleeps for one hour and resumes | The set is not published after resume; the handle closes; channels stay Unavailable until a new report is accepted. |
 | `CreateFile` fails with a sharing violation | Unavailable; no other access mode; no retry before 30 s. |
 | Readings stop being requested | Read cancelled and handle closed. |
 | `0C70:F001` or `0C70:F0B6` | Not opened. |
@@ -178,7 +190,11 @@ after the read was issued unless stated.
    The report length of the high flow NEXT is not recorded.
 4. Non-blocking for #2528: a flow of 0 is shown as the device's reading.
    QUADRO and OCTO do not show whether a flow sensor is connected (S1).
-5. Non-blocking for #2528 and #2530: no value is attributed to a wrong device.
+5. Non-blocking for #2528: the value is the device's own fan speed field and is range-checked only.
+   The D5 NEXT fan connector can be set up as a flow sensor input (S1,
+   manual S8 there). What the fan speed field carries in that mode is not
+   recorded, so the fan RPM of such a pump may not be a fan speed.
+6. Non-blocking for #2528 and #2530: no value is attributed to a wrong device.
    The device model has no fan-controller kind or flow quantity yet. The
    implementation design decides both.
 
