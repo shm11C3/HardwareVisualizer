@@ -164,7 +164,14 @@ fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
       };
     }
   }
-  WindowBounds::Windowed(Bounds::centered(None, size(px(1_320.), px(900.)), cx))
+  // GPUI adds the title bar and borders on top of this size.
+  let mut size = size(px(1_320.), px(900.));
+  if let Some(display) = cx.primary_display() {
+    let room = display.visible_bounds().size;
+    size.width = size.width.min(room.width - px(16.));
+    size.height = size.height.min(room.height - px(40.));
+  }
+  WindowBounds::Windowed(Bounds::centered(None, size, cx))
 }
 
 fn window_options(bounds: WindowBounds) -> WindowOptions {
