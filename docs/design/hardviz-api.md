@@ -1,6 +1,6 @@
 # HardvizAPI and MCP Server Design
 
-Status: proposed under
+Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). Nothing is
 implemented. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
 Phases 0 to 2.
@@ -277,7 +277,7 @@ One tool per query, with the prefix-free names from the issue: `get_capabilities
 
 - All tools are marked read-only. The adapter offers no prompts, resources or
   server-side sampling.
-- The tool list is fixed for a version. It does not depend on the switches or on
+- The tool list is fixed for a version. It does not depend on External Access or on
   the application running, so the client connects in any order. A call that cannot
   be answered returns a tool error with the code and a sentence the user can act
   on.
@@ -347,8 +347,8 @@ GPUI application.
 | 7   | `cooling_insight`                                                                                                          | 3, the new Cooling verdict in #3303 |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
-The recommendation is to include all seven in v2.0.0 without making them a
-release gate: if GPUI and its gates are ready first, items 5 to 7 follow in 2.x.
+All seven are planned for v2.0.0, but none is a release gate: if GPUI and its
+gates are ready first, the rest follows in 2.x.
 Current readings alone answer few of the questions in the issue; history is what
 an AI client cannot get elsewhere.
 

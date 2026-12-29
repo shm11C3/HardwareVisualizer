@@ -1,6 +1,6 @@
 # HardvizAPI and a Local MCP Server
 
-Status: proposed
+Status: accepted
 
 Nothing described here is implemented. The record covers Phases 0 to 2 of
 [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246). Phase 3
@@ -10,8 +10,9 @@ It assumes the single GPUI process of v2.0.0
 not merged yet). The contract, the threats and the work order are in the
 [Design Doc](../design/hardviz-api.md).
 
-Which phases v2.0.0 includes is still the maintainer's decision. This becomes
-accepted after it.
+The maintainer decided the scope on 2026-12-29: v2.0.0 aims to include Phases 0
+to 2, but does not wait for them. What is not ready when the GPUI application
+passes its release gates follows in a later 2.x release.
 
 ## Context
 
