@@ -46,8 +46,8 @@ fn describe_windows_executable() {
   }
   println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
   tauri_winres::WindowsResource::new()
-    .set("ProductName", "HardwareVisualizer GPUI PoC")
-    .set("FileDescription", "HardwareVisualizer GPUI PoC")
+    .set("ProductName", "HardwareVisualizer")
+    .set("FileDescription", "HardwareVisualizer")
     // GPUI loads the window icon from id 1.
     .set_icon_with_id(ICON, "1")
     .compile()

@@ -1,4 +1,4 @@
-//! The PoC's own history database and the reads the Insights screen needs.
+//! The history database and the reads the Insights screen needs.
 
 use std::path::Path;
 

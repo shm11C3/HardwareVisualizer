@@ -8,12 +8,16 @@ replaces the Tauri interface in v2.0.0.
 ## Run
 
 ```sh
-cargo run -p hardviz-gpui --release              # this machine
+cargo run -p hardviz-gpui                        # this machine, development data
 cargo run -p hardviz-gpui --release -- --demo    # generated data, nothing is read or saved
 ```
 
 The first build takes several minutes, mostly DuckDB. On Ubuntu it needs `libx11-xcb-dev` and
 `libxkbcommon-x11-dev` besides the packages Tauri needs.
+
+It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
+22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
+with `VK_DRIVER_FILES=/nonexistent` there to draw with OpenGL.
 
 ## Test
 
@@ -25,22 +29,24 @@ cargo nextest run -p hardviz-gpui --test start --run-ignored only
 The second command opens the app and takes a picture of the whole screen to check that something is
 drawn. CI runs both on Windows, macOS and Ubuntu.
 
-Settings and history are kept in a folder of their own: `HardwareVisualizerGpuiPoc` under
-`%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux.
-`--data-dir <path>` uses another folder. Never point it at the folder of an installed
-HardwareVisualizer: a native history database has a single owner.
+## Data
 
-To look at real history, close the installed app and copy `hv-database.duckdb`,
-`hv-database.duckdb.wal` if there is one, `hv-database.authority.json` and `settings.json` into a new
-folder, then pass that folder. Without `settings.json`, history older than a year is deleted at
-startup, and Storage Health lists each drive twice.
+A release build uses the settings and the history of the installed HardwareVisualizer. When that app
+is running, starting this one only brings its window forward. A debug build uses the
+`HardwareVisualizerDev` folder, which it shares with `cargo tauri dev`.
 
-`settings.json` and `store.json` (the open screen, the side menu, the chosen GPU and the window) have
-the format of 1.x. The app reads the values it has a use for, and writes only the ones that change.
+When the history format of `main` is newer than that of the installed app, a release build upgrades the
+history, and the installed app can no longer open it.
 
-It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
-22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
-with `VK_DRIVER_FILES=/nonexistent` there to draw with OpenGL.
+`--data-dir <path>` uses another folder and starts beside the installed app. To try a build on a copy
+of real history, close the installed app and copy `hv-database.duckdb`, `hv-database.duckdb.wal` if
+there is one, `hv-database.authority.json` and `settings.json` into a new folder. Without
+`settings.json`, history older than a year is deleted at startup, and Storage Health lists each drive
+twice.
+
+`settings.json` and `store.json` (the open screen, the side menu, the chosen GPU) have the format of
+1.x. The app reads the values it has a use for, and writes only the ones that change. The window's
+position is not taken over from 1.x yet.
 
 ## Screens
 

@@ -1,5 +1,5 @@
 {
-  "alreadyRunning": "HardwareVisualizer (GPUI PoC) は、このデータフォルダーですでに起動しています。",
+  "alreadyRunning": "HardwareVisualizer は、このデータフォルダーですでに起動しています。",
   "unconvertedTitle": "古い形式のデータが残っています",
   "unconvertedBody": "このバージョンを使う前に、バージョン {{version}} でデータを変換してください。今のデータは変更していません。",
   "convertDownload": "次のファイルをダウンロードして開きます。",
