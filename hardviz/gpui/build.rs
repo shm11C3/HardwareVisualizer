@@ -39,7 +39,7 @@ fn main() {
 /// DLL search rule of the shipped app (`hardviz/app/build.rs`): imports resolve
 /// from System32 only, so a DLL planted beside the executable is not loaded.
 fn describe_windows_executable() {
-  const ICON: &str = "../hardviz/app/icons/icon.ico";
+  const ICON: &str = "assets/icon.ico";
   println!("cargo:rerun-if-changed={ICON}");
   if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
     return;

@@ -121,10 +121,13 @@ exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-component-setup" },
     { allow = ["GPL-3.0-or-later"], crate = "hardware_visualizer" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-sensor-service" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-gpui" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-mcp" },
     # DuckDB's Arrow dependency reaches tiny-keccak through const-random. CC0
     # is accepted only for this crate rather than for every dependency.
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # gpui-component watches files through notify.
+    { allow = ["CC0-1.0"], crate = "notify" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

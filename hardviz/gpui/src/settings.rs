@@ -1,4 +1,4 @@
-//! Settings of the PoC itself. They live beside the PoC's own history and are
+//! Settings of this app. They live beside its own history and are
 //! unrelated to the shipped app's `settings.json`.
 
 use std::path::{Path, PathBuf};
@@ -226,8 +226,8 @@ mod tests {
   use super::*;
 
   fn directory(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir()
-      .join(format!("hardviz-gpui-poc-{name}-{}", std::process::id()));
+    let directory =
+      std::env::temp_dir().join(format!("hardviz-gpui-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     directory
   }

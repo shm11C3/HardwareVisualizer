@@ -97,7 +97,7 @@ pub struct SharedBackend(pub Arc<Backend>);
 
 impl Global for SharedBackend {}
 
-/// Run `read` on the runtime against this machine, or `demo` when the PoC was
+/// Run `read` on the runtime against this machine, or `demo` when the app was
 /// started with generated data.
 macro_rules! fetch {
   ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {

@@ -1,4 +1,4 @@
-//! The settings that change something the PoC shows or records.
+//! The settings that change something the app shows or records.
 
 use gpui::{
   App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString,

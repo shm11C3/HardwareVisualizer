@@ -35,6 +35,7 @@ jobs:
       core-changed: ${{ steps.changes.outputs.core }}
       persistence-changed: ${{ steps.changes.outputs.persistence }}
       tauri-changed: ${{ steps.changes.outputs.tauri }}
+      gpui-changed: ${{ steps.changes.outputs.gpui }}
       frontend-deps-changed: ${{ steps.changes.outputs.frontend-deps }}
       backend-deps-changed: ${{ steps.changes.outputs.backend-deps }}
       cargo-license-config-changed: ${{ steps.changes.outputs.cargo-license-config }}
@@ -91,6 +92,7 @@ jobs:
               - 'hardviz/sensor-service/**'
               - 'hardviz/mcp/**'
               - 'hardviz/app/**'
+              - 'hardviz/gpui/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -152,6 +154,14 @@ jobs:
               - '!hardviz/**/*.md'
               - '!e2e-native/**/*.md'
               - '!.github/**/*.md'
+            gpui:
+              - 'hardviz/gpui/**'
+              - 'Cargo.*'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '!**/*.md'
             frontend-deps:
               - 'package*.json'
               - '.github/actions/**'
@@ -164,6 +174,7 @@ jobs:
               - 'hardviz/core/Cargo.toml'
               - 'hardviz/core/*/Cargo.toml'
               - 'hardviz/app/Cargo.toml'
+              - 'hardviz/gpui/Cargo.toml'
               - 'Cargo.*'
               - '.cargo/**'
               - '.github/actions/**'
@@ -237,6 +248,7 @@ jobs:
               - '!hardviz/sensor-service/**'
               - '!hardviz/mcp/**'
               - '!hardviz/app/**'
+              - '!hardviz/gpui/**'
               - '!Cargo.*'
               - '!.cargo/**'
               - '!rust-toolchain*'
@@ -521,6 +533,120 @@ jobs:
       # the DuckDB integration tests without an explicit flag.
       - name: Run persistence tests
         run: cargo nextest run -p hardviz-persistence --profile ci --partition count:${{ matrix.partition }}
+
+  #
+  # GPUI interface: lint. It calls Core directly, so a Core change runs it too.
+  #
+  lint-gpui:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.gpui-changed == 'true' || needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-key: gpui-lint
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          # As in test-tauri, the rustc command line is too long for sccache on
+          # Windows.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Check GPUI clippy
+        run: cargo clippy -p hardviz-gpui --all-targets -- -D warnings
+
+  #
+  # GPUI interface: tests, and a start of the real executable
+  #
+  test-gpui:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.gpui-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev imagemagick libegl1 libgl1-mesa-dri xvfb"
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: gpui-test
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          # As in test-tauri, the rustc command line is too long for sccache on
+          # Windows.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2.91.6
+        with:
+          tool: cargo-nextest
+
+      - name: Run GPUI tests
+        run: cargo nextest run -p hardviz-gpui --profile ci
+
+      - name: Start the executable and check that it draws
+        shell: bash
+        env:
+          # The software Vulkan driver of Ubuntu 22.04 leaves an X11 window
+          # black with GPUI 0.3.0, so draw with OpenGL.
+          VK_DRIVER_FILES: /nonexistent
+        run: |
+          ${{ matrix.platform == 'ubuntu-22.04' && 'xvfb-run -a -s "-screen 0 1400x950x24"' || '' }} \
+            cargo nextest run -p hardviz-gpui --test start --run-ignored only
+
+      - name: Keep the picture of the first screen
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gpui-start-${{ matrix.platform }}
+          path: target/tmp/start.png
+          retention-days: 7
 
   #
   # Tauri lint and clippy
@@ -1390,6 +1516,8 @@ jobs:
       - lint-core
       - test-core
       - test-persistence
+      - lint-gpui
+      - test-gpui
       - lint-tauri
       - test-tauri
       - check-core-tauri-integration

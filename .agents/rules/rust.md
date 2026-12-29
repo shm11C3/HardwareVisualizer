@@ -1,5 +1,5 @@
 ---
-scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,hardviz/mcp/**/*.rs,hardviz/mcp/Cargo.toml,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml"
+scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,hardviz/gpui/**/*.rs,hardviz/mcp/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml,hardviz/gpui/Cargo.toml,hardviz/mcp/Cargo.toml"
 ---
 
 # Rust coding instructions (HardwareVisualizer)
@@ -7,7 +7,8 @@ scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,hardviz/mcp/**/*.rs,hardviz/mcp
 These instructions apply to Rust code in the App and Core crates of the
 workspace: the Tauri-aware `hardviz/app/`, the Tauri-independent base crate
 `hardviz-core` at `hardviz/core/`, and the Tauri-independent feature crates
-in its subdirectories (`hardviz/core/<name>/`).
+in its subdirectories (`hardviz/core/<name>/`). They also apply to the GPUI
+interface at `hardviz/gpui/`.
 
 ## Logging macros
 
