@@ -25,7 +25,8 @@ change to Core ([ADR 0002](0002-core-app-split.md)).
 
 It covers part of the product. Of the 249 shipped features in the tracking
 issue, 17 are complete, 66 are partial or work differently, and 166 are missing.
-It has run on Windows only, and its trial installers have not been installed.
+It ran on Windows, and on virtual machines with macOS and Ubuntu. On a clean
+Windows machine its trial installers replaced v1.14.0 and kept its history.
 
 On one Windows PC it was compared with v1.14.0 in 30-second runs. With charts
 that move smoothly, the visible window used 6 to 9% of one core against 11 to
@@ -113,6 +114,9 @@ Tauri supplies more than the window. These parts need an owner before v2.0.0:
   panel, so the Backdrop blur slider cannot be kept as it is.
 - GPUI raises the minimum systems to about Windows 10 1903 (Zed's stated minimum)
   and macOS 12 (the version its shaders are built for). Neither has been tested.
+- With GPUI 0.3.0 the window stays black on Linux with X11, no GPU driver and a
+  Mesa older than 24.0.2, such as Ubuntu 22.04. We have a fix in a fork; v2.0.0
+  needs it from there or from a GPUI release.
 - GPUI 0.3.0 wakes on every screen refresh on Windows, even with the window
   hidden. The unreleased fixes made no measurable difference on the test PC, so
   v2.0.0 does not wait for them. The release gate still measures this.
