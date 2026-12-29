@@ -141,7 +141,7 @@ runs:
             inputs.aws-secret-access-key != '' }}
       uses: mozilla-actions/sccache-action@v0.0.11
       with:
-        version: "v0.17.0"
+        version: "v0.23.0"
 
     - name: Initialize MSVC environment
       if: >-

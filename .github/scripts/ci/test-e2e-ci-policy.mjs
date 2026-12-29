@@ -272,7 +272,7 @@ test("test-persistence runs every shard of each platform's partition", () => {
   }
   assert.deepEqual([...shards.keys()].sort(), [
     "macos-latest",
-    "ubuntu-22.04",
+    "ubuntu-26.04",
     "windows-latest",
   ]);
   for (const [platform, { total, seen }] of shards) {
@@ -365,6 +365,6 @@ test("check-core-tauri-integration checks Windows, Linux, and macOS", () => {
   const integration = block("check-core-tauri-integration");
   assert.match(
     integration,
-    /platform:\s*\["windows-latest",\s*"ubuntu-22\.04",\s*"macos-latest"\]/,
+    /platform:\s*\["windows-latest",\s*"ubuntu-26\.04",\s*"macos-latest"\]/,
   );
 });

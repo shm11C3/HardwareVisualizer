@@ -72,6 +72,19 @@ runs:
         hash=$(awk '/^\[/{p = ($0 ~ /^\[profile\./)} p' Cargo.toml | git hash-object --stdin)
         echo "RUST_CACHE_CARGO_PROFILES=${hash:0:12}" >> "$GITHUB_ENV"
 
+    # rust-cache keys on the operating system type and architecture, not on the
+    # Ubuntu release. Build scripts and installed binaries from a newer release
+    # need a newer glibc and do not start on an older one, and jobs here run on
+    # both ubuntu-22.04 and ubuntu-26.04. Jobs of the v1.x branch also restore
+    # what the default branch saved, and they all stay on ubuntu-22.04. Fold
+    # the release into the environment hash as above.
+    - name: Add the Ubuntu release to the rust-cache key
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "RUST_CACHE_OS_RELEASE=${ID}-${VERSION_ID}" >> "$GITHUB_ENV"
+
     - name: Start Rust cache restore timer
       id: cache-timer
       shell: bash

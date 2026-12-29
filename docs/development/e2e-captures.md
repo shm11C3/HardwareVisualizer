@@ -233,8 +233,8 @@ debugging and review only; they are not compared against visual baselines.
 Native prerequisites:
 
 - `tauri-driver`, installed with `cargo install tauri-driver --locked`.
-- Linux: `webkit2gtk-driver`, `xvfb`, and appindicator dependencies such as
-  `libayatana-appindicator3-dev`.
+- Linux: `webkitgtk-webdriver` (`webkit2gtk-driver` on Ubuntu 24.04 and older),
+  `xvfb`, and appindicator dependencies such as `libayatana-appindicator3-dev`.
 - Windows: a compatible EdgeDriver/WebView2 WebDriver setup is required for
   local experimentation, but Windows CI is not part of the initial native smoke.
   If `tauri-driver` finds an incompatible native driver first, set
@@ -242,7 +242,7 @@ Native prerequisites:
 - macOS: desktop `tauri-driver` coverage is not practical because WKWebView has
   no corresponding desktop WebDriver path.
 
-The `test-e2e-native` CI job runs only on `ubuntu-22.04`. It uploads
+The `test-e2e-native` CI job runs only on `ubuntu-26.04`. It uploads
 `test-results/captures/` as the `e2e-native-captures` artifact with
 `if: always()`, so evidence survives failures. Native captures are not
 published through `.github/scripts/ci/comment-e2e-captures.sh`; that PR comment
