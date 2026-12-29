@@ -1,6 +1,13 @@
 use crate::log_warn;
 use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
+#[cfg(target_os = "windows")]
+use crate::platform::windows::{
+  process_elevation::is_process_elevated, protected_path::protected_file_path,
+};
 use serde_json::Value;
+#[cfg(target_os = "windows")]
+use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,8 +211,44 @@ fn read_device_smart_info(
   })
 }
 
+/// The `smartctl` that an app running as administrator may start. The folders on
+/// `PATH` can be writable without elevation, so another process of the same user
+/// could put its own program there. Only a file under Program Files is accepted,
+/// the rule that elevated launches follow (#2216), and the resolved path is
+/// returned so that a link cannot be changed after the check.
+#[cfg(target_os = "windows")]
+fn protected_smartctl(path: Option<&OsStr>) -> Result<PathBuf, String> {
+  path
+    .map(std::env::split_paths)
+    .into_iter()
+    .flatten()
+    .map(|folder| folder.join("smartctl.exe"))
+    .filter(|file| file.is_file())
+    .find_map(|file| protected_file_path(&file).ok().flatten())
+    .ok_or_else(|| {
+      "No smartctl under Program Files is on PATH, and another one is not run as administrator"
+        .to_string()
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn smartctl_program() -> Result<PathBuf, String> {
+  if is_process_elevated().map_err(|e| e.to_string())? {
+    protected_smartctl(std::env::var_os("PATH").as_deref())
+  } else {
+    Ok("smartctl".into())
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn smartctl_program() -> Result<PathBuf, String> {
+  Ok("smartctl".into())
+}
+
 pub(crate) fn run_smartctl(args: &[&str]) -> Result<Output, String> {
-  let mut command = Command::new("smartctl");
+  let program =
+    smartctl_program().map_err(|e| format!("Failed to execute smartctl: {e}"))?;
+  let mut command = Command::new(program);
   // The release app has no console, so Windows would open a console window for
   // each run.
   #[cfg(target_os = "windows")]
@@ -495,6 +538,21 @@ fn command_error(output: &Output) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn a_replaceable_smartctl_is_not_run_as_administrator() {
+    let folder =
+      std::env::temp_dir().join(format!("hardviz-smartctl-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("smartctl.exe"), b"planted").unwrap();
+
+    let found = protected_smartctl(Some(folder.as_os_str()));
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert!(found.is_err(), "{found:?}");
+    assert!(protected_smartctl(None).is_err());
+  }
 
   #[cfg(unix)]
   fn test_output(status_code: i32, stdout: &str, stderr: &str) -> Output {
