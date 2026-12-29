@@ -40,8 +40,10 @@ requires.
 
 Package thermal management (`CPUID.06H:EAX[6]`) is not a gate. Brand
 strings and boards are never gates, and memory type gates only
-`0x000506E3`. Evaluate that gate once, before any core MSR read of this
-scope, and keep the result for the lifetime of the service.
+`0x000506E3`. Evaluate that gate before any core MSR read of this scope.
+Keep the decision of a completed query for the lifetime of the service.
+After a query error, keep the scope Unavailable and query again on
+demand, no sooner than 30 s later (product policy).
 
 | Scope (exact signature) | Status | Default enablement |
 | --- | --- | --- |
@@ -144,6 +146,7 @@ Every capture reports `CPUID.06H:EAX[0]` set and the hybrid bit clear.
 | `0x000A0654`, `0x000506E2`, `0x000806E8` or a listed signature with core DTS clear or the hybrid bit set | No core topology query and no core MSR read under this scope. |
 | `0x000506E3`, every populated module with type 24 | Core readings. An additional instance with `Capacity` 0 and another type does not matter. |
 | `0x000506E3` with one populated module of type 26 (DDR4), 2 (unknown) or null, or with a failed or empty query | No core MSR read under this scope. Package and ACPI readings are unchanged. |
+| `0x000506E3`: the first query fails, a later one reports only type 24 | No core MSR read until the second query completes, at least 30 s later; then core readings. |
 | Any other listed signature with DDR4 or a failed memory query | Core readings. The memory query is not used. |
 | One core faults, has bit 31 clear, a target of 49 or 121 °C, or a readout equal to the target | Only that core is Unavailable. Targets of 50 and 120 °C are accepted. |
 | Pinned processor reports another signature | Neither MSR is read on it. Other cores continue. |
