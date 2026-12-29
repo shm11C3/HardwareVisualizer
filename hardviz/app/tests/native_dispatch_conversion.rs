@@ -125,7 +125,9 @@ async fn converted_and_selected_database_answers_dispatch_consumers() {
   // Drive the App's real conversion path: preflight, candidate, finalize,
   // pause producers (none running here), reconcile, select, and - still
   // inside the paused block - the hand-over to the dispatch boundary.
-  let owner = NativeLifecycleOwner::new();
+  let owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::SqliteAuthoritative)
+      .await;
   let workers = WorkersState::default();
   let outcome = native_conversion::run_conversion(
     ConversionTarget {
