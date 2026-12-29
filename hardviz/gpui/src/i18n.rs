@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use gpui::App;
 use intl_pluralrules::PluralRules;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use crate::{plural, settings::Settings};
 
@@ -48,18 +48,15 @@ impl Serialize for Language {
   }
 }
 
-/// A saved language that is no longer offered follows the OS again. Failing here
-/// would make every other setting unreadable with it.
-pub fn saved_language<'de, D: Deserializer<'de>>(
-  deserializer: D,
-) -> Result<Option<Language>, D::Error> {
-  let code = Option::<String>::deserialize(deserializer)?;
-  Ok(code.and_then(|code| {
-    Language::ALL
+impl<'de> Deserialize<'de> for Language {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    let code = String::deserialize(deserializer)?;
+    Self::ALL
       .iter()
       .copied()
       .find(|language| language.code() == code)
-  }))
+      .ok_or_else(|| D::Error::custom(format!("unknown language: {code}")))
+  }
 }
 
 impl Text {
@@ -126,15 +123,5 @@ mod tests {
     );
     assert_eq!(forms(Language::Ru), ["one", "few", "many", "one", "many"]);
     assert_eq!(forms(Language::Ja), ["other"; 5]);
-  }
-
-  #[test]
-  fn a_language_that_is_gone_does_not_break_the_settings() {
-    #[derive(Deserialize)]
-    struct Saved(#[serde(deserialize_with = "saved_language")] Option<Language>);
-    let read = |json| serde_json::from_str::<Saved>(json).unwrap().0;
-    assert_eq!(read(r#""ru""#), Some(Language::Ru));
-    assert_eq!(read(r#""tlh""#), None);
-    assert_eq!(read("null"), None);
   }
 }

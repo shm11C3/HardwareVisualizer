@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod backend;
+mod document;
 mod format;
 mod history;
 mod i18n;

@@ -1,13 +1,15 @@
-//! Settings of this app. They live beside its own history and are
-//! unrelated to the shipped app's `settings.json`.
+//! `settings.json`, in the format of HardwareVisualizer 1.x.
 
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
-use hardviz_core::settings::StorageHealthIdentitySettings;
+use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings, RetentionDays};
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{Language, Text, saved_language};
+use crate::{
+  document::{self, or_default},
+  i18n::{Language, Text},
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,24 +54,57 @@ impl TemperatureUnit {
   }
 }
 
-/// Retention choices in days.
-pub const RETENTION_CHOICES: [u32; 4] = [30, 90, 365, 1095];
+/// Days of history the user can choose to keep, with `None` for all of it. 1.x
+/// accepts any number of days, so the saved one is offered as well.
+pub fn retention_choices(saved: Option<u32>) -> Vec<Option<u32>> {
+  let mut choices = vec![Some(30), Some(90), Some(365), Some(1095), None];
+  if !choices.contains(&saved) {
+    choices.push(saved);
+    choices.sort_by_key(|days| days.unwrap_or(u32::MAX));
+  }
+  choices
+}
 
+/// A saved value this app does not know, such as a theme it cannot draw yet, reads
+/// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Values {
   /// `None` follows the OS language.
-  #[serde(deserialize_with = "saved_language")]
+  #[serde(deserialize_with = "or_default")]
   pub language: Option<Language>,
+  #[serde(deserialize_with = "or_default")]
   pub theme: ThemeChoice,
+  #[serde(deserialize_with = "or_default")]
   pub temperature_unit: TemperatureUnit,
+  #[serde(deserialize_with = "or_default")]
   pub menu_expanded: bool,
-  pub record_history: bool,
-  pub retention_days: u32,
   /// Core's id of the GPU the live screen shows.
+  #[serde(deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  #[serde(deserialize_with = "or_default")]
   pub window: Option<Placement>,
-  pub storage_health_identity: StorageHealthIdentitySettings,
+  /// Core reads and writes its own sections.
+  #[serde(skip)]
+  pub core: CoreSettings,
+}
+
+impl Values {
+  /// How many days of history are kept. `None` keeps everything.
+  pub fn retention(&self) -> Option<u32> {
+    let archive = &self.core.hardware_archive;
+    archive
+      .scheduled_data_deletion
+      .then(|| archive.retention_days.days())
+  }
+
+  pub fn set_retention(&mut self, days: Option<u32>) {
+    let archive = &mut self.core.hardware_archive;
+    archive.scheduled_data_deletion = days.is_some();
+    if let Some(days) = days {
+      archive.retention_days = RetentionDays::Chosen(days);
+    }
+  }
 }
 
 /// Where the window was when it was closed, in logical pixels.
@@ -84,16 +119,17 @@ pub struct Placement {
 
 impl Default for Values {
   fn default() -> Self {
+    let mut core = CoreSettings::default();
+    core.hardware_archive.retention_days =
+      RetentionDays::Default(HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS);
     Self {
       language: None,
       theme: ThemeChoice::default(),
       temperature_unit: TemperatureUnit::default(),
       menu_expanded: false,
-      record_history: true,
-      retention_days: 365,
       selected_gpu: None,
       window: None,
-      storage_health_identity: StorageHealthIdentitySettings::default(),
+      core,
     }
   }
 }
@@ -121,9 +157,9 @@ impl Settings {
 
   pub fn load(path: PathBuf) -> Self {
     let mut settings = Self::in_memory();
-    match read(&path) {
+    match load(&path) {
       Ok(values) => {
-        settings.values = values.unwrap_or_default();
+        settings.values = values;
         settings.path = Some(path);
       }
       Err(error) => {
@@ -139,10 +175,11 @@ impl Settings {
   /// that changes every run would list every drive again on each start.
   pub fn storage_identity_key(&mut self) -> Option<[u8; 32]> {
     let path = self.path.as_ref()?;
-    let mut values = self.values.clone();
-    let created = values.storage_health_identity.ensure_hash_key();
-    let stored = match created {
-      Ok(true) => write(path, &values),
+    let mut core = self.values.core.clone();
+    let stored = match core.ensure_storage_health_identity_key() {
+      Ok(true) => {
+        document::update(path, |document| core.merge_identity_into_document(document))
+      }
       Ok(false) => Ok(()),
       Err(error) => Err(error),
     };
@@ -150,15 +187,16 @@ impl Settings {
       tracing::error!(%error, "storage health identity is unavailable");
       return None;
     }
-    self.values = values;
-    self.values.storage_health_identity.hash_key_bytes().ok()
+    self.values.core = core;
+    let identity = &self.values.core.storage_health_identity;
+    identity.hash_key_bytes().ok()
   }
 
-  /// How long to keep history, or `None` when the file could not be read. The
-  /// default must not stand in for the user's choice there: it would delete what
-  /// they asked to keep.
-  pub fn retention_days(&self) -> Option<u32> {
-    self.path.as_ref().map(|_| self.values.retention_days)
+  /// The age in days at which history is deleted. `None` deletes nothing, also
+  /// when the file could not be read: the default would delete what the user
+  /// asked to keep.
+  pub fn delete_after(&self) -> Option<u32> {
+    self.path.as_ref().and_then(|_| self.values.retention())
   }
 
   pub fn values(&self) -> &Values {
@@ -185,7 +223,7 @@ impl Settings {
     let written = settings
       .path
       .as_ref()
-      .map_or(Ok(()), |path| write(path, &next));
+      .map_or(Ok(()), |path| save(path, &settings.values, &next));
     match written {
       Ok(()) => {
         settings.values = next;
@@ -202,39 +240,39 @@ impl Settings {
   }
 }
 
-fn read(path: &Path) -> Result<Option<Values>, String> {
-  match std::fs::read(path) {
-    Ok(bytes) => serde_json::from_slice(&bytes)
-      .map(Some)
-      .map_err(|e| e.to_string()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-    Err(error) => Err(error.to_string()),
-  }
+fn load(path: &Path) -> Result<Values, String> {
+  let mut values: Values = document::read(path)?;
+  values.core = CoreSettings::load_from_path_with_retention_default(
+    path,
+    HardwareArchiveSettings::NATIVE_DEFAULT_RETENTION_DAYS,
+  )?;
+  Ok(values)
 }
 
-/// Write beside the target and rename, so an interrupted write cannot leave a
-/// truncated file.
-fn write(path: &Path, values: &Values) -> Result<(), String> {
-  let json = serde_json::to_vec_pretty(values).map_err(|e| e.to_string())?;
-  let temporary = path.with_extension("json.tmp");
-  std::fs::write(&temporary, json).map_err(|e| e.to_string())?;
-  std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+fn save(path: &Path, saved: &Values, next: &Values) -> Result<(), String> {
+  document::update(path, |document| {
+    document::merge_changes(document, saved, next)?;
+    document::merge_changes(document, &saved.core, &next.core)
+  })
 }
 
 #[cfg(test)]
 mod tests {
+  use serde_json::Value;
+  use tempfile::TempDir;
+
   use super::*;
 
-  fn directory(name: &str) -> PathBuf {
-    let directory =
-      std::env::temp_dir().join(format!("hardviz-gpui-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
+  /// The file is not there yet. The folder goes away with the first value.
+  fn settings_file() -> (TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("settings.json");
+    (folder, path)
   }
 
   #[test]
   fn a_missing_file_gives_defaults_and_stays_writable() {
-    let path = directory("missing").join("settings.json");
+    let (_folder, path) = settings_file();
     let settings = Settings::load(path.clone());
     assert_eq!(settings.values(), &Values::default());
     assert_eq!(settings.path, Some(path));
@@ -243,40 +281,141 @@ mod tests {
 
   #[test]
   fn an_unreadable_file_is_never_overwritten() {
-    let path = directory("broken").join("settings.json");
+    let (_folder, path) = settings_file();
     std::fs::write(&path, "{ not json").unwrap();
     let mut settings = Settings::load(path.clone());
     assert_eq!(settings.path, None);
     assert_eq!(settings.problem, Some(Text::SettingsLoadFailed));
     assert_eq!(settings.storage_identity_key(), None);
-    assert_eq!(settings.retention_days(), None);
+    assert_eq!(settings.delete_after(), None);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{ not json");
   }
 
   #[test]
   fn the_storage_identity_survives_a_restart() {
-    let path = directory("identity").join("settings.json");
-    let _ = std::fs::remove_file(&path);
+    let (_folder, path) = settings_file();
     let first = Settings::load(path.clone()).storage_identity_key();
     assert!(first.is_some());
     assert_eq!(Settings::load(path).storage_identity_key(), first);
   }
 
+  /// What 1.14.0 saves, shortened.
+  const SAVED_BY_1_X: &str = r#"{
+    "version": "1.14.0",
+    "language": "ja",
+    "theme": "nebula",
+    "temperatureUnit": "F",
+    "closeToTray": true,
+    "lineGraphColor": { "cpu": [75, 192, 192] },
+    "hardwareArchive": {
+      "enabled": false,
+      "scheduledDataDeletion": false,
+      "retentionDays": 90,
+      "laterPolicy": 1
+    },
+    "storageHealth": { "enabled": "no", "retentionDays": 400, "laterPolicy": 1 },
+    "environmentalSensors": { "switchbotMeterEnabled": true, "laterVendor": 1 }
+  }"#;
+
+  fn saved_by_1_x() -> (TempDir, PathBuf) {
+    let (folder, path) = settings_file();
+    std::fs::write(&path, SAVED_BY_1_X).unwrap();
+    (folder, path)
+  }
+
+  fn document(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+  }
+
+  /// Saves `change` the way [`Settings::update`] does.
+  fn change(path: &Path, change: impl FnOnce(&mut Values)) {
+    let saved = load(path).unwrap();
+    let mut next = saved.clone();
+    change(&mut next);
+    save(path, &saved, &next).unwrap();
+  }
+
   #[test]
-  fn an_older_file_without_newer_keys_keeps_its_values() {
-    let path = directory("partial").join("settings.json");
+  fn the_settings_of_1_x_are_used() {
+    let (_folder, path) = saved_by_1_x();
+    let settings = Settings::load(path);
+    let values = settings.values();
+    assert_eq!(settings.language().code(), "ja");
+    assert_eq!(values.temperature_unit, TemperatureUnit::Fahrenheit);
+    assert!(!values.core.hardware_archive.enabled);
+    assert_eq!(settings.delete_after(), None);
+  }
+
+  #[test]
+  fn a_change_leaves_everything_else_as_it_was() {
+    let (_folder, path) = saved_by_1_x();
+    let mut expected = document(&path);
+    change(&path, |values| {
+      values.temperature_unit = TemperatureUnit::Celsius;
+    });
+    expected["temperatureUnit"] = "C".into();
+    assert_eq!(document(&path), expected);
+
+    change(&path, |values| values.set_retention(Some(30)));
+    let archive = &mut expected["hardwareArchive"];
+    archive["retentionDays"] = 30.into();
+    archive["scheduledDataDeletion"] = true.into();
+    assert_eq!(document(&path), expected);
+    assert_eq!(Settings::load(path).delete_after(), Some(30));
+  }
+
+  #[test]
+  fn following_the_system_language_removes_the_saved_one() {
+    let (_folder, path) = saved_by_1_x();
+    change(&path, |values| values.language = None);
+    assert_eq!(document(&path).get("language"), None);
+  }
+
+  #[test]
+  fn a_retention_period_typed_in_1_x_is_offered() {
+    let offered = [Some(30), Some(90), Some(180), Some(365), Some(1095), None];
+    assert_eq!(retention_choices(Some(180)), offered);
+    assert_eq!(retention_choices(Some(90)).len(), 5);
+    assert_eq!(retention_choices(None).len(), 5);
+  }
+
+  #[test]
+  fn an_invalid_value_does_not_take_the_others_with_it() {
+    let (_folder, path) = settings_file();
     std::fs::write(
       &path,
-      r#"{"temperatureUnit":"F","theme":"darkPlus","retentionDays":1095}"#,
+      r#"{"language":"tlh","theme":"unheard-of","temperatureUnit":"F"}"#,
     )
     .unwrap();
     let settings = Settings::load(path);
+    assert_eq!(settings.problem, None);
+    assert_eq!(settings.values().language, None);
+    assert_eq!(settings.values().theme, ThemeChoice::System);
     assert_eq!(
       settings.values().temperature_unit,
       TemperatureUnit::Fahrenheit
     );
-    assert_eq!(settings.values().theme, ThemeChoice::DarkPlus);
-    assert!(settings.values().record_history);
-    assert_eq!(settings.retention_days(), Some(1_095));
+  }
+
+  #[test]
+  fn an_invalid_retention_does_not_turn_deletion_on() {
+    let (_folder, path) = settings_file();
+    std::fs::write(
+      &path,
+      r#"{"hardwareArchive":{"scheduledDataDeletion":false,"retentionDays":"long"}}"#,
+    )
+    .unwrap();
+    assert_eq!(Settings::load(path).delete_after(), None);
+  }
+
+  #[test]
+  fn a_first_start_saves_nothing_but_the_drive_identity() {
+    let (_folder, path) = settings_file();
+    let mut settings = Settings::load(path.clone());
+    assert!(settings.storage_identity_key().is_some());
+    assert_eq!(settings.delete_after(), Some(365));
+    let saved = document(&path);
+    let keys: Vec<_> = saved.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["storageHealthIdentity"]);
   }
 }

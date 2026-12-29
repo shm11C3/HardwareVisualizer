@@ -12,6 +12,7 @@
   "recordHistory": "履歴を記録する",
   "recordHistoryHint": "インサイト用に 1 分ごとの集計を保存します。すぐに反映されます。",
   "retention": "保持期間",
+  "forever": "無期限",
   "retentionHint": "これより古い履歴は、次回の起動時に削除されます。",
   "settingWriteFailed": "この設定を保存できませんでした。以前の値に戻しました。",
   "settingsLoadFailed": "設定ファイルを読み込めませんでした。既定値で動作し、ファイルには書き込みません。",

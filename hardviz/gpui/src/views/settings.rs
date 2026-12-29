@@ -9,7 +9,7 @@ use gpui_component::{scroll::ScrollableElement, switch::Switch};
 use crate::{
   backend::Backend,
   i18n::{Language, Text, message, t},
-  settings::{RETENTION_CHOICES, Settings, TemperatureUnit, ThemeChoice},
+  settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
   theme::Palette,
   ui::{
     icon::Icon,
@@ -17,12 +17,17 @@ use crate::{
   },
 };
 
-pub struct SettingsView;
+pub struct SettingsView {
+  /// Made once, so that the period from 1.x can be chosen again after another.
+  retention_choices: Vec<Option<u32>>,
+}
 
 impl SettingsView {
   pub fn new(cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
-    Self
+    Self {
+      retention_choices: retention_choices(Settings::get(cx).values().retention()),
+    }
   }
 }
 
@@ -104,22 +109,34 @@ impl Render for SettingsView {
     );
 
     let record = Switch::new("record-history")
-      .checked(values.record_history)
+      .checked(values.core.hardware_archive.enabled)
       .on_click(|enabled, _, cx| {
         let enabled = *enabled;
-        Settings::update(cx, |values| values.record_history = enabled);
+        Settings::update(cx, |values| {
+          values.core.hardware_archive.enabled = enabled;
+        });
         // What was saved, which is the old value when saving failed.
-        let saved = Settings::get(cx).values().record_history;
+        let saved = Settings::get(cx).values().core.hardware_archive.enabled;
         Backend::get(cx).set_recording(saved);
       });
 
+    let choices = self.retention_choices.clone();
+    let labels = choices
+      .iter()
+      .map(|choice| {
+        choice.map_or_else(
+          || t(cx, Text::Forever).into(),
+          |days| message::days(cx, days).into(),
+        )
+      })
+      .collect::<Vec<SharedString>>();
     let retention = segmented(
       "retention",
-      RETENTION_CHOICES.map(|days| message::days(cx, days).into()),
-      position(&RETENTION_CHOICES, &values.retention_days),
-      |index, _, cx| {
-        if let Some(days) = RETENTION_CHOICES.get(*index) {
-          Settings::update(cx, |values| values.retention_days = *days);
+      labels,
+      position(&choices, &values.retention()),
+      move |index, _, cx| {
+        if let Some(choice) = choices.get(*index) {
+          Settings::update(cx, |values| values.set_retention(*choice));
         }
       },
     );
@@ -175,7 +192,7 @@ impl Render for SettingsView {
 }
 
 /// Index of the current value, or one past the end so that no option looks
-/// chosen when the settings file holds a value the UI does not offer.
+/// chosen when it is not offered.
 fn position<T: PartialEq>(choices: &[T], current: &T) -> usize {
   choices
     .iter()

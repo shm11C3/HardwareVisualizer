@@ -307,11 +307,11 @@ impl HistoryView {
       ];
     }
     let mut parts = vec![self.controls(cx).into_any_element()];
-    if !Settings::get(cx).values().record_history {
+    if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
-    let retention = Settings::get(cx).values().retention_days;
-    if self.selection == Selection::Latest(self.period)
+    if let Some(retention) = Settings::get(cx).values().retention()
+      && self.selection == Selection::Latest(self.period)
       && self.period.days() > i64::from(retention)
     {
       parts.push(note(message::history_deleted(cx, retention), cx).into_any_element());

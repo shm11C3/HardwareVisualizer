@@ -31,13 +31,12 @@ Settings and history are kept in a folder of their own: `HardwareVisualizerGpuiP
 HardwareVisualizer: a native history database has a single owner.
 
 To look at real history, close the installed app and copy `hv-database.duckdb`,
-`hv-database.duckdb.wal` if there is one, and `hv-database.authority.json` into a new folder, then
-pass that folder. Leave the app's `settings.json` behind: this app does not know every
-value the app writes. Without it drives get a new identity, so Storage Health lists each of them
-twice.
+`hv-database.duckdb.wal` if there is one, `hv-database.authority.json` and `settings.json` into a new
+folder, then pass that folder. Without `settings.json`, history older than a year is deleted at
+startup, and Storage Health lists each drive twice.
 
-At startup it deletes history older than a year unless told otherwise. If the copy goes further
-back, put a `settings.json` with `{ "retentionDays": 36500 }` in the folder before the first start.
+`settings.json` has the format of 1.x. The app reads the settings it has a use for, and writes only
+the ones that are changed.
 
 It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
 22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
