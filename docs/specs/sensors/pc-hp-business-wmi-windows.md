@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 1 |
-| Status | Implementation-ready (rev 1) |
+| Revision | 2 |
+| Status | Implementation-ready (rev 2) |
 | Scope | Experimental, read-only temperatures and fan RPM on Windows from instances of `HPBIOS_BIOSNumericSensor` in the WMI namespace `root\HP\InstrumentedBIOS`, which HP business desktops, workstations and notebooks expose. The application reads instance properties by name. It calls no method, writes no property and subscribes to no event. Voltage, current, chassis intrusion, alarms, BIOS settings, HP consumer and gaming notebooks, and Linux are out of scope. |
 | Issue phase | [#2510](https://github.com/shm11C3/HardwareVisualizer/issues/2510) (no child issue yet) |
 
@@ -23,6 +23,8 @@ sensor.
 | S5 | James Seo, [`hwmon: add HP WMI Sensors driver`, v3](https://patchew.org/linux/20230424100459.41672-1-james@equiv.tech/), April 24, 2023 | **lead-only (copyleft)**: tested on Z420, EliteOne 800 G1 and Compaq Elite 8300 SFF; the CPU reading differed from the processor's own sensor by −6 °C and +8 °C on two of them |
 | S6 | [ADR 0029](../../adr/0029-windows-sensor-service.md) and the [IPMI specification](bmc-ipmi-system-interface.md) revision 1, section Windows transport | Repository policy: a privileged read runs in the LocalSystem sensor service; bounded waits and one outstanding call |
 | S7 | Linux kernel documentation [`Documentation/wmi/devices/msi-wmi-platform.rst` at v7.3](https://github.com/torvalds/linux/blob/v7.3/Documentation/wmi/devices/msi-wmi-platform.rst), SHA-256 `889e7fccfd86c610bc607c1a140ffa955c1fd6628638dac25240e2607bec87ed` | **lead-only (copyleft)**: MSI notebooks offer fan RPM through class `MSI_ACPI`; its firmware method is not safe for concurrent calls |
+| S8 | Linux [`drivers/platform/x86/hp/hp-wmi.c` at v7.3](https://github.com/torvalds/linux/blob/v7.3/drivers/platform/x86/hp/hp-wmi.c), SHA-256 `25714f78328215ec89c25769e54d07e4a712b80e042f9daf50b021499e31262e` | **lead-only (copyleft)**: the two fan speed commands, their encodings, the list of boards that use the second one, the side effect of the fan count command |
+| S9 | [OmenMon](https://github.com/OmenMon/OmenMon), commit `d89340e6d4dc9802b609390729b0bfaec05563e2`: `Hardware/Bios.cs` SHA-256 `9bffc37797a8c06446bdab8a407ef205b9c4eb01979aaa200962f8d7f05bb8d0`, `Hardware/BiosCtl.cs` `e897012ac440aa1b132a4d9fbd4dbe9faefda9469591342fa08bf735538b4a78` | **lead-only (copyleft)**: the Windows class, command `0x2D` as a fan level, a temperature command without a stated place |
 
 ## Detection
 
@@ -42,7 +44,7 @@ never gate.
 | Voltage and current instances | Never seen in the field (S2). | Unsupported |
 | Chassis intrusion, `HPBIOS_PlatformEvents`, `HPBIOS_BIOSEvent` | Events, not readings. | Unsupported |
 | BIOS setting classes and methods of this namespace | They change settings. | Never opened |
-| HP machines without this class (consumer, OMEN, Victus) | Another firmware command interface. | Unsupported |
+| HP machines without this class (consumer, OMEN, Victus) | Another firmware command interface, class `hpqBIntM` in `root\wmi`. Lead-only S8, S9: fan speed has two read commands with different encodings, `0x11` and `0x2D`. Linux chooses between them by the baseboard name, which is an evidence identity and never gates (ADR 0031). No mechanism-based selector is known. The interface is not safe to probe: a command that looks like a read, the fan count `0x10`, can change fan control (Open question 7). The place that its temperature command measures is not recorded. | Unsupported |
 | MSI notebooks, class `MSI_ACPI` | Lead-only S7: the firmware method is not safe for concurrent calls, and Windows offers no lock shared with MSI Center. | Disabled (safety) |
 
 ## Class properties (facts)
@@ -173,9 +175,16 @@ All fixtures are synthetic. Unlisted properties are status 2, modifier 0.
    S3 reads the codes 20 and 23 as "completed" (17) added to degraded (3)
    or error (6). S1 reserves these values and does not define them that
    way.
+7. Non-blocking for #2510: the interface `hpqBIntM` stays Unsupported, and no command of it is sent.
+   According to S8 (**lead-only (copyleft)**), the fan count command
+   `0x10` also puts some notebooks into a user-defined thermal and fan
+   state, which ends 120 s later. Which models do this, and whether the
+   fan speed commands `0x11` and `0x2D` are free of side effects on every
+   model, is not verified.
 
 ## Revision history
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12-29 | Initial version, implementation-ready for the Experimental temperature and fan scope. |
+| 2 | 2026-12-29 | Record why HP consumer, OMEN and Victus notebooks stay Unsupported. The scope, gates and read procedure are unchanged. |
