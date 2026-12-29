@@ -1,14 +1,12 @@
 #![cfg(feature = "duckdb-archive")]
-//! Workload Periods (#3162) read from a native database built from App's own
-//! schema and written by the production archive writers.
+//! Workload Periods (#3162) read from a native database built from the
+//! production schema and written by the production archive writers.
 //!
 //! The joining rules themselves are unit-tested beside
 //! `hardviz_persistence::workload_period`; this proves the reads: per-name
 //! summing across processes, the coverage-weighted GPU minute, the start of
 //! GPU recording, the minutes GPU collection did not cover (#3169), and the machine-wide readings selected by each period's own
 //! stored stamps.
-
-mod native_support;
 
 use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{
@@ -19,8 +17,8 @@ use hardviz_persistence::database::native_database::{
   NativeDatabaseOptions, create_empty_native_database, data_archive, gpu_archive,
   process_gpu_stats, process_stats, workload_period,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriods};
-use native_support::app_native_schema;
 
 /// A stamp with a fractional second, as the archive's ticks carry.
 const BASE: &str = "2026-12-01T20:00:00.250Z";
@@ -100,12 +98,12 @@ async fn open_database(directory: &std::path::Path) -> NativeDatabase {
     native_database: directory.join("hv-database.duckdb"),
     marker: directory.join(AUTHORITY_MARKER_FILE_NAME),
   };
-  create_empty_native_database(paths.clone(), app_native_schema::get_native_schema())
+  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
     .await
     .unwrap();
   NativeDatabase::open(
     &paths.native_database,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap()

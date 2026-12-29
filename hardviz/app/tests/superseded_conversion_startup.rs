@@ -13,13 +13,13 @@ use hardviz_persistence::database::candidate_database::{
 use hardviz_persistence::database::native_database::{
   AuthorityPaths, NativeIdentityMode, NativeSchemaDefinition, finalize_candidate_database,
 };
+use hardviz_persistence::database::native_schema::get_native_schema;
 use hardviz_persistence::database::{dispatch, migrate};
 use hardware_monitor_lib::app::native_lifecycle::DatabaseLifecycleState;
 use hardware_monitor_lib::database::migration::get_migrations;
 use hardware_monitor_lib::database::native_paths::{
   NATIVE_DATABASE_FILE_NAME, SQLITE_DATABASE_FILE_NAME,
 };
-use hardware_monitor_lib::database::native_schema::get_native_schema;
 use hardware_monitor_lib::prepare_startup_profile;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

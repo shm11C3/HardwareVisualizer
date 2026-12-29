@@ -50,8 +50,9 @@ use hardviz_persistence::database::native_database::{
   NativeCancellation, NativeDatabase, NativeDatabaseOptions,
   storage_health as native_storage_health,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::database::{db, storage_health};
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 use sqlx::Row;
 use tokio::sync::{Mutex, OnceCell};
 
@@ -375,7 +376,7 @@ impl Owned {
     std::fs::copy(&shared.fixture.finalized, &path).unwrap();
     let database = NativeDatabase::open(
       &path,
-      NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+      NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
     )
     .await
     .unwrap();

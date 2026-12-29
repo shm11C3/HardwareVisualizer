@@ -1,6 +1,6 @@
 #![cfg(feature = "duckdb-archive")]
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
-//! through the production conversion against App's own schema definition.
+//! through the production conversion against the production schema definition.
 //!
 //! Production is at version 10. Its first step adds the native-only
 //! `PROCESS_GPU_STATS` (#2720), its third the two native-only volume
@@ -24,9 +24,8 @@ use hardviz_persistence::database::native_database::{
   observe_authority, reconcile_native_database, select_native_database,
   upgrade_selected_native_database,
 };
-use native_support::{
-  NativeFixture, app_migrations, app_native_schema, read_only, read_write,
-};
+use hardviz_persistence::database::native_schema;
+use native_support::{NativeFixture, app_migrations, read_only, read_write};
 use sqlx::{Executor, SqlitePool};
 
 const NATIVE_ONLY_TABLE: &str = "PROCESS_GPU_STATS";
@@ -44,7 +43,7 @@ const ID_LESS_TABLES: [&str; 9] = [
 ];
 
 fn production() -> NativeSchemaDefinition {
-  let schema = app_native_schema::get_native_schema();
+  let schema = native_schema::get_native_schema();
   assert_eq!(schema.version, 10);
   assert_eq!(
     schema.native_only_tables,
@@ -67,7 +66,8 @@ fn production() -> NativeSchemaDefinition {
 /// The production definition as a version 1 build shipped it: the same
 /// baseline, without the upgrade step and its native-only identity.
 fn v1() -> NativeSchemaDefinition {
-  let identities = app_native_schema::IDENTITIES
+  let identities = production()
+    .identities
     .iter()
     .copied()
     .filter(|identity| identity.mode != NativeIdentityMode::NativeOnly)
@@ -313,7 +313,7 @@ async fn converting_creates_process_gpu_stats_empty() {
   let report = fixture.finalize().await;
 
   assert_eq!(report.schema_version, 10);
-  assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
+  assert_eq!(report.tables.len(), production().tables.len());
   assert!(
     report
       .tables
@@ -366,7 +366,7 @@ async fn reconciliation_leaves_native_only_rows_alone() {
   let (report, _verified) = fixture.try_reconcile().await.unwrap();
 
   assert_eq!(report.schema_version, 10);
-  assert_eq!(report.tables.len(), app_native_schema::TABLES.len());
+  assert_eq!(report.tables.len(), production().tables.len());
   assert_eq!(report.total_rows, finalized.total_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 1);
   for table in ID_LESS_TABLES {
@@ -386,7 +386,8 @@ async fn a_sqlite_sourced_table_listed_as_native_only_is_refused() {
   let fixture = seeded_fixture().await;
   fixture.build_candidate().await.unwrap();
   let mut schema = production();
-  let tables = app_native_schema::TABLES
+  let tables = production()
+    .tables
     .iter()
     .copied()
     .filter(|table| *table != "DATA_ARCHIVE")

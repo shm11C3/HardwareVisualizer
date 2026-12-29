@@ -12,9 +12,9 @@ use hardviz_persistence::archive_data::ProcessStatData;
 use hardviz_persistence::database::native_database::{
   NativeCancellation, NativeDatabaseError, NativeDatabaseOptions, process_stats,
 };
+use hardviz_persistence::database::native_schema;
 use native_support::{
-  NativeFixture, app_native_schema, file_hash, read_only, read_write,
-  sqlite_epoch_milliseconds_of,
+  NativeFixture, file_hash, read_only, read_write, sqlite_epoch_milliseconds_of,
 };
 use sqlx::{Executor, Row, SqlitePool};
 
@@ -33,10 +33,7 @@ async fn finalizes_every_domain_table_preserving_classes_ids_and_multiplicity() 
   let report = fixture.try_finalize().await.unwrap();
 
   assert_eq!(report.state, "finalized_unselected");
-  assert_eq!(
-    report.schema_version,
-    app_native_schema::NATIVE_SCHEMA_VERSION
-  );
+  assert_eq!(report.schema_version, native_schema::NATIVE_SCHEMA_VERSION);
   assert_eq!(report.source_schema_sha256.len(), 64);
   assert_eq!(report.tables.len(), 15);
   assert!(report.finalized_bytes > 0);
@@ -169,7 +166,7 @@ async fn refuses_a_native_file_when_recorded_storage_version_disagrees() {
   }
 
   let error = fixture
-    .try_open(app_native_schema::NATIVE_SCHEMA_VERSION)
+    .try_open(native_schema::NATIVE_SCHEMA_VERSION)
     .await
     .unwrap_err();
   assert!(
@@ -200,7 +197,7 @@ async fn refuses_legacy_native_metadata_with_an_explicit_compatibility_error() {
   }
 
   let error = fixture
-    .try_open(app_native_schema::NATIVE_SCHEMA_VERSION)
+    .try_open(native_schema::NATIVE_SCHEMA_VERSION)
     .await
     .unwrap_err();
   assert!(
@@ -515,12 +512,12 @@ async fn refuses_a_cell_the_stable_column_cannot_hold() {
   assert!(fixture.work_directories().is_empty());
 }
 
-/// The stable schema is App-owned and the migration set can move without it.
+/// The migration set is App-owned and can move without the stable schema.
 /// A table the definition forgot would otherwise be dropped silently, which is
 /// the loss the missing-column refusal above already rules out.
 #[tokio::test]
 async fn refuses_a_candidate_table_the_stable_schema_never_declared() {
-  // The App list minus one table. Its DDL still runs, so the only difference
+  // The production list minus one table. Its DDL still runs, so the only difference
   // is that nothing would copy its rows.
   const WITHOUT_HOURLY_SUMMARY: &[&str] = &[
     "DATA_ARCHIVE",
@@ -545,7 +542,7 @@ async fn refuses_a_candidate_table_the_stable_schema_never_declared() {
   pool.close().await;
   fixture.build_candidate().await.unwrap();
 
-  let mut schema = app_native_schema::get_native_schema();
+  let mut schema = native_schema::get_native_schema();
   schema.tables = WITHOUT_HOURLY_SUMMARY;
   let error =
     hardviz_persistence::database::native_database::finalize_candidate_database(
@@ -579,7 +576,7 @@ async fn refuses_an_unfinalized_or_incompatible_database() {
   std::fs::copy(&fixture.candidate, &unfinalized).unwrap();
   let error = hardviz_persistence::database::native_database::NativeDatabase::open(
     &unfinalized,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap_err();
@@ -589,14 +586,14 @@ async fn refuses_an_unfinalized_or_incompatible_database() {
   );
 
   let error = fixture
-    .try_open(app_native_schema::NATIVE_SCHEMA_VERSION + 1)
+    .try_open(native_schema::NATIVE_SCHEMA_VERSION + 1)
     .await
     .unwrap_err();
   assert!(
     matches!(
       error,
       NativeDatabaseError::IncompatibleSchema {
-        actual: app_native_schema::NATIVE_SCHEMA_VERSION,
+        actual: native_schema::NATIVE_SCHEMA_VERSION,
         ..
       }
     ),
@@ -606,7 +603,7 @@ async fn refuses_an_unfinalized_or_incompatible_database() {
   let missing = fixture.directory.path().join("absent.duckdb");
   let error = hardviz_persistence::database::native_database::NativeDatabase::open(
     &missing,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap_err();
@@ -849,7 +846,7 @@ async fn bounded_request_capacity_makes_a_caller_wait() {
   let database = hardviz_persistence::database::native_database::NativeDatabase::open(
     &fixture.finalized,
     NativeDatabaseOptions {
-      expected_schema_version: app_native_schema::NATIVE_SCHEMA_VERSION,
+      expected_schema_version: native_schema::NATIVE_SCHEMA_VERSION,
       request_capacity: 1,
     },
   )
@@ -908,7 +905,7 @@ async fn refuses_a_request_capacity_of_zero() {
   let error = hardviz_persistence::database::native_database::NativeDatabase::open(
     &fixture.finalized,
     NativeDatabaseOptions {
-      expected_schema_version: app_native_schema::NATIVE_SCHEMA_VERSION,
+      expected_schema_version: native_schema::NATIVE_SCHEMA_VERSION,
       request_capacity: 0,
     },
   )
@@ -994,7 +991,7 @@ async fn a_second_owner_in_the_same_process_is_refused_until_the_first_closes() 
   let first = fixture.open().await;
 
   let error = fixture
-    .try_open(app_native_schema::NATIVE_SCHEMA_VERSION)
+    .try_open(native_schema::NATIVE_SCHEMA_VERSION)
     .await
     .unwrap_err();
   assert!(
@@ -1011,7 +1008,7 @@ async fn a_second_owner_in_the_same_process_is_refused_until_the_first_closes() 
     .join(fixture.finalized.file_name().unwrap());
   let error = hardviz_persistence::database::native_database::NativeDatabase::open(
     &respelled,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap_err();
@@ -1028,7 +1025,7 @@ async fn a_second_owner_in_the_same_process_is_refused_until_the_first_closes() 
     std::fs::hard_link(&fixture.finalized, &linked).unwrap();
     let error = hardviz_persistence::database::native_database::NativeDatabase::open(
       &linked,
-      NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+      NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
     )
     .await
     .unwrap_err();

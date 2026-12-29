@@ -59,7 +59,8 @@ hardviz/core/persistence/src/
     ├── dispatch.rs          selection-record routing for every consumer
     ├── migrate.rs           runs the App-supplied migration set
     ├── candidate_database/  SQLite-to-native conversion candidate builder
-    └── native_database/     native DuckDB runtime, schema and families
+    ├── native_database/     native DuckDB runtime and families
+    └── native_schema.rs     the native schema: version, tables, upgrade steps
 ```
 
 ## Build & test

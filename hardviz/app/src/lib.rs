@@ -180,7 +180,7 @@ pub fn prepare_startup_profile(
 ) -> StartupProfile {
   let native_startup = app::native_lifecycle::prepare_native_startup(
     authority_paths,
-    database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   );
   let core_settings = services::settings_service::load_core_settings(
     settings_path,
@@ -190,7 +190,7 @@ pub fn prepare_startup_profile(
     native_startup.schema_upgrade,
     resolve_native_authority_from_inspected(
       authority_paths,
-      database::native_schema::NATIVE_SCHEMA_VERSION,
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION,
       native_startup.inspected_state,
     ),
   );
@@ -351,7 +351,7 @@ fn create_fresh_native_authority(
   };
   match runtime.block_on(create_empty_native_database(
     paths.clone(),
-    database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   )) {
     Ok(marker) if marker.schema_version == expected_schema_version => {
       DatabaseLifecycleState::NativeAuthoritative

@@ -22,8 +22,9 @@ use hardviz_persistence::database::native_database::{
   NativeCancellation, NativeDatabase, NativeDatabaseError, NativeDatabaseOptions,
   ambient_archive as native_ambient, fan_archive as native_fan,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::database::{ambient_archive, db, fan_archive, hardware_archive};
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 use tokio::sync::OnceCell;
 
 /// The window every series test asks about: a couple of hours around the
@@ -107,7 +108,7 @@ impl Owned {
     std::fs::copy(&shared.fixture.finalized, &path).unwrap();
     let database = NativeDatabase::open(
       &path,
-      NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+      NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
     )
     .await
     .unwrap();

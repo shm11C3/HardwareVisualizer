@@ -41,9 +41,8 @@
 //! separate file, so nothing needs to pause for them.
 
 // No caller drives this yet: #2136 adds the explicit user-triggered flow
-// that invokes `run_conversion`, the same way `native_schema`'s definition
-// waits for the finalizer that reads it. The driver is fully exercised by
-// this module's own integration tests in the meantime - see the module for
+// that invokes `run_conversion`. The driver is fully exercised by this
+// module's own integration tests in the meantime - see the module for
 // why testing it does not, by itself, satisfy the plain (non-test) build's
 // dead-code analysis: `app` is a private module tree, so nothing here is
 // externally reachable either.
@@ -58,6 +57,7 @@ use hardviz_persistence::database::native_database::{
   finalize_candidate_database, plan_conversion_space, reconcile_native_database,
   select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::{
   ArchiveController, CoolingRollupController, StorageHealthController,
 };
@@ -66,7 +66,7 @@ use crate::app::native_lifecycle::{
   ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   inspect_startup_authority,
 };
-use crate::database::{migration, native_schema};
+use crate::database::migration;
 use crate::workers::WorkersState;
 use crate::{log_error, log_info};
 

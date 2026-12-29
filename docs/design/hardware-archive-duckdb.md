@@ -81,10 +81,10 @@ Their probe code records the algorithms and measurement settings:
 ## Ownership and runtime shape
 
 Core continues to own persistence behavior, engine access, queries, migrations,
-and maintenance. Because duckdb-rs is synchronous, the prototype should use a
-dedicated blocking database owner with bounded requests and cancellation rather
-than exposing connections through commands. App continues to own database path
-resolution, ordered engine-specific schema definitions, startup and recovery
+maintenance and the native schema definition. Because duckdb-rs is synchronous,
+the prototype should use a dedicated blocking database owner with bounded
+requests and cancellation rather than exposing connections through commands. App continues to own database path
+resolution, ordered SQLite migration definitions, startup and recovery
 lifecycle, and typed IPC. The frontend continues to receive domain results and
 incomplete-coverage information without storage routing.
 
@@ -229,7 +229,7 @@ application-level concurrency, cancellation, migration, and power-loss tests.
 ### Finalization and the measured compatibility boundary
 
 Finalization ([#2089](https://github.com/shm11C3/HardwareVisualizer/issues/2089))
-adds one more step after the candidate: a separate copy into the App-owned
+adds one more step after the candidate: a separate copy into the
 stable schema, refusing rather than coercing any cell the declared column cannot
 hold. Two questions this document left open are now measured rather than
 assumed.
@@ -440,7 +440,7 @@ rows are scanned, so it also covers the storage classes each column was
 _observed_ to hold: a writer binding its first `Option<f32>` into an
 INTEGER-declared column changes it without any migration. Comparing it would
 strand the conversion on exactly the data shape the tagged-union columns exist
-to carry. The structural comparison against the App-owned stable schema is the
+to carry. The structural comparison against the stable schema is the
 gate instead - the table sets and the column names in both directions, for every
 table, before the transaction opens - so a migration is refused with the table
 and column named and nothing written. Both digests are reported.
