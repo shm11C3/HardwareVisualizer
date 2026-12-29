@@ -70,11 +70,16 @@ Assert ($choice.Count -eq 0) "The app-owned service must not require a separate 
 $selection = Get-MsiRow 'SELECT `Property` FROM `Property` WHERE `Property` = ''INSTALL_SENSOR_SERVICE'' OR `Property` = ''HV_SENSOR_SERVICE_SELECTED''' 1
 Assert ($selection.Count -eq 0 -and -not $sequence.ContainsKey('SetINSTALL_SENSOR_SERVICE')) "Obsolete service-selection state must be removed"
 
+$defaultDirectory = Get-MsiRow 'SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` = ''SetDefaultInstallDir''' 3
+Assert ($defaultDirectory.Count -eq 1 -and [int]$defaultDirectory[0][0] -eq 51 -and $defaultDirectory[0][1] -ceq 'INSTALLDIR') "A silent install must choose its folder before costing"
+Assert ($sequence['SetDefaultInstallDir'][1] -ceq 'NOT INSTALLDIR') "The default folder must not replace a chosen one"
+Assert ([int]$sequence['SetDefaultInstallDir'][2] -gt [int]$sequence['AppSearch'][2] -and [int]$sequence['SetDefaultInstallDir'][2] -lt [int]$sequence['CostInitialize'][2]) "The default folder must follow AppSearch and precede costing"
+
 # Costing evaluates the built MSI at each UI level without executing an
 # installation, registering a service or requesting elevation.
 foreach ($case in @(
   @{ name = 'fresh full UI'; level = '5'; upgrade = ''; directory = "$env:ProgramFiles\HardwareVisualizer"; expected = 3 },
-  @{ name = 'fresh silent'; level = '2'; upgrade = ''; directory = "$env:ProgramFiles\HardwareVisualizer"; expected = 3 },
+  @{ name = 'fresh silent'; level = '2'; upgrade = ''; directory = ''; expected = 3 },
   @{ name = 'upgrade silent'; level = '2'; upgrade = '{00000000-0000-0000-0000-000000000001}'; directory = "$env:ProgramFiles\HardwareVisualizer"; expected = 3 },
   # A component whose condition is false has no requested action (-1),
   # rather than an explicit uninstall request (2).
@@ -84,6 +89,10 @@ foreach ($case in @(
   $session.Property('UILevel') = $case.level
   $session.Property('INSTALLDIR') = $case.directory
   $session.Property('WIX_UPGRADE_DETECTED') = $case.upgrade
+
+  if ($session.EvaluateCondition($sequence['SetDefaultInstallDir'][1]) -eq 1) {
+    Assert ($session.DoAction('SetDefaultInstallDir') -eq 1) "$($case.name): SetDefaultInstallDir failed"
+  }
 
   foreach ($action in @('CostInitialize', 'FileCost', 'CostFinalize')) {
     Assert ($session.DoAction($action) -eq 1) "$($case.name): $action failed"
@@ -110,7 +119,7 @@ Assert ($product -match '^\{[0-9A-Fa-f-]{36}\}$') "Unexpected MSI product code"
 Assert ($installer.ProductState($product) -eq -1) "MSI product is already installed"
 
 $serviceName = $service[0][0]
-$installDir = Join-Path $env:ProgramFiles 'HardwareVisualizer MSI Recovery Test'
+$installDir = Join-Path $env:ProgramFiles 'HardwareVisualizer'
 $serviceExe = Join-Path $installDir 'hardware-visualizer-sensors.exe'
 $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
 Assert (-not (Test-Path -LiteralPath $serviceKey)) "An existing sensor service owns the test registration"
@@ -169,7 +178,8 @@ function Stop-TestService {
 }
 
 try {
-  Invoke-TestMsi ('/i "{0}" INSTALLDIR="{1}"' -f $package, $installDir) 'install'
+  # No INSTALLDIR: winget installs the MSI this way.
+  Invoke-TestMsi ('/i "{0}"' -f $package) 'install'
   Assert-TestServiceRunning
   sc.exe qfailure $serviceName
 

@@ -9,6 +9,10 @@
     <InstallExecuteSequence>
       <Custom Action="ValidateSensorServiceDirectory" After="CreateFolders">$WindowsSensorServiceComponent = 3 AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
+    <!-- Component conditions are evaluated before CostFinalize resolves the
+         folder, so a fresh install without the UI sequence (/qn, /passive,
+         winget) would skip the service. This is the folder it resolves to. -->
+    <SetProperty Id="INSTALLDIR" Action="SetDefaultInstallDir" Value="[ProgramFiles64Folder]HardwareVisualizer\" Sequence="execute" Before="CostInitialize">NOT INSTALLDIR</SetProperty>
     <DirectoryRef Id="INSTALLDIR">
       <Component Id="WindowsSensorServiceComponent" Guid="456BBCE7-98E8-40EA-8DC2-C4A64CF603EC" Win64="yes">
         <!-- followParent overrides feature-level location conditions, so the
