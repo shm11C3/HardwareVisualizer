@@ -29,7 +29,9 @@ twice.
 At startup the PoC deletes history older than a year unless told otherwise. If the copy goes further
 back, put a `settings.json` with `{ "retentionDays": 36500 }` in the folder before the first start.
 
-Only Windows has been tried so far.
+It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
+22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
+with `VK_DRIVER_FILES=/nonexistent` there to draw with OpenGL.
 
 ## Screens
 
