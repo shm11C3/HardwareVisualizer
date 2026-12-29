@@ -186,7 +186,7 @@ fn resolve(choice: ThemeChoice, os: WindowAppearance) -> &'static Tokens {
   }
 }
 
-/// Apply the chosen theme to the PoC's own palette and to gpui-component.
+/// Apply the chosen theme to the app's own palette and to gpui-component.
 pub fn apply(cx: &mut App) {
   let tokens = resolve(Settings::get(cx).values().theme, cx.window_appearance());
   cx.set_global(Palette::from(tokens));

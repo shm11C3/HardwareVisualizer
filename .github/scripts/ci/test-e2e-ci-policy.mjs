@@ -327,6 +327,24 @@ test("sensor-service is covered by CodeQL, CI lint/test, and excluded from uncla
   );
 });
 
+test("the GPUI interface is linted, tested and started, and excluded from unclassified", () => {
+  const source = "hardviz/gpui/src/main.rs";
+  for (const name of ["backend", "gpui"]) {
+    assert.ok(filterMatches(name, source), name);
+  }
+  assert.equal(filterMatches("unclassified", source), false);
+  assert.equal(filterMatches("tauri", source), false);
+  // Core has no compatibility promise, so its changes must compile here.
+  assert.equal(runs("lint-gpui", ["core-changed"]), true);
+  for (const name of ["lint-gpui", "test-gpui"]) {
+    for (const output of ["gpui-changed", "backend-deps-changed", "is-push"]) {
+      assert.equal(runs(name, [output]), true, `${name}: ${output}`);
+    }
+    assert.match(block("merge-gate"), new RegExp(`^ {6}- ${name}$`, "m"));
+  }
+  assert.match(block("test-gpui"), /--test start --run-ignored only/);
+});
+
 test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
   assert.ok(filterMatches("core", "hardviz/mcp/src/server.rs"));
   assert.equal(

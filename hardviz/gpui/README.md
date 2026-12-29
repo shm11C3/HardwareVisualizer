@@ -1,19 +1,29 @@
-# HardwareVisualizer on GPUI (proof of concept)
+# HardwareVisualizer on GPUI
 
 The HardwareVisualizer interface rebuilt with [GPUI](https://www.gpui.rs/), running
-`hardviz-core` in the same process instead of behind Tauri and a WebView. It exists to judge
-whether a migration is worth doing. It is not shipped, and it is a separate Cargo workspace so
-that nothing in `hardviz/` depends on it.
+`hardviz-core` in the same process instead of behind Tauri and a WebView. It is not shipped yet.
+[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303) lists what is missing before it
+replaces the Tauri interface in v2.0.0.
 
 ## Run
 
 ```sh
-cd gpui-poc
-cargo run --release              # this machine
-cargo run --release -- --demo    # generated data, nothing is read or saved
+cargo run -p hardviz-gpui --release              # this machine
+cargo run -p hardviz-gpui --release -- --demo    # generated data, nothing is read or saved
 ```
 
-The first build takes several minutes, mostly DuckDB.
+The first build takes several minutes, mostly DuckDB. On Ubuntu it needs `libx11-xcb-dev` and
+`libxkbcommon-x11-dev` besides the packages Tauri needs.
+
+## Test
+
+```sh
+cargo nextest run -p hardviz-gpui
+cargo nextest run -p hardviz-gpui --test start --run-ignored only
+```
+
+The second command opens the app and takes a picture of the whole screen to check that something is
+drawn. CI runs both on Windows, macOS and Ubuntu.
 
 Settings and history are kept in a folder of their own: `HardwareVisualizerGpuiPoc` under
 `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux.
@@ -22,11 +32,11 @@ HardwareVisualizer: a native history database has a single owner.
 
 To look at real history, close the installed app and copy `hv-database.duckdb`,
 `hv-database.duckdb.wal` if there is one, and `hv-database.authority.json` into a new folder, then
-pass that folder. Leave the app's `settings.json` behind: the PoC does not know every
+pass that folder. Leave the app's `settings.json` behind: this app does not know every
 value the app writes. Without it drives get a new identity, so Storage Health lists each of them
 twice.
 
-At startup the PoC deletes history older than a year unless told otherwise. If the copy goes further
+At startup it deletes history older than a year unless told otherwise. If the copy goes further
 back, put a `settings.json` with `{ "retentionDays": 36500 }` in the folder before the first start.
 
 It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu

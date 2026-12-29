@@ -48,25 +48,10 @@ const validMetadata = {
       manifest_path: "/rust-package/Cargo.toml",
     },
   ],
-  resolve: {
-    nodes: [
-      {
-        id: workspaceId,
-        deps: [
-          {
-            pkg: rustPackageId,
-            dep_kinds: [{ kind: null }],
-          },
-        ],
-      },
-      {
-        id: rustPackageId,
-        deps: [],
-      },
-    ],
-  },
   workspace_members: [workspaceId],
 };
+const workspaceTree = "workspace v0.1.0 (/workspace)";
+const validTree = `${workspaceTree}\nrust-package v1.0.0\nrust-package v1.0.0 (*)`;
 
 function writeExecutable(directory, name, source) {
   const filePath = join(directory, name);
@@ -79,6 +64,7 @@ function runGenerator({
   npmExitCode = 0,
   cargoData = validCargoData,
   metadata = validMetadata,
+  tree = validTree,
   cargoExitCode = 0,
 }) {
   const testRoot = mkdtempSync(join(tmpdir(), "generate-licenses-"));
@@ -100,7 +86,7 @@ function runGenerator({
     writeExecutable(
       binDir,
       "cargo",
-      `if (${cargoExitCode} !== 0) process.exit(${cargoExitCode});\nif (process.argv[2] === "license") {\n  console.log(${JSON.stringify(JSON.stringify(cargoData))});\n} else if (process.argv[2] === "metadata") {\n  console.log(${JSON.stringify(JSON.stringify(metadata))});\n} else {\n  process.exit(2);\n}`,
+      `if (${cargoExitCode} !== 0) process.exit(${cargoExitCode});\nif (process.argv[2] === "license") {\n  console.log(${JSON.stringify(JSON.stringify(cargoData))});\n} else if (process.argv[2] === "metadata") {\n  console.log(${JSON.stringify(JSON.stringify(metadata))});\n} else if (process.argv[2] === "tree" && process.argv.join(" ").includes("--exclude hardviz-gpui")) {\n  console.log(${JSON.stringify(tree)});\n} else {\n  process.exit(2);\n}`,
     );
 
     const result = spawnSync(
@@ -142,9 +128,9 @@ const emptyRust = runGenerator({
   cargoData: [],
   metadata: {
     packages: [validMetadata.packages[0]],
-    resolve: { nodes: [{ id: workspaceId, deps: [] }] },
     workspace_members: [workspaceId],
   },
+  tree: workspaceTree,
 });
 assert.notEqual(emptyRust.status, 0);
 assert.match(emptyRust.stderr, /empty generated license sections: Rust/);
@@ -155,10 +141,18 @@ assert.notEqual(rustFailure.status, 0);
 assert.match(rustFailure.stderr, /Failed to collect Rust licenses/);
 assert.equal(rustFailure.output, null);
 
-const success = runGenerator({});
+// `cargo license` and `cargo metadata` also list crates that no release
+// compiles.
+const success = runGenerator({
+  cargoData: [
+    ...validCargoData,
+    { name: "not-compiled", version: "1.0.0", license: "MIT" },
+  ],
+});
 assert.equal(success.status, 0, success.stderr);
 assert.ok(success.output);
 assert.match(success.output, /## npm-package@1\.0\.0/);
 assert.match(success.output, /## rust-package/);
+assert.doesNotMatch(success.output, /not-compiled|## workspace/);
 
 console.log("License notice generation tests passed.");

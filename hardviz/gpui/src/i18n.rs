@@ -30,8 +30,10 @@ impl Language {
   /// one with the same primary language.
   fn matching(tag: &str) -> Option<Self> {
     let primary = |tag: &str| {
-      let end = tag.find(['-', '_']).unwrap_or(tag.len());
-      tag[..end].to_ascii_lowercase()
+      let primary = tag
+        .split_once(['-', '_'])
+        .map_or(tag, |(primary, _)| primary);
+      primary.to_ascii_lowercase()
     };
     let all = || Self::ALL.iter().copied();
     all()

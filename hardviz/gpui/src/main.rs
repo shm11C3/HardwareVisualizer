@@ -1,8 +1,10 @@
-//! Proof of concept: the HardwareVisualizer UI on GPUI, running Core in the
-//! same process instead of behind Tauri IPC. See `README.md`.
+//! The HardwareVisualizer interface on GPUI, running Core in the same process
+//! instead of behind Tauri IPC. See `README.md`.
 
 // A console window would open beside the app in a release build.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(test), deny(unused_crate_dependencies))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod backend;
 mod format;
@@ -373,7 +375,7 @@ mod tests {
   #[test]
   fn a_folder_has_one_owner_at_a_time() {
     let directory =
-      std::env::temp_dir().join(format!("hardviz-gpui-poc-lock-{}", std::process::id()));
+      std::env::temp_dir().join(format!("hardviz-gpui-lock-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let first = lock(&directory, Duration::ZERO).unwrap();
     assert!(lock(&directory, Duration::ZERO).is_err());
