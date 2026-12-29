@@ -28,7 +28,7 @@ issue, 17 are complete, 66 are partial or work differently, and 166 are missing.
 It has run on Windows only, and its trial installers have not been installed.
 
 On one Windows PC it was compared with v1.14.0 in 30-second runs. With charts
-that move smoothly, the visible window used 8 to 9% of one core against 11 to
+that move smoothly, the visible window used 6 to 9% of one core against 11 to
 13%, and 67 MB of private working set against about 270 MB. Its interface was
 drawn 0.95 seconds after the start against 1.45 seconds. A hidden window used
 about as much memory as v1.14.0 in the tray (65 to 70 MB against 63 MB). The two
