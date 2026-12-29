@@ -131,9 +131,14 @@ equal those of S5, which explains each of them.
 - The application shares read and write, so it blocks only a program that
   asks for exclusive access. If CAM holds the cooler exclusively, step 3
   applies.
-- The Kraken X42–X72 keep their pump and fan configuration while they
-  have power (S1), and so do the later coolers (S2). A lost CAM
-  connection therefore leaves the last configuration in the cooler.
+- How long the handle stays open differs. Coolers that answer requests
+  are held while another program polls plus 3 s, or for a 3 s probe about
+  every 30 s. X42–X72, and X53–X73 once initialized, stream on their own,
+  so their handle stays open for as long as readings are requested.
+- If CAM asked for exclusive access to a streaming cooler while the
+  application holds it, CAM would fail to connect until the readings are
+  no longer requested. What pump and fan duty the cooler then keeps is
+  not known (Open question 1).
 - Reports requested by other tools, such as liquidctl, are used like
   CAM's.
 
@@ -178,11 +183,17 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 
 ## Open questions
 
-1. Non-blocking for #2527: the scope is Experimental, shares read and write, and holds a handle only while reports arrive plus 3 s.
-   Whether CAM shares these coolers as it shares the 2023 Elite was not
-   observed. If CAM opened one exclusively, it could fail to connect while
-   the application holds its handle. A handle listing and a start of CAM
-   after the application would settle it per generation.
+1. Non-blocking for #2527: the scope is Experimental, shares read and write, never sends anything, and CAM shared the one cooler that was observed (S4).
+   Whether CAM shares these coolers too was not observed. The exposure is
+   a CAM that asks for exclusive access and starts after the application.
+   On X42–X72 and initialized X53–X73 it lasts as long as readings are
+   requested; on the others it lasts as described under Coexistence. The
+   duty a cooler keeps after CAM loses its connection is unknown.
+   Configuration persists while the cooler has power (S1, S2), which
+   suggests that the last configuration stays, but this is not proven, and
+   after a cold power-on CAM may not have applied one yet. A handle
+   listing and a start of CAM after the application would settle it per
+   generation.
 2. Non-blocking for #2527: a wrong collection yields no accepted report, so nothing is published.
    Usage page, usage, collection count and report length on Windows are
    not recorded for these identities. One `HidP_GetCaps` capture per

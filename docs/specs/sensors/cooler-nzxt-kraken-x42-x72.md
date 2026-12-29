@@ -335,9 +335,9 @@ the S13 observation.
    program grabs the device. Unknown: the sharing mode CAM requests,
    whether a read-only handle with full sharing held by another
    process causes the loss, and what pump and fan duty the cooler
-   keeps after CAM loses its connection. Enabling Windows needs
-   evidence that answers these, such as a handle listing of a running
-   CAM and a controlled test, and a maintainer decision.
+   keeps after CAM loses its connection. A handle listing of a
+   running CAM and a controlled test would settle it. They are not
+   required for the Experimental passive read.
    Evidence for another identity only: on a Kraken 2023 Elite
    (`1E71:300C`) with CAM 4.76.9, CAM opens the HID collection with one
    read and one write handle whose share modes both admit another
