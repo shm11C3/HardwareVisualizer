@@ -42,9 +42,11 @@ const PROCESS_RECORD_LIMIT: usize = 5;
 /// Archiving stops at this share of an app's use, because its many remaining
 /// processes would add rows but almost no use.
 const APP_USAGE_COVERAGE: f64 = 0.95;
-/// Bounds the CPU or GPU rows of an app that spreads its use evenly over many
-/// processes, such as a parallel build.
-const APP_PROCESS_LIMIT: usize = 32;
+/// Bounds the CPU or GPU rows of one app. Only a parallel build comes near it:
+/// it starts hundreds of short processes a minute, each a tiny share of the CPU,
+/// and a low limit would hide it from the Workload Periods, which sum these
+/// rows.
+const APP_PROCESS_LIMIT: usize = 1000;
 /// Memory gets a lower bound: every process holds some, so covering most of it
 /// would archive nearly the whole app each minute. Its sum is an "at least".
 const APP_MEMORY_PROCESS_LIMIT: usize = 5;
@@ -2089,7 +2091,17 @@ mod tests {
     );
 
     assert!(cpu_sum(&rows, "cl") >= 32.0 * 3.0 * 0.95);
-    assert!(rows.stats.len() <= APP_PROCESS_LIMIT);
+  }
+
+  #[test]
+  fn an_app_of_countless_processes_stores_no_more_than_the_limit() {
+    let rows = steady_minute(
+      (1..=2 * APP_PROCESS_LIMIT as u32)
+        .map(|pid| app_sample(pid, "cl", 1.0, 0.0))
+        .collect(),
+    );
+
+    assert_eq!(rows.stats.len(), APP_PROCESS_LIMIT);
   }
 
   #[test]
@@ -2109,7 +2121,7 @@ mod tests {
   }
 
   #[test]
-  fn short_lived_processes_do_not_exceed_the_real_cpu_use() {
+  fn short_lived_processes_add_up_to_the_real_cpu_use() {
     // A build keeps both cores busy for 50 of 60 seconds, with two new
     // compilers each second.
     let mut t = ArchiveTracker::new();
@@ -2129,7 +2141,52 @@ mod tests {
 
     let real_use = 100.0 * 50.0 / 60.0;
     let archived = cpu_sum(&t.collect_process_rows(), "rustc");
-    assert!(archived > 0.0 && archived <= real_use);
+    assert!(archived <= real_use);
+    assert!(archived >= real_use * 0.95 - 0.01, "archived {archived}");
+  }
+
+  #[cfg(feature = "duckdb-archive")]
+  #[test]
+  fn a_short_build_of_many_short_compilers_is_a_workload_period() {
+    use crate::workload_period::{GpuRecording, NameMinute, detect_periods};
+
+    // Three minutes of 200 compilers each on 16 logical processors, every one
+    // seen for five seconds. sysinfo has no CPU usage for a process it sees for
+    // the first time.
+    let mut t = ArchiveTracker::new();
+    let mut minutes = Vec::new();
+    for second in 0u32..180 {
+      let processes = (second.saturating_sub(4)..=second)
+        .filter(|start| start % 3 == 0)
+        .flat_map(|start| {
+          let cpu = if start == second { 0.0 } else { 100.0 };
+          (0..10).map(move |n| app_sample(1000 + start * 10 + n, "cl.exe", cpu, 50_000.0))
+        })
+        .collect();
+      t.ingest(MetricsSnapshot {
+        processes,
+        ..make_snapshot(0.0, 0.0, 16)
+      });
+      if second % 60 == 59 {
+        let at = chrono::DateTime::from_timestamp(i64::from(second), 0).unwrap();
+        minutes.push(NameMinute {
+          process_name: "cl.exe".into(),
+          stamp: at.to_rfc3339(),
+          at,
+          cpu_usage: f64::from(cpu_sum(&t.collect_process_rows(), "cl.exe")),
+          gpu: None,
+          gpu_collected: false,
+        });
+      }
+    }
+
+    let periods = detect_periods(minutes, GpuRecording::default(), 16);
+
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods[0].high_load_minutes, 3);
+    // The compilers kept 13.3 of the 16 processors busy.
+    let cpu_usage = periods[0].process_cpu_usage.avg.unwrap();
+    assert!((75.0..=84.0).contains(&cpu_usage), "{cpu_usage}");
   }
 
   #[test]

@@ -535,10 +535,12 @@ the product contract.
 Each minute the archive ranks apps, not processes (#3312). It adds up the
 processes of one exact name and takes the top five names each by CPU, memory and
 GPU. Of a chosen name it stores the largest processes until they hold 95% of its
-use, up to 32 for CPU and GPU and up to five for memory, so the stored memory of
-a name is an "at least". CPU usage is averaged over the whole minute, not only
-over the part in which the process ran, so the short-lived processes of a build
-do not add up to more than the machine used. Linux threads are left out, because
+use, up to 1000 for CPU and GPU and up to five for memory, so the stored memory
+of a name is an "at least". Only a parallel build comes near 1000: Activity adds
+up these rows, so a low limit would hide a build of many short compilers. CPU
+usage is averaged over the whole minute, not only over the part in which the
+process ran, so the short-lived processes of a build do not add up to more than
+the machine used. Linux threads are left out, because
 their process already includes them. `PROCESS_STATS.execution_sec` is 0 when the
 running time could not be read; a view shows that as unknown. Minutes archived
 before this change were ranked per process, also by running time, and leave out
