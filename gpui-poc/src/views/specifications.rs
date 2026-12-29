@@ -12,7 +12,7 @@ use hardviz_core::models::hardware::{
 use crate::{
   backend::{Backend, StorageHealth},
   format,
-  i18n::{Text, t},
+  i18n::{Text, language, t},
   live::{Inventory, Loadable},
   settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
@@ -333,10 +333,13 @@ fn health_look(status: StorageHealthStatus) -> (Icon, u32, Text) {
   }
 }
 
+fn record_date(date: &str) -> Option<chrono::NaiveDate> {
+  chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
 fn is_stale(date: &str, today: chrono::NaiveDate) -> bool {
   // A date that cannot be read is not evidence of a recent record.
-  chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-    .map_or(true, |date| (today - date).num_days() > STALE_AFTER_DAYS)
+  record_date(date).is_none_or(|date| (today - date).num_days() > STALE_AFTER_DAYS)
 }
 
 /// What the page says about one drive, on screen and in the copied text.
@@ -426,14 +429,19 @@ fn drive(
 }
 
 impl Drive {
-  /// When the record is from, such as "Recorded 2026-12-29".
+  /// When the record is from, such as "Recorded 12/29/2026".
   fn dated(&self, cx: &App) -> String {
     let label = if self.is_stale {
       Text::Stale
     } else {
       Text::RecordedOn
     };
-    format!("{} {}", t(cx, label), self.date)
+    // A date that cannot be read is shown as it was recorded.
+    let date = record_date(&self.date).map_or_else(
+      || self.date.clone(),
+      |date| date.format(language(cx).date_pattern()).to_string(),
+    );
+    format!("{} {date}", t(cx, label))
   }
 
   fn text(&self, cx: &App) -> String {

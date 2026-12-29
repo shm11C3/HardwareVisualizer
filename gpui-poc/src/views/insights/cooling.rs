@@ -131,7 +131,10 @@ impl CoolingView {
       .flex()
       .items_center()
       .gap_4()
-      .children(hovered.map(|day| note(day.date.format("%Y-%m-%d").to_string(), cx)))
+      .children(hovered.map(|day| {
+        let date = day.date.format(language(cx).date_pattern());
+        note(date.to_string(), cx)
+      }))
       .child(entry(
         Text::Average,
         line_color,
@@ -250,6 +253,7 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
     .map(|value| format::temperature_difference(value, unit))
     .unwrap_or_default();
   let days = delta.sustained_days;
+  let date_pattern = language(cx).date_pattern();
   let (hue, sentence) = match delta.observation {
     CoolingDeltaObservation::Establishing if has_no_temperature(cooling) => (
       palette.muted_foreground,
@@ -295,8 +299,8 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
       "{}: {} ({} – {})",
       t(cx, Text::Baseline),
       format::temperature(Some(idle_temperature_avg), unit),
-      window_start_date,
-      window_end_date
+      window_start_date.format(date_pattern),
+      window_end_date.format(date_pattern)
     )),
     BaselineState::Establishing { .. } => None,
   };
