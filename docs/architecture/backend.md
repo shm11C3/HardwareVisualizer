@@ -350,7 +350,9 @@ Startup flow:
    compatible.
 4. App tells Core's dispatch boundary which engine is authoritative
    (`dispatch::init` then `dispatch::reobserve_authority`), so every
-   consumer answers consistently from that point on.
+   consumer answers consistently from that point on. The same decision is
+   managed on the App's lifecycle owner before Tauri creates a window, so a
+   command never reports an engine startup did not decide (#3316).
 5. DB-dependent Core workers start only when startup preflight (SQLite path)
    or the dispatch boundary (native path) allows it. When SQLite preflight
    fails and the user continues anyway, those workers stay stopped and

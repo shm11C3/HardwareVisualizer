@@ -96,7 +96,9 @@ fn a_failure_after_the_selection_commit_loses_no_row_across_a_restart() {
       native_schema::NATIVE_SCHEMA_VERSION
     ));
 
-    let owner = NativeLifecycleOwner::new();
+    let owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::SqliteAuthoritative)
+      .await;
     let workers = WorkersState::default();
     let runtime = tokio::runtime::Handle::current();
     let outcome = native_conversion::run_conversion(

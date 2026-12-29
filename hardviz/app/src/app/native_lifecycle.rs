@@ -582,16 +582,27 @@ pub struct NativeLifecycleOwner {
   applied_gate: Mutex<Option<bool>>,
 }
 
-impl Default for NativeLifecycleOwner {
-  fn default() -> Self {
-    Self::new()
-  }
-}
-
 impl NativeLifecycleOwner {
-  pub fn new() -> Self {
+  /// The owner for the state startup decided. There is no way to create one
+  /// without a state outside unit tests: a command that read a placeholder
+  /// would report an engine nobody chose (#3316).
+  ///
+  /// Goes through [`Self::set_state`] so the dispatch write gate already
+  /// matches when the caller gets the owner.
+  pub async fn with_startup_state(state: DatabaseLifecycleState) -> Self {
+    let owner = Self::holding(state.clone());
+    owner.set_state(state).await;
+    owner
+  }
+
+  #[cfg(test)]
+  pub(crate) fn new() -> Self {
+    Self::holding(DatabaseLifecycleState::SqliteAuthoritative)
+  }
+
+  fn holding(state: DatabaseLifecycleState) -> Self {
     Self {
-      state: Mutex::new(DatabaseLifecycleState::SqliteAuthoritative),
+      state: Mutex::new(state),
       selected: Mutex::new(None),
       transitions: tokio::sync::Mutex::new(()),
       #[cfg(test)]
@@ -1396,6 +1407,26 @@ mod tests {
       ))
       .await;
     assert_eq!(owner.applied_gate(), Some(true));
+  }
+
+  /// #3316: an owner must not exist in a state startup did not decide, nor with
+  /// a write gate that disagrees with it.
+  #[tokio::test]
+  async fn an_owner_starts_in_the_decided_state_with_a_matching_gate() {
+    for (state, writable) in [
+      (
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::NativeOpenFailed {
+          message: "could not open handle".to_string(),
+        }),
+        false,
+      ),
+      (DatabaseLifecycleState::NativeAuthoritative, true),
+      (DatabaseLifecycleState::SqliteAuthoritative, true),
+    ] {
+      let owner = NativeLifecycleOwner::with_startup_state(state.clone()).await;
+      assert_eq!(owner.state(), state);
+      assert_eq!(owner.applied_gate(), Some(writable), "{state:?}");
+    }
   }
 
   /// #3069: concurrent transitions apply their gate updates in the order of
