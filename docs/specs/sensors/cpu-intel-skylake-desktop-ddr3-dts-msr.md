@@ -9,7 +9,7 @@
 
 This proposal applies the non-hybrid procedure in [Intel core DTS](cpu-intel-core-dts-msr.md) revision 6 to a single desktop board with a documented DDR3-only memory interface.
 
-> **Superseded for implementation.** The [client signature specification](cpu-intel-skylake-client-dts-msr.md) covers `0x000506E3` on every board and replaces the board gate below ([ADR 0031](../../adr/0031-runtime-sensor-gates-follow-hardware-mechanism.md)). This document stays as the evidence record for one board.
+> **Superseded for implementation.** The [client signature specification](cpu-intel-skylake-client-dts-msr.md) covers `0x000506E3` on every DDR3 board and replaces the board gate below with a memory type gate ([ADR 0031](../../adr/0031-runtime-sensor-gates-follow-hardware-mechanism.md)). This document stays as the evidence record for one board.
 
 ## Sources
 
@@ -139,4 +139,4 @@ absolute accuracy nor attest operation on the DDR3 board.
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-11-10 | Propose Implementation-ready status for one Experimental Skylake desktop DDR3-only board, pending maintainer approval. |
-| 2 | 2026-12-29 | Point to the client signature specification, which replaces the board gate and adds DDR4 systems. Set the status to superseded. No register fact changes. |
+| 2 | 2026-12-29 | Point to the client signature specification, which replaces the board gate with a DDR3 memory type gate. Set the status to superseded. No register fact changes. |
