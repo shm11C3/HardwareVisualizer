@@ -401,6 +401,36 @@ struct ProcessAccumulator {
   last_seen_tick: u64,
 }
 
+/// What one GPU reported in one second.
+#[derive(Clone, Copy, Default)]
+struct GpuReadings {
+  usage: Option<f32>,
+  temperature: Option<i32>,
+  dedicated_memory_kb: Option<i32>,
+  clocks: GpuClocks,
+}
+
+impl GpuReadings {
+  fn has_any(&self) -> bool {
+    self.usage.is_some()
+      || self.temperature.is_some()
+      || self.dedicated_memory_kb.is_some()
+      || self.clocks.core_mhz.is_some()
+      || self.clocks.memory_mhz.is_some()
+  }
+}
+
+impl From<&GpuMetric> for GpuReadings {
+  fn from(gpu: &GpuMetric) -> Self {
+    Self {
+      usage: gpu.gpu_usage,
+      temperature: gpu.gpu_temperature.map(|celsius| celsius as i32),
+      dedicated_memory_kb: gpu.gpu_dedicated_memory_usage_kb.map(|kb| kb as i32),
+      clocks: gpu.gpu_clocks,
+    }
+  }
+}
+
 #[derive(Default)]
 struct ArchiveTracker {
   cpu_history: VecDeque<f32>,
@@ -410,13 +440,10 @@ struct ArchiveTracker {
   ane_power_history: VecDeque<Option<f32>>,
   package_power_history: VecDeque<Option<f32>>,
   memory_history: VecDeque<f32>,
-  gpu_usage_histories: HashMap<String, VecDeque<f32>>,
-  gpu_temperature_histories: HashMap<String, VecDeque<i32>>,
-  gpu_dedicated_memory_histories: HashMap<String, VecDeque<i32>>,
-  /// One rolling window of per-second clocks per GPU. A second without a
+  /// One rolling window of per-second readings per GPU. A second without a
   /// reading is kept as one, so a GPU that stops reporting, such as a
-  /// suspended one, does not have its last clocks archived every minute.
-  gpu_clock_histories: HashMap<String, VecDeque<GpuClocks>>,
+  /// suspended one, does not have its last readings archived every minute.
+  gpu_histories: HashMap<String, VecDeque<GpuReadings>>,
   gpu_name_map: HashMap<String, String>,
   /// One rolling window of per-second fan readings per fan, keyed by the
   /// fan's stable channel-derived name (#2022). `None` marks a second the
@@ -530,63 +557,34 @@ impl ArchiveTracker {
             .insert(gpu.gpu_id.clone(), gpu.gpu_name.clone());
         }
       }
-      if let Some(usage) = gpu.gpu_usage {
-        if let Some(history) = self.gpu_usage_histories.get_mut(&gpu.gpu_id) {
-          push_capped(history, usage);
-        } else {
-          let mut history = VecDeque::new();
-          push_capped(&mut history, usage);
-          self.gpu_usage_histories.insert(gpu.gpu_id.clone(), history);
-        }
-      }
-      if let Some(temperature) = gpu.gpu_temperature {
-        if let Some(history) = self.gpu_temperature_histories.get_mut(&gpu.gpu_id) {
-          push_capped_i32(history, temperature as i32);
-        } else {
-          let mut history = VecDeque::new();
-          push_capped_i32(&mut history, temperature as i32);
-          self
-            .gpu_temperature_histories
-            .insert(gpu.gpu_id.clone(), history);
-        }
-      }
-      if let Some(memory_kb) = gpu.gpu_dedicated_memory_usage_kb {
-        if let Some(history) = self.gpu_dedicated_memory_histories.get_mut(&gpu.gpu_id) {
-          push_capped_i32(history, memory_kb as i32);
-        } else {
-          let mut history = VecDeque::new();
-          push_capped_i32(&mut history, memory_kb as i32);
-          self
-            .gpu_dedicated_memory_histories
-            .insert(gpu.gpu_id.clone(), history);
-        }
-      }
     }
 
-    self.ingest_gpu_clocks(&snapshot.gpus);
+    self.ingest_gpus(&snapshot.gpus);
     self.ingest_fan_speeds(&snapshot.motherboard_fan_speeds);
     self.update_process_accumulators(&snapshot.processes);
     self.process_gpu_collected_seconds += snapshot.process_gpu_collected_seconds;
   }
 
-  fn ingest_gpu_clocks(&mut self, gpus: &[GpuMetric]) {
-    let mut clocks: HashMap<&str, GpuClocks> = gpus
+  fn ingest_gpus(&mut self, gpus: &[GpuMetric]) {
+    let mut readings: HashMap<&str, GpuReadings> = gpus
       .iter()
-      .map(|gpu| (gpu.gpu_id.as_str(), gpu.gpu_clocks))
+      .map(|gpu| (gpu.gpu_id.as_str(), gpu.into()))
       .collect();
     // A GPU missing from the snapshot has no reading this second either.
-    for (gpu_id, history) in self.gpu_clock_histories.iter_mut() {
-      let reading = clocks.remove(gpu_id.as_str()).unwrap_or_default();
-      push_capped(history, reading);
+    for (gpu_id, history) in self.gpu_histories.iter_mut() {
+      push_capped(
+        history,
+        readings.remove(gpu_id.as_str()).unwrap_or_default(),
+      );
     }
-    for (gpu_id, reading) in clocks {
+    for (gpu_id, reading) in readings {
       self
-        .gpu_clock_histories
+        .gpu_histories
         .insert(gpu_id.to_owned(), VecDeque::from([reading]));
     }
     self
-      .gpu_clock_histories
-      .retain(|_, history| history.iter().any(has_clock));
+      .gpu_histories
+      .retain(|_, history| history.iter().any(GpuReadings::has_any));
   }
 
   /// Fold one snapshot's live fan readings into the per-fan rolling
@@ -819,25 +817,13 @@ impl ArchiveTracker {
   }
 
   fn collect_gpu_data(&self) -> Vec<GpuData> {
-    // Walk the union of every GPU history map so adapters that report
-    // only temperature or only dedicated memory (e.g. Linux DRM, ADL
-    // without VRAM, Apple IOKit without thermals) still produce a row
-    // - iterating `gpu_usage_histories` alone would silently drop them.
-    let gpu_ids: HashSet<&String> = self
-      .gpu_usage_histories
-      .keys()
-      .chain(self.gpu_temperature_histories.keys())
-      .chain(self.gpu_dedicated_memory_histories.keys())
-      .chain(self.gpu_clock_histories.keys())
-      .collect();
-
     // The archive API selects GPU data by display name. Keep one row per
     // name and interval so distinct live ids cannot interleave into one chart
     // when two adapters share the same name. Group the raw histories before
     // calculating aggregates so an adapter with fewer samples does not have
     // the same weight as an adapter with a full history.
     let mut ids_by_name: HashMap<String, Vec<&String>> = HashMap::new();
-    for gpu_id in gpu_ids {
+    for gpu_id in self.gpu_histories.keys() {
       let gpu_name = self
         .gpu_name_map
         .get(gpu_id)
@@ -849,31 +835,24 @@ impl ArchiveTracker {
     ids_by_name
       .into_iter()
       .map(|(gpu_name, ids)| {
-        let (usage_avg, usage_max, usage_min) = StatsCalculator::compute_f32_aggregates(
+        let readings = || {
           ids
             .iter()
-            .filter_map(|gpu_id| self.gpu_usage_histories.get(*gpu_id))
-            .flat_map(|history| history.iter().copied()),
+            .filter_map(|gpu_id| self.gpu_histories.get(*gpu_id))
+            .flatten()
+        };
+        let (usage_avg, usage_max, usage_min) = StatsCalculator::compute_f32_aggregates(
+          readings().filter_map(|reading| reading.usage),
         );
         let (temp_avg, temp_max, temp_min) = StatsCalculator::compute_i32_aggregates(
-          ids
-            .iter()
-            .filter_map(|gpu_id| self.gpu_temperature_histories.get(*gpu_id))
-            .flat_map(|history| history.iter().copied()),
+          readings().filter_map(|reading| reading.temperature),
         );
         let (mem_avg_f32, mem_max, mem_min) = StatsCalculator::compute_i32_aggregates(
-          ids
-            .iter()
-            .filter_map(|gpu_id| self.gpu_dedicated_memory_histories.get(*gpu_id))
-            .flat_map(|history| history.iter().copied()),
+          readings().filter_map(|reading| reading.dedicated_memory_kb),
         );
         let clock_aggregates = |clock: fn(&GpuClocks) -> Option<u32>| {
           let (avg, max, min) = StatsCalculator::compute_i32_aggregates(
-            ids
-              .iter()
-              .filter_map(|gpu_id| self.gpu_clock_histories.get(*gpu_id))
-              .flatten()
-              .filter_map(|reading| i32::try_from(clock(reading)?).ok()),
+            readings().filter_map(|reading| i32::try_from(clock(&reading.clocks)?).ok()),
           );
           (avg.map(|mhz| mhz.round() as i32), max, min)
         };
@@ -1185,10 +1164,6 @@ fn largest_processes<'a>(
     .collect()
 }
 
-fn has_clock(clocks: &GpuClocks) -> bool {
-  clocks.core_mhz.is_some() || clocks.memory_mhz.is_some()
-}
-
 fn push_capped<T>(buf: &mut VecDeque<T>, value: T) {
   if buf.len() >= PROCESS_HISTORY_BUFFER {
     buf.pop_front();
@@ -1204,13 +1179,6 @@ fn push_capped_optional(buf: &mut VecDeque<Option<f32>>, value: Option<f32>) {
 }
 
 fn push_capped_optional_u32(buf: &mut VecDeque<Option<u32>>, value: Option<u32>) {
-  if buf.len() >= PROCESS_HISTORY_BUFFER {
-    buf.pop_front();
-  }
-  buf.push_back(value);
-}
-
-fn push_capped_i32(buf: &mut VecDeque<i32>, value: i32) {
   if buf.len() >= PROCESS_HISTORY_BUFFER {
     buf.pop_front();
   }
@@ -1906,12 +1874,11 @@ mod tests {
       optional_sensor_providers: Default::default(),
     });
     assert_eq!(t.gpu_name_map.get("gpu:0").unwrap(), "RTX");
-    assert_eq!(t.gpu_usage_histories.get("gpu:0").unwrap().len(), 1);
-    assert_eq!(t.gpu_temperature_histories.get("gpu:0").unwrap().len(), 1);
-    assert_eq!(
-      t.gpu_dedicated_memory_histories.get("gpu:0").unwrap().len(),
-      1
-    );
+    let readings = &t.gpu_histories["gpu:0"];
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0].usage, Some(50.0));
+    assert_eq!(readings[0].temperature, Some(70));
+    assert_eq!(readings[0].dedicated_memory_kb, Some(2048));
   }
 
   fn snap_with_pid(pid: u32, name: &str) -> MetricsSnapshot {
@@ -2662,23 +2629,48 @@ mod tests {
   }
 
   #[test]
-  fn clocks_that_stop_being_reported_leave_the_archive_after_one_window() {
+  fn a_gpu_that_stops_reporting_leaves_the_archive_after_one_window() {
     let id = "pci:0000:01:00.0";
-    for silent in [
-      clock_snapshot(&[(id, "RTX", GpuClocks::default())]),
-      clock_snapshot(&[]),
-    ] {
+    let silent = clock_snapshot(&[(id, "RTX", GpuClocks::default())]);
+    let mut reporting = silent.clone();
+    reporting.gpus[0].gpu_usage = Some(35.0);
+    reporting.gpus[0].gpu_temperature = Some(60.0);
+    reporting.gpus[0].gpu_dedicated_memory_usage_kb = Some(2048.0);
+    reporting.gpus[0].gpu_clocks = GpuClocks::from_driver_mhz(Some(1800), Some(7000));
+
+    for silent in [silent, clock_snapshot(&[])] {
       let mut t = ArchiveTracker::new();
-      let clocks = GpuClocks::from_driver_mhz(Some(1800), Some(7000));
-      t.ingest(clock_snapshot(&[(id, "RTX", clocks)]));
+      t.ingest(reporting.clone());
       for _ in 0..PROCESS_HISTORY_BUFFER - 1 {
         t.ingest(silent.clone());
       }
-      assert_eq!(t.collect_gpu_data()[0].core_clock_avg, Some(1800));
+      let last = &t.collect_gpu_data()[0];
+      assert_eq!(last.usage_avg, Some(35.0));
+      assert_eq!(last.temperature_avg, Some(60.0));
+      assert_eq!(last.dedicated_memory_avg, Some(2048));
+      assert_eq!(last.core_clock_avg, Some(1800));
 
       t.ingest(silent);
       assert!(t.collect_gpu_data().is_empty());
     }
+  }
+
+  #[test]
+  fn a_gpu_reading_that_stops_becomes_missing_while_the_others_go_on() {
+    let mut t = ArchiveTracker::new();
+    let mut snapshot = clock_snapshot(&[("nvapi:256", "RTX", GpuClocks::default())]);
+    snapshot.gpus[0].gpu_usage = Some(35.0);
+    snapshot.gpus[0].gpu_temperature = Some(60.0);
+    t.ingest(snapshot.clone());
+    snapshot.gpus[0].gpu_temperature = None;
+    for _ in 0..PROCESS_HISTORY_BUFFER {
+      t.ingest(snapshot.clone());
+    }
+
+    let gpu = &t.collect_gpu_data()[0];
+    assert_eq!(gpu.usage_avg, Some(35.0));
+    assert_eq!(gpu.temperature_avg, None);
+    assert_eq!(gpu.temperature_max, None);
   }
 
   // ── collect_ambient_data ──
@@ -2787,10 +2779,13 @@ mod tests {
     // Direct construction skips the ingest path so we can simulate a
     // GPU id that has metrics but no recorded name.
     let mut t = ArchiveTracker::new();
-    t.gpu_usage_histories
+    t.gpu_histories
       .entry("anon".to_string())
       .or_default()
-      .push_back(50.0);
+      .push_back(GpuReadings {
+        usage: Some(50.0),
+        ..Default::default()
+      });
     let gpus = t.collect_gpu_data();
     assert_eq!(gpus.len(), 1);
     assert_eq!(gpus[0].gpu_name, "anon");
