@@ -205,7 +205,15 @@ fn read_device_smart_info(
 }
 
 pub(crate) fn run_smartctl(args: &[&str]) -> Result<Output, String> {
-  Command::new("smartctl")
+  let mut command = Command::new("smartctl");
+  // The release app has no console, so Windows would open a console window for
+  // each run.
+  #[cfg(target_os = "windows")]
+  std::os::windows::process::CommandExt::creation_flags(
+    &mut command,
+    windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
+  );
+  command
     .args(args)
     .output()
     .map_err(|e| format!("Failed to execute smartctl: {e}"))
