@@ -149,7 +149,10 @@ performs the flip:
 
 Merging the PR accepts the Open questions it marks non-blocking.
 
-Checklist for the flipping PR (all items required):
+One PR may flip several related documents. The sign-off then covers every
+document the PR flips, and each of them must meet the whole checklist.
+
+Checklist for the flipping PR (all items required for each document):
 
 - [ ] Every `TODO(provenance)` marker is resolved: each affected fact
       is pinned to a primary-source section/page, or independently
