@@ -25,8 +25,10 @@ const storageHealthRetentionPresets = [
 const maxRetentionDays = 100000;
 
 const parseRetentionDays = (value: string) => {
-  const days = Math.trunc(Number(value));
-  return days >= 1 && days <= maxRetentionDays ? days : null;
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 1 && days <= maxRetentionDays
+    ? days
+    : null;
 };
 
 /**
@@ -79,7 +81,10 @@ const RetentionDaysInput = ({
         void commitDraft();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
+        // The Enter that confirms IME text is not a save. WebKit reports it with
+        // isComposing false and keyCode 229.
+        const confirmsIme = e.nativeEvent.isComposing || e.keyCode === 229;
+        if (e.key === "Enter" && !confirmsIme) {
           e.currentTarget.blur();
         }
       }}

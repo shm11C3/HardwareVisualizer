@@ -109,7 +109,7 @@ describe("DataRetentionSettings", () => {
       expect(mocks.markRestartRequired).toHaveBeenCalledTimes(1);
     });
 
-    it.each(["", "0", "-5", "0.5", "100001"])(
+    it.each(["", "0", "-5", "0.5", "36.5", "100000.5", "100001"])(
       "restores the stored value instead of saving '%s'",
       async (value) => {
         const { user, input } = setup();
@@ -124,14 +124,23 @@ describe("DataRetentionSettings", () => {
       },
     );
 
-    it("saves whole days, which is all the backend accepts", async () => {
-      const { user, input } = setup();
+    it.each([
+      { engine: "Chromium", event: { isComposing: true } },
+      { engine: "WebKit", event: { keyCode: 229 } },
+    ])(
+      "does not save on the Enter that confirms IME text in $engine",
+      async ({ event }) => {
+        const { user, input } = setup();
 
-      await user.clear(input);
-      await user.type(input, "36.5{Enter}");
+        await user.clear(input);
+        await user.type(input, "36");
+        fireEvent.keyDown(input, { key: "Enter", ...event });
 
-      expect(save.mock.calls).toEqual([[36]]);
-    });
+        expect(input).toHaveFocus();
+        expect(input).toHaveValue(36);
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
 
     it("saves nothing when the value did not change", async () => {
       const { user, input } = setup();
