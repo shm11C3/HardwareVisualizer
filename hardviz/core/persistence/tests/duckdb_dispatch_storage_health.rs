@@ -26,7 +26,8 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
-use native_support::{NativeFixture, app_native_schema};
+use hardviz_persistence::database::native_schema;
+use native_support::NativeFixture;
 
 const IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x11; 32];
 
@@ -112,7 +113,7 @@ async fn dispatch_routes_storage_health_to_the_selected_backend() {
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
   select_native_database(paths, verified).await.unwrap();
   assert_eq!(

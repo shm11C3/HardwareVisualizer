@@ -1,10 +1,10 @@
-//! The App-supplied description of the stable native schema.
+//! The types that describe the stable native schema.
 //!
-//! Core owns how a candidate is finalized, how ids are allocated and how the
-//! tables are queried. App owns *which* tables exist, in which order they may
-//! be created, which columns are derived query keys, and which SQLite identity
-//! rule each `id` column carries - the same ownership split as the ordered
-//! SQLite migration set.
+//! This module gives the shape of a definition: which tables exist, in which
+//! order they may be created, which columns are derived query keys, and which
+//! SQLite identity rule each `id` column carries. The definition itself is
+//! [`crate::database::native_schema`]. Callers pass it in, so a test can run
+//! the same code against an older or altered schema.
 
 use duckdb::Connection;
 

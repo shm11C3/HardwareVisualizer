@@ -12,6 +12,8 @@ reviews:
     drafts: false
     base_branches:
       - "develop"
+      - "main"
+      - "^v1\\.x$"
     # No ignore_usernames: CodeRabbit applies that author filter before label matching, so it
     # would silently skip the labelled reviews review-orchestrator requests on Dependabot or
     # app-authored PRs (e.g. a dependency update that triage raises to L3). With automatic review off, nothing is

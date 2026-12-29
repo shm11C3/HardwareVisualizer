@@ -34,13 +34,14 @@ use hardviz_persistence::database::native_database::{
   cooling_rollup as native_rollup,
   cooling_thermal_delta_daily_summary as native_thermal_delta,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::database::{
   ambient_archive, cooling_baseline, cooling_covariate_daily_summary,
   cooling_daily_summary, cooling_delta_baseline, cooling_fan_daily_summary,
   cooling_hourly_summary, cooling_thermal_delta_daily_summary, db, fan_archive,
   hardware_archive,
 };
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
 
@@ -167,7 +168,7 @@ impl Owned {
     std::fs::copy(&shared.fixture.finalized, &path).unwrap();
     let database = NativeDatabase::open(
       &path,
-      NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+      NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
     )
     .await
     .unwrap();
@@ -1000,7 +1001,7 @@ async fn a_day_that_fails_part_way_through_leaves_nothing_behind() {
 
   let native = NativeDatabase::open(
     &path,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap();

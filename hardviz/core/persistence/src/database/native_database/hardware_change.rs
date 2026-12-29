@@ -267,7 +267,7 @@ mod tests {
   };
   use HardwareChangePart::*;
 
-  /// The columns of the App's version 5 step, and the period baseline
+  /// The columns of the schema's version 5 step, and the period baseline
   /// tables of its version 7 step that the writes keep in step. The
   /// production DDL itself is written through dispatch in
   /// `tests/duckdb_dispatch.rs`.

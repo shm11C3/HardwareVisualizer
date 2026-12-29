@@ -180,7 +180,7 @@ pub fn prepare_startup_profile(
 ) -> StartupProfile {
   let native_startup = app::native_lifecycle::prepare_native_startup(
     authority_paths,
-    database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   );
   let core_settings = services::settings_service::load_core_settings(
     settings_path,
@@ -190,7 +190,7 @@ pub fn prepare_startup_profile(
     native_startup.schema_upgrade,
     resolve_native_authority_from_inspected(
       authority_paths,
-      database::native_schema::NATIVE_SCHEMA_VERSION,
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION,
       native_startup.inspected_state,
     ),
   );
@@ -198,6 +198,31 @@ pub fn prepare_startup_profile(
     core_settings,
     native_lifecycle_state,
   }
+}
+
+/// Manage what startup decided about the database, before the builder can
+/// create a window.
+///
+/// Tauri creates the configured windows before it runs the `setup` closure, so
+/// the page can call a command while `setup` is still running. Recording these
+/// facts there let the page read a state startup had not decided (#3316).
+#[cfg(feature = "duckdb-archive")]
+fn manage_database_state<R: tauri::Runtime>(
+  builder: tauri::Builder<R>,
+  state: app::native_lifecycle::DatabaseLifecycleState,
+  db_error: Option<&hardviz_persistence::preflight::DbStartupError>,
+) -> tauri::Builder<R> {
+  let conversion_runtime = app::native_conversion::ConversionRuntime::default();
+  // #2269: a SQLite source this build could not verify must never be
+  // converted, even after the user continues past the startup dialog.
+  if let Some(db_error) = db_error {
+    conversion_runtime.refuse_for_unverified_sqlite_source(format!("{db_error:?}"));
+  }
+  builder
+    .manage(tauri::async_runtime::block_on(
+      app::native_lifecycle::NativeLifecycleOwner::with_startup_state(state),
+    ))
+    .manage(conversion_runtime)
 }
 
 #[cfg(feature = "duckdb-archive")]
@@ -326,7 +351,7 @@ fn create_fresh_native_authority(
   };
   match runtime.block_on(create_empty_native_database(
     paths.clone(),
-    database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   )) {
     Ok(marker) if marker.schema_version == expected_schema_version => {
       DatabaseLifecycleState::NativeAuthoritative
@@ -842,7 +867,15 @@ pub fn run() {
   let store_for_setup = Arc::clone(&history_store);
   let guidance_for_setup = Arc::clone(&external_component_guidance_state);
 
-  let tauri_builder = tauri::Builder::<Wry>::default()
+  let tauri_builder = tauri::Builder::<Wry>::default();
+  #[cfg(feature = "duckdb-archive")]
+  let tauri_builder = manage_database_state(
+    tauri_builder,
+    native_lifecycle_state.clone(),
+    db_error.as_ref(),
+  );
+
+  let tauri_builder = tauri_builder
     .invoke_handler(builder.invoke_handler())
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       lifecycle::on_second_instance(app);
@@ -957,30 +990,6 @@ pub fn run() {
       }
 
       setup_product_analytics(app, &bus, &runtime_handle);
-
-      // Record the startup authority decision on the App's single lifecycle
-      // owner before anything else reads it — including the `is_db_ok`
-      // branch below, so `ActionRequired` is recorded even when `db_error`
-      // is also set and the branch that used to record it is skipped.
-      // `set_state` is `async` since #2271 (it keeps Core's dispatch write
-      // gate in step); this `.setup` closure is synchronous, so run it to
-      // completion on the same runtime handle the rest of this closure
-      // already uses to bridge into async Core calls.
-      #[cfg(feature = "duckdb-archive")]
-      runtime_handle.block_on(
-        app
-          .state::<app::native_lifecycle::NativeLifecycleOwner>()
-          .set_state(native_lifecycle_state.clone()),
-      );
-
-      // #2269: a SQLite source this build could not verify must never be
-      // converted, even after the user continues past the startup dialog.
-      #[cfg(feature = "duckdb-archive")]
-      if let Some(db_err) = &db_error {
-        app
-          .state::<app::native_conversion::ConversionRuntime>()
-          .refuse_for_unverified_sqlite_source(format!("{db_err:?}"));
-      }
 
       if is_db_ok {
         // Retire the SQLite source (rename in place; decided 2026-09-13,
@@ -1167,8 +1176,8 @@ pub fn run() {
 
         // `is_db_ok` is false and `db_error` is `None` only when the native
         // authority decision was `ActionRequired` — see how `is_db_ok` is
-        // computed above. The owner's state was already recorded before the
-        // `is_db_ok` branch, above; nothing further to set here.
+        // computed above. The owner already holds that state since
+        // `manage_database_state`; nothing further to set here.
         #[cfg(feature = "duckdb-archive")]
         if db_error.is_none()
           && let app::native_lifecycle::DatabaseLifecycleState::ActionRequired(issue) =
@@ -1260,11 +1269,6 @@ pub fn run() {
     .manage(workers::WorkersState::default())
     .manage(app_updates::PendingUpdate(Mutex::new(None)));
 
-  #[cfg(feature = "duckdb-archive")]
-  let tauri_builder = tauri_builder
-    .manage(app::native_lifecycle::NativeLifecycleOwner::new())
-    .manage(app::native_conversion::ConversionRuntime::default());
-
   let mut context = tauri::generate_context!();
   identity::apply_runtime_config(context.config_mut());
 
@@ -1272,4 +1276,65 @@ pub fn run() {
     .build(context)
     .expect("error while building tauri application")
     .run(lifecycle::on_run_event);
+}
+
+#[cfg(all(test, feature = "duckdb-archive"))]
+mod tests {
+  use super::*;
+  use crate::app::native_conversion::ConversionRuntime;
+  use crate::app::native_lifecycle::{DatabaseLifecycleState, NativeLifecycleOwner};
+  use crate::models::database_conversion::{
+    DatabaseConversionState, conversion_state_for,
+  };
+  use hardviz_persistence::preflight::DbStartupError;
+
+  /// What the page would be told right after `build`. Tauri creates the
+  /// configured windows later, so no command can run before this moment.
+  fn conversion_state_before_any_window(
+    state: DatabaseLifecycleState,
+    db_error: Option<DbStartupError>,
+  ) -> DatabaseConversionState {
+    let app =
+      manage_database_state(tauri::test::mock_builder(), state, db_error.as_ref())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    assert!(app.webview_windows().is_empty());
+    conversion_state_for(
+      app.state::<NativeLifecycleOwner>().state(),
+      app.state::<ConversionRuntime>().unverified_sqlite_source(),
+    )
+  }
+
+  /// #3316: a DuckDB installation was offered the conversion because the page
+  /// asked before `setup` had recorded the startup decision.
+  #[test]
+  fn the_startup_decision_is_managed_before_any_window_exists() {
+    assert_eq!(
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::NativeAuthoritative,
+        None
+      ),
+      DatabaseConversionState::NativeAuthoritative
+    );
+    assert_eq!(
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::SqliteAuthoritative,
+        None
+      ),
+      DatabaseConversionState::SqliteAuthoritative
+    );
+  }
+
+  #[test]
+  fn an_unverified_sqlite_source_is_known_before_any_window_exists() {
+    let DatabaseConversionState::ActionRequired { reason, .. } =
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::SqliteAuthoritative,
+        Some(DbStartupError::Other("migration failed".to_owned())),
+      )
+    else {
+      panic!("expected ActionRequired");
+    };
+    assert_eq!(reason, "sqliteSourceUnverified");
+  }
 }

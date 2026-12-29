@@ -6,8 +6,7 @@ Nothing described here is implemented. The record covers Phases 0 to 2 of
 [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246). Phase 3
 waits for [#3214](https://github.com/shm11C3/HardwareVisualizer/issues/3214).
 It assumes the single GPUI process of v2.0.0
-([#3304](https://github.com/shm11C3/HardwareVisualizer/pull/3304), ADR 0038,
-not merged yet). The queries, the threats and the work order are in the
+([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)). The queries, the threats and the work order are in the
 [Design Doc](../design/hardviz-api.md).
 
 The maintainer decided the scope on 2026-12-29: v2.0.0 aims to include Phases 0

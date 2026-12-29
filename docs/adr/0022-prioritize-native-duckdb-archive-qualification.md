@@ -2,6 +2,11 @@
 
 Status: accepted
 
+Amended 2026-12-29: Core owns the native schema definition, instead of the App.
+The 1.x interface and the planned v2.0.0 interface are built from separate
+branches and open the same database, so a schema version has to name the same
+tables in both.
+
 Tracking issue: [#2052](https://github.com/shm11C3/HardwareVisualizer/issues/2052).
 
 This records the storage direction selected for investigation on 2026-09-06.
@@ -33,7 +38,7 @@ coordinating permanently split SQLite/DuckDB data.
 This reopens ADR 0019's SQLite-only, custom tail/chunk and whole-chunk expiry
 choices. Its lossless-history, mandatory Process Stats, retention, partial-data
 and recovery constraints still explain the design. Core owns database behavior;
-App owns paths, lifecycle, schema definitions and IPC; views consume domain
+App owns paths, lifecycle, SQLite migration definitions and IPC; views consume domain
 results. The source remains authoritative during conversion, and a stale
 recovery copy cannot replace newer destination writes.
 

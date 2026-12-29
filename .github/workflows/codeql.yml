@@ -13,11 +13,14 @@ name: "CodeQL Advanced"
 
 on:
   push:
-    branches: ["develop", "develop-v*", "master"]
+    branches: ["develop", "main", "v1.x"]
   pull_request:
-    branches: ["develop", "develop-v*", "master"]
+    branches: ["develop", "main", "v1.x"]
   schedule:
     - cron: "17 16 * * 2"
+  # Analyses are stored per branch, so the renamed branch has none to compare pull
+  # requests with until this workflow runs on it.
+  workflow_dispatch:
 
 # Only superseded PR runs share a group. Push/scheduled runs keep warming caches.
 concurrency:

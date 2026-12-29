@@ -34,7 +34,8 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
-use native_support::{NativeFixture, app_native_schema};
+use hardviz_persistence::database::native_schema;
+use native_support::NativeFixture;
 
 fn day(text: &str) -> NaiveDate {
   text.parse().unwrap()
@@ -292,7 +293,7 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
 
   // --- The window while selection is being recorded: durably selected on

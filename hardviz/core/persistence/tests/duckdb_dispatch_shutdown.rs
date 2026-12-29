@@ -7,9 +7,7 @@ use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, AuthorityState,
   create_empty_native_database,
 };
-use native_support::app_native_schema;
-
-mod native_support;
+use hardviz_persistence::database::native_schema;
 
 #[tokio::test]
 async fn dispatch_refuses_late_consumers_without_creating_sqlite_database() {
@@ -23,13 +21,10 @@ async fn dispatch_refuses_late_consumers_without_creating_sqlite_database() {
     native_database: directory.path().join("hv-database.duckdb"),
     marker: directory.path().join(AUTHORITY_MARKER_FILE_NAME),
   };
-  create_empty_native_database(paths.clone(), app_native_schema::get_native_schema())
+  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
     .await
     .unwrap();
-  assert!(dispatch::init(
-    paths,
-    app_native_schema::NATIVE_SCHEMA_VERSION
-  ));
+  assert!(dispatch::init(paths, native_schema::NATIVE_SCHEMA_VERSION));
   assert_eq!(
     dispatch::reobserve_authority().await.unwrap(),
     AuthorityState::NativeSelected

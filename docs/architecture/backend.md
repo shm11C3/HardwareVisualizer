@@ -303,14 +303,19 @@ Persistence is split:
 - Core owns the database pool and executes the App-supplied migration set
   through `hardviz_persistence::database::migrate` when SQLite is
   still authoritative.
-- The native schema follows the same split. App owns the ordered definition
-  (`hardviz/app/src/database/native_schema_definitions.rs`):
+- Core owns the native schema definition
+  (`hardviz/core/persistence/src/database/native_schema.rs`), so that every
+  interface that opens the database uses one definition:
   `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL, the SQLite-sourced
   tables, the native-only tables (ADR 0030) and the ordered upgrade steps
-  after the baseline. Core (`native_database`) executes it: fresh creation
+  after the baseline. `native_database` executes it: fresh creation
   and conversion run the baseline and then every step, so all three paths
   produce one schema, and conversion creates native-only tables empty and
   leaves them out of the copy, the reconciliation and the row counts.
+- The `v1.x` branch has its own copy of the native schema definition, which a
+  change on `main` does not update. Both versions open the same database, so a
+  schema version must mean the same step on both branches: cherry-pick the step
+  with its number, in order, and never use a number for something else.
 
 Startup flow:
 
@@ -350,7 +355,9 @@ Startup flow:
    compatible.
 4. App tells Core's dispatch boundary which engine is authoritative
    (`dispatch::init` then `dispatch::reobserve_authority`), so every
-   consumer answers consistently from that point on.
+   consumer answers consistently from that point on. The same decision is
+   managed on the App's lifecycle owner before Tauri creates a window, so a
+   command never reports an engine startup did not decide (#3316).
 5. DB-dependent Core workers start only when startup preflight (SQLite path)
    or the dispatch boundary (native path) allows it. When SQLite preflight
    fails and the user continues anyway, those workers stay stopped and
@@ -1075,14 +1082,14 @@ exists.
 
 ### Add or Change Persisted Data
 
-1. Keep the App-owned ordered migration definitions in
+1. Keep the App-owned ordered SQLite migration definitions in
    `hardviz/app/src/database/`.
 2. Keep Tauri-independent persistence code in `hardviz/core/persistence/src/`,
    with database access under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
 4. Add tests for migration or preflight behavior where practical.
 5. A new family is native-only (ADR 0030): append one step to `UPGRADES` in
-   `native_schema_definitions.rs` that creates its table, raise
+   `native_schema.rs` that creates its table, raise
    `NATIVE_SCHEMA_VERSION` to the step's `to`, list the table in
    `NATIVE_ONLY_TABLES` (and a `NativeIdentityMode::NativeOnly` identity if it
    allocates ids), and answer its dispatch functions with

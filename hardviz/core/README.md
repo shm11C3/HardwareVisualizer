@@ -126,8 +126,8 @@ Windows providers:
 - `windows/directx.rs` reads DXGI adapter data.
 - `windows/setupdi_provider.rs` enumerates display adapters and PCI BDF
   addresses through SetupDi.
-- `windows/smart.rs` reads SMART data through Windows WMI with `smartctl`
-  fallback.
+- `windows/smart.rs` reads Storage Health for each drive from DeviceIoControl,
+  Windows WMI, `smartctl` and Storage Management CIM, in the order of ADR 0012.
 
 Linux providers:
 

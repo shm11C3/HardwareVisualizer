@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - develop
+      - main
+      - v1.x
 
 # Only superseded PR runs share a group. Push/scheduled runs keep warming caches.
 concurrency:
@@ -1006,7 +1008,8 @@ jobs:
   # a failure here also fails test-build on the pull request that caused it.
   warm-tauri-build-ci-cache:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push == 'true'
+    # Only the default branch saves caches (setup-rust), so a push to v1.x skips this.
+    if: needs.change-detection.outputs.is-push == 'true' && github.ref_name == github.event.repository.default_branch
     strategy:
       fail-fast: false
       matrix:

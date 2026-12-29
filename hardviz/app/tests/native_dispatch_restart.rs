@@ -28,8 +28,9 @@ use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, finalize_candidate_database,
   select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardware_monitor_lib::app::native_lifecycle::DatabaseLifecycleState;
-use hardware_monitor_lib::database::{migration, native_schema};
+use hardware_monitor_lib::database::migration;
 use hardware_monitor_lib::resolve_native_authority;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

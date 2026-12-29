@@ -6,13 +6,16 @@ use std::ffi::c_void;
 use std::mem::{align_of, offset_of, size_of};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-  CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+  BusTypeFileBackedVirtual, BusTypeMmc, BusTypeSd, BusTypeSpaces, BusTypeUsb,
+  BusTypeVirtual, BusTypeiScsi, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+  FILE_SHARE_WRITE, OPEN_EXISTING, STORAGE_BUS_TYPE,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
   IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, PropertyStandardQuery,
-  ProtocolTypeNvme, STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR,
-  STORAGE_PROTOCOL_SPECIFIC_DATA, StorageDeviceProtocolSpecificProperty,
+  ProtocolTypeNvme, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+  STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
+  StorageDeviceProperty, StorageDeviceProtocolSpecificProperty,
 };
 use windows::core::PCWSTR;
 
@@ -88,14 +91,20 @@ pub(crate) struct WindowsStorageDevice {
   pub(crate) interface_type: Option<String>,
 }
 
-pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
-  let devices = enumerate_storage_devices();
-  let reader = DeviceIoControlNvmeReader;
-  collect_from_devices(&devices, &reader)
+pub(crate) fn get_smart_info(
+  devices: &[WindowsStorageDevice],
+) -> Result<Vec<SmartDiskInfo>, String> {
+  collect_from_devices(devices, &DeviceIoControlNvmeReader)
 }
 
 pub(crate) fn enumerate_storage_devices() -> Vec<WindowsStorageDevice> {
-  match enumerate_storage_devices_strict() {
+  devices_or_fallback(enumerate_storage_devices_strict())
+}
+
+pub(crate) fn devices_or_fallback(
+  devices: Result<Vec<WindowsStorageDevice>, String>,
+) -> Vec<WindowsStorageDevice> {
+  match devices {
     Ok(devices) if !devices.is_empty() => devices,
     Ok(_) => fallback_physical_drive_candidates(),
     Err(e) => {
@@ -260,6 +269,69 @@ fn collect_from_devices<R: NvmeHealthLogReader>(
     }
     Ok(disks)
   }
+}
+
+/// The bus type and removable flag of a drive, or `None` when it does not answer.
+pub(crate) fn device_descriptor(device_path: &str) -> Option<STORAGE_DEVICE_DESCRIPTOR> {
+  let handle = StorageHandle::open(device_path).ok()?;
+  query_device_descriptor(handle.raw()).ok()
+}
+
+/// Whether a Storage Health source is expected to read this drive. A drive
+/// that does not answer the query counts as one, so an internal drive is not
+/// skipped by mistake.
+pub(crate) fn can_report_health(descriptor: Option<&STORAGE_DEVICE_DESCRIPTOR>) -> bool {
+  descriptor.is_none_or(|descriptor| {
+    descriptor.RemovableMedia == 0 && bus_can_report_health(descriptor.BusType)
+  })
+}
+
+fn bus_can_report_health(bus_type: STORAGE_BUS_TYPE) -> bool {
+  ![
+    BusTypeUsb,
+    BusTypeSd,
+    BusTypeMmc,
+    BusTypeiScsi,
+    BusTypeVirtual,
+    BusTypeFileBackedVirtual,
+    BusTypeSpaces,
+  ]
+  .contains(&bus_type)
+}
+
+fn query_device_descriptor(handle: HANDLE) -> Result<STORAGE_DEVICE_DESCRIPTOR, String> {
+  let query = STORAGE_PROPERTY_QUERY {
+    PropertyId: StorageDeviceProperty,
+    QueryType: PropertyStandardQuery,
+    AdditionalParameters: [0],
+  };
+  // The strings that follow the fixed part are cut off; only the bus type and
+  // the removable flag are needed.
+  let mut descriptor = STORAGE_DEVICE_DESCRIPTOR::default();
+  let mut bytes_returned = 0_u32;
+  // SAFETY: both pointers name live values of the sizes passed with them.
+  unsafe {
+    DeviceIoControl(
+      handle,
+      IOCTL_STORAGE_QUERY_PROPERTY,
+      Some((&raw const query).cast::<c_void>()),
+      size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+      Some((&raw mut descriptor).cast::<c_void>()),
+      size_of::<STORAGE_DEVICE_DESCRIPTOR>() as u32,
+      Some(&mut bytes_returned),
+      None,
+    )
+  }
+  .map_err(|e| format!("DeviceIoControl device descriptor query failed: {e:?}"))?;
+
+  if (bytes_returned as usize)
+    < offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength)
+  {
+    return Err(format!(
+      "DeviceIoControl device descriptor is too short: {bytes_returned} bytes"
+    ));
+  }
+  Ok(descriptor)
 }
 
 struct StorageHandle(HANDLE);
@@ -599,6 +671,20 @@ mod tests {
         .any(|attr| attr.name == "Data Units Written"
           && attr.raw_value.as_deref() == Some("140000"))
     );
+  }
+
+  #[test]
+  fn only_drives_on_an_internal_bus_are_expected_to_report_health() {
+    use windows::Win32::Storage::FileSystem::{
+      BusTypeAta, BusTypeNvme, BusTypeRAID, BusTypeSata,
+    };
+
+    for bus in [BusTypeAta, BusTypeSata, BusTypeNvme, BusTypeRAID] {
+      assert!(bus_can_report_health(bus), "{bus:?}");
+    }
+    for bus in [BusTypeUsb, BusTypeSd, BusTypeVirtual, BusTypeSpaces] {
+      assert!(!bus_can_report_health(bus), "{bus:?}");
+    }
   }
 
   #[test]
