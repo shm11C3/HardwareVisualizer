@@ -230,9 +230,9 @@ downgrade:
 # optional. Trade-off: anything that can comment as the maintainer, including a coding
 # agent running under the maintainer's account, can approve the maintainer's own pull
 # requests. Other maintainers' comments still never approve policy changes.
-# bot: once review-gate passes, github-actions[bot] approves the head commit, and dismisses
-# that approval when a new commit is pushed or the requirements stop being met. This needs
-# "Allow GitHub Actions to create and approve pull requests" (enabled).
+# bot: once review-gate passes, the review App (app-slug in the workflow) approves the head
+# commit, and dismisses that approval when a new commit is pushed or the requirements stop
+# being met.
 # bot_approves_policy_changes: the bot also approves a policy-self change, but only after
 # the maintainer has approved that head commit (policy-self requires it), so such a change
 # merges without bypassing the branch rules.

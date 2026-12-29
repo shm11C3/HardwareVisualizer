@@ -36,20 +36,30 @@ jobs:
   # identity federation), with no stored API key. The federation rule trusts only the
   # subject repo:shm11C3/HardwareVisualizer:environment:review-orchestrator; that
   # environment's deployment branches are limited to main, and its variables hold the
-  # rule and organization IDs. No secrets are passed.
+  # rule and organization IDs.
+  #
+  # Reviews, comments and review-gate come from this repository's own review App, not from
+  # github-actions[bot]: its API budget is not shared with the other workflows. The key is a
+  # repository secret because the job that re-evaluates on reviews has no environment. The
+  # App has only the permissions the review needs. It is not the App that opens the
+  # auto-update pull requests, because an App cannot approve its own.
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
   review:
-    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@cba2986a6aa797647f2cf33e40b7e10788015201 # v0.14.0
+    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@1b9dc12c0817f7c10d6a1177a61edee5055cd6d7 # v0.15.0
     permissions:
       contents: read
       pull-requests: write
       checks: write
       issues: write
       # review-gate is also published as a commit status: the main ruleset requires it,
-      # and a check run made with the workflow token is not always seen by branch rules.
+      # and a commit status is matched by name whichever check suite the check run is in.
       statuses: write
       id-token: write
     with:
       environment: review-orchestrator
       check-claude-auth: ${{ inputs.check-claude-auth || false }}
+      app-id: "6454137"
+      app-slug: hwv-reviewer
+    secrets:
+      REVIEW_APP_PRIVATE_KEY: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
