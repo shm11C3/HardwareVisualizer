@@ -189,6 +189,7 @@ const InfoTable = memo(function InfoTable({
 });
 
 const TableBody = memo(({ processes }: { processes: ProcessStat[] }) => {
+  const { t } = useTranslation();
   const { settings } = useSettingsAtom();
 
   return (
@@ -206,11 +207,11 @@ const TableBody = memo(({ processes }: { processes: ProcessStat[] }) => {
             <td className="py-2">
               {process.avg_memory_usage
                 ? formatBytes(process.avg_memory_usage * 1024).join(" ")
-                : "N/A"}
+                : t("shared.notAvailable")}
             </td>
             <td className="py-2">
               {process.total_execution_sec === null
-                ? "N/A"
+                ? t("shared.notAvailable")
                 : formatDuration(
                     process.total_execution_sec,
                     settings.language === "ja" ? "ja-JP" : "en-US",
@@ -219,7 +220,7 @@ const TableBody = memo(({ processes }: { processes: ProcessStat[] }) => {
             <td className="py-2">
               {process.latest_timestamp
                 ? new Date(process.latest_timestamp).toLocaleString()
-                : "N/A"}
+                : t("shared.notAvailable")}
             </td>
           </tr>
         );
