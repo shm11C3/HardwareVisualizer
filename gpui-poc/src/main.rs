@@ -173,7 +173,6 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
 fn main() -> Result<(), String> {
   let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
   tracing_subscriber::fmt().with_env_filter(filter).init();
-  let options = parse(std::env::args().skip(1))?;
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
@@ -182,7 +181,11 @@ fn main() -> Result<(), String> {
     .build()
     .map_err(|e| e.to_string())?;
 
-  match start(options, runtime.handle()) {
+  // A release build on Windows has no console, so mistakes in the arguments are
+  // shown in the window as well.
+  let started =
+    parse(std::env::args().skip(1)).and_then(|options| start(options, runtime.handle()));
+  match started {
     Ok(started) => run(started),
     Err(problem) => {
       tracing::error!(%problem, "could not start");
