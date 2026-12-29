@@ -52,21 +52,9 @@ const ProcessArea = ({ period }: { period: ProcessStatsPeriod }) => {
       ? gpuRead.stats.records
       : null;
 
-  const filteredData = useMemo(() => {
-    if (processStats == null) {
-      return [];
-    }
-
-    return processStats.filter(
-      (stat) =>
-        stat.total_execution_sec > 0 &&
-        stat.total_execution_sec < 60 * 60 * 24 * 30, // Ignore processes running for more than 1 month
-    );
-  }, [processStats]);
-
   const tableRows = useMemo(
-    () => joinProcessGpuUsage(filteredData, gpuRecords ?? []),
-    [filteredData, gpuRecords],
+    () => joinProcessGpuUsage(processStats ?? [], gpuRecords ?? []),
+    [processStats, gpuRecords],
   );
 
   if (hasError) {
@@ -81,7 +69,7 @@ const ProcessArea = ({ period }: { period: ProcessStatsPeriod }) => {
 
   return (
     <div className="mt-4">
-      <ProcessBubbleChart processStats={filteredData} loading={loading} />
+      <ProcessBubbleChart processStats={processStats} loading={loading} />
       <ProcessGpuNotice read={gpuRead} onRetry={gpu.retry} />
       <ProcessTable
         processStats={tableRows}

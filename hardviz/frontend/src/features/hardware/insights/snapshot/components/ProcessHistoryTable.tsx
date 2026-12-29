@@ -5,6 +5,10 @@ import { tv } from "tailwind-variants";
 import { Skeleton } from "@/components/ui/skeleton";
 import { minOpacity } from "@/consts/style";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
+import {
+  type ProcessSortConfig,
+  sortProcesses,
+} from "@/features/hardware/processSort";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { useStickyObserver } from "@/hooks/window/useStickyObserver";
 import { formatBytes, formatDuration } from "@/lib/formatter";
@@ -19,53 +23,16 @@ export const ProcessHistoryTable = ({
   const { settings } = useSettingsAtom();
   const { t } = useTranslation();
 
-  const [sortConfig, setSortConfig] = useState<{
-    key: keyof ProcessStat;
-    direction: "ascending" | "descending";
-  } | null>({
-    key: "avg_cpu_usage",
-    direction: "descending",
-  });
-
-  const sortedProcesses = useMemo(() => {
-    if (!processStats) return [];
-    if (sortConfig == null) {
-      return processStats;
-    }
-
-    return [...processStats].sort((a, b) => {
-      const aValue = a[sortConfig.key];
-      const bValue = b[sortConfig.key];
-
-      // Compare directly for numbers
-      if (typeof aValue === "number" && typeof bValue === "number") {
-        return sortConfig.direction === "ascending"
-          ? aValue - bValue
-          : bValue - aValue;
-      }
-
-      // Convert to number if stored as string
-      if (typeof aValue === "string" && typeof bValue === "string") {
-        const aNumber = Number.parseFloat(aValue);
-        const bNumber = Number.parseFloat(bValue);
-
-        // Compare as numbers if not NaN to avoid string comparison of decimals
-        if (!Number.isNaN(aNumber) && !Number.isNaN(bNumber)) {
-          return sortConfig.direction === "ascending"
-            ? aNumber - bNumber
-            : bNumber - aNumber;
-        }
-
-        // Compare as strings if not numbers
-        return sortConfig.direction === "ascending"
-          ? aValue.localeCompare(bValue)
-          : bValue.localeCompare(aValue);
-      }
-
-      // Don't change order if types differ
-      return 0;
+  const [sortConfig, setSortConfig] =
+    useState<ProcessSortConfig<ProcessStat> | null>({
+      key: "avg_cpu_usage",
+      direction: "descending",
     });
-  }, [processStats, sortConfig]);
+
+  const sortedProcesses = useMemo(
+    () => (processStats ? sortProcesses(processStats, sortConfig) : []),
+    [processStats, sortConfig],
+  );
 
   if (processStats == null || (loading && processStats.length === 0)) {
     return <Skeleton className="h-[400px] w-full" />;
@@ -118,10 +85,7 @@ const InfoTable = memo(function InfoTable({
   className,
 }: {
   processes: ProcessStat[];
-  sortConfig: {
-    key: keyof ProcessStat;
-    direction: "ascending" | "descending";
-  } | null;
+  sortConfig: ProcessSortConfig<ProcessStat> | null;
   requestSort: (_key: keyof ProcessStat) => void;
   className?: string;
 }) {
@@ -245,10 +209,12 @@ const TableBody = memo(({ processes }: { processes: ProcessStat[] }) => {
                 : "N/A"}
             </td>
             <td className="py-2">
-              {formatDuration(
-                process.total_execution_sec || 0,
-                settings.language === "ja" ? "ja-JP" : "en-US",
-              )}
+              {process.total_execution_sec === null
+                ? "N/A"
+                : formatDuration(
+                    process.total_execution_sec,
+                    settings.language === "ja" ? "ja-JP" : "en-US",
+                  )}
             </td>
             <td className="py-2">
               {process.latest_timestamp

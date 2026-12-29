@@ -5,7 +5,8 @@ export type ProcessStat = {
   process_name: string;
   avg_cpu_usage: number;
   avg_memory_usage: number;
-  total_execution_sec: number;
+  /** How long the process had been running, or null when it is unknown. */
+  total_execution_sec: number | null;
   latest_timestamp: string;
 };
 

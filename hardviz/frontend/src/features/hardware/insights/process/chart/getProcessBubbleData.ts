@@ -13,7 +13,15 @@ const compareIdentity = (a: ProcessStat, b: ProcessStat) =>
       ? 1
       : 0);
 
-export const getProcessBubbleData = (processStats: ProcessStat[]) => {
+export const getProcessBubbleData = (allStats: ProcessStat[]) => {
+  // The running time is the X axis, so a process without one has no place in
+  // the chart. It counts as omitted and stays in the table.
+  const processStats = allStats.flatMap((stat) =>
+    stat.total_execution_sec === null
+      ? []
+      : [{ ...stat, total_execution_sec: stat.total_execution_sec }],
+  );
+
   // Archive queries group by (pid, process_name), not PID alone (ADR 0019).
   // Reused PIDs must remain distinct when combining the two rankings.
   const selected = new Set(
@@ -52,7 +60,7 @@ export const getProcessBubbleData = (processStats: ProcessStat[]) => {
   return {
     allData,
     data,
-    omittedCount: processStats.length - data.length,
+    omittedCount: allStats.length - data.length,
     maxX,
     maxZ,
   };
