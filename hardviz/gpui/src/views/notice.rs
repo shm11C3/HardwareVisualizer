@@ -37,13 +37,13 @@ impl Problem {
     cx.notify();
     let arguments = self.arguments.clone();
     let crashed = self.crashed;
-    cx.spawn(async move |_, cx| {
+    cx.spawn(async move |problem, cx| {
       if crashed {
         cx.background_executor()
           .spawn(async { crash::wait_for_the_end() })
           .await;
       }
-      cx.update(|cx| {
+      let _ = problem.update(cx, |problem, cx| {
         // GPUI restarts with `open` on macOS, which loses the arguments of an
         // executable outside of a bundle, and with them the folder to use.
         if cfg!(target_os = "macos") && !arguments.is_empty() {
@@ -51,7 +51,11 @@ impl Problem {
             .and_then(|app| Command::new(app).args(&arguments).spawn());
           match started {
             Ok(_) => cx.quit(),
-            Err(error) => tracing::error!(%error, "could not start again"),
+            Err(error) => {
+              tracing::error!(%error, "could not start again");
+              problem.starting = false;
+              cx.notify();
+            }
           }
           return;
         }
