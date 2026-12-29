@@ -28,8 +28,9 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | S1 | [Kraken X42–X72 specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-x42-x72.md) revision 3: Sources S3, S5, S6 and S10 to S12 there, sections Device status report and Windows HID transport | The report of `1E71:170E` and its cadence are **lead-only (copyleft)** there. S10 there is NZXT's statement that CAM needs exclusive access and loses its connection when another program grabs the device. The Microsoft documentation there is primary for HID enumeration, reading and sharing |
 | S2 | [Kraken X53–Z53 Linux hwmon specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-x53-z53-linux-hwmon.md) revision 2: Sources S2 and S5 there, sections Generation inventory and Status report | **lead-only (copyleft)**: which identities stream and which answer requests, the report layout, the minimum length of 20 bytes and the fault encoding |
 | S3 | liquidctl, commit `292dc561361cfbc0cdee155c26662131fe160989`: [`kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/liquidctl/driver/kraken3.py) SHA-256 `90042ec0e97f36367e0b8faa3e734908b996a7c489a20052bda28461866d1a22`, [`test_kraken3.py`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/tests/test_kraken3.py) `146477162c3b96d0c41011095513624d1109374c94a25666e0b7c6c0a0fd81d7`, [`kraken-x3-z3-guide.md`](https://github.com/liquidctl/liquidctl/blob/292dc561361cfbc0cdee155c26662131fe160989/docs/kraken-x3-z3-guide.md) `733f72d217fc79698f391ef4d10d7d66480f6b7ad721f37830be0c039cb7d6de` | **lead-only (copyleft)**: user-captured status reports of an X53-generation cooler (byte 1 `0x02`) and a Z53-generation cooler (byte 1 `0x01`), a captured fault report, 64-byte reads, the identity `1E71:3014` with the 2023 layout and the same status request as the Z53 generation, initialization needed after power-on |
-| S4 | [Kraken 2023 Elite Windows HID specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, with its local evidence E1 | Hardware observation on `1E71:300C` with CAM 4.76.9: CAM shares reading, a second reader receives the reports, CAM keeps working, byte 1 is `0x02`. Not evidence for another identity |
+| S4 | [Kraken 2023 Elite Windows HID specification](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooler-nzxt-kraken-2023-elite-windows-hid.md) revision 1, with its local evidence E1 | Hardware observation on `1E71:300C` with CAM 4.76.9: CAM shares reading, a second reader receives the reports, CAM keeps working, byte 1 is `0x02`. Its one collection declares the input report ID `0x75` in its capability arrays. Not evidence for another identity |
 | S5 | [Passive Windows HID specification for Aqua Computer and ARCTIC](https://github.com/shm11C3/HardwareVisualizer/blob/11c128d34bbf0ff5e1a593de2f2cdfe70194813c/docs/specs/sensors/cooling-devices-passive-windows-hid.md) revision 1, section Read procedure, and Source S9 there | Repository procedure reused here, with the clock that counts sleep (`GetTickCount64`, primary there) |
+| S6 | Microsoft Learn, [`HidP_GetValueCaps`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getvaluecaps), [`HidP_GetButtonCaps`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getbuttoncaps), [`HIDP_VALUE_CAPS`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_value_caps) and [`HIDP_BUTTON_CAPS`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_button_caps), read from the MicrosoftDocs source on 2026-12-29 | Primary: the capability arrays of a collection, taken from its preparsed data, name the report ID of the HID report that contains each usage |
 
 ## Detection
 
@@ -37,7 +38,8 @@ under [ADR 0023](../../adr/0023-copyleft-derived-facts-for-experimental-scopes.m
 | --- | --- | --- |
 | A present HID device interface whose `HidD_GetAttributes`, on a zero-access handle, reports an identity of the next table | mechanism: selects the report layout | S1, S2, S3 |
 | On that handle, `HidP_GetCaps` reports an `InputReportByteLength` of at least the minimum of that identity | mechanism: the collection can carry the status report | S1, S2 |
-| Exactly one collection of that device passes the row above. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S5 |
+| On that handle, `HidP_GetValueCaps` or `HidP_GetButtonCaps` for `HidP_Input` lists the `ReportID` of the layout: `0x04` for A, `0x75` for B | mechanism: the collection declares the status report | S6; report IDs S1, S2, S3; observed on `1E71:300C` (S4) |
+| Exactly one collection of that device passes the two rows above. Collections belong to one device when `CM_Get_Parent` gives them the same parent device instance | mechanism: the status collection is not ambiguous | S5 |
 | `CreateFile` with the access and sharing of Read procedure step 2 succeeds | mechanism: other programs share reading | S1, S4 |
 | A completed read returns `InputReportByteLength` bytes and starts with the status prefix of the layout | mechanism: the status report; every other report is ignored | S1, S2, S3, S4 |
 | Layout B: bytes 15 and 16 are not both `0xFF` | mechanism: excludes the fault report | S2, S3 |
@@ -85,8 +87,8 @@ Offsets are decimal and count from the report ID at byte 0.
 
 ## Read procedure and decode
 
-1. Enumerate present HID interfaces and apply the identity and length
-   gates on zero-access handles only. Group collections by parent device
+1. Enumerate present HID interfaces and apply the identity, length and
+   report ID gates on zero-access handles only. Group collections by parent device
    instance. Readings of two coolers are never merged.
 2. Open the collection with `GENERIC_READ` only, share mode
    `FILE_SHARE_READ | FILE_SHARE_WRITE`, `OPEN_EXISTING` and
@@ -176,7 +178,9 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
 | Accepted report with I = 10.0 s and no later one; samples at 12.9 s and 13.0 s | Published, then Unavailable; the handle closes at 13.0 s. |
 | Report accepted, then the PC sleeps for one hour and resumes | The set is not published after resume. |
 | `170E` collection with input report length 6; `2014` with 19; `3008` with 24 | Not opened. |
-| Two collections with the same parent device instance pass the length gate | Neither is opened; the cooler is Unavailable. |
+| `170E` collection whose input capabilities list only report ID `0x75`; `2014` or `3008` that lists only `0x11` | Not opened. |
+| Two collections with the same parent pass the length gate, and only one declares the status report ID | That one is opened. |
+| Two collections with the same parent device instance pass the length and report ID gates | Neither is opened; the cooler is Unavailable. |
 | `CreateFile` fails with a sharing violation | Unavailable; no other access mode; no retry before 30 s. |
 | Readings stop being requested | Read cancelled and handle closed. |
 | `1E71:300C`, `1E71:1715`, `1E71:2012` | Not opened by this scope. |
@@ -194,16 +198,11 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    after a cold power-on CAM may not have applied one yet. A handle
    listing and a start of CAM after the application would settle it per
    generation.
-2. Non-blocking for #2527: the scope is Experimental and only reads, and a wrong collection can publish a value only in the case below.
+2. Non-blocking for #2527: a collection that does not declare the status report ID is never opened, and two that declare it leave the cooler unopened.
    Usage page, usage, collection count and report length on Windows are
-   not recorded for these identities, so no source rules out a wrong
-   collection. If the status collection passes the length gate, a second
-   passing collection makes the choice ambiguous and neither is opened.
-   A wrong collection is therefore opened only when the status collection
-   itself is missing or fails the length gate. Its reports would then
-   also need the status prefix and plausible values to be published,
-   which is unlikely but not excluded. One `HidP_GetCaps` capture per
-   cooler would add a usage gate.
+   not recorded for these identities. One capability capture per cooler
+   would add a usage gate and confirm the declared report ID. Until then,
+   a cooler that does not declare it stays Unavailable.
 3. Non-blocking for #2527: both observed values of byte 1 are accepted and every other value is ignored.
    What byte 1 means, and which value each generation sends to CAM, is not
    recorded.
