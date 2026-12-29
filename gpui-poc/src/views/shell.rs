@@ -89,12 +89,21 @@ fn remember_placement(window: &Window, cx: &mut App) {
 }
 
 pub fn bind_keys(cx: &mut App) {
-  cx.bind_keys([
-    KeyBinding::new("secondary-1", ShowPerformance, None),
-    KeyBinding::new("secondary-2", ShowSpecifications, None),
-    KeyBinding::new("secondary-3", ShowInsights, None),
-    KeyBinding::new("secondary-,", ShowSettings, None),
-  ]);
+  cx.bind_keys(key_bindings());
+}
+
+fn key_bindings() -> [KeyBinding; 4] {
+  let keys = if cfg!(target_os = "macos") {
+    ["cmd-1", "cmd-2", "cmd-3", "cmd-,"]
+  } else {
+    ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-,"]
+  };
+  [
+    KeyBinding::new(keys[0], ShowPerformance, None),
+    KeyBinding::new(keys[1], ShowSpecifications, None),
+    KeyBinding::new(keys[2], ShowInsights, None),
+    KeyBinding::new(keys[3], ShowSettings, None),
+  ]
 }
 
 impl Shell {
@@ -324,5 +333,14 @@ impl Render for Shell {
       .text_color(palette.foreground)
       .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
       .child(div().flex_1().min_w_0().h_full().child(screen))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  /// GPUI panics at startup on a shortcut it cannot parse.
+  #[test]
+  fn the_shortcuts_can_be_parsed() {
+    assert_eq!(super::key_bindings().len(), 4);
   }
 }
