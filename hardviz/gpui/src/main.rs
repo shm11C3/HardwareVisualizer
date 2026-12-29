@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod backend;
+mod crash;
 mod document;
 mod folders;
 mod format;
@@ -50,7 +51,7 @@ use crate::{
   ui::icon::Assets,
   view_state::{Placement, ViewState},
   views::{
-    notice::{Notice, Unconverted},
+    notice::{Problem, Unconverted},
     shell::{self, Shell},
   },
 };
@@ -64,6 +65,15 @@ const LOCK_WAIT: Duration = Duration::from_secs(8);
 struct Options {
   demo: bool,
   data_directory: Option<PathBuf>,
+}
+
+impl Options {
+  fn folders(&self) -> Option<Folders> {
+    match &self.data_directory {
+      Some(directory) => Some(Folders::at(directory.clone())),
+      None => Folders::of_this_user(),
+    }
+  }
 }
 
 fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -129,16 +139,13 @@ fn start(
       _lock: None,
     }));
   }
-  let is_copy = options.data_directory.is_some();
   let folders = options
-    .data_directory
-    .map(Folders::at)
-    .or_else(Folders::of_this_user)
+    .folders()
     .ok_or("no user data directory; pass --data-dir")?;
   logging::init(Some(folders.logs));
   // A folder given by hand is somebody's copy, which has nothing to do with the
   // instance that owns the usual one.
-  if !is_copy {
+  if options.data_directory.is_none() {
     match instance::claim(IDENTIFIER)? {
       Launch::First(launches) => *shown_again = Some(launches),
       Launch::HandedOver => return Ok(Start::HandedOver),
@@ -152,7 +159,7 @@ fn start(
   }
   tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
   for folder in [&folders.data, &folders.view_state] {
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(folder).map_err(|e| at(folder, &e))?;
   }
   let lock = lock(&folders.data, LOCK_WAIT)?;
   let mut settings = Settings::load(settings_file);
@@ -167,10 +174,16 @@ fn start(
   }))
 }
 
+/// The system's own text does not say which file it is about.
+fn at(path: &Path, error: &std::io::Error) -> String {
+  format!("{}: {error}", path.display())
+}
+
 /// Settings and history have one owner. An instance that was just closed may
 /// still be writing, so wait for it before giving up.
 fn lock(directory: &Path, wait: Duration) -> Result<File, String> {
-  let file = File::create(directory.join("instance.lock")).map_err(|e| e.to_string())?;
+  let path = directory.join("instance.lock");
+  let file = File::create(&path).map_err(|e| at(&path, &e))?;
   let started = Instant::now();
   loop {
     match file.try_lock() {
@@ -182,7 +195,7 @@ fn lock(directory: &Path, wait: Duration) -> Result<File, String> {
         let text = Text::AlreadyRunning.in_language(Language::from_os());
         return Err(text.to_owned());
       }
-      Err(TryLockError::Error(error)) => return Err(error.to_string()),
+      Err(TryLockError::Error(error)) => return Err(at(&path, &error)),
     }
   }
 }
@@ -225,15 +238,24 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
 }
 
 fn main() -> Result<(), String> {
-  if std::env::args()
-    .skip(1)
-    .any(|argument| is_installer_call(&argument))
-  {
+  let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+  if arguments.iter().any(|argument| is_installer_call(argument)) {
     return Err("setting up external components is not part of this version".to_owned());
   }
   if !has_display() {
     return Err("no display: neither WAYLAND_DISPLAY nor DISPLAY is set".to_owned());
   }
+
+  if arguments
+    .first()
+    .is_some_and(|argument| argument == crash::FLAG)
+  {
+    let details = arguments.drain(..arguments.len().min(2)).next_back();
+    logging::init(None);
+    show_problem(true, details.unwrap_or_default(), arguments, None);
+    return WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err);
+  }
+  crash::watch_this_thread(arguments.clone());
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
@@ -245,7 +267,7 @@ fn main() -> Result<(), String> {
   // A release build on Windows has no console, so mistakes in the arguments are
   // shown in the window as well.
   let mut shown_again = None;
-  let started = parse(std::env::args().skip(1))
+  let started = parse(arguments.iter().cloned())
     .and_then(|options| start(options, runtime.handle(), &mut shown_again));
   // For a mistake in the arguments, which name the folder of the log file.
   logging::init(None);
@@ -258,9 +280,7 @@ fn main() -> Result<(), String> {
     }
     Err(problem) => {
       tracing::error!(%problem, "could not start");
-      show_notice(Settings::in_memory(), shown_again, px(200.), |_| {
-        Notice(problem)
-      });
+      show_problem(false, problem, arguments, shown_again);
     }
   }
   runtime.shutdown_background();
@@ -306,6 +326,34 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
   backend.shutdown();
 }
 
+fn show_problem(
+  crashed: bool,
+  details: String,
+  arguments: Vec<String>,
+  shown_again: Option<UnboundedReceiver<()>>,
+) {
+  let folders = parse(arguments.iter().cloned())
+    .ok()
+    .filter(|options| !options.demo)
+    .and_then(|options| options.folders());
+  let settings = folders
+    .as_ref()
+    .map_or_else(Settings::in_memory, |folders| {
+      Settings::load(folders.data.join("settings.json"))
+    });
+  let logs = folders
+    .and_then(|folders| std::path::absolute(folders.logs).ok())
+    .filter(|logs| logs.is_dir());
+  show_notice(settings, shown_again, px(360.), move |_| Problem {
+    crashed,
+    details,
+    logs,
+    arguments,
+    copied: false,
+    starting: false,
+  });
+}
+
 /// A small window in place of the app.
 fn show_notice<V: Render>(
   settings: Settings,
@@ -342,6 +390,7 @@ fn open(
     let window = match window.await {
       Ok(window) => window,
       Err(error) => {
+        tracing::error!("could not open a window: {error:#}");
         let _ = WINDOW_PROBLEM.set(format!("could not open a window: {error:#}"));
         cx.update(|cx| cx.quit());
         return;

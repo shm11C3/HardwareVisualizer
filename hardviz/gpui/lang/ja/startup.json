@@ -1,5 +1,12 @@
 {
   "alreadyRunning": "HardwareVisualizer は、このデータフォルダーですでに起動しています。",
+  "startFailedTitle": "HardwareVisualizer を起動できませんでした",
+  "problemBody": "もう一度起動してください。繰り返す場合は、下の詳細とログファイルを添えて報告してください。",
+  "crashedTitle": "HardwareVisualizer が予期せず終了しました",
+  "startAgain": "もう一度起動",
+  "report": "問題を報告",
+  "copyDetails": "詳細をコピー",
+  "openLogs": "ログのフォルダーを開く",
   "unconvertedTitle": "古い形式のデータが残っています",
   "unconvertedBody": "このバージョンを使う前に、バージョン {{version}} でデータを変換してください。今のデータは変更していません。",
   "convertDownload": "次のファイルをダウンロードして開きます。",

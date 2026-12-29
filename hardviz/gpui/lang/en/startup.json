@@ -1,5 +1,12 @@
 {
   "alreadyRunning": "HardwareVisualizer is already running with this data folder.",
+  "startFailedTitle": "HardwareVisualizer could not start",
+  "problemBody": "Start it again. If this keeps happening, report it with the details below and the log file.",
+  "crashedTitle": "HardwareVisualizer stopped unexpectedly",
+  "startAgain": "Start again",
+  "report": "Report this issue",
+  "copyDetails": "Copy details",
+  "openLogs": "Open log folder",
   "unconvertedTitle": "Your data is still in the old format",
   "unconvertedBody": "Before you use this version, convert your data with version {{version}}. Nothing has been changed.",
   "convertDownload": "Download this file and open it:",
