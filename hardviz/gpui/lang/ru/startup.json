@@ -1,5 +1,5 @@
 {
-  "alreadyRunning": "HardwareVisualizer (GPUI PoC) уже запущен с этой папкой данных.",
+  "alreadyRunning": "HardwareVisualizer уже запущен с этой папкой данных.",
   "unconvertedTitle": "Данные остались в старом формате",
   "unconvertedBody": "Прежде чем использовать эту версию, преобразуйте данные в версии {{version}}. Ничего не изменено.",
   "convertDownload": "Скачайте этот файл и откройте его:",

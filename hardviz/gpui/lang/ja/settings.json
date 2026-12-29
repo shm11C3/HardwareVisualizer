@@ -17,6 +17,6 @@
   "settingWriteFailed": "この設定を保存できませんでした。以前の値に戻しました。",
   "settingsLoadFailed": "設定ファイルを読み込めませんでした。既定値で動作し、ファイルには書き込みません。",
   "about": "本ソフトウェアについて",
-  "aboutPoc": "HardwareVisualizer の UI を GPUI で作り直す検証版です。設定と履歴は独立しており、インストール済みアプリのデータは開きません。",
+  "aboutUnfinished": "開発中の HardwareVisualizer 2 です。1.x の機能の一部はまだありません。",
   "days_other": "{{count}} 日"
 }

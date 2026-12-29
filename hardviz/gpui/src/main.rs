@@ -8,6 +8,7 @@
 
 mod backend;
 mod document;
+mod folders;
 mod format;
 mod history;
 mod i18n;
@@ -41,6 +42,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
   backend::{Backend, SharedBackend},
+  folders::{Folders, IDENTIFIER},
   i18n::{Language, Text},
   instance::Launch,
   live::Live,
@@ -52,9 +54,6 @@ use crate::{
     shell::{self, Shell},
   },
 };
-
-/// Folder name under the user's data directory. Never the shipped app's.
-const IDENTIFIER: &str = "HardwareVisualizerGpuiPoc";
 
 /// Why no window could be opened. Read after the event loop has ended.
 static WINDOW_PROBLEM: OnceLock<String> = OnceLock::new();
@@ -90,18 +89,6 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
 /// A window would open where nobody can see or close it.
 fn is_installer_call(argument: &str) -> bool {
   argument.starts_with("--external-component-")
-}
-
-fn default_data_directory() -> Option<PathBuf> {
-  let from = |name| std::env::var_os(name).map(PathBuf::from);
-  let base = if cfg!(windows) {
-    from("APPDATA")
-  } else if cfg!(target_os = "macos") {
-    from("HOME").map(|home| home.join("Library/Application Support"))
-  } else {
-    from("HOME").map(|home| home.join(".config"))
-  };
-  Some(base?.join(IDENTIFIER))
 }
 
 /// Everything that has to outlive the window.
@@ -150,24 +137,28 @@ fn start(
       Launch::HandedOver => return Ok(Start::HandedOver),
     }
   }
-  let directory = options
+  let folders = options
     .data_directory
-    .or_else(default_data_directory)
+    .map(Folders::at)
+    .or_else(Folders::of_this_user)
     .ok_or("no user data directory; pass --data-dir")?;
-  let settings_file = directory.join("settings.json");
+  let settings_file = folders.data.join("settings.json");
   // Before the first write: the version that converts has to find the folder as
   // it was left.
-  if backend::is_unconverted(&directory) {
+  if backend::is_unconverted(&folders.data) {
     return Ok(Start::Unconverted(Settings::load(settings_file)));
   }
-  std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-  let lock = lock(&directory, LOCK_WAIT)?;
+  for folder in [&folders.data, &folders.view_state] {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+  }
+  let lock = lock(&folders.data, LOCK_WAIT)?;
   let mut settings = Settings::load(settings_file);
-  let (backend, receiver) = Backend::machine(runtime.clone(), &directory, &mut settings);
+  let (backend, receiver) =
+    Backend::machine(runtime.clone(), &folders.data, &mut settings);
   Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,
-    view_state_file: Some(directory.join("store.json")),
+    view_state_file: Some(folders.view_state.join("store.json")),
     receiver,
     _lock: Some(lock),
   }))
@@ -223,7 +214,7 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
     window_bounds: Some(bounds),
     window_min_size: Some(size(px(340.), px(170.))),
     titlebar: Some(TitlebarOptions {
-      title: Some("HardwareVisualizer (GPUI PoC)".into()),
+      title: Some(IDENTIFIER.into()),
       ..Default::default()
     }),
     ..Default::default()
@@ -444,14 +435,6 @@ mod tests {
     assert_eq!(options.data_directory, Some("somewhere".into()));
     assert!(arguments(&["--data-dir"]).is_err());
     assert!(arguments(&["--dmo"]).is_err());
-  }
-
-  #[test]
-  fn the_data_directory_is_not_the_shipped_app_s() {
-    let directory = default_data_directory().unwrap();
-    assert_eq!(directory.file_name().unwrap(), IDENTIFIER);
-    assert_ne!(IDENTIFIER, "HardwareVisualizer");
-    assert_ne!(IDENTIFIER, "HardwareVisualizerDev");
   }
 
   #[test]

@@ -177,7 +177,7 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::About, cx)
-          .child(note(t(cx, Text::AboutPoc), cx).py_2())
+          .child(note(t(cx, Text::AboutUnfinished), cx).py_2())
           .child(note(
             format!(
               "{}: {}  ·  GPL-3.0-or-later",
