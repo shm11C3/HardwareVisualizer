@@ -54,7 +54,7 @@ version never gate.
 | X42, X52, X62, X72 `1E71:170E` | A, 7 | On their own, twice a second | Lead-only S1: prefix, offsets, cadence. No Windows observation. | Experimental |
 | X53, X63, X73 `1E71:2007`, `1E71:2014` | B, 20 | On their own after host initialization | Lead-only S2, S3: prefix, offsets, fault encoding, need for initialization. No Windows observation through this application. | Experimental |
 | Z53, Z63, Z73 `1E71:3008`; 2023 `1E71:300E`; 2024 Elite RGB `1E71:3012` | B with fan, 25 | Only as answers to a host request | Lead-only S2, S3: prefix, offsets, fault encoding, need for a request. S4 observed the same behavior on `1E71:300C` only. | Experimental |
-| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone: the identity uses the 2023 layout (prefix, offsets, fault encoding) and needs a request. No captured report (Open question 5). The Linux driver does not list this identity. | Experimental |
+| 2024 Plus `1E71:3014` | B with fan, 25 | Only as answers to a host request | Lead-only S3 alone: offsets, fault encoding and need for a request. The prefix is assumed from the other layout B coolers. No captured report (Open question 5). The Linux driver does not list this identity. | Experimental |
 | 2023 Elite `1E71:300C` | — | — | Owned by S4. Not changed here. | Not this document |
 | Kraken M22, GRID+ V3, Smart Device, RGB controllers, other `1E71` identities | — | — | No cooling status report, or reports that need state-changing requests (S1). | Unsupported |
 | Any output or feature report, `HidD_GetInputReport`, `HidD_FlushQueue`, a handle with write access, or a non-HID interface | — | — | Not needed for the readings. | Unsupported |
@@ -73,13 +73,16 @@ Offsets are decimal and count from the report ID at byte 0.
 | B | Pump RPM | 17–18, unsigned 16-bit little-endian | S2, S3 |
 | B with fan | Fan RPM | 23–24, unsigned 16-bit little-endian | S2, S3 |
 
-- The report ID alone identifies the status report of a cooler. The Linux
+- The report ID identifies the status report in the known drivers. The Linux
   drivers bind by USB identity to every HID interface of it, whatever its
   usage, and decode every report with this ID and the minimum length as
-  the status report (S1, S2; lead-only). So a collection that declares
-  this ID on one of these identities carries the status report. For
-  `1E71:3014`, which the Linux driver does not list, the pinned
-  liquidctl driver file accepts the same prefix and checks no usage (S3).
+  the status report (S1, S2; lead-only). This supports the report ID
+  gate, but does not prove that no other collection uses the same ID
+  (Open question 2).
+- For `1E71:3014`, which the Linux driver does not list, liquidctl
+  requests the status like the 2023 and reads it at the same offsets, but
+  checks no prefix (S3). The prefix is taken from the other coolers of
+  layout B. If it differs, no report is accepted.
 - The meaning of byte 1 of layout B is not established. Both values occur
   with the same offsets: `0x02` on an X53-generation cooler (S3) and on
   the 2023 Elite answering CAM (S4), `0x01` on a Z53-generation cooler
@@ -207,11 +210,14 @@ unlisted bytes are 0, and reports arrive 0.5 s after the read was issued.
    after a cold power-on CAM may not have applied one yet. A handle
    listing and a start of CAM after the application would settle it per
    generation.
-2. Non-blocking for #2527: the declared report ID selects the collection, and that ID identifies the status report (Status report).
+2. Non-blocking for #2527: the scope is Experimental and only reads, and a wrong collection is accepted only in the case described here.
    Usage page, usage, collection count and report length on Windows are
-   not recorded for these identities. One capability capture per cooler
-   would add a usage gate and confirm the declared report ID. A cooler
-   that does not declare it, or declares it twice, stays Unavailable.
+   not recorded for these identities. The report ID gate selects the
+   wrong collection only if the status collection is not enumerated while
+   another collection of the same cooler declares the same report ID. Its
+   reports would also need the status prefix and plausible values. No
+   source reports such a collection, and none excludes it. One capability
+   capture per cooler would settle it and add a usage gate.
 3. Non-blocking for #2527: both observed values of byte 1 are accepted and every other value is ignored.
    What byte 1 means, and which value each generation sends to CAM, is not
    recorded.
