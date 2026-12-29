@@ -2,6 +2,7 @@ import {
   type ArchivePeriod,
   coercePeriodMinutes,
 } from "@/features/hardware/insights/model/archivePeriod";
+import { toProcessStat } from "@/features/hardware/insights/model/processStat";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
 import {
   commands,
@@ -28,7 +29,7 @@ export const getProcessStats = async (
     throw new Error(`Failed to fetch process stats: ${result.error}`);
   }
 
-  return result.data;
+  return result.data.map(toProcessStat);
 };
 
 /**

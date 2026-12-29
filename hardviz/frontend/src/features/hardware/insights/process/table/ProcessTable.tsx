@@ -355,10 +355,12 @@ const TableBody = memo(
                 {formatBytes(process.avg_memory_usage * 1024).join(" ")}
               </td>
               <td className="py-2 pr-4">
-                {formatDuration(
-                  process.total_execution_sec,
-                  settings.language === "ja" ? "ja-JP" : "en-US",
-                )}
+                {process.total_execution_sec === null
+                  ? "—"
+                  : formatDuration(
+                      process.total_execution_sec,
+                      settings.language === "ja" ? "ja-JP" : "en-US",
+                    )}
               </td>
               <td className="py-2 pr-4">
                 {new Date(process.latest_timestamp).toLocaleString()}

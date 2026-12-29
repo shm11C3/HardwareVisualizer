@@ -46,6 +46,22 @@ describe("getProcessStats", () => {
     expect(result).toEqual(expectedRows);
   });
 
+  it("returns an unknown running time, archived as 0, as null", async () => {
+    const row = { pid: 42, process_name: "node", total_execution_sec: 0 };
+    hoisted.getProcessStatsMock.mockResolvedValue({
+      status: "ok",
+      data: [row],
+    });
+
+    const { getProcessStats } = await import(
+      "@/features/hardware/insights/process/hooks/processStatsReads"
+    );
+
+    expect(await getProcessStats(10, new Date())).toEqual([
+      { ...row, total_execution_sec: null },
+    ]);
+  });
+
   it("normalizes a string period before calling the typed command", async () => {
     const endAt = new Date("2023-06-01T01:00:00.000Z");
     hoisted.getProcessStatsMock.mockResolvedValue({

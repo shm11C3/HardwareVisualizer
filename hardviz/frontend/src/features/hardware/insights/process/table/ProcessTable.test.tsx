@@ -250,6 +250,32 @@ describe("ProcessTable pagination", () => {
   });
 });
 
+describe("ProcessTable running time", () => {
+  it("marks an unknown running time and sorts it last in both directions", () => {
+    const data = records(3);
+    data[1].total_execution_sec = null;
+    render(
+      <ProcessTable
+        processStats={data}
+        loading={false}
+        period={60}
+        showGpuUsage={false}
+      />,
+    );
+    const times = () =>
+      rows().map((row) => within(row).getAllByRole("cell")[4].textContent);
+    const sortTime = () =>
+      fireEvent.click(
+        screen.getByRole("columnheader", { name: "Total Execution Time" }),
+      );
+
+    sortTime();
+    expect(times()).toEqual(["1minute 0second", "3minute 0second", "—"]);
+    sortTime();
+    expect(times()).toEqual(["3minute 0second", "1minute 0second", "—"]);
+  });
+});
+
 describe("ProcessTable GPU usage column", () => {
   const gpuRows = (): ProcessInsightRow[] => {
     const data = records(4);

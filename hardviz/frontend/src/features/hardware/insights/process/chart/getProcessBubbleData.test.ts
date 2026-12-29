@@ -96,6 +96,17 @@ describe("getProcessBubbleData", () => {
     });
   });
 
+  it("omits a process whose running time is unknown instead of placing it at 0", () => {
+    const result = getProcessBubbleData([
+      record(1, { total_execution_sec: null, avg_cpu_usage: 90 }),
+      record(2),
+    ]);
+
+    expect(result.allData.map((point) => point.pid)).toEqual([2]);
+    expect(result.data).toEqual(result.allData);
+    expect(result.omittedCount).toBe(1);
+  });
+
   it("keeps small results complete and handles an empty result", () => {
     const result = getProcessBubbleData([record(42), record(43)]);
     expect(result.data).toEqual(result.allData);

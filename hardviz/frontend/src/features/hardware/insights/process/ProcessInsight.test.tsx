@@ -110,6 +110,39 @@ const rowFor = (name: string) => {
 const gpuHeader = () =>
   screen.queryByRole("columnheader", { name: "Avg GPU Usage" });
 
+describe("ProcessInsight running time", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("lists a process older than 30 days and one whose running time is unknown", async () => {
+    hoisted.getProcessGpuStats.mockResolvedValue(
+      ok({ kind: "needsNativeDatabase" }),
+    );
+    hoisted.getDatabaseConversionState.mockResolvedValue({
+      kind: "sqliteAuthoritative",
+    });
+    hoisted.getProcessStats.mockResolvedValue(
+      ok([
+        {
+          ...processStats[0],
+          process_name: "resident",
+          total_execution_sec: 60 * 60 * 24 * 60,
+        },
+        { ...processStats[1], total_execution_sec: 0 },
+      ]),
+    );
+
+    await renderInsight();
+
+    expect(
+      within(rowFor("resident")).getByText("60day 0second"),
+    ).toBeInTheDocument();
+    expect(within(rowFor("updater")).getByText("—")).toBeInTheDocument();
+  });
+});
+
 describe("ProcessInsight GPU usage", () => {
   beforeEach(() => {
     hoisted.period = 60;

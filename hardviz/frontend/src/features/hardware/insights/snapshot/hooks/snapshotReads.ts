@@ -1,3 +1,4 @@
+import { toProcessStat } from "@/features/hardware/insights/model/processStat";
 import type { SnapshotAxis } from "@/features/hardware/insights/model/snapshotAxis";
 import type { ProcessStat } from "@/features/hardware/insights/types/processStats";
 import {
@@ -53,5 +54,5 @@ export const getProcessStatsInPeriod = async (
     throw new Error(`Failed to fetch process stats in period: ${result.error}`);
   }
 
-  return result.data;
+  return result.data.map(toProcessStat);
 };
