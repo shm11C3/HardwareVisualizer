@@ -1,6 +1,12 @@
 {
   "alreadyRunning": "HardwareVisualizer (GPUI PoC) is already running with this data folder.",
-  "unconvertedTitle": "Your history has to be converted first",
-  "unconvertedBody": "This version cannot read history in the old database format. Nothing was changed. Install HardwareVisualizer {{version}}, choose Convert Now under Settings > Insights, then install this version again.",
-  "downloadVersion": "Download version {{version}}"
+  "unconvertedTitle": "Your data is still in the old format",
+  "unconvertedBody": "Before you use this version, convert your data with version {{version}}. Nothing has been changed.",
+  "convertDownload": "Download this file and open it:",
+  "convertDownloadAny": "Install version {{version}} with the same kind of file you used for this version (.deb, .rpm, .AppImage or other):",
+  "convertInApp": "In version {{version}}, choose Convert Now under Settings > Insights.",
+  "convertReturn": "Install this version again.",
+  "download": "Download",
+  "openDownloads": "Show the files",
+  "allFiles": "The download does not start? Show all files of version {{version}}"
 }

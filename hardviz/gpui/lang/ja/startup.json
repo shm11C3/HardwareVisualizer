@@ -1,6 +1,12 @@
 {
   "alreadyRunning": "HardwareVisualizer (GPUI PoC) は、このデータフォルダーですでに起動しています。",
-  "unconvertedTitle": "先に履歴の変換が必要です",
-  "unconvertedBody": "このバージョンは、古い形式のデータベースにある履歴を読み込めません。データは何も変更していません。HardwareVisualizer {{version}} をインストールし、「設定」>「インサイト」の「今すぐ変換」で変換してから、このバージョンをもう一度インストールしてください。",
-  "downloadVersion": "バージョン {{version}} をダウンロード"
+  "unconvertedTitle": "古い形式のデータが残っています",
+  "unconvertedBody": "このバージョンを使う前に、バージョン {{version}} でデータを変換してください。今のデータは変更していません。",
+  "convertDownload": "次のファイルをダウンロードして開きます。",
+  "convertDownloadAny": "このバージョンと同じ種類のファイル（.deb、.rpm、.AppImage など）で、バージョン {{version}} をインストールします。",
+  "convertInApp": "バージョン {{version}} の「設定」>「インサイト」で「今すぐ変換」を押します。",
+  "convertReturn": "このバージョンをもう一度インストールします。",
+  "download": "ダウンロード",
+  "openDownloads": "ファイルを表示",
+  "allFiles": "ダウンロードが始まらない場合: バージョン {{version}} のすべてのファイルを表示"
 }
