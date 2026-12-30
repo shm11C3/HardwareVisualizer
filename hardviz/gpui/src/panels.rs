@@ -148,8 +148,8 @@ impl Layout {
   }
 
   /// Puts `panel` in the place of `target`, and those between them one further.
+  /// New ones stay new: a panel can be dragged without opening the menu.
   pub fn move_to(&mut self, panel: Panel, target: Panel) {
-    self.acknowledge();
     let place = |wanted| self.order.0.iter().position(|panel| *panel == wanted);
     if let (Some(from), Some(to)) = (place(panel), place(target)) {
       let panel = self.order.0.remove(from);
@@ -215,6 +215,17 @@ mod tests {
     assert_eq!(layout.order(), [Sensors, Processes, Power, Usage, Cores]);
     layout.move_to(Cores, Cores);
     assert_eq!(layout.order(), [Sensors, Processes, Power, Usage, Cores]);
+  }
+
+  #[test]
+  fn moving_a_panel_does_not_hide_that_another_one_is_new() {
+    let mut layout = layout(json!({ "order": ["power", "usage"], "hidden": [] }));
+    layout.move_to(Panel::Usage, Panel::Power);
+    assert_eq!(layout.order()[..2], [Panel::Usage, Panel::Power]);
+    assert!(layout.is_new(Panel::Cores));
+    // It is not on screen and so has no place yet.
+    layout.move_to(Panel::Cores, Panel::Usage);
+    assert!(layout.is_new(Panel::Cores));
   }
 
   #[test]
