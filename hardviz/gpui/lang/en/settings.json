@@ -74,6 +74,15 @@
   "settingsLoadFailed": "Could not read the settings file. Defaults are in use and nothing will be written to it.",
   "about": "About",
   "aboutUnfinished": "An unfinished version of HardwareVisualizer 2. Some features of 1.x are still missing.",
+  "author": "Author: {{name}}",
+  "viewOnGitHub": "View on GitHub",
+  "latestVersion": "Check for the latest version",
+  "answerSurvey": "Answer the survey",
+  "license": "License",
+  "applicationLicense": "Application license",
+  "thirdPartyLicenses": "Third-party licenses",
+  "licenseLoadFailed": "Could not load the license text.",
+  "openFolder": "Open the folder",
   "days_one": "{{count}} day",
   "days_other": "{{count}} days"
 }
