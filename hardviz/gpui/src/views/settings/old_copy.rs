@@ -154,3 +154,33 @@ impl Render for OldCopySetting {
       })
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+  use crate::{
+    settings::Settings,
+    views::tests::{launch, settle},
+  };
+
+  #[gpui::test]
+  fn a_removed_copy_is_looked_for_again(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let view = cx.new(|_| OldCopySetting::new());
+    view.update(cx, |view, cx| {
+      view.copy = Loadable::Ready(Some(OldCopy {
+        bytes: 1,
+        last_used: None,
+      }));
+      view.remove(cx);
+      assert!(view.is_removing);
+    });
+    settle(&runtime, cx);
+    view.read_with(cx, |view, _| {
+      assert!(!view.is_removing && !view.has_failed);
+      assert!(matches!(view.copy, Loadable::Ready(None)));
+    });
+  }
+}
