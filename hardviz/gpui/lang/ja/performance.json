@@ -57,6 +57,8 @@
   "railVoltage": "電圧",
   "railCurrent": "電流",
   "railPower": "電力",
+  "miniMonitor": "ミニモニター",
+  "leaveMiniMonitor": "元のウィンドウに戻す",
   "gpuClocks": "GPU クロック",
   "coreClockGraph": "コアクロック",
   "memoryClockGraph": "メモリクロック",

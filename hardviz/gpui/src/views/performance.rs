@@ -5,9 +5,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, IntoElement,
-  ParentElement, Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled,
-  Window, div, prelude::*, px, relative,
+  AnyElement, App, Context, Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement,
+  Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
+  prelude::*, px, relative,
 };
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gpu_clocks::GpuClocks;
 use super::live_graph::{LiveGraph, Shown};
+use super::mini_monitor::{self, readings};
 use super::monitor::Monitor;
 use super::network;
 use super::panel_menu::PanelMenu;
@@ -39,8 +40,8 @@ use crate::{
     layout::{content_width, is_compact, is_narrow},
     panel::panel_heading,
     parts::{
-      CARD_PADDING, card, expander, heading, note, numeric, pill, placeholder,
-      screen_title, segmented, skeleton,
+      CARD_PADDING, card, expander, heading, note, pill, placeholder, screen_title,
+      segmented, skeleton,
     },
   },
   view_state::ViewState,
@@ -95,6 +96,8 @@ pub struct Performance {
   is_visible: bool,
   /// Shows only the readings of the three cards.
   is_compact: bool,
+  /// In the window of the mini monitor.
+  is_mini: bool,
   /// Shows only the process list.
   is_enlarged: bool,
   /// Of the button that enlarges the list, which is in both layouts.
@@ -131,6 +134,7 @@ impl Performance {
   pub fn new(
     live: Entity<Live>,
     inventory: Entity<Inventory>,
+    is_mini: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -165,6 +169,7 @@ impl Performance {
       monitor,
       is_visible: false,
       is_compact: false,
+      is_mini,
       is_enlarged: false,
       enlarge: cx.focus_handle().tab_stop(true),
       motion: None,
@@ -173,7 +178,7 @@ impl Performance {
 
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
     self.is_visible = visible;
-    self.is_compact = compact;
+    self.is_compact = compact || self.is_mini;
     self.sync(cx);
   }
 
@@ -225,7 +230,7 @@ impl Performance {
     self.inventory.update(cx, |inventory, cx| {
       inventory.set_network_visible(network, cx);
     });
-    let is_monitor = self.is_visible && view == View::Monitor;
+    let is_monitor = self.is_visible && view == View::Monitor && !self.is_mini;
     let reads = if processes {
       Some(Reads::Processes)
     } else {
@@ -509,6 +514,7 @@ impl Performance {
           .items_center()
           .gap_2()
           .when(view == View::Panels, |bar| bar.child(self.menu.clone()))
+          .child(mini_monitor::open_button(cx))
           .child(views),
       )
   }
@@ -803,105 +809,6 @@ pub fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
     )
 }
 
-fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
-  let palette = Palette::get(cx);
-  let unit = Settings::get(cx).values().temperature_unit;
-  let gpu = live.gpu();
-  let rows = [
-    Some((
-      "CPU",
-      Load::Cpu,
-      Some(snapshot.cpu_usage),
-      snapshot.cpu_temperature,
-      live.cpu.points(),
-    )),
-    Some((
-      "RAM",
-      Load::Memory,
-      Some(snapshot.memory_usage),
-      None,
-      live.memory.points(),
-    )),
-    gpu.map(|gpu| {
-      (
-        "GPU",
-        Load::Gpu,
-        gpu.latest.gpu_usage,
-        gpu.latest.gpu_temperature,
-        gpu.usage.points(),
-      )
-    }),
-  ];
-  let is_silent = gpu.is_some_and(|gpu| !gpu.is_live());
-  div()
-    .flex()
-    .flex_col()
-    .size_full()
-    .px_4()
-    .py_2()
-    .children(rows.into_iter().flatten().enumerate().map(
-      |(index, (name, load, usage, temperature, points))| {
-        div()
-          .flex()
-          .flex_1()
-          .min_h_0()
-          .items_center()
-          .gap_3()
-          .py_2()
-          .when(index > 0, |row| {
-            row
-              .border_t_1()
-              .border_color(palette.muted_foreground.opacity(0.2))
-          })
-          .child(
-            div()
-              .w(px(36.))
-              .text_size(px(12.))
-              .font_weight(FontWeight::SEMIBOLD)
-              .text_color(palette.muted_foreground)
-              .child(name),
-          )
-          .child(div().flex().min_w(px(48.)).w(px(96.)).child(bar(
-            usage.unwrap_or_default(),
-            8.,
-            palette.load(load),
-            cx,
-          )))
-          .child(
-            numeric(format::percent(usage))
-              .w(px(52.))
-              .text_right()
-              .text_size(px(18.))
-              .font_weight(FontWeight::SEMIBOLD),
-          )
-          .child(
-            numeric(
-              temperature
-                .map(|value| format::temperature(Some(value), unit))
-                .unwrap_or_default(),
-            )
-            .w(px(44.))
-            .text_right()
-            .text_size(px(12.))
-            .text_color(palette.muted_foreground),
-          )
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(40.))
-              .h_full()
-              .max_h(px(96.))
-              .child(Sparkline {
-                color: palette.load(load),
-                points,
-                span: span(live, cx),
-              }),
-          )
-      },
-    ))
-    .children(is_silent.then(|| note(t(cx, Text::GpuStale), cx).flex_none()))
-}
-
 fn loading(cx: &App) -> Div {
   div()
     .flex()
@@ -927,6 +834,9 @@ impl Render for Performance {
     let Some(snapshot) = live.latest.clone() else {
       return loading(cx).into_any_element();
     };
+    if self.is_mini {
+      return readings(&self.live, &snapshot, true, window, cx).into_any_element();
+    }
     let view = ViewState::get(cx).performance_view;
     if view == View::Monitor {
       let header = self.header(view, cx).px_8().pt_6();
@@ -939,7 +849,7 @@ impl Render for Performance {
         .into_any_element();
     }
     if is_compact(window) {
-      return compact(live, &snapshot, cx).into_any_element();
+      return readings(&self.live, &snapshot, false, window, cx).into_any_element();
     }
     let width = content_width(window, cx);
     if self.is_enlarged {

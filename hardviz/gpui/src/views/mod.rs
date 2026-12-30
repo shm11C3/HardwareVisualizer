@@ -3,6 +3,7 @@
 mod gpu_clocks;
 pub mod insights;
 mod live_graph;
+mod mini_monitor;
 pub mod monitor;
 mod network;
 pub mod notice;
