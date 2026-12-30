@@ -9,6 +9,7 @@ use gpui::{
   Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
   prelude::*, px, relative,
 };
+use gpui_base::cached_unless_a11y;
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
@@ -408,6 +409,7 @@ impl Performance {
     panel: Panel,
     width: f32,
     is_wide: bool,
+    window: &Window,
     cx: &mut Context<Self>,
   ) -> AnyElement {
     // A graph and a list fill the height they are given.
@@ -425,7 +427,7 @@ impl Performance {
         self.table.update(cx, |table, _| {
           table.set_width(width - 2. * CARD_PADDING);
         });
-        let processes = self.processes(self.live.read(cx), cx).size_full();
+        let processes = self.processes(self.live.read(cx), window, cx).size_full();
         filling(
           if is_wide { 420. } else { 400. },
           processes.into_any_element(),
@@ -511,7 +513,7 @@ impl Performance {
   }
 
   /// The process list alone, as high as the window.
-  fn enlarged(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  fn enlarged(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
     self.table.update(cx, |table, _| {
       table.set_width(width - 2. * CARD_PADDING);
     });
@@ -519,7 +521,7 @@ impl Performance {
       .size_full()
       .px_8()
       .py_6()
-      .child(self.processes(self.live.read(cx), cx).size_full())
+      .child(self.processes(self.live.read(cx), window, cx).size_full())
   }
 
   fn enlarge_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -554,18 +556,19 @@ impl Performance {
     })
   }
 
-  fn processes(&self, live: &Live, cx: &Context<Self>) -> Div {
+  fn processes(&self, live: &Live, window: &Window, cx: &Context<Self>) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
       Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
         .text_color(Palette::get(cx).danger)
         .into_any_element(),
-      // Reused while the charts move, because nothing in it changed.
-      Loadable::Ready(_) => self
-        .table
-        .clone()
-        .cached(StyleRefinement::default().size_full())
-        .into_any_element(),
+      // Reused while the charts move, because nothing in it changed. GPUI does not
+      // report what it reuses to assistive technology.
+      Loadable::Ready(_) => cached_unless_a11y(
+        self.table.clone().into(),
+        StyleRefinement::default().size_full(),
+        window,
+      ),
     };
     let grouping = segmented(
       "process-grouping",
@@ -861,7 +864,7 @@ impl Render for Performance {
     }
     let width = content_width(window, cx);
     if self.is_enlarged {
-      return self.enlarged(width, cx).into_any_element();
+      return self.enlarged(width, window, cx).into_any_element();
     }
     let is_wide = width >= WIDE;
     let mut available = Panel::ALL.to_vec();
@@ -883,7 +886,7 @@ impl Render for Performance {
       let width = (width - gaps) / row.len() as f32;
       let row = row
         .iter()
-        .map(|panel| self.panel(*panel, width, is_wide, cx));
+        .map(|panel| self.panel(*panel, width, is_wide, window, cx));
       rows.push(div().flex().flex_none().gap(px(GAP)).children(row));
     }
     div()
