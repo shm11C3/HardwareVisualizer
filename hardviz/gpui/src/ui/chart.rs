@@ -387,7 +387,8 @@ impl Chart {
             Bounds::new(point(x(index), plot.top()), size(px(1.), plot.size.height));
           window.paint_quad(fill(line, palette.muted_foreground.opacity(0.6)));
           for series in &self.series {
-            if let Some(value) = series.points[index] {
+            // A series without readings may have no points at all.
+            if let Some(value) = series.points.get(index).copied().flatten() {
               paint_dot(
                 point(x(index), y(value)),
                 px(4.),

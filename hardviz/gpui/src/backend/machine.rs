@@ -40,6 +40,7 @@ use super::{
   old_copy::{self, OldCopy},
 };
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::Edit,
   history::{History, Range},
   settings::Settings,
@@ -336,6 +337,17 @@ impl Machine {
     async move {
       archive?;
       database::cooling().await
+    }
+  }
+
+  pub fn cooling_timeline(
+    &self,
+    period: CoolingPeriod,
+  ) -> impl Future<Output = Result<Timeline, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::cooling_timeline(period).await
     }
   }
 

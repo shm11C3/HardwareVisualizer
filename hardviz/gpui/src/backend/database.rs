@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
     ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn, GpuArchiveColumn,
@@ -18,18 +18,20 @@ use hardviz_persistence::database::{
 };
 use hardviz_persistence::{
   baseline_period::load_period_baselines,
+  cooling_rollup::DailyCoolingSummary,
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
 };
 
 use super::Cooling;
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{
-    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
+    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
   },
 };
 
-/// Days of daily summaries on the Cooling tab.
+/// Whether the PC reports a CPU temperature is judged by this many days.
 const COOLING_DAYS: u32 = 90;
 
 fn paths(directory: &Path) -> AuthorityPaths {
@@ -380,44 +382,61 @@ pub async fn cooling() -> Result<Cooling, String> {
     .await
     .map_err(|e| e.to_string())?;
 
-  // Days without a summary are absent; put them back as gaps.
-  let mut days = Vec::<CoolingDay>::new();
-  for summary in summaries {
-    if let Some(before) = summary.date.pred_opt() {
-      add_gaps(&mut days, before);
-    }
-    let bands = [&summary.idle, &summary.low, &summary.mid, &summary.high];
-    let (total, minutes) = bands
-      .iter()
-      .filter_map(|band| {
-        band
-          .avg
-          .map(|average| (average, band.sample_minutes as f32))
-      })
-      .fold((0., 0.), |(total, minutes), (average, weight)| {
-        (total + average * weight, minutes + weight)
-      });
-    let minimum = bands.iter().filter_map(|band| band.min).reduce(f32::min);
-    let maximum = bands.iter().filter_map(|band| band.max).reduce(f32::max);
-    days.push(CoolingDay {
-      date: summary.date,
-      average: (minutes > 0.).then_some(total / minutes),
-      range: minimum.zip(maximum),
-      idle: summary.idle.avg,
-    });
-  }
+  let has_temperature = |day: &DailyCoolingSummary| {
+    let bands = [&day.idle, &day.low, &day.mid, &day.high];
+    bands.iter().any(|band| band.avg.is_some())
+  };
   let changes = HardwareChanges {
     list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
   };
-  // A day is summarized when it is over. A change of today is shown at once.
-  if let Some(change) = changes.list.last() {
-    add_gaps(&mut days, change.date);
-  }
   Ok(Cooling {
     verdict,
-    days,
+    has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
+  })
+}
+
+pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String> {
+  match period.days() {
+    Some(days) => daily_timeline(days).await,
+    None => recent_timeline(Selection::Latest(period.period()).resolve(Utc::now())).await,
+  }
+}
+
+async fn daily_timeline(days: u32) -> Result<Timeline, String> {
+  use hardviz_persistence::cooling_trend;
+
+  let (summaries, changes) = tokio::try_join!(
+    async {
+      let days = cooling_trend::load_cooling_trend(days).await;
+      days.map_err(|e| e.to_string())
+    },
+    async { hardware_change::list().await.map_err(|e| e.to_string()) },
+  )?;
+  // A day is summarized when it is over. A change of today is shown at once.
+  let today = Local::now().date_naive();
+  let changed_today = native(changes)?.iter().any(|change| change.date == today);
+  let last = if changed_today {
+    today
+  } else {
+    today.pred_opt().unwrap_or(today)
+  };
+  Ok(Timeline::daily(&summaries, days, last))
+}
+
+async fn recent_timeline(range: Range) -> Result<Timeline, String> {
+  use DataArchiveColumn as Column;
+
+  let columns = [
+    Column::CpuTemperatureAvg,
+    Column::CpuTemperatureMin,
+    Column::CpuTemperatureMax,
+  ];
+  Ok(Timeline {
+    times: range.buckets().into_iter().map(local_time).collect(),
+    temperature: data_band(range, columns).await?,
+    ..Timeline::default()
   })
 }
 
@@ -436,20 +455,6 @@ pub async fn edit_hardware_changes(
   }
 }
 
-/// Adds days without readings, up to and with `last`.
-fn add_gaps(days: &mut Vec<CoolingDay>, last: NaiveDate) {
-  while let Some(next) = days.last().and_then(|day| day.date.succ_opt())
-    && next <= last
-  {
-    days.push(CoolingDay {
-      date: next,
-      average: None,
-      range: None,
-      idle: None,
-    });
-  }
-}
-
 /// This app opens no other database, so anything else is a failure.
 fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
   match answer {
@@ -461,29 +466,8 @@ fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::{Period, Selection};
+  use crate::history::Period;
   use chrono::TimeZone;
-
-  #[test]
-  fn days_without_readings_reach_to_the_last_change() {
-    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
-    let dates = |days: &[CoolingDay]| days.iter().map(|d| d.date).collect::<Vec<_>>();
-    let mut days = Vec::new();
-    add_gaps(&mut days, day("2026-12-30"));
-    assert!(days.is_empty(), "nothing was recorded yet");
-    days.push(CoolingDay {
-      date: day("2026-12-28"),
-      average: Some(50.),
-      range: None,
-      idle: None,
-    });
-    add_gaps(&mut days, day("2026-12-01"));
-    assert_eq!(days.len(), 1);
-    add_gaps(&mut days, day("2026-12-30"));
-    let expected = ["2026-12-28", "2026-12-29", "2026-12-30"].map(day);
-    assert_eq!(dates(&days), expected);
-    assert_eq!(days[2].average, None);
-  }
 
   /// Every file with its content.
   fn contents(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {

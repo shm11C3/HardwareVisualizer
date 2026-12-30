@@ -38,8 +38,9 @@ use tokio::{
 };
 
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::{Edit, HardwareChanges},
-  history::{CoolingDay, History, Range},
+  history::{History, Range},
   settings::Settings,
 };
 
@@ -111,7 +112,8 @@ pub struct Platform {
 #[derive(Debug, Clone)]
 pub struct Cooling {
   pub verdict: CoolingVerdict,
-  pub days: Vec<CoolingDay>,
+  /// Days were recorded, but none with a CPU temperature.
+  pub has_no_temperature: bool,
   pub changes: HardwareChanges,
 }
 
@@ -303,5 +305,13 @@ impl Backend {
 
   pub fn cooling(&self) -> Fetch<Cooling> {
     fetch!(self, |machine| machine.cooling(), demo::cooling())
+  }
+
+  pub fn cooling_timeline(&self, period: CoolingPeriod) -> Fetch<Timeline> {
+    fetch!(
+      self,
+      |machine| machine.cooling_timeline(period),
+      demo::cooling_timeline(period)
+    )
   }
 }
