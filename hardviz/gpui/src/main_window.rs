@@ -443,7 +443,8 @@ impl NormalPlacement {
     }
   }
 
-  /// Takes the new place of the window, or `None` when it is maximized.
+  /// Takes the new place of the window, or `None` when it is maximized or in full
+  /// screen.
   fn follow(&mut self, placement: Option<Placement>, now: Instant) {
     if let Some((latest, since)) = self.latest.take()
       && now.duration_since(since) >= Self::STEP
@@ -454,14 +455,31 @@ impl NormalPlacement {
   }
 }
 
-/// Whether the window is maximized and GPUI reports the bounds of a normal one.
-fn hides_normal_placement(window: &Window) -> bool {
-  window.is_maximized() && matches!(window.window_bounds(), WindowBounds::Windowed(_))
+/// Whether GPUI may report the size of the screen as that of the normal window.
+fn hides_normal_placement(
+  bounds: WindowBounds,
+  is_maximized: bool,
+  is_macos: bool,
+) -> bool {
+  match bounds {
+    WindowBounds::Windowed(_) => is_maximized,
+    WindowBounds::Maximized(_) => false,
+    // These are the bounds before full screen, when the window may have been maximized.
+    WindowBounds::Fullscreen(_) => is_macos,
+  }
+}
+
+fn hides_normal_placement_of(window: &Window) -> bool {
+  hides_normal_placement(
+    window.window_bounds(),
+    window.is_maximized(),
+    cfg!(target_os = "macos"),
+  )
 }
 
 /// To be called when the window was moved or changed its size.
 pub fn follow_placement(window: &Window, cx: &mut App) {
-  let placement = (!hides_normal_placement(window))
+  let placement = (!hides_normal_placement_of(window))
     .then(|| placement(window.window_bounds(), title_bar_height()));
   cx.global_mut::<MainWindow>()
     .normal
@@ -470,7 +488,7 @@ pub fn follow_placement(window: &Window, cx: &mut App) {
 
 fn remember_placement(window: &Window, cx: &mut App) {
   let mut placement = placement(window.window_bounds(), title_bar_height());
-  if hides_normal_placement(window) {
+  if hides_normal_placement_of(window) {
     let normal = cx.global::<MainWindow>().normal.settled;
     placement = normal.unwrap_or(placement);
     placement.maximized = true;
@@ -606,6 +624,34 @@ mod tests {
     normal.follow(Some(at(1_100.)), after(5_020));
     normal.follow(None, after(9_000));
     assert_eq!(normal.settled, Some(at(1_100.)));
+  }
+
+  /// Full screen reports the bounds from just before, here those of the screen.
+  #[test]
+  fn full_screen_from_a_maximized_window_keeps_the_place_before_both() {
+    let bounds = |width| Bounds::new(point(px(0.), px(0.)), size(px(width), px(900.)));
+    let start = Instant::now();
+    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(bounds(1_320.)));
+    let before = normal.settled;
+
+    let screen = bounds(1_920.);
+    for (seconds, reported, is_maximized) in [
+      (1, WindowBounds::Windowed(screen), true),
+      (2, WindowBounds::Fullscreen(screen), false),
+      (3, WindowBounds::Windowed(screen), true),
+      (4, WindowBounds::Windowed(screen), true),
+    ] {
+      let is_hidden = hides_normal_placement(reported, is_maximized, true);
+      let placement = (!is_hidden).then(|| placement(reported, Pixels::ZERO));
+      normal.follow(placement, start + Duration::from_secs(seconds));
+    }
+    assert_eq!(normal.settled, before);
+
+    // Windows and Linux name the normal bounds themselves.
+    let reported = WindowBounds::Fullscreen(bounds(1_320.));
+    assert!(!hides_normal_placement(reported, false, false));
+    let reported = WindowBounds::Maximized(bounds(1_320.));
+    assert!(!hides_normal_placement(reported, true, false));
   }
 
   /// The system started the app, and there is no icon to open the window from.
