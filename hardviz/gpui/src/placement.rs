@@ -115,7 +115,8 @@ struct Screen {
   display: Display,
   /// Its corner in the space that all displays share, in real pixels.
   corner: (f32, f32),
-  scale: f32,
+  /// `None` where GPUI tells the scale only of a window.
+  scale: Option<f32>,
   /// From the corner of a window, which 1.x keeps, to the place that GPUI calls its
   /// origin, in real pixels.
   frame: (f32, f32),
@@ -150,13 +151,14 @@ fn convert(old: &Old, screens: &[Screen]) -> Option<Placement> {
     (old.x, old.y)
   };
   let on = |screen: &Screen| {
-    let relative = |value: f32, corner: f32| (value - corner) / screen.scale;
+    let scale = screen.scale.unwrap_or(1.);
+    let relative = |value: f32, corner: f32| (value - corner) / scale;
     let origin = screen.display.bounds.origin;
-    let placement = Placement {
+    let mut placement = Placement {
       x: origin.x.as_f32() + relative(x + screen.frame.0, screen.corner.0),
       y: origin.y.as_f32() + relative(y + screen.frame.1, screen.corner.1),
-      width: old.width / screen.scale,
-      height: old.height / screen.scale,
+      width: old.width / scale,
+      height: old.height / scale,
       maximized: old.maximized,
       display: screen.display.uuid,
     };
@@ -167,6 +169,16 @@ fn convert(old: &Old, screens: &[Screen]) -> Option<Placement> {
     let bounds = screen.display.bounds;
     let fits = placement.width <= bounds.size.width.as_f32()
       && placement.height <= bounds.size.height.as_f32();
+    // Real pixels that were not divided can be larger than the display. With a known
+    // scale the user has made the window that large, for example across two displays.
+    if !fits && screen.scale.is_none() {
+      let size = size(px(placement.width), px(placement.height));
+      let fitted = centered(size, screen.display.room);
+      placement.x = fitted.origin.x.as_f32();
+      placement.y = fitted.origin.y.as_f32();
+      placement.width = fitted.size.width.as_f32();
+      placement.height = fitted.size.height.as_f32();
+    }
     (placement, bounds.contains(&center), fits)
   };
   let placements: Vec<_> = screens.iter().map(on).collect();
@@ -211,7 +223,7 @@ fn screen(display: Display) -> Option<Screen> {
   Some(Screen {
     display,
     corner: (origin.x.as_f32() * scale, origin.y.as_f32() * scale),
-    scale,
+    scale: Some(scale),
     // GPUI counts half of the frame to each side, also of the title bar.
     frame: ((width / 2) as f32, (height / 2) as f32),
   })
@@ -228,19 +240,18 @@ fn screen(display: Display) -> Option<Screen> {
   Some(Screen {
     display,
     corner: (origin.x as f32 * scale, origin.y as f32 * scale),
-    scale,
+    scale: Some(scale),
     frame: (0., 0.),
   })
 }
 
-/// GPUI tells the scale only of a window. Too large a size is made to fit.
 #[cfg(target_os = "linux")]
 fn screen(display: Display) -> Option<Screen> {
   let origin = display.bounds.origin;
   Some(Screen {
     display,
     corner: (origin.x.as_f32(), origin.y.as_f32()),
-    scale: 1.,
+    scale: None,
     frame: (0., 0.),
   })
 }
@@ -441,7 +452,7 @@ mod tests {
     let screen = |display, corner, scale| Screen {
       display,
       corner: (corner, 0.),
-      scale,
+      scale: Some(scale),
       frame: (0., 0.),
     };
     let screens = [screen(first, 0., 1.), screen(second, 1_920., 2.)];
@@ -502,6 +513,36 @@ mod tests {
     assert_eq!(placed.width, 800.);
   }
 
+  /// 1100x750 at (50, 50) on a Linux desktop at 200%, which GPUI does not tell.
+  #[test]
+  fn a_window_from_1_x_fits_on_a_display_with_an_unknown_scale() {
+    let mut screen = Screen {
+      display: two()[0],
+      corner: (0., 0.),
+      scale: None,
+      frame: (0., 0.),
+    };
+    let old = Old {
+      width: 2_200.,
+      height: 1_500.,
+      ..old(100., 100.)
+    };
+    let placed = convert(&old, &[screen]).unwrap();
+    let expected = Placement {
+      x: 8.,
+      y: 20.,
+      width: 1_904.,
+      height: 1_000.,
+      ..saved(0., Some(FIRST))
+    };
+    assert_eq!(placed, expected);
+
+    // With a known scale it was that large in 1.x, too.
+    screen.scale = Some(1.);
+    let placed = convert(&old, &[screen]).unwrap();
+    assert_eq!((placed.x, placed.width), (100., 2_200.));
+  }
+
   /// Measured on Windows 11 at 150%, where a window of 1.x opened 11 pixels too far to
   /// the left and 28 too high.
   #[test]
@@ -509,7 +550,7 @@ mod tests {
     let screen = Screen {
       display: two()[0],
       corner: (0., 0.),
-      scale: 1.5,
+      scale: Some(1.5),
       frame: (11., 28.),
     };
     let old = Old {
@@ -533,7 +574,7 @@ mod tests {
     let screens = [Screen {
       display: two()[0],
       corner: (0., 0.),
-      scale: 1.,
+      scale: Some(1.),
       frame: (0., 0.),
     }];
     let full = Old {
