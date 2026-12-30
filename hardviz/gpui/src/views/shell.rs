@@ -1,10 +1,12 @@
 //! Window frame: the side menu and the screen it selects.
 
 use gpui::{
-  App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, ParentElement,
-  Render, Role, Styled, Window, WindowVisibility, actions, canvas, div, prelude::*, px,
+  App, Context, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
+  ParentElement, Render, Role, Styled, Window, WindowVisibility, actions, canvas, div,
+  prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
+use hardviz_product_analytics::{self as product, ProductEvent};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -12,6 +14,7 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
+  backend::Backend,
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
@@ -61,6 +64,20 @@ impl Screen {
     }
   }
 
+  /// Counts that it was shown, and which part of Insights.
+  fn record(self, cx: &App) {
+    let screen = match self {
+      Self::Performance => product::Screen::Performance,
+      Self::Specifications => product::Screen::SystemSpecifications,
+      Self::Insights => product::Screen::Insights,
+      Self::Settings => product::Screen::Settings,
+    };
+    Backend::get(cx).record(ProductEvent::ScreenView(screen));
+    if self == Self::Insights {
+      ViewState::get(cx).insights_tab.record(cx);
+    }
+  }
+
   fn label(self) -> Text {
     match self {
       Self::Performance => Text::Performance,
@@ -70,6 +87,11 @@ impl Screen {
     }
   }
 }
+
+/// The first screen of this start of the app.
+struct Counted;
+
+impl Global for Counted {}
 
 pub struct Shell {
   screen: Screen,
@@ -140,6 +162,11 @@ impl Shell {
       burn_in,
     };
     shell.sync_visibility(window, cx);
+    // A window that opens again shows what was already counted.
+    if cx.try_global::<Counted>().is_none() {
+      cx.set_global(Counted);
+      shell.screen.record(cx);
+    }
     shell
   }
 
@@ -150,6 +177,7 @@ impl Shell {
     self.screen = screen;
     self.settings.update(cx, |view, _| view.leave());
     ViewState::update(cx, |state| state.screen = screen);
+    screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
   }

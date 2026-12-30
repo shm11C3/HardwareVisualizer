@@ -4,12 +4,14 @@
 //! spawned on the runtime and returns a [`Fetch`] the UI awaits, so no screen
 //! touches tokio or blocks the UI thread.
 
+mod analytics;
 mod database;
 pub mod demo;
 mod machine;
 mod old_copy;
 mod sensors;
 
+pub use analytics::Analytics;
 pub use database::is_unconverted;
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
@@ -36,7 +38,6 @@ use hardviz_core::{
     },
   },
   providers::switchbot_meter::DiscoveredSensor,
-  settings::CoreSettings,
 };
 use hardviz_persistence::{
   cooling_band_comparison::CoolingBandComparison,
@@ -44,6 +45,7 @@ use hardviz_persistence::{
   cooling_verdict::CoolingVerdict, hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
 };
+use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision};
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
@@ -54,7 +56,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::{Edit, HardwareChanges},
   history::{History, Range},
-  settings::Settings,
+  settings::{Settings, Values},
 };
 
 /// A read running on the runtime.
@@ -150,6 +152,7 @@ pub enum Source {
 pub struct Backend {
   runtime: Handle,
   source: Source,
+  analytics: Analytics,
 }
 
 #[derive(Clone)]
@@ -177,6 +180,7 @@ impl Backend {
     let backend = Self {
       runtime,
       source: Source::Demo(Arc::default()),
+      analytics: Analytics::demo(),
     };
     (backend, receiver)
   }
@@ -189,10 +193,20 @@ impl Backend {
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
-    let machine = machine::Machine::start(runtime.clone(), bus, directory, settings);
+    let machine =
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+    let analytics = Analytics::start(
+      settings.file(),
+      settings.values(),
+      machine.history_store(),
+      machine.has_archive(),
+      &bus,
+      &runtime,
+    );
     let backend = Self {
       runtime,
       source: Source::Machine(machine),
+      analytics,
     };
     (backend, receiver)
   }
@@ -214,10 +228,24 @@ impl Backend {
   }
 
   /// Record what the settings ask for, from now on.
-  pub fn follow(&self, settings: &CoreSettings) {
+  pub fn follow(&self, values: &Values) {
     if let Source::Machine(machine) = &self.source {
-      machine.follow(settings);
+      machine.follow(&values.core);
     }
+    self.analytics.follow(values);
+  }
+
+  pub fn analytics(&self) -> &Analytics {
+    &self.analytics
+  }
+
+  pub fn decide_on_analytics(&self, decision: ProductAnalyticsDecision) -> Fetch<()> {
+    Fetch(self.analytics.decide(decision, &self.runtime))
+  }
+
+  /// Counts one use, if the user agreed to that.
+  pub fn record(&self, event: ProductEvent) {
+    self.analytics.service.record(event);
   }
 
   /// The room temperature sensors in range.
@@ -276,6 +304,7 @@ impl Backend {
   /// Stop the workers in order and close the database. Blocks, so call it after
   /// the UI has gone.
   pub fn shutdown(&self) {
+    self.runtime.block_on(self.analytics.stop());
     if let Source::Machine(machine) = &self.source {
       machine.shutdown(&self.runtime);
     }
@@ -291,7 +320,11 @@ impl Backend {
   }
 
   pub fn cpu(&self) -> Fetch<Cpu> {
-    fetch!(self, |machine| machine.cpu(), demo::cpu())
+    fetch!(
+      self,
+      |machine| machine::cpu(machine.history_store()),
+      demo::cpu()
+    )
   }
 
   pub fn cpu_temperatures(&self) -> Fetch<CpuTemperatures> {

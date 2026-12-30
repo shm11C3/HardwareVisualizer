@@ -26,7 +26,7 @@ pub use batch::ReportedPeriods;
 pub use flags::{FlagSources, PreferenceFacts, cpu_vendor_class, gpu_vendor_class};
 pub use flush::spawn_flush_loop;
 pub use service::{AnalyticsService, ConsentStore, FlagSourceReader, Ports, SystemClock};
-pub use transport::{LoggingTransport, build_transport};
+pub use transport::{LoggingTransport, Transport, build_transport};
 pub use vocabulary::{
   Capability, CpuVendor, Database, Feature, GpuVendor, Insight, Navigation,
   PerformanceView, ProductEvent, Screen,

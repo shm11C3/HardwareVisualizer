@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(windows)]
 use crate::elevation;
 use crate::{
-  autostart,
+  autostart, consent,
   i18n::{Text, t},
   live::Live,
   settings::{Settings, Values},
@@ -152,6 +152,8 @@ fn open(cx: &mut App) {
           main.state = State::Open(window.into());
           main.may_stay_closed = true;
           cx.set_quit_mode(QuitMode::LastWindowClosed);
+          let window = AnyWindowHandle::from(window);
+          let _ = window.update(cx, |_, window, cx| consent::offer(window, cx));
         }
         // Recording goes on, and the tray icon can try again.
         Err(error) if main.may_stay_closed => {
@@ -224,7 +226,7 @@ fn leave(window: &mut Window, cx: &mut App) {
 }
 
 /// The window goes instead of being hidden, so nothing is read or drawn for it.
-fn keep_running(window: &mut Window, cx: &mut App) {
+pub fn keep_running(window: &mut Window, cx: &mut App) {
   cx.set_quit_mode(QuitMode::Explicit);
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Closed;
@@ -247,6 +249,7 @@ fn quit(cx: &mut App) {
 fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
+  consent::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
   }
@@ -447,6 +450,19 @@ mod tests {
     app.press("escape");
     assert!(app.is_open());
     assert!(!app.settings(|s| s.values().close_to_tray_choice_made));
+  }
+
+  /// Both questions at once would leave the window without a way to close it.
+  #[gpui::test]
+  fn closing_answers_the_question_about_sharing(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.window.update(consent::ask);
+    app.settle();
+    app.window.update(ask);
+    app.settle();
+    assert_eq!(app.find("Button", "Share"), None);
+    app.activate("Button", "Quit app");
+    assert!(!app.is_open());
   }
 
   #[gpui::test]

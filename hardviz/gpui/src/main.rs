@@ -9,6 +9,7 @@
 mod autostart;
 mod backend;
 mod burn_in;
+mod consent;
 mod cooling_timeline;
 mod crash;
 mod document;
@@ -354,7 +355,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
 fn follow_settings(cx: &mut App) {
   let settings = Settings::get(cx);
   gpui_component::set_locale(settings.language().code());
-  Backend::get(cx).follow(&settings.values().core);
+  Backend::get(cx).follow(settings.values());
   theme::apply(cx);
 }
 

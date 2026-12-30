@@ -403,6 +403,11 @@ impl Settings {
     self.path.as_ref().and_then(|_| self.values.retention())
   }
 
+  /// `None` when changes are not saved.
+  pub fn file(&self) -> Option<&Path> {
+    self.path.as_deref()
+  }
+
   pub fn values(&self) -> &Values {
     &self.values
   }

@@ -269,22 +269,16 @@ impl Machine {
     })
   }
 
+  pub fn history_store(&self) -> Arc<HistoryStore> {
+    Arc::clone(&self.history)
+  }
+
   /// As the collector last read it, which it does every second.
   pub fn memory_bytes(
     &self,
   ) -> impl Future<Output = Result<MemoryBytes, String>> + use<> {
     let history = Arc::clone(&self.history);
     blocking(move || memory_bytes(&history))
-  }
-
-  pub fn cpu(&self) -> impl Future<Output = Result<Cpu, String>> + use<> {
-    let history = Arc::clone(&self.history);
-    blocking(move || {
-      let threads = history.logical_processor_count();
-      let system = history.system().map_err(|e| e.to_string())?;
-      let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
-      Ok(Cpu { info, threads })
-    })
   }
 
   pub fn cooling_devices(
@@ -421,6 +415,16 @@ pub async fn blocking<T: Send + 'static>(
 
 fn core_platform() -> Result<Arc<dyn CorePlatform>, String> {
   PlatformFactory::shared().map_err(|e| e.to_string())
+}
+
+pub async fn cpu(history: Arc<HistoryStore>) -> Result<Cpu, String> {
+  blocking(move || {
+    let threads = history.logical_processor_count();
+    let system = history.system().map_err(|e| e.to_string())?;
+    let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
+    Ok(Cpu { info, threads })
+  })
+  .await
 }
 
 pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {
