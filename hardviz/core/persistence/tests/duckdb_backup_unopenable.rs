@@ -36,6 +36,10 @@ fn names(folder: &Path) -> Vec<String> {
   names
 }
 
+/// A part of the newest upgrade step, and the SQL that takes the step back.
+const NEWEST_STEP: &str = "CREATE TABLE detected_hardware";
+const UNDO_NEWEST_STEP: &str = "DROP TABLE detected_hardware";
+
 /// Without the shared dispatch boundary, so it can run beside the other test.
 #[tokio::test]
 async fn an_upgrade_keeps_the_history_from_before_it() {
@@ -45,14 +49,14 @@ async fn an_upgrade_keeps_the_history_from_before_it() {
     .await
     .unwrap();
   let step = get_native_schema().upgrades.last().unwrap();
-  assert!(step.sql.contains("process_executables"));
+  assert!(step.sql.contains(NEWEST_STEP));
   let connect = |file: &Path| duckdb::Connection::open(file).unwrap();
   let make_older = |minute: u32| {
     std::fs::remove_file(&paths.marker).unwrap();
     let connection = connect(&paths.native_database);
     connection
       .execute_batch(&format!(
-        "DROP TABLE process_executables; \
+        "{UNDO_NEWEST_STEP}; \
          UPDATE __hv_native_metadata SET schema_version = {}; \
          INSERT INTO DATA_ARCHIVE (id, timestamp) \
            VALUES ({minute}, '2026-12-01T00:0{minute}:00+00:00'); \
@@ -188,9 +192,9 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
 
   // --- So is one that a start repairs or upgrades. ---
   let upgrade = get_native_schema().upgrades.last().unwrap();
-  assert!(upgrade.sql.contains("CREATE TABLE detected_hardware"));
+  assert!(upgrade.sql.contains(NEWEST_STEP));
   let older = format!(
-    "DROP TABLE detected_hardware;
+    "{UNDO_NEWEST_STEP};
      UPDATE __hv_native_metadata SET schema_version = {}",
     upgrade.from
   );
