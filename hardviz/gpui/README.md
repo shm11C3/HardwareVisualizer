@@ -22,7 +22,7 @@ with `VK_DRIVER_FILES=/nonexistent` there to draw with OpenGL.
 ## Test
 
 ```sh
-cargo nextest run -p hardviz-gpui
+cargo nextest run -p hardviz-gpui # on Linux after `dbus-run-session --`, for a test of the tray
 cargo nextest run -p hardviz-gpui --test start --run-ignored only
 ```
 
