@@ -37,6 +37,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
+  backup::BackupLabel,
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
@@ -155,13 +156,14 @@ impl Machine {
     bus: EventBus,
     directory: &Path,
     settings: &mut Settings,
+    label: BackupLabel,
   ) -> Self {
     let history = Arc::new(HistoryStore::new());
     let process_gpu = Arc::new(ProcessGpuCollector::new());
     let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
     let mut workers = Workers::default();
 
-    let opened = runtime.block_on(database::open(directory));
+    let opened = runtime.block_on(database::open(directory, label));
     let history_problem = opened.err().map(|error| {
       tracing::error!(%error, "history is unavailable");
       database::explain(directory, error)

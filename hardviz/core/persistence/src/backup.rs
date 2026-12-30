@@ -21,7 +21,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
 use crate::database::native_database::{
-  AuthorityPaths, NativeDatabaseError, backup as native,
+  AuthorityPaths, NativeDatabaseError, NativeSchemaUpgradeError,
+  NativeSchemaUpgradeOutcome, backup as native,
 };
 
 pub type SettingsDocument = Map<String, Value>;
@@ -33,6 +34,9 @@ pub struct BackupLabel {
   pub created_at: DateTime<Utc>,
   /// The whole `settings.json`, also the values that a restore leaves out.
   pub settings: SettingsDocument,
+  /// The order and visibility of the panels of Performance, which the app keeps
+  /// outside `settings.json`. Only the app knows what is in it.
+  pub panels: Option<Value>,
 }
 
 /// What to show the user before a restore.
@@ -110,6 +114,23 @@ pub async fn create_backup(
     .persist(destination)
     .map_err(|error| BackupError::File(error.error))?;
   Ok(NativeOnly::Available(()))
+}
+
+/// Bring the history up to the schema of this version at the start of the app, and
+/// first keep it as a backup, because the version before cannot open it afterwards.
+///
+/// The backup is beside the database as `<name>-before-upgrade-<time>.duckdb`. It
+/// replaces the one of the upgrade before. When it cannot be made, for example on a
+/// full disk, the reason is logged and the upgrade goes on. When the upgrade fails
+/// and the history is as it was, no new backup stays, and it is tried once more in
+/// the room that this leaves.
+///
+/// Blocking, and before anything opens the database.
+pub fn upgrade_with_backup(
+  paths: &AuthorityPaths,
+  label: &BackupLabel,
+) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  native::upgrade_with_backup(paths, label)
 }
 
 /// Read what `backup` contains, without changing anything.
