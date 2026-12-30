@@ -130,8 +130,10 @@ pub fn timeline(
       let left = hours.share(period.start);
       let time = clock_span(period.start, period.end, language(cx));
       let tooltip = SharedString::from(format!("{name}   {time}"));
+      let start = period.start.timestamp_millis();
       div()
-        .id(tooltip.clone())
+        // Another open day may have the same app at the same time.
+        .id(SharedString::from(format!("{name}-{start}")))
         .absolute()
         .top_1()
         .bottom_1()

@@ -52,6 +52,30 @@ side to it. The only way out was to delete the history.
    as it already did for the first period, because any period can become
    current again.
 
+## Revision: one verdict judges the cooling in v2.0.0
+
+Reason: the observation strip of 1.x compares idle temperatures only. A warmer room
+then looks the same as dust or old thermal paste, and a day on which the PC was off
+ends a rise that is still there.
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)):
+
+- The Cooling tab answers one question: has the cooling become worse?
+- With a room temperature sensor, the difference to the room is judged, once it has a
+  baseline and enough recent readings of its own.
+- Otherwise the idle temperature is judged. The verdict is then never the most serious
+  one, and it says that a warmer room can be the reason. With a year of history, the
+  same weeks a year ago are compared too, within one Baseline Period.
+- Idle temperature is compared with the idle baseline only.
+- A day without a recording does not end a rise.
+
+The Baseline Periods and the rules by which a baseline is established stay as decided
+above. The numbers are choices of the implementation: the thresholds of 5 °C, 10 °C and
+three days are those of 1.x, and "the same weeks" means 364 days back with 7 days to
+each side. A break in the recordings of 30 days or more does end a rise, because what
+was recorded before it is not recent. [Backend Architecture](../architecture/backend.md) describes them.
+
 ## Consequences
 
 - A user who records a cooler swap sees the observation strip and the

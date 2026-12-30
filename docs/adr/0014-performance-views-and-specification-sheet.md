@@ -181,6 +181,46 @@ cannot be read. It does not say "no limit" in those cases, because the driver
 may be reporting one. Core still collects every reason, and the reasons stay
 live only. The clocks keep saying when they are unsupported.
 
+## Revision: live graphs move at a constant speed in v2.0.0
+
+Reason: in 1.x a graph jumps once a second, and the Soft line style draws a peak of one
+second at 100% as about 67%.
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)):
+
+- The graphs move at a constant speed. Their right edge is two seconds behind the
+  numbers, because the curve into a reading depends on the reading after it.
+- Every line passes through the real readings. There is no Soft style.
+- When animations are turned off in the system, the graphs step once a second.
+
+## Revision: the CPU card shows the live clock of the fastest core in v2.0.0
+
+Reason: the clock in 1.x is read once and is the nominal clock on many PCs, although it
+stands beside live readings.
+
+The maintainer decided on 2026-12-29 that the clock is live, and on 2026-12-30 that it is
+the one of the fastest core and not an average
+([#3313](https://github.com/shm11C3/HardwareVisualizer/issues/3313)):
+
+- The label says that it is the fastest core. An average can be a clock that no core
+  has, on a CPU with different kinds of cores.
+- Without a trustworthy source there is no clock. The card never falls back to the
+  static value.
+
+This was not implemented when it was recorded. The issue above tracks the work.
+
+## Revision: the sheet shows every drive at once in v2.0.0
+
+Reason: 1.x shows the health of one drive at a time, so a drive in a worse state can be
+hidden behind the selected one
+([ADR 0008](0008-selected-storage-device-overrides-focus.md)).
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) that System
+Specifications shows every drive at once, each with its own status. No drive is
+selected there.
+
 ## Revision: a Panels menu replaces the edit mode in v2.0.0
 
 Reason: v2.0.0 rebuilds this screen with GPUI

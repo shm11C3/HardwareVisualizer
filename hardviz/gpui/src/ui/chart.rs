@@ -6,10 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-  AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Div, Hitbox,
-  HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+  AnyElement, App, BorderStyle, Bounds, ContentMask, CursorStyle, DispatchPhase, Div,
+  Hitbox, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
   MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, ScrollEvent, SharedString,
-  Styled, TextAlign, Window, canvas, div, fill, point, prelude::*, px, relative, size,
+  Styled, TextAlign, Window, canvas, div, fill, outline, point, prelude::*, px, relative,
+  size,
 };
 
 use crate::{
@@ -39,6 +40,17 @@ pub struct Series {
   pub area: bool,
   /// For a level to compare with, not a reading.
   pub dashed: bool,
+  /// Where a trend leads, which nothing recorded.
+  projection: Option<Projection>,
+  /// A bar for each value in place of the line, to be used with [`Span::slots`].
+  is_bars: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Projection {
+  Open,
+  /// The last point is as far as it can go.
+  ReachesLimit,
 }
 
 impl Series {
@@ -49,6 +61,30 @@ impl Series {
       band: Vec::new(),
       area: false,
       dashed: false,
+      projection: None,
+      is_bars: false,
+    }
+  }
+
+  /// Amounts, each of a stretch of time of its own.
+  pub fn bars(color: Hsla, points: Vec<Option<f32>>) -> Self {
+    Self {
+      is_bars: true,
+      ..Self::line(color, points)
+    }
+  }
+
+  /// Dotted, because a recorded line can be broken into dashes by gaps. With
+  /// `reaches_limit` a dot marks its end.
+  pub fn projection(color: Hsla, points: Vec<Option<f32>>, reaches_limit: bool) -> Self {
+    let projection = if reaches_limit {
+      Projection::ReachesLimit
+    } else {
+      Projection::Open
+    };
+    Self {
+      projection: Some(projection),
+      ..Self::line(color, points)
     }
   }
 
@@ -91,7 +127,7 @@ pub enum ChartEvent {
   Pan(f32),
 }
 
-type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
+pub type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
 
 /// Vertical scale and the labels along it.
 #[derive(Clone)]
@@ -130,10 +166,15 @@ impl Axis {
 
   /// Zero, half and full.
   pub fn from_zero(maximum: f32, label: impl Fn(f32) -> String) -> Self {
-    let ticks =
-      [0., maximum / 2., maximum].map(|value| (value, SharedString::from(label(value))));
+    Self::between(0., maximum, label)
+  }
+
+  /// Both ends and the middle.
+  pub fn between(minimum: f32, maximum: f32, label: impl Fn(f32) -> String) -> Self {
+    let ticks = [minimum, (minimum + maximum) / 2., maximum]
+      .map(|value| (value, SharedString::from(label(value))));
     Self {
-      minimum: 0.,
+      minimum,
       maximum,
       ticks: ticks.to_vec(),
     }
@@ -156,6 +197,11 @@ pub struct Span {
 impl Span {
   pub fn moving(visible: usize, ahead: f32) -> Self {
     Self { visible, ahead }
+  }
+
+  /// Every point in the middle of a slot of its own.
+  pub fn slots(count: usize) -> Self {
+    Self::moving(count + 1, -0.5)
   }
 
   /// Every point, from edge to edge.
@@ -227,13 +273,13 @@ impl Chart {
     self
   }
 
-  /// Labels under single points.
+  /// Labels under single points. Any [`Chart::span`] has to be set before.
   pub fn times(mut self, times: Vec<(usize, SharedString)>) -> Self {
     let count = self.count();
-    let all = Span::all(count);
+    let span = self.span.unwrap_or(Span::all(count));
     self.times = times
       .into_iter()
-      .map(|(index, label)| (all.fraction(index, count), label))
+      .map(|(index, label)| (span.fraction(index, count), label))
       .collect();
     self
   }
@@ -422,7 +468,11 @@ impl Chart {
 
     window.with_content_mask(
       Some(ContentMask {
-        bounds: plot.extend(gpui::Edges::all(px(1.))),
+        // Values end at the top of the plot, and a dot there is drawn whole.
+        bounds: plot.extend(gpui::Edges {
+          top: px(4.),
+          ..gpui::Edges::all(px(1.))
+        }),
       }),
       |window| {
         if let Some((from, to)) = self.selection {
@@ -573,6 +623,19 @@ fn paint_series(
       window.paint_path(path, series.color.opacity(BAND_OPACITY));
     }
   }
+  if series.is_bars {
+    let slot = (x(1) - x(0)).max(px(1.));
+    // Without room for a gap, a day must not be left out either.
+    let width = if slot > px(4.) { slot * 0.8 } else { slot };
+    for (index, value) in series.points.iter().enumerate() {
+      if let Some(value) = value {
+        let top = point(x(index) - width / 2., y(*value));
+        let bar = Bounds::new(top, size(width, plot.bottom() - top.y));
+        window.paint_quad(fill(bar, series.color));
+      }
+    }
+    return;
+  }
   for run in runs(&series.points) {
     let points: Vec<_> = run
       .iter()
@@ -595,8 +658,13 @@ fn paint_series(
       }
     }
     let mut line = PathBuilder::stroke(px(if series.dashed { 1.5 } else { 2. }));
-    if series.dashed {
+    if series.projection.is_some() {
+      line = line.dash_array(&[px(2.), px(4.)]);
+    } else if series.dashed {
       line = line.dash_array(&[px(6.), px(4.)]);
+    }
+    if series.projection == Some(Projection::ReachesLimit) {
+      paint_dot(points[points.len() - 1], px(3.5), series.color, window);
     }
     line.move_to(points[0]);
     trace(&mut line, &points, style);
@@ -728,6 +796,61 @@ fn paint_label(
   let _ = line.paint(point(x, at.y), px(14.), TextAlign::Left, None, window, cx);
 }
 
+/// One color per stretch of time, and an outline where nothing is known.
+#[derive(IntoElement)]
+pub struct Strip {
+  pub cells: Vec<Option<Hsla>>,
+  pub hover: Option<usize>,
+  pub on_event: Handler,
+}
+
+impl RenderOnce for Strip {
+  fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    let palette = Palette::get(cx);
+    canvas(
+      |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+      move |bounds, hitbox, window, _| {
+        let count = self.cells.len();
+        let edge = |index: usize| {
+          bounds.left() + bounds.size.width * (index as f32 / count.max(1) as f32)
+        };
+        let block = |from: usize, to: usize| {
+          let start = point(edge(from), bounds.top());
+          Bounds::new(start, size(edge(to) - edge(from), bounds.size.height))
+        };
+        let mut from = 0;
+        // Equal neighbours are one block, so that no seams show.
+        for cells in self.cells.chunk_by(|a, b| a == b) {
+          let block = block(from, from + cells.len());
+          window.paint_quad(match cells[0] {
+            Some(color) => fill(block, color),
+            None => outline(
+              block,
+              palette.muted_foreground.opacity(0.4),
+              BorderStyle::Dashed,
+            ),
+          });
+          from += cells.len();
+        }
+        if let Some(index) = self.hover.filter(|index| *index < count) {
+          let mut cell = block(index, index + 1);
+          cell.size.width = cell.size.width.max(px(2.));
+          window.paint_quad(fill(cell, palette.foreground));
+        }
+        listen(
+          bounds,
+          Span::slots(count),
+          count,
+          hitbox,
+          self.on_event,
+          window,
+        );
+      },
+    )
+    .size_full()
+  }
+}
+
 /// A small line without axes, for the instrument cards.
 #[derive(IntoElement)]
 pub struct Sparkline {
@@ -805,6 +928,11 @@ mod tests {
     assert_eq!(all.fraction(0, 5), 0.);
     assert_eq!(all.fraction(4, 5), 1.);
     assert_eq!(Span::all(1).fraction(0, 1), 0.);
+    // Four slots, each with its point in the middle.
+    let slots = Span::slots(4);
+    assert_eq!(slots.fraction(0, 4), 0.125);
+    assert_eq!(slots.fraction(3, 4), 0.875);
+    assert_eq!([0., 0.3, 1.].map(|at| slots.index(at, 4)), [0, 1, 3]);
     // The last two of seven points are half a point and one and a half away.
     let moving = Span::moving(5, 1.5);
     assert_eq!(moving.fraction(4, 7), 0.875);
