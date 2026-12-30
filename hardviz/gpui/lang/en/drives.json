@@ -14,6 +14,8 @@
   "driveReadRecorded": "Recorded: {{time}}",
   "redetectDrives": "Re-detect storage devices",
   "redetectDrivesFailed": "Failed to re-detect storage devices.",
+  "drivesFound_one": "{{count}} drive found ({{time}})",
+  "drivesFound_other": "{{count}} drives found ({{time}})",
   "driveCheckOff": "Drive health is not collected. It is turned off in the settings file, or that file could not be used.",
   "driveCheckRunning": "Reading the health of the drives…",
   "driveNotRead": "The health of this drive could not be read.",
