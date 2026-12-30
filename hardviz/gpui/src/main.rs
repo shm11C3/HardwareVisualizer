@@ -28,6 +28,7 @@ mod instance;
 mod live;
 mod logging;
 mod main_window;
+mod msi_notice;
 mod panels;
 mod pictures;
 mod placement;

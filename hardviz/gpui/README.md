@@ -90,6 +90,19 @@ answered in 1.x is asked again about the same contract.
 Versions before 2.0.0 save the answer and send nothing. They share the settings of 1.x, which would
 otherwise skip the days they had reported. `--demo` does not ask, and forgets the answer.
 
+## Notices at the start
+
+After the window has opened the app shows at most one of them at a time, before the question about usage
+statistics:
+
+- An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
+  again". `--demo` does not show it.
+- Performance says which readings need the sensor service or PawnIO. It can be hidden until the next
+  start or for good.
+
+What the user hid for good in 1.x stays hidden. Drives that need smartctl say so on System
+Specifications, in place of the dialog of 1.x.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of
@@ -174,6 +187,7 @@ screen or end the app.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
+- `src/msi_notice.rs`: the advice to change from `setup.exe` to the MSI.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.
