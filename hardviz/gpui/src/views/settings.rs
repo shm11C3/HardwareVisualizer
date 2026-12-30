@@ -7,7 +7,7 @@ mod graphs;
 mod license;
 mod old_copy;
 mod percent_slider;
-mod report;
+pub mod report;
 mod retention;
 mod room_sensor;
 mod sensors;

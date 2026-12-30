@@ -85,6 +85,18 @@ fn a_column_sorts_and_a_search_leaves_only_what_matches(cx: &mut TestAppContext)
   app.get("Label", "No matching process.");
 }
 
+#[gpui::test]
+fn the_number_of_processes_does_not_follow_the_list(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let count = format!("{} processes", crate::backend::demo::processes().list.len());
+  app.get("Label", &count);
+  app.activate("Tab", "Apps");
+  app.focus("TextInput", "Search by name or PID");
+  app.type_text("browser");
+  assert_eq!(app.names("Row").len(), 1);
+  app.get("Label", &count);
+}
+
 /// A small window beside other work has room for the readings only.
 #[gpui::test]
 fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {

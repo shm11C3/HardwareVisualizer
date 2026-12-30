@@ -99,6 +99,18 @@ fn missing_sensors_are_named_where_they_would_be(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn missing_sensors_can_be_reported(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  without_sensors(&mut app);
+  let missing = app.get("Status", SENSORS).description().to_owned();
+  assert!(missing.contains("share which sensors work"), "{missing}");
+  app.activate("Button", "Hardware Compatibility Report");
+  app.get("Button", "Save Markdown…");
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "System Specifications").is("selected"));
+}
+
+#[gpui::test]
 fn the_notice_about_sensors_can_be_hidden_for_now_and_for_good(
   cx: &mut TestAppContext,
   next: &mut TestAppContext,

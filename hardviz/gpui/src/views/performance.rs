@@ -39,6 +39,7 @@ use crate::{
     chart::{Span, Sparkline},
     gauge::Gauge,
     icon::{Icon, icon},
+    label::label,
     layout::{content_width, is_compact, is_narrow},
     panel::panel_heading,
     parts::{
@@ -577,6 +578,9 @@ impl Performance {
         window,
       ),
     };
+    // All that run, whatever the search and the grouping leave in the list.
+    let count = live.processes.ready();
+    let count = count.map(|all| message::process_count(cx, all.len() as i64));
     let grouping = segmented(
       "process-grouping",
       [Text::GroupProcesses, Text::GroupApps].map(|text| t(cx, text).into()),
@@ -603,7 +607,19 @@ impl Performance {
           .items_center()
           .justify_between()
           .gap_2()
-          .child(panel_heading(Panel::Processes, cx))
+          .child(
+            div()
+              .flex()
+              .items_baseline()
+              .gap_2()
+              .child(panel_heading(Panel::Processes, cx))
+              .children(count.map(|count| {
+                div()
+                  .text_size(px(12.))
+                  .text_color(Palette::get(cx).muted_foreground)
+                  .child(label(count))
+              })),
+          )
           .child(controls),
       )
       .child(div().flex_1().min_h_0().mt_2().child(body))

@@ -147,7 +147,6 @@
   "setupStillRunning": "Setup did not finish in time and may still be running. Check Task Manager and confirm PawnIO_setup.exe has finished or stopped, then restart the app before trying again.",
   "setupFailed": "Setup failed.",
   "about": "About",
-  "aboutUnfinished": "An unfinished version of HardwareVisualizer 2. Some features of 1.x are still missing.",
   "copyVersion": "Copy version",
   "author": "Author: {{name}}",
   "viewOnGitHub": "View on GitHub",

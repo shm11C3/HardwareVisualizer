@@ -12,6 +12,7 @@
   "neverShowAgain": "今後表示しない",
   "sensorsMissing": "一部のセンサー情報を取得できません",
   "sensorsMissingDetail": "表示できない項目: {{readings}}。足りないものはセンサーの設定で確認できます。",
+  "sensorsMissingReport": "このハードウェアで動くセンサーと動かないセンサーを、任意で報告できます。次に対応する対象を決める参考になります。",
   "missingCpuTemperature": "CPU パッケージ温度",
   "missingMotherboardSensors": "マザーボードの温度とファン回転数"
 }

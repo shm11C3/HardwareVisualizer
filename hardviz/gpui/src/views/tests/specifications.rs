@@ -92,6 +92,23 @@ fn identifiers_are_copied_only_when_asked_for(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_compatibility_report_opens_from_the_facts_it_is_about(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  app.activate("Button", "Hardware Compatibility Report");
+  app.get("Button", "Save Markdown…");
+  assert_eq!(app.find("Button", "Copy specs"), None);
+  app.activate("Button", "Back");
+  app.get("Button", "Copy specs");
+
+  app.activate("Button", "Hardware Compatibility Report");
+  app.press("secondary-1");
+  app.press("secondary-2");
+  assert_eq!(app.find("Button", "Save Markdown…"), None);
+  app.get("Button", "Copy specs");
+}
+
+#[gpui::test]
 fn the_memory_modules_are_read_when_asked_for(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-2");

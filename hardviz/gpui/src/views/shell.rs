@@ -42,6 +42,7 @@ actions!(
   [
     ShowPerformance,
     ShowSpecifications,
+    ShowCompatibilityReport,
     ShowInsights,
     ShowSettings,
     ShowSensorSettings,
@@ -232,6 +233,7 @@ impl Shell {
       return;
     }
     self.screen = screen;
+    self.specifications.update(cx, |view, _| view.leave());
     self.settings.update(cx, |view, _| view.leave());
     ViewState::update(cx, |state| {
       state.screen = screen;
@@ -241,6 +243,13 @@ impl Shell {
     screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
+  }
+
+  fn show_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.show(Screen::Specifications, window, cx);
+    self
+      .specifications
+      .update(cx, |view, cx| view.show_report(cx));
   }
 
   fn show_sensor_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -577,6 +586,11 @@ impl Render for Shell {
       .on_action(cx.listener(|this, _: &ShowSpecifications, window, cx| {
         this.show(Screen::Specifications, window, cx)
       }))
+      .on_action(
+        cx.listener(|this, _: &ShowCompatibilityReport, window, cx| {
+          this.show_report(window, cx)
+        }),
+      )
       .on_action(cx.listener(|this, _: &ShowInsights, window, cx| {
         this.show(Screen::Insights, window, cx)
       }))

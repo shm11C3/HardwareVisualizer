@@ -16,7 +16,6 @@ pub const REPOSITORY: &str = "https://github.com/shm11C3/HardwareVisualizer";
 
 pub fn facts(cx: &App) -> Div {
   div()
-    .child(note(t(cx, Text::AboutUnfinished), cx).py_2())
     .child(
       div()
         .flex()

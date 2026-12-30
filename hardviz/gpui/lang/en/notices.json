@@ -12,6 +12,7 @@
   "neverShowAgain": "Never show again",
   "sensorsMissing": "Some sensor readings are unavailable",
   "sensorsMissingDetail": "Not shown: {{readings}}. The sensor settings say what is missing.",
+  "sensorsMissingReport": "If you like, share which sensors work on this hardware. Reports help decide what to support next.",
   "missingCpuTemperature": "CPU package temperature",
   "missingMotherboardSensors": "motherboard temperatures and fan speeds"
 }
