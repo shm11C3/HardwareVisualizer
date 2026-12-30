@@ -10,13 +10,14 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::{KEPT, Live},
+  panels::Panel,
   settings::{Load, Settings},
   theme::Palette,
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
-    icon::Icon,
     layout::columns,
-    parts::{card, heading, note, numeric, segmented},
+    panel::panel_heading,
+    parts::{card, note, numeric, segmented},
   },
   view_state::ViewState,
 };
@@ -152,18 +153,14 @@ impl Render for PerCore {
       },
     );
     card(cx)
+      .flex_grow_1()
       .child(
         div()
           .flex()
           .items_center()
           .justify_between()
           .gap_2()
-          .child(heading(
-            Icon::Grid,
-            Palette::get(cx).load(Load::Cpu),
-            t(cx, Text::PerCoreUsage),
-            cx,
-          ))
+          .child(panel_heading(Panel::Cores, cx))
           .child(choice),
       )
       .child(

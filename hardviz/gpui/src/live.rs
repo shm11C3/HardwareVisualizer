@@ -16,7 +16,7 @@ use hardviz_core::models::{
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{
-  backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, StorageHealth},
+  backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, Processes, StorageHealth},
   view_state::ViewState,
 };
 
@@ -30,7 +30,7 @@ pub const KEPT: usize = WINDOW + 3;
 const GAP: Duration = Duration::from_secs(3);
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
-const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
+const READ_INTERVAL: Duration = Duration::from_secs(3);
 const STORAGE_HEALTH_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The last [`KEPT`] samples of one reading, newest last. `None` marks a
@@ -183,7 +183,9 @@ impl Power {
 
 /// A one-off read: running, done, or failed. Failure is a state of its own so
 /// it never looks like an endless load or an empty answer.
+#[derive(Default)]
 pub enum Loadable<T> {
+  #[default]
   Loading,
   Ready(T),
   Failed,
@@ -201,7 +203,7 @@ impl<T> Loadable<T> {
     matches!(self, Self::Failed)
   }
 
-  fn settle(&mut self, result: Result<T, String>, what: &str) {
+  pub fn settle(&mut self, result: Result<T, String>, what: &str) {
     *self = match result {
       Ok(value) => Self::Ready(value),
       Err(error) => {
@@ -224,9 +226,19 @@ pub struct Live {
   selected_gpu: Option<String>,
   pub processes: Loadable<Vec<ProcessInfo>>,
   pub memory_bytes: Option<MemoryBytes>,
-  processes_visible: bool,
-  process_poll: Option<Task<()>>,
+  reads: Option<Reads>,
+  read_poll: Option<Task<()>>,
   _snapshots: Task<()>,
+}
+
+/// What the live screen reads besides the samples. Per-process GPU usage costs a
+/// walk over every process, so the list is read only while someone can see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+  /// The memory in use.
+  Memory,
+  /// The same and every process.
+  Processes,
 }
 
 /// A new process list arrived, successfully or not.
@@ -281,8 +293,8 @@ impl Live {
       selected_gpu: None,
       processes: Loadable::Loading,
       memory_bytes: None,
-      processes_visible: false,
-      process_poll: None,
+      reads: None,
+      read_poll: None,
       _snapshots: Task::ready(()),
     }
   }
@@ -368,39 +380,64 @@ impl Live {
     cx.notify();
   }
 
-  /// Per-process GPU usage costs a walk over every process, so it is read only
-  /// while someone can see the table.
-  pub fn set_processes_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-    if self.processes_visible == visible {
+  /// `None` while nobody can see the live screen.
+  pub fn set_reads(&mut self, reads: Option<Reads>, cx: &mut Context<Self>) {
+    if self.reads == reads {
       return;
     }
-    self.processes_visible = visible;
-    self.process_poll = visible.then(|| {
+    self.reads = reads;
+    self.read_poll = reads.map(|reads| {
       cx.spawn(async move |this, cx| {
         loop {
-          let fetch = cx.update(|cx| Backend::get(cx).processes());
-          let result = fetch.settle().await;
-          let applied = this.update(cx, |live, cx| {
-            match result {
-              Ok(processes) => {
-                live.processes = Loadable::Ready(processes.list);
-                live.memory_bytes = processes.memory.or(live.memory_bytes);
-              }
-              Err(error) => {
-                tracing::warn!(%error, "process list read failed");
-                live.processes = Loadable::Failed;
-              }
+          let backend = cx.update(|cx| Backend::get(cx));
+          let applied = match reads {
+            Reads::Memory => {
+              let result = backend.memory_bytes().settle().await;
+              this.update(cx, |live, cx| live.apply_memory(result, cx))
             }
-            cx.emit(ProcessesRead);
-            cx.notify();
-          });
+            Reads::Processes => {
+              let result = backend.processes().settle().await;
+              this.update(cx, |live, cx| live.apply_processes(result, cx))
+            }
+          };
           if applied.is_err() {
             break;
           }
-          cx.background_executor().timer(PROCESS_INTERVAL).await;
+          cx.background_executor().timer(READ_INTERVAL).await;
         }
       })
     });
+  }
+
+  fn apply_memory(
+    &mut self,
+    result: Result<MemoryBytes, String>,
+    cx: &mut Context<Self>,
+  ) {
+    match result {
+      Ok(bytes) => self.memory_bytes = Some(bytes),
+      Err(error) => tracing::warn!(%error, "the memory in use could not be read"),
+    }
+    cx.notify();
+  }
+
+  fn apply_processes(
+    &mut self,
+    result: Result<Processes, String>,
+    cx: &mut Context<Self>,
+  ) {
+    match result {
+      Ok(processes) => {
+        self.processes = Loadable::Ready(processes.list);
+        self.memory_bytes = processes.memory.or(self.memory_bytes);
+      }
+      Err(error) => {
+        tracing::warn!(%error, "process list read failed");
+        self.processes = Loadable::Failed;
+      }
+    }
+    cx.emit(ProcessesRead);
+    cx.notify();
   }
 }
 

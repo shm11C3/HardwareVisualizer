@@ -263,15 +263,17 @@ impl Machine {
       (Arc::clone(&self.history), Arc::clone(&self.process_gpu));
     blocking(move || {
       let list = live_process_list(&history, &process_gpu);
-      let memory = history.system().ok().map(|system| {
-        let system = lock_unpoisoned(system);
-        MemoryBytes {
-          used: system.used_memory(),
-          total: system.total_memory(),
-        }
-      });
+      let memory = memory_bytes(&history).ok();
       Ok(Processes { list, memory })
     })
+  }
+
+  /// As the collector last read it, which it does every second.
+  pub fn memory_bytes(
+    &self,
+  ) -> impl Future<Output = Result<MemoryBytes, String>> + use<> {
+    let history = Arc::clone(&self.history);
+    blocking(move || memory_bytes(&history))
   }
 
   pub fn cpu(&self) -> impl Future<Output = Result<Cpu, String>> + use<> {
@@ -397,7 +399,7 @@ fn room_scan(_: &Handle, _: &Arc<SwitchBotMeterProvider>) -> Option<Switched> {
   None
 }
 
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
   read: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
   tokio::task::spawn_blocking(read)
@@ -418,6 +420,14 @@ pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {
   Ok(CpuTemperatures {
     cores: cores.map_err(|e| e.to_string())?,
     ccds: ccds.map_err(|e| e.to_string())?,
+  })
+}
+
+fn memory_bytes(history: &HistoryStore) -> Result<MemoryBytes, String> {
+  let system = lock_unpoisoned(history.system().map_err(|e| e.to_string())?);
+  Ok(MemoryBytes {
+    used: system.used_memory(),
+    total: system.total_memory(),
   })
 }
 

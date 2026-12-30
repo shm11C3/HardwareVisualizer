@@ -20,12 +20,14 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::Live,
+  panels::Panel,
   settings::{Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  theme::Palette,
   ui::{
     icon::{Icon, icon},
     layout::columns,
-    parts::{card, expander, heading, note, numeric, pill, skeleton},
+    panel::panel_heading,
+    parts::{card, expander, note, numeric, pill, skeleton},
   },
   view_state::ViewState,
 };
@@ -65,7 +67,7 @@ impl Group {
   }
 
   fn is_folded(self, cx: &App) -> bool {
-    ViewState::get(cx).folded_sensors.contains(&self)
+    ViewState::get(cx).folded_sensors().contains(&self)
   }
 }
 
@@ -187,15 +189,8 @@ impl Sensors {
   }
 
   fn toggle(&mut self, group: Group, cx: &mut Context<Self>) {
-    ViewState::update(cx, |state| {
-      let folded = &mut state.folded_sensors;
-      match folded.iter().position(|other| *other == group) {
-        Some(index) => {
-          folded.remove(index);
-        }
-        None => folded.push(group),
-      }
-    });
+    let is_folded = group.is_folded(cx);
+    ViewState::fold_sensors(cx, group, !is_folded);
     self.sync(cx);
     cx.notify();
   }
@@ -422,12 +417,10 @@ fn missing_motherboard_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
 
 impl Render for Sensors {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let panel = card(cx).gap_2().child(heading(
-      Icon::ThermometerLine,
-      color(metric::MOTHERBOARD),
-      t(cx, Text::Sensors),
-      cx,
-    ));
+    let panel = card(cx)
+      .flex_grow_1()
+      .gap_2()
+      .child(panel_heading(Panel::Sensors, cx));
     let Some(snapshot) = self.live.read(cx).latest.clone() else {
       return panel;
     };

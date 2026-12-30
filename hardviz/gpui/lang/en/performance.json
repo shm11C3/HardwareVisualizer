@@ -1,4 +1,9 @@
 {
+  "panels": "Panels",
+  "panelsWithNew": "Panels, new: {{names}}",
+  "new": "New",
+  "newPanel": "{{name}}, new",
+  "restoreDefaultPanels": "Restore the default panels",
   "usageGraph": "Usage graphs",
   "lastMinute": "Last 60 seconds",
   "liveProcesses": "Live processes",

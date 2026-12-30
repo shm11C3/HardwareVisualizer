@@ -107,6 +107,9 @@ with an exit code.
 | `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
 
+"Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
+installed under Program Files.
+
 ## Screens
 
 | Screen                | What it covers                                                                                                                         |
@@ -116,6 +119,9 @@ with an exit code.
 | Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
 | Insights: Cooling     | Whether the cooling got worse, and the daily CPU temperature                                                                           |
 | Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
+
+"Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel
+onto another one moves it there. What a hidden panel shows is not read.
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. The live charts move at a constant speed, two seconds behind the numbers. With
@@ -132,6 +138,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
+- `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.
 - `src/tray/flyout.rs`: the small window with the readings on Windows.

@@ -7,6 +7,7 @@ mod license;
 mod old_copy;
 mod retention;
 mod room_sensor;
+mod sensors;
 
 use gpui::{
   Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
@@ -27,12 +28,14 @@ use license::LicensePage;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
+use sensors::SensorSettings;
 
 use crate::{
   autostart,
   backend::Backend,
   burn_in::Strength,
   i18n::{Language, Text, message, t},
+  live::Live,
   settings::{Settings, TemperatureUnit, ThemeChoice, Values},
   theme::Palette,
   tray::{
@@ -41,6 +44,7 @@ use crate::{
   },
   ui::{
     icon::{Icon, icon},
+    panel::Dragged,
     parts::{note, screen_title, segmented},
   },
 };
@@ -64,6 +68,7 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  sensors: Entity<SensorSettings>,
   background: Entity<BackgroundSettings>,
   graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
@@ -72,7 +77,7 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     Self::check_tray(cx);
     // Both can be changed in the system in the meantime.
@@ -96,6 +101,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      sensors: cx.new(|cx| SensorSettings::new(live, cx)),
       background: cx.new(BackgroundSettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       license: None,
@@ -112,6 +118,7 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
+      self.sensors.update(cx, |view, cx| view.check(cx));
       crate::pictures::list(cx);
     } else {
       // The slider does not notice a release while it is not shown.
@@ -230,7 +237,7 @@ impl SettingsView {
             .cursor_grab()
             .hover(|style| style.bg(palette.muted))
             .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
-            .on_drag(metric, |metric, _, _, cx| cx.new(|_| Dragged(*metric))),
+            .on_drag(metric, move |_, _, _, cx| cx.new(|_| Dragged(name.into()))),
         )
         .child(step(
           "up",
@@ -415,29 +422,6 @@ fn explained_row(
     .child(div().flex_none().child(control))
 }
 
-/// The reading under the pointer while it is dragged.
-struct Dragged(Metric);
-
-impl Render for Dragged {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let palette = Palette::get(cx);
-    div()
-      .flex()
-      .items_center()
-      .gap_2()
-      .h(px(28.))
-      .pl(px(6.))
-      .pr_3()
-      .rounded(px(8.))
-      .bg(palette.accent)
-      .text_color(palette.foreground)
-      .text_size(px(14.))
-      .shadow_md()
-      .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
-      .child(t(cx, self.0.label()))
-  }
-}
-
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     if let Some(license) = &self.license {
@@ -611,6 +595,7 @@ impl Render for SettingsView {
           .children(self.room_sensor.clone())
           .child(self.old_copy.clone()),
       )
+      .child(section(Text::Sensors, cx).child(self.sensors.clone()))
       .child(
         section(Text::About, cx)
           .child(about::facts(cx))

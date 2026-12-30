@@ -3,6 +3,7 @@
 pub mod insights;
 mod live_graph;
 pub mod notice;
+mod panel_menu;
 mod per_core;
 mod performance;
 mod process_table;

@@ -13,7 +13,10 @@ use gpui_component::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
+#[cfg(windows)]
+use crate::elevation;
 use crate::{
+  autostart,
   i18n::{Text, t},
   live::Live,
   settings::{Settings, Values},
@@ -226,7 +229,7 @@ fn keep_running(window: &mut Window, cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Closed;
   let live = main.live.clone();
-  live.update(cx, |live, cx| live.set_processes_visible(false, cx));
+  live.update(cx, |live, cx| live.set_reads(None, cx));
   leave(window, cx);
 }
 
@@ -315,6 +318,37 @@ fn returns_maximized(window: &Window) -> bool {
 #[cfg(not(windows))]
 fn returns_maximized(_: &Window) -> bool {
   false
+}
+
+/// Ends this process and starts the app again with the window open.
+pub fn restart(window: &Window, cx: &mut App) {
+  remember_placement(window, cx);
+  #[cfg_attr(not(windows), expect(unused_mut))]
+  let mut arguments: Vec<String> = std::env::args_os()
+    .skip(1)
+    .map(|argument| argument.to_string_lossy().into_owned())
+    .filter(|argument| argument != autostart::FLAG)
+    .collect();
+  #[cfg(windows)]
+  let _ = elevation::take_parent(&mut arguments);
+  if let Err(error) = start_again(arguments, cx) {
+    tracing::error!(%error, "could not start again");
+  }
+}
+
+/// Ends this process and starts the app with `arguments`.
+pub fn start_again(arguments: Vec<String>, cx: &mut App) -> std::io::Result<()> {
+  // GPUI restarts with `open` on macOS, which loses the arguments of an
+  // executable outside of a bundle, and with them the folder to use.
+  if cfg!(target_os = "macos") && !arguments.is_empty() {
+    let app = std::env::current_exe()?;
+    std::process::Command::new(app).args(&arguments).spawn()?;
+    cx.quit();
+    return Ok(());
+  }
+  cx.set_restart_arguments(arguments.into_iter().map(Into::into).collect());
+  cx.restart();
+  Ok(())
 }
 
 fn remember_placement(window: &Window, cx: &mut App) {
