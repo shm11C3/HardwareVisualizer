@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use super::batch::SealedBatch;
+use crate::batch::SealedBatch;
 
 /// The only endpoint a release build uses. No setting, environment
 /// variable, or remote switch changes it.
@@ -17,7 +17,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a send attempt means for the head batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Delivery {
+pub enum Delivery {
   /// Stored by the service; the queue advances.
   Accepted,
   /// Terminally refused: nothing in a retry changes a rejected shape or
@@ -29,7 +29,7 @@ pub(crate) enum Delivery {
 }
 
 impl Delivery {
-  pub(crate) fn from_status(status: u16) -> Self {
+  pub fn from_status(status: u16) -> Self {
     match status {
       200..=299 => Self::Accepted,
       429 | 500..=599 => Self::Deferred,
@@ -42,12 +42,12 @@ impl Delivery {
 }
 
 #[async_trait::async_trait]
-pub(crate) trait Transport: Send + Sync + 'static {
+pub trait Transport: Send + Sync + 'static {
   async fn send(&self, batch: &SealedBatch) -> Delivery;
 }
 
 /// Uploads over HTTPS with `reqwest`.
-pub(crate) struct HttpTransport {
+pub struct HttpTransport {
   client: reqwest::Client,
   endpoint: String,
 }
@@ -59,8 +59,8 @@ impl HttpTransport {
   /// used, so this boundary installs `ring` the way the External Component
   /// Setup download client in `hardviz-component-setup` does. A second
   /// installation returns `Err`, which is the already-installed case.
-  pub(crate) fn new(endpoint: String) -> Result<Self, reqwest::Error> {
-    Self::build(endpoint, reqwest::Client::builder())
+  pub fn new(endpoint: String, app_version: &str) -> Result<Self, reqwest::Error> {
+    Self::build(endpoint, app_version, reqwest::Client::builder())
   }
 
   /// The client for a [`debug_endpoint`]. The loopback check covers only the
@@ -68,9 +68,10 @@ impl HttpTransport {
   /// proxy (`HTTP_PROXY` does not exempt loopback) would send the batch off
   /// the machine, and a redirect could point anywhere. A `3xx` answer is
   /// therefore not followed and defers the batch like any unexpected status.
-  fn loopback(endpoint: String) -> Result<Self, reqwest::Error> {
+  fn loopback(endpoint: String, app_version: &str) -> Result<Self, reqwest::Error> {
     Self::build(
       endpoint,
+      app_version,
       reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none()),
@@ -79,6 +80,7 @@ impl HttpTransport {
 
   fn build(
     endpoint: String,
+    app_version: &str,
     builder: reqwest::ClientBuilder,
   ) -> Result<Self, reqwest::Error> {
     // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
@@ -88,7 +90,7 @@ impl HttpTransport {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = builder
       .timeout(REQUEST_TIMEOUT)
-      .user_agent(concat!("HardwareVisualizer/", env!("CARGO_PKG_VERSION")))
+      .user_agent(format!("HardwareVisualizer/{app_version}"))
       .build()?;
     Ok(Self { client, endpoint })
   }
@@ -100,7 +102,7 @@ impl Transport for HttpTransport {
     let body = match serde_json::to_vec(batch) {
       Ok(body) => body,
       Err(error) => {
-        crate::log_error!(
+        hardviz_core::log_error!(
           "Failed to serialize a product analytics batch",
           "analytics::HttpTransport::send",
           Some(error.to_string())
@@ -119,7 +121,7 @@ impl Transport for HttpTransport {
       Ok(response) => {
         let delivery = Delivery::from_status(response.status().as_u16());
         if delivery != Delivery::Accepted {
-          crate::log_debug!(
+          hardviz_core::log_debug!(
             &format!("Product analytics batch answered {}", response.status()),
             "analytics::HttpTransport::send",
             None::<&str>
@@ -129,7 +131,7 @@ impl Transport for HttpTransport {
       }
       Err(error) => {
         // The error text is logged without the URL or payload.
-        crate::log_debug!(
+        hardviz_core::log_debug!(
           "Product analytics upload failed",
           "analytics::HttpTransport::send",
           Some(error.without_url().to_string())
@@ -145,12 +147,12 @@ impl Transport for HttpTransport {
 /// payloads, not a live call. This mirrors `fetch_update`, which skips the
 /// updater in debug builds. The one exception is a loopback
 /// [`debug_endpoint`], which reaches only a Worker on the same machine.
-pub(crate) struct LoggingTransport;
+pub struct LoggingTransport;
 
 #[async_trait::async_trait]
 impl Transport for LoggingTransport {
   async fn send(&self, batch: &SealedBatch) -> Delivery {
-    crate::log_info!(
+    hardviz_core::log_info!(
       "Debug build: product analytics batch not uploaded",
       "analytics::LoggingTransport::send",
       serde_json::to_string(batch).ok()
@@ -159,15 +161,18 @@ impl Transport for LoggingTransport {
   }
 }
 
-/// The transport this build uses.
-pub(crate) fn build_transport() -> Result<std::sync::Arc<dyn Transport>, String> {
+/// The transport this build uses. `app_version` is the version of the interface
+/// that sends, which the requests carry in their user agent.
+pub fn build_transport(
+  app_version: &str,
+) -> Result<std::sync::Arc<dyn Transport>, String> {
   let transport = if cfg!(debug_assertions) {
     match debug_endpoint(std::env::var(DEBUG_ENDPOINT_VAR).ok().as_deref()) {
-      Some(endpoint) => HttpTransport::loopback(endpoint),
+      Some(endpoint) => HttpTransport::loopback(endpoint, app_version),
       None => return Ok(std::sync::Arc::new(LoggingTransport)),
     }
   } else {
-    HttpTransport::new(ENDPOINT.to_string())
+    HttpTransport::new(ENDPOINT.to_string(), app_version)
   };
   transport
     .map(|transport| std::sync::Arc::new(transport) as std::sync::Arc<dyn Transport>)
@@ -195,7 +200,7 @@ fn debug_endpoint(value: Option<&str>) -> Option<String> {
       })
   });
   if !loopback {
-    crate::log_warn!(
+    hardviz_core::log_warn!(
       "Ignoring a non-loopback product analytics debug endpoint",
       "analytics::debug_endpoint",
       None::<&str>
@@ -238,7 +243,7 @@ mod tests {
 
   #[test]
   fn the_release_client_builds_with_the_ring_provider() {
-    assert!(HttpTransport::new(ENDPOINT.to_string()).is_ok());
+    assert!(HttpTransport::new(ENDPOINT.to_string(), "1.14.0").is_ok());
   }
 
   /// The loopback check covers only the configured URL, so a redirect from
@@ -259,24 +264,29 @@ mod tests {
     let server = std::thread::spawn(move || {
       let (mut stream, _) = redirecting.accept().unwrap();
       let mut request = [0_u8; 4096];
-      let _ = stream.read(&mut request);
+      let length = stream.read(&mut request).unwrap();
       let response = format!(
         "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
       );
       stream.write_all(response.as_bytes()).unwrap();
+      String::from_utf8_lossy(request.get(..length).unwrap()).into_owned()
     });
 
-    let mut aggregate = crate::analytics::batch::LocalAggregate::default();
-    let mut consent = crate::analytics::consent::GrantedConsent::from_settings(
-      &crate::analytics::consent::test_support::granted_section(),
+    let mut aggregate = crate::batch::LocalAggregate::new("1.14.0");
+    let mut consent = crate::consent::GrantedConsent::from_settings(
+      &crate::consent::test_support::granted_section(),
     )
     .unwrap();
     aggregate.seal(&mut consent, chrono::Utc::now(), None, |_| Ok(()));
     let batch = aggregate.head().unwrap();
 
-    let transport = HttpTransport::loopback(endpoint).unwrap();
+    let transport = HttpTransport::loopback(endpoint, "1.14.0").unwrap();
     assert_eq!(transport.send(batch).await, Delivery::Deferred);
-    server.join().unwrap();
+    let request = server.join().unwrap();
+    assert!(
+      request.contains("user-agent: HardwareVisualizer/1.14.0\r\n"),
+      "the request names the version of the interface: {request}"
+    );
     assert_eq!(
       target.accept().map_err(|error| error.kind()).err(),
       Some(std::io::ErrorKind::WouldBlock),

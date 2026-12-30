@@ -20,22 +20,22 @@ use chrono::{DateTime, Utc};
 use hardviz_core::utils::sync::lock_unpoisoned;
 use tokio::sync::Notify;
 
-use super::batch::{LocalAggregate, ReportedPeriods, SealedBatch};
-use super::consent::GrantedConsent;
-use super::flags::{self, FlagSources};
-use super::transport::{Delivery, Transport};
-use super::vocabulary::{OsFamily, ProductEvent};
-use crate::models::settings::{ProductAnalyticsDecision, ProductAnalyticsSettings};
+use crate::batch::{LocalAggregate, ReportedPeriods, SealedBatch};
+use crate::consent::GrantedConsent;
+use crate::flags::{self, FlagSources};
+use crate::settings::{ProductAnalyticsDecision, ProductAnalyticsSettings};
+use crate::transport::{Delivery, Transport};
+use crate::vocabulary::{OsFamily, ProductEvent};
 
 /// The Worker accepts `installation.day` within this many days of its own
 /// UTC date; a batch outside it is dropped without being sent.
 const WORKER_DAY_WINDOW_DAYS: i64 = 2;
 
-pub(crate) trait Clock: Send + Sync + 'static {
+pub trait Clock: Send + Sync + 'static {
   fn now(&self) -> DateTime<Utc>;
 }
 
-pub(crate) struct SystemClock;
+pub struct SystemClock;
 
 impl Clock for SystemClock {
   fn now(&self) -> DateTime<Utc> {
@@ -45,25 +45,27 @@ impl Clock for SystemClock {
 
 /// The settings-service operations the runtime needs. Calls block on file
 /// I/O.
-pub(crate) trait ConsentStore: Send + Sync + 'static {
+pub trait ConsentStore: Send + Sync + 'static {
   fn load(&self) -> ProductAnalyticsSettings;
   fn persist_decision(&self, decision: ProductAnalyticsDecision) -> Result<(), String>;
   fn persist_reported_periods(&self, periods: ReportedPeriods) -> Result<(), String>;
 }
 
 #[async_trait::async_trait]
-pub(crate) trait FlagSourceReader: Send + Sync + 'static {
+pub trait FlagSourceReader: Send + Sync + 'static {
   async fn read(&self) -> FlagSources;
 }
 
-pub(crate) struct Ports {
-  pub(crate) store: Arc<dyn ConsentStore>,
-  pub(crate) flag_sources: Arc<dyn FlagSourceReader>,
-  pub(crate) transport: Arc<dyn Transport>,
-  pub(crate) clock: Arc<dyn Clock>,
+pub struct Ports {
+  pub store: Arc<dyn ConsentStore>,
+  pub flag_sources: Arc<dyn FlagSourceReader>,
+  pub transport: Arc<dyn Transport>,
+  pub clock: Arc<dyn Clock>,
+  /// The version the app reports everywhere else.
+  pub app_version: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
   aggregate: LocalAggregate,
   /// `None` closes recording and flush admission.
@@ -72,7 +74,7 @@ struct State {
   in_flight: Option<tokio::task::AbortHandle>,
 }
 
-pub(crate) struct AnalyticsService {
+pub struct AnalyticsService {
   state: Mutex<State>,
   consent_lock: tokio::sync::Mutex<()>,
   flush_requested: Notify,
@@ -96,12 +98,14 @@ impl<T> Drop for AbortOnDrop<T> {
 impl AnalyticsService {
   /// Starts from the persisted consent: a grant behind the current contract
   /// version is not effective until it is renewed.
-  pub(crate) fn new(ports: Ports) -> Self {
+  pub fn new(ports: Ports) -> Self {
     let consent = GrantedConsent::from_settings(&ports.store.load());
     Self {
       state: Mutex::new(State {
+        aggregate: LocalAggregate::new(&ports.app_version),
         consent,
-        ..State::default()
+        generation: 0,
+        in_flight: None,
       }),
       consent_lock: tokio::sync::Mutex::new(()),
       flush_requested: Notify::new(),
@@ -114,7 +118,7 @@ impl AnalyticsService {
 
   /// Counts an event while consent is effective; otherwise does nothing.
   /// It never fails and never tells the caller whether analytics is on.
-  pub(crate) fn record(&self, event: ProductEvent) {
+  pub fn record(&self, event: ProductEvent) {
     let mut state = lock_unpoisoned(&self.state);
     if state.consent.is_some() {
       let now = self.ports.clock.now();
@@ -123,7 +127,7 @@ impl AnalyticsService {
   }
 
   /// Resolves when a grant or renew asks for an immediate flush.
-  pub(crate) async fn flush_requested(&self) {
+  pub async fn flush_requested(&self) {
     self.flush_requested.notified().await;
   }
 
@@ -134,7 +138,7 @@ impl AnalyticsService {
   /// failed write still leaves nothing sent for the rest of the process. A
   /// grant or renew is persisted first, then loaded, so nothing is sent for
   /// a consent that is not on disk.
-  pub(crate) async fn set_consent(
+  pub async fn set_consent(
     &self,
     decision: ProductAnalyticsDecision,
   ) -> Result<(), String> {
@@ -171,14 +175,14 @@ impl AnalyticsService {
   }
 
   /// Tracks whether the consent dialog is open and still unanswered.
-  pub(crate) fn set_prompt_open(&self, open: bool) {
+  pub fn set_prompt_open(&self, open: bool) {
     self.prompt_open.store(open, Ordering::SeqCst);
   }
 
   /// Quitting while the consent dialog is open closes it without a choice,
   /// which counts as a decline (ADR 0028). Hiding the window to the tray
   /// does not: the dialog is still there when the window returns.
-  pub(crate) async fn decline_open_prompt(&self) -> Result<(), String> {
+  pub async fn decline_open_prompt(&self) -> Result<(), String> {
     if !self.prompt_open.swap(false, Ordering::SeqCst) {
       return Ok(());
     }
@@ -198,7 +202,7 @@ impl AnalyticsService {
   /// Seals a batch from everything counted since the previous one, then
   /// sends queued batches from the head until the queue is empty or a send
   /// is deferred. Does nothing while consent is not effective.
-  pub(crate) async fn flush(&self) {
+  pub async fn flush(&self) {
     let Some(generation) = self.seal().await else {
       return;
     };
@@ -311,10 +315,10 @@ pub(crate) mod test_support {
   use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
   use super::*;
-  use crate::analytics::flags::PreferenceFacts;
-  use crate::analytics::vocabulary::{CpuVendor, GpuVendor, Navigation, PerformanceView};
-  use crate::models::settings::ProductAnalyticsConsent;
-  use crate::services::settings_service::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+  use crate::flags::PreferenceFacts;
+  use crate::settings::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+  use crate::settings::ProductAnalyticsConsent;
+  use crate::vocabulary::{CpuVendor, GpuVendor, Navigation, PerformanceView};
   use hardviz_core::models::{OptionalSensorProviderOutcomes, ProviderAttemptOutcome};
 
   /// A point a flush can be held at. Unarmed gates pass immediately.
@@ -466,7 +470,7 @@ pub(crate) mod test_support {
           let seed = self.next_seed.fetch_add(1, Ordering::SeqCst);
           ProductAnalyticsSettings {
             seed: Some(format!("{seed:064x}")),
-            ..crate::analytics::consent::test_support::granted_section()
+            ..crate::consent::test_support::granted_section()
           }
         }
       };
@@ -509,7 +513,7 @@ pub(crate) mod test_support {
             hardviz_core::models::MotherboardNotAnswered::NoChip,
           )),
         }),
-        database: Some(crate::analytics::vocabulary::Database::Sqlite),
+        database: Some(crate::vocabulary::Database::Sqlite),
       }))
     }
   }
@@ -562,6 +566,7 @@ pub(crate) mod test_support {
         flag_sources: Arc::new(FixedFlagSources::default()),
         transport: transport.clone(),
         clock: clock.clone(),
+        app_version: "1.14.0".to_string(),
       }));
       Self {
         service,
@@ -572,7 +577,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn granted() -> Self {
-      Self::new(crate::analytics::consent::test_support::granted_section())
+      Self::new(crate::consent::test_support::granted_section())
     }
 
     pub(crate) fn gates(&self) -> &FlushGates {
@@ -588,9 +593,9 @@ mod tests {
 
   use super::test_support::Harness;
   use super::*;
-  use crate::analytics::vocabulary::{Capability, Screen};
-  use crate::models::settings::ProductAnalyticsConsent;
-  use crate::services::settings_service::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+  use crate::settings::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+  use crate::settings::ProductAnalyticsConsent;
+  use crate::vocabulary::{Capability, Screen};
 
   const PERFORMANCE: ProductEvent = ProductEvent::ScreenView(Screen::Performance);
   const EXPORTED: ProductEvent =
@@ -638,7 +643,7 @@ mod tests {
     // A prompt that was answered, or never shown, leaves consent as it is.
     for section in [
       ProductAnalyticsSettings::default(),
-      crate::analytics::consent::test_support::granted_section(),
+      crate::consent::test_support::granted_section(),
     ] {
       let harness = Harness::new(section.clone());
       harness.service.set_prompt_open(true);
@@ -854,19 +859,19 @@ mod tests {
   async fn overlapping_transitions_end_with_persisted_and_runtime_agreeing() {
     let outdated = || ProductAnalyticsSettings {
       consent_version: CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION - 1,
-      ..crate::analytics::consent::test_support::granted_section()
+      ..crate::consent::test_support::granted_section()
     };
     let cases = [
       // decline/grant in both orders
       (
-        crate::analytics::consent::test_support::granted_section(),
+        crate::consent::test_support::granted_section(),
         [
           ProductAnalyticsDecision::Declined,
           ProductAnalyticsDecision::Granted,
         ],
       ),
       (
-        crate::analytics::consent::test_support::granted_section(),
+        crate::consent::test_support::granted_section(),
         [
           ProductAnalyticsDecision::Granted,
           ProductAnalyticsDecision::Declined,
@@ -1007,7 +1012,7 @@ mod tests {
   async fn a_grant_behind_the_current_version_records_nothing_until_renewed() {
     let outdated = ProductAnalyticsSettings {
       consent_version: CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION - 1,
-      ..crate::analytics::consent::test_support::granted_section()
+      ..crate::consent::test_support::granted_section()
     };
     let harness = Harness::new(outdated.clone());
     harness.service.record(PERFORMANCE);
@@ -1071,7 +1076,7 @@ mod tests {
   #[tokio::test]
   async fn an_unreadable_ui_store_seals_no_flags_and_keeps_the_reported_day() {
     let store = Arc::new(test_support::MemoryStore::with(
-      crate::analytics::consent::test_support::granted_section(),
+      crate::consent::test_support::granted_section(),
     ));
     let transport = Arc::new(test_support::RecordingTransport::default());
     let flag_sources = test_support::FixedFlagSources::default();
@@ -1081,6 +1086,7 @@ mod tests {
       flag_sources: Arc::new(flag_sources),
       transport: transport.clone(),
       clock: Arc::new(test_support::ManualClock::at("2026-11-03T12:00:00Z")),
+      app_version: "1.14.0".to_string(),
     });
 
     service.flush().await;
@@ -1092,7 +1098,7 @@ mod tests {
 
   #[tokio::test]
   async fn a_restart_on_the_reported_day_seals_no_flags() {
-    let mut section = crate::analytics::consent::test_support::granted_section();
+    let mut section = crate::consent::test_support::granted_section();
     section.reported_day = Some("2026-11-03".to_string());
     section.reported_month = Some("2026-11".to_string());
     let harness = Harness::new(section);

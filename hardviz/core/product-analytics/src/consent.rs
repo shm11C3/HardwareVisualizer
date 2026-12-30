@@ -2,26 +2,26 @@
 
 use chrono::NaiveDate;
 
-use super::period::{UtcMonth, parse_day};
-use super::tokens::Seed;
-use crate::models::settings::{ProductAnalyticsConsent, ProductAnalyticsSettings};
-use crate::services::settings_service::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+use crate::period::{UtcMonth, parse_day};
+use crate::settings::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
+use crate::settings::{ProductAnalyticsConsent, ProductAnalyticsSettings};
+use crate::tokens::Seed;
 
 /// A grant at the current contract version, with everything a batch needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GrantedConsent {
-  pub(crate) consent_version: u32,
-  pub(crate) seed: Seed,
-  pub(crate) cohort_month: UtcMonth,
-  pub(crate) reported_day: Option<NaiveDate>,
-  pub(crate) reported_month: Option<UtcMonth>,
+pub struct GrantedConsent {
+  pub consent_version: u32,
+  pub seed: Seed,
+  pub cohort_month: UtcMonth,
+  pub reported_day: Option<NaiveDate>,
+  pub reported_month: Option<UtcMonth>,
 }
 
 impl GrantedConsent {
   /// `None` unless consent is effective: granted at the current contract
   /// version with a usable seed and cohort. A grant at an older version is
   /// treated as not granted until it is renewed.
-  pub(crate) fn from_settings(section: &ProductAnalyticsSettings) -> Option<Self> {
+  pub fn from_settings(section: &ProductAnalyticsSettings) -> Option<Self> {
     if section.consent != ProductAnalyticsConsent::Granted
       || section.consent_version < CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION
     {

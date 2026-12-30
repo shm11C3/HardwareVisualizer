@@ -89,7 +89,7 @@ rules:
     require_human: true
   # Opt-in Product Analytics is the one recorded exception to "no outbound telemetry".
   - name: analytics
-    paths: ["hardviz/app/src/analytics/**"]
+    paths: ["hardviz/app/src/analytics/**", "hardviz/core/product-analytics/**"]
     level: L2
     floor: L2
     require_human: true
