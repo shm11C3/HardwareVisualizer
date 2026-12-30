@@ -1,5 +1,6 @@
 //! Whether this PC cools as well as it did.
 
+mod comparison;
 mod timeline;
 
 use chrono::NaiveDate;
@@ -40,6 +41,8 @@ pub struct CoolingView {
   period: CoolingPeriod,
   cooling: Loadable<Cooling>,
   timeline: Loadable<Timeline>,
+  /// What the loads are compared by, once the user chose it.
+  above_room: Option<bool>,
   hover: Option<usize>,
   reading: Option<Task<()>>,
 }
@@ -51,6 +54,7 @@ impl CoolingView {
       period: ViewState::get(cx).cooling_period,
       cooling: Loadable::Loading,
       timeline: Loadable::Loading,
+      above_room: None,
       hover: None,
       reading: None,
     }
@@ -143,12 +147,16 @@ impl CoolingView {
       Loadable::Loading => skeleton(320.),
       Loadable::Failed => failure("retry-cooling-timeline", cx),
     };
-    vec![
+    let mut parts = vec![
       observation(cooling, cx).into_any_element(),
       self.periods(cx).into_any_element(),
       timeline,
-      changes(&cooling.changes, cx).into_any_element(),
-    ]
+    ];
+    if !cooling.has_no_temperature {
+      parts.push(self.comparison(cooling, cx).into_any_element());
+    }
+    parts.push(changes(&cooling.changes, cx).into_any_element());
+    parts
   }
 }
 
@@ -289,17 +297,7 @@ fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
       required_days,
     } => (
       palette.muted_foreground,
-      // Nothing from before a change of the hardware is compared.
-      match cooling.changes.list.last() {
-        Some(change) => message::cooling_establishing_after_change(
-          cx,
-          day(change.date, cx),
-          part_names(change, cx),
-          qualifying_days,
-          required_days,
-        ),
-        None => message::cooling_establishing(cx, qualifying_days, required_days),
-      },
+      establishing(cooling, qualifying_days, required_days, cx),
     ),
     Level::NotComparable => (
       palette.muted_foreground,
@@ -329,6 +327,20 @@ fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
       color(metric::CRITICAL),
       message::cooling_large_rise(cx, days, difference),
     ),
+  }
+}
+
+/// Nothing from before a change of the hardware is compared.
+fn establishing(cooling: &Cooling, qualifying: u32, required: u32, cx: &App) -> String {
+  match cooling.changes.list.last() {
+    Some(change) => message::cooling_establishing_after_change(
+      cx,
+      day(change.date, cx),
+      part_names(change, cx),
+      qualifying,
+      required,
+    ),
+    None => message::cooling_establishing(cx, qualifying, required),
   }
 }
 
@@ -427,6 +439,7 @@ mod tests {
   #[gpui::test]
   fn the_answer_says_what_a_rise_was_compared_with(cx: &mut TestAppContext) {
     let mut cooling = demo::cooling();
+    cooling.verdict.baseline.as_mut().unwrap().average = 40.2;
     let mut window = cooling.verdict.recent.unwrap();
     window.average = 45.2;
     cooling.verdict.year_ago = Some(window);

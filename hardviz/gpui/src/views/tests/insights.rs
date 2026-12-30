@@ -28,13 +28,20 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
   app.activate("Tab", "Cooling");
-  app.get("Status", "No sustained rise above the baseline (+1.5°C).");
+  app.get(
+    "Status",
+    "Compared with the room, there is no sustained rise above the baseline (+1.1°C).",
+  );
   app.get(
     "Image",
     "Time at each CPU load (minutes with a CPU temperature)",
   );
   app.activate("Tab", "24h");
   app.get("Image", "Room temperature");
+
+  app.get("Row", "Idle: +17.6°C, +18.7°C, +1.1°C");
+  app.activate("Tab", "CPU Temperature");
+  app.get("Row", "Idle: 40.2 °C, 41.7 °C, +1.5°C");
   assert_eq!(
     app.find(
       "Image",

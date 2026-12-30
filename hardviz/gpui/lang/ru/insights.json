@@ -113,5 +113,12 @@
   "powerUnsupported": "Этот ПК не сообщает мощность CPU.",
   "powerNotRecorded": "Мощность CPU за этот период не записана.",
   "fansUnsupported": "Этот ПК не сообщает скорость вентиляторов.",
-  "fansNotRecorded": "Скорость вентиляторов за этот период не записана."
+  "fansNotRecorded": "Скорость вентиляторов за этот период не записана.",
+  "loadComparison": "Сравнение с базовым уровнем при той же нагрузке",
+  "loadTooFewRecords": "Недостаточно записей для сравнения",
+  "loadRecentMissing": "Недавно: нужно ещё {{minutes}} мин",
+  "loadBaselineMissing": "Базовый уровень: {{minutes}} из {{required}} мин",
+  "loadRecorded": "Записано: {{baseline}} для базового уровня, {{recent}} недавно",
+  "comparisonRoomSensor": "Датчик в помещении: {{name}}",
+  "difference": "Разница"
 }

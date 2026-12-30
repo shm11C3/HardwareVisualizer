@@ -35,7 +35,13 @@ use hardviz_core::{
 };
 use hardviz_persistence::{
   baseline_period::{BaselinePeriod, PeriodBaseline},
+  cooling_band_comparison::{
+    AmbientAdjustedBandComparison, BandComparability, BandComparison,
+    BandDeltaWindowSummary, BandWindowSummary, CoolingBandComparison,
+  },
   cooling_baseline::EstablishedBaseline,
+  cooling_delta_baseline::DeltaBaselineState,
+  cooling_rollup::CpuLoadBand,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
@@ -741,6 +747,60 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
   }
 }
 
+/// High load was rare at first, so its baseline took longer.
+fn cooling_bands() -> CoolingBandComparison {
+  let today = Local::now().date_naive();
+  let day = |back: u64| today - chrono::Days::new(back);
+  let bands = [
+    (CpuLoadBand::Idle, 53, (40.2, 1_260), (41.7, 1_845)),
+    (CpuLoadBand::Low, 53, (47.9, 610), (48.8, 794)),
+    (CpuLoadBand::Mid, 53, (57.3, 214), (58.7, 402)),
+    (CpuLoadBand::High, 46, (71.4, 34), (73.1, 126)),
+  ];
+  let bands = bands.map(|(band, end, baseline, recent)| {
+    let absolute = |(average, sample_minutes): (f32, u32)| BandWindowSummary {
+      temperature_avg: Some(average),
+      sample_minutes,
+    };
+    let above = |(average, sample_minutes): (f32, u32), room: f32| {
+      let delta_avg = Some(average - room);
+      BandDeltaWindowSummary {
+        delta_avg,
+        sample_minutes,
+      }
+    };
+    BandComparison {
+      band,
+      baseline: absolute(baseline),
+      baseline_window_start_date: day(59),
+      baseline_window_end_date: day(end),
+      recent: absolute(recent),
+      comparability: BandComparability::Comparable,
+      ambient_adjusted: Some(AmbientAdjustedBandComparison {
+        baseline: above(baseline, 22.6),
+        baseline_window_start_date: day(59),
+        baseline_window_end_date: day(end),
+        recent: above(recent, 23.),
+        comparability: BandComparability::Comparable,
+      }),
+    }
+  });
+  CoolingBandComparison::Established {
+    baseline_window_start_date: day(59),
+    baseline_window_end_date: day(53),
+    recent_window_start_date: day(7),
+    recent_window_end_date: day(1),
+    bands: Box::new(bands),
+    ambient_adjusted_baseline: DeltaBaselineState::Established {
+      source: "Desk".into(),
+      delta_temperature_avg: 17.6,
+      window_start_date: day(59),
+      window_end_date: day(53),
+      sample_minutes: 1_260,
+    },
+  }
+}
+
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
@@ -767,6 +827,7 @@ pub fn cooling() -> Cooling {
   ];
   Cooling {
     has_no_temperature: false,
+    bands: cooling_bands(),
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),
       periods: periods
@@ -775,16 +836,16 @@ pub fn cooling() -> Cooling {
     },
     verdict: CoolingVerdict {
       level: Level::Steady,
-      reading: Reading::Idle,
+      reading: Reading::IdleAboveRoom,
       baseline: Some(Window {
         start: day(59),
         end: day(53),
-        average: 40.2,
+        average: 17.6,
       }),
       recent: Some(Window {
         start: day(7),
         end: day(1),
-        average: 41.7,
+        average: 18.7,
       }),
       year_ago: None,
       days: 0,
