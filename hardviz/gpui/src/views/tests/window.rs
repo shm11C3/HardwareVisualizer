@@ -60,7 +60,77 @@ fn the_first_window_is_as_large_as_in_1_x(
   assert_eq!(app.size(), size(px(1_000.), px(700.)));
 }
 
+#[gpui::test]
+fn full_screen_hides_the_closed_menu_and_is_there_after_a_restart(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.resize(size(px(1_300.), px(800.)));
+  app.activate("Button", "Enter full screen");
+  assert!(app.is_full_screen());
+  assert_eq!(app.find("Tab", "Insights"), None);
+  app.press("secondary-3");
+  app.activate("Button", "Expand menu");
+  assert!(app.get("Tab", "Insights").is("selected"));
+  app.get("Button", "Exit full screen");
+  app.activate("Button", "Collapse menu");
+  assert!(!app.window.simulate_close());
+  app.settle();
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.is_full_screen());
+  app.resize(size(px(1_300.), px(800.)));
+  app.activate("Button", "Exit full screen");
+  assert!(!app.is_full_screen());
+  app.get("Tab", "Insights");
+  app.press("f11");
+  assert!(app.is_full_screen());
+}
+
+#[gpui::test]
+fn f11_works_while_a_question_is_open(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.window.update(crate::consent::ask);
+  app.settle();
+  app.get("Button", "Share");
+  app.press("f11");
+  assert!(app.is_full_screen());
+}
+
+/// Nothing else would lead to the other screens.
+#[gpui::test]
+fn a_narrow_full_screen_keeps_the_menu(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(900.), px(800.)));
+  app.press("f11");
+  assert!(app.is_full_screen());
+  app.get("Tab", "Insights");
+  app.activate("Button", "Exit full screen");
+  assert!(!app.is_full_screen());
+}
+
+/// The mini monitor is small when it opens, and the usual window comes back in full
+/// screen.
+#[gpui::test]
+fn the_mini_monitor_does_not_open_in_full_screen(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_300.), px(800.)));
+  app.press("f11");
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  assert!(!app.is_full_screen());
+  app.press("escape");
+  app.follow();
+  assert!(app.is_full_screen());
+}
+
 impl Interface {
+  fn is_full_screen(&mut self) -> bool {
+    self.window.update(|window, _| window.is_fullscreen())
+  }
+
   /// Goes on in the window that took the place of the first one.
   pub fn follow(&mut self) {
     let windows = self.window.windows();

@@ -88,6 +88,9 @@ pub struct ViewState {
   /// [`crate::placement::take_over`].
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// `Some(false)` in full screen, which 1.x saves this way.
+  #[serde(rename = "window_decorated", deserialize_with = "or_default")]
+  is_decorated: Option<bool>,
   /// Whether the mini monitor is open instead of the usual window.
   #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
   is_mini: bool,
@@ -163,6 +166,16 @@ impl ViewState {
   /// 1.x opens it only on its Performance screen.
   pub fn is_mini(&self) -> bool {
     self.is_mini && self.screen == Screen::Performance
+  }
+
+  pub fn is_full_screen(&self) -> bool {
+    self.is_decorated == Some(false)
+  }
+
+  pub fn set_full_screen(&mut self, is_full_screen: bool) {
+    if self.is_full_screen() != is_full_screen {
+      self.is_decorated = Some(!is_full_screen);
+    }
   }
 
   /// The mini monitor counts as the compact view of 1.x, which it replaces.

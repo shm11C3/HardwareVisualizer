@@ -1,9 +1,9 @@
 //! Window frame: the side menu and the screen it selects.
 
 use gpui::{
-  App, Context, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-  KeyDownEvent, ParentElement, Render, Role, Styled, Window, WindowVisibility, actions,
-  canvas, div, prelude::*, px,
+  App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
+  KeyDownEvent, ParentElement, Render, Role, Stateful, Styled, Window, WindowVisibility,
+  actions, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::{
   Sizable,
@@ -28,7 +28,9 @@ use crate::{
   transparency,
   ui::{
     icon::{Icon, icon},
-    layout::{is_compact, is_menu_open, menu_may_open, menu_width},
+    layout::{
+      SCREEN_PADDING, is_compact, is_menu_hidden, is_menu_open, menu_may_open, menu_width,
+    },
     parts::expander,
   },
   view_state::ViewState,
@@ -41,7 +43,8 @@ actions!(
     ShowSpecifications,
     ShowInsights,
     ShowSettings,
-    ShowSensorSettings
+    ShowSensorSettings,
+    ToggleFullScreen
   ]
 );
 
@@ -114,20 +117,27 @@ pub struct Shell {
 
 pub fn bind_keys(cx: &mut App) {
   cx.bind_keys(key_bindings());
+  cx.on_action(|_: &ToggleFullScreen, cx| main_window::toggle_full_screen(cx));
 }
 
-fn key_bindings() -> [KeyBinding; 4] {
+fn key_bindings() -> Vec<KeyBinding> {
   let keys = if cfg!(target_os = "macos") {
     ["cmd-1", "cmd-2", "cmd-3", "cmd-,"]
   } else {
     ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-,"]
   };
-  [
+  let mut bindings = vec![
     KeyBinding::new(keys[0], ShowPerformance, None),
     KeyBinding::new(keys[1], ShowSpecifications, None),
     KeyBinding::new(keys[2], ShowInsights, None),
     KeyBinding::new(keys[3], ShowSettings, None),
-  ]
+    KeyBinding::new("f11", ToggleFullScreen, None),
+  ];
+  // macOS keeps F11 for itself unless the user turns that off.
+  if cfg!(target_os = "macos") {
+    bindings.push(KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None));
+  }
+  bindings
 }
 
 impl Shell {
@@ -246,75 +256,29 @@ impl Shell {
     screen: Screen,
     is_open: bool,
     cx: &mut Context<Self>,
-  ) -> impl IntoElement {
-    let palette = Palette::get(cx);
+  ) -> impl IntoElement + use<> {
     let is_active = self.screen == screen;
-    let label = t(cx, screen.label());
-    let hue = if is_active {
-      palette.foreground
-    } else {
-      palette.muted_foreground
-    };
-    div()
-      .id(label)
-      .role(Role::Tab)
-      .aria_label(label)
-      .aria_selected(is_active)
-      .tab_index(0)
-      .flex()
-      .items_center()
-      .gap_3()
-      .h(px(40.))
-      .px(px(8.))
-      .rounded(px(12.))
-      .cursor_pointer()
-      .text_color(hue)
-      .text_size(px(15.))
-      .when(is_active, |item| {
-        item
-          .font_weight(FontWeight::BOLD)
-          .bg(palette.foreground.opacity(0.1))
-      })
-      .hover(|style| style.bg(palette.foreground.opacity(0.14)))
-      .focus_visible(|style| style.border_1().border_color(palette.foreground))
-      .when(!is_open, |item| {
-        item
-          .justify_center()
-          .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-      })
-      .on_click(cx.listener(move |this, _, window, cx| this.show(screen, window, cx)))
-      .child(icon(screen.symbol(), px(22.), hue))
-      .when(is_open, |item| item.child(div().truncate().child(label)))
+    entry(
+      t(cx, screen.label()),
+      screen.symbol(),
+      is_active,
+      is_open,
+      cx,
+    )
+    .role(Role::Tab)
+    .aria_selected(is_active)
+    .on_click(cx.listener(move |this, _, window, cx| this.show(screen, window, cx)))
   }
 
   fn menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
     let palette = Palette::get(cx);
     let is_open = is_menu_open(window, cx);
     let width = menu_width(window, cx);
-    let (toggle, toggle_label) = if is_open {
-      (Icon::CaretDoubleLeft, Text::CollapseMenu)
-    } else {
-      (Icon::CaretDoubleRight, Text::ExpandMenu)
-    };
-    let toggle_label = t(cx, toggle_label);
-    let toggle = div()
-      .id("toggle-menu")
+    let toggle = menu_toggle(is_open, cx);
+    let (symbol, label) = full_screen_toggle(window);
+    let full_screen = entry(t(cx, label), symbol, false, is_open, cx)
       .role(Role::Button)
-      .aria_label(toggle_label)
-      .tab_index(0)
-      .flex()
-      .items_center()
-      .justify_center()
-      .size(px(32.))
-      .rounded(px(12.))
-      .cursor_pointer()
-      .hover(|style| style.bg(palette.foreground.opacity(0.14)))
-      .focus_visible(|style| style.border_1().border_color(palette.foreground))
-      .tooltip(move |window, cx| Tooltip::new(toggle_label).build(window, cx))
-      .child(icon(toggle, px(16.), palette.foreground));
-    let toggle = expander(toggle, is_open, |_, cx| {
-      ViewState::update(cx, |state| state.menu_open = !state.menu_open);
-    });
+      .on_click(|_, window, _| window.toggle_fullscreen());
 
     let items =
       Screen::TOP.map(|screen| self.item(screen, is_open, cx).into_any_element());
@@ -355,8 +319,128 @@ impl Shell {
       })
       .children(items)
       .child(div().flex_1())
+      .child(full_screen)
       .child(settings)
   }
+}
+
+/// An icon with its name, or the icon alone while the menu is closed.
+fn entry(
+  label: &'static str,
+  symbol: Icon,
+  is_active: bool,
+  is_open: bool,
+  cx: &App,
+) -> Stateful<Div> {
+  let palette = Palette::get(cx);
+  let hue = if is_active {
+    palette.foreground
+  } else {
+    palette.muted_foreground
+  };
+  div()
+    .id(label)
+    .aria_label(label)
+    .tab_index(0)
+    .flex()
+    .items_center()
+    .gap_3()
+    .h(px(40.))
+    .px(px(8.))
+    .rounded(px(12.))
+    .cursor_pointer()
+    .text_color(hue)
+    .text_size(px(15.))
+    .when(is_active, |item| {
+      item
+        .font_weight(FontWeight::BOLD)
+        .bg(palette.foreground.opacity(0.1))
+    })
+    .hover(|style| style.bg(palette.foreground.opacity(0.14)))
+    .focus_visible(|style| style.border_1().border_color(palette.foreground))
+    .when(!is_open, |item| {
+      item
+        .justify_center()
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+    })
+    .child(icon(symbol, px(22.), hue))
+    .when(is_open, |item| item.child(div().truncate().child(label)))
+}
+
+fn menu_toggle(is_open: bool, cx: &App) -> Stateful<Div> {
+  let (symbol, label) = if is_open {
+    (Icon::CaretDoubleLeft, Text::CollapseMenu)
+  } else {
+    (Icon::CaretDoubleRight, Text::ExpandMenu)
+  };
+  let toggle = icon_button("toggle-menu", symbol, label, cx);
+  expander(toggle, is_open, |_, cx| {
+    ViewState::update(cx, |state| state.menu_open = !state.menu_open);
+  })
+}
+
+fn full_screen_toggle(window: &Window) -> (Icon, Text) {
+  if window.is_fullscreen() {
+    (Icon::LeaveFullScreen, Text::LeaveFullScreen)
+  } else {
+    (Icon::EnterFullScreen, Text::EnterFullScreen)
+  }
+}
+
+fn icon_button(id: &'static str, symbol: Icon, label: Text, cx: &App) -> Stateful<Div> {
+  let palette = Palette::get(cx);
+  let label = t(cx, label);
+  div()
+    .id(id)
+    .role(Role::Button)
+    .aria_label(label)
+    .tab_index(0)
+    .flex()
+    .items_center()
+    .justify_center()
+    .size(px(32.))
+    .rounded(px(12.))
+    .cursor_pointer()
+    .hover(|style| style.bg(palette.foreground.opacity(0.14)))
+    .focus_visible(|style| style.border_1().border_color(palette.foreground))
+    .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+    .child(icon(symbol, px(16.), palette.foreground))
+}
+
+/// In place of a menu that full screen hides: a button at the left edge that opens it
+/// and one at the top that leaves full screen. They show when the pointer comes near
+/// or the keyboard reaches them, in places where no screen has a control.
+fn full_screen_controls(cx: &App) -> [Stateful<Div>; 2] {
+  let palette = Palette::get(cx);
+  let near = |zone: Stateful<Div>, name: &'static str, button: Stateful<Div>| {
+    let button = button
+      .bg(palette.menu)
+      .opacity(0.)
+      .group_hover(name, |style| style.opacity(1.))
+      .focus_visible(|style| style.opacity(1.));
+    zone.absolute().top_0().group(name).child(button)
+  };
+  let (symbol, label) = (Icon::LeaveFullScreen, Text::LeaveFullScreen);
+  let leave = icon_button("leave-full-screen", symbol, label, cx)
+    .on_click(|_, window, _| window.toggle_fullscreen());
+  let edge = div()
+    .id("menu-edge")
+    .left_0()
+    .w(px(SCREEN_PADDING))
+    .h_full()
+    .pt_6();
+  let top = div()
+    .id("full-screen-edge")
+    .left(relative(0.375))
+    .w(relative(0.25))
+    .h(px(64.))
+    .pt_2()
+    .flex()
+    .justify_center();
+  [
+    near(edge, "menu-edge", menu_toggle(false, cx)),
+    near(top, "full-screen-edge", leave),
+  ]
 }
 
 /// Says that the app does not run as administrator although the user wants it to.
@@ -458,6 +542,7 @@ impl Render for Shell {
     // menu back.
     let is_bare =
       self.is_mini || self.screen == Screen::Performance && is_compact(window);
+    let has_menu = !is_bare && !is_menu_hidden(window, cx);
     let screen = match self.screen {
       Screen::Performance => self.performance.clone().into_any_element(),
       Screen::Specifications => self.specifications.clone().into_any_element(),
@@ -475,7 +560,7 @@ impl Render for Shell {
       .top(margin + shift.y)
       .bottom(margin - shift.y)
       .flex()
-      .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
+      .when(has_menu, |shell| shell.child(self.menu(window, cx)))
       .child(
         div()
           .flex()
@@ -486,7 +571,10 @@ impl Render for Shell {
           .children((!is_bare).then(|| elevation_notice(cx)).flatten())
           .children((!is_bare).then(|| settings_notice(cx)).flatten())
           .child(div().flex_1().min_h_0().child(screen)),
-      );
+      )
+      .when(!is_bare && !has_menu, |shell| {
+        shell.children(full_screen_controls(cx))
+      });
     div()
       .id("shell")
       .track_focus(&self.focus)
@@ -543,6 +631,6 @@ mod tests {
   /// GPUI panics at startup on a shortcut it cannot parse.
   #[test]
   fn the_shortcuts_can_be_parsed() {
-    assert_eq!(super::key_bindings().len(), 4);
+    assert!(!super::key_bindings().is_empty());
   }
 }
