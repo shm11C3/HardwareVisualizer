@@ -8,6 +8,7 @@ use hardviz_core::{
   external_component_setup::{ExternalComponentSetupStatus, RuntimeInstallState},
   platform::traits::ElevationAvailability,
 };
+use hardviz_product_analytics::{Capability, ProductEvent};
 
 use crate::{
   backend::{Backend, Sensors, SetupEnd},
@@ -139,7 +140,10 @@ pub fn install(cx: &mut App) {
     .ready()
     .is_some_and(|sensors| is_update(&sensors.pawnio));
   setup.run = Run::Running;
-  let fetch = Backend::get(cx).set_up_pawnio();
+  let backend = Backend::get(cx);
+  let started = Capability::ExternalComponentSetupStarted;
+  backend.record(ProductEvent::Capability(started));
+  let fetch = backend.set_up_pawnio();
   cx.spawn(async move |cx| {
     let end = fetch.settle().await;
     cx.update(|cx| {
