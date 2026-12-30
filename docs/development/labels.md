@@ -140,7 +140,7 @@ state better than project-specific labels.
 Use `run:` labels on pull requests to start a workflow that does not run by
 default. Adding the label starts one run; remove and add it again to rerun.
 
-- `run:mutants` - mutation testing of the changed Core lines; see
+- `run:mutants` - mutation testing of the changed Core and GPUI lines; see
   [Mutation testing](mutation-testing.md).
 
 ## Migration Notes

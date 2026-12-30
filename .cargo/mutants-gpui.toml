@@ -1,0 +1,12 @@
+# cargo-mutants configuration for hardviz-gpui, passed with `--config`. Usage and
+# cost: docs/development/mutation-testing.md.
+
+test_tool = "nextest"
+
+# hardviz-gpui has no library, so the `--lib` of mutants.toml does not apply. This
+# leaves out tests/start.rs, which needs a screen.
+additional_cargo_args = ["--bins"]
+
+# The generated data of --demo. No test should pin its values. cargo-mutants adds
+# the `--exclude` options of a command to this list instead of replacing it.
+exclude_globs = ["hardviz/gpui/src/backend/demo.rs"]
