@@ -11,7 +11,7 @@ use crate::{
   history::{Band, History, Read},
   i18n::{Text, message, t},
   settings::{Settings, TemperatureUnit},
-  theme::{Palette, color},
+  theme::Palette,
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     icon::Icon,
@@ -46,14 +46,14 @@ impl Metric {
     id: &'static str,
     title: Text,
     symbol: Icon,
-    hue: u32,
+    color: Hsla,
     band: &Read<Band>,
   ) -> Self {
     Self {
       id,
       title,
       symbol,
-      color: color(hue),
+      color,
       band: band.clone(),
       axis: Axis::percent(),
       format: |value| value.to_string(),

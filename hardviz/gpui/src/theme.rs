@@ -288,7 +288,6 @@ const ESPRESSO: Tokens = Tokens {
 /// Colors that do not depend on the theme: the user-facing defaults of
 /// `line_graph_color` and the archive chart colors.
 pub mod metric {
-  // Insights does not follow the chosen colors yet.
   pub const CPU: u32 = 0x4bc0c0ff;
   pub const MEMORY: u32 = 0xff6384ff;
   pub const GPU: u32 = 0xffce56ff;
