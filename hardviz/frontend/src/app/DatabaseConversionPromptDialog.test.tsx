@@ -464,6 +464,18 @@ describe("DatabaseConversionPromptDialog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("asks again when the page reloads after a cancellation", () => {
+    mockState = {
+      kind: "actionRequired",
+      reason: "conversionCancelled",
+      diagnostic: "detail",
+    };
+    render(<DatabaseConversionPromptDialog />);
+
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
   it("lets the user continue when the conversion could not be started", () => {
     mockState = { kind: "sqliteAuthoritative" };
     mockError = "the database producer event bus is not ready yet";

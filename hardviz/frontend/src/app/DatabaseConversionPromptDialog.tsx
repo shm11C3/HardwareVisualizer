@@ -75,11 +75,16 @@ export const DatabaseConversionPromptDialog = ({
     conversion.state.kind === "sqliteAuthoritative" ||
     conversion.state.kind === "conversionRecoverable";
   const isConverted = conversion.state.kind === "nativeAuthoritative";
-  const isRetryable =
+  const isCancelled =
     conversion.state.kind === "actionRequired" &&
-    (conversion.state.reason === "conversionFailed" ||
-      conversion.state.reason === "conversionCancelled");
-  const wouldOpen = settingsLoaded && isInitialState;
+    conversion.state.reason === "conversionCancelled";
+  const isRetryable =
+    isCancelled ||
+    (conversion.state.kind === "actionRequired" &&
+      conversion.state.reason === "conversionFailed");
+  // The app keeps a cancelled attempt until it quits, so a page that reloads
+  // starts from it, and still has to ask.
+  const wouldOpen = settingsLoaded && (isInitialState || isCancelled);
   const eligible = wouldOpen && !deferred;
 
   useLayoutEffect(() => {
@@ -106,8 +111,7 @@ export const DatabaseConversionPromptDialog = ({
   // A cancellation is the user's own choice, not a failure, so it does not
   // open the way past the required step.
   const cannotConvertNow =
-    (conversion.state.kind === "actionRequired" &&
-      conversion.state.reason !== "conversionCancelled") ||
+    (conversion.state.kind === "actionRequired" && !isCancelled) ||
     (isInitialState && conversion.error !== null);
   // `nativeAuthoritative`'s only other exit is the completion notice's own
   // two buttons - but the notice does not render every time this state is
