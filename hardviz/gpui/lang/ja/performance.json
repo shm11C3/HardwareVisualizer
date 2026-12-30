@@ -34,6 +34,8 @@
   "thermalSensors": "温度センサー",
   "motherboardSensors": "マザーボードセンサー",
   "noMotherboardSensors": "このシステムではマザーボードセンサーを検出できません。",
+  "motherboardSensorsBlockedBy": "{{program}} がマザーボードセンサーへのアクセスを妨げています。完全に終了すると、再び取得できます。",
+  "motherboardSensorsBlocked": "他の監視アプリがマザーボードセンサーへのアクセスを妨げています。完全に終了すると、再び取得できます。",
   "sensorServiceMissing": "マザーボードセンサーの取得には HardwareVisualizer のセンサーサービスが必要です。",
   "pawnIoMissing": "マザーボードセンサーの取得には PawnIO が必要です。",
   "openSensorSettings": "センサー設定を開く",

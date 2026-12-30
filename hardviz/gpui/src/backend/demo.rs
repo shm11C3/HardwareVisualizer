@@ -495,6 +495,14 @@ pub fn storage() -> Vec<StorageInfo> {
   ]
 }
 
+/// Not shown while the motherboard sensors answer, as they do here.
+pub fn motherboard_sensor_blocker()
+-> Option<hardviz_core::models::MotherboardSensorBlocker> {
+  Some(hardviz_core::models::MotherboardSensorBlocker {
+    program: Some("Other Monitor".to_owned()),
+  })
+}
+
 pub fn motherboard() -> MotherboardInfo {
   MotherboardInfo {
     manufacturer: "Example Boards".into(),

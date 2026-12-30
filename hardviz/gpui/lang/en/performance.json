@@ -34,6 +34,8 @@
   "thermalSensors": "Thermal sensors",
   "motherboardSensors": "Motherboard sensors",
   "noMotherboardSensors": "No motherboard sensors detected on this system.",
+  "motherboardSensorsBlockedBy": "{{program}} is blocking the motherboard sensors. Close it completely to get the readings back.",
+  "motherboardSensorsBlocked": "Another monitoring app is blocking the motherboard sensors. Close it completely to get the readings back.",
   "sensorServiceMissing": "Motherboard sensors need the HardwareVisualizer sensor service.",
   "pawnIoMissing": "Motherboard sensors need PawnIO.",
   "openSensorSettings": "Open sensor settings",
