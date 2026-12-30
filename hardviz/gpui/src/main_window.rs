@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
-  point, prelude::*, px, size,
+  WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::{
   Root, WindowExt,
@@ -19,6 +19,7 @@ use crate::{
   autostart, consent,
   i18n::{Text, t},
   live::Live,
+  placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
   view_state::{Placement, ViewState},
@@ -95,6 +96,23 @@ pub fn start(
   }
 }
 
+/// Keeps the place of a window that is still open when the app ends, such as when the
+/// user signs out. It has to be the first to hear of it: the system may not wait for
+/// the others.
+pub fn save_at_quit(cx: &App) {
+  cx.on_app_quit(|cx| {
+    if let Some(MainWindow {
+      state: State::Open(window),
+      ..
+    }) = cx.try_global()
+    {
+      let _ = window.update(cx, |_, window, cx| remember_placement(window, cx));
+    }
+    async {}
+  })
+  .detach();
+}
+
 /// Leaves the window closed, unless there is no icon to open it from. The desktop
 /// may still be starting, so the icon gets a few seconds.
 fn stay_in_tray(cx: &mut App) {
@@ -142,18 +160,22 @@ fn open(cx: &mut App) {
   main.state = State::Opening;
   let live = main.live.clone();
   let state = ViewState::get(cx);
-  let bounds = if state.is_mini() {
-    mini_bounds(state.mini_window, cx)
+  let place = if state.is_mini() {
+    mini_place(state.mini_window, cx)
   } else {
-    window_bounds(state.window, cx)
+    window_place(state.window, cx)
   };
-  cx.global_mut::<MainWindow>().normal = NormalPlacement::opened_at(bounds);
-  let options = crate::window_options(bounds);
+  cx.global_mut::<MainWindow>().normal = NormalPlacement::opened_at(place.bounds);
+  let options = WindowOptions {
+    display_id: place.display,
+    ..crate::window_options(place.bounds)
+  };
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
       close(window, cx);
       false
     });
+    placement::insist(place.bounds.get_bounds(), window, cx);
     let shell = cx.new(|cx| Shell::new(live, window, cx));
     // The shell has a background of its own, which can be transparent.
     cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
@@ -326,16 +348,11 @@ fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
 /// tell from a normal one.
 #[cfg(windows)]
 fn returns_maximized(window: &Window) -> bool {
-  use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-  use windows::Win32::{
-    Foundation::HWND,
-    UI::WindowsAndMessaging::{
-      GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
-    },
+  use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
   };
 
-  let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
-  let Ok(RawWindowHandle::Win32(handle)) = handle else {
+  let Some(handle) = placement::handle(window) else {
     return false;
   };
   let mut placement = WINDOWPLACEMENT {
@@ -343,7 +360,7 @@ fn returns_maximized(window: &Window) -> bool {
     ..Default::default()
   };
   // SAFETY: only reads the state of a window of this app.
-  let read = unsafe { GetWindowPlacement(HWND(handle.hwnd.get() as _), &mut placement) };
+  let read = unsafe { GetWindowPlacement(handle, &mut placement) };
   read.is_ok()
     && placement.showCmd == SW_SHOWMINIMIZED.0 as u32
     && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
@@ -419,6 +436,7 @@ fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
     width: bounds.size.width.as_f32(),
     height: (bounds.size.height - title_bar).as_f32(),
     maximized,
+    display: None,
   }
 }
 
@@ -479,6 +497,7 @@ fn hides_normal_placement_of(window: &Window) -> bool {
 
 /// To be called when the window was moved or changed its size.
 pub fn follow_placement(window: &Window, cx: &mut App) {
+  placement::measure_frame(window);
   let placement = (!hides_normal_placement_of(window))
     .then(|| placement(window.window_bounds(), title_bar_height()));
   cx.global_mut::<MainWindow>()
@@ -487,6 +506,7 @@ pub fn follow_placement(window: &Window, cx: &mut App) {
 }
 
 fn remember_placement(window: &Window, cx: &mut App) {
+  placement::measure_frame(window);
   let mut placement = placement(window.window_bounds(), title_bar_height());
   if hides_normal_placement_of(window) {
     let normal = cx.global::<MainWindow>().normal.settled;
@@ -494,6 +514,7 @@ fn remember_placement(window: &Window, cx: &mut App) {
     placement.maximized = true;
   }
   placement.maximized |= returns_maximized(window);
+  placement.display = window.display(cx).and_then(|display| display.uuid().ok());
   ViewState::update(cx, |state| {
     if state.is_mini() {
       state.mini_window = Some(placement);
@@ -503,46 +524,36 @@ fn remember_placement(window: &Window, cx: &mut App) {
   });
 }
 
-/// The saved placement, unless its display is no longer connected.
-fn saved_bounds(saved: Option<Placement>, cx: &App) -> Option<WindowBounds> {
-  let saved = saved?;
-  let bounds = Bounds::new(
-    point(px(saved.x), px(saved.y)),
-    size(px(saved.width), px(saved.height)),
-  );
-  let is_connected = cx.displays().iter().any(|d| d.bounds().intersects(&bounds));
-  is_connected.then_some(if saved.maximized {
-    WindowBounds::Maximized(bounds)
-  } else {
-    WindowBounds::Windowed(bounds)
-  })
-}
-
 /// In the lower right corner until the user moves it.
-fn mini_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  saved_bounds(saved, cx).unwrap_or_else(|| {
-    let size = size(px(420.), px(220.));
-    let mut bounds = Bounds::centered(None, size, cx);
-    if let Some(display) = cx.primary_display() {
-      let corner = display.visible_bounds().bottom_right();
-      bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
-    }
-    WindowBounds::Windowed(bounds)
-  })
+fn mini_place(saved: Option<Placement>, cx: &App) -> Place {
+  if let Some(saved) = saved {
+    return placement::place(saved, cx);
+  }
+  let size = size(px(420.), px(220.));
+  let mut bounds = Bounds::centered(None, size, cx);
+  if let Some(display) = cx.primary_display() {
+    let corner = display.visible_bounds().bottom_right();
+    bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
+  }
+  Place {
+    bounds: WindowBounds::Windowed(bounds),
+    display: None,
+  }
 }
 
-fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  if let Some(bounds) = saved_bounds(saved, cx) {
-    return bounds;
+fn window_place(saved: Option<Placement>, cx: &App) -> Place {
+  if let Some(saved) = saved {
+    return placement::place(saved, cx);
   }
-  // GPUI adds the title bar and borders on top of this size.
-  let mut size = size(px(1_320.), px(900.));
-  if let Some(display) = cx.primary_display() {
-    let room = display.visible_bounds().size;
-    size.width = size.width.min(room.width - px(16.));
-    size.height = size.height.min(room.height - px(40.));
+  let size = size(px(1_320.), px(900.));
+  let bounds = cx.primary_display().map_or_else(
+    || Bounds::centered(None, size, cx),
+    |display| placement::centered(size, display.visible_bounds()),
+  );
+  Place {
+    bounds: WindowBounds::Windowed(bounds),
+    display: None,
   }
-  WindowBounds::Windowed(Bounds::centered(None, size, cx))
 }
 
 #[cfg(test)]
@@ -588,6 +599,7 @@ mod tests {
       width: 1_320.,
       height: 900.,
       maximized,
+      display: None,
     };
     let saved = |bounds| placement(bounds, px(32.));
     assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
@@ -603,6 +615,7 @@ mod tests {
       width,
       height: 900.,
       maximized: false,
+      display: None,
     };
     let start = Instant::now();
     let after = |millis| start + Duration::from_millis(millis);

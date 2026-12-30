@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, Context, Global};
 use hardviz_product_analytics::PerformanceView;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
   activity::Reach,
@@ -83,7 +84,8 @@ pub struct ViewState {
     deserialize_with = "or_default"
   )]
   seen_in_1_x: panels::Discovered,
-  /// 1.x keeps this in physical pixels in a file of its own.
+  /// 1.x keeps this in physical pixels in a file of its own, see
+  /// [`crate::placement::take_over`].
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
   /// Whether the mini monitor is open instead of the usual window.
@@ -101,6 +103,9 @@ pub struct Placement {
   pub width: f32,
   pub height: f32,
   pub maximized: bool,
+  /// The display that the position is on.
+  #[serde(default)]
+  pub display: Option<Uuid>,
 }
 
 /// What a view showed when the window was closed to the tray, for the next
