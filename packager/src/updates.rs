@@ -97,13 +97,15 @@ mod tests {
 
   #[test]
   fn the_private_key_has_a_password() {
-    let password = || "secret".to_owned();
+    let [password, another] = [(); 2].map(|()| {
+      let pair = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
+      pair.pk.to_base64()
+    });
     let pair =
-      KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(password()))
-        .unwrap();
-    let key = STANDARD.encode(pair.sk.to_box(None).unwrap().to_string());
-    private_key(&key, "another".to_owned()).unwrap_err();
-    private_key(&key, password()).unwrap();
+      KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(password.clone()));
+    let key = STANDARD.encode(pair.unwrap().sk.to_box(None).unwrap().to_string());
+    private_key(&key, another).unwrap_err();
+    private_key(&key, password).unwrap();
   }
 
   #[test]
