@@ -13,12 +13,15 @@ use gpui_component::{
   switch::Switch,
 };
 
-use super::row;
+use super::{position, row};
 use crate::{
   i18n::{Text, t},
-  settings::{GraphColors, Load, Settings},
+  settings::{GraphColors, LineStyle, Load, Settings},
   theme::{Palette, opaque},
-  ui::chart::{Axis, Chart, Series},
+  ui::{
+    chart::{Axis, Chart, Series},
+    parts::segmented,
+  },
 };
 
 /// A color dragged on a slider changes many times a second.
@@ -125,6 +128,23 @@ impl Render for GraphSettings {
         let enabled = *enabled;
         Settings::update(cx, |values| values.line_graph_fill = enabled);
       });
+    let style = segmented(
+      "line-style",
+      LineStyle::ALL.map(|style| t(cx, style.label()).into()),
+      position(&LineStyle::ALL, &values.line_graph_type),
+      |index, _, cx| {
+        if let Some(style) = LineStyle::ALL.get(*index) {
+          Settings::update(cx, |values| values.line_graph_type = *style);
+        }
+      },
+    );
+    let mix = Switch::new("graph-mix")
+      .accessibility_label(t(cx, Text::GraphMix))
+      .checked(values.line_graph_mix)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.line_graph_mix = enabled);
+      });
     let series = Load::ALL
       .map(|load| Series::line(palette.load(load), example(load)).filled(is_filled))
       .into();
@@ -142,7 +162,9 @@ impl Render for GraphSettings {
     div()
       .child(row(Text::LineColor, Some(Text::LineColorHint), colors, cx))
       .child(row(Text::GraphFill, None, fill, cx))
+      .child(row(Text::LineStyle, None, style, cx))
       .child(row(Text::GraphPreview, None, preview, cx))
+      .child(row(Text::GraphMix, Some(Text::GraphMixHint), mix, cx))
   }
 }
 
