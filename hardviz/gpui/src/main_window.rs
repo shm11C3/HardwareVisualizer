@@ -141,7 +141,8 @@ fn open(cx: &mut App) {
       false
     });
     let shell = cx.new(|cx| Shell::new(live, window, cx));
-    cx.new(|cx| Root::new(shell, window, cx))
+    // The shell has a background of its own, which can be transparent.
+    cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
   });
   cx.spawn(async move |cx| {
     let window = window.await;

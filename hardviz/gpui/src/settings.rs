@@ -10,6 +10,7 @@ use crate::{
   burn_in::Strength,
   document::{self, or_default},
   i18n::{Language, Text},
+  transparency::{GlassBlur, WindowOpacity},
   tray::widget::WidgetSettings,
 };
 
@@ -245,6 +246,12 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub transparent_ui: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub window_opacity: WindowOpacity,
+  #[serde(deserialize_with = "or_default")]
+  pub glass_blur: GlassBlur,
   /// The id of a picture in [`crate::pictures`].
   #[serde(deserialize_with = "or_default")]
   pub selected_background_img: Option<String>,
@@ -321,6 +328,9 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
+      transparent_ui: false,
+      window_opacity: WindowOpacity::default(),
+      glass_blur: GlassBlur::default(),
       selected_background_img: None,
       background_img_opacity: ImageOpacity::default(),
       burn_in_shift: false,

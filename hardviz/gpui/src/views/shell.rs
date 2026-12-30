@@ -21,6 +21,7 @@ use crate::{
   pictures,
   settings::Settings,
   theme::{self, Palette},
+  transparency,
   ui::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
@@ -146,6 +147,12 @@ impl Shell {
       this.sync_visibility(window, cx);
     })
     .detach();
+
+    cx.observe_global_in::<Settings>(window, |_, window, cx| {
+      transparency::apply(window, cx);
+    })
+    .detach();
+    transparency::apply(window, cx);
 
     // A focused control that goes away would take the shortcuts with it.
     cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
@@ -293,7 +300,7 @@ impl Shell {
       .w(width)
       .p_3()
       .gap_2()
-      .bg(palette.accent)
+      .bg(palette.menu)
       .when(menu_may_open(window), |menu| {
         menu.child(
           div()
@@ -441,9 +448,8 @@ impl Render for Shell {
       .relative()
       .size_full()
       .overflow_hidden()
-      .bg(palette.background)
       .text_color(palette.foreground)
-      .children(theme::backdrop(cx))
+      .child(theme::backdrop(cx))
       .children(pictures::background(cx))
       .child(
         canvas(

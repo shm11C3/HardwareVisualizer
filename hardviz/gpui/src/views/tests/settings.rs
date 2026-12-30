@@ -155,6 +155,49 @@ fn the_pictures_of_1x_are_listed_and_a_broken_one_can_go(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_transparent_window_offers_opacity_and_blur(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  assert_eq!(app.find("Slider", "Window opacity"), None);
+  app.activate("Switch", "Transparent UI");
+  assert!(app.settings(|s| s.values().transparent_ui));
+  app.get("Slider", "Window opacity");
+  app.activate("Tab", "Off");
+  assert!(app.get("Tab", "Off").is("selected"));
+  app.activate("Switch", "Transparent UI");
+  assert_eq!(app.find("Slider", "Window opacity"), None);
+}
+
+/// The keyboard can turn it off while the mouse still holds the slider.
+#[gpui::test]
+fn an_opacity_that_was_not_saved_is_gone_with_its_slider(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Transparent UI");
+  let saved = app.get("Slider", "Window opacity");
+  let held = |_: &mut gpui::Window, cx: &mut gpui::App| {
+    crate::transparency::preview(Some(40), cx);
+    crate::pictures::preview_opacity(Some(40), cx);
+  };
+  app.window.update(held);
+  app.activate("Switch", "Transparent UI");
+  assert!(
+    !app
+      .window
+      .update(|_, cx| crate::transparency::is_previewing(cx))
+  );
+  app.activate("Switch", "Transparent UI");
+  assert_eq!(app.get("Slider", "Window opacity"), saved);
+
+  app.window.update(|_, cx| crate::pictures::choose(None, cx));
+  assert!(
+    !app
+      .window
+      .update(|_, cx| crate::pictures::is_previewing(cx))
+  );
+}
+
+#[gpui::test]
 fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
   let folder = tempdir().unwrap();
   let pictures = folder.path().join("BgImages");
