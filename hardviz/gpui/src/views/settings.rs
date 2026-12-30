@@ -1,6 +1,7 @@
 //! The settings that change something the app shows or records.
 
 mod about;
+mod background;
 mod graphs;
 mod license;
 mod old_copy;
@@ -20,6 +21,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use background::BackgroundSettings;
 use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
@@ -63,6 +65,7 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  background: Entity<BackgroundSettings>,
   graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
   license: Option<Entity<LicensePage>>,
@@ -94,6 +97,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      background: cx.new(BackgroundSettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       license: None,
       is_visible: false,
@@ -109,6 +113,10 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
+      crate::pictures::list(cx);
+    } else {
+      // The slider does not notice a release while it is not shown.
+      crate::pictures::preview_opacity(None, cx);
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
@@ -546,6 +554,7 @@ impl Render for SettingsView {
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::ColorMode, None, theme, cx))
+          .child(self.background.clone())
           .child(row(Text::TemperatureUnit, None, unit, cx))
           .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
           .children(burn_in_rows)

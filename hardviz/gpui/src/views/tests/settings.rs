@@ -102,6 +102,71 @@ fn history_is_kept_for_a_chosen_period_or_for_ever(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let chosen =
+    |app: &mut Interface| app.settings(|s| s.values().selected_background_img.is_some());
+  app.press("secondary-,");
+  assert_eq!(app.find("Slider", "Opacity"), None);
+  app.activate("RadioButton", "Image 1");
+  assert!(chosen(&mut app));
+  assert!(app.get("RadioButton", "Image 1").is("selected"));
+  app.get("Slider", "Opacity");
+
+  app.activate("RadioButton", "None");
+  assert!(!chosen(&mut app));
+  app.activate("RadioButton", "Image 1");
+  app.activate("Button", "Delete image 1");
+  assert!(!chosen(&mut app));
+  assert_eq!(app.find("RadioButton", "Image 1"), None);
+}
+
+/// A picture that 1.x added, and one that can no longer be read.
+#[gpui::test]
+fn the_pictures_of_1x_are_listed_and_a_broken_one_can_go(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let pictures = folder.path().join("BgImages");
+  std::fs::create_dir(&pictures).unwrap();
+  let (older, broken) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+  let file = |id| pictures.join(format!("bg-img-{id}.png"));
+  image::RgbImage::new(4, 4).save(file(older)).unwrap();
+  std::fs::write(file(broken), "not a picture").unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  // The latest one is first.
+  app.activate("Button", "Delete image 1");
+  assert!(!file(broken).exists() && file(older).exists());
+  app.activate("RadioButton", "Image 1");
+  let saved = saved(folder.path());
+  assert_eq!(saved["selectedBackgroundImg"], older.to_string());
+}
+
+#[gpui::test]
+fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let pictures = folder.path().join("BgImages");
+  std::fs::create_dir(&pictures).unwrap();
+  let id = uuid::Uuid::from_u128(1);
+  let picture = pictures.join(format!("bg-img-{id}.png"));
+  image::RgbImage::new(4, 4).save(picture).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  app.activate("RadioButton", "Image 1");
+  let before = app.get("Slider", "Opacity");
+  app.focus("Slider", "Opacity");
+  app.press("left");
+  let changed = app.get("Slider", "Opacity");
+  assert_ne!(changed, before);
+
+  let file = folder.path().join("settings.json");
+  std::fs::remove_file(&file).unwrap();
+  std::fs::create_dir(&file).unwrap();
+  app.press("left");
+  assert!(app.settings(|settings| settings.problem.is_some()));
+  assert_eq!(app.get("Slider", "Opacity"), changed);
+}
+
+#[gpui::test]
 fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
   let folder = tempdir().unwrap();
   let file = json!({ "lineGraphColor": { "cpu": [1, 2, 3] } });

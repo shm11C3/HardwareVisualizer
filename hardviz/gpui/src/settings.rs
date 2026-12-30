@@ -82,6 +82,16 @@ impl TemperatureUnit {
   }
 }
 
+/// In percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageOpacity(pub u8);
+
+impl Default for ImageOpacity {
+  fn default() -> Self {
+    Self(50)
+  }
+}
+
 /// The three loads that are drawn as lines in every part of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,6 +245,11 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
+  /// The id of a picture in [`crate::pictures`].
+  #[serde(deserialize_with = "or_default")]
+  pub selected_background_img: Option<String>,
+  #[serde(deserialize_with = "or_default")]
+  pub background_img_opacity: ImageOpacity,
   #[serde(deserialize_with = "or_default")]
   pub burn_in_shift: bool,
   #[serde(deserialize_with = "or_default")]
@@ -306,6 +321,8 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
+      selected_background_img: None,
+      background_img_opacity: ImageOpacity::default(),
       burn_in_shift: false,
       burn_in_shift_preset: Strength::default(),
       burn_in_shift_idle_only: true,
