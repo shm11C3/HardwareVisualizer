@@ -65,8 +65,10 @@ cargo mutants -p hardviz-gpui --config .cargo/mutants-gpui.toml --in-diff target
 ```
 
 On Linux use `--exclude windows.rs --exclude macos.rs`; on macOS use
-`--exclude windows.rs --exclude linux.rs`. Linux also needs a D-Bus session for
-the tests, so without a desktop put `dbus-run-session --` before the command.
+`--exclude windows.rs --exclude linux.rs`. On both also add
+`--exclude elevation.rs --exclude installer.rs --exclude flyout.rs`, which only
+Windows compiles. Linux also needs a D-Bus session for the tests, so without a
+desktop put `dbus-run-session --` before the command.
 
 A mutant runs whatever the tests reach. A test of the GPUI screens must not
 press a control that changes the system, such as starting at sign-in: with the
