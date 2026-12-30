@@ -26,8 +26,8 @@ use crate::{
   history::{Band, History, Period, Range, Selection},
   i18n::{Text, message, t},
   live::{Inventory, Live, Loadable},
-  settings::Settings,
-  theme::{Palette, metric},
+  settings::{Load, Settings},
+  theme::{Palette, color, metric},
   ui::{
     chart::{Axis, ChartEvent},
     icon::Icon,
@@ -519,15 +519,22 @@ impl HistoryView {
       );
     }
     let unit = Settings::get(cx).values().temperature_unit;
+    let palette = Palette::get(cx);
     let percent = |value: f32| format!("{value:.0}%");
     let mut charts = vec![
-      Metric::new("cpu", Text::CpuUsage, Icon::Cpu, metric::CPU, &history.cpu)
-        .show(Axis::percent(), percent),
+      Metric::new(
+        "cpu",
+        Text::CpuUsage,
+        Icon::Cpu,
+        palette.load(Load::Cpu),
+        &history.cpu,
+      )
+      .show(Axis::percent(), percent),
       Metric::new(
         "memory",
         Text::MemoryUsage,
         Icon::Memory,
-        metric::MEMORY,
+        palette.load(Load::Memory),
         &history.memory,
       )
       .show(Axis::percent(), percent),
@@ -535,7 +542,7 @@ impl HistoryView {
         "cpu-temperature",
         Text::CpuTemperature,
         Icon::ThermometerLine,
-        metric::TEMPERATURE,
+        color(metric::TEMPERATURE),
         &history.cpu_temperature,
       )
       .temperature(unit),
@@ -546,28 +553,28 @@ impl HistoryView {
         "cpu-power",
         Text::CpuPowerHistory,
         Icon::Cpu,
-        metric::CPU,
+        palette.load(Load::Cpu),
         &power.cpu,
       ),
       (
         "package-power",
         Text::PackagePowerHistory,
         Icon::Cpu,
-        metric::PACKAGE,
+        color(metric::PACKAGE),
         &power.package,
       ),
       (
         "ane-power",
         Text::AnePowerHistory,
         Icon::Cpu,
-        metric::ANE,
+        color(metric::ANE),
         &power.ane,
       ),
       (
         "gpu-power",
         Text::GpuPowerHistory,
         Icon::GraphicsCard,
-        metric::GPU,
+        palette.load(Load::Gpu),
         &power.gpu,
       ),
     ] {
@@ -580,15 +587,21 @@ impl HistoryView {
     if let Some(gpu) = &history.gpu {
       let hue = Icon::GraphicsCard;
       charts.push(
-        Metric::new("gpu", Text::GpuUsage, hue, metric::GPU, &gpu.usage)
-          .show(Axis::percent(), percent),
+        Metric::new(
+          "gpu",
+          Text::GpuUsage,
+          hue,
+          palette.load(Load::Gpu),
+          &gpu.usage,
+        )
+        .show(Axis::percent(), percent),
       );
       charts.push(
         Metric::new(
           "gpu-temperature",
           Text::GpuTemperature,
           Icon::ThermometerLine,
-          metric::TEMPERATURE,
+          color(metric::TEMPERATURE),
           &gpu.temperature,
         )
         .temperature(unit),
@@ -597,7 +610,7 @@ impl HistoryView {
         "gpu-memory",
         Text::GpuMemory,
         hue,
-        metric::GPU_MEMORY,
+        color(metric::GPU_MEMORY),
         &gpu.memory,
       );
       let used = gpu.memory.as_ref().ok().and_then(Band::maximum);
@@ -615,13 +628,13 @@ impl HistoryView {
         (
           "gpu-clock",
           Text::GpuClockHistory,
-          metric::GPU,
+          palette.load(Load::Gpu),
           &gpu.core_clock,
         ),
         (
           "gpu-memory-clock",
           Text::GpuMemoryClockHistory,
-          metric::GPU_MEMORY,
+          color(metric::GPU_MEMORY),
           &gpu.memory_clock,
         ),
       ] {

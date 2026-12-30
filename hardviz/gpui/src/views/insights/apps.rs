@@ -23,8 +23,8 @@ use crate::{
   history::Range,
   i18n::{Text, message, t},
   live::Loadable,
-  settings::Settings,
-  theme::{Palette, color, metric},
+  settings::{Load, Settings},
+  theme::Palette,
   ui::{
     icon::{Icon, icon},
     parts::{CARD_PADDING, card, heading, load_failure, note, numeric, placeholder},
@@ -229,13 +229,13 @@ impl Largest {
   }
 
   /// How much of the bar in `column` is filled, and its color.
-  fn bar(self, column: Column, usage: &PeriodUsage) -> Option<(f32, u32)> {
-    let (value, largest, hue) = match column {
-      Column::CpuUse => (usage.cpu_minutes, self.cpu, metric::CPU),
-      Column::GpuUse => (usage.gpu?.gpu_minutes, self.gpu, metric::GPU),
+  fn bar(self, column: Column, usage: &PeriodUsage) -> Option<(f32, Load)> {
+    let (value, largest, load) = match column {
+      Column::CpuUse => (usage.cpu_minutes, self.cpu, Load::Cpu),
+      Column::GpuUse => (usage.gpu?.gpu_minutes, self.gpu, Load::Gpu),
       _ => return None,
     };
-    (largest > 0.).then(|| ((value / largest).clamp(0., 1.) as f32, hue))
+    (largest > 0.).then(|| ((value / largest).clamp(0., 1.) as f32, load))
   }
 }
 
@@ -621,14 +621,14 @@ impl AppsView {
         }
         let is_missing =
           matches!(column, Column::GpuUse | Column::AvgGpu) && usage.gpu.is_none();
-        let bar = self.largest.bar(column, usage).map(|(share, hue)| {
+        let bar = self.largest.bar(column, usage).map(|(share, load)| {
           div()
             .flex_1()
             .h(px(6.))
             .rounded_full()
             .overflow_hidden()
             .bg(palette.muted)
-            .child(div().h_full().w(relative(share)).bg(color(hue)))
+            .child(div().h_full().w(relative(share)).bg(palette.load(load)))
         });
         cell
           .flex()

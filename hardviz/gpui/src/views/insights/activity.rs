@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use gpui::{
-  AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement, Render, Role,
-  ScrollHandle, SharedString, Stateful, Styled, Task, Window, div, prelude::*, px,
+  AnyElement, App, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Render,
+  Role, ScrollHandle, SharedString, Stateful, Styled, Task, Window, div, prelude::*, px,
   relative,
 };
 use gpui_component::{
@@ -30,7 +30,7 @@ use crate::{
   history::{Band, History, Range, Read},
   i18n::{Language, Text, language, message, t},
   live::Loadable,
-  settings::{Settings, TemperatureUnit},
+  settings::{self, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, ChartEvent},
@@ -633,7 +633,9 @@ impl ActivityView {
       ..Pointer::default()
     };
     let unit = Settings::get(cx).values().temperature_unit;
-    let mut charts = metrics(history, unit).into_iter().peekable();
+    let mut charts = metrics(history, unit, &Palette::get(cx))
+      .into_iter()
+      .peekable();
     let mut grid = div()
       .id("activity-graphs")
       .flex()
@@ -671,14 +673,14 @@ impl ActivityView {
 }
 
 /// Load, temperature and power, so that a cause is next to its effect.
-fn metrics(history: &History, unit: TemperatureUnit) -> Vec<Metric> {
+fn metrics(history: &History, unit: TemperatureUnit, palette: &Palette) -> Vec<Metric> {
   let percent = |value: f32| format!("{value:.0}%");
   let usage = |id, title, symbol, hue, band| {
     Metric::new(id, title, symbol, hue, band).show(Axis::percent(), percent)
   };
   let temperature = |id, title, band| {
     let symbol = Icon::ThermometerLine;
-    Metric::new(id, title, symbol, metric::TEMPERATURE, band).temperature(unit)
+    Metric::new(id, title, symbol, color(metric::TEMPERATURE), band).temperature(unit)
   };
   let power = |id, title, symbol, hue, band| {
     Metric::new(id, title, symbol, hue, band).if_reported(
@@ -689,9 +691,22 @@ fn metrics(history: &History, unit: TemperatureUnit) -> Vec<Metric> {
   };
   let (cpu, card) = (Icon::Cpu, Icon::GraphicsCard);
   let gpu = history.gpu.as_ref();
-  let mut metrics = vec![usage("cpu", Text::CpuUsage, cpu, metric::CPU, &history.cpu)];
-  metrics
-    .extend(gpu.map(|gpu| usage("gpu", Text::GpuUsage, card, metric::GPU, &gpu.usage)));
+  let mut metrics = vec![usage(
+    "cpu",
+    Text::CpuUsage,
+    cpu,
+    palette.load(settings::Load::Cpu),
+    &history.cpu,
+  )];
+  metrics.extend(gpu.map(|gpu| {
+    usage(
+      "gpu",
+      Text::GpuUsage,
+      card,
+      palette.load(settings::Load::Gpu),
+      &gpu.usage,
+    )
+  }));
   metrics.push(temperature(
     "cpu-temperature",
     Text::CpuTemperature,
@@ -705,14 +720,14 @@ fn metrics(history: &History, unit: TemperatureUnit) -> Vec<Metric> {
     "cpu-power",
     Text::CpuPowerHistory,
     cpu,
-    metric::CPU,
+    palette.load(settings::Load::Cpu),
     &watts.cpu,
   ));
   metrics.extend(power(
     "gpu-power",
     Text::GpuPowerHistory,
     card,
-    metric::GPU,
+    palette.load(settings::Load::Gpu),
     &watts.gpu,
   ));
   metrics
@@ -782,7 +797,7 @@ fn activity_card(
             .flex()
             .items_center()
             .gap_1()
-            .child(icon(symbol, px(14.), driver_color(driver)))
+            .child(icon(symbol, px(14.), driver_color(driver, cx)))
             .child(note(t(cx, mainly), cx)),
         ),
     );
@@ -812,14 +827,14 @@ fn activity_card(
     .child(title)
     .child(usage(
       Text::AppCpuUsage,
-      metric::CPU,
+      palette.load(settings::Load::Cpu),
       period.process_cpu_usage,
       cx,
     ))
     .children(threads)
     .child(usage(
       Text::AppGpuUsage,
-      metric::GPU,
+      palette.load(settings::Load::Gpu),
       period.process_gpu_usage,
       cx,
     ))
@@ -872,7 +887,7 @@ fn peaks(
 }
 
 /// The average as a bar, with the peak behind it.
-fn usage(name: Text, hue: u32, usage: MetricSummary, cx: &App) -> Div {
+fn usage(name: Text, color: Hsla, usage: MetricSummary, cx: &App) -> Div {
   let palette = Palette::get(cx);
   let percent = |value: Option<f64>| {
     value.map_or_else(|| format::MISSING.into(), |value| format!("{value:.1}%"))
@@ -886,7 +901,7 @@ fn usage(name: Text, hue: u32, usage: MetricSummary, cx: &App) -> Div {
       .h_full()
       .w(relative(share(value)))
       .rounded_full()
-      .bg(color(hue).opacity(opacity))
+      .bg(color.opacity(opacity))
   };
   div()
     .child(

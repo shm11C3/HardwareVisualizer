@@ -19,7 +19,8 @@ use crate::{
   activity::{Day, Driver, Hours, Rule},
   history::{Band, History},
   i18n::{Text, language, t},
-  theme::{Palette, color, metric},
+  settings::Load,
+  theme::Palette,
   ui::{
     chart::{Axis, Chart, Series},
     icon::{Icon, icon},
@@ -77,10 +78,10 @@ fn picture(icon: IconPixels) -> Option<Arc<RenderImage>> {
   Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
 }
 
-pub fn driver_color(driver: Driver) -> Hsla {
-  color(match driver {
-    Driver::Cpu => metric::CPU,
-    Driver::Gpu => metric::GPU,
+pub fn driver_color(driver: Driver, cx: &App) -> Hsla {
+  Palette::get(cx).load(match driver {
+    Driver::Cpu => Load::Cpu,
+    Driver::Gpu => Load::Gpu,
   })
 }
 
@@ -107,10 +108,14 @@ pub fn timeline(
   });
   let load = load.map(|load| {
     [
-      (Text::CpuUsage, metric::CPU, load.cpu.as_ref().ok()),
+      (
+        Text::CpuUsage,
+        palette.load(Load::Cpu),
+        load.cpu.as_ref().ok(),
+      ),
       (
         Text::GpuUsage,
-        metric::GPU,
+        palette.load(Load::Gpu),
         load.gpu.as_ref().and_then(|gpu| gpu.usage.as_ref().ok()),
       ),
     ]
@@ -118,7 +123,7 @@ pub fn timeline(
   let load = load
     .into_iter()
     .flatten()
-    .filter_map(|(name, hue, band)| Some(load_lane(t(cx, name), hue, band?)));
+    .filter_map(|(name, color, band)| Some(load_lane(t(cx, name), color, band?)));
   let apps = day.names().into_iter().map(|name| {
     let periods = day.periods.iter().filter(|p| p.process_name == name);
     let bars = periods.map(|period| {
@@ -134,7 +139,7 @@ pub fn timeline(
         .w(relative(hours.share(period.end) - left))
         .min_w(px(4.))
         .rounded(px(3.))
-        .bg(driver_color(Driver::of(period, rule)))
+        .bg(driver_color(Driver::of(period, rule), cx))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
     });
     let label = div()
@@ -169,7 +174,12 @@ pub fn timeline(
       .flex()
       .items_center()
       .gap_2()
-      .child(div().size(px(10.)).rounded(px(2.)).bg(driver_color(driver)))
+      .child(
+        div()
+          .size(px(10.))
+          .rounded(px(2.))
+          .bg(driver_color(driver, cx)),
+      )
       .child(note(t(cx, name), cx))
   });
   card(cx)
@@ -203,8 +213,8 @@ pub fn timeline(
     .child(div().flex().gap_4().mt_2().children(legend))
 }
 
-fn load_lane(name: &'static str, hue: u32, band: &Band) -> Div {
-  let line = Series::line(color(hue), band.average.clone()).area();
+fn load_lane(name: &'static str, color: Hsla, band: &Band) -> Div {
+  let line = Series::line(color, band.average.clone()).area();
   let chart = Chart::new(vec![line], Axis::percent()).plain();
   let label = div().truncate().child(name);
   lane(label, LOAD_HEIGHT)
@@ -226,7 +236,26 @@ fn track() -> Div {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
+
   use super::*;
+  use crate::{settings::Settings, theme::color, views::tests::Interface};
+
+  #[gpui::test]
+  fn a_chosen_line_color_marks_what_kept_that_part_busy(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    let gpu = app.window.update(|_, cx| driver_color(Driver::Gpu, cx));
+    app.window.update(|_, cx| {
+      Settings::update(cx, |values| {
+        values.line_graph_color.set(Load::Cpu, [1, 2, 3]);
+      });
+    });
+    app.settle();
+    let colors = app
+      .window
+      .update(|_, cx| [Driver::Cpu, Driver::Gpu].map(|driver| driver_color(driver, cx)));
+    assert_eq!(colors, [color(0x010203ff), gpu]);
+  }
 
   #[test]
   fn an_icon_is_drawn_in_its_own_colors() {
