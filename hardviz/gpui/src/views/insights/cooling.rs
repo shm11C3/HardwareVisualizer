@@ -32,7 +32,10 @@ use crate::{
   live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
-  ui::parts::{card, load_failure, note, placeholder, segmented, skeleton},
+  ui::{
+    label::heading_label,
+    parts::{card, load_failure, note, placeholder, segmented, skeleton},
+  },
   view_state::ViewState,
 };
 
@@ -360,7 +363,7 @@ fn observation(cooling: &Cooling, cx: &App) -> impl IntoElement {
           div()
             .mt_1()
             .text_size(px(14.))
-            .child(t(cx, Text::CoolingChecks)),
+            .child(heading_label(t(cx, Text::CoolingChecks), 3)),
         )
         .children(checks.map(|check| note(format!("• {}", t(cx, check)), cx)))
         .child(note(t(cx, Text::CoolingDisclaimer), cx).max_w(relative(1.)))

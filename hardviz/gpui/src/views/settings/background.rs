@@ -18,7 +18,7 @@ use crate::{
   pictures::{self, Failure, Picture, Pictures},
   settings::{ImageOpacity, Settings},
   theme::Palette,
-  ui::parts::note,
+  ui::{label::named, parts::note},
 };
 
 const TILE: f32 = 80.;
@@ -177,7 +177,7 @@ impl Render for BackgroundSettings {
       chosen.is_none(),
       cx,
     )
-    .child(note(t(cx, Text::NoPicture), cx));
+    .child(named(note(t(cx, Text::NoPicture), cx)));
     // The chosen picture can be gone from the folder.
     let tiles = (chosen.is_some() || !pictures.list.is_empty()).then(|| {
       let list = pictures.list.iter().enumerate();

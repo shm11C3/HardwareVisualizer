@@ -788,11 +788,11 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
         points: data.points,
         span: data.span,
       }))
-      .child(facts_line(cx).children(data.facts))
+      .child(facts_line(cx).children(data.facts.into_iter().map(label)))
       .children(
         data
           .limit
-          .map(|limit| facts_line(cx).child(div().w_full().child(limit))),
+          .map(|limit| facts_line(cx).child(div().w_full().child(label(limit)))),
       )
       .children(data.note.map(|text| note(t(cx, text), cx))),
   )

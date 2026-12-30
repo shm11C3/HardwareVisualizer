@@ -358,6 +358,18 @@ fn decode_sockaddr_in6(slice: &[u8]) -> Ipv6Addr {
   Ipv6Addr::from(sin6.sin6_addr.s6_addr)
 }
 
+/// The routing table keeps the interface index in the second 16 bits of a
+/// link-local address, which are zero in the address itself. `netstat` removes it
+/// the same way.
+fn without_embedded_scope(ip: Ipv6Addr) -> Ipv6Addr {
+  if !ip.is_unicast_link_local() {
+    return ip;
+  }
+  let mut segments = ip.segments();
+  segments[1] = 0;
+  Ipv6Addr::from(segments)
+}
+
 ///
 /// Parses default IPv4 gateways from a `PF_ROUTE` dump.
 ///
@@ -514,7 +526,7 @@ fn parse_default_gateways_from_route_dump_v6(buf: &[u8], out: &mut GatewayV6ByIf
         if bit == libc::RTA_DST {
           dst = Some(ip);
         } else if bit == libc::RTA_GATEWAY {
-          gw = Some(ip);
+          gw = Some(without_embedded_scope(ip));
         }
       }
 
@@ -707,11 +719,13 @@ mod tests {
       dst.sin6_family = libc::AF_INET6 as u8;
       dst.sin6_addr.s6_addr = Ipv6Addr::UNSPECIFIED.octets();
 
+      // As the kernel reports it: with the interface index in the address.
+      let embedded = Ipv6Addr::new(0xfe80, 9, 0, 0, 0, 0, 0, 1);
       let gw_ip = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
       let mut gw: libc::sockaddr_in6 = std::mem::zeroed();
       gw.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
       gw.sin6_family = libc::AF_INET6 as u8;
-      gw.sin6_addr.s6_addr = gw_ip.octets();
+      gw.sin6_addr.s6_addr = embedded.octets();
 
       let mut nm: libc::sockaddr_in6 = std::mem::zeroed();
       nm.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
@@ -756,6 +770,20 @@ mod tests {
       parse_default_gateways_from_route_dump_v6(&bytes, &mut out);
 
       assert_eq!(out.get(&9).unwrap(), &vec![gw_ip]);
+    }
+  }
+
+  #[test]
+  /// Only a link-local address holds the index of its interface.
+  fn the_interface_index_is_removed_from_link_local_addresses_only() {
+    for (reported, address) in [
+      ("fe80:e::1234:5678:9abc:def0", "fe80::1234:5678:9abc:def0"),
+      ("fe80::1", "fe80::1"),
+      ("2001:db8:e::1", "2001:db8:e::1"),
+      ("fd00:e::1", "fd00:e::1"),
+    ] {
+      let reported: Ipv6Addr = reported.parse().unwrap();
+      assert_eq!(without_embedded_scope(reported).to_string(), address);
     }
   }
 

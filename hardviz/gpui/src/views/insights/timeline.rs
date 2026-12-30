@@ -24,6 +24,7 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     icon::{Icon, icon},
+    label::label,
     parts::{card, note, numeric},
   },
 };
@@ -150,7 +151,7 @@ pub fn timeline(
       .gap_2()
       .min_w_0()
       .child(icons.show(name, 16., cx))
-      .child(div().truncate().child(name.to_owned()));
+      .child(div().truncate().child(label(name.to_owned())));
     lane(label, LANE_HEIGHT).child(track().children(bars.collect::<Vec<_>>()))
   });
   let labels = ticks.iter().map(|tick| {
@@ -218,8 +219,8 @@ pub fn timeline(
 fn load_lane(name: &'static str, color: Hsla, band: &Band) -> Div {
   let line = Series::line(color, band.average.clone()).area();
   let chart = Chart::new(vec![line], Axis::percent()).plain();
-  let label = div().truncate().child(name);
-  lane(label, LOAD_HEIGHT)
+  let name = div().truncate().child(label(name));
+  lane(name, LOAD_HEIGHT)
     .mb_1()
     .child(track().flex().child(chart))
 }

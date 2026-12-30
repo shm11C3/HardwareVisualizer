@@ -31,6 +31,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::label,
     layout::columns,
     panel::panel_heading,
     parts::{card, expander, note, numeric, pill, skeleton},
@@ -410,7 +411,7 @@ fn rows(
     .grid()
     .grid_cols(columns(width, minimum))
     .gap_x_6()
-    .children(rows.into_iter().map(|(label, value)| {
+    .children(rows.into_iter().map(|(name, value)| {
       div()
         .flex()
         .justify_between()
@@ -423,7 +424,7 @@ fn rows(
           div()
             .truncate()
             .text_color(palette.muted_foreground)
-            .child(label),
+            .child(label(name)),
         )
         .child(numeric(value).flex_none())
     }))
