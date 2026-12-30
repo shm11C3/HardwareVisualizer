@@ -33,6 +33,7 @@ mod plural;
 mod report;
 mod sensor_setup;
 mod settings;
+mod storage_history;
 mod theme;
 mod transparency;
 mod tray;

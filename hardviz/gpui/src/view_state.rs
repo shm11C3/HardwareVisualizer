@@ -11,6 +11,7 @@ use crate::{
   document::{self, or_default},
   history::Period,
   panels,
+  storage_history::HealthPeriod,
   views::{
     insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
     sensors::Group, shell::Screen,
@@ -44,6 +45,11 @@ pub struct ViewState {
   pub activity_gpu: Option<String>,
   #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
   pub cooling_period: CoolingPeriod,
+  /// Core's id of the drive that is open on the Storage tab.
+  #[serde(rename = "selectedStorageDeviceId", deserialize_with = "or_default")]
+  pub selected_drive: Option<String>,
+  #[serde(rename = "storageInsightPeriod", deserialize_with = "or_default")]
+  pub health_period: HealthPeriod,
   #[serde(rename = "storageCapacityPeriod", deserialize_with = "or_default")]
   pub capacity_period: CapacityPeriod,
   /// Shows the load of each logical processor over the last minute.

@@ -2,11 +2,11 @@
 
 use chrono::NaiveDateTime;
 use gpui::{
-  AnyElement, Context, Div, IntoElement, ParentElement, Render, Role, SharedString,
-  Styled, Task, Window, div, prelude::*, px,
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render, Role,
+  SharedString, Styled, Task, Window, div, prelude::*, px,
 };
 
-use super::column;
+use super::{column, drives::DrivesView};
 use crate::{
   backend::Backend,
   format,
@@ -31,6 +31,7 @@ const CHART_HEIGHT: f32 = 210.;
 const TWO_COLUMNS: f32 = 860.;
 
 pub struct StorageView {
+  drives: Entity<DrivesView>,
   capacity: Loadable<VolumeCapacity>,
   /// The same time on every chart.
   hover: Option<usize>,
@@ -38,8 +39,9 @@ pub struct StorageView {
 }
 
 impl StorageView {
-  pub fn new(_: &mut Context<Self>) -> Self {
+  pub fn new(cx: &mut Context<Self>) -> Self {
     Self {
+      drives: cx.new(DrivesView::new),
       capacity: Loadable::Loading,
       hover: None,
       reading: None,
@@ -47,6 +49,9 @@ impl StorageView {
   }
 
   pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    self
+      .drives
+      .update(cx, |drives, cx| drives.set_visible(visible, cx));
     if visible {
       self.read(cx);
     } else {
@@ -260,33 +265,8 @@ impl StorageView {
         }
       });
 
-    let legend = has_projection.then(|| {
-      let dot = |size: f32| {
-        div()
-          .flex_none()
-          .size(px(size))
-          .rounded_full()
-          .bg(palette.muted_foreground)
-      };
-      let entry = |symbol: Div, text: Text| {
-        div()
-          .flex()
-          .items_center()
-          .gap_1p5()
-          .child(symbol)
-          .child(note(t(cx, text), cx))
-      };
-      let dots = div().flex().gap(px(3.)).children((0..3).map(|_| dot(2.)));
-      div()
-        .flex()
-        .flex_wrap()
-        .gap_x_4()
-        .mt_1()
-        .child(entry(dots, Text::Projection))
-        .when(volume.fills_up, |legend| {
-          legend.child(entry(dot(7.), Text::VolumeFull))
-        })
-    });
+    let limit = volume.fills_up.then_some(Text::VolumeFull);
+    let legend = has_projection.then(|| projection_legend(limit, cx));
 
     card(cx)
       .min_w_0()
@@ -363,8 +343,34 @@ impl StorageView {
       )
       .into_any_element(),
     };
-    vec![self.header(cx).into_any_element(), body]
+    vec![
+      self.drives.clone().into_any_element(),
+      self.header(cx).mt_3().into_any_element(),
+      body,
+    ]
   }
+}
+
+/// What the dotted line is, and the dot at its end if there is one.
+pub(super) fn projection_legend(limit: Option<Text>, cx: &App) -> Div {
+  let color = Palette::get(cx).muted_foreground;
+  let dot = |size: f32| div().flex_none().size(px(size)).rounded_full().bg(color);
+  let entry = |symbol: Div, text: Text| {
+    div()
+      .flex()
+      .items_center()
+      .gap_1p5()
+      .child(symbol)
+      .child(note(t(cx, text), cx))
+  };
+  let dots = div().flex().gap(px(3.)).children((0..3).map(|_| dot(2.)));
+  div()
+    .flex()
+    .flex_wrap()
+    .gap_x_4()
+    .mt_1()
+    .child(entry(dots, Text::Projection))
+    .children(limit.map(|text| entry(dot(7.), text)))
 }
 
 /// A day of records has no time of its own.
