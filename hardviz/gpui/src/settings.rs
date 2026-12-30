@@ -157,6 +157,38 @@ impl Default for Lines<PowerPart> {
   }
 }
 
+/// Pixels around the graphs of Monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GraphMargin(u32);
+
+impl Default for GraphMargin {
+  fn default() -> Self {
+    Self(32)
+  }
+}
+
+impl GraphMargin {
+  const STEP: u32 = 8;
+  /// As in 1.x.
+  const LARGEST: u32 = 200;
+
+  pub fn pixels(self) -> u32 {
+    self.0.min(Self::LARGEST)
+  }
+
+  /// `None` when there is no margin left.
+  pub fn smaller(self) -> Option<Self> {
+    let pixels = self.pixels();
+    (pixels > 0).then(|| Self(pixels.saturating_sub(Self::STEP)))
+  }
+
+  pub fn larger(self) -> Option<Self> {
+    let pixels = self.pixels();
+    (pixels < Self::LARGEST).then(|| Self((pixels + Self::STEP).min(Self::LARGEST)))
+  }
+}
+
 /// How a line gets from one reading to the next. The fourth style of 1.x drew a
 /// short peak too low, so it reads as the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +306,8 @@ pub struct Values {
   #[serde(deserialize_with = "or_default")]
   pub line_graph_mix: bool,
   #[serde(deserialize_with = "or_default")]
+  pub graph_margin_px: GraphMargin,
+  #[serde(deserialize_with = "or_default")]
   pub display_targets: Lines<Load>,
   #[serde(deserialize_with = "or_default")]
   pub power_display_targets: Lines<PowerPart>,
@@ -340,6 +374,7 @@ impl Default for Values {
       line_graph_fill: true,
       line_graph_type: LineStyle::default(),
       line_graph_mix: true,
+      graph_margin_px: GraphMargin::default(),
       display_targets: Lines::default(),
       power_display_targets: Lines::default(),
       tray_widget: WidgetSettings::default(),
@@ -526,6 +561,17 @@ mod tests {
     );
     colors.set(Load::Cpu, [1, 2, 3]);
     assert_eq!(colors.chosen(Load::Cpu), Some([1, 2, 3]));
+  }
+
+  #[test]
+  fn the_margin_moves_in_steps_between_none_and_the_largest_of_1_x() {
+    let margin = GraphMargin(5);
+    assert_eq!(margin.smaller(), Some(GraphMargin(0)));
+    assert_eq!(GraphMargin(0).smaller(), None);
+    assert_eq!(GraphMargin(195).larger(), Some(GraphMargin(200)));
+    assert_eq!(GraphMargin(200).larger(), None);
+    assert_eq!(GraphMargin(900).pixels(), 200);
+    assert_eq!(GraphMargin(900).smaller(), Some(GraphMargin(192)));
   }
 
   #[test]

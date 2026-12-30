@@ -225,6 +225,65 @@ fn the_process_list_fills_the_window_until_escape(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn monitor_shows_only_the_graphs_and_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.activate("Tab", "Monitor");
+  assert_eq!(panels(&mut app), ["usage"]);
+  assert_eq!(app.names("Meter").len(), 0);
+  app.activate("Button", "Power draw");
+  assert_eq!(panels(&mut app), ["usage", "power"]);
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert_eq!(panels(&mut app), ["usage", "power"]);
+  app.activate("Tab", "Panels");
+  assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn the_options_of_monitor_are_on_the_graph(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Tab", "Monitor");
+  let values = |app: &mut Interface| {
+    let values = |cx: &mut gpui::App| {
+      let values = Settings::get(cx).values();
+      (values.line_graph_mix, values.graph_margin_px.pixels())
+    };
+    app.window.update(|_, cx| values(cx))
+  };
+  assert_eq!(values(&mut app), (true, 32));
+  app.activate("Tab", "Separate");
+  app.activate("Button", "More margin");
+  assert_eq!(values(&mut app), (false, 40));
+
+  assert!(app.get("Button", "RAM").is("toggled"));
+  app.activate("Button", "RAM");
+  assert!(!app.get("Button", "RAM").is("toggled"));
+}
+
+/// Someone who chose Monitor for a small window gets its graph, not the rows.
+#[gpui::test]
+fn monitor_stays_in_a_small_window(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Tab", "Monitor");
+  app.resize(size(px(400.), px(300.)));
+  assert_eq!(panels(&mut app), ["usage"]);
+  assert!(app.find("Tab", "Separate").is_none());
+
+  // Its number of bytes in use goes on as well.
+  let live = app.window.update(|_, cx| main_window::live(cx));
+  app
+    .window
+    .update(|_, cx| live.update(cx, |live, _| live.memory_bytes = None));
+  app.pause(Duration::from_secs(4));
+  let bytes = app.window.update(|_, cx| live.read(cx).memory_bytes);
+  assert!(bytes.is_some());
+}
+
+#[gpui::test]
 fn escape_works_after_the_focused_row_was_scrolled_away(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.resize(size(px(1_000.), px(520.)));

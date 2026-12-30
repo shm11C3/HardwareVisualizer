@@ -9,8 +9,8 @@ const MENU_CLOSED: f32 = 64.;
 const MENU_OPEN: f32 = 232.;
 /// Below this window width the menu shows only its icons.
 const MENU_MAY_OPEN: f32 = 960.;
-/// Left and right padding of a screen.
-const PADDING: f32 = 64.;
+/// Left and right of a screen.
+pub const SCREEN_PADDING: f32 = 32.;
 
 /// Below either of these the live screen shows only the readings.
 const COMPACT_WIDTH: f32 = 480.;
@@ -56,7 +56,10 @@ pub fn menu_width(window: &Window, cx: &App) -> Pixels {
 pub fn content_width(window: &Window, cx: &App) -> f32 {
   let window_size = window.viewport_size();
   let margin = burn_in::margin(Settings::get(cx).values(), window_size);
-  window_size.width.as_f32() - 2. * margin - menu_width(window, cx).as_f32() - PADDING
+  window_size.width.as_f32()
+    - 2. * margin
+    - menu_width(window, cx).as_f32()
+    - 2. * SCREEN_PADDING
 }
 
 /// How many equal columns of at least `minimum` fit.

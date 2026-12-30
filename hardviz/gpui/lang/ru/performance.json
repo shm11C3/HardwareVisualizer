@@ -1,4 +1,10 @@
 {
+  "monitor": "Монитор",
+  "oneGraph": "Один график",
+  "separateGraphs": "Отдельно",
+  "graphMargin": "Отступ",
+  "lessMargin": "Уменьшить отступ",
+  "moreMargin": "Увеличить отступ",
   "panels": "Панели",
   "panelsWithNew": "Панели, новые: {{names}}",
   "new": "Новая",

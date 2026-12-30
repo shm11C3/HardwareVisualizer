@@ -61,6 +61,8 @@ icons! {
   Sliders => "sliders-horizontal";
   Enlarge => "arrows-out";
   Shrink => "arrows-in";
+  Plus => "plus";
+  Minus => "minus";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {
