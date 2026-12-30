@@ -208,6 +208,8 @@ the one of the fastest core and not an average
 - Without a trustworthy source there is no clock. The card never falls back to the
   static value.
 
+This was not implemented when it was recorded. The issue above tracks the work.
+
 ## Revision: the sheet shows every drive at once in v2.0.0
 
 Reason: 1.x shows the health of one drive at a time, so a drive in a worse state can be

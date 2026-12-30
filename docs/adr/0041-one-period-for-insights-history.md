@@ -34,7 +34,8 @@ times on several tabs.
 6. **One chart can be shown large** (decided by the maintainer on 2026-12-30 in
    [#3302](https://github.com/shm11C3/HardwareVisualizer/issues/3302)). There the plain
    wheel zooms and moves in time, and holding a button keeps moving, as in 1.x. The
-   chart uses the same period, so closing it keeps the place.
+   chart uses the same period, so closing it keeps the place. This was not implemented
+   when it was recorded; the issue tracks the work.
 
 These parts are choices of the implementation and can change without a new record:
 the list of presets, the shortest period of ten minutes, and that the plain wheel
