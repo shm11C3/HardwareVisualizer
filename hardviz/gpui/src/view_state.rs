@@ -20,6 +20,9 @@ pub struct ViewState {
   /// Core's id of the GPU the live screen shows.
   #[serde(rename = "selectedGpuId", deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  /// Shows the load of each logical processor over the last minute.
+  #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
+  pub core_graphs: bool,
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,

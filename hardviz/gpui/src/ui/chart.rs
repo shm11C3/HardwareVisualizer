@@ -145,6 +145,7 @@ pub struct Chart {
   hover: Option<usize>,
   selection: Option<(usize, usize)>,
   marks: Vec<usize>,
+  plain: bool,
   on_event: Option<Handler>,
 }
 
@@ -158,12 +159,19 @@ impl Chart {
       hover: None,
       selection: None,
       marks: Vec::new(),
+      plain: false,
       on_event: None,
     }
   }
 
   pub fn span(mut self, span: Span) -> Self {
     self.span = Some(span);
+    self
+  }
+
+  /// Leaves out every label and the room for them.
+  pub fn plain(mut self) -> Self {
+    self.plain = true;
     self
   }
 
@@ -278,15 +286,28 @@ fn mark_rows(places: &[f32]) -> Vec<usize> {
 impl RenderOnce for Chart {
   fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
     let interactive = self.on_event.is_some();
+    let plain = self.plain;
+    let area = move |bounds| if plain { bounds } else { plot_area(bounds) };
     canvas(
       move |bounds, window, _| {
-        let plot = plot_area(bounds);
+        let plot = area(bounds);
         interactive.then(|| window.insert_hitbox(plot, HitboxBehavior::Normal))
       },
-      move |bounds, hitbox, window, cx| self.paint(plot_area(bounds), hitbox, window, cx),
+      move |bounds, hitbox, window, cx| {
+        let plot = area(bounds);
+        // Drawing curves costs the same where nobody can see them.
+        if is_in_view(bounds, window) {
+          self.draw(plot, window, cx);
+        }
+        self.listen(plot, hitbox, window);
+      },
     )
     .size_full()
   }
+}
+
+fn is_in_view(bounds: Bounds<Pixels>, window: &Window) -> bool {
+  window.content_mask().bounds.intersects(&bounds)
 }
 
 /// The chart without its label gutters.
@@ -305,13 +326,16 @@ impl Chart {
     self.series.first().map_or(0, |series| series.points.len())
   }
 
-  fn paint(
-    self,
-    plot: Bounds<Pixels>,
-    hitbox: Option<Hitbox>,
-    window: &mut Window,
-    cx: &mut App,
-  ) {
+  fn listen(self, plot: Bounds<Pixels>, hitbox: Option<Hitbox>, window: &mut Window) {
+    let count = self.count();
+    let span = self.span.unwrap_or(Span::all(count));
+    if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
+      window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
+      listen(plot, span, count, hitbox, handler, window);
+    }
+  }
+
+  fn draw(&self, plot: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let palette = Palette::get(cx);
     let count = self.count();
     let span = self.span.unwrap_or(Span::all(count));
@@ -323,6 +347,9 @@ impl Chart {
       let line =
         Bounds::new(point(plot.left(), y(*value)), size(plot.size.width, px(1.)));
       window.paint_quad(fill(line, palette.muted_foreground.opacity(0.18)));
+      if self.plain {
+        continue;
+      }
       let at = point(plot.left() - px(6.), y(*value) - px(7.));
       paint_label(label, at, Align::Right, plot, window, cx);
     }
@@ -373,11 +400,6 @@ impl Chart {
         }
       },
     );
-
-    if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
-      window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
-      listen(plot, span, count, hitbox, handler, window);
-    }
   }
 }
 
@@ -599,6 +621,9 @@ impl RenderOnce for Sparkline {
     canvas(
       |_, _, _| (),
       move |bounds, _, window, _| {
+        if !is_in_view(bounds, window) {
+          return;
+        }
         let line = Bounds::new(
           point(bounds.left(), bounds.bottom() - px(1.)),
           size(bounds.size.width, px(1.)),

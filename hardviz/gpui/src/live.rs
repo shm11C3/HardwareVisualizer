@@ -3,7 +3,7 @@
 use std::{
   collections::{HashSet, VecDeque},
   sync::Arc,
-  time::{Duration, Instant},
+  time::{Duration, Instant, SystemTime},
 };
 
 use gpui::{Context, EventEmitter, Task};
@@ -24,7 +24,10 @@ use crate::{
 pub const WINDOW: usize = 60;
 /// Samples kept: those across the chart, and those still outside its edges while
 /// it moves.
-const KEPT: usize = WINDOW + 3;
+pub const KEPT: usize = WINDOW + 3;
+/// From this time between two samples the charts show a gap. A sample is often a
+/// little late, which is none.
+const GAP: Duration = Duration::from_secs(3);
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
 const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
@@ -43,6 +46,10 @@ impl Ring {
     self.0.push_back(value);
   }
 
+  pub fn latest(&self) -> Option<f32> {
+    self.0.back().copied().flatten()
+  }
+
   /// Always the same length, so the newest sample has the same place from the
   /// first second.
   pub fn points(&self) -> Vec<Option<f32>> {
@@ -50,6 +57,16 @@ impl Ring {
       .chain(self.0.iter().copied())
       .collect()
   }
+}
+
+/// Samples missing between two of them, which are one second apart. Uses the clock
+/// time, because on some systems `Instant` stands still while the PC sleeps.
+fn missing_samples(previous: SystemTime, now: SystemTime) -> usize {
+  let passed = now.duration_since(previous).unwrap_or_default();
+  if passed < GAP {
+    return 0;
+  }
+  (passed.as_secs() as usize - 1).min(KEPT)
 }
 
 /// Moves the live charts to the left at a constant speed, one sample per second.
@@ -153,6 +170,8 @@ pub struct Live {
   pub latest: Option<Arc<MetricsSnapshot>>,
   pub cpu: Ring,
   pub memory: Ring,
+  /// One per logical processor.
+  pub cores: Vec<Ring>,
   pub gpus: Vec<Gpu>,
   pub slide: Slide,
   selected_gpu: Option<String>,
@@ -174,10 +193,14 @@ impl Live {
     cx: &mut Context<Self>,
   ) -> Self {
     let snapshots = cx.spawn(async move |this, cx| {
+      let mut previous = SystemTime::now();
       loop {
         match receiver.recv().await {
           Ok(snapshot) => {
             let applied = this.update(cx, |live, cx| {
+              let now = SystemTime::now();
+              live.skip(missing_samples(previous, now));
+              previous = now;
               live.apply(snapshot);
               live.slide.advance(Instant::now());
               cx.notify();
@@ -203,6 +226,7 @@ impl Live {
       latest: None,
       cpu: Ring::default(),
       memory: Ring::default(),
+      cores: Vec::new(),
       gpus: Vec::new(),
       slide: Slide::new(Instant::now()),
       selected_gpu: None,
@@ -214,9 +238,26 @@ impl Live {
     }
   }
 
+  /// Leaves room for samples that never came, for example while the PC slept.
+  /// Without it, readings from before would look seconds old.
+  fn skip(&mut self, samples: usize) {
+    let rings = [&mut self.cpu, &mut self.memory]
+      .into_iter()
+      .chain(&mut self.cores)
+      .chain(self.gpus.iter_mut().map(|gpu| &mut gpu.usage));
+    for ring in rings {
+      (0..samples).for_each(|_| ring.push(None));
+    }
+  }
+
   fn apply(&mut self, snapshot: Arc<MetricsSnapshot>) {
     self.cpu.push(Some(snapshot.cpu_usage));
     self.memory.push(Some(snapshot.memory_usage));
+    let cores = &snapshot.processors_usage;
+    self.cores.resize_with(cores.len(), Ring::default);
+    for (ring, usage) in self.cores.iter_mut().zip(cores) {
+      ring.push(Some(*usage));
+    }
     for gpu in &mut self.gpus {
       match snapshot.gpus.iter().find(|m| m.gpu_id == gpu.latest.gpu_id) {
         Some(metric) => {
@@ -548,6 +589,28 @@ mod tests {
     assert_eq!(ring.points()[KEPT - 1], Some(99.));
     ring.push(None);
     assert_eq!(ring.points()[KEPT - 1], None);
+  }
+
+  #[test]
+  fn time_without_samples_becomes_a_gap() {
+    let start = SystemTime::now();
+    let after =
+      |seconds| missing_samples(start, start + Duration::from_secs_f32(seconds));
+    assert_eq!([after(0.), after(1.), after(2.9)], [0, 0, 0]);
+    assert_eq!(after(5.2), 4);
+    assert_eq!(after(36_000.), KEPT);
+    // The clock was set back.
+    assert_eq!(missing_samples(start + Duration::from_secs(60), start), 0);
+
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("a", Some(50.))]));
+    live.skip(4);
+    live.apply(snapshot(vec![gpu("a", Some(60.))]));
+    for ring in [&live.cpu, &live.memory, &live.gpus[0].usage] {
+      let points = ring.points();
+      assert!(points[KEPT - 1].is_some() && points[KEPT - 6].is_some());
+      assert_eq!(points[KEPT - 5..KEPT - 1], [None; 4]);
+    }
   }
 
   #[test]
