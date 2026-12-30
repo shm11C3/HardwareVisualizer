@@ -13,6 +13,7 @@ use gpui_component::{
 };
 
 use crate::{
+  autostart,
   backend::Backend,
   i18n::{Language, Text, message, t},
   settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
@@ -34,24 +35,68 @@ pub struct SettingsView {
   has_tray: bool,
   /// Where a dragged reading would land. Saved only when it is dropped.
   landing: Option<(Metric, usize)>,
+  /// Whether the system starts the app. `None` when that cannot be read.
+  autostart: Option<bool>,
+  autostart_failed: bool,
+  /// Whether changing it takes administrator rights.
+  autostart_locked: bool,
 }
 
 impl SettingsView {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     Self::check_tray(cx);
-    // The user may have turned on tray icons in the meantime.
-    cx.observe_window_activation(window, |_, window, cx| {
+    // Both can be changed in the system in the meantime.
+    cx.observe_window_activation(window, |view, window, cx| {
       if window.is_window_active() {
         Self::check_tray(cx);
+        view.read_autostart(cx);
       }
     })
     .detach();
-    Self {
+    let mut view = Self {
       retention_choices: retention_choices(Settings::get(cx).values().retention()),
       has_tray: true,
       landing: None,
+      autostart: Some(false),
+      autostart_failed: false,
+      autostart_locked: false,
+    };
+    view.read_autostart(cx);
+    view
+  }
+
+  /// A demo leaves the system alone.
+  fn read_autostart(&mut self, cx: &mut Context<Self>) {
+    if Backend::get(cx).is_demo() {
+      return;
     }
+    let read = autostart::is_enabled();
+    if let Err(error) = &read {
+      tracing::warn!(%error, "could not read whether the system starts the app");
+    }
+    let read = read.ok();
+    let is_locked = autostart::is_locked();
+    if self.autostart != read || self.autostart_locked != is_locked {
+      self.autostart_locked = is_locked;
+      self.autostart = read;
+      self.autostart_failed = read.is_none();
+      cx.notify();
+    }
+  }
+
+  fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    if Backend::get(cx).is_demo() {
+      self.autostart = Some(enabled);
+    } else {
+      let changed = autostart::set(enabled);
+      if let Err(error) = &changed {
+        tracing::error!(%error, "could not change whether the system starts the app");
+      }
+      self.read_autostart(cx);
+      self.autostart_failed = changed.is_err();
+    }
+    cx.notify();
   }
 
   /// Which readings the tray shows, their order and how often they change.
@@ -216,10 +261,12 @@ fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> 
       div()
         .flex()
         .flex_col()
+        .flex_1()
+        .min_w(px(240.))
         .child(div().text_size(px(15.)).child(t(cx, label)))
         .children(hint.map(|hint| note(t(cx, hint), cx))),
     )
-    .child(control)
+    .child(div().flex_none().child(control))
 }
 
 /// The reading under the pointer while it is dragged.
@@ -290,6 +337,24 @@ impl Render for SettingsView {
         }
       },
     );
+
+    let autostart = Switch::new("autostart")
+      .accessibility_label(t(cx, Text::Autostart))
+      .checked(self.autostart == Some(true))
+      .disabled(self.autostart.is_none() || self.autostart_locked)
+      .on_click(cx.listener(|view, enabled, _, cx| view.set_autostart(*enabled, cx)));
+    let autostart_hint = if self.autostart_locked {
+      Text::AutostartForAllUsers
+    } else if self.has_tray {
+      Text::AutostartHint
+    } else {
+      Text::AutostartWithoutTray
+    };
+    let autostart_problem = self.autostart_failed.then(|| {
+      note(t(cx, Text::AutostartFailed), cx)
+        .pb_4()
+        .text_color(Palette::get(cx).danger)
+    });
 
     let close_to_tray = Switch::new("close-to-tray")
       .accessibility_label(t(cx, Text::CloseToTray))
@@ -370,6 +435,8 @@ impl Render for SettingsView {
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::ColorMode, None, theme, cx))
           .child(row(Text::TemperatureUnit, None, unit, cx))
+          .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
+          .children(autostart_problem)
           .child(row(
             Text::CloseToTray,
             Some(close_to_tray_hint),

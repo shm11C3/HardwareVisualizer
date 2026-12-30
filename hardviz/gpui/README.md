@@ -69,6 +69,10 @@ quitting" in Settings decides. In the background only the window is gone: record
 icon in the tray or the menu bar opens the window again. Starting the app again does so too, and so
 does the Dock icon on macOS.
 
+"Start when you sign in" in Settings registers the app under the entry that 1.x uses, with
+`--autostart`. The app then starts in the tray, whatever "Close to tray" says, and opens its window only
+when the desktop shows no tray icons. An entry from 1.x gets the argument at the next start.
+
 On Linux the desktop has to show tray icons, for which GNOME needs an extension. Without one, closing
 the window quits the app.
 
@@ -106,6 +110,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 
 ## Layout
 
+- `src/autostart.rs`: starting with the system.
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.

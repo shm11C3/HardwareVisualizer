@@ -3632,6 +3632,7 @@ dependencies = [
 name = "hardviz-gpui"
 version = "0.1.0"
 dependencies = [
+ "auto-launch",
  "chrono",
  "gpui",
  "gpui-component",
@@ -3655,6 +3656,7 @@ dependencies = [
  "tray-icon 0.29.0",
  "unic-langid",
  "windows 0.101.0",
+ "windows-registry",
  "zbus 6.8.0",
 ]
 

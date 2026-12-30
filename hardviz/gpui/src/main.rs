@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
+mod autostart;
 mod backend;
 mod crash;
 mod document;
@@ -164,6 +165,9 @@ fn start(
     std::fs::create_dir_all(folder).map_err(|e| at(folder, &e))?;
   }
   let lock = lock(&folders.data, LOCK_WAIT)?;
+  if options.data_directory.is_none() {
+    autostart::take_over();
+  }
   let mut settings = Settings::load(settings_file);
   let (backend, receiver) =
     Backend::machine(runtime.clone(), &folders.data, &mut settings);
@@ -239,6 +243,9 @@ fn main() -> Result<(), String> {
     show_problem(true, details.unwrap_or_default(), arguments, None);
     return WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err);
   }
+  let by_system = arguments.iter().any(|argument| argument == autostart::FLAG);
+  // Starting again after a crash is up to the user, who then expects a window.
+  arguments.retain(|argument| argument != autostart::FLAG);
   crash::watch_this_thread(arguments.clone());
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -256,7 +263,7 @@ fn main() -> Result<(), String> {
   // For a mistake in the arguments, which name the folder of the log file.
   logging::init(None);
   match started {
-    Ok(Start::Ready(started)) => run(started, shown_again),
+    Ok(Start::Ready(started)) => run(started, by_system, shown_again),
     Ok(Start::HandedOver) => {}
     Ok(Start::Unconverted(settings)) => {
       tracing::warn!("the history is still SQLite");
@@ -271,7 +278,7 @@ fn main() -> Result<(), String> {
   WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err)
 }
 
-fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
+fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<()>>) {
   let Started {
     backend,
     settings,
@@ -300,7 +307,7 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let requests = tray::create(&live, cx);
-    main_window::start(live, shown_again, requests, cx);
+    main_window::start(live, by_system, shown_again, requests, cx);
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();

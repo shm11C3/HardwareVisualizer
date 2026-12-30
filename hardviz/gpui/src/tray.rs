@@ -230,6 +230,21 @@ pub fn remove(cx: &mut App) {
   }
 }
 
+/// Whether the taskbar has the icon, asking for it again if not. A busy taskbar
+/// refuses it, as after signing in, and `tray-icon` neither tells nor retries.
+#[cfg(windows)]
+pub fn insist(cx: &mut App) -> bool {
+  let tray = cx.try_global::<Tray>();
+  if tray.is_some_and(|tray| tray.icon.rect().is_some()) {
+    return true;
+  }
+  tracing::info!("the taskbar did not take the icon");
+  if let Ok(tray) = build(cx) {
+    cx.set_global(tray);
+  }
+  false
+}
+
 /// Whether the user can see the icon, and so get back to an app without a window.
 pub fn is_reachable(cx: &App) -> Task<bool> {
   if !cx.has_global::<Tray>() {
