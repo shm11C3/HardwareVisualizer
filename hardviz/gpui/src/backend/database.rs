@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
     ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn, GpuArchiveColumn,
@@ -24,13 +24,14 @@ use hardviz_persistence::{
 
 use super::Cooling;
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{
-    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
+    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
   },
 };
 
-/// Days of daily summaries on the Cooling tab.
+/// Whether the PC reports a CPU temperature is judged by this many days.
 const COOLING_DAYS: u32 = 90;
 
 fn paths(directory: &Path) -> AuthorityPaths {
@@ -381,26 +382,61 @@ pub async fn cooling() -> Result<Cooling, String> {
     .await
     .map_err(|e| e.to_string())?;
 
-  // Days without a summary are absent; put them back as gaps.
-  let mut days = Vec::<CoolingDay>::new();
-  for summary in summaries {
-    if let Some(before) = summary.date.pred_opt() {
-      add_gaps(&mut days, before);
-    }
-    days.push(cooling_day(&summary));
-  }
+  let has_temperature = |day: &DailyCoolingSummary| {
+    let bands = [&day.idle, &day.low, &day.mid, &day.high];
+    bands.iter().any(|band| band.avg.is_some())
+  };
   let changes = HardwareChanges {
     list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
   };
-  // A day is summarized when it is over. A change of today is shown at once.
-  if let Some(change) = changes.list.last() {
-    add_gaps(&mut days, change.date);
-  }
   Ok(Cooling {
     verdict,
-    days,
+    has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
+  })
+}
+
+pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String> {
+  match period.days() {
+    Some(days) => daily_timeline(days).await,
+    None => recent_timeline(Selection::Latest(period.period()).resolve(Utc::now())).await,
+  }
+}
+
+async fn daily_timeline(days: u32) -> Result<Timeline, String> {
+  use hardviz_persistence::cooling_trend;
+
+  let (summaries, changes) = tokio::try_join!(
+    async {
+      let days = cooling_trend::load_cooling_trend(days).await;
+      days.map_err(|e| e.to_string())
+    },
+    async { hardware_change::list().await.map_err(|e| e.to_string()) },
+  )?;
+  // A day is summarized when it is over. A change of today is shown at once.
+  let today = Local::now().date_naive();
+  let changed_today = native(changes)?.iter().any(|change| change.date == today);
+  let last = if changed_today {
+    today
+  } else {
+    today.pred_opt().unwrap_or(today)
+  };
+  Ok(Timeline::daily(&summaries, days, last))
+}
+
+async fn recent_timeline(range: Range) -> Result<Timeline, String> {
+  use DataArchiveColumn as Column;
+
+  let columns = [
+    Column::CpuTemperatureAvg,
+    Column::CpuTemperatureMin,
+    Column::CpuTemperatureMax,
+  ];
+  Ok(Timeline {
+    times: range.buckets().into_iter().map(local_time).collect(),
+    temperature: data_band(range, columns).await?,
+    ..Timeline::default()
   })
 }
 
@@ -416,43 +452,6 @@ pub async fn edit_hardware_changes(
     Ok(done) => native(done).map(Ok),
     Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
     Err(error) => Err(error.to_string()),
-  }
-}
-
-/// The load bands of one day taken together, each counting for as long as it lasted.
-fn cooling_day(summary: &DailyCoolingSummary) -> CoolingDay {
-  let bands = [&summary.idle, &summary.low, &summary.mid, &summary.high];
-  let (total, minutes) = bands
-    .iter()
-    .filter_map(|band| {
-      band
-        .avg
-        .map(|average| (average, band.sample_minutes as f32))
-    })
-    .fold((0., 0.), |(total, minutes), (average, weight)| {
-      (total + average * weight, minutes + weight)
-    });
-  let minimum = bands.iter().filter_map(|band| band.min).reduce(f32::min);
-  let maximum = bands.iter().filter_map(|band| band.max).reduce(f32::max);
-  CoolingDay {
-    date: summary.date,
-    average: (minutes > 0.).then_some(total / minutes),
-    range: minimum.zip(maximum),
-    idle: summary.idle.avg,
-  }
-}
-
-/// Adds days without readings, up to and with `last`.
-fn add_gaps(days: &mut Vec<CoolingDay>, last: NaiveDate) {
-  while let Some(next) = days.last().and_then(|day| day.date.succ_opt())
-    && next <= last
-  {
-    days.push(CoolingDay {
-      date: next,
-      average: None,
-      range: None,
-      idle: None,
-    });
   }
 }
 
@@ -473,7 +472,6 @@ mod tests {
     archive_data::{
       GpuData, HardwareArchiveRow, HardwareData, ProcessGpuStatData, ProcessStatData,
     },
-    cooling_rollup::{BandSummary, PowerSummary},
     hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
   };
 
@@ -628,34 +626,6 @@ mod tests {
     dispatch::shutdown().await.unwrap();
   }
 
-  #[test]
-  fn a_load_counts_for_as_long_as_it_lasted() {
-    let band = |average, sample_minutes| BandSummary {
-      avg: Some(average),
-      min: Some(average - 5.),
-      max: Some(average + 5.),
-      sample_minutes,
-    };
-    let mut summary = DailyCoolingSummary {
-      date: "2026-12-30".parse().unwrap(),
-      coverage_minutes: 40,
-      idle: band(40., 30),
-      low: BandSummary::default(),
-      mid: BandSummary::default(),
-      high: band(80., 10),
-      power: PowerSummary::default(),
-    };
-    let day = cooling_day(&summary);
-    assert_eq!(day.average, Some(50.));
-    assert_eq!(day.range, Some((35., 85.)));
-    assert_eq!(day.idle, Some(40.));
-
-    summary.idle = BandSummary::default();
-    summary.high = BandSummary::default();
-    let day = cooling_day(&summary);
-    assert_eq!((day.average, day.range, day.idle), (None, None, None));
-  }
-
   #[tokio::test]
   async fn a_history_that_is_not_usable_is_reported_and_left_alone() {
     let folder = tempfile::tempdir().unwrap();
@@ -668,27 +638,6 @@ mod tests {
     let before = contents(folder.path());
     assert!(open(folder.path()).await.is_err());
     assert_eq!(contents(folder.path()), before);
-  }
-
-  #[test]
-  fn days_without_readings_reach_to_the_last_change() {
-    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
-    let dates = |days: &[CoolingDay]| days.iter().map(|d| d.date).collect::<Vec<_>>();
-    let mut days = Vec::new();
-    add_gaps(&mut days, day("2026-12-30"));
-    assert!(days.is_empty(), "nothing was recorded yet");
-    days.push(CoolingDay {
-      date: day("2026-12-28"),
-      average: Some(50.),
-      range: None,
-      idle: None,
-    });
-    add_gaps(&mut days, day("2026-12-01"));
-    assert_eq!(days.len(), 1);
-    add_gaps(&mut days, day("2026-12-30"));
-    let expected = ["2026-12-28", "2026-12-29", "2026-12-30"].map(day);
-    assert_eq!(dates(&days), expected);
-    assert_eq!(days[2].average, None);
   }
 
   /// Every file with its content.

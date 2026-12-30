@@ -6,6 +6,7 @@ use gpui::{App, Context, Global};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  cooling_timeline::CoolingPeriod,
   document::{self, or_default},
   history::Period,
   panels,
@@ -28,6 +29,8 @@ pub struct ViewState {
   /// 1.x has a period of its own for each chart instead.
   #[serde(rename = "insightHistoryPeriod", deserialize_with = "or_default")]
   pub history_period: Period,
+  #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
+  pub cooling_period: CoolingPeriod,
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,

@@ -6,7 +6,7 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use chrono::{Local, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
@@ -35,6 +35,7 @@ use hardviz_core::{
 };
 use hardviz_persistence::{
   baseline_period::{BaselinePeriod, PeriodBaseline},
+  cooling_baseline::EstablishedBaseline,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
@@ -43,9 +44,10 @@ use super::{
   Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors, StorageHealth,
 };
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline, local_time},
   hardware_changes::HardwareChanges,
   history::{
-    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
+    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
   },
 };
 
@@ -671,24 +673,51 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
   }
 }
 
+/// The daily periods start 75 days ago, and the PC was off for three days.
+pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
+  let range = Selection::Latest(period.period()).resolve(Utc::now());
+  let is_daily = period.days().is_some();
+  let today = Local::now().date_naive();
+  let times: Vec<_> = match period.days() {
+    Some(days) => (1..=u64::from(days))
+      .rev()
+      .map(|back| (today - chrono::Days::new(back)).and_time(NaiveTime::MIN))
+      .collect(),
+    None => range.buckets().into_iter().map(local_time).collect(),
+  };
+  // Days before now, and `None` while nothing was recorded.
+  let recorded: Vec<Option<f32>> = times
+    .iter()
+    .map(|time| {
+      let age = (Local::now().naive_local() - *time).num_minutes() as f32 / 1_440.;
+      (age < 76. && !(31. ..34.).contains(&age)).then_some(age)
+    })
+    .collect();
+  let read = |value: &dyn Fn(f32) -> f32| -> Vec<Option<f32>> {
+    recorded.iter().map(|age| age.map(value)).collect()
+  };
+  let load = |age: f32| 34. + wave(age * 31., 2.) * 24.;
+  let warm = |age: f32| (75. - age) * 0.03 + wave(age * 3., 2.) * 1.6;
+  let band = |average: &dyn Fn(f32) -> f32, below: f32, above: f32| Band {
+    average: read(average),
+    range: read(average)
+      .into_iter()
+      .map(|average| average.map(|value| (value - below, value + above)))
+      .collect(),
+    ..Band::default()
+  };
+  let daily = |values: Vec<Option<f32>>| if is_daily { values } else { Vec::new() };
+  Timeline {
+    temperature: band(&|age| 40. + load(age) * 0.24 + warm(age), 10., 24.),
+    idle: daily(read(&|age| 39.5 + warm(age))),
+    coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
+    times,
+  }
+}
+
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
-  let days: Vec<CoolingDay> = (1..=75)
-    .rev()
-    .map(|back| {
-      let date: NaiveDate = day(back);
-      let drift = (75 - back) as f32 * 0.03;
-      let shift = wave(back as f32 * 3., 2.) * 1.6;
-      let recorded = !(31..34).contains(&back);
-      CoolingDay {
-        date,
-        average: recorded.then_some(48. + drift + shift),
-        range: recorded.then_some((37. + drift + shift, 78. + drift + shift * 2.)),
-        idle: recorded.then_some(39.5 + drift + shift * 0.4),
-      }
-    })
-    .collect();
   let change = |days, parts: &[HardwareChangePart], note: Option<&str>| {
     let parts = HardwareChangeParts::new(parts.iter().copied())?;
     let note = note.map(str::to_owned);
@@ -699,20 +728,23 @@ pub fn cooling() -> Cooling {
     change(68, &[HardwareChangePart::Fan], None),
     change(60, &cooler, Some("240 mm AIO")),
   ];
+  let baseline = EstablishedBaseline {
+    idle_temperature_avg: 40.2,
+    window_start_date: day(59),
+    window_end_date: day(53),
+    sample_minutes: 1_260,
+  };
   let periods = [
-    BaselinePeriod::FromHistoryStart,
-    BaselinePeriod::AfterChange(day(68)),
-    BaselinePeriod::AfterChange(day(60)),
+    (BaselinePeriod::FromHistoryStart, None),
+    (BaselinePeriod::AfterChange(day(68)), None),
+    (BaselinePeriod::AfterChange(day(60)), Some(baseline)),
   ];
   Cooling {
-    days,
+    has_no_temperature: false,
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),
       periods: periods
-        .map(|period| PeriodBaseline {
-          period,
-          baseline: None,
-        })
+        .map(|(period, baseline)| PeriodBaseline { period, baseline })
         .to_vec(),
     },
     verdict: CoolingVerdict {
@@ -737,7 +769,7 @@ pub fn cooling() -> Cooling {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::{Period, Selection};
+  use crate::history::Period;
 
   #[test]
   fn generated_values_stay_in_range_all_day() {

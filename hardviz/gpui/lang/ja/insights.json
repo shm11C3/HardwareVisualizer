@@ -25,7 +25,7 @@
   "coolingLoadFailed": "ベースライン比較の取得に失敗しました。",
   "coolingNotComparable": "比較不能 — 直近のアイドルサンプルが不足しています",
   "coolingDisclaimer": "電源プラン・BIOS 設定・ソフトウェア構成の変化でも同じ傾向は生じます。この表示だけで部品の劣化を断定することはできません。",
-  "coolingTimeline": "日ごとの CPU 温度",
+  "coolingTimeline": "温度と負荷の推移",
   "coolingNoTemperature": "CPU 温度が記録されていないため、この PC では冷却の状態を確認できません。",
   "coolingNoDays": "日ごとの集計は、記録を始めて丸 1 日が過ぎると表示されます。",
   "idle": "アイドル",
@@ -78,5 +78,6 @@
   "checkDust": "吸気口・フィルター・ヒートシンクのほこり",
   "checkAirflow": "ケース内のエアフロー",
   "checkFanCurve": "最近のファンやファンカーブの変更",
-  "checkThermalPaste": "サーマルペーストとクーラーの状態（長期間使用した場合）"
+  "checkThermalPaste": "サーマルペーストとクーラーの状態（長期間使用した場合）",
+  "noTemperatureInPeriod": "この期間の CPU 温度の記録はありません。"
 }

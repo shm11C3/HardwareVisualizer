@@ -25,7 +25,7 @@
   "coolingLoadFailed": "Failed to load the baseline comparison.",
   "coolingNotComparable": "Not comparable — recent idle samples are insufficient.",
   "coolingDisclaimer": "A changed power plan, BIOS setting, or software can produce the same pattern. This alone cannot confirm component wear.",
-  "coolingTimeline": "Daily CPU temperature",
+  "coolingTimeline": "Thermal timeline",
   "coolingNoTemperature": "No CPU temperature was recorded, so cooling cannot be observed on this PC.",
   "coolingNoDays": "Daily summaries appear after the first full day of recording.",
   "idle": "Idle",
@@ -82,5 +82,6 @@
   "checkDust": "Dust in intake vents, filters, or the heatsink",
   "checkAirflow": "Case airflow",
   "checkFanCurve": "Recent fan or fan-curve changes",
-  "checkThermalPaste": "Thermal paste and cooler condition (after extended use)"
+  "checkThermalPaste": "Thermal paste and cooler condition (after extended use)",
+  "noTemperatureInPeriod": "No CPU temperature was recorded in this period."
 }

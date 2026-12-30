@@ -29,7 +29,9 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.press("secondary-3");
   app.activate("Tab", "Cooling");
   app.get("Status", "No sustained rise above the baseline (+1.5°C).");
-  app.get("Image", "Daily CPU temperature");
+  app.activate("Tab", "24h");
+  assert!(app.get("Tab", "24h").is("selected"));
+  app.get("Image", "Thermal timeline");
 }
 
 #[gpui::test]

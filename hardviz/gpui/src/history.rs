@@ -339,14 +339,6 @@ impl History {
   }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CoolingDay {
-  pub date: chrono::NaiveDate,
-  pub average: Option<f32>,
-  pub range: Option<(f32, f32)>,
-  pub idle: Option<f32>,
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
