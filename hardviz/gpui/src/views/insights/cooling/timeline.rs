@@ -13,7 +13,7 @@ use crate::{
   format,
   hardware_changes::HardwareChanges,
   i18n::{Text, language, t},
-  settings::{Settings, TemperatureUnit},
+  settings::{self, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, mark_labels},
@@ -273,18 +273,17 @@ fn rows(
 
   let percent = |value: f32| format::percent(Some(value));
   match &timeline.load {
-    Load::Usage(usage) if has_value(usage) => rows.push(Row {
-      id: "cooling-load",
-      title: Text::CpuLoad,
-      height: 100.,
-      axis: Axis::percent(),
-      series: vec![Series::line(color(metric::CPU), usage.clone()).area()],
-      legend: vec![entry(
-        Text::Average,
-        color(metric::CPU),
-        at(usage, &percent),
-      )],
-    }),
+    Load::Usage(usage) if has_value(usage) => {
+      let hue = Palette::get(cx).load(settings::Load::Cpu);
+      rows.push(Row {
+        id: "cooling-load",
+        title: Text::CpuLoad,
+        height: 100.,
+        axis: Axis::percent(),
+        series: vec![Series::line(hue, usage.clone()).area()],
+        legend: vec![entry(Text::Average, hue, at(usage, &percent))],
+      });
+    }
     Load::Shares(shares) if shares.iter().any(Option::is_some) => {
       let bands = [
         (Text::Idle, metric::MOTHERBOARD),
