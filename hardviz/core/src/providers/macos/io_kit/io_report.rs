@@ -35,7 +35,8 @@ use crate::providers::cpu_clock::fastest_core_mhz;
 const GPU_STATS: &str = "GPU Stats";
 const GPU_PERFORMANCE_STATES: &str = "GPU Performance States";
 const CPU_STATS: &str = "CPU Stats";
-/// The clock of each core cluster. The channels of the single cores in
+/// The clock of each core cluster, in the `ECPM` and `PCPM` channels. The
+/// channels of the single cores in
 /// `CPU Core Performance States` do not show the lower limit of a cluster with
 /// several busy cores: on an M4 they stayed at 4464 MHz while a timed loop ran
 /// at 3934 MHz and the cluster reported 3936 MHz (#3313).
@@ -608,13 +609,16 @@ fn compute_cpu_clock_from_delta(
 /// The clock of the fastest cluster that ran during the interval.
 ///
 /// One cluster that no table fits leaves the whole CPU without a clock: that
-/// cluster may be the fastest one, and the others would then pass for it.
+/// cluster may be the fastest one, and the others would then pass for it. The
+/// `ECPU` and `PCPU` channels beside the clusters sum up the cores and miss
+/// the limit under load as the core channels do, so they are left out.
 fn fastest_cluster_clock_mhz(
   clusters: &[(String, Vec<(String, i64)>)],
   tables: &CpuClockTables,
 ) -> Option<u32> {
   let clocks = clusters
     .iter()
+    .filter(|(channel, _)| !channel.contains("ECPU") && !channel.contains("PCPU"))
     .map(|(channel, residencies)| {
       active_cluster_clock_mhz(residencies, tables.for_channel(channel)?)
     })
@@ -846,6 +850,21 @@ mod tests {
       cluster("ECPM", [0, 0, 0, 100]),
       cluster("PCPM", [900, 0, 25, 75]),
       cluster("PCPM1", [500, 500, 0, 0]),
+    ];
+    assert_eq!(
+      fastest_cluster_clock_mhz(&clusters, &clock_tables()),
+      Some(2_500)
+    );
+  }
+
+  /// The four channels of an M4, with several busy cores.
+  #[test]
+  fn the_core_totals_beside_the_clusters_do_not_count() {
+    let clusters = [
+      cluster("ECPU", [0, 0, 0, 100]),
+      cluster("ECPM", [0, 0, 0, 100]),
+      cluster("PCPU", [0, 0, 0, 100]),
+      cluster("PCPM", [0, 0, 25, 75]),
     ];
     assert_eq!(
       fastest_cluster_clock_mhz(&clusters, &clock_tables()),
