@@ -1,9 +1,12 @@
 //! What a backup of the history holds beside the history (#3314).
 
-use std::path::{Path, PathBuf};
+use std::{
+  path::{Path, PathBuf},
+  sync::mpsc,
+};
 
 use chrono::Utc;
-use gpui::App;
+use gpui::{App, Global};
 use hardviz_core::settings::{HardwareArchiveSettings, RetentionDays};
 use hardviz_persistence::backup::{BackupLabel, SettingsDocument};
 
@@ -60,6 +63,13 @@ pub enum RestoreFailure {
   Settings,
 }
 
+/// Gets the label of the backup when the restore that is under way has replaced the
+/// history, and closes when it has not.
+#[derive(Default)]
+struct Underway(Option<mpsc::Receiver<BackupLabel>>);
+
+impl Global for Underway {}
+
 /// Replaces the history and the settings, and starts the app again: what runs now
 /// holds the old settings and the old key for the identity of drives. Returns only
 /// after a failure or on the way to the restart.
@@ -69,13 +79,17 @@ pub async fn restore(
 ) -> Result<(), RestoreFailure> {
   let restoring = cx.update(|cx| {
     let label = current_label(cx);
-    Backend::get(cx).restore_backup(backup, label)
+    let (sender, restored) = mpsc::channel();
+    cx.set_global(Underway(Some(restored)));
+    Backend::get(cx).restore_backup(backup, label, sender)
   });
-  let end = restoring.settle().await.map_err(|error| {
-    tracing::error!(%error, "could not restore a backup");
-    RestoreFailure::History
-  })?;
+  let end = restoring.settle().await;
   cx.update(|cx| {
+    cx.set_global(Underway(None));
+    let end = end.map_err(|error| {
+      tracing::error!(%error, "could not restore a backup");
+      RestoreFailure::History
+    })?;
     let label = match end {
       RestoreEnd::Restored(label) => label,
       RestoreEnd::HistoryUsable => return Err(RestoreFailure::HistoryUsable),
@@ -91,6 +105,18 @@ pub async fn restore(
     main_window::restart_app(cx);
     Ok(())
   })
+}
+
+/// Waits for a restore that is under way when the app quits, because [`restore`] does
+/// not go on then: the history of the backup would meet the settings from before.
+pub fn finish_at_quit(cx: &mut App) {
+  let restored = cx.default_global::<Underway>().0.take();
+  let Some(label) = restored.and_then(|restored| restored.recv().ok()) else {
+    return;
+  };
+  if let Err(error) = apply(label, cx) {
+    tracing::error!(%error, "could not save the settings of a backup");
+  }
 }
 
 fn apply(label: BackupLabel, cx: &mut App) -> Result<(), String> {
@@ -142,6 +168,38 @@ mod tests {
       apply(label, cx).unwrap();
       let expected = json!({ "theme": "dark", "elevatedStartupMode": true });
       assert_eq!(saved("settings.json"), expected);
+    });
+  }
+
+  #[gpui::test]
+  fn a_quit_waits_for_a_restore_and_saves_its_settings(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    std::fs::write(&file, r#"{ "theme": "light" }"#).unwrap();
+    let theme = || document::read::<Value>(&file).unwrap()["theme"].clone();
+    cx.update(|cx| {
+      cx.set_global(Settings::load(file.clone()));
+      ViewState::load(None, cx);
+      finish_at_quit(cx);
+
+      // One that fails.
+      let (sender, restored) = mpsc::channel();
+      cx.set_global(Underway(Some(restored)));
+      drop(sender);
+      finish_at_quit(cx);
+      assert_eq!(theme(), "light");
+
+      let (sender, restored) = mpsc::channel();
+      cx.set_global(Underway(Some(restored)));
+      let mut label = current_label(cx);
+      label.settings = document(json!({ "theme": "dark" }));
+      let restoring = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        sender.send(label).unwrap();
+      });
+      finish_at_quit(cx);
+      restoring.join().unwrap();
+      assert_eq!(theme(), "dark");
     });
   }
 
