@@ -14,8 +14,8 @@ const NARROW_VIEWPORT = { width: 520, height: 800 };
 
 /**
  * Opens Settings, where `DatabaseConversionSettings` lives. The app-root
- * reminder covers the app in `?databaseConversion=sqliteAuthoritative`, so
- * these tests start from the other states.
+ * dialog covers the app in `?databaseConversion=sqliteAuthoritative`, so
+ * these tests start from the states Settings can be reached in.
  */
 const gotoSettings = async (
   page: import("@playwright/test").Page,
@@ -181,28 +181,21 @@ test.describe("database conversion app-root prompt dialog", () => {
 
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
-    await expect(
-      dialog.getByText("Your database will need an update soon"),
-    ).toBeVisible();
+    await expect(dialog.getByText("Database update required")).toBeVisible();
     const convertButton = dialog.getByRole("button", { name: "Convert Now" });
     await expect(convertButton).toBeVisible();
-    const laterButton = dialog.getByRole("button", { name: "Later" });
-    await expect(laterButton).toBeVisible();
+    await expect(dialog.getByRole("button")).toHaveCount(1);
     await expect(
       dialog.getByText(
         "Free space needed to convert: 3 GB (available: 120 GB)",
       ),
     ).toBeVisible();
     // Keyboard focus starts inside and cannot tab out to the app behind.
-    await expect(
-      dialog.getByText("Your database will need an update soon"),
-    ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(laterButton).toBeFocused();
+    await expect(dialog.getByText("Database update required")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(convertButton).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(laterButton).toBeFocused();
+    await expect(convertButton).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
     await saveCapture(page, "database-conversion-prompt-dialog");
@@ -231,9 +224,7 @@ test.describe("database conversion app-root prompt dialog", () => {
       dialog.getByRole("heading", { name: "Conversion complete" }),
     ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
     await expect(dialog.getByText("Database updated")).toBeVisible();
-    await expect(
-      dialog.getByText("Your database will need an update soon"),
-    ).toHaveCount(0);
+    await expect(dialog.getByText("Database update required")).toHaveCount(0);
     const noticeTitle = page.getByText(
       "More history now fits in the same space",
     );
@@ -244,7 +235,7 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
   });
 
-  test("cancelling offers another attempt or Later", async ({ page }) => {
+  test("cancelling offers only another attempt", async ({ page }) => {
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative",
     });
@@ -258,11 +249,10 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(
       dialog.getByRole("button", { name: "Try Again" }),
     ).toBeVisible();
-    await dialog.getByRole("button", { name: "Later" }).click();
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(dialog.getByRole("button")).toHaveCount(1);
   });
 
-  test("a failed conversion can be put off, and Settings still offers a retry", async ({
+  test("a failed conversion lets the user continue, and the next launch asks again", async ({
     page,
   }) => {
     await gotoApp(page, {
@@ -275,8 +265,10 @@ test.describe("database conversion app-root prompt dialog", () => {
       .click({ timeout: BOOTSTRAP_TIMEOUT });
     await page.evaluate(() => window.__E2E__?.failDatabaseConversion());
 
-    const laterButton = dialog.getByRole("button", { name: "Later" });
-    await expect(laterButton).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
+    const continueButton = dialog.getByRole("button", {
+      name: "Continue for Now",
+    });
+    await expect(continueButton).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
     await expect(
       dialog.getByRole("button", { name: "Try Again" }),
     ).toBeVisible();
@@ -284,15 +276,16 @@ test.describe("database conversion app-root prompt dialog", () => {
     await page.setViewportSize(NARROW_VIEWPORT);
     await saveCapture(page, "database-conversion-prompt-dialog-failed-narrow");
 
-    await laterButton.click();
+    await continueButton.click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await navigateTo(page, "settings");
-    await expect(page.getByRole("button", { name: "Try Again" })).toBeVisible();
+    await page.reload();
+    await expect(
+      dialog.getByRole("button", { name: "Convert Now" }),
+    ).toBeVisible({ timeout: BOOTSTRAP_TIMEOUT });
   });
 
-  test("a first window close is answered over the conversion reminder", async ({
+  test("a first window close is answered over the required conversion", async ({
     page,
   }) => {
     await gotoApp(page, {
@@ -314,7 +307,7 @@ test.describe("database conversion app-root prompt dialog", () => {
     await expect(convertButton).toBeVisible();
   });
 
-  test("appears while Insights recording is disabled", async ({ page }) => {
+  test("is required while Insights recording is disabled", async ({ page }) => {
     await gotoApp(page, {
       path: "/?databaseConversion=sqliteAuthoritative&insightsRecording=disabled",
     });

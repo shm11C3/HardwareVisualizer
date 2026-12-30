@@ -33,14 +33,14 @@ type GotoAppOptions = {
 
 /**
  * Load the app and wait until the selected default screen rendered,
- * i.e. settings/mock bootstrap completed. A failed conversion also opens the
- * conversion reminder over the app, which is put off here.
+ * i.e. settings/mock bootstrap completed.
  */
 export const gotoApp = async (page: Page, options: GotoAppOptions = {}) => {
   const path = options.path ?? "/";
   await page.goto(path);
-  const params = new URL(path, "http://localhost").searchParams;
-  const isClassic = params.get("navigationLayout") === "classic";
+  const isClassic =
+    new URL(path, "http://localhost").searchParams.get("navigationLayout") ===
+    "classic";
 
   if (isClassic) {
     await expect(page.getByText(CPU_NAME).first()).toBeVisible({
@@ -52,12 +52,6 @@ export const gotoApp = async (page: Page, options: GotoAppOptions = {}) => {
   await expect(page.getByTestId("performance-screen")).toBeVisible({
     timeout: options.timeout ?? BOOTSTRAP_TIMEOUT,
   });
-
-  if (params.get("databaseConversion") === "actionRequired") {
-    const reminder = page.getByRole("alertdialog");
-    await reminder.getByRole("button", { name: "Later" }).click();
-    await expect(reminder).toHaveCount(0);
-  }
 };
 
 /**
