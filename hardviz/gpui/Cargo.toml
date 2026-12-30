@@ -32,6 +32,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 
 [target.'cfg(windows)'.dependencies]
+hardviz-component-setup = { path = "../core/component-setup" }
 # The version that GPUI hands out its window handles with.
 raw-window-handle = "0.6.2"
 windows = { version = "0.101.0", features = [

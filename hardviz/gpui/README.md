@@ -79,6 +79,17 @@ the app.
 
 `HARDVIZ_CLOSE_TO_BACKGROUND=1` closes to the background without asking, whatever is saved.
 
+## Started by an installer
+
+On Windows the MSI and `setup.exe` start the app with these arguments. It then opens no window and ends
+with an exit code.
+
+| Arguments                               | What it does                                                                                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--external-component-setup pawnio`     | Installs PawnIO ([ADR 0024](../../docs/adr/0024-external-component-setup.md)). Needs administrator rights                                                  |
+| `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
+| `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
+
 ## Screens
 
 | Screen                | What it covers                                                                                                             |
@@ -98,6 +109,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
+- `src/installer.rs`: the arguments an installer starts the app with.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
