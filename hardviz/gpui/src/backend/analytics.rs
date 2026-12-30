@@ -170,6 +170,10 @@ fn preferences(values: &Values) -> PreferenceFacts {
       core.environmental_sensors.switchbot_meter_enabled,
     ),
     (Feature::BurnInShift, values.burn_in_shift),
+    (
+      Feature::BackgroundImage,
+      values.selected_background_img.is_some(),
+    ),
   ];
   PreferenceFacts {
     features_on: features
@@ -397,5 +401,10 @@ mod tests {
     let features = preferences(&values).features_on;
     assert!(features.contains(&Feature::BurnInShift));
     assert!(!features.contains(&Feature::HardwareArchive));
+    assert!(!features.contains(&Feature::BackgroundImage));
+
+    values.selected_background_img = Some("an id".to_owned());
+    let features = preferences(&values).features_on;
+    assert!(features.contains(&Feature::BackgroundImage));
   }
 }
