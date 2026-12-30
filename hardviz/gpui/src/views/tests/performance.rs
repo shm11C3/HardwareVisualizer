@@ -22,6 +22,21 @@ fn the_chosen_gpu_is_shown_and_remembered(
 }
 
 #[gpui::test]
+fn the_graphs_of_the_processors_are_there_after_a_restart(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  assert!(app.get("Tab", "Bars").is("selected"));
+  app.activate("Tab", "Graphs");
+  assert!(app.get("Tab", "Graphs").is("selected"));
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Graphs").is("selected"));
+}
+
+#[gpui::test]
 fn temperatures_have_the_chosen_unit(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   let temperatures = |app: &mut Interface, unit: &str| {
@@ -67,16 +82,21 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_graphs_of_the_processors_are_there_after_a_restart(
+fn a_click_on_its_name_hides_a_line_and_it_stays_hidden(
   cx: &mut TestAppContext,
   next: &mut TestAppContext,
 ) {
   let folder = tempdir().unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
-  assert!(app.get("Tab", "Bars").is("selected"));
-  app.activate("Tab", "Graphs");
-  assert!(app.get("Tab", "Graphs").is("selected"));
+  for name in ["CPU", "RAM", "GPU"] {
+    assert!(app.get("Button", name).is("toggled"), "{name}");
+  }
+  app.activate("Button", "RAM");
+  assert!(!app.get("Button", "RAM").is("toggled"));
 
   let mut app = Interface::open_in(folder.path(), next);
-  assert!(app.get("Tab", "Graphs").is("selected"));
+  assert!(!app.get("Button", "RAM").is("toggled"));
+  assert!(app.get("Button", "CPU").is("toggled"));
+  app.activate("Button", "RAM");
+  assert!(app.get("Button", "RAM").is("toggled"));
 }

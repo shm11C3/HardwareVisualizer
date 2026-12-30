@@ -85,5 +85,11 @@
   "lineColorHint": "選ぶまでは、カラーモードに合わせた色になります。",
   "reset": "リセット",
   "graphFill": "グラフ下部の塗りつぶし",
-  "graphPreview": "プレビュー"
+  "graphPreview": "プレビュー",
+  "lineStyle": "線のスタイル",
+  "lineCurved": "曲線",
+  "lineSteps": "階段",
+  "lineStraight": "直線",
+  "graphMix": "1つのグラフにまとめる",
+  "graphMixHint": "オフにすると、使用率のグラフを1つずつ分けて表示します。線の表示は、グラフの上にある名前をクリックして切り替えます。"
 }

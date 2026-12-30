@@ -83,10 +83,13 @@ impl TemperatureUnit {
 }
 
 /// The three loads that are drawn as lines in every part of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Load {
+  #[serde(alias = "CPU")]
   Cpu,
   Memory,
+  #[serde(alias = "GPU")]
   Gpu,
 }
 
@@ -98,6 +101,72 @@ impl Load {
       Self::Cpu => "CPU",
       Self::Memory => "RAM",
       Self::Gpu => "GPU",
+    }
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PowerPart {
+  Cpu,
+  Gpu,
+  /// The neural engine of Apple Silicon.
+  Ane,
+  Package,
+}
+
+/// The lines a graph draws. The legend shows and hides them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Lines<T>(Vec<T>);
+
+impl<T: PartialEq> Lines<T> {
+  pub fn contains(&self, line: &T) -> bool {
+    self.0.contains(line)
+  }
+
+  pub fn toggle(&mut self, line: T) {
+    if self.contains(&line) {
+      self.0.retain(|shown| *shown != line);
+    } else {
+      self.0.push(line);
+    }
+  }
+}
+
+impl Default for Lines<Load> {
+  fn default() -> Self {
+    Self(Load::ALL.into())
+  }
+}
+
+impl Default for Lines<PowerPart> {
+  fn default() -> Self {
+    Self(vec![PowerPart::Cpu, PowerPart::Gpu, PowerPart::Package])
+  }
+}
+
+/// How a line gets from one reading to the next. The fourth style of 1.x drew a
+/// short peak too low, so it reads as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineStyle {
+  #[default]
+  #[serde(rename = "default")]
+  Curved,
+  #[serde(rename = "step")]
+  Steps,
+  #[serde(rename = "linear")]
+  Straight,
+}
+
+impl LineStyle {
+  pub const ALL: [Self; 3] = [Self::Curved, Self::Steps, Self::Straight];
+
+  pub fn label(self) -> Text {
+    match self {
+      Self::Curved => Text::LineCurved,
+      Self::Steps => Text::LineSteps,
+      Self::Straight => Text::LineStraight,
     }
   }
 }
@@ -178,6 +247,15 @@ pub struct Values {
   #[serde(deserialize_with = "or_default")]
   pub line_graph_fill: bool,
   #[serde(deserialize_with = "or_default")]
+  pub line_graph_type: LineStyle,
+  /// Every load in the same graph, or a graph for each.
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_mix: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub display_targets: Lines<Load>,
+  #[serde(deserialize_with = "or_default")]
+  pub power_display_targets: Lines<PowerPart>,
+  #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
   #[serde(skip)]
@@ -233,6 +311,10 @@ impl Default for Values {
       burn_in_shift_idle_only: true,
       line_graph_color: GraphColors::default(),
       line_graph_fill: true,
+      line_graph_type: LineStyle::default(),
+      line_graph_mix: true,
+      display_targets: Lines::default(),
+      power_display_targets: Lines::default(),
       tray_widget: WidgetSettings::default(),
       core,
     }
@@ -409,6 +491,19 @@ mod tests {
   }
 
   #[test]
+  fn the_lines_of_1_x_are_shown_and_can_be_changed() {
+    let (_folder, path) = saved_by_1_x();
+    let mut values = Settings::load(path).values;
+    assert_eq!(values.line_graph_type, LineStyle::Curved);
+    assert_eq!(values.display_targets, Lines(vec![Load::Cpu, Load::Gpu]));
+    let power = &mut values.power_display_targets;
+    assert_eq!(*power, Lines(vec![PowerPart::Cpu, PowerPart::Ane]));
+    power.toggle(PowerPart::Cpu);
+    power.toggle(PowerPart::Package);
+    assert_eq!(*power, Lines(vec![PowerPart::Ane, PowerPart::Package]));
+  }
+
+  #[test]
   fn the_storage_identity_survives_a_restart() {
     let (_folder, path) = settings_file();
     let first = Settings::load(path.clone()).storage_identity_key();
@@ -435,6 +530,9 @@ mod tests {
       "laterChoice": 1
     },
     "lineGraphColor": { "cpu": [75, 192, 192], "gpu": [10, 20, 30] },
+    "lineGraphType": "basis",
+    "displayTargets": ["cpu", "gpu"],
+    "powerDisplayTargets": ["cpu", "ane"],
     "hardwareArchive": {
       "enabled": false,
       "scheduledDataDeletion": false,
