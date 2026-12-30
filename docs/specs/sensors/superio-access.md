@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Revision | 5 |
-| Status | Implementation-ready (rev 5) |
-| Scope | Phase 2 raw Super I/O chip-id diagnostics: PawnIO `LpcIO` slot selection for the standard configuration port pairs, Nuvoton/ITE configuration-mode enter/exit sequences, chip-id register reads (`0x20` / `0x21`), absent-id classification for raw diagnostics, the ISA mutex requirement, and (rev 4) the slot-1 ITE configuration-mode exit withhold for secondary-pair embedded-controller chip IDs. Rev 5 adds the [sampling-path rediscovery cadence](#sampling-path-rediscovery-cadence). This product-policy rule says when a Super I/O motherboard sampling path may start a discovery transaction after a failure, and which failure classes may start one. It adds no register access. Excludes: chip-model tables, logical-device hardware-monitor base discovery, `ioctl_find_bars`, temperature/fan/voltage register maps, and all hardware-monitor data reads. The owning per-chip specifications define those. |
+| Revision | 6 |
+| Status | Implementation-ready (rev 6) |
+| Scope | Phase 2 raw Super I/O chip-id diagnostics: PawnIO `LpcIO` slot selection for the standard configuration port pairs, Nuvoton/ITE configuration-mode enter/exit sequences, chip-id register reads (`0x20` / `0x21`), absent-id classification for raw diagnostics, the ISA mutex requirement, and (rev 4) the slot-1 ITE configuration-mode exit withhold for secondary-pair embedded-controller chip IDs. Rev 5 adds the [sampling-path rediscovery cadence](#sampling-path-rediscovery-cadence). This product-policy rule says when a Super I/O motherboard sampling path may start a discovery transaction after a failure, and which failure classes may start one. It adds no register access. Rev 6 makes an access-denied ISA mutex eligible for rediscovery. Excludes: chip-model tables, logical-device hardware-monitor base discovery, `ioctl_find_bars`, temperature/fan/voltage register maps, and all hardware-monitor data reads. The owning per-chip specifications define those. |
 | Issue phase | Phase 2 (#1635) — sensor report / chip-id diagnostic mechanism |
 
 ## Sources
@@ -21,6 +21,8 @@
 | S8 | Linux kernel documentation, `Documentation/hwmon/it87.rst` (kernel.org HTML, retrieved 2026-10-25), GPL-2.0 | **lead-only (copyleft)**. Documentation text only: lists IT8790E, "IT8792E/IT8795E" (one entry) and IT87952E as supported chips whose datasheets are "Not publicly available", found "from Super I/O config space". |
 | S9 | HardwareVisualizer issue [#2821](https://github.com/shm11C3/HardwareVisualizer/issues/2821) and the review of PR [#2805](https://github.com/shm11C3/HardwareVisualizer/pull/2805) | Project policy source for the rediscovery cadence. It records the problem: while a retryable discovery failure is cached, every sampling request reruns the whole discovery transaction. It also records the constraints. Rediscovery must never run inside a sample transaction. A non-zero ITE bank at discovery needs an explicit eligibility decision. Supplies no hardware fact. |
 | S10 | HardwareVisualizer repository at commit `75e9fcba`: `hardviz/core/src/sensor_service/windows/providers.rs`, `hardviz/core/src/sensor_service/protocol.rs` and `hardviz/core/src/infrastructure/providers/windows/pawn_io/super_io/motherboard.rs` | Repository facts the cadence is sized against. The service requests a motherboard reading at most every 1.6 s. Once 30 s have passed since a motherboard sampler was created, the service recreates it after any unavailable reading; it never recreates a sampler for an Unsupported reading. The service releases all sampling state when no sample is requested for 15 s, or when two samples are more than 5 s apart, which covers suspend and resume. The ITE sampling path keeps at least 1.5 s between sample bursts. One discovery transaction probes slot 0 and then slot 1, and on each slot runs the NCT67xx probe, then the source-selected Nuvoton probe, then the ITE probe, each with its own configuration-mode entry. Supplies no hardware fact. |
+| S11 | Project observation on a real Windows PC, 2026-12-31, recorded with PR [#3458](https://github.com/shm11C3/HardwareVisualizer/pull/3458) and PR [#3463](https://github.com/shm11C3/HardwareVisualizer/pull/3463) | Read with ordinary Windows API calls (security descriptor and handle queries); nothing was decompiled. NZXT CAM 4.76.9.72, not elevated, held `Global\Access_ISABUS.HTP.Method` with the DACL `D:(A;;CCSDRCWDWO;;;WD)`, access mask `0xF0001`, which lacks `SYNCHRONIZE`. A LocalSystem service got `ERROR_ACCESS_DENIED` (HRESULT `0x80070005`) from `OpenMutexW(MUTEX_MODIFY_STATE \| SYNCHRONIZE)` and from `CreateMutexW`. The readings returned after that program was closed. Supplies no hardware fact. |
+| S12 | Microsoft Learn, [CreateMutexW](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createmutexw), [OpenMutexW](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-openmutexw) and [Synchronization Object Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-object-security-and-access-rights) (retrieved 2026-12-31) | Win32 semantics. An open fails if the object's security descriptor does not permit the requested access. A create on an existing name requests `MUTEX_ALL_ACCESS` (`0x1F0001`), which includes `SYNCHRONIZE` (`0x00100000`). The system closes a process's handles when it terminates, and the mutex object is destroyed when its last handle has been closed. |
 
 Facts below are implementation-ready only for the Phase 2 diagnostic
 scope named in the header. Future Phase 3/4 work must not implement
@@ -36,7 +38,7 @@ it governs only when those paths may start a discovery transaction.
 | --- | --- | --- |
 | Raw chip-id diagnostic over PawnIO `LpcIO` slot 0 / slot 1 | Implementation-ready for Phase 2 from S1–S4. Unchanged in rev 4: the slot-1 exit withhold below subtracts a write from this row's procedure and is not a dependency of any read, classification, or report this row produces. | Enabled for the diagnostic command; safe to expose raw bytes and errors |
 | Slot-1 ITE configuration-mode exit withhold for raw IDs `0x8733` / `0x8790` / `0x8695` / `0x8883` | **Experimental** — rests on lead-only facts F1, F2, F3, F5, F6 and F8 (S5, S6, S7, S8). No vendor document or maintainer-accepted hardware dump covers these parts; the Experimental label records that verification state. | **Experimental** — applied whenever one of these IDs is read on slot 1 by the Phase 2 diagnostic or by any later path that reuses this document's ITE enter/read/exit sequence. The rule withholds a write and performs no read, decode, or attempt of its own, so there is no best-effort attempt to make and no experimental failure to surface; the diagnostic only reports that the exit was intentionally skipped. |
-| Sampling-path rediscovery cadence and eligibility classes | Project policy from S9 and S10. Rests on no hardware fact and no lead-only fact. It only limits when a discovery transaction may start and which failures may start another one. | **Enabled** for every Super I/O motherboard sampling path, whatever the Verified or Experimental state of its rows. It never relaxes a gate, a read limit or a write limit of an owning specification. |
+| Sampling-path rediscovery cadence and eligibility classes | Project policy from S9–S12. Rests on no hardware fact and no lead-only fact. It only limits when a discovery transaction may start and which failures may start another one. | **Enabled** for every Super I/O motherboard sampling path, whatever the Verified or Experimental state of its rows. It never relaxes a gate, a read limit or a write limit of an owning specification. |
 | Chip-id to model mapping | Deferred; no ready ID table in this revision. The ID values in F1–F3 exist only to scope the exit withhold; they do not make model mapping ready. | Disabled until a Phase 3/4 per-chip spec pins the table |
 | Hardware-monitor base discovery and `ioctl_find_bars` | Deferred; logical-device/base-register facts are not part of this revision's ready scope | Disabled until a later Super I/O mechanism revision or per-chip spec is implementation-ready |
 | Temperature, fan RPM, voltage decode | Deferred; no register maps in this revision | Disabled until per-chip decode specs are implementation-ready |
@@ -208,7 +210,7 @@ sample. After a failed discovery they follow the
 
 ## Sampling-path rediscovery cadence
 
-This section is product policy (S9, S10), not a hardware fact. It binds
+This section is product policy (S9–S12), not a hardware fact. It binds
 every Super I/O motherboard sampling path that runs a discovery
 transaction. The owning specifications are
 [`superio-nuvoton-nct67xx.md`](superio-nuvoton-nct67xx.md),
@@ -245,9 +247,9 @@ section.
 
 Every discovery failure is in one of two classes.
 
-- **Eligible for rediscovery.** A transient access condition stopped the
-  attempt before it reached a stable conclusion. A later attempt under
-  rule R2 may succeed.
+- **Eligible for rediscovery.** An access condition that can end on its
+  own stopped the attempt before it reached a stable conclusion. A later
+  attempt under rule R2 may succeed.
 - **Not eligible.** The attempt reached a stable conclusion. Either no
   supported responder was found, or PawnIO read hardware or firmware
   state that the owning specification refuses. The sampler starts no
@@ -321,13 +323,20 @@ not an unconfirmed exit and not a failure.
 | Failure (every sampling path) | Class | Reason |
 | --- | --- | --- |
 | ISA mutex acquisition timed out, or the wait failed | Eligible | Another client holds the mutex for its own multi-step transaction and releases it when that transaction ends (S3). |
-| ISA mutex could not be created or opened | Not eligible | This is not contention. Another attempt cannot change it. |
+| ISA mutex open or create failed with `ERROR_ACCESS_DENIED` | Eligible | Another program created the mutex with a security descriptor that denies this client. The object is destroyed when its last handle closes, so once that program exits a later attempt can open or create the mutex (S11, S12). |
+| ISA mutex could not be opened or created, with any other error | Not eligible | No observation shows that such an error ends on its own (see [Open questions](#open-questions)). |
 | PawnIO `LpcIO` executor cannot be opened | Not eligible | No hardware access took place. Recovery needs an install or a permission change, and sampler recreation picks that up (S10). |
 | On a slot, a configuration-mode entry-key write failed, or the matching exit write failed | Eligible, for every vendor sequence and whether or not a profile matched | The chip on that slot may still be in configuration mode. A later attempt is the only point at which the sampling path issues the matching exit again. The attempt stops and caches no path (see above). For ITE, S2 §8.1, printed p. 39, warns that an undesired result may occur if MB PnP mode is not exited properly. |
 | A PawnIO port read or write fails after `ioctl_find_bars` succeeded on a matched profile, before the path is cached | Eligible | `ioctl_find_bars` success does not prove that a usable window was authorized (S3; [`superio-ite-it86xx-it87xx.md`](superio-ite-it86xx-it87xx.md) S3). A later attempt runs the BAR discovery again. The owning specifications list the reads concerned. |
 | `ioctl_find_bars` fails, or a configuration-register read fails, and the exit is confirmed | Not eligible | This keeps the existing classification (see [Open questions](#open-questions)). |
 | A gate refuses a value that PawnIO read successfully | Not eligible, unless the owning specification marks the value eligible | The value describes the chip or its firmware state. Examples are a lock bit, an inactive logical device, a refused base, a vendor ID or vendor byte mismatch, or a revision nibble. |
 | No responder, or no profile matches the chip ID | Not eligible | The probe completed. |
+
+An open that fails because the mutex does not exist is not a discovery
+failure: the create follows it (S3). An attempt that is denied the mutex
+ends there. It makes no register access, never reads unlocked, and never
+changes the security descriptor of the other program's mutex. Any owed
+cleanup stays owed.
 
 ### Rules
 
@@ -395,7 +404,7 @@ not an unconfirmed exit and not a failure.
   request interval and the 1.5 s ITE burst minimum (S10). Two attempts
   therefore never run on consecutive requests. At the service cadence the
   first retry falls on the second request after the failure, about 3.2 s
-  later. The eligible conditions are expected to be short. Another
+  later. Most eligible conditions are expected to be short. Another
   monitor holds the ISA mutex for one multi-step transaction. An
   embedded controller changes the ITE bank for one serial-bus access
   ([`superio-ite-primary-lpc-expansion.md`](superio-ite-primary-lpc-expansion.md)
@@ -408,7 +417,10 @@ not an unconfirmed exit and not a failure.
   this rate for not-eligible failures today. With the same cap, a
   persistent eligible condition costs no more configuration-mode entries
   than a persistent not-eligible failure already does. A condition that
-  ends while the cap applies is picked up within 30 s.
+  ends while the cap applies is picked up within 30 s. An access-denied
+  mutex is the expected long case, because it lasts until the other
+  program exits. Those attempts stop at the mutex and never enter
+  configuration mode.
 - **Resulting bound.** With zero-length attempts, a persistent eligible
   condition starts attempts at 0, 2, 6, 14 and 30 s after the first
   failure, then every 30 s. That is five attempts in the first minute
@@ -439,6 +451,8 @@ seconds after the first attempt starts.
 | Requests every 0.1. Every attempt caches a path, its first sample fails as a whole, and the path is then discarded | Attempts start at 0, 2, 6, 14, 30 and 60. Discovery success alone never resets the backoff. |
 | A not-eligible failure at 0, such as a refused lock bit or vendor-ID mismatch, with requests every 1.6 for 120 on the same sampler | Exactly one attempt. Every request reports the same failure. |
 | Same failure, and the sampler is recreated at 10 in the same session | The recreated sampler makes no attempt at creation. It reports the carried-over failure and attempts at its first request at or after 30. |
+| The mutex open and create fail with `ERROR_ACCESS_DENIED` from 0 until the other program exits at 40, with requests every 0.1 | Attempts start at 0, 2, 6, 14, 30 and 60. The first five make no port I/O and no configuration-key write. The attempt at 60 gets the mutex and runs the normal discovery. |
+| The mutex create fails at 0 with an error other than `ERROR_ACCESS_DENIED`, with requests every 1.6 for 120 on the same sampler | Exactly one attempt. |
 | Eligible failures at 0, 2 and 6, and the sampler is recreated at 10 | The recreated sampler's first attempt starts no earlier than 14, and `n` continues from 3. |
 | In one attempt, slot 0 ends not eligible and slot 1 eligible, and separately the reverse order | Both attempts are eligible, report the eligible failure, and are followed by `D(n)`. |
 | Slot 0 reads an unmatched chip ID and its exit write fails, while slot 1 holds a chip that would qualify | The attempt issues no `ioctl_select_slot(1)` and no write to slot 1. It caches no path and ends eligible. The next attempt, no earlier than `D(n)`, starts again at slot 0 with its entry keys and exit. Slot 1 can qualify only in an attempt whose slot 0 exit is confirmed. |
@@ -485,7 +499,7 @@ not allow reads from hardware-monitor data registers.
 ## Deferred / not ready in this revision
 
 The following items were present in earlier drafts but are intentionally
-not implementation-ready in rev 5. They must be specified in later
+not implementation-ready in rev 6. They must be specified in later
 revisions or per-chip documents before implementation:
 
 - logical-device selection for Nuvoton Hardware Monitor or ITE
@@ -569,9 +583,10 @@ revisions or per-chip documents before implementation:
   policy sized against the current service cadence (S10), and no source
   reports a side effect of repeated configuration-mode entry and exit on
   any Nuvoton, ITE or Fintek part. The rule bounds the steady state at
-  two attempts per minute. A report that an eligible condition regularly
-  outlasts the backoff, or that configuration-mode entry has a side
-  effect at that rate, would be grounds for a revision.
+  two attempts per minute. A report that an eligible condition other than
+  an access-denied mutex regularly outlasts the backoff, or that
+  configuration-mode entry has a side effect at that rate, would be
+  grounds for a revision.
 - Non-blocking for the rediscovery cadence: these failures keep their
   existing not-eligible classification, and sampler recreation still
   retries them at most every 30 s under R4. It is unknown whether an
@@ -581,6 +596,11 @@ revisions or per-chip documents before implementation:
   `ioctl_find_bars` failing for an ordering reason, not a transient one.
   Evidence that such a failure clears within seconds would be grounds
   to make it eligible.
+- Non-blocking for the rediscovery cadence: sampler recreation still
+  retries these failures at most every 30 s under R4. Only
+  `ERROR_ACCESS_DENIED` has been observed (S11) when the ISA mutex could
+  not be opened or created. Evidence that another error ends on its own
+  would be grounds to make it eligible.
 - Non-blocking for the rediscovery cadence: suspend and resume end the
   session through the service's sampling-gap release (S10), whatever
   the clock does. Whether the monotonic clock advances during suspend
@@ -595,3 +615,4 @@ revisions or per-chip documents before implementation:
 | 3 | 2026-06-27 | Narrowed the ready scope to the Phase 2 raw chip-id diagnostic used by PR #1732; removed hardware-monitor base discovery and decode facts from the implementation-ready surface; added scoped enablement, bounded Phase 2 procedure, non-blocking open-question annotations, and status → Implementation-ready. |
 | 4 | 2026-10-25 | Read-only safety amendment: added lead-only sources S5–S8 (ADR 0023) and lead-only facts F1–F8 on the ITE secondary-pair embedded controllers (shared ID `0x8733` for IT8792E/IT8795E, `0x8790` IT8790E, `0x8695` IT87952E, `0x8883` re-enter report, Gigabyte `0x2E`/`0x4E` placement convention, LPC-error/hang hazard on exiting configuration mode); added the normative "Slot-1 ITE exit withhold rule" and its Experimental scoped-enablement row; the raw chip-id row keeps its rev 3 status. Pinned S2 pages; added S2 facts that register `0x02` bit 0 is a logical-device reset (never written) and that the fourth ITE key byte selects the configuration pair (key written only to its own port). Added six non-blocking open questions. Status remains Implementation-ready (rev 4). |
 | 5 | 2026-11-28 | Added the sampling-path rediscovery cadence for [#2821](https://github.com/shm11C3/HardwareVisualizer/issues/2821). Its sampling-path timing policy is product policy from the project sources S9 and S10 and rests on no hardware or lead-only fact. Its slot-1 cleanup rule applies the existing exit-withhold set, so that part depends on the same lead-only facts F1–F3, F5, F6 and F8 as the withhold row. It defines eligible and not-eligible discovery failure classes with a shared table. Rules R1–R8 cover the following. A discovery attempt is a separate mutex-guarded transaction and never runs inside a sample transaction, and none runs while a path is cached. After an eligible failure the backoff is `min(2 s × 2^(n−1), 30 s)`. A not-eligible failure starts no further attempt from the same sampler. A recreated sampler inherits the backoff. The count resets at the first successful sample or at a new session. A discarded path counts as a failure. The ITE 1.5 s sample minimum is independent. An unconfirmed exit on any slot takes precedence over every other outcome: the attempt stops probing, caches no path and ends eligible, and records the slot as owed cleanup. Every later attempt, including the first of a new session, cleans up each owed slot with entry plus exit before the normal ordered scan. It caches no path until that cleanup succeeds. A slot-1 cleanup reads the chip ID before any exit. A withhold-set ID issues no exit, and the cleanup counts as complete. A failed ID read issues no exit, keeps the cleanup owed and ends the attempt eligible. With no failure in the session, for example after a successful path is invalidated, a request that is not due reports a defined *rediscovery pending* unavailable result. Added the reasoning for the values, fixtures, a scoped-enablement row and three non-blocking open questions. The Phase 2 diagnostic, the slot-1 exit withhold and every fact of revision 4 are unchanged. Status remains Implementation-ready (rev 5). |
+| 6 | 2026-12-31 | An ISA mutex open or create that fails with `ERROR_ACCESS_DENIED` is now eligible for rediscovery under the unchanged R2 backoff ([#2821](https://github.com/shm11C3/HardwareVisualizer/issues/2821), [#3463](https://github.com/shm11C3/HardwareVisualizer/pull/3463)). Rev 5 said another attempt cannot change it, which is wrong when another program's mutex denies access, because the denial ends when that program exits (S11, S12). Every other open or create error stays not eligible. Added S11, S12, two fixtures and one non-blocking open question. No register access, rule R1–R8 or hardware fact changed. Status remains Implementation-ready (rev 6). |
