@@ -254,7 +254,7 @@ impl Band {
     ends.chain(self.average.iter().flatten().copied())
   }
 
-  pub fn summary(&self, range: Range) -> Option<Summary> {
+  pub fn summary(&self, range: Range, now: DateTime<Utc>) -> Option<Summary> {
     let known = || self.average.iter().zip(&self.minutes);
     let minutes: i64 = known()
       .filter(|(value, _)| value.is_some())
@@ -263,8 +263,10 @@ impl Band {
     let total: f64 = known()
       .filter_map(|(value, minutes)| Some(f64::from((*value)?) * *minutes as f64))
       .sum();
-    // The row of the minute that is still running is not written yet.
-    let period = ((range.end - range.start).num_minutes() - 1).max(1);
+    // The row of the minute that is still running is not written yet. The range
+    // was read up to a refresh ago.
+    let running = i64::from(now - range.end < Duration::minutes(2));
+    let period = ((range.end - range.start).num_minutes() - running).max(1);
     (minutes > 0).then_some(Summary {
       average: (total / minutes as f64) as f32,
       minimum: self.values().reduce(f32::min)?,
@@ -319,6 +321,21 @@ pub struct History {
   pub power: PowerHistory,
   pub gpu: Option<GpuHistory>,
   pub processes: Read<Vec<ProcessHistoryRow>>,
+}
+
+impl History {
+  /// Why each part that could not be read is missing.
+  pub fn errors(&self) -> impl Iterator<Item = &String> {
+    let power = &self.power;
+    let mut bands = vec![&self.cpu, &self.memory, &self.cpu_temperature];
+    bands.extend([&power.cpu, &power.gpu, &power.ane, &power.package]);
+    if let Some(gpu) = &self.gpu {
+      bands.extend([&gpu.usage, &gpu.temperature, &gpu.memory]);
+      bands.extend([&gpu.core_clock, &gpu.memory_clock]);
+    }
+    let bands = bands.into_iter().filter_map(|band| band.as_ref().err());
+    bands.chain(self.processes.as_ref().err())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -411,8 +428,12 @@ mod tests {
       maximum: 40.,
       recorded: 40. / 119.,
     };
-    assert_eq!(band.summary(range), Some(expected));
-    assert_eq!(Band::default().summary(range), None);
+    assert_eq!(band.summary(range, range.end), Some(expected));
+    assert_eq!(Band::default().summary(range, range.end), None);
+    // Every minute of a past period can have a row.
+    let later = range.end + Duration::hours(1);
+    let recorded = band.summary(range, later).unwrap().recorded;
+    assert!(recorded < expected.recorded);
   }
 
   #[test]

@@ -203,6 +203,9 @@ impl HistoryView {
     self.is_refreshing = false;
     self.history = match result {
       Ok(history) => {
+        for error in history.errors() {
+          tracing::warn!(%error, "part of the history could not be read");
+        }
         let rows = history.processes.iter().flatten().map(Row::from).collect();
         self.table.update(cx, |table, cx| table.set_rows(rows, cx));
         Loadable::Ready(history)
@@ -566,7 +569,7 @@ impl HistoryView {
       .band
       .as_ref()
       .ok()
-      .and_then(|band| band.summary(range));
+      .and_then(|band| band.summary(range, Utc::now()));
     let summary = summary.map(|summary| {
       let value = |name, value| format!("{} {}", t(cx, name), (metric.format)(value));
       format!(
