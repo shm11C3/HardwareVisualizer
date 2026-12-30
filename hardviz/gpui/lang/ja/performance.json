@@ -30,6 +30,7 @@
   "noMotherboardSensors": "このシステムではマザーボードセンサーを検出できません。",
   "sensorServiceMissing": "マザーボードセンサーの取得には HardwareVisualizer のセンサーサービスが必要です。",
   "pawnIoMissing": "マザーボードセンサーの取得には PawnIO が必要です。",
+  "openSensorSettings": "センサー設定を開く",
   "coolingDevices": "冷却・電源デバイス",
   "devicesUnsupported": "このプラットフォームには対応していません。",
   "devicesFailed": "冷却・電源デバイスの値を取得できませんでした。",

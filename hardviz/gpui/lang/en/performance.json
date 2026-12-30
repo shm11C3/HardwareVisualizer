@@ -30,6 +30,7 @@
   "noMotherboardSensors": "No motherboard sensors detected on this system.",
   "sensorServiceMissing": "Motherboard sensors need the HardwareVisualizer sensor service.",
   "pawnIoMissing": "Motherboard sensors need PawnIO.",
+  "openSensorSettings": "Open sensor settings",
   "coolingDevices": "Cooling and power devices",
   "devicesUnsupported": "Not supported on this platform.",
   "devicesFailed": "The cooling and power devices could not be read.",
