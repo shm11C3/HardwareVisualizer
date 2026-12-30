@@ -13,7 +13,9 @@ use gpui_component::{
   calendar::{Calendar, CalendarEvent, CalendarState, Matcher},
   checkbox::Checkbox,
   dialog::DialogId,
-  input::{Input, InputEvent, InputState, Textarea, TextareaState},
+  input::{
+    IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+  },
   popover::Popover,
 };
 use hardviz_persistence::hardware_change::{
@@ -525,7 +527,20 @@ impl Render for ChangeForm {
       .child(self.parts_part(cx))
       .child(
         part(Text::ChangeNote, cx)
-          .child(Textarea::new(&self.note_field).aria_label(t(cx, Text::ChangeNote)))
+          .child(
+            // The field would put a tab into the note, and the keyboard could not
+            // get to the buttons below it.
+            div()
+              .capture_action(|_: &IndentInline, window, cx| {
+                window.focus_next(cx);
+                cx.stop_propagation();
+              })
+              .capture_action(|_: &OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+              })
+              .child(Textarea::new(&self.note_field).aria_label(t(cx, Text::ChangeNote))),
+          )
           .children(
             self
               .replaced_note(cx)
