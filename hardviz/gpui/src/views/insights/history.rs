@@ -6,15 +6,20 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-  AnyElement, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
-  SharedString, Styled, Task, Window, div, prelude::*, px,
+  AnyElement, App, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
+  SharedString, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
-  Disableable, Sizable,
+  Disableable, Selectable, Sizable,
   button::{Button, ButtonVariants as _},
 };
 
-use super::{apps::AppsView, column, moment, stretch, temperature_axis};
+use super::{
+  apps::AppsView,
+  column, moment,
+  range_form::{Applied, RangeForm},
+  stretch, temperature_axis,
+};
 use crate::{
   backend::Backend,
   format,
@@ -37,6 +42,8 @@ use crate::{
 const CHART_HEIGHT: f32 = 228.;
 /// From this width the charts are in two columns.
 const TWO_COLUMNS: f32 = 860.;
+/// How many periods the way back remembers.
+const EARLIER: usize = 50;
 /// Stepping quickly through periods reads only the one the user stops at.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -62,6 +69,12 @@ pub struct HistoryView {
   inventory: Entity<Inventory>,
   period: Period,
   selection: Selection,
+  /// The period the charts have shown last.
+  shown: Option<Selection>,
+  /// The periods before it, for the way back.
+  earlier: Vec<Selection>,
+  /// Open while the user enters a period.
+  form: Option<(Entity<RangeForm>, Subscription)>,
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
@@ -109,6 +122,9 @@ impl HistoryView {
       inventory,
       period: choice.period,
       selection: choice.selection,
+      shown: None,
+      earlier: Vec::new(),
+      form: None,
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
@@ -145,6 +161,40 @@ impl HistoryView {
     self.selection = selection;
     self.hover = None;
     self.read(DEBOUNCE, cx);
+  }
+
+  /// The period before this one, or the one on screen while another is only
+  /// about to be read.
+  fn go_back(&mut self, cx: &mut Context<Self>) {
+    let is_pending = self.shown != Some(self.selection);
+    let Some(earlier) = self
+      .shown
+      .filter(|_| is_pending)
+      .or_else(|| self.earlier.pop())
+    else {
+      return;
+    };
+    self.shown = Some(earlier);
+    if let Selection::Latest(period) = earlier {
+      self.period = period;
+    }
+    self.select(earlier, cx);
+  }
+
+  fn toggle_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.form = if self.form.is_some() {
+      None
+    } else {
+      let range = self.selection.resolve(Utc::now());
+      let form = cx.new(|cx| RangeForm::new(range, window, cx));
+      let applied = cx.subscribe(&form, |this, _, Applied(selection), cx| {
+        this.form = None;
+        this.select(*selection, cx);
+        cx.notify();
+      });
+      Some((form, applied))
+    };
+    cx.notify();
   }
 
   /// Read the current selection, and keep reading it while it is the latest.
@@ -193,6 +243,7 @@ impl HistoryView {
             }
             Err(error) => tracing::warn!(%error, "recorded GPU names read failed"),
           }
+          this.remember(selection);
           this.apply(result, cx);
         });
         let Selection::Latest(period) = selection else {
@@ -205,6 +256,15 @@ impl HistoryView {
       }
     }));
     cx.notify();
+  }
+
+  /// Only a period that was on screen is worth going back to.
+  fn remember(&mut self, selection: Selection) {
+    if self.shown != Some(selection) {
+      self.earlier.extend(self.shown.replace(selection));
+      let surplus = self.earlier.len().saturating_sub(EARLIER);
+      self.earlier.drain(..surplus);
+    }
   }
 
   fn apply(&mut self, result: Result<History, String>, cx: &mut Context<Self>) {
@@ -256,6 +316,15 @@ impl HistoryView {
         drag.to = range.bucket_start(index);
         self.hover = Some(index);
       }
+      ChartEvent::Zoom { at, factor } => {
+        // The chart still shows the period from before the wheel was turned.
+        let anchor = range.time_at(at);
+        let zoomed = self.selection.scaled(Utc::now(), anchor, factor.into());
+        self.select(zoomed, cx);
+      }
+      ChartEvent::Pan(share) => {
+        self.select(self.selection.moved(Utc::now(), share.into()), cx);
+      }
       ChartEvent::Release => {
         let Some(drag) = self.drag.take() else {
           return;
@@ -266,6 +335,30 @@ impl HistoryView {
       }
     }
     cx.notify();
+  }
+
+  /// Zooms around the middle of the period.
+  fn zoom(
+    &self,
+    id: &'static str,
+    label: &'static str,
+    name: Text,
+    factor: f64,
+    cx: &mut Context<Self>,
+  ) -> Button {
+    Button::new(id)
+      .outline()
+      .small()
+      .label(label)
+      .accessibility_label(t(cx, name))
+      .tooltip(t(cx, name))
+      .on_click(cx.listener(move |this, _, _, cx| {
+        let now = Utc::now();
+        let range = this.selection.resolve(now);
+        let middle = range.start + (range.end - range.start) / 2;
+        let middle = middle.timestamp_millis();
+        this.select(this.selection.scaled(now, middle, factor), cx);
+      }))
   }
 
   fn controls(&self, cx: &mut Context<Self>) -> Div {
@@ -317,6 +410,24 @@ impl HistoryView {
               .on_click(cx.listener(|this, _, _, cx| {
                 this.select(this.selection.newer(Utc::now(), this.period), cx);
               })),
+          )
+          .child(self.zoom("zoom-out", "−", Text::ZoomOut, 2., cx))
+          .child(self.zoom("zoom-in", "+", Text::ZoomIn, 0.5, cx))
+          .child(
+            Button::new("back")
+              .outline()
+              .small()
+              .disabled(self.earlier.is_empty())
+              .label(t(cx, Text::PreviousPeriod))
+              .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+          )
+          .child(
+            Button::new("custom-range")
+              .outline()
+              .small()
+              .selected(self.form.is_some())
+              .label(t(cx, Text::ExactPeriod))
+              .on_click(cx.listener(|this, _, window, cx| this.toggle_form(window, cx))),
           ),
       )
       .child(
@@ -355,6 +466,9 @@ impl HistoryView {
       ];
     }
     let mut parts = vec![self.controls(cx).into_any_element()];
+    if let Some((form, _)) = &self.form {
+      parts.push(form.clone().into_any_element());
+    }
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
@@ -387,7 +501,7 @@ impl HistoryView {
     };
 
     parts.push(
-      note(t(cx, Text::DragToZoom), cx)
+      note(message::drag_to_zoom(cx, zoom_key(cx)), cx)
         .flex_none()
         .into_any_element(),
     );
@@ -635,6 +749,7 @@ impl HistoryView {
             .drag
             .map(|drag| (range.position(drag.from), range.position(drag.to))),
         )
+        .takes_wheel()
         .on_event({
           let (this, id) = (cx.weak_entity(), metric.id);
           move |event, _, cx| {
@@ -709,6 +824,15 @@ impl HistoryView {
         }),
       ))
       .into_any_element()
+  }
+}
+
+/// The key that makes the wheel zoom.
+fn zoom_key(cx: &App) -> &'static str {
+  if cx.platform_info().is_mac() {
+    "⌘"
+  } else {
+    "Ctrl"
   }
 }
 

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 const MINUTE_MS: i64 = 60_000;
 /// Buckets aimed for when the user picks an arbitrary period.
 const TARGET_BUCKETS: i64 = 120;
+/// Below ten rows a chart says nothing the tooltip did not.
+const SHORTEST_MS: i64 = 10 * MINUTE_MS;
 
 /// Saved as its length in minutes, as 1.x does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,16 @@ pub enum Selection {
   },
 }
 
+/// Why a period cannot be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeError {
+  /// Also when it ends before it starts.
+  TooShort,
+  /// The end is later than now, and there is too little before now.
+  StartsTooLate,
+  InFuture,
+}
+
 /// A period resolved against the clock, with the bucket width to read it at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Range {
@@ -144,6 +156,62 @@ impl Selection {
         }
       }
     }
+  }
+
+  /// The period from `start` to `end`, up to now at most.
+  pub fn between(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    now: DateTime<Utc>,
+  ) -> Result<Self, RangeError> {
+    if start >= now {
+      return Err(RangeError::InFuture);
+    }
+    if (end - start).num_milliseconds() < SHORTEST_MS {
+      return Err(RangeError::TooShort);
+    }
+    if (now - start).num_milliseconds() < SHORTEST_MS {
+      return Err(RangeError::StartsTooLate);
+    }
+    let end = end.min(now);
+    Ok(Self::Fixed { start, end })
+  }
+
+  /// `factor` times as long, with the time `anchor` at the same place on the
+  /// chart as far as the present allows.
+  pub fn scaled(self, now: DateTime<Utc>, anchor: i64, factor: f64) -> Self {
+    let range = self.resolve(now);
+    let start = range.start.timestamp_millis();
+    let length = range.end.timestamp_millis() - start;
+    // A longer period that the user entered may stay, but not grow.
+    let longest = length.max(Period::Year.length().num_milliseconds());
+    let scaled = ((length as f64 * factor) as i64).clamp(SHORTEST_MS, longest);
+    if scaled == length {
+      return self;
+    }
+    let before = (anchor - start).clamp(0, length) as f64 / length as f64;
+    let start = start + ((length - scaled) as f64 * before) as i64;
+    Self::ending_by(now, start, scaled).unwrap_or(self)
+  }
+
+  /// Moved by `share` of its length, up to now at most.
+  pub fn moved(self, now: DateTime<Utc>, share: f64) -> Self {
+    let range = self.resolve(now);
+    let start = range.start.timestamp_millis();
+    let length = range.end.timestamp_millis() - start;
+    let step = (length as f64 * share) as i64;
+    if step == 0 || (step > 0 && range.end >= now) {
+      return self;
+    }
+    Self::ending_by(now, start + step, length).unwrap_or(self)
+  }
+
+  fn ending_by(now: DateTime<Utc>, start: i64, length: i64) -> Option<Self> {
+    let end = (start + length).min(now.timestamp_millis());
+    Some(Self::Fixed {
+      start: Utc.timestamp_millis_opt(end - length).single()?,
+      end: Utc.timestamp_millis_opt(end).single()?,
+    })
   }
 
   pub fn older(self, now: DateTime<Utc>) -> Self {
@@ -187,6 +255,13 @@ impl Range {
     (first + position as i64) * self.bucket_ms
   }
 
+  /// The time at a share of the chart's width.
+  pub fn time_at(self, share: f32) -> i64 {
+    let last = self.position(self.end.timestamp_millis());
+    self.bucket_start(0)
+      + (f64::from(share) * (last as i64 * self.bucket_ms) as f64) as i64
+  }
+
   /// The chart position of a time, or the nearest one when it is off the chart.
   pub fn position(self, milliseconds: i64) -> usize {
     let index = |time: i64| time.div_euclid(self.bucket_ms);
@@ -202,13 +277,11 @@ impl Range {
       return None;
     }
     let start = from.min(to);
-    // Below ten rows a chart says nothing the tooltip did not.
-    let shortest = 10 * MINUTE_MS;
     // The last bucket can reach past now, where nothing is recorded.
     let end = (from.max(to) + self.bucket_ms)
-      .max(start + shortest)
+      .max(start + SHORTEST_MS)
       .min(self.end.timestamp_millis());
-    let start = start.min(end - shortest);
+    let start = start.min(end - SHORTEST_MS);
     Some(Selection::Fixed {
       start: Utc.timestamp_millis_opt(start).single()?,
       end: Utc.timestamp_millis_opt(end).single()?,
@@ -406,6 +479,57 @@ mod tests {
     // One that is too short grows into the past.
     let shortest = newest(Period::Hour, 1);
     assert_eq!((shortest.start, shortest.end), (at(-10), at(0)));
+  }
+
+  #[test]
+  fn a_zoom_keeps_the_time_under_the_pointer() {
+    let ends = |selection: Selection| {
+      let range = selection.resolve(at(0));
+      (range.start, range.end)
+    };
+    let hours = Selection::Fixed {
+      start: at(-400),
+      end: at(-200),
+    };
+    let anchor = at(-250).timestamp_millis();
+    let near = hours.scaled(at(0), anchor, 0.5);
+    assert_eq!(ends(near), (at(-325), at(-225)));
+    assert_eq!(ends(near.scaled(at(0), anchor, 2.)), (at(-400), at(-200)));
+    // Now is the last moment there is, so the period grows into the past.
+    assert_eq!(ends(hours.scaled(at(0), anchor, 8.)), (at(-1600), at(0)));
+    let shortest = hours.scaled(at(0), anchor, 0.001);
+    let (start, end) = ends(shortest);
+    assert_eq!(end - start, Duration::minutes(10));
+    assert_eq!(shortest.scaled(at(0), anchor, 0.5), shortest);
+    let year = Selection::Latest(Period::Year);
+    assert_eq!(year.scaled(at(0), anchor, 2.), year);
+  }
+
+  #[test]
+  fn a_move_keeps_the_length_and_stops_now() {
+    let hour = Selection::Latest(Period::Hour);
+    assert_eq!(hour.moved(at(0), 0.5), hour);
+    let earlier = hour.moved(at(0), -0.5);
+    let fixed = |start, end| Selection::Fixed {
+      start: at(start),
+      end: at(end),
+    };
+    assert_eq!(earlier, fixed(-90, -30));
+    assert_eq!(earlier.moved(at(0), 5.), fixed(-60, 0));
+  }
+
+  #[test]
+  fn an_entered_period_ends_now_at_the_latest() {
+    let between = |start, end| Selection::between(at(start), at(end), at(0));
+    let expected = Selection::Fixed {
+      start: at(-60),
+      end: at(0),
+    };
+    assert_eq!(between(-60, 60), Ok(expected));
+    assert_eq!(between(-60, -55), Err(RangeError::TooShort));
+    assert_eq!(between(-60, -90), Err(RangeError::TooShort));
+    assert_eq!(between(-5, 60), Err(RangeError::StartsTooLate));
+    assert_eq!(between(5, 90), Err(RangeError::InFuture));
   }
 
   #[test]
