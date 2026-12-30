@@ -13,6 +13,8 @@ mod folders;
 mod format;
 mod history;
 mod i18n;
+#[cfg(windows)]
+mod installer;
 mod instance;
 mod live;
 mod logging;
@@ -89,18 +91,16 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
       "--demo" => options.demo = true,
       "--data-dir" => {
         let path = arguments.next().ok_or("--data-dir needs a path")?;
+        // Where `main` replaced something, this would be another folder.
+        if path.contains(char::REPLACEMENT_CHARACTER) {
+          return Err("--data-dir needs a path in Unicode".to_owned());
+        }
         options.data_directory = Some(path.into());
       }
       other => return Err(format!("unknown argument: {other}")),
     }
   }
   Ok(options)
-}
-
-/// The MSI of the shipped app runs these modes as LocalSystem and waits for them.
-/// A window would open where nobody can see or close it.
-fn is_installer_call(argument: &str) -> bool {
-  argument.starts_with("--external-component-")
 }
 
 /// Everything that has to outlive the window.
@@ -217,9 +217,14 @@ fn window_options(bounds: WindowBounds) -> WindowOptions {
 }
 
 fn main() -> Result<(), String> {
-  let mut arguments: Vec<String> = std::env::args().skip(1).collect();
-  if arguments.iter().any(|argument| is_installer_call(argument)) {
-    return Err("setting up external components is not part of this version".to_owned());
+  // `args` would panic on an argument that is not Unicode.
+  let arguments = std::env::args_os().skip(1);
+  let mut arguments: Vec<String> = arguments
+    .map(|argument| argument.to_string_lossy().into_owned())
+    .collect();
+  #[cfg(windows)]
+  if let Some(exit_code) = installer::handle(&arguments) {
+    std::process::exit(exit_code);
   }
   if !has_display() {
     return Err("no display: neither WAYLAND_DISPLAY nor DISPLAY is set".to_owned());
@@ -442,17 +447,12 @@ mod tests {
   }
 
   #[test]
-  fn installer_calls_are_recognized() {
-    assert!(is_installer_call("--external-component-refresh"));
-    assert!(!is_installer_call("--demo"));
-  }
-
-  #[test]
   fn arguments_are_read_and_mistakes_are_reported() {
     let options = arguments(&["--demo", "--data-dir", "somewhere"]).unwrap();
     assert!(options.demo);
     assert_eq!(options.data_directory, Some("somewhere".into()));
     assert!(arguments(&["--data-dir"]).is_err());
+    assert!(arguments(&["--data-dir", "some\u{fffd}where"]).is_err());
     assert!(arguments(&["--dmo"]).is_err());
   }
 

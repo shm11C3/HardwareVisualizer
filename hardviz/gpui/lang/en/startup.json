@@ -15,5 +15,6 @@
   "convertReturn": "Install this version again.",
   "download": "Download",
   "openDownloads": "Show the files",
-  "allFiles": "The download does not start? Show all files of version {{version}}"
+  "allFiles": "The download does not start? Show all files of version {{version}}",
+  "componentsKept": "PawnIO stays installed. Uninstalling HardwareVisualizer does not remove it, because other apps can use it.\n\nTo remove it as well, uninstall PawnIO in Settings > Apps > Installed apps."
 }

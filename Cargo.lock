@@ -3637,6 +3637,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "hardviz-component-setup",
  "hardviz-core",
  "hardviz-persistence",
  "image",
