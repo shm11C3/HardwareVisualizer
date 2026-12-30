@@ -102,14 +102,17 @@ jobs:
       # Test runner and test selection come from .cargo/mutants.toml. Every
       # shard must use the same arguments, or the shards overlap or skip
       # mutants.
+      # pwsh, not bash: cache-sccache's expect-cpp initialises the MSVC
+      # environment, after which rustc takes `link.exe` from PATH, and Git Bash
+      # puts its own /usr/bin/link.exe (GNU coreutils) first.
       - name: Run cargo-mutants on the diff
         env:
           SHARD: ${{ matrix.shard }}
         run: >-
           cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-product-analytics --in-diff git.diff --in-place
           --no-shuffle -vV --exclude linux --exclude macos
-          --shard "${SHARD}/8"
-        shell: bash
+          --shard "${env:SHARD}/8"
+        shell: pwsh
 
       - name: Upload mutants.out
         if: always()
@@ -166,15 +169,15 @@ jobs:
         with:
           tool: cargo-nextest,cargo-mutants
 
-      # Every shard must use the same arguments, as above.
+      # Every shard must use the same arguments, and pwsh, as above.
       - name: Run cargo-mutants on the diff
         env:
           SHARD: ${{ matrix.shard }}
         run: >-
           cargo mutants -p hardviz-gpui --config .cargo/mutants-gpui.toml --in-diff git.diff --in-place
           --no-shuffle -vV --exclude linux.rs --exclude macos.rs
-          --shard "${SHARD}/8"
-        shell: bash
+          --shard "${env:SHARD}/8"
+        shell: pwsh
 
       - name: Upload mutants.out
         if: always()
