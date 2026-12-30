@@ -11,5 +11,15 @@
   "driveUncorrectableSectors": "回復不能セクタがあります",
   "driveMediaErrors": "メディアエラーがあります",
   "driveReadLive": "現在の値: {{time}}",
-  "driveReadRecorded": "記録値: {{time}}"
+  "driveReadRecorded": "記録値: {{time}}",
+  "redetectDrives": "ストレージを再検出",
+  "redetectDrivesFailed": "ストレージの再検出に失敗しました。",
+  "driveCheckOff": "ドライブの状態は収集していません。設定ファイルでオフになっているか、設定ファイルを使用できませんでした。",
+  "driveCheckRunning": "ドライブの状態を読み取っています…",
+  "driveNotRead": "このドライブの状態を読み取れませんでした。",
+  "smartctlMissing": "一部のドライブの状態を読み取るには smartctl（smartmontools）が必要ですが、見つかりませんでした。インストールして HardwareVisualizer を再起動し、ストレージを再検出してください。",
+  "smartctlPermission": "現在の権限では、smartctl が一部のドライブの状態を読み取れませんでした。デバイスや OS が必要とする権限で HardwareVisualizer を起動してください。",
+  "smartctlFailed": "smartctl が一部のドライブの状態を読み取れませんでした。インストールの状態を確認してから、ストレージを再検出してください。",
+  "driveNoSource": "一部のドライブの状態は、どの取得元からも読み取れませんでした。USB アダプターや RAID コントローラーによっては、状態を取得できません。",
+  "smartctlGuide": "smartctl について"
 }

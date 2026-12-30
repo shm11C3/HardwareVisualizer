@@ -26,6 +26,7 @@ use gpui_component::{
   scroll::ScrollableElement,
   switch::Switch,
 };
+pub use sensors::{Guide, guide_button};
 
 use background::BackgroundSettings;
 use graphs::GraphSettings;

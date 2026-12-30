@@ -11,5 +11,15 @@
   "driveUncorrectableSectors": "The drive has uncorrectable sectors",
   "driveMediaErrors": "The drive has media errors",
   "driveReadLive": "Read now: {{time}}",
-  "driveReadRecorded": "Recorded: {{time}}"
+  "driveReadRecorded": "Recorded: {{time}}",
+  "redetectDrives": "Re-detect storage devices",
+  "redetectDrivesFailed": "Failed to re-detect storage devices.",
+  "driveCheckOff": "Drive health is not collected. It is turned off in the settings file, or that file could not be used.",
+  "driveCheckRunning": "Reading the health of the drives…",
+  "driveNotRead": "The health of this drive could not be read.",
+  "smartctlMissing": "smartctl (smartmontools) is needed to read the health of some drives, and it was not found. Install it, restart HardwareVisualizer, and re-detect the storage devices.",
+  "smartctlPermission": "smartctl may not read the health of some drives with the current privileges. Start HardwareVisualizer with the access that the device or operating system requires.",
+  "smartctlFailed": "smartctl could not read the health of some drives. Check its installation, then re-detect the storage devices.",
+  "driveNoSource": "No available source reports the health of some drives. Some USB adapters and RAID controllers hide it.",
+  "smartctlGuide": "About smartctl"
 }

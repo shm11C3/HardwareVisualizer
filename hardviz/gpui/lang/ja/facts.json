@@ -1,0 +1,12 @@
+{
+  "memorySize": "メモリ容量",
+  "freeSpace": "空き {{size}}",
+  "ipv6Gateway": "IPv6 ゲートウェイ",
+  "loadMemoryDetails": "より詳細なデータを読み込む",
+  "refreshMemoryDetails": "メモリの詳細を更新",
+  "memoryDetailsFailed": "メモリの詳細を読み込めませんでした。",
+  "dimmTemperature": "前回取得時の DIMM 温度",
+  "dimmTemperatureUnavailable": "メモリモジュールの温度を読み取れませんでした。",
+  "copyIdentifiers": "シリアル番号とアドレスを含める",
+  "copyFailed": "クリップボードにコピーできませんでした。"
+}

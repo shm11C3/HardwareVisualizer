@@ -1,6 +1,5 @@
-use crate::models::external_component_guidance::all_storage_health_signal_names;
+use crate::models::SmartInfoCollectionOutcome;
 use crate::models::hardware::SmartDiskInfo;
-use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome};
 use crate::providers::smartctl::{self, SmartctlDevice};
 use std::process::Command;
 
@@ -9,47 +8,23 @@ pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
 }
 
 pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  match smartctl::collect_smart_info_from_scan() {
-    Ok(disks) => SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates: Vec::new(),
-    },
-    Err(scan_error) => {
-      let devices = diskutil_device_candidates();
-      if devices.is_empty() {
-        return SmartInfoCollectionOutcome {
-          disks: Err(scan_error.clone()),
-          guidance_candidates: vec![
-            ExternalComponentGuidanceCandidate::smartctl_storage_health(
-              all_storage_health_signal_names(),
-              None,
-              scan_error,
-            ),
-          ],
-        };
-      }
-
-      match smartctl::collect_smart_info_from_devices(&devices) {
-        Ok(disks) => SmartInfoCollectionOutcome {
-          disks: Ok(disks),
-          guidance_candidates: Vec::new(),
-        },
-        Err(fallback_error) => {
-          let detail = format!(
-            "Failed to collect SMART info from smartctl scan ({scan_error}) and macOS diskutil candidates ({fallback_error})"
-          );
-          SmartInfoCollectionOutcome {
-            disks: Err(detail.clone()),
-            guidance_candidates: vec![
-              ExternalComponentGuidanceCandidate::smartctl_storage_health(
-                all_storage_health_signal_names(),
-                None,
-                detail,
-              ),
-            ],
-          }
-        }
-      }
+  let scan_error =
+    match smartctl::collect_smart_info_from_scan_with(&smartctl::run_smartctl) {
+      Ok(reading) => return reading.into_outcome(),
+      Err(error) => error,
+    };
+  let devices = diskutil_device_candidates();
+  if devices.is_empty() {
+    return smartctl::failed_outcome(scan_error, devices);
+  }
+  match smartctl::collect_smart_info_from_devices_with(&devices, &smartctl::run_smartctl)
+  {
+    Ok(reading) => reading.into_outcome(),
+    Err(fallback_error) => {
+      let detail = format!(
+        "Failed to collect SMART info from smartctl scan ({scan_error}) and macOS diskutil candidates ({fallback_error})"
+      );
+      smartctl::failed_outcome(detail, devices)
     }
   }
 }
