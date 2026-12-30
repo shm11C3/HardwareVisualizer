@@ -5,7 +5,11 @@ use gpui::{
   ParentElement, Render, Role, Styled, Window, WindowVisibility, actions, canvas, div,
   prelude::*, px,
 };
-use gpui_component::tooltip::Tooltip;
+use gpui_component::{
+  Sizable,
+  button::{Button, ButtonVariants},
+  tooltip::Tooltip,
+};
 use hardviz_product_analytics::{self as product, ProductEvent};
 use serde::{Deserialize, Serialize};
 
@@ -341,11 +345,6 @@ impl Shell {
 /// Says that the app does not run as administrator although the user wants it to.
 #[cfg(windows)]
 fn elevation_notice(cx: &App) -> Option<impl IntoElement> {
-  use gpui_component::{
-    Sizable,
-    button::{Button, ButtonVariants},
-  };
-
   use crate::elevation;
 
   if !elevation::has_notice(cx) {
@@ -405,6 +404,36 @@ fn elevation_notice(_: &App) -> Option<gpui::Empty> {
   None
 }
 
+/// Settings can change on every screen, and what could not be read concerns them all.
+fn settings_notice(cx: &App) -> Option<impl IntoElement> {
+  let problem = t(cx, Settings::get(cx).problem?);
+  let palette = Palette::get(cx);
+  Some(
+    div()
+      .id("settings-problem")
+      .role(Role::Alert)
+      .aria_label(problem)
+      .flex()
+      .flex_none()
+      .items_center()
+      .gap_3()
+      .px_4()
+      .py_2()
+      .bg(palette.muted)
+      .child(icon(Icon::Warning, px(20.), palette.danger))
+      .child(div().flex_1().min_w_0().text_size(px(14.)).child(problem))
+      .child(
+        Button::new("dismiss-settings-problem")
+          .ghost()
+          .small()
+          .icon(gpui_component::Icon::default().path("icons/close.svg"))
+          .tooltip(t(cx, Text::Close))
+          .accessibility_label(t(cx, Text::Close))
+          .on_click(|_, _, cx| Settings::dismiss_problem(cx)),
+      ),
+  )
+}
+
 impl Render for Shell {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let palette = Palette::get(cx);
@@ -437,6 +466,7 @@ impl Render for Shell {
           .min_w_0()
           .h_full()
           .children((!is_bare).then(|| elevation_notice(cx)).flatten())
+          .children((!is_bare).then(|| settings_notice(cx)).flatten())
           .child(div().flex_1().min_h_0().child(screen)),
       );
     div()

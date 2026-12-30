@@ -430,6 +430,12 @@ impl Settings {
     cx.global::<Self>()
   }
 
+  /// The user has read what went wrong.
+  pub fn dismiss_problem(cx: &mut App) {
+    cx.global_mut::<Self>().problem = None;
+    cx.refresh_windows();
+  }
+
   /// Apply one change. A change that cannot be written is not kept, so the UI
   /// never shows a value the next start would lose.
   pub fn update(cx: &mut App, change: impl FnOnce(&mut Values)) {
