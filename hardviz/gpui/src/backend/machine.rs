@@ -34,7 +34,8 @@ use hardviz_persistence::{
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth, database,
+  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+  database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -391,6 +392,18 @@ async fn blocking<T: Send + 'static>(
 
 fn core_platform() -> Result<Arc<dyn CorePlatform>, String> {
   PlatformFactory::shared().map_err(|e| e.to_string())
+}
+
+pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {
+  let platform = core_platform()?;
+  let (cores, ccds) = tokio::join!(
+    platform.cpu_core_temperatures(),
+    platform.cpu_ccd_temperatures(),
+  );
+  Ok(CpuTemperatures {
+    cores: cores.map_err(|e| e.to_string())?,
+    ccds: ccds.map_err(|e| e.to_string())?,
+  })
 }
 
 pub async fn memory() -> Result<MemoryInfo, String> {

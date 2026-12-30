@@ -18,7 +18,7 @@ use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
   models::{
-    MetricsSnapshot,
+    CpuCcdTemperature, CpuCoreTemperature, MetricsSnapshot,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageInfo,
@@ -70,6 +70,25 @@ pub struct Processes {
 pub struct Cpu {
   pub info: CpuInfo,
   pub threads: usize,
+}
+
+/// Both are empty on a CPU that does not report them.
+#[derive(Debug, Clone, Default)]
+pub struct CpuTemperatures {
+  pub cores: Vec<CpuCoreTemperature>,
+  pub ccds: Vec<CpuCcdTemperature>,
+}
+
+impl CpuTemperatures {
+  /// Keeps the list of what is measured.
+  pub fn forget_readings(&mut self) {
+    for core in &mut self.cores {
+      core.temperature_celsius = None;
+    }
+    for ccd in &mut self.ccds {
+      ccd.temperature_celsius = None;
+    }
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +229,14 @@ impl Backend {
 
   pub fn cpu(&self) -> Fetch<Cpu> {
     fetch!(self, |machine| machine.cpu(), demo::cpu())
+  }
+
+  pub fn cpu_temperatures(&self) -> Fetch<CpuTemperatures> {
+    fetch!(
+      self,
+      |_machine| machine::cpu_temperatures(),
+      demo::cpu_temperatures()
+    )
   }
 
   pub fn memory(&self) -> Fetch<MemoryInfo> {
