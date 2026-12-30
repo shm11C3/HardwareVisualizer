@@ -16,6 +16,7 @@ pub struct Folders {
   pub data: PathBuf,
   /// `store.json`. The same folder, except on Linux.
   pub view_state: PathBuf,
+  pub logs: PathBuf,
 }
 
 impl Folders {
@@ -23,6 +24,7 @@ impl Folders {
   pub fn at(folder: PathBuf) -> Self {
     Self {
       view_state: folder.clone(),
+      logs: folder.join("logs"),
       data: folder,
     }
   }
@@ -30,12 +32,18 @@ impl Folders {
   pub fn of_this_user() -> Option<Self> {
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     if cfg!(windows) {
-      return Some(Self::at(folder("APPDATA")?.join(IDENTIFIER)));
+      return Some(Self {
+        logs: folder("LOCALAPPDATA")?.join(IDENTIFIER).join("logs"),
+        ..Self::at(folder("APPDATA")?.join(IDENTIFIER))
+      });
     }
     let home = folder("HOME")?;
     if cfg!(target_os = "macos") {
       let support = home.join("Library/Application Support");
-      return Some(Self::at(support.join(IDENTIFIER)));
+      return Some(Self {
+        logs: home.join("Library/Logs").join(IDENTIFIER),
+        ..Self::at(support.join(IDENTIFIER))
+      });
     }
     Some(Self::linux(
       &home,
@@ -50,13 +58,15 @@ impl Folders {
     let absolute = |folder: Option<PathBuf>| folder.filter(|folder| folder.is_absolute());
     let default = home.join(".config").join(IDENTIFIER);
     let is_absent = matches!(default.try_exists(), Ok(false));
+    let view_state = absolute(data)
+      .unwrap_or_else(|| home.join(".local/share"))
+      .join(IDENTIFIER);
     Self {
       data: absolute(config)
         .filter(|_| is_absent)
         .map_or(default, |config| config.join(IDENTIFIER)),
-      view_state: absolute(data)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join(IDENTIFIER),
+      logs: view_state.join("logs"),
+      view_state,
     }
   }
 }
@@ -85,6 +95,7 @@ mod tests {
     let folders = Folders::linux(&home, Some(config.clone()), Some(data.clone()));
     assert_eq!(folders.data, config.join(IDENTIFIER));
     assert_eq!(folders.view_state, data.join(IDENTIFIER));
+    assert_eq!(folders.logs, data.join(IDENTIFIER).join("logs"));
 
     for folders in [
       Folders::linux(&home, None, None),
