@@ -127,5 +127,19 @@
   "changeFansBeforeOnly": "変更前だけに記録されたファン: {{fans}}。",
   "changeFansAfterOnly": "変更後だけに記録されたファン: {{fans}}。",
   "changeWithheld": "「—」: 前後のどちらかで、その負荷の記録が {{minutes}} 分未満です。1 W あたりの差には、{{paired}} 分以上の記録と電力の変化が必要です。",
-  "cpuAboveRoomPerWatt": "1 W あたりの室温との差"
+  "cpuAboveRoomPerWatt": "1 W あたりの室温との差",
+  "movedWithIt": "一緒に変わったもの",
+  "factorMoved": "変化あり",
+  "factorWithinRange": "範囲内",
+  "factorNotComparable": "比較不能",
+  "factorRemoved": "差し引き済み",
+  "factorSamePower": "同じ電力で比較",
+  "factorNote": "「範囲内」は、ベースラインの日々と同じ程度という意味です。変化があったものは同時に観察されただけで、原因とは限りません。",
+  "factorLoadShare": "CPU 負荷「{{load}}」の時間",
+  "factorPoints": "{{difference}} pt",
+  "aboveRoomAtSamePower": "同じパッケージ電力で見ると、CPU と室温の差はベースラインに比べて {{difference}} です。",
+  "factorsMoved": "一緒に変わったもの: {{factors}}。",
+  "factorsWithinRange": "ベースラインの範囲内: {{factors}}。",
+  "aboveRoomByPower": "パッケージ電力ごとの CPU と室温の差",
+  "aboveRoomLinesNote": "各線は記録された 1 分ごとの値に当てはめたもので、個々の値は描いていません。目印はベースラインの普段の電力（{{power}}）です。線が急なほど、同じ電力でも室温との差が大きくなります。"
 }
