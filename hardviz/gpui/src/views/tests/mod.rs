@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod app_menu;
 mod assistive;
 mod consent;
 mod insights;
@@ -75,6 +76,7 @@ pub fn launch(
     ViewState::follow(cx, crate::follow_view_state);
     crate::pictures::start(folder.map(Into::into), cx);
     super::shell::bind_keys(cx);
+    crate::app_menu::start(true, cx);
     // Whatever the system of this machine speaks.
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);

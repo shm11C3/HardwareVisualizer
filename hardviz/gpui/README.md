@@ -153,8 +153,13 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 screen again after a restart. A closed side menu is hidden there: a button to open it shows when the pointer is
 at the left edge, and one to leave full screen at the top.
 
+macOS shows a menu bar in the language of the app. `⌘Q` ends the app without asking, `⌘W` does the same as the
+close button, and `⌘H`, `⌥⌘H` and `⌘M` hide and minimize as in other apps. Without a window it can still open a
+screen or end the app.
+
 ## Layout
 
+- `src/app_menu.rs`: the menu bar on macOS and its shortcuts.
 - `src/autostart.rs`: starting with the system.
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.

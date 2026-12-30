@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
-  WindowOptions, point, prelude::*, px, size,
+  Action, AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window,
+  WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::{
   Root, WindowExt,
@@ -36,6 +36,9 @@ struct MainWindow {
   /// Whether the app goes on when the window cannot be opened.
   may_stay_closed: bool,
   normal: Normal,
+  /// For the window that is about to open.
+  then: Option<Box<dyn Action>>,
+  is_passing_on: bool,
 }
 
 enum State {
@@ -65,6 +68,8 @@ pub fn start(
     state: State::Closed,
     may_stay_closed: false,
     normal: Normal::default(),
+    then: None,
+    is_passing_on: false,
   });
   if by_system {
     stay_in_tray(cx);
@@ -155,6 +160,35 @@ pub fn show(cx: &mut App) {
   }
 }
 
+/// Brings the window to the front, or opens it, and gives it an action. For one that
+/// did not reach the shell because the window is closed or minimized. A dialog keeps it
+/// from the shell as well, and then it comes here again.
+pub fn show_with(action: impl Action, cx: &mut App) {
+  let Some(main) = cx.try_global::<MainWindow>() else {
+    return;
+  };
+  if main.is_passing_on {
+    return;
+  }
+  let open = match main.state {
+    State::Open(window) => Some(window),
+    State::Closed | State::Opening => None,
+  };
+  show(cx);
+  if let Some(window) = open {
+    pass_on(Box::new(action), window, cx);
+  } else {
+    cx.global_mut::<MainWindow>().then = Some(Box::new(action));
+  }
+}
+
+fn pass_on(action: Box<dyn Action>, window: AnyWindowHandle, cx: &mut App) {
+  cx.global_mut::<MainWindow>().is_passing_on = true;
+  // The window takes it later as well, but before the end of this.
+  let _ = window.update(cx, |_, window, cx| window.dispatch_action(action, cx));
+  cx.defer(|cx| cx.global_mut::<MainWindow>().is_passing_on = false);
+}
+
 fn open(cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Opening;
@@ -201,6 +235,9 @@ fn open(cx: &mut App) {
           main.may_stay_closed = true;
           cx.set_quit_mode(QuitMode::LastWindowClosed);
           let window = AnyWindowHandle::from(window);
+          if let Some(action) = cx.global_mut::<MainWindow>().then.take() {
+            pass_on(action, window, cx);
+          }
           let _ = window.update(cx, |_, window, cx| consent::offer(window, cx));
         }
         // Recording goes on, and the tray icon can try again.
@@ -243,7 +280,7 @@ fn is_truthy(value: &str) -> bool {
     .any(|yes| value.eq_ignore_ascii_case(yes))
 }
 
-fn close(window: &mut Window, cx: &mut App) {
+pub fn close(window: &mut Window, cx: &mut App) {
   let is_reachable = tray::is_reachable(cx);
   let closing = window.spawn(cx, async move |cx| {
     let is_reachable = is_reachable.await;
@@ -309,8 +346,11 @@ pub fn keep_running(window: &mut Window, cx: &mut App) {
   leave(window, cx);
 }
 
-fn quit(cx: &mut App) {
-  if let State::Open(window) = cx.global::<MainWindow>().state
+pub fn quit(cx: &mut App) {
+  if let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
     && window.update(cx, |_, window, cx| end(window, cx)).is_ok()
   {
     return;

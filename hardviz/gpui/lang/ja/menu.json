@@ -1,0 +1,23 @@
+{
+  "menuAbout": "HardwareVisualizer について",
+  "menuSettings": "設定…",
+  "menuServices": "サービス",
+  "menuHide": "HardwareVisualizer を非表示",
+  "menuHideOthers": "ほかを非表示",
+  "menuShowAll": "すべてを表示",
+  "menuQuit": "HardwareVisualizer を終了",
+  "menuFile": "ファイル",
+  "menuCloseWindow": "ウィンドウを閉じる",
+  "menuEdit": "編集",
+  "menuUndo": "取り消す",
+  "menuRedo": "やり直す",
+  "menuCut": "カット",
+  "menuCopy": "コピー",
+  "menuPaste": "ペースト",
+  "menuSelectAll": "すべてを選択",
+  "menuView": "表示",
+  "menuWindow": "ウィンドウ",
+  "menuMinimize": "しまう",
+  "menuZoom": "拡大／縮小",
+  "menuHelp": "ヘルプ"
+}
