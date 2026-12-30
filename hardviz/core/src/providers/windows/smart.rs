@@ -193,14 +193,16 @@ impl DriveCollection<'_> {
     !self.disks.is_empty() && self.unread().is_empty()
   }
 
-  /// Empty when a listed disk matches no detected drive: it may be the one that
-  /// looks unread.
+  /// Whether a disk that was read matches no detected drive. It may then be any of
+  /// those that look unread.
+  fn has_unmatched_disk(&self) -> bool {
+    let mut disks = self.disks.iter();
+    disks.any(|disk| self.find_detected(disk).is_none())
+  }
+
+  /// Empty when it cannot be told which drives are unread.
   fn unread(&self) -> Vec<&DetectedDrive> {
-    if self
-      .disks
-      .iter()
-      .any(|disk| self.find_detected(disk).is_none())
-    {
+    if self.has_unmatched_disk() {
       return Vec::new();
     }
     self
@@ -305,6 +307,7 @@ where
         .into_iter()
         .map(DetectedDrive::as_unread)
         .collect(),
+      is_partial: true,
     };
   }
 
@@ -344,10 +347,12 @@ where
     .into_iter()
     .collect();
 
+  let is_partial = collection.has_unmatched_disk();
   SmartInfoCollectionOutcome {
     disks: Ok(collection.disks),
     guidance_candidates,
     unread_drives,
+    is_partial,
   }
 }
 
@@ -1287,6 +1292,7 @@ mod tests {
         serial_number: Some("SATASERIAL".to_string()),
       }]
     );
+    assert!(!outcome.is_partial);
   }
 
   #[test]
@@ -1319,6 +1325,8 @@ mod tests {
     assert_eq!(device_names(&outcome), ["Example SATA"]);
     assert!(outcome.guidance_candidates.is_empty());
     assert!(outcome.unread_drives.is_empty());
+    // Another drive could be unread without being named.
+    assert!(outcome.is_partial);
   }
 
   #[test]

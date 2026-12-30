@@ -282,6 +282,8 @@ mod tests {
         read_line(dev.path(), "sdz"),
       ]
     );
+    // A disk behind a RAID controller has no name of its own under `/dev`.
+    assert!(outcome.is_partial);
     // smartctl answers with JSON for a disk that it cannot read too.
     assert_eq!(model_names(&outcome), ["KINGSTON SNV2S2000G"]);
     let unread = ["hda", "mmcblk0", "mmcblk10", "sda", "sdaa", "sdz"]
@@ -406,6 +408,24 @@ mod tests {
       ExternalComponentReasonKind::Permission
     );
     assert_eq!(candidate.affected_device_count, Some(1));
+  }
+
+  #[test]
+  fn a_scan_that_reports_an_error_beside_its_disks_is_partial() {
+    let dev = dev_with(&[]);
+    for exit_status in [0, 1] {
+      let smartctl = |args: &[&str]| {
+        let mut output = smartctl_output(KINGSTON_NV2);
+        if args == ["--scan-open", "-j"] {
+          output = smartctl_output(SCAN_OPEN);
+          output.status = ExitStatus::from_raw(exit_status << 8);
+        }
+        Ok(output)
+      };
+      let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+      assert!(!model_names(&outcome).is_empty());
+      assert_eq!(outcome.is_partial, exit_status != 0);
+    }
   }
 
   #[test]

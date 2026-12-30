@@ -61,6 +61,24 @@ IPv6: 2001:db8::10
 fe80::10";
 
 #[gpui::test]
+fn drives_are_looked_for_again_and_their_health_is_read(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  let backend = app.window.read(Backend::get);
+  let reads = |read: &str| {
+    let reads = backend.reads.lock().unwrap();
+    reads.iter().filter(|name| name.contains(read)).count()
+  };
+  let (health, volumes) = (reads("storage_health"), reads("machine::storage()"));
+  assert_eq!(reads("refresh_drives"), 0);
+  app.activate("Button", "Re-detect storage devices");
+  assert_eq!(reads("refresh_drives"), 1);
+  assert_eq!(reads("storage_health"), health + 1);
+  assert_eq!(reads("machine::storage()"), volumes + 1);
+  assert!(app.get("Button", "Re-detect storage devices").is_enabled());
+}
+
+#[gpui::test]
 fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-2");

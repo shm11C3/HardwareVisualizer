@@ -17,7 +17,7 @@ use hardviz_core::models::hardware::{
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::{
   StorageWarningReason, attr_value_f32, attr_value_u64, storage_device_id,
-  storage_serial_hash, worst_level,
+  storage_serial_hash, unread_drive_ids, worst_level,
 };
 use hardviz_core::{log_error, log_info};
 
@@ -29,9 +29,15 @@ const NVME_DATA_UNIT_BYTES: u64 = 512_000;
 pub type StorageHealthCheckSink =
   Arc<dyn Fn(&SmartInfoCollectionOutcome) + Send + Sync + 'static>;
 
+/// Checks run one after another. An older one could otherwise finish last and have
+/// the sink replace what a newer one found.
+static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct StorageHealthCollection {
   devices: Vec<StorageDeviceRecord>,
   records: Vec<StorageHealthRecordDraft>,
+  /// See [`found_device_ids`].
+  found_device_ids: Vec<String>,
 }
 
 pub struct StorageHealthController {
@@ -188,6 +194,9 @@ async fn run_daily_record_for_date(
   }
 }
 
+/// Drives that are neither in `listed_device_ids` nor found by the check leave the
+/// current ones (see [`present_device_ids`]).
+///
 /// The dispatch write itself takes out a
 /// [`dispatch::acquire_write_permit`] (see [`store_storage_health_collection`])
 /// rather than this function checking writability up front: the blocking
@@ -199,11 +208,16 @@ pub async fn refresh_storage_health_for_date(
   retention_days: u32,
   date: &str,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-  active_device_ids: Vec<String>,
+  listed_device_ids: Vec<String>,
   check_sink: Option<&StorageHealthCheckSink>,
 ) -> Result<(), String> {
   let collection =
     collect_storage_health_for_date(date, identity_hash_key, check_sink).await?;
+  let active_device_ids = present_device_ids(
+    listed_device_ids,
+    &collection.found_device_ids,
+    cfg!(target_os = "windows"),
+  );
   store_storage_health_collection(retention_days, active_device_ids, collection).await
 }
 
@@ -216,6 +230,7 @@ async fn collect_storage_health_for_date(
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   check_sink: Option<&StorageHealthCheckSink>,
 ) -> Result<StorageHealthCollection, String> {
+  let _turn = CHECK.lock().await;
   let collected_at = chrono::Utc::now().to_rfc3339();
   let outcome = tokio::task::spawn_blocking(collect_platform_smart_info_with_guidance)
     .await
@@ -225,6 +240,7 @@ async fn collect_storage_health_for_date(
     sink(&outcome);
   }
 
+  let found_device_ids = found_device_ids(&outcome, identity_hash_key);
   let disks = outcome.disks?;
 
   let (devices, records): (Vec<_>, Vec<_>) = disks
@@ -236,7 +252,56 @@ async fn collect_storage_health_for_date(
     return Err("Storage Health collection returned no disks".to_string());
   }
 
-  Ok(StorageHealthCollection { devices, records })
+  Ok(StorageHealthCollection {
+    devices,
+    records,
+    found_device_ids,
+  })
+}
+
+/// The drives that are there now. Empty when one that is there could be missing, so
+/// that none leaves the current ones.
+///
+/// The list names a drive by the protocol of its own source, so a drive that the
+/// check found counts too. Linux and macOS have no list (`has_list`). Where there is
+/// one, an empty list means that listing the drives failed.
+fn present_device_ids(
+  mut listed: Vec<String>,
+  found: &[String],
+  has_list: bool,
+) -> Vec<String> {
+  if found.is_empty() || (has_list && listed.is_empty()) {
+    return Vec::new();
+  }
+  listed.extend_from_slice(found);
+  listed
+}
+
+/// Every drive that a check found, whether it could read it or not. Empty when it
+/// read none, when it may have missed one, or when it cannot tell which drive an
+/// unread one is.
+fn found_device_ids(
+  outcome: &SmartInfoCollectionOutcome,
+  identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> Vec<String> {
+  let Ok(disks) = &outcome.disks else {
+    return Vec::new();
+  };
+  if outcome.is_partial {
+    return Vec::new();
+  }
+  let read = disks
+    .iter()
+    .map(|disk| storage_device_id(disk, identity_hash_key));
+  let mut ids = read.collect::<Vec<_>>();
+  for drive in &outcome.unread_drives {
+    let of_drive = unread_drive_ids(drive, identity_hash_key);
+    if of_drive.is_empty() {
+      return Vec::new();
+    }
+    ids.extend(of_drive);
+  }
+  ids
 }
 
 /// Holds one [`dispatch::acquire_write_permit`] across both writes below
@@ -448,6 +513,7 @@ fn collect_platform_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use hardviz_core::models::UnreadDrive;
   use hardviz_core::models::hardware::SmartAttribute;
 
   const TEST_IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x42; 32];
@@ -511,6 +577,7 @@ mod tests {
     let collection = StorageHealthCollection {
       devices: Vec::new(),
       records: Vec::new(),
+      found_device_ids: Vec::new(),
     };
     let error = store_storage_health_collection(1, Vec::new(), collection)
       .await
@@ -519,6 +586,57 @@ mod tests {
     assert!(error.contains("unavailable for writing"), "{error}");
 
     dispatch::set_writable(true).await;
+  }
+
+  #[test]
+  fn the_found_drives_are_known_only_when_each_can_be_told_from_the_others() {
+    let ids = |outcome: &SmartInfoCollectionOutcome| {
+      found_device_ids(outcome, &TEST_IDENTITY_HASH_KEY)
+    };
+    let read = storage_device_id(&disk(Vec::new()), &TEST_IDENTITY_HASH_KEY);
+    let unread = UnreadDrive {
+      name: "/dev/nvme0".to_string(),
+      protocol: Some("NVMe".to_string()),
+      serial_number: Some("UNREAD456".to_string()),
+    };
+    let mut outcome = SmartInfoCollectionOutcome {
+      disks: Ok(vec![disk(Vec::new())]),
+      guidance_candidates: Vec::new(),
+      unread_drives: Vec::new(),
+      is_partial: true,
+    };
+    assert!(ids(&outcome).is_empty());
+    outcome.is_partial = false;
+    assert_eq!(ids(&outcome), vec![read.clone()]);
+
+    let of_unread = unread_drive_ids(&unread, &TEST_IDENTITY_HASH_KEY);
+    outcome.unread_drives.push(unread);
+    assert_eq!(ids(&outcome), [vec![read], of_unread].concat());
+
+    outcome.unread_drives.push(UnreadDrive::named("/dev/sdb"));
+    assert!(ids(&outcome).is_empty());
+
+    outcome.unread_drives.clear();
+    outcome.disks = Err("Permission denied".to_string());
+    assert!(ids(&outcome).is_empty());
+  }
+
+  #[test]
+  fn a_drive_leaves_only_when_the_ones_that_are_there_are_known() {
+    let ids =
+      |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
+    let present = |listed: &[&str], found: &[&str], has_list| {
+      present_device_ids(ids(listed), &ids(found), has_list)
+    };
+    // An unread drive is in the list by another protocol than in its records.
+    let both = ids(&["ide:1", "nvme:2", "nvme:2", "sata:1"]);
+    assert_eq!(
+      present(&["ide:1", "nvme:2"], &["nvme:2", "sata:1"], true),
+      both
+    );
+    assert_eq!(present(&[], &["nvme:2"], false), ids(&["nvme:2"]));
+    assert!(present(&[], &["nvme:2"], true).is_empty());
+    assert!(present(&["ide:1"], &[], true).is_empty());
   }
 
   #[test]
