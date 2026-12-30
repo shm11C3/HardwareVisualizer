@@ -462,6 +462,13 @@ fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
   // A column of the longer periods is a day, so the time is still open.
   app.click_at("cooling-temperature", 0.9);
   app.get("Dialog", "Record hardware change");
+  // The keyboard goes on in the dialog, not behind it.
+  let date = app.get("TextInput", "Date");
+  assert_eq!(app.focused(), Some(date));
+  app.press("escape");
+  app.wait(Duration::from_secs(1));
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
+  app.click_at("cooling-temperature", 0.9);
   let day = value(&mut app, "Date");
   let today = chrono::Local::now().date_naive().to_string();
   assert_ne!(day, today);
@@ -473,6 +480,7 @@ fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
   assert_eq!(value(&mut app, "Date"), day);
   app.press("escape");
   app.wait(Duration::from_secs(1));
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
 
   // The shorter ones have times.
   app.activate("Tab", "24h");
