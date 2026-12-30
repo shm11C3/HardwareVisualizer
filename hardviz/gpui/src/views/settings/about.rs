@@ -20,6 +20,7 @@ pub fn facts(cx: &App) -> Div {
 
 pub fn links(
   show_license: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+  show_report: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
   cx: &App,
 ) -> Div {
   let link = |id: &'static str, label: Text, url: String| {
@@ -46,6 +47,12 @@ pub fn links(
         .secondary()
         .label(t(cx, Text::License))
         .on_click(show_license),
+    )
+    .child(
+      Button::new("compatibility-report")
+        .secondary()
+        .label(t(cx, Text::CompatibilityReport))
+        .on_click(show_report),
     )
 }
 

@@ -13,7 +13,7 @@ use hardviz_core::{
   },
   event_bus::EventBus,
   models::{
-    ExternalSensorDeviceCollection,
+    ExternalComponentReasonKind, ExternalSensorDeviceCollection,
     hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
   platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
@@ -43,6 +43,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::Edit,
   history::{History, Range},
+  report::{DeviceEvidence, Evidence},
   settings::Settings,
 };
 
@@ -98,6 +99,9 @@ pub struct Machine {
   cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
+  /// Why smartctl last failed to answer. Core does not report a check that works.
+  smartctl: Arc<Mutex<Option<ExternalComponentReasonKind>>>,
+  seen_devices: Arc<Mutex<DeviceEvidence>>,
   has_archive: bool,
   workers: Mutex<Workers>,
 }
@@ -112,6 +116,7 @@ impl Machine {
     let history = Arc::new(HistoryStore::new());
     let process_gpu = Arc::new(ProcessGpuCollector::new());
     let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
+    let smartctl = Arc::new(Mutex::new(None));
     let mut workers = Workers::default();
 
     let has_archive = match runtime.block_on(database::open(directory)) {
@@ -155,10 +160,16 @@ impl Machine {
         })
       });
       workers.storage = storage_key.map(|key| {
-        StorageHealthController::setup(
+        let smartctl = Arc::clone(&smartctl);
+        StorageHealthController::setup_with_guidance_sink(
           runtime.clone(),
           core.storage_health.retention_days,
           key,
+          Some(Arc::new(move |candidates| {
+            if let Some(candidate) = candidates.first() {
+              *lock_unpoisoned(&smartctl) = Some(candidate.reason_kind);
+            }
+          })),
         )
       });
     }
@@ -189,6 +200,8 @@ impl Machine {
         ),
       )),
       room_sensor,
+      smartctl,
+      seen_devices: Arc::default(),
       has_archive,
       workers: Mutex::new(workers),
     };
@@ -224,6 +237,21 @@ impl Machine {
 
   pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
     self.room_sensor.discovered_sensors(chrono::Utc::now())
+  }
+
+  pub fn report_evidence(&self) -> Evidence {
+    #[cfg(windows)]
+    let has_thermal_zones =
+      !hardviz_core::providers::windows::thermal_zone::read_thermal_zones_cached()
+        .is_empty();
+    #[cfg(not(windows))]
+    let has_thermal_zones = false;
+    Evidence {
+      has_thermal_zones,
+      smartctl: *lock_unpoisoned(&self.smartctl),
+      has_room_sensor: !self.room_sensors().is_empty(),
+      devices: *lock_unpoisoned(&self.seen_devices),
+    }
   }
 
   /// Same order as the shipped app: the source first, the writers next, the
@@ -285,7 +313,12 @@ impl Machine {
     &self,
   ) -> impl Future<Output = Result<ExternalSensorDeviceCollection, String>> + use<> {
     let collector = Arc::clone(&self.cooling_devices);
-    blocking(move || Ok(collector.read()))
+    let seen = Arc::clone(&self.seen_devices);
+    blocking(move || {
+      let collection = collector.read();
+      lock_unpoisoned(&seen).record(&collection);
+      Ok(collection)
+    })
   }
 
   pub fn storage_health(

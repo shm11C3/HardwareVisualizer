@@ -260,3 +260,14 @@ fn the_style_and_the_split_of_the_graphs_are_saved(cx: &mut TestAppContext) {
   assert_eq!(file["lineGraphType"], "step");
   assert_eq!(file["lineGraphMix"], false);
 }
+
+/// The hardware of the demo is made up, so its report must not reach GitHub.
+#[gpui::test]
+fn the_compatibility_report_opens_and_a_demo_cannot_post_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Button", "Hardware Compatibility Report");
+  assert!(!app.get("Button", "Copy and open GitHub form").is_enabled());
+  assert!(app.get("Button", "Save Markdown…").is_enabled());
+  assert_eq!(app.find("Switch", "Record history"), None);
+}

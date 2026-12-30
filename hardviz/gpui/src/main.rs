@@ -29,6 +29,7 @@ mod main_window;
 mod panels;
 mod pictures;
 mod plural;
+mod report;
 mod sensor_setup;
 mod settings;
 mod theme;

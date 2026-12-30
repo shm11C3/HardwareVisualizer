@@ -465,8 +465,8 @@ pub fn memory_type(memory: &MemoryInfo) -> Option<String> {
 }
 
 impl Inventory {
-  pub fn new(cx: &mut Context<Self>) -> Self {
-    let mut inventory = Self {
+  pub fn empty() -> Self {
+    Self {
       cpu: Loadable::Loading,
       memory: Loadable::Loading,
       gpus: Loadable::Loading,
@@ -477,7 +477,11 @@ impl Inventory {
       network: Loadable::Loading,
       storage_health_poll: None,
       pending: HashSet::new(),
-    };
+    }
+  }
+
+  pub fn new(cx: &mut Context<Self>) -> Self {
+    let mut inventory = Self::empty();
     inventory.read(cx, Backend::cpu, "cpu", |i| &mut i.cpu);
     inventory.read(cx, Backend::memory, "memory", |i| &mut i.memory);
     inventory.read(cx, Backend::gpus, "gpus", |i| &mut i.gpus);
