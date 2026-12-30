@@ -55,6 +55,7 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  is_visible: bool,
 }
 
 impl SettingsView {
@@ -82,12 +83,17 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      is_visible: false,
     };
     view.read_autostart(cx);
     view
   }
 
   pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.is_visible == visible {
+      return;
+    }
+    self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
     }
