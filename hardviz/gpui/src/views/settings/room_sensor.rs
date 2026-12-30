@@ -50,7 +50,7 @@ impl RoomSensor {
   }
 
   fn sync(&mut self, cx: &mut Context<Self>) {
-    if !self.is_visible || !is_listening(Settings::get(cx).values()) {
+    if !self.is_visible || !is_listening(cx) {
       self.polling = None;
     } else if self.polling.is_none() {
       self.polling = Some(cx.spawn(async move |this, cx| {
@@ -76,17 +76,19 @@ impl RoomSensor {
 }
 
 /// The meter is read together with the history, so there is nothing to choose from
-/// while that is off.
-fn is_listening(values: &Values) -> bool {
-  let core = &values.core;
-  core.environmental_sensors.switchbot_meter_enabled && core.hardware_archive.enabled
+/// while that is off or cannot be opened.
+fn is_listening(cx: &gpui::App) -> bool {
+  let core = &Settings::get(cx).values().core;
+  core.environmental_sensors.switchbot_meter_enabled
+    && core.hardware_archive.enabled
+    && Backend::get(cx).has_archive()
 }
 
 impl Render for RoomSensor {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let values = Settings::get(cx).values();
     let unit = values.temperature_unit;
-    let is_listening = is_listening(values);
+    let records_history = values.core.hardware_archive.enabled;
     let sensors = &values.core.environmental_sensors;
     let is_on = sensors.switchbot_meter_enabled;
     let chosen = sensors.chosen_device().map(str::to_owned);
@@ -99,8 +101,10 @@ impl Render for RoomSensor {
         Self::change(cx, |values| values.set_room_sensor(enabled));
       });
 
-    let choice = if !is_listening {
+    let choice = if !records_history {
       note(t(cx, Text::RoomSensorNeedsHistory), cx).into_any_element()
+    } else if !Backend::get(cx).has_archive() {
+      note(t(cx, Text::ArchiveUnavailable), cx).into_any_element()
     } else if self.heard.is_empty() {
       note(t(cx, Text::RoomSensorSearching), cx).into_any_element()
     } else {
