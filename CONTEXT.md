@@ -166,6 +166,10 @@ _Avoid_: Storage health history, live history, dashboard state, settings archive
 The length of time a persisted history is kept before old records are eligible for deletion.
 _Avoid_: Retention, refresh interval, cleanup schedule
 
+**Backup**:
+One file with the whole persisted history and the settings of one PC at one moment, for moving to a new PC or going back after a problem. Restoring it replaces the history, and the replaced history is kept as a Backup of its own. It contains process names and drive information.
+_Avoid_: Archive Export, retired SQLite copy, sync, snapshot
+
 ### Preferences And App Behavior
 
 **Application Preference**:
