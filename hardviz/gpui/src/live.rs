@@ -10,7 +10,8 @@ use gpui::{Context, EventEmitter, Task};
 use hardviz_core::models::{
   GpuClockLimits, GpuMetric, MetricsSnapshot, PowerDraw,
   hardware::{
-    GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, StorageInfo,
+    DimmTemperature, GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo,
+    StorageInfo,
   },
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -507,6 +508,9 @@ pub struct Inventory {
   pub motherboard: Loadable<MotherboardInfo>,
   pub platform: Loadable<Platform>,
   pub network: Loadable<Vec<NetworkInfo>>,
+  /// What the user asked for beside [`Self::memory`]: the temperature of a module
+  /// when it was read. `None` before the first time.
+  pub memory_details: Loadable<Option<DimmTemperature>>,
   /// The search for drives that the user asked for. `Ready` before the first one.
   pub drive_refresh: Loadable<()>,
   storage_health_poll: Option<Task<()>>,
@@ -535,6 +539,7 @@ impl Inventory {
       motherboard: Loadable::Loading,
       platform: Loadable::Loading,
       network: Loadable::Loading,
+      memory_details: Loadable::Ready(None),
       drive_refresh: Loadable::Ready(()),
       storage_health_poll: None,
       network_poll: None,
@@ -617,6 +622,29 @@ impl Inventory {
     self.read(cx, Backend::storage_health, "storage health", |i| {
       &mut i.storage_health
     });
+  }
+
+  pub fn read_memory_details(&mut self, cx: &mut Context<Self>) {
+    if matches!(self.memory_details, Loadable::Loading) {
+      return;
+    }
+    self.memory_details = Loadable::Loading;
+    let fetch = Backend::get(cx).memory_details();
+    cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |inventory, cx| {
+        let temperature = result.map(|details| {
+          inventory.memory = Loadable::Ready(details.memory);
+          Some(details.dimm_temperature)
+        });
+        inventory
+          .memory_details
+          .settle(temperature, "memory details");
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
   }
 
   pub fn refresh_drives(&mut self, cx: &mut Context<Self>) {

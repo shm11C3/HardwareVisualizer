@@ -16,7 +16,9 @@ use hardviz_core::{
   event_bus::EventBus,
   models::{
     ExternalSensorDeviceCollection, MotherboardSensorBlocker,
-    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
+    hardware::{
+      GraphicInfo, MemoryDetails, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo,
+    },
   },
   platform::{
     factory::PlatformFactory,
@@ -652,6 +654,13 @@ fn memory_bytes(history: &HistoryStore) -> Result<MemoryBytes, String> {
 pub async fn memory() -> Result<MemoryInfo, String> {
   core_platform()?
     .get_memory_info()
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub async fn memory_details() -> Result<MemoryDetails, String> {
+  core_platform()?
+    .get_memory_details()
     .await
     .map_err(|e| e.to_string())
 }
