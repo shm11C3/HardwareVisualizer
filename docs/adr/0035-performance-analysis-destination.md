@@ -2,6 +2,9 @@
 
 Status: accepted
 
+In v2.0.0 only the grouped structure below applies, because
+[ADR 0040](0040-retire-classic-navigation-in-v2.md) retires Classic Navigation.
+
 The product direction is agreed; the destination and analysis functionality
 are not implemented by this record. This extends
 [ADR 0015](0015-performance-and-system-specifications-destinations.md) and

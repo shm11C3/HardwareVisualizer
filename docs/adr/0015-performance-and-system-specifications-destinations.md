@@ -2,6 +2,9 @@
 
 Status: accepted
 
+[ADR 0040](0040-retire-classic-navigation-in-v2.md) is the separate decision on
+Classic Navigation that this record leaves open: v2.0.0 retires it.
+
 [ADR 0035](0035-performance-analysis-destination.md) extends the destination
 structure below with a planned peer Performance Analysis destination, without
 changing the existing destinations' jobs or the default landing target.

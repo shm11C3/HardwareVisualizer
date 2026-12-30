@@ -60,3 +60,5 @@ ADR status describes decision maturity, not implementation or release status.
 - [0037 Group App Code by Feature](0037-group-app-code-by-feature.md)
 - [0038 Replace the Tauri and React Interface with GPUI in v2.0.0](0038-replace-tauri-and-react-with-gpui.md)
 - [0039 HardvizAPI and a Local MCP Server](0039-hardviz-api-and-local-mcp-server.md)
+- [0040 Retire Classic Navigation in v2.0.0](0040-retire-classic-navigation-in-v2.md)
+- [0041 One Period for the Whole Insights History](0041-one-period-for-insights-history.md)

@@ -177,7 +177,7 @@ A user-facing choice that users reasonably expect to persist as part of the app 
 _Avoid_: UI cache, transient state, local selection
 
 **Classic Navigation**:
-The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default. Once Performance Analysis is delivered, it gains the same peer destination without replacing those entries.
+The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default. It exists in 1.x only and is retired in v2.0.0.
 _Avoid_: legacy screen, old dashboard, fallback mode
 
 **UI-local State**:

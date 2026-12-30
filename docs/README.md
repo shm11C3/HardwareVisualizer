@@ -33,6 +33,8 @@ documentation.
 - [External sensor devices Design Doc](design/external-sensor-devices.md)
 - [HardvizAPI and local MCP server decision](adr/0039-hardviz-api-and-local-mcp-server.md)
 - [HardvizAPI and MCP server Design Doc](design/hardviz-api.md)
+- [Classic Navigation retirement decision](adr/0040-retire-classic-navigation-in-v2.md)
+- [Insights history period decision](adr/0041-one-period-for-insights-history.md)
 - [Storage Insight Design Doc (proposal)](design/storage-insight.md)
 - [Windows sensor service release-note copy](release/windows-sensor-service.md) /
   [Japanese](release/windows-sensor-service.ja.md)

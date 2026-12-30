@@ -7,6 +7,11 @@ uses an MSI-bundled Windows service so the resident app can run unelevated. This
 record still governs explicitly selected Elevated Startup Mode and activation
 compatibility with older elevated residents.
 
+In v2.0.0 ([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)) the setting is shown
+only to users who already have it on. Turning it on again takes effect at the next start
+instead of restarting the app at once. The maintainer decided both on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)).
+
 Some Windows sensor providers, including PawnIO-backed CPU package temperature collection, require the process that opens the provider to have administrator privileges. We decided to add Elevated Startup Mode as an App-owned preference that restarts the whole Tauri process with Windows elevation, instead of introducing a separate elevated Core helper or Windows service in this slice. `hardviz-core` is linked into the app process, so elevating only Core is not possible without adding a new process boundary, IPC contract, installer work, and service/helper lifecycle.
 
 ## Reopening an elevated resident process
