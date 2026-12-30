@@ -87,6 +87,12 @@ impl Timeline {
     !self.coverage.is_empty()
   }
 
+  pub fn has_reading(&self, index: usize) -> bool {
+    let is_present =
+      |values: &[Option<f32>]| values.get(index).is_some_and(Option::is_some);
+    is_present(&self.coverage) || is_present(&self.temperature.average)
+  }
+
   /// The first column of a day.
   pub fn position(&self, date: NaiveDate) -> Option<usize> {
     self.times.iter().position(|time| time.date() == date)

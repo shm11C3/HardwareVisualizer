@@ -79,5 +79,9 @@
   "checkAirflow": "ケース内のエアフロー",
   "checkFanCurve": "最近のファンやファンカーブの変更",
   "checkThermalPaste": "サーマルペーストとクーラーの状態（長期間使用した場合）",
+  "recorded": "記録",
+  "recordedDayShare": "1 日のうち記録した割合",
+  "minimumToMaximum": "最小 – 最大",
+  "notRecorded": "記録なし",
   "noTemperatureInPeriod": "この期間の CPU 温度の記録はありません。"
 }
