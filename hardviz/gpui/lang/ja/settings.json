@@ -114,5 +114,14 @@
   "setupFailed": "セットアップに失敗しました。",
   "about": "本ソフトウェアについて",
   "aboutUnfinished": "開発中の HardwareVisualizer 2 です。1.x の機能の一部はまだありません。",
+  "author": "作者: {{name}}",
+  "viewOnGitHub": "GitHub を開く",
+  "latestVersion": "最新バージョンを確認する",
+  "answerSurvey": "アンケートに回答する",
+  "license": "ライセンス",
+  "applicationLicense": "アプリケーションライセンス",
+  "thirdPartyLicenses": "サードパーティライセンス",
+  "licenseLoadFailed": "ライセンス文書を読み込めませんでした。",
+  "openFolder": "フォルダーを開く",
   "days_other": "{{count}} 日"
 }

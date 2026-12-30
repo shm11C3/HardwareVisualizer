@@ -15,6 +15,7 @@ use hardviz_core::models::{
   MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
 };
 
+use super::per_core::PerCore;
 use super::process_table::{Kind, ProcessTable, Row};
 use crate::{
   format,
@@ -43,7 +44,6 @@ const GAUGE: f32 = 116.;
 const CARD_GAPS: f32 = 24.;
 /// Card width not available to its two gauges.
 const GAUGE_MARGINS: f32 = 40.;
-const CORE_WIDTH: f32 = 180.;
 const SENSOR_WIDTH: f32 = 250.;
 /// Between two steps of the moving charts. A chart moves by less than 20 pixels
 /// per second, so more steps would not look smoother.
@@ -53,13 +53,14 @@ pub struct Performance {
   live: Entity<Live>,
   inventory: Entity<Inventory>,
   table: Entity<ProcessTable>,
+  cores: Entity<PerCore>,
   hover: Option<usize>,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
 
 /// What a live chart shows of the kept samples.
-fn span(live: &Live, cx: &App) -> Span {
+pub fn span(live: &Live, cx: &App) -> Span {
   // Without motion the newest reading stays at the right edge.
   let ahead = if cx.reduce_motion() {
     0.
@@ -77,6 +78,7 @@ impl Performance {
     cx: &mut Context<Self>,
   ) -> Self {
     let table = cx.new(|cx| ProcessTable::new(Kind::Live, window, cx));
+    let cores = cx.new(|_| PerCore::new(live.clone()));
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
@@ -90,6 +92,7 @@ impl Performance {
       live,
       inventory,
       table,
+      cores,
       hover: None,
       motion: None,
     }
@@ -610,42 +613,7 @@ fn facts_line(cx: &App) -> Div {
     .text_color(Palette::get(cx).muted_foreground)
 }
 
-fn cores(snapshot: &MetricsSnapshot, width: f32, cx: &App) -> Div {
-  let palette = Palette::get(cx);
-  let hue = color(metric::CPU);
-  card(cx)
-    .child(heading(Icon::Grid, hue, t(cx, Text::PerCoreUsage), cx))
-    .child(
-      div()
-        .grid()
-        .grid_cols(columns(width, CORE_WIDTH))
-        .gap_x_6()
-        .gap_y(px(6.))
-        .mt_2()
-        .children(
-          snapshot
-            .processors_usage
-            .iter()
-            .enumerate()
-            .map(|(index, usage)| {
-              div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(12.))
-                .child(
-                  numeric(format!("P{index}"))
-                    .w(px(28.))
-                    .text_color(palette.muted_foreground),
-                )
-                .child(bar(*usage, 6., hue, cx))
-                .child(numeric(format!("{usage:.0}%")).w(px(36.)).text_right())
-            }),
-        ),
-    )
-}
-
-fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
+pub fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
   div()
     .flex_1()
     .h(px(height))
@@ -878,6 +846,7 @@ impl Render for Performance {
     self.table.update(cx, |table, _| {
       table.set_width(processes - 2. * CARD_PADDING);
     });
+    self.cores.update(cx, |cores, _| cores.set_width(width));
 
     let graph = self.graph(window, cx);
     let live = self.live.read(cx);
@@ -909,7 +878,7 @@ impl Render for Performance {
       .child(title)
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
       .child(main)
-      .child(cores(&snapshot, width, cx).flex_none())
+      .child(div().flex_none().child(self.cores.clone()))
       .child(sensors(&snapshot, width, cx).flex_none())
       .overflow_y_scrollbar()
       .into_any_element()

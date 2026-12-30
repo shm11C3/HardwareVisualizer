@@ -141,6 +141,7 @@ impl Shell {
       return;
     }
     self.screen = screen;
+    self.settings.update(cx, |view, _| view.leave());
     ViewState::update(cx, |state| state.screen = screen);
     self.sync_visibility(window, cx);
     cx.notify();
