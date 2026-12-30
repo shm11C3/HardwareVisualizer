@@ -1,5 +1,6 @@
 // Collects the files of a release from what package.yml built, and writes the
-// `latest.json` in which installed versions look for an update.
+// `latest-v2.json` in which 2.x and the last 1.x look for an update. Older versions
+// look in `latest.json`, which publish.yml takes from the last 1.x release.
 //
 // usage: node --experimental-strip-types packager/release/files.ts
 //          <folder of the packages> <new folder> <tag> <version>
@@ -101,7 +102,7 @@ const manifest = {
   platforms,
 };
 writeFileSync(
-  join(release, "latest.json"),
+  join(release, "latest-v2.json"),
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
 console.log(readdirSync(release).sort().join("\n"));

@@ -27,6 +27,10 @@ concurrency:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # The last 1.x release (ADR 0025), which is the only update older versions get.
+  # They ask the newest release for latest.json, so each stable 2.x release carries
+  # the one of this tag. Set it when that release is out.
+  BRIDGE_TAG: ""
 
 jobs:
   version:
@@ -50,6 +54,12 @@ jobs:
           version=$(node --experimental-strip-types packager/release/version.ts "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Refuse a stable release without the bridge release
+        if: ${{ !contains(env.TAG, '-') && env.BRIDGE_TAG == '' }}
+        run: |
+          echo "Set BRIDGE_TAG in publish.yml first, or 1.x would not find the bridge release any more." >&2
+          exit 1
+
   package:
     needs: version
     uses: ./.github/workflows/package.yml
@@ -62,7 +72,7 @@ jobs:
 
   files:
     needs: [version, package]
-    # Without signatures there is no latest.json.
+    # Without signatures there is nothing for the updater.
     if: github.event_name == 'push' || inputs.sign
     runs-on: ubuntu-slim
     steps:
@@ -82,10 +92,17 @@ jobs:
           path: packages
 
       - name: Collect the files of the release
+        shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           node --experimental-strip-types packager/release/files.ts packages dist "$TAG" "$VERSION"
+          # A prerelease is never the newest release for GitHub.
+          if [[ "$TAG" != *-* ]]; then
+            gh release download "$BRIDGE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir dist
+            jq --exit-status --arg version "${BRIDGE_TAG#v}" '.version == $version' dist/latest.json
+          fi
           bash .github/scripts/release/generate-release-checksums.sh dist
 
       - name: Keep the files of the release

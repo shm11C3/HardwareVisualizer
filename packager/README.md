@@ -42,8 +42,17 @@ Started by hand it keeps the files as an artifact and makes no release.
 - `release/version.ts` turns the tag into a version that an MSI can have.
 - `packager sign <file>...` signs what an installed version downloads as an update. It
   checks each signature with the key that 1.x has built in.
-- `release/files.ts` names the files, stops when one is missing and writes the
-  `latest.json` in which installed versions look for an update.
+- `release/files.ts` names the files, stops when one is missing and writes
+  `latest-v2.json`, in which 2.x and the last 1.x look for an update.
+- Older versions look in the `latest.json` of the newest release, and may only update to
+  the last 1.x, the bridge release of
+  [ADR 0025](../docs/adr/0025-retire-sqlite-conversion-path-in-v2.md). A stable 2.x
+  release therefore carries the `latest.json` of the bridge release, named by
+  `BRIDGE_TAG` in `publish.yml`. Without it no stable release is made.
+
+The order for v2.0.0 is: publish the bridge release from `v1.x`, set `BRIDGE_TAG`, try the
+update from it with a prerelease of 2.x, then tag v2.0.0 on `main`. WinGet gets 2.x only
+when `winget.yml` is started by hand.
 
 On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNING` or
 `APPLE_SIGNING_IDENTITY` is set.

@@ -65,7 +65,7 @@ function collect(change = () => {}) {
     if (result.status !== 0) return { error: result.stderr };
     return {
       files: readdirSync(release).sort(),
-      latest: JSON.parse(readFileSync(join(release, "latest.json"), "utf8")),
+      latest: JSON.parse(readFileSync(join(release, "latest-v2.json"), "utf8")),
     };
   } finally {
     rmSync(folder, { recursive: true });
@@ -85,7 +85,7 @@ test("a release has every package and no signature file", () => {
     "PKGBUILD",
     "THIRD_PARTY_NOTICES.md",
     "install.sh",
-    "latest.json",
+    "latest-v2.json",
   ]);
 });
 
