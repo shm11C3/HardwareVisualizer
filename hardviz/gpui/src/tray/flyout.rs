@@ -45,7 +45,6 @@ impl Global for State {}
 /// Opens the window beside the tray icon at `icon`, or closes it.
 pub fn toggle(icon: Rect, cx: &mut App) {
   match cx.try_global::<State>() {
-    // The second click of a double click.
     Some(State::Opening) => {}
     Some(State::Open(..)) => close(cx),
     Some(State::Closed) | None => open(icon, cx),

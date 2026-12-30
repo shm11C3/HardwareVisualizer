@@ -4,7 +4,13 @@
 pub mod flyout;
 pub mod widget;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::Instant,
+};
 
 use gpui::{App, Entity, Global, Task};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -70,16 +76,24 @@ pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
   // The handlers run inside the system's own event handling, or on a thread of
   // the tray on Linux, so they only pass the request on.
   let clicked = sender.clone();
-  TrayIconEvent::set_event_handler(Some(move |event| {
-    if let TrayIconEvent::Click {
+  let is_double_click = AtomicBool::new(false);
+  TrayIconEvent::set_event_handler(Some(move |event| match event {
+    TrayIconEvent::DoubleClick {
+      button: MouseButton::Left,
+      ..
+    } => is_double_click.store(true, Ordering::Relaxed),
+    TrayIconEvent::Click {
       button: MouseButton::Left,
       button_state: MouseButtonState::Up,
       rect,
       ..
-    } = event
-    {
-      let _ = clicked.send(on_click(rect));
+    } => {
+      // The second release of a double click would undo the first.
+      if !is_double_click.swap(false, Ordering::Relaxed) {
+        let _ = clicked.send(on_click(rect));
+      }
     }
+    _ => {}
   }));
   MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
     let request = match event.id().as_ref() {
