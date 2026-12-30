@@ -40,7 +40,7 @@
   "changeDelete": "Delete this record",
   "changeDeleteConfirm": "Delete the record for {{date}}? This cannot be undone.",
   "changeDeleteBaseline": "The baseline goes back to the one from before this change ({{start}}–{{end}}). Recorded temperature history is not deleted.",
-  "changeDeleteNoBaseline": "The baseline goes back to the period before this change. Recorded temperature history is not deleted.",
+  "changeDeleteNoBaseline": "The period before this change has no baseline yet, so one is established again. Recorded temperature history is not deleted.",
   "changeDeleteEarlier": "A later change is still recorded, so the current baseline does not change. The days after this change join the period before it. Recorded temperature history is not deleted.",
   "changeSaveFailed": "Could not save the hardware change. Try again.",
   "changeDeleteFailed": "Could not delete the hardware change. Try again.",

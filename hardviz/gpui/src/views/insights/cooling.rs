@@ -157,6 +157,7 @@ impl CoolingView {
         hovered.and_then(|day| day.idle),
       ));
 
+    let mut labels = Vec::new();
     let body = if days.is_empty() {
       placeholder(t(cx, Text::CoolingNoDays), cx).into_any_element()
     } else if has_no_temperature(cooling) {
@@ -180,7 +181,7 @@ impl CoolingView {
         .filter_map(|(index, day)| Some((index, cooling.changes.on(day.date)?)))
         .collect();
       let lines = marks.iter().map(|(index, _)| *index).collect();
-      let labels = marks
+      labels = marks
         .into_iter()
         .map(|(index, change)| (index, mark_label(&cooling.changes, change, cx)))
         .collect();
@@ -223,24 +224,15 @@ impl CoolingView {
         }
       });
       div()
-        .flex()
-        .flex_col()
+        .id("cooling-chart")
+        .role(Role::Image)
+        .aria_label(t(cx, Text::CoolingTimeline))
         .size_full()
-        .child(mark_labels(labels, days.len()))
-        .child(
-          div()
-            .id("cooling-chart")
-            .role(Role::Image)
-            .aria_label(t(cx, Text::CoolingTimeline))
-            .flex_1()
-            .min_h_0()
-            .child(chart),
-        )
+        .child(chart)
         .into_any_element()
     };
     card(cx)
       .flex_none()
-      .h(px(340.))
       .child(
         div()
           .flex()
@@ -253,14 +245,15 @@ impl CoolingView {
           ))
           .child(legend),
       )
+      // The card grows with the labels, so that the chart keeps its height.
+      .child(mark_labels(labels, days.len()).mt_2())
       .child(
         div()
           .id("cooling-days")
           .flex()
           .flex_col()
-          .flex_1()
-          .min_h_0()
-          .mt_2()
+          .flex_none()
+          .h(px(280.))
           .on_hover(cx.listener(|this, inside: &bool, _, cx| {
             if !inside {
               this.hover = None;

@@ -272,14 +272,18 @@ impl ChangeForm {
     self.failure = None;
     cx.notify();
     let write = Backend::get(cx).edit_hardware_changes(edit);
+    let on_saved = self.on_saved.clone();
     cx.spawn_in(window, async move |this, cx| {
       let result = write.settle().await;
+      // Also when the dialog was closed in the meantime.
+      if let Ok(Ok(())) = result {
+        let _ = cx.update(|_, cx| on_saved(cx));
+      }
       let _ = this.update_in(cx, |this, window, cx| {
         this.is_writing = false;
         this.is_confirming = false;
         this.failure = match result {
           Ok(Ok(())) => {
-            (this.on_saved)(cx);
             if let Some(dialog) = this.dialog {
               window.close_dialog_by_id(dialog, cx);
             }
