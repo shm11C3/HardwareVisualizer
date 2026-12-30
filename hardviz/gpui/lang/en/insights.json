@@ -53,6 +53,7 @@
   "changeTimeInvalid": "Enter the time as hours and minutes, for example 14:30, or leave it empty.",
   "changeTimeInFuture": "This time has not come yet.",
   "changeDay": "CPU temperature of this day. Click where you made the change to set the time.",
+  "changeDayUsage": "CPU usage of this day. Click where you made the change to set the time.",
   "changeDayEmpty": "No minute-by-minute records of this day are kept, so it cannot be divided by a time.",
   "coolingTimelineHint": "Click a chart to record a hardware change at that time.",
   "changeOpenCalendar": "Choose in the calendar",

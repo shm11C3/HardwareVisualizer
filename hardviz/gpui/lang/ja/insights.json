@@ -58,6 +58,7 @@
   "changeTimeInvalid": "時刻は「14:30」のように入力するか、空欄にしてください。",
   "changeTimeInFuture": "まだ来ていない時刻です。",
   "changeDay": "この日の CPU 温度。変更した時点をクリックすると時刻が入ります。",
+  "changeDayUsage": "この日の CPU 使用率。変更した時点をクリックすると時刻が入ります。",
   "changeDayEmpty": "この日の 1 分ごとの記録は残っていないため、時刻で分けることはできません。",
   "coolingTimelineHint": "グラフをクリックすると、その時点のハードウェア変更を記録できます。",
   "changeOpenCalendar": "カレンダーから選ぶ",
