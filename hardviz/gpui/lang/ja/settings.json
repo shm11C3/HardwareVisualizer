@@ -146,6 +146,7 @@
   "setupFailed": "セットアップに失敗しました。",
   "about": "本ソフトウェアについて",
   "aboutUnfinished": "開発中の HardwareVisualizer 2 です。1.x の機能の一部はまだありません。",
+  "copyVersion": "バージョンをコピー",
   "author": "作者: {{name}}",
   "viewOnGitHub": "GitHub を開く",
   "latestVersion": "最新バージョンを確認する",

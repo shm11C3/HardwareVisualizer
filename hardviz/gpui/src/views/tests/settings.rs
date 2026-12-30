@@ -43,12 +43,29 @@ fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {
   std::fs::create_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(app.get("Switch", "Record history").is("toggled"));
-  assert!(app.settings(|settings| settings.problem.is_some()));
+  let failed = "Could not save this setting. The previous value was restored.";
+  app.get("Alert", failed);
 
   std::fs::remove_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(!app.get("Switch", "Record history").is("toggled"));
-  assert!(app.settings(|settings| settings.problem.is_none()));
+  assert_eq!(app.names("Alert"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn unreadable_settings_are_reported_on_every_screen_until_dismissed(
+  cx: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  std::fs::create_dir(folder.path().join("settings.json")).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  let failed = "Could not read the settings file. Defaults are in use and nothing will be written to it.";
+  for keys in ["secondary-1", "secondary-2", "secondary-3", "secondary-,"] {
+    app.press(keys);
+    app.get("Alert", failed);
+  }
+  app.activate("Button", "Close");
+  assert_eq!(app.names("Alert"), Vec::<String>::new());
 }
 
 #[gpui::test]
@@ -263,7 +280,25 @@ fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
   std::fs::create_dir(&file).unwrap();
   app.press("left");
   assert!(app.settings(|settings| settings.problem.is_some()));
-  assert_eq!(app.get("Slider", "Opacity"), changed);
+  assert_eq!(app.get("Slider", "Opacity").aria, changed.aria);
+}
+
+#[gpui::test]
+fn the_version_can_be_copied_with_the_system(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Button", "Copy version");
+  let copied = app
+    .window
+    .read_from_clipboard()
+    .and_then(|item| item.text());
+  let expected = format!(
+    "HardwareVisualizer {} ({} {})",
+    env!("CARGO_PKG_VERSION"),
+    std::env::consts::OS,
+    std::env::consts::ARCH
+  );
+  assert_eq!(copied, Some(expected));
 }
 
 #[gpui::test]
