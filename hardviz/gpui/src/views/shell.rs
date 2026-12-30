@@ -153,6 +153,7 @@ impl Shell {
     let performance = is_visible && self.screen == Screen::Performance;
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
+    let settings = is_visible && self.screen == Screen::Settings;
     self
       .live
       .update(cx, |live, cx| live.set_processes_visible(table, cx));
@@ -162,6 +163,9 @@ impl Shell {
     self
       .insights
       .update(cx, |view, cx| view.set_visible(insights, cx));
+    self
+      .settings
+      .update(cx, |view, cx| view.set_visible(settings, cx));
     self.inventory.update(cx, |inventory, cx| {
       inventory.set_visible(specifications, cx)
     });

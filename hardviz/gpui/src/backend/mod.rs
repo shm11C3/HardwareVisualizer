@@ -22,6 +22,8 @@ use hardviz_core::{
       ProcessInfo, StorageHealthRecord, StorageInfo,
     },
   },
+  providers::switchbot_meter::DiscoveredSensor,
+  settings::CoreSettings,
 };
 use hardviz_persistence::cooling_baseline_delta::CoolingBaselineDelta;
 use tokio::{
@@ -155,9 +157,18 @@ impl Backend {
     }
   }
 
-  pub fn set_recording(&self, enabled: bool) {
+  /// Record what the settings ask for, from now on.
+  pub fn follow(&self, settings: &CoreSettings) {
     if let Source::Machine(machine) = &self.source {
-      machine.set_recording(enabled);
+      machine.follow(settings);
+    }
+  }
+
+  /// The room temperature sensors in range.
+  pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
+    match &self.source {
+      Source::Machine(machine) => machine.room_sensors(),
+      Source::Demo => demo::room_sensors(),
     }
   }
 

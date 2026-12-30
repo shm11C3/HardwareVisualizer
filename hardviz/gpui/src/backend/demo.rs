@@ -20,6 +20,7 @@ use hardviz_core::{
       StorageWarningLevel,
     },
   },
+  providers::switchbot_meter::DiscoveredSensor,
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
@@ -39,6 +40,17 @@ const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";
 const INTEGRATED_GPU_NAME: &str = "AMD Radeon Graphics";
 const GPU_MEMORY_GIB: f32 = 12.;
 const GIB: u64 = 1024 * 1024 * 1024;
+
+pub fn room_sensors() -> Vec<DiscoveredSensor> {
+  [("a4c138d1f27e", 23.8, 46.), ("d051fa0f2cd0", 25.2, 41.)]
+    .map(|(id, temperature, humidity)| DiscoveredSensor {
+      device_id: id.into(),
+      temperature_celsius: temperature,
+      humidity_percent: Some(humidity),
+      last_seen: Utc::now(),
+    })
+    .into()
+}
 
 /// Smooth noise in `-1..=1` that repeats the same for the same `time`.
 fn wave(time: f32, seed: f32) -> f32 {

@@ -1,8 +1,10 @@
 //! The settings that change something the app shows or records.
 
+mod room_sensor;
+
 use gpui::{
-  App, Context, Div, DragMoveEvent, FontWeight, IntoElement, ParentElement, Render,
-  SharedString, Styled, Window, div, prelude::*, px,
+  App, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement, ParentElement,
+  Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -11,6 +13,8 @@ use gpui_component::{
   scroll::ScrollableElement,
   switch::Switch,
 };
+
+use room_sensor::RoomSensor;
 
 use crate::{
   autostart,
@@ -44,6 +48,8 @@ pub struct SettingsView {
   /// again.
   #[cfg(windows)]
   offers_elevation: bool,
+  /// Core listens for it on Windows only.
+  room_sensor: Option<Entity<RoomSensor>>,
 }
 
 impl SettingsView {
@@ -67,9 +73,16 @@ impl SettingsView {
       autostart_locked: false,
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
+      room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
     };
     view.read_autostart(cx);
     view
+  }
+
+  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if let Some(room_sensor) = &self.room_sensor {
+      room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
+    }
   }
 
   /// A demo leaves the system alone.
@@ -425,8 +438,7 @@ impl Render for SettingsView {
           values.core.hardware_archive.enabled = enabled;
         });
         // What was saved, which is the old value when saving failed.
-        let saved = Settings::get(cx).values().core.hardware_archive.enabled;
-        Backend::get(cx).set_recording(saved);
+        Backend::get(cx).follow(&Settings::get(cx).values().core);
       });
 
     let choices = self.retention_choices.clone();
@@ -501,7 +513,8 @@ impl Render for SettingsView {
             Some(Text::RetentionHint),
             retention,
             cx,
-          )),
+          ))
+          .children(self.room_sensor.clone()),
       )
       .child(
         section(Text::About, cx)
