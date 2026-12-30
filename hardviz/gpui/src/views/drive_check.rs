@@ -69,11 +69,38 @@ pub fn no_records(check: &StorageCheck) -> Option<Text> {
   }
 }
 
-/// The drives that the last check found but could not read.
-pub fn unread(health: &StorageHealth) -> &[String] {
+/// The names of the drives that the last check found but could not read, without
+/// those that are listed by an earlier record.
+///
+/// Where the system does not tell which drive an unread one is, it is taken for one
+/// of the recorded drives that this check did not read either, if there are enough.
+pub fn unread(health: &StorageHealth) -> Vec<&str> {
+  let StorageCheck::Done { unread, .. } = &health.check else {
+    return Vec::new();
+  };
+  let is_named = |id: &str| unread.iter().any(|d| d.device_id.as_deref() == Some(id));
+  let records = health
+    .records
+    .iter()
+    .map(|record| record.device_id.as_str());
+  let missed = records.clone().filter(|id| was_missed(health, id));
+  let candidates = missed.filter(|id| !is_named(id)).count();
+  let strangers = unread
+    .iter()
+    .filter(|drive| drive.device_id.is_none())
+    .count();
+  let listed = unread.iter().filter(|drive| match &drive.device_id {
+    Some(id) => !records.clone().any(|record| record == id),
+    None => strangers > candidates,
+  });
+  listed.map(|drive| drive.name.as_str()).collect()
+}
+
+/// Whether the last check could not read a drive that has an earlier record.
+pub fn was_missed(health: &StorageHealth, device_id: &str) -> bool {
   match &health.check {
-    StorageCheck::Done { unread, .. } => unread,
-    StorageCheck::Off | StorageCheck::Running => &[],
+    StorageCheck::Done { read, .. } => !read.iter().any(|id| id == device_id),
+    StorageCheck::Off | StorageCheck::Running => false,
   }
 }
 
@@ -107,7 +134,10 @@ pub fn unread_card(name: &str, cx: &App) -> Div {
 
 /// Why something could not be read and what helps.
 fn reason(check: &StorageCheck) -> Option<Text> {
-  let StorageCheck::Done { smartctl, unread } = check else {
+  let StorageCheck::Done {
+    smartctl, unread, ..
+  } = check
+  else {
     return None;
   };
   match smartctl {
@@ -141,13 +171,70 @@ pub fn next_step(check: &StorageCheck, cx: &App) -> Option<Div> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::backend::{Unread, demo};
 
   fn done(
     smartctl: Option<ExternalComponentReasonKind>,
     unread: &[&str],
   ) -> StorageCheck {
-    let unread = unread.iter().map(ToString::to_string).collect();
-    StorageCheck::Done { smartctl, unread }
+    let unread = unread.iter().map(|name| drive(name, None)).collect();
+    StorageCheck::Done {
+      smartctl,
+      read: Vec::new(),
+      unread,
+    }
+  }
+
+  fn drive(name: &str, device_id: Option<&str>) -> Unread {
+    Unread {
+      name: name.to_owned(),
+      device_id: device_id.map(ToOwned::to_owned),
+    }
+  }
+
+  #[test]
+  fn a_drive_with_an_earlier_record_is_listed_once() {
+    let mut health = demo::storage_health();
+    let ids: Vec<_> = health.records.iter().map(|r| r.device_id.clone()).collect();
+    let [first, second] = [ids[0].as_str(), ids[1].as_str()];
+    let new = drive("New", Some("storage:new"));
+    let known = drive("Known", Some(second));
+    let (sda, sdb) = (drive("/dev/sda", None), drive("/dev/sdb", None));
+    let cases: [(&[&str], Vec<Unread>, &[&str]); 6] = [
+      (&[first], vec![known.clone()], &[]),
+      (&[first], vec![known.clone(), new], &["New"]),
+      (&[first], vec![sda.clone()], &[]),
+      (&[first, second], vec![sda.clone()], &["/dev/sda"]),
+      // The recorded drive is the known one, so the other is new.
+      (&[first], vec![known, sda.clone()], &["/dev/sda"]),
+      (&[], vec![sda, sdb], &[]),
+    ];
+    for (read, drives, listed) in cases {
+      health.check = StorageCheck::Done {
+        smartctl: None,
+        read: read.iter().map(ToString::to_string).collect(),
+        unread: drives,
+      };
+      assert_eq!(unread(&health), listed, "{:?}", health.check);
+      assert_eq!(was_missed(&health, second), !read.contains(&second));
+    }
+  }
+
+  #[test]
+  fn a_search_that_found_only_unreadable_drives_did_not_fail() {
+    let missing = Some(ExternalComponentReasonKind::Missing);
+    assert!(done(None, &["Example HDD"]).explains_nothing_read());
+    assert!(done(missing, &[]).explains_nothing_read());
+    for check in [StorageCheck::Off, StorageCheck::Running, done(None, &[])] {
+      assert!(!check.explains_nothing_read());
+    }
+    // Then a failure is one of saving what was read.
+    let read = StorageCheck::Done {
+      smartctl: missing,
+      read: vec!["storage:one".to_owned()],
+      unread: vec![drive("Example HDD", None)],
+    };
+    assert!(!read.explains_nothing_read());
   }
 
   #[test]

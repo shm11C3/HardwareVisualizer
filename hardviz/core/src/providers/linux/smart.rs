@@ -1,5 +1,5 @@
-use crate::models::SmartInfoCollectionOutcome;
 use crate::models::hardware::SmartDiskInfo;
+use crate::models::{SmartInfoCollectionOutcome, UnreadDrive};
 use crate::providers::smartctl::{self, SmartctlDevice};
 use std::fs;
 use std::path::Path;
@@ -10,7 +10,38 @@ pub fn get_smart_info() -> Result<Vec<SmartDiskInfo>, String> {
 }
 
 pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
-  get_smart_info_with_guidance_at(Path::new("/dev"), &smartctl::run_smartctl)
+  let mut outcome =
+    get_smart_info_with_guidance_at(Path::new("/dev"), &smartctl::run_smartctl);
+  for drive in &mut outcome.unread_drives {
+    identify(drive, Path::new("/sys"));
+  }
+  outcome
+}
+
+/// Fills in what smartctl would have said about a drive that it could not read,
+/// from what Linux tells every user. Drives behind a USB adapter stay unknown: the
+/// adapter answers with a serial number of its own.
+fn identify(drive: &mut UnreadDrive, sys: &Path) {
+  let Some(name) = Path::new(&drive.name).file_name() else {
+    return;
+  };
+  let block = sys.join("block").join(name).join("device");
+  // smartctl names the controller (`nvme0`), `/dev` has the namespace (`nvme0n1`).
+  let nvme = [block.clone(), sys.join("class/nvme").join(name)];
+  let (protocol, serial) = if name.as_encoded_bytes().starts_with(b"nvme") {
+    let serials = nvme.iter().map(|device| device.join("serial"));
+    ("NVMe", serials.flat_map(fs::read_to_string).next())
+  } else if fs::read_to_string(block.join("vendor")).is_ok_and(|v| v.trim() == "ATA") {
+    // A SCSI page: a header of four bytes, then the number.
+    let page = fs::read(block.join("vpd_pg80")).ok();
+    let serial = page.and_then(|page| String::from_utf8(page.get(4..)?.to_vec()).ok());
+    ("ATA", serial)
+  } else {
+    return;
+  };
+  let serial = serial.map(|serial| serial.trim().to_owned());
+  drive.serial_number = serial.filter(|serial| !serial.is_empty());
+  drive.protocol = Some(protocol.to_owned());
 }
 
 /// Asks `run_smartctl` (`smartctl <args>`) to scan for disks and, when the
@@ -102,6 +133,7 @@ fn is_nvme_namespace(device_name: &str) -> bool {
 mod tests {
   use super::*;
   use crate::models::ExternalComponentReasonKind;
+  use crate::storage_health::{storage_device_id, unread_drive_id};
   use std::cell::RefCell;
   use std::os::unix::process::ExitStatusExt;
   use std::process::ExitStatus;
@@ -293,7 +325,53 @@ mod tests {
     assert_eq!(candidate.reason_kind, ExternalComponentReasonKind::Missing);
     assert_eq!(candidate.diagnostic_detail, Some(error));
     let disk = dev.path().join("sda").display().to_string();
-    assert_eq!(outcome.unread_drives, [disk]);
+    assert_eq!(outcome.unread_drives, [UnreadDrive::named(disk)]);
+  }
+
+  #[test]
+  fn an_unread_disk_is_the_one_that_smartctl_read_before() {
+    let sys = tempfile::tempdir().unwrap();
+    for (path, content) in [
+      ("block/sda/device/vendor", "ATA     \n"),
+      (
+        "block/sda/device/vpd_pg80",
+        "\0\u{1}\0\u{14}      S3Z9NB0K123456",
+      ),
+      ("block/sdb/device/vendor", "Adapter \n"),
+      ("block/sdb/device/vpd_pg80", "\0\u{1}\0\u{4}ABCD"),
+      ("block/nvme0n1/device/serial", "S64DNF0R000001      \n"),
+      ("class/nvme/nvme0/serial", "S64DNF0R000001      \n"),
+    ] {
+      let path = sys.path().join(path);
+      fs::create_dir_all(path.parent().unwrap()).unwrap();
+      fs::write(path, content).unwrap();
+    }
+    let key = [7; 32];
+    let id = |name: &str| {
+      let mut drive = UnreadDrive::named(name);
+      identify(&mut drive, sys.path());
+      unread_drive_id(&drive, &key)
+    };
+    let recorded = |protocol: &str, serial: &str| {
+      let mut disk = get_smart_info_with_guidance_at(sys.path(), &|args| {
+        Ok(smartctl_output(match args {
+          ["--scan-open", "-j"] => SCAN_OPEN,
+          _ => KINGSTON_NV2,
+        }))
+      })
+      .disks
+      .unwrap()
+      .remove(0);
+      disk.protocol = Some(protocol.to_owned());
+      disk.serial_number = Some(serial.to_owned());
+      Some(storage_device_id(&disk, &key))
+    };
+
+    assert_eq!(id("/dev/sda"), recorded("ATA", "S3Z9NB0K123456"));
+    assert_eq!(id("/dev/nvme0"), recorded("NVMe", "S64DNF0R000001"));
+    assert_eq!(id("/dev/nvme0n1"), id("/dev/nvme0"));
+    assert_eq!(id("/dev/sdb"), None);
+    assert_eq!(id("/dev/sdc"), None);
   }
 
   #[test]
@@ -308,7 +386,7 @@ mod tests {
     let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
 
     assert_eq!(model_names(&outcome), ["KINGSTON SNV2S2000G"]);
-    assert_eq!(outcome.unread_drives, ["/dev/sdb"]);
+    assert_eq!(outcome.unread_drives, [UnreadDrive::named("/dev/sdb")]);
     let [candidate] = outcome.guidance_candidates.as_slice() else {
       panic!("expected one guidance candidate");
     };

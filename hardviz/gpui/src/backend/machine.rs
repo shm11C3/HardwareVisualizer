@@ -31,6 +31,7 @@ use hardviz_core::{
     sysinfo_provider,
   },
   settings::{CoreSettings, STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES},
+  storage_health::{storage_device_id, unread_drive_id},
   utils::sync::lock_unpoisoned,
 };
 use hardviz_persistence::{
@@ -48,7 +49,7 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageCheck, StorageHealth, database,
+  StorageCheck, StorageHealth, Unread, database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -111,13 +112,22 @@ struct Drives {
 }
 
 /// Keeps in `last` what each check of the drives found.
-fn check_sink(last: &Arc<Mutex<StorageCheck>>) -> StorageHealthCheckSink {
+fn check_sink(
+  last: &Arc<Mutex<StorageCheck>>,
+  key: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> StorageHealthCheckSink {
   let last = Arc::clone(last);
   Arc::new(move |outcome| {
     let mut guidance = outcome.guidance_candidates.iter();
+    let read = outcome.disks.iter().flatten();
+    let unread = outcome.unread_drives.iter().map(|drive| Unread {
+      name: drive.name.clone(),
+      device_id: unread_drive_id(drive, &key),
+    });
     *lock_unpoisoned(&last) = StorageCheck::Done {
       smartctl: guidance.next().map(|candidate| candidate.reason_kind),
-      unread: outcome.unread_drives.clone(),
+      read: read.map(|disk| storage_device_id(disk, &key)).collect(),
+      unread: unread.collect(),
     };
   })
 }
@@ -199,7 +209,7 @@ impl Machine {
           runtime.clone(),
           core.storage_health.retention_days,
           key,
-          Some(check_sink(&drive_check)),
+          Some(check_sink(&drive_check, key)),
         )
       });
     }
@@ -391,7 +401,7 @@ impl Machine {
       .storage
       .as_ref()
       .map(|worker| worker.retention_days());
-    let sink = check_sink(&self.drive_check);
+    let check = Arc::clone(&self.drive_check);
     let archive = self.require_archive();
     async move {
       archive?;
@@ -399,17 +409,23 @@ impl Machine {
         return Err("drive health is off".into());
       };
       let key = drives.identity_key;
+      let sink = check_sink(&check, key);
       let found = blocking(move || drives.live.refresh_devices()).await;
       let found = found.unwrap_or_else(|error| {
         tracing::warn!(%error, "drives could not be listed");
         Vec::new()
       });
       let today = local_storage_health_date_string();
-      refresh_storage_health_for_date(days, &today, &key, found, Some(&sink)).await?;
+      let health =
+        refresh_storage_health_for_date(days, &today, &key, found, Some(&sink)).await;
       if let Err(error) = record_volume_capacity(days, &key).await {
         tracing::warn!(%error, "volume capacity could not be recorded");
       }
-      Ok(())
+      match health {
+        // The search worked, and the screen says why it has no values.
+        Err(_) if lock_unpoisoned(&check).explains_nothing_read() => Ok(()),
+        health => health,
+      }
     }
   }
 

@@ -2,7 +2,7 @@ use crate::log_warn;
 use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
 #[cfg(not(target_os = "windows"))]
 use crate::models::{
-  ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome,
+  ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome, UnreadDrive,
   external_component_guidance::all_storage_health_signal_names,
 };
 #[cfg(target_os = "windows")]
@@ -65,7 +65,11 @@ impl SmartctlReading {
     SmartInfoCollectionOutcome {
       disks: Ok(self.disks),
       guidance_candidates: guidance.into_iter().collect(),
-      unread_drives: self.failures.into_iter().map(|(name, _)| name).collect(),
+      unread_drives: self
+        .failures
+        .into_iter()
+        .map(|(name, _)| UnreadDrive::named(name))
+        .collect(),
     }
   }
 }
@@ -85,7 +89,10 @@ pub(crate) fn failed_outcome(
         detail,
       ),
     ],
-    unread_drives: devices.into_iter().map(|device| device.name).collect(),
+    unread_drives: devices
+      .into_iter()
+      .map(|device| UnreadDrive::named(device.name))
+      .collect(),
   }
 }
 

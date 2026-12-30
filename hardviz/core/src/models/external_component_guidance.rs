@@ -34,8 +34,29 @@ pub struct ExternalComponentGuidanceCandidate {
 pub struct SmartInfoCollectionOutcome {
   pub disks: Result<Vec<SmartDiskInfo>, String>,
   pub guidance_candidates: Vec<ExternalComponentGuidanceCandidate>,
-  /// The names of the drives that were found but that no source could read.
-  pub unread_drives: Vec<String>,
+  /// The drives that were found but that no source could read.
+  pub unread_drives: Vec<UnreadDrive>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreadDrive {
+  /// The model, or the path of the device.
+  pub name: String,
+  /// With the serial number, what [`storage_device_id`] is made from. `None` when
+  /// the system does not tell them.
+  ///
+  /// [`storage_device_id`]: crate::storage_health::storage_device_id
+  pub protocol: Option<String>,
+  pub serial_number: Option<String>,
+}
+
+impl UnreadDrive {
+  pub fn named(name: impl Into<String>) -> Self {
+    Self {
+      name: name.into(),
+      ..Self::default()
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

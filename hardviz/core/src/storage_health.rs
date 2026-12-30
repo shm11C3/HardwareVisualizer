@@ -10,6 +10,7 @@ use std::{fmt, str::FromStr};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
+use crate::models::UnreadDrive;
 use crate::models::hardware::{
   SmartAttribute, SmartDiskInfo, StorageHealthStatus, StorageWarningLevel, VolumeCapacity,
 };
@@ -235,18 +236,36 @@ pub fn storage_device_id(
   disk: &SmartDiskInfo,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
 ) -> String {
-  let identity = if let Some(serial) = normalized_serial(disk) {
-    format!("{}:{}", disk_protocol(disk), serial)
-  } else {
-    format!(
-      "{}:{}:{}:{:?}",
-      disk_protocol(disk),
-      disk.model_name.as_deref().unwrap_or("unknown"),
-      disk.device_name,
-      disk.capacity_bytes,
-    )
-  };
+  if let Some(serial) = normalized_serial(disk) {
+    return serial_device_id(disk_protocol(disk), serial, identity_hash_key);
+  }
+  let identity = format!(
+    "{}:{}:{}:{:?}",
+    disk_protocol(disk),
+    disk.model_name.as_deref().unwrap_or("unknown"),
+    disk.device_name,
+    disk.capacity_bytes,
+  );
+  format!("storage:{}", hash_identifier(&identity, identity_hash_key))
+}
 
+/// The [`storage_device_id`] that the drive has in the records of the days on which
+/// it could be read. `None` when the system does not tell enough about it.
+pub fn unread_drive_id(
+  drive: &UnreadDrive,
+  identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> Option<String> {
+  let serial = drive.serial_number.as_deref()?.trim();
+  let protocol = drive.protocol.as_deref()?;
+  (!serial.is_empty()).then(|| serial_device_id(protocol, serial, identity_hash_key))
+}
+
+fn serial_device_id(
+  protocol: &str,
+  serial: &str,
+  identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> String {
+  let identity = format!("{protocol}:{serial}");
   format!("storage:{}", hash_identifier(&identity, identity_hash_key))
 }
 
