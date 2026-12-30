@@ -6,8 +6,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 use chrono::{DateTime, Utc};
 use gpui::{
-  Anchor, App, Context, Div, FontWeight, ParentElement, Role, SharedString, Stateful,
-  Styled, div, prelude::*, px,
+  Anchor, AnyElement, App, Context, Div, FontWeight, ParentElement, Role, SharedString,
+  Stateful, Styled, div, prelude::*, px,
 };
 use gpui_component::button::Button;
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
@@ -21,7 +21,9 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{card, choice_menu, expander, note, numeric, sideways, sorted_header},
+    parts::{
+      card, choice_menu, expander, note, numeric, reading_cell, sideways, sorted_header,
+    },
   },
 };
 
@@ -219,6 +221,18 @@ impl Default for Choice {
 }
 
 impl Choice {
+  /// The whole name of a column, whose title can be below that of its reading.
+  fn name(self, column: Column, cx: &App) -> String {
+    let title = t(cx, column.title());
+    let reading = match column {
+      Column::Cpu(_) => Text::AppCpuUsage,
+      Column::Gpu(_) => Text::AppGpuUsage,
+      Column::Machine(_) => self.machine.title(),
+      _ => return title.to_owned(),
+    };
+    format!("{} {title}", t(cx, reading))
+  }
+
   fn value(
     self,
     column: Column,
@@ -248,17 +262,20 @@ impl Choice {
     unit: TemperatureUnit,
     date_time: &str,
     cx: &App,
-  ) -> Div {
+  ) -> Stateful<Div> {
     let text = match column {
-      Column::App => String::new(),
-      Column::Latest => when(latest(periods), date_time),
-      Column::Minutes => format::duration(minutes(periods) * 60, cx),
-      _ => self.value(column, periods, gpu).map_or_else(
-        || format::MISSING.into(),
-        |(reading, value)| reading.show(value, unit),
-      ),
+      Column::App => Some(String::new()),
+      Column::Latest => Some(when(latest(periods), date_time)),
+      Column::Minutes => Some(format::duration(minutes(periods) * 60, cx)),
+      _ => self
+        .value(column, periods, gpu)
+        .map(|(reading, value)| reading.show(value, unit)),
     };
-    column.sized().child(numeric(text))
+    let name = self.name(column, cx);
+    let cell = column.sized().id(SharedString::from(name.clone()));
+    let spoken = text.as_deref().unwrap_or(t(cx, Text::NotRecorded));
+    reading_cell(cell, &name, spoken)
+      .child(numeric(text.unwrap_or_else(|| format::MISSING.into())))
   }
 
   fn compare(
@@ -391,16 +408,19 @@ impl ActivityView {
     let unit = Settings::get(cx).values().temperature_unit;
     let choice = self.choice;
     let date_time = format!("{} %H:%M", language(cx).short_date_pattern());
-    let cells = |periods: &[&WorkloadPeriod], is_app: bool, cx: &App| -> Vec<Div> {
-      let cells = columns.iter().skip(1);
-      cells
-        .map(|column| match column {
-          // The name of an activity is its time.
-          Column::Latest if !is_app => column.sized(),
-          _ => choice.cell(*column, periods, gpu, unit, &date_time, cx),
-        })
-        .collect()
-    };
+    let cells =
+      |periods: &[&WorkloadPeriod], is_app: bool, cx: &App| -> Vec<AnyElement> {
+        let cells = columns.iter().skip(1);
+        cells
+          .map(|column| match column {
+            // The name of an activity is its time.
+            Column::Latest if !is_app => column.sized().into_any_element(),
+            _ => choice
+              .cell(*column, periods, gpu, unit, &date_time, cx)
+              .into_any_element(),
+          })
+          .collect()
+      };
     let line = palette.muted_foreground.opacity(0.2);
     let other: f32 = columns.iter().filter_map(|column| column.width()).sum();
     let mut table = div()
@@ -427,7 +447,7 @@ impl ActivityView {
             .font_weight(FontWeight::MEDIUM)
             .child(name.to_owned()),
         )
-        .child(note(about, cx))
+        .child(note(about.clone(), cx))
         .when(
           periods.iter().any(|period| period.generic_runtime),
           |title| title.child(note(t(cx, Text::GenericRuntime), cx)),
@@ -440,8 +460,9 @@ impl ActivityView {
       };
       let row = div()
         .id(SharedString::from(format!("app-{name}")))
-        .role(Role::Button)
+        .role(Role::Row)
         .aria_label(name.to_owned())
+        .aria_description(about)
         .tab_index(0)
         .flex()
         .items_center()
@@ -480,9 +501,13 @@ impl ActivityView {
         let start = period.start.with_timezone(&chrono::Local);
         let day = start.format(language(cx).short_date_pattern());
         let span = clock_span(period.start, period.end, language(cx));
+        let time = format!("{day} {span}");
         table = table
           .child(
             div()
+              .id(SharedString::from(format!("activity-{key:?}")))
+              .role(Role::Row)
+              .aria_label(time.clone())
               .flex()
               .py_2()
               .border_t_1()
@@ -491,11 +516,11 @@ impl ActivityView {
                 Column::App
                   .sized()
                   .pl_5()
-                  .child(numeric(format!("{day} {span}")))
+                  .child(numeric(time.clone()))
                   .children(notes(period, cx))
                   .child(div().flex().child(self.graphs_button(
                     key,
-                    &format!("{day} {span}"),
+                    &time,
                     graphs.is_some(),
                     cx,
                   ))),
@@ -552,16 +577,7 @@ impl ActivityView {
     let palette = Palette::get(cx);
     let title = t(cx, column.title());
     let is_sorted = self.choice.sort == column;
-    let reading = match column {
-      Column::Cpu(_) => Some(Text::AppCpuUsage),
-      Column::Gpu(_) => Some(Text::AppGpuUsage),
-      Column::Machine(_) => Some(self.choice.machine.title()),
-      _ => None,
-    };
-    let name = reading.map_or_else(
-      || title.to_owned(),
-      |reading| format!("{} {title}", t(cx, reading)),
-    );
+    let name = self.choice.name(column, cx);
     let header = div()
       .id(SharedString::from(name.clone()))
       .role(Role::ColumnHeader)

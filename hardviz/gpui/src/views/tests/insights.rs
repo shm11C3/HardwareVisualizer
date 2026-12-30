@@ -346,13 +346,25 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
   app.activate("Tab", "7d");
   app.activate("Tab", "Compare apps");
   let apps = |app: &mut Interface| {
-    let names = app.names("Button").into_iter();
+    let names = app.names("Row").into_iter();
     names
       .filter(|name| name.ends_with(".exe"))
       .collect::<Vec<_>>()
   };
   let latest = apps(&mut app);
   assert!(latest.len() > 1);
+  // An app without GPU use says so instead of reading out a dash.
+  app.get("Cell", "App GPU usage Avg: Not recorded");
+  assert!(
+    app
+      .get("Row", &latest[0])
+      .description()
+      .contains("activities")
+  );
+  let rows = app.names("Row").len();
+  app.activate("Row", &latest[0]);
+  assert!(app.names("Row").len() > rows);
+  app.activate("Row", &latest[0]);
   assert_eq!(
     app.get("ColumnHeader", "Last active").description(),
     "Sorted, highest first"
