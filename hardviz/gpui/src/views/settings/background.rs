@@ -29,6 +29,8 @@ pub struct BackgroundSettings {
 
 impl BackgroundSettings {
   pub fn new(cx: &mut Context<Self>) -> Self {
+    // The window can close while the slider is held.
+    pictures::preview_opacity(None, cx);
     cx.observe_global::<Pictures>(|_, cx| cx.notify()).detach();
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     let saved = Settings::get(cx).values().background_img_opacity.0;
@@ -153,7 +155,14 @@ fn picture_tile(
 }
 
 impl Render for BackgroundSettings {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // After a value that was not saved, the slider goes back.
+    let saved = Settings::get(cx).values().background_img_opacity.0.min(100);
+    if !pictures::is_previewing(cx) && percent(self.opacity.read(cx).value()) != saved {
+      self.opacity.update(cx, |slider, cx| {
+        slider.set_value(f32::from(saved), window, cx);
+      });
+    }
     let pictures = cx.global::<Pictures>();
     let chosen = Settings::get(cx).values().selected_background_img.clone();
     let chosen = chosen.and_then(|id| Uuid::parse_str(&id).ok());

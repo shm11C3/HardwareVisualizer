@@ -109,6 +109,9 @@ impl SettingsView {
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
       crate::pictures::list(cx);
+    } else {
+      // The slider does not notice a release while it is not shown.
+      crate::pictures::preview_opacity(None, cx);
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));

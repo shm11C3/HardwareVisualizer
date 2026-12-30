@@ -57,6 +57,16 @@ fn at_most(picture: DynamicImage, size: u32) -> DynamicImage {
   picture.resize(size, size, FilterType::Triangle)
 }
 
+/// The middle of the picture. It is cut out first: a long and narrow picture that is
+/// made to fill the square would take gigabytes on the way.
+fn thumbnail(picture: &DynamicImage) -> DynamicImage {
+  let (width, height) = (picture.width(), picture.height());
+  let side = width.min(height);
+  picture
+    .crop_imm((width - side) / 2, (height - side) / 2, side, side)
+    .resize_exact(THUMBNAIL, THUMBNAIL, FilterType::Triangle)
+}
+
 fn for_the_screen(picture: DynamicImage) -> Arc<RenderImage> {
   let mut picture = picture.into_rgba8();
   // GPUI wants blue first.
@@ -268,10 +278,7 @@ pub fn list(cx: &mut App) {
         .read(id)
         .inspect_err(|error| tracing::warn!(%error, "no thumbnail"))
         .ok()
-        .map(|picture| {
-          let filled = picture.resize_to_fill(THUMBNAIL, THUMBNAIL, FilterType::Triangle);
-          for_the_screen(filled)
-        }),
+        .map(|picture| for_the_screen(thumbnail(&picture))),
     });
     Ok::<_, String>(pictures.collect::<Vec<_>>())
   });
@@ -347,6 +354,10 @@ pub fn remove(id: Uuid, cx: &mut App) {
       if chosen(cx) == Some(id) {
         choose(None, cx);
       }
+      // It is gone even when the choice could not be saved.
+      if chosen(cx) == Some(id) {
+        show(Some((id, None)), cx);
+      }
       list(cx);
     });
   })
@@ -363,6 +374,10 @@ pub fn choose(id: Option<Uuid>, cx: &mut App) {
 pub fn preview_opacity(opacity: Option<u8>, cx: &mut App) {
   cx.global_mut::<Pictures>().opacity = opacity;
   cx.refresh_windows();
+}
+
+pub fn is_previewing(cx: &App) -> bool {
+  cx.global::<Pictures>().opacity.is_some()
 }
 
 /// Fills the main window, over the background of the theme.
@@ -407,6 +422,16 @@ fn hills() -> DynamicImage {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_thumbnail_is_the_middle_of_the_picture() {
+    let picture = image::RgbImage::from_fn(1, 16_384, |_, y| {
+      image::Rgb(if y == 8_191 { [9, 8, 7] } else { [0; 3] })
+    });
+    let small = thumbnail(&picture.into());
+    assert_eq!((small.width(), small.height()), (THUMBNAIL, THUMBNAIL));
+    assert!(small.into_rgb8().pixels().all(|pixel| pixel.0 == [9, 8, 7]));
+  }
 
   #[test]
   fn a_picture_is_copied_listed_and_deleted() {
