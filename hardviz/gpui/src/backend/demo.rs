@@ -178,6 +178,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     ],
     power_draw: PowerDraw {
       cpu_watts: Some(18. + now.cpu * 1.1),
+      gpu_watts: Some(22. + now.gpu * 1.8),
       ..PowerDraw::default()
     },
     cpu_power_support: supported,

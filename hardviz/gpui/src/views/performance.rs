@@ -15,16 +15,17 @@ use hardviz_core::models::{
   MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
 };
 
+use super::live_graph::{LiveGraph, Shown};
 use super::per_core::PerCore;
 use super::process_table::{Kind, ProcessTable, Row};
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Slide, WINDOW, memory_type},
+  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW, memory_type},
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
-    chart::{Axis, Chart, ChartEvent, Series, Span, Sparkline},
+    chart::{Span, Sparkline},
     gauge::Gauge,
     icon::Icon,
     layout::{columns, content_width, is_compact, is_narrow},
@@ -45,6 +46,7 @@ const CARD_GAPS: f32 = 24.;
 /// Card width not available to its two gauges.
 const GAUGE_MARGINS: f32 = 40.;
 const SENSOR_WIDTH: f32 = 250.;
+const POWER_HEIGHT: f32 = 240.;
 /// Between two steps of the moving charts. A chart moves by less than 20 pixels
 /// per second, so more steps would not look smoother.
 const STEP: Duration = Duration::from_millis(33);
@@ -54,7 +56,8 @@ pub struct Performance {
   inventory: Entity<Inventory>,
   table: Entity<ProcessTable>,
   cores: Entity<PerCore>,
-  hover: Option<usize>,
+  usage: Entity<LiveGraph>,
+  power: Entity<LiveGraph>,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
@@ -79,6 +82,8 @@ impl Performance {
   ) -> Self {
     let table = cx.new(|cx| ProcessTable::new(Kind::Live, window, cx));
     let cores = cx.new(|_| PerCore::new(live.clone()));
+    let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
+    let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
@@ -93,7 +98,8 @@ impl Performance {
       inventory,
       table,
       cores,
-      hover: None,
+      usage,
+      power,
       motion: None,
     }
   }
@@ -343,128 +349,6 @@ impl Performance {
       .into_any_element()
   }
 
-  fn graph(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-    // Windows does not report the pointer leaving the window as a move.
-    let hover = self.hover.filter(|_| window.is_window_hovered());
-    let live = self.live.read(cx);
-    let palette = Palette::get(cx);
-    let gpu = live.gpu().map(|gpu| gpu.usage.points());
-    let lines: Vec<(&str, u32, Vec<Option<f32>>)> = [
-      Some(("CPU", metric::CPU, live.cpu.points())),
-      Some(("RAM", metric::MEMORY, live.memory.points())),
-      gpu.map(|points| ("GPU", metric::GPU, points)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-
-    // The legend doubles as the readout, so the numbers never cover the lines.
-    let legend =
-      div()
-        .flex()
-        .gap_4()
-        .children(lines.iter().map(|(name, hue, points)| {
-          let value = hover.map_or(points.last(), |index| points.get(index));
-          div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_size(px(12.))
-            .child(
-              div()
-                .flex_none()
-                .w(px(10.))
-                .h(px(3.))
-                .rounded_full()
-                .bg(color(*hue)),
-            )
-            .child(*name)
-            .child(
-              numeric(format::percent(value.copied().flatten()))
-                .w(px(36.))
-                .text_right(),
-            )
-        }));
-    let moment = match hover {
-      Some(index) => {
-        let newest = lines.first().map_or(0, |(_, _, points)| points.len() - 1);
-        message::seconds_ago(cx, newest.saturating_sub(index))
-      }
-      None => t(cx, Text::LastMinute).to_owned(),
-    };
-    let series = lines
-      .into_iter()
-      .map(|(_, hue, points)| Series::line(color(hue), points).area())
-      .collect();
-    let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
-    let times = [60, 45, 30, 15, 0]
-      .into_iter()
-      .filter(|ago| (edge..edge + WINDOW).contains(ago))
-      .map(|ago| {
-        let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
-        (fraction, format!("{} s", -(ago as i32)).into())
-      })
-      .collect();
-    let span = span(live, cx);
-
-    card(cx)
-      .child(
-        div()
-          .flex()
-          .flex_wrap()
-          .items_center()
-          .justify_between()
-          .gap_x_4()
-          .child(heading(
-            Icon::ChartLine,
-            color(metric::CPU),
-            t(cx, Text::UsageGraph),
-            cx,
-          ))
-          .child(legend),
-      )
-      .child(
-        div()
-          .id("usage-graph")
-          .role(Role::Image)
-          .aria_label(t(cx, Text::UsageGraph))
-          .flex_1()
-          .min_h_0()
-          .mt_3()
-          .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-            if !inside {
-              this.hover = None;
-              cx.notify();
-            }
-          }))
-          .child(
-            Chart::new(series, Axis::percent())
-              .span(span)
-              .fixed_times(times)
-              .hover(hover)
-              .on_event({
-                let this = cx.weak_entity();
-                move |event, _, cx| {
-                  let ChartEvent::Hover(index) = event else {
-                    return;
-                  };
-                  let _ = this.update(cx, |this, cx| {
-                    if this.hover != Some(index) {
-                      this.hover = Some(index);
-                      cx.notify();
-                    }
-                  });
-                }
-              }),
-          ),
-      )
-      .child(
-        note(moment, cx)
-          .text_color(palette.muted_foreground)
-          .text_right(),
-      )
-  }
-
   fn processes(&self, live: &Live, cx: &App) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
@@ -632,18 +516,7 @@ pub fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
 fn sensors(snapshot: &MetricsSnapshot, width: f32, cx: &App) -> Div {
   let palette = Palette::get(cx);
   let unit = Settings::get(cx).values().temperature_unit;
-  let power = &snapshot.power_draw;
-  let mut rows: Vec<(SharedString, SharedString)> = [
-    (Text::CpuPower, power.cpu_watts),
-    (Text::GpuPower, power.gpu_watts),
-    (Text::AnePower, power.ane_watts),
-    (Text::PackagePower, power.package_watts),
-  ]
-  .into_iter()
-  .filter_map(|(label, watts)| {
-    Some((t(cx, label).into(), format!("{:.1} W", watts?).into()))
-  })
-  .collect();
+  let mut rows: Vec<(SharedString, SharedString)> = Vec::new();
   rows.extend(snapshot.motherboard_temperatures.iter().map(|sensor| {
     (
       sensor.name.clone().into(),
@@ -848,7 +721,7 @@ impl Render for Performance {
     });
     self.cores.update(cx, |cores, _| cores.set_width(width));
 
-    let graph = self.graph(window, cx);
+    let graph = div().child(self.usage.clone());
     let live = self.live.read(cx);
     let title = screen_title(Icon::Gauge, Text::Performance, cx);
     let main = if wide {
@@ -858,7 +731,13 @@ impl Render for Performance {
         .gap(px(GAP))
         .h(px(420.))
         .child(graph.flex_1().min_w_0())
-        .child(self.processes(live, cx).flex_1().min_w_0())
+        // Wrapped like the graph, or its padding would make it wider.
+        .child(
+          div()
+            .flex_1()
+            .min_w_0()
+            .child(self.processes(live, cx).size_full()),
+        )
     } else {
       div()
         .flex()
@@ -879,6 +758,14 @@ impl Render for Performance {
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
       .child(main)
       .child(div().flex_none().child(self.cores.clone()))
+      .when(live.power.is_known(), |screen| {
+        screen.child(
+          div()
+            .flex_none()
+            .h(px(POWER_HEIGHT))
+            .child(self.power.clone()),
+        )
+      })
       .child(sensors(&snapshot, width, cx).flex_none())
       .overflow_y_scrollbar()
       .into_any_element()
