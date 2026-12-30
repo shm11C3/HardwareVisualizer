@@ -136,12 +136,12 @@ fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   let pause = Duration::from_secs(1);
   app.activate("Tab", "24h");
   app.pause(pause);
-  app.turn_wheel("cpu", 100.);
+  app.turn_wheel("cpu", 5.);
   app.pause(pause);
   assert!(app.get("Tab", "24h").is("selected"));
 
   app.activate("Button", "Enlarge CPU Usage");
-  app.turn_wheel("cpu", 100.);
+  app.turn_wheel("cpu", 5.);
   app.pause(pause);
   assert!(!app.get("Tab", "24h").is("selected"));
   app.activate("Button", "Back");
@@ -203,6 +203,28 @@ fn escape_leaves_a_chart_that_came_back_enlarged(cx: &mut TestAppContext) {
   assert_eq!(app.names("Image"), ["CPU Usage"]);
   app.press("escape");
   assert_eq!(app.names("Image"), all);
+}
+
+#[gpui::test]
+fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
+  cx: &mut TestAppContext,
+) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  let top = app.place("cpu");
+  app.turn_wheel("cpu", -25.);
+  let scrolled = app.place("gpu");
+  assert!(app.place("cpu").y < px(0.));
+
+  // With the pointer, because the keyboard scrolls to what it reaches.
+  app.hold("enlarge-gpu", Duration::ZERO, false);
+  assert_eq!(app.names("Image"), ["GPU Usage"]);
+  let enlarged = app.place("gpu");
+  assert!(enlarged.y >= top.y, "{enlarged:?} {top:?}");
+  app.press("escape");
+  assert_eq!(app.place("gpu"), scrolled);
 }
 
 #[gpui::test]

@@ -7,8 +7,8 @@ use std::{mem, time::Duration};
 use chrono::Utc;
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
-  MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Styled, Subscription,
-  Task, Window, div, prelude::*, px,
+  MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
+  SharedString, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, IconName, Selectable, Sizable,
@@ -100,6 +100,10 @@ pub struct HistoryView {
   apps: Entity<AppsView>,
   /// The one chart that is shown large, in place of all of them.
   enlarged: Option<&'static str>,
+  /// How far the screen around this is scrolled.
+  scroll: ScrollHandle,
+  /// Where it was among all charts.
+  place: Point<Pixels>,
   /// Moves while a button for older or newer times is held down.
   hold: Option<Task<()>>,
   /// The last press of such a button moved already, so its release is not a click,
@@ -114,6 +118,7 @@ impl HistoryView {
   pub fn new(
     live: Entity<Live>,
     inventory: Entity<Inventory>,
+    scroll: ScrollHandle,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -155,6 +160,8 @@ impl HistoryView {
       shown_gpu: None,
       apps,
       enlarged: choice.enlarged,
+      scroll,
+      place: Point::default(),
       hold: None,
       has_glided: false,
       focus: cx.focus_handle(),
@@ -195,6 +202,12 @@ impl HistoryView {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    if chart.is_some() {
+      self.place = self.scroll.offset();
+      self.scroll.set_offset(Point::default());
+    } else {
+      self.scroll.set_offset(self.place);
+    }
     self.enlarged = chart;
     self.hover = None;
     self.drag = None;
@@ -899,6 +912,7 @@ fn enlarge_button(
     .icon(IconName::Maximize)
     .accessibility_label(name.clone())
     .tooltip(name)
+    .debug_selector(move || format!("enlarge-{chart}"))
     .on_click(cx.listener(move |this, _, window, cx| {
       this.enlarge(Some(chart), window, cx);
     }))

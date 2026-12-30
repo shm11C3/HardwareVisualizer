@@ -202,14 +202,15 @@ impl Interface {
     bounds.expect(selector).center()
   }
 
-  /// Turns the wheel, away from the user when `delta` is positive.
-  fn turn_wheel(&mut self, selector: &'static str, delta: f32) {
+  /// Turns the wheel by some lines, away from the user when `lines` is positive.
+  /// Pixels would be a touchpad, whose gesture macOS keeps with what it began on.
+  fn turn_wheel(&mut self, selector: &'static str, lines: f32) {
     let position = self.place(selector);
     let none = Modifiers::default();
     self.window.simulate_mouse_move(position, None, none);
     self.window.simulate_event(ScrollEvent {
       position,
-      delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+      delta: ScrollDelta::Lines(point(0., lines)),
       ..ScrollEvent::default()
     });
     self.settle();
