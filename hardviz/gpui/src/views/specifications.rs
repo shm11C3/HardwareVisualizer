@@ -444,11 +444,12 @@ fn report(
   blocks.push(block(t(cx, Text::Motherboard), &board));
   blocks.push(block(t(cx, Text::Platform), &platform_facts(inventory)));
   for adapter in inventory.network.ready().into_iter().flatten() {
-    let mut title = format!(
-      "{}: {}",
-      t(cx, Text::Network),
-      adapter.description.clone().unwrap_or_default(),
-    );
+    let name = adapter.description.as_deref().unwrap_or_default();
+    let name = match with_identifiers {
+      true => name.to_owned(),
+      false => without_address(name),
+    };
+    let mut title = format!("{}: {name}", t(cx, Text::Network));
     let mut facts = vec![(Text::LinkSpeed, link_speed(adapter, cx))];
     if with_identifiers {
       title = format!("{title} {}", adapter.ipv4.join(", "));
@@ -459,6 +460,21 @@ fn report(
   // A section whose read failed or has not finished has only its title.
   blocks.retain(|block| block.lines().nth(1).is_some());
   blocks.join("\n\n")
+}
+
+/// The name of an adapter without the MAC address that Linux puts at the end of
+/// some of them, such as `enx001122334455` for a USB adapter. It is found by its
+/// form, because it can differ from the address the adapter uses now.
+fn without_address(name: &str) -> String {
+  let start = name.len().saturating_sub(12);
+  match name.split_at_checked(start) {
+    Some((kind, address))
+      if address.len() == 12 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+    {
+      format!("{kind}…")
+    }
+    _ => name.to_owned(),
+  }
 }
 
 fn section(symbol: Icon, hue: Hsla, title: impl Into<SharedString>, cx: &App) -> Div {
@@ -1434,6 +1450,20 @@ mod tests {
     assert_eq!(button(&inventory, LINUX), load);
     assert_eq!(button(&inventory, WINDOWS), load);
     assert_eq!(button(&inventory, MACOS), None);
+  }
+
+  #[test]
+  fn an_adapter_name_is_copied_without_the_address_in_it() {
+    for (name, copied) in [
+      ("enx001122334455", "enx…"),
+      ("wlx00aabbccddee", "wlx…"),
+      ("enp5s0", "enp5s0"),
+      ("Realtek 2.5GbE", "Realtek 2.5GbE"),
+      ("イーサネット アダプター", "イーサネット アダプター"),
+      ("", ""),
+    ] {
+      assert_eq!(without_address(name), copied);
+    }
   }
 
   #[test]
