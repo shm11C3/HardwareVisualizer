@@ -43,6 +43,8 @@ fn the_first_screen_is_drawn() {
     }
     let (window, content) = drawn(&before, &screen(&picture));
     if window >= SMALLEST_WINDOW && content >= LEAST_CONTENT {
+      #[cfg(unix)]
+      assert_ends_when_asked(&mut app, &data);
       return;
     }
     assert!(
@@ -52,6 +54,24 @@ fn the_first_screen_is_drawn() {
       picture.display()
     );
   }
+}
+
+/// Linux and macOS ask with SIGTERM, for example when the system shuts down.
+#[cfg(unix)]
+fn assert_ends_when_asked(app: &mut App, data: &Path) {
+  let asked = Command::new("kill").arg(app.0.id().to_string()).status();
+  assert!(asked.unwrap().success());
+  let asked = Instant::now();
+  let status = loop {
+    if let Some(status) = app.0.try_wait().unwrap() {
+      break status;
+    }
+    assert!(asked.elapsed() < LIMIT, "still running after {LIMIT:?}");
+    std::thread::sleep(Duration::from_millis(100));
+  };
+  assert!(status.success(), "{status}");
+  let saved = std::fs::read_to_string(data.join("store.json")).unwrap();
+  assert!(saved.contains("windowPlacement"), "{saved}");
 }
 
 /// Ends the app even when the test fails.

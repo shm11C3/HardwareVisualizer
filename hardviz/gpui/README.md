@@ -27,7 +27,7 @@ cargo nextest run -p hardviz-gpui --test start --run-ignored only
 ```
 
 The second command opens the app and takes a picture of the whole screen to check that something is
-drawn. CI runs both on Windows, macOS and Ubuntu.
+drawn. On macOS and Linux it then ends the app with SIGTERM. CI runs both on Windows, macOS and Ubuntu.
 
 The tests in `src/views/tests/` open the main window on generated data, without a display. They find
 a control by its role and name in the accessibility tree and use it with the keyboard, so they also
@@ -164,7 +164,7 @@ line. One graph or one per line, the power graph and the margin are changed ther
 The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
 own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
 window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
-animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
+animations turned off in the system they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
 `F11` and a button in the side menu turn full screen on and off, on macOS also `⌃⌘F`. The app opens in full
 screen again after a restart. A closed side menu is hidden there: a button to open it shows when the pointer is
@@ -187,6 +187,7 @@ screen or end the app.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
+- `src/motion.rs`: whether the system asks for less motion.
 - `src/msi_notice.rs`: the advice to change from `setup.exe` to the MSI.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
