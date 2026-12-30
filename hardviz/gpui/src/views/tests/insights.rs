@@ -100,6 +100,11 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   app.press("secondary-3");
   app.activate("Row", "browser.exe");
   assert!(app.get("Row", "browser.exe").is("expanded"));
+  let cells = app.names("Cell");
+  assert!(
+    cells.iter().any(|cell| cell.starts_with("CPU use: ")),
+    "{cells:?}"
+  );
   let is_process = |name: &String| name.contains("PID");
   assert!(
     app.names("Row").iter().any(is_process),

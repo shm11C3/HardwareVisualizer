@@ -179,6 +179,15 @@ pub fn choice_menu(
     .child(menu)
 }
 
+/// A reading in the row of a table. It names its column, because Windows does not
+/// tell which header a cell belongs to. The name of the row stays free of readings:
+/// a screen reader would say it again each time one changes.
+pub fn reading_cell(cell: Stateful<Div>, column: &str, reading: &str) -> Stateful<Div> {
+  cell
+    .role(gpui::Role::Cell)
+    .aria_label(format!("{column}: {reading}"))
+}
+
 /// Says how a table is sorted by a column, if it is. As the selected state, it would
 /// keep Windows from offering a press of the header.
 pub fn sorted_header(

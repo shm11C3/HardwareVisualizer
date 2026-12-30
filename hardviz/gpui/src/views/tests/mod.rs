@@ -267,9 +267,10 @@ impl Interface {
     self.settle();
   }
 
+  /// What assistive technology is told about the window. Nothing is drawn anew that
+  /// the app would reuse, because a reused view can be missing here.
   fn tree(&mut self) -> Value {
     let json = self.window.update(|window, cx| {
-      window.refresh();
       window.draw(cx).clear(cx);
       window.debug_a11y_tree_json()
     });
