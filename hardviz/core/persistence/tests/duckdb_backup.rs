@@ -351,6 +351,14 @@ async fn a_backup_brings_the_history_back() {
   );
   restore(&backup, "2026-12-09T00:00:00Z").await;
 
+  // --- A restore is done also when the history cannot be opened again. ---
+  let marker = std::fs::read(&paths.marker).unwrap();
+  std::fs::remove_file(&paths.marker).unwrap();
+  let restored = restore(&backup, "2026-12-10T00:00:00Z").await;
+  assert!(restored.previous.exists());
+  assert!(create_backup(now(), &given_up).await.is_err());
+  std::fs::write(&paths.marker, marker).unwrap();
+
   // --- The next start finds a healthy database with the usual schema. ---
   dispatch::shutdown().await.unwrap();
   assert_eq!(
