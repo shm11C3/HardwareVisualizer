@@ -62,18 +62,19 @@ The maintainer decided on 2026-12-29
 ([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)):
 
 - The Cooling tab answers one question: has the cooling become worse?
-- With a room temperature sensor, the difference to the room is judged. Without one the
-  verdict is never the most serious one, and it says that a warmer room can be the
-  reason.
-- With a year of history, the same weeks a year ago are compared too, within one
-  Baseline Period.
+- With a room temperature sensor, the difference to the room is judged, once it has a
+  baseline and enough recent readings of its own.
+- Otherwise the idle temperature is judged. The verdict is then never the most serious
+  one, and it says that a warmer room can be the reason. With a year of history, the
+  same weeks a year ago are compared too, within one Baseline Period.
 - Idle temperature is compared with the idle baseline only.
 - A day without a recording does not end a rise.
 
 The Baseline Periods and the rules by which a baseline is established stay as decided
 above. The numbers are choices of the implementation: the thresholds of 5 °C, 10 °C and
 three days are those of 1.x, and "the same weeks" means 364 days back with 7 days to
-each side. [Backend Architecture](../architecture/backend.md) describes them.
+each side. A break in the recordings of 30 days or more does end a rise, because what
+was recorded before it is not recent. [Backend Architecture](../architecture/backend.md) describes them.
 
 ## Consequences
 

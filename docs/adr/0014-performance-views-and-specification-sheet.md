@@ -208,6 +208,17 @@ the one of the fastest core and not an average
 - Without a trustworthy source there is no clock. The card never falls back to the
   static value.
 
+## Revision: the sheet shows every drive at once in v2.0.0
+
+Reason: 1.x shows the health of one drive at a time, so a drive in a worse state can be
+hidden behind the selected one
+([ADR 0008](0008-selected-storage-device-overrides-focus.md)).
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) that System
+Specifications shows every drive at once, each with its own status. No drive is
+selected there.
+
 ## Revision: a Panels menu replaces the edit mode in v2.0.0
 
 Reason: v2.0.0 rebuilds this screen with GPUI
