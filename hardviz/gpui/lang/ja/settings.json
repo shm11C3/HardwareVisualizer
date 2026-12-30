@@ -120,6 +120,8 @@
   "setupNeedsReboot": "PawnIO をインストールしましたが、使うには Windows の再起動が必要です。",
   "restartApp": "アプリを再起動",
   "chipUnrecognized": "マザーボード上のチップを検出しましたが、種類を認識できませんでした。このチップの温度とファン回転数は表示されません。",
+  "showGpuUsageSource": "GPU使用率の取得元を表示",
+  "showGpuUsageSourceHint": "各GPUの使用率の取得元 (NVAPI、ADL など) をシステム仕様に表示します。",
   "externalComponents": "外部コンポーネント",
   "externalComponentsHint": "PawnIO や smartctl などの任意コンポーネントで取得できる項目と、導入手順です。",
   "openGuide": "手順を開く",

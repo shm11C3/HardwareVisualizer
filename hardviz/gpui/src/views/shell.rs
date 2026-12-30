@@ -128,7 +128,7 @@ impl Shell {
     let inventory = cx.new(Inventory::new);
     let performance =
       cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
-    let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
+    let specifications = cx.new(|cx| Specifications::new(&live, inventory.clone(), cx));
     let insights =
       cx.new(|cx| Insights::new(live.clone(), inventory.clone(), window, cx));
     let settings =

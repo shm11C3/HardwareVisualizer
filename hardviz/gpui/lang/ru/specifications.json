@@ -7,6 +7,7 @@
   "clockSpeed": "Базовая тактовая частота",
   "memoryShared": "Объем памяти (Общая)",
   "memoryDedicated": "Объем памяти (Выделенная)",
+  "gpuUsageSource": "Источник загрузки",
   "memoryType": "Тип памяти",
   "totalMemory": "Всего памяти",
   "memoryCount": "Количество модулей памяти",

@@ -115,6 +115,18 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_usage_source_of_the_gpus_can_be_shown(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Show GPU usage source");
+  assert!(app.get("Switch", "Show GPU usage source").is("toggled"));
+  let state = std::fs::read(folder.path().join("store.json")).unwrap();
+  let state: Value = serde_json::from_slice(&state).unwrap();
+  assert_eq!(state["showGpuUsageSource"], true);
+}
+
+#[gpui::test]
 fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   let chosen =

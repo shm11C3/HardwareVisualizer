@@ -55,6 +55,7 @@ use crate::{
     panel::Dragged,
     parts::{note, screen_title, segmented},
   },
+  view_state::ViewState,
 };
 
 pub struct SettingsView {
@@ -576,6 +577,14 @@ impl Render for SettingsView {
       Text::CloseToTrayUnavailable
     };
 
+    let gpu_source = Switch::new("gpu-usage-source")
+      .accessibility_label(t(cx, Text::ShowGpuUsageSource))
+      .checked(ViewState::get(cx).gpu_source)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        ViewState::update(cx, |state| state.gpu_source = enabled);
+      });
+
     let has_tray_widget = self.has_tray && values.tray_widget.enabled;
     let tray_widget = Switch::new("tray-widget")
       .accessibility_label(t(cx, Text::TrayWidget))
@@ -661,7 +670,16 @@ impl Render for SettingsView {
           .children(self.room_sensor.clone())
           .child(self.old_copy.clone()),
       )
-      .child(section(Text::Sensors, cx).child(self.sensors.clone()))
+      .child(
+        section(Text::Sensors, cx)
+          .child(self.sensors.clone())
+          .child(row(
+            Text::ShowGpuUsageSource,
+            Some(Text::ShowGpuUsageSourceHint),
+            gpu_source,
+            cx,
+          )),
+      )
       .child(section(Text::Privacy, cx).child(analytics::rows(cx)))
       .child(
         section(Text::About, cx)
