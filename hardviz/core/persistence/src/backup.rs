@@ -121,8 +121,8 @@ pub async fn create_backup(
 ///
 /// The backup is beside the database as `<name>-before-upgrade-<time>.duckdb`. It
 /// replaces the one of the upgrade before. When it cannot be made, for example on a
-/// full disk, the reason is logged and the upgrade goes on. When the upgrade fails,
-/// the history is as it was and no new backup stays.
+/// full disk, the reason is logged and the upgrade goes on. When the upgrade fails
+/// and the history is as it was, no new backup stays.
 ///
 /// Blocking, and before anything opens the database.
 pub fn upgrade_with_backup(
