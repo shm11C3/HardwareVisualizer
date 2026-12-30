@@ -1,0 +1,245 @@
+//! A card with a graph of the last minute and the values beside it.
+
+use gpui::{
+  App, Context, Entity, Hsla, IntoElement, ParentElement, Render, Role, Styled, Window,
+  div, prelude::*, px,
+};
+
+use crate::{
+  format,
+  i18n::{Text, message, t},
+  live::{Live, Slide, WINDOW},
+  theme::{Palette, color, metric},
+  ui::{
+    chart::{Axis, Chart, ChartEvent, Series},
+    icon::Icon,
+    parts::{card, heading, note, numeric},
+  },
+};
+
+use super::performance::span;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+  Usage,
+  Power,
+}
+
+struct Line {
+  name: &'static str,
+  color: Hsla,
+  points: Vec<Option<f32>>,
+}
+
+pub struct LiveGraph {
+  live: Entity<Live>,
+  shown: Shown,
+  hover: Option<usize>,
+}
+
+impl LiveGraph {
+  pub fn new(live: Entity<Live>, shown: Shown) -> Self {
+    Self {
+      live,
+      shown,
+      hover: None,
+    }
+  }
+
+  fn lines(&self, cx: &App) -> Vec<Line> {
+    let live = self.live.read(cx);
+    match self.shown {
+      Shown::Usage => [
+        Some(("CPU", metric::CPU, &live.cpu)),
+        Some(("RAM", metric::MEMORY, &live.memory)),
+        live.gpu().map(|gpu| ("GPU", metric::GPU, &gpu.usage)),
+      ]
+      .into_iter()
+      .flatten()
+      .map(|(name, hue, ring)| Line {
+        name,
+        color: color(hue),
+        points: ring.points(),
+      })
+      .collect(),
+      Shown::Power => [
+        (Text::CpuPower, metric::CPU, &live.power.cpu),
+        (Text::GpuPower, metric::GPU, &live.power.gpu),
+        (Text::AnePower, metric::ANE, &live.power.ane),
+        (Text::PackagePower, metric::PACKAGE, &live.power.package),
+      ]
+      .into_iter()
+      .filter_map(|(name, hue, ring)| {
+        Some(Line {
+          name: t(cx, name),
+          color: color(hue),
+          points: ring.as_ref()?.points(),
+        })
+      })
+      .collect(),
+    }
+  }
+
+  fn value(&self, value: Option<f32>) -> String {
+    match self.shown {
+      Shown::Usage => format::percent(value),
+      Shown::Power => format::watts(value),
+    }
+  }
+
+  fn axis(&self, lines: &[Line]) -> Axis {
+    match self.shown {
+      Shown::Usage => Axis::percent(),
+      Shown::Power => {
+        let highest = lines
+          .iter()
+          .flat_map(|line| line.points.iter().flatten())
+          .fold(0., |highest: f32, watts| highest.max(*watts));
+        Axis::from_zero(power_maximum(highest), |watts| format!("{watts:.0} W"))
+      }
+    }
+  }
+}
+
+/// Moves in steps, so that the graph keeps its scale while the load is steady.
+fn power_maximum(highest: f32) -> f32 {
+  let step = if highest > 100. { 50. } else { 10. };
+  ((highest / step).ceil() * step).max(10.)
+}
+
+impl Render for LiveGraph {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // Windows does not report the pointer leaving the window as a move.
+    let hover = self.hover.filter(|_| window.is_window_hovered());
+    let lines = self.lines(cx);
+    let axis = self.axis(&lines);
+    let (icon, hue, title, id, value_width) = match self.shown {
+      Shown::Usage => (
+        Icon::ChartLine,
+        color(metric::CPU),
+        Text::UsageGraph,
+        "usage-graph",
+        36.,
+      ),
+      Shown::Power => (
+        Icon::Lightning,
+        color(metric::PACKAGE),
+        Text::PowerDraw,
+        "power-graph",
+        52.,
+      ),
+    };
+
+    // The legend doubles as the readout, so the numbers never cover the lines.
+    let legend = div()
+      .flex()
+      .flex_wrap()
+      .gap_x_4()
+      .children(lines.iter().map(|line| {
+        let value = hover.map_or(line.points.last(), |index| line.points.get(index));
+        div()
+          .flex()
+          .items_center()
+          .gap_1p5()
+          .text_size(px(12.))
+          .child(
+            div()
+              .flex_none()
+              .w(px(10.))
+              .h(px(3.))
+              .rounded_full()
+              .bg(line.color),
+          )
+          .child(line.name)
+          .child(
+            numeric(self.value(value.copied().flatten()))
+              .w(px(value_width))
+              .text_right(),
+          )
+      }));
+    let moment = match hover {
+      Some(index) => {
+        let newest = lines.first().map_or(0, |line| line.points.len() - 1);
+        message::seconds_ago(cx, newest.saturating_sub(index))
+      }
+      None => t(cx, Text::LastMinute).to_owned(),
+    };
+    let series = lines
+      .into_iter()
+      .map(|line| Series::line(line.color, line.points).area())
+      .collect();
+    let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
+    let times = [60, 45, 30, 15, 0]
+      .into_iter()
+      .filter(|ago| (edge..edge + WINDOW).contains(ago))
+      .map(|ago| {
+        let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
+        (fraction, format!("{} s", -(ago as i32)).into())
+      })
+      .collect();
+    let span = span(self.live.read(cx), cx);
+    let this = cx.weak_entity();
+    let chart = Chart::new(series, axis)
+      .span(span)
+      .fixed_times(times)
+      .hover(hover)
+      .on_event(move |event, _, cx| {
+        let ChartEvent::Hover(index) = event else {
+          return;
+        };
+        let _ = this.update(cx, |this, cx| {
+          if this.hover != Some(index) {
+            this.hover = Some(index);
+            cx.notify();
+          }
+        });
+      });
+
+    card(cx)
+      .size_full()
+      .child(
+        div()
+          .flex()
+          .flex_wrap()
+          .items_center()
+          .justify_between()
+          .gap_x_4()
+          .child(heading(icon, hue, t(cx, title), cx))
+          .child(legend),
+      )
+      .child(
+        div()
+          .id(id)
+          .role(Role::Image)
+          .aria_label(t(cx, title))
+          .flex_1()
+          .min_h_0()
+          .mt_3()
+          .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+            if !inside {
+              this.hover = None;
+              cx.notify();
+            }
+          }))
+          .child(chart),
+      )
+      .child(
+        note(moment, cx)
+          .text_color(Palette::get(cx).muted_foreground)
+          .text_right(),
+      )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::power_maximum;
+
+  #[test]
+  fn the_power_scale_moves_in_steps() {
+    assert_eq!(power_maximum(0.), 10.);
+    assert_eq!(power_maximum(10.), 10.);
+    assert_eq!(power_maximum(61.), 70.);
+    assert_eq!(power_maximum(101.), 150.);
+  }
+}
