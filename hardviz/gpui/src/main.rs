@@ -10,6 +10,7 @@ mod activity;
 mod app_menu;
 mod autostart;
 mod backend;
+mod backup;
 mod burn_in;
 mod consent;
 mod cooling_timeline;
@@ -201,12 +202,15 @@ fn start(
   if options.data_directory.is_none() {
     autostart::take_over();
   }
+  let view_state_file = folders.view_state.join("store.json");
+  let panels = ViewState::read(&view_state_file).panels();
+  let label = backup::label(settings.file(), &panels);
   let (backend, receiver) =
-    Backend::machine(runtime.clone(), &folders.data, &mut settings);
+    Backend::machine(runtime.clone(), &folders.data, &mut settings, label);
   Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,
-    view_state_file: Some(folders.view_state.join("store.json")),
+    view_state_file: Some(view_state_file),
     data_folder: Some(folders.data),
     receiver,
     _lock: Some(lock),

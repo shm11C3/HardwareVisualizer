@@ -3,7 +3,9 @@
 pub mod about;
 mod analytics;
 mod background;
+mod backups;
 mod graphs;
+mod kept_histories;
 mod license;
 mod old_copy;
 mod percent_slider;
@@ -29,7 +31,9 @@ use gpui_component::{
 pub use sensors::{Guide, guide_button};
 
 use background::BackgroundSettings;
+use backups::BackupSettings;
 use graphs::GraphSettings;
+use kept_histories::KeptHistories;
 use license::LicensePage;
 use old_copy::OldCopySetting;
 use percent_slider::percent;
@@ -78,6 +82,8 @@ pub struct SettingsView {
   offers_elevation: bool,
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
+  backups: Entity<BackupSettings>,
+  kept_histories: Entity<KeptHistories>,
   old_copy: Entity<OldCopySetting>,
   sensors: Entity<SensorSettings>,
   background: Entity<BackgroundSettings>,
@@ -123,6 +129,7 @@ impl SettingsView {
       view.show_report(cx)
     })
     .detach();
+    let backups = BackupSettings::shared(cx);
     let mut view = Self {
       retention: cx.new(|cx| Retention::new(Kept::History, window, cx)),
       storage_health_retention: cx
@@ -135,6 +142,8 @@ impl SettingsView {
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
+      kept_histories: cx.new(|cx| KeptHistories::new(backups.clone(), cx)),
+      backups,
       old_copy: cx.new(|_| OldCopySetting::new()),
       sensors,
       background: cx.new(BackgroundSettings::new),
@@ -713,6 +722,8 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
+          .child(self.backups.clone())
+          .child(self.kept_histories.clone())
           .child(self.old_copy.clone()),
       )
       .child(
