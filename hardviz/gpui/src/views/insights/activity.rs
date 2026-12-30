@@ -218,7 +218,7 @@ impl ActivityView {
       let result = fetch.settle().await;
       let _ = this.update(cx, |this, cx| match result {
         Ok(icons) => {
-          this.icons = AppIcons::new(icons);
+          std::mem::replace(&mut this.icons, AppIcons::new(icons)).release(cx);
           this.known = names;
           cx.notify();
         }

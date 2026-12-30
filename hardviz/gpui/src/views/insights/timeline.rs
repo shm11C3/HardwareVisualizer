@@ -46,6 +46,13 @@ impl AppIcons {
     Self(pictures.collect())
   }
 
+  /// GPUI keeps the pixels of a picture it has drawn until it is told to drop them.
+  pub fn release(self, cx: &mut App) {
+    for picture in self.0.into_values() {
+      cx.drop_image(picture, None);
+    }
+  }
+
   /// It only decorates the name that is next to it.
   pub fn show(&self, name: &str, size: f32, cx: &App) -> AnyElement {
     match self.0.get(name) {
