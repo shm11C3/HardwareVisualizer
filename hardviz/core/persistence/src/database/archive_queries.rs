@@ -32,6 +32,8 @@ pub enum ArchiveBucketTimestamp {
 pub struct ArchiveSeriesPoint {
   pub timestamp: i64,
   pub value: Option<f64>,
+  /// The readings behind the value. The archive holds at most one per minute.
+  pub value_count: i64,
 }
 
 #[derive(Debug)]
@@ -899,6 +901,7 @@ pub(crate) fn fill_archive_series(
     if should_include {
       series.push(ArchiveSeriesPoint {
         timestamp,
+        value_count: row.as_ref().map_or(0, |row| row.value_count),
         value: row.and_then(|row| row.value),
       });
     }
@@ -1471,10 +1474,12 @@ mod tests {
         ArchiveSeriesPoint {
           timestamp: utc("2026-06-08T00:01:00.000Z").timestamp_millis(),
           value: Some(15.0),
+          value_count: 2,
         },
         ArchiveSeriesPoint {
           timestamp: utc("2026-06-08T00:02:00.000Z").timestamp_millis(),
           value: Some(30.0),
+          value_count: 1,
         },
       ]
     );

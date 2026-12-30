@@ -221,6 +221,19 @@ impl Range {
 pub struct Band {
   pub average: Vec<Option<f32>>,
   pub range: Vec<Option<(f32, f32)>>,
+  /// Recorded minutes in each bucket.
+  pub minutes: Vec<i64>,
+}
+
+/// One metric over the whole period.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+  /// Every recorded minute counts the same.
+  pub average: f32,
+  pub minimum: f32,
+  pub maximum: f32,
+  /// From 0 to 1.
+  pub recorded: f32,
 }
 
 impl Band {
@@ -229,23 +242,63 @@ impl Band {
   }
 
   pub fn maximum(&self) -> Option<f32> {
-    self
+    self.values().reduce(f32::max)
+  }
+
+  fn values(&self) -> impl Iterator<Item = f32> {
+    let ends = self
       .range
       .iter()
       .flatten()
-      .map(|(_, max)| *max)
-      .chain(self.average.iter().flatten().copied())
-      .reduce(f32::max)
+      .flat_map(|(min, max)| [*min, *max]);
+    ends.chain(self.average.iter().flatten().copied())
+  }
+
+  pub fn summary(&self, range: Range, now: DateTime<Utc>) -> Option<Summary> {
+    let known = || self.average.iter().zip(&self.minutes);
+    let minutes: i64 = known()
+      .filter(|(value, _)| value.is_some())
+      .map(|(_, m)| m)
+      .sum();
+    let total: f64 = known()
+      .filter_map(|(value, minutes)| Some(f64::from((*value)?) * *minutes as f64))
+      .sum();
+    // The row of the minute that is still running is not written yet. The range
+    // was read up to a refresh ago.
+    let running = i64::from(now - range.end < Duration::minutes(2));
+    let period = ((range.end - range.start).num_minutes() - running).max(1);
+    (minutes > 0).then_some(Summary {
+      average: (total / minutes as f64) as f32,
+      minimum: self.values().reduce(f32::min)?,
+      maximum: self.maximum()?,
+      recorded: (minutes as f32 / period as f32).min(1.),
+    })
   }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GpuHistory {
-  pub usage: Band,
-  pub temperature: Band,
+  pub usage: Read<Band>,
+  pub temperature: Read<Band>,
   /// GiB.
-  pub memory: Band,
+  pub memory: Read<Band>,
+  /// MHz.
+  pub core_clock: Read<Band>,
+  /// MHz.
+  pub memory_clock: Read<Band>,
 }
+
+/// Watts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PowerHistory {
+  pub cpu: Read<Band>,
+  pub gpu: Read<Band>,
+  pub ane: Read<Band>,
+  pub package: Read<Band>,
+}
+
+/// One chart that cannot be read does not take the others with it.
+pub type Read<T> = Result<T, String>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessHistoryRow {
@@ -262,11 +315,27 @@ pub struct ProcessHistoryRow {
 pub struct History {
   pub range: Range,
   pub buckets: Vec<i64>,
-  pub cpu: Band,
-  pub memory: Band,
-  pub cpu_temperature: Band,
+  pub cpu: Read<Band>,
+  pub memory: Read<Band>,
+  pub cpu_temperature: Read<Band>,
+  pub power: PowerHistory,
   pub gpu: Option<GpuHistory>,
-  pub processes: Vec<ProcessHistoryRow>,
+  pub processes: Read<Vec<ProcessHistoryRow>>,
+}
+
+impl History {
+  /// Why each part that could not be read is missing.
+  pub fn errors(&self) -> impl Iterator<Item = &String> {
+    let power = &self.power;
+    let mut bands = vec![&self.cpu, &self.memory, &self.cpu_temperature];
+    bands.extend([&power.cpu, &power.gpu, &power.ane, &power.package]);
+    if let Some(gpu) = &self.gpu {
+      bands.extend([&gpu.usage, &gpu.temperature, &gpu.memory]);
+      bands.extend([&gpu.core_clock, &gpu.memory_clock]);
+    }
+    let bands = bands.into_iter().filter_map(|band| band.as_ref().err());
+    bands.chain(self.processes.as_ref().err())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -342,6 +411,32 @@ mod tests {
   }
 
   #[test]
+  fn a_summary_counts_every_recorded_minute_the_same() {
+    let range = Range {
+      start: at(-120),
+      end: at(0),
+      bucket_ms: 30 * MINUTE_MS,
+    };
+    let band = Band {
+      average: vec![Some(10.), None, Some(40.)],
+      range: vec![Some((5., 15.)), None, None],
+      minutes: vec![30, 0, 10],
+    };
+    let expected = Summary {
+      average: 17.5,
+      minimum: 5.,
+      maximum: 40.,
+      recorded: 40. / 119.,
+    };
+    assert_eq!(band.summary(range, range.end), Some(expected));
+    assert_eq!(Band::default().summary(range, range.end), None);
+    // Every minute of a past period can have a row.
+    let later = range.end + Duration::hours(1);
+    let recorded = band.summary(range, later).unwrap().recorded;
+    assert!(recorded < expected.recorded);
+  }
+
+  #[test]
   fn a_period_is_saved_in_minutes() {
     for period in Period::ALL {
       let saved = serde_json::to_value(period).unwrap();
@@ -365,6 +460,7 @@ mod tests {
     let band = Band {
       average: vec![None, None],
       range: vec![None, None],
+      minutes: vec![0, 0],
     };
     assert!(band.is_empty());
     assert_eq!(band.maximum(), None);
