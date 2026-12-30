@@ -68,10 +68,10 @@ Separate discovery from verification so review converges on approval.
 ### Primary Review
 
 1. Let the configured automatic reviewers perform one primary review of the
-   published change. CodeRabbit does not review automatically: when
-   review-orchestrator labels the PR `review:L3` or `review:L4`, request its
-   primary review once with `@coderabbitai review`. Lower levels need no
-   CodeRabbit review.
+   published change. Do not request a CodeRabbit review yourself:
+   review-orchestrator asks for one when it labels the PR `review:L3` or
+   `review:L4`, and Claude stands in when CodeRabbit cannot review. Lower
+   levels need no CodeRabbit review.
 2. Collect automatic and human feedback before editing and keep a working
    record of each claim, evidence, decision, and owning boundary.
 3. Triage all accepted findings together and make one focused correction batch.
@@ -107,8 +107,9 @@ For review feedback, read and use
 After the correction batch:
 
 1. Run focused checks, then commit and push the complete correction batch.
-2. Let relevant CI and any automatic reviewer inspect that push. CodeRabbit
-   does not re-review pushes.
+2. Let relevant CI and any automatic reviewer inspect that push. At
+   `review:L4` CodeRabbit is asked to review every push. At `review:L3` Claude
+   reviews the pushes after CodeRabbit's first review.
 3. Treat any later review as verification of the primary-review decisions and
    the correction diff, not as a new broad review.
 4. Accept a later finding in this PR when it proves that a primary finding

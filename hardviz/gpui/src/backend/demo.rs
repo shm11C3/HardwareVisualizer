@@ -6,7 +6,7 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use chrono::{Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
@@ -54,17 +54,20 @@ use hardviz_persistence::{
     ChangeFanComparison, ChangeFans, ChangePower, ChangeWindow, HardwareChangeComparison,
     MetricWindowSummary,
   },
+  process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
+  workload_period::{
+    GpuSummary, MetricSummary, SystemSummary, WorkloadPeriod, WorkloadPeriods,
+  },
 };
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors, StorageHealth,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
+  StorageHealth,
 };
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
-  history::{
-    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
-  },
+  history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
 };
 
 const THREADS: usize = 16;
@@ -658,9 +661,9 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       }
     }
   });
-  let minutes = (range.end - range.start).num_minutes();
   History {
     range,
+    read_at: Utc::now(),
     cpu: Ok(band(9., 100., |m| m.cpu)),
     memory: Ok(band(2., 100., |m| m.memory)),
     cpu_temperature: Ok(band(4., 95., |m| m.cpu_temperature)),
@@ -671,21 +674,161 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       package: Ok(band(7., 162., |m| 28. + m.cpu * 1.2)),
     },
     gpu,
-    processes: Ok(
-      PROCESSES
-        .iter()
-        .enumerate()
-        .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
-          pid: 1_204 + index as i64 * 772,
-          name: (*name).into(),
-          cpu: cpu * 48.,
-          gpu: gpu.map(|gpu| gpu * 61.),
-          memory_mib: *memory,
-          seconds: minutes * 60 * (14 - index as i64) / 20,
-        })
-        .collect(),
-    ),
     buckets,
+  }
+}
+
+pub fn apps(range: Range) -> AppHistory {
+  let recorded = (range.end - range.start).num_minutes() as f64 * 0.84;
+  let apps = PROCESSES
+    .iter()
+    .enumerate()
+    .map(|(index, (name, cpu, gpu, memory))| {
+      let minutes = recorded * (14 - index) as f64 / 14.;
+      let (cpu, memory) = (f64::from(cpu * 48.), f64::from(*memory));
+      AppUsage {
+        process_name: (*name).into(),
+        usage: usage(
+          range,
+          minutes,
+          cpu,
+          gpu.map(|gpu| f64::from(gpu * 61.)),
+          memory,
+        ),
+      }
+    })
+    .collect();
+  AppHistory {
+    apps,
+    gpu_since: Some(Utc::now() - chrono::Duration::days(120)),
+  }
+}
+
+pub fn app_processes(name: &str, range: Range) -> Vec<AppProcessUsage> {
+  let app = apps(range)
+    .apps
+    .into_iter()
+    .find(|app| app.process_name == name);
+  let Some(AppUsage { usage: app, .. }) = app else {
+    return Vec::new();
+  };
+  [0.6, 0.3, 0.1]
+    .into_iter()
+    .enumerate()
+    .map(|(index, share)| AppProcessUsage {
+      pid: 1_204 + index as i64 * 772,
+      usage: usage(
+        range,
+        f64::from(app.recorded_minutes),
+        app.avg_cpu_usage * share,
+        app.gpu.map(|gpu| gpu.avg_usage * share),
+        app.avg_memory_kib / 1024. * share,
+      ),
+    })
+    .collect()
+}
+
+fn usage(
+  range: Range,
+  minutes: f64,
+  cpu: f64,
+  gpu: Option<f64>,
+  memory_mib: f64,
+) -> PeriodUsage {
+  PeriodUsage {
+    cpu_minutes: minutes * cpu / 100.,
+    avg_cpu_usage: cpu,
+    recorded_minutes: minutes as u32,
+    avg_memory_kib: memory_mib * 1024.,
+    gpu: gpu.map(|gpu| PeriodGpuUsage {
+      gpu_minutes: minutes * gpu / 100.,
+      avg_usage: gpu,
+      known_minutes: minutes as u32,
+    }),
+    last_seen: range.end - chrono::Duration::minutes(minutes as i64 % 50),
+  }
+}
+
+/// Name, minutes after midnight, minutes of load, and use of CPU and GPU.
+const ACTIVITIES: [(&str, i64, u32, f64, Option<f64>); 5] = [
+  ("compiler.exe", 582, 47, 38.4, None),
+  ("python.exe", 700, 26, 7.1, Some(12.)),
+  ("video-editor.exe", 845, 95, 24.6, Some(31.2)),
+  ("compiler.exe", 868, 12, 51.8, None),
+  ("game-client.exe", 1_175, 142, 19.7, Some(81.4)),
+];
+
+pub fn workload_periods(start: DateTime<Utc>, end: DateTime<Utc>) -> WorkloadPeriods {
+  let summary = |average: f64, peak: f64, minutes| MetricSummary {
+    avg: Some(average),
+    max: Some(peak.min(100.)),
+    recorded_minutes: minutes,
+  };
+  let first = start.with_timezone(&Local).date_naive();
+  let days = first.iter_days().enumerate();
+  let days = days.take_while(|(_, date)| *date <= end.with_timezone(&Local).date_naive());
+  let mut periods = Vec::new();
+  for (day, date) in days {
+    let midnight = date.and_time(chrono::NaiveTime::MIN);
+    let Some(midnight) = midnight.and_local_timezone(Local).earliest() else {
+      continue;
+    };
+    for (index, (name, minute, minutes, cpu, gpu)) in ACTIVITIES.into_iter().enumerate() {
+      let begins = midnight + chrono::Duration::minutes(minute + day as i64 * 7 % 40);
+      let begins = begins.with_timezone(&Utc);
+      let ends = begins + chrono::Duration::minutes(i64::from(minutes) + 3);
+      if (day + index) % 3 == 1 || begins < start || ends > end {
+        continue;
+      }
+      let busy = moment(begins.timestamp() + 1_800);
+      let temperature = f64::from(busy.cpu_temperature);
+      periods.push(WorkloadPeriod {
+        process_name: name.into(),
+        generic_runtime: name == "python.exe",
+        start: begins,
+        end: ends,
+        high_load_minutes: minutes,
+        process_cpu_usage: summary(cpu, cpu * 1.7, minutes),
+        process_gpu_usage: gpu.map_or_else(MetricSummary::default, |gpu| {
+          summary(gpu, gpu * 1.2, minutes)
+        }),
+        gpu_usage_recorded: (day + index) % 5 != 0,
+        overlapping_process_names: Vec::new(),
+        system: SystemSummary {
+          cpu_temperature: summary(temperature, temperature + 9., minutes),
+          cpu_power: summary(14. + cpu * 1.1, 22. + cpu * 1.6, minutes),
+          gpu_power: summary(16. + gpu.unwrap_or(1.), 24. + gpu.unwrap_or(1.), minutes),
+          ..SystemSummary::default()
+        },
+        gpus: [
+          (GPU_NAME, busy.gpu, Some(busy.gpu_temperature)),
+          (INTEGRATED_GPU_NAME, busy.integrated_gpu, None),
+        ]
+        .map(|(name, usage, temperature)| GpuSummary {
+          gpu_name: name.into(),
+          usage: summary(usage.into(), usage.into(), minutes),
+          temperature: temperature.map_or_else(MetricSummary::default, |value| {
+            summary(value.into(), f64::from(value) + 5., minutes)
+          }),
+          dedicated_memory: MetricSummary::default(),
+        })
+        .into(),
+      });
+    }
+  }
+  let spans: Vec<_> = periods
+    .iter()
+    .map(|period| (period.process_name.clone(), period.start, period.end))
+    .collect();
+  for period in &mut periods {
+    let others = spans.iter().filter(|(name, start, end)| {
+      *name != period.process_name && *start < period.end && period.start < *end
+    });
+    period.overlapping_process_names = others.map(|(name, ..)| name.clone()).collect();
+  }
+  WorkloadPeriods {
+    logical_processors: THREADS,
+    periods,
   }
 }
 

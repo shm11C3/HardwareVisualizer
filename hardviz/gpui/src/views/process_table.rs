@@ -1,7 +1,6 @@
-//! Searchable, sortable process list, used for both the live list and the one
-//! that belongs to a period of history.
+//! Searchable, sortable list of the running processes.
 
-use std::{cmp::Ordering, collections::HashMap, ops::Range};
+use std::{cmp::Ordering, ops::Range};
 
 use gpui::{
   AnyElement, App, Axis, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
@@ -17,7 +16,6 @@ use gpui_component::{
 
 use crate::{
   format,
-  history::ProcessHistoryRow,
   i18n::{Language, Text, t},
   settings::Settings,
   theme::Palette,
@@ -41,8 +39,6 @@ pub struct Row {
   pub cpu: f32,
   pub gpu: Option<f32>,
   pub memory_mib: f32,
-  /// Only known for a period of history.
-  pub seconds: i64,
 }
 
 impl From<&hardviz_core::models::hardware::ProcessInfo> for Row {
@@ -53,28 +49,8 @@ impl From<&hardviz_core::models::hardware::ProcessInfo> for Row {
       cpu: process.cpu_usage,
       gpu: process.gpu_usage,
       memory_mib: process.memory_usage,
-      seconds: 0,
     }
   }
-}
-
-impl From<&ProcessHistoryRow> for Row {
-  fn from(process: &ProcessHistoryRow) -> Self {
-    Self {
-      pid: process.pid,
-      name: process.name.clone().into(),
-      cpu: process.cpu,
-      gpu: process.gpu,
-      memory_mib: process.memory_mib,
-      seconds: process.seconds,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-  Live,
-  History,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,70 +60,46 @@ enum Column {
   Cpu,
   Gpu,
   Memory,
-  Time,
 }
 
 impl Column {
+  const ALL: [Self; 5] = [Self::Name, Self::Pid, Self::Cpu, Self::Gpu, Self::Memory];
+
   /// PID is the first to go when the names need the room.
-  fn shown(kind: Kind, width: f32) -> impl Iterator<Item = Self> {
-    let all = Self::all(kind).iter().copied();
-    let others: f32 = all.clone().filter_map(|column| column.width(kind)).sum();
+  fn shown(width: f32) -> impl Iterator<Item = Self> {
+    let all = Self::ALL.into_iter();
+    let others: f32 = all.clone().filter_map(|column| column.width()).sum();
     let has_pid = width >= others + NAME_WIDTH + SCROLLBAR;
     all.filter(move |column| *column != Self::Pid || has_pid)
   }
 
-  fn all(kind: Kind) -> &'static [Self] {
-    const ALL: [Column; 6] = [
-      Column::Name,
-      Column::Pid,
-      Column::Cpu,
-      Column::Gpu,
-      Column::Memory,
-      Column::Time,
-    ];
-    match kind {
-      Kind::Live => &ALL[..5],
-      Kind::History => &ALL,
-    }
-  }
-
-  fn title(self, kind: Kind) -> Text {
-    match (self, kind) {
-      (Self::Name, _) => Text::Name,
-      (Self::Pid, _) => Text::Pid,
-      (Self::Cpu, Kind::Live) => Text::CpuUsage,
-      (Self::Cpu, Kind::History) => Text::AvgCpuUsage,
-      (Self::Gpu, Kind::Live) => Text::GpuUsage,
-      (Self::Gpu, Kind::History) => Text::AvgGpuUsage,
-      (Self::Memory, Kind::Live) => Text::MemoryAmount,
-      (Self::Memory, Kind::History) => Text::AvgMemory,
-      (Self::Time, _) => Text::ExecutionTime,
+  fn title(self) -> Text {
+    match self {
+      Self::Name => Text::Name,
+      Self::Pid => Text::Pid,
+      Self::Cpu => Text::CpuUsage,
+      Self::Gpu => Text::GpuUsage,
+      Self::Memory => Text::MemoryAmount,
     }
   }
 
   /// `None` takes the space the others leave.
-  fn width(self, kind: Kind) -> Option<f32> {
-    let extra = match kind {
-      Kind::Live => 0.,
-      Kind::History => 64.,
-    };
+  fn width(self) -> Option<f32> {
     match self {
       Self::Name => None,
       Self::Pid => Some(72.),
-      Self::Cpu | Self::Gpu => Some(120. + extra),
-      Self::Memory => Some(88. + extra),
-      Self::Time => Some(150.),
+      Self::Cpu | Self::Gpu => Some(120.),
+      Self::Memory => Some(88.),
     }
   }
 
-  fn cell(self, row: &Row, cx: &App) -> SharedString {
+  fn cell(self, row: &Row) -> SharedString {
     match self {
       Self::Name => row.name.clone(),
       Self::Pid => row.pid.to_string().into(),
       Self::Cpu => format::percent(Some(row.cpu)).into(),
       Self::Gpu => format::percent(row.gpu).into(),
       Self::Memory => format::mebibytes(row.memory_mib).into(),
-      Self::Time => format::duration(row.seconds, cx).into(),
     }
   }
 }
@@ -191,7 +143,6 @@ impl Sort {
         (Some(_), None) => return Ordering::Less,
       },
       Column::Memory => a.memory_mib.total_cmp(&b.memory_mib),
-      Column::Time => a.seconds.cmp(&b.seconds),
     };
     let order = if self.descending {
       order.reverse()
@@ -218,11 +169,10 @@ fn arrange(rows: &[Row], query: &str, sort: Sort) -> Vec<Row> {
   visible
 }
 
-/// How the user left each table.
-type Arrangements = HashMap<Kind, (Sort, SharedString)>;
+/// How the user left the table.
+type Arrangement = (Sort, SharedString);
 
 pub struct ProcessTable {
-  kind: Kind,
   rows: Vec<Row>,
   visible: Vec<Row>,
   sort: Sort,
@@ -233,15 +183,13 @@ pub struct ProcessTable {
 }
 
 impl ProcessTable {
-  pub fn new(kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.on_release(|this, cx| {
-      let mut all: Arrangements = view_state::left(cx).unwrap_or_default();
-      all.insert(this.kind, (this.sort, this.search.read(cx).value()));
-      view_state::leave(all, cx);
+      let arrangement: Arrangement = (this.sort, this.search.read(cx).value());
+      view_state::leave(arrangement, cx);
     })
     .detach();
-    let (sort, query) = view_state::left::<Arrangements>(cx)
-      .and_then(|mut all| all.remove(&kind))
+    let (sort, query) = view_state::left::<Arrangement>(cx)
       .unwrap_or_else(|| (Sort::first_click(Column::Cpu), SharedString::default()));
     let search = cx.new(|cx| {
       InputState::new(window, cx)
@@ -263,7 +211,6 @@ impl ProcessTable {
     })
     .detach();
     Self {
-      kind,
       rows: Vec::new(),
       visible: Vec::new(),
       sort,
@@ -302,7 +249,6 @@ impl ProcessTable {
 
   fn header(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
     let palette = Palette::get(cx);
-    let kind = self.kind;
     div()
       .flex()
       .flex_none()
@@ -310,15 +256,15 @@ impl ProcessTable {
       .pr(px(SCROLLBAR))
       .border_b_1()
       .border_color(palette.muted_foreground.opacity(0.35))
-      .children(Column::shown(kind, width).map(|column| {
-        let title = t(cx, column.title(kind));
+      .children(Column::shown(width).map(|column| {
+        let title = t(cx, column.title());
         let sorted = self.sort.column == column;
         let arrow = if self.sort.descending {
           Icon::CaretDown
         } else {
           Icon::CaretUp
         };
-        sized(column, kind)
+        sized(column)
           .id(title)
           .role(Role::ColumnHeader)
           .aria_label(title)
@@ -340,7 +286,7 @@ impl ProcessTable {
           .cursor_pointer()
           .hover(|style| style.text_color(palette.foreground))
           .focus_visible(|style| style.bg(palette.muted))
-          .when(column == Column::Gpu && kind == Kind::Live, |header| {
+          .when(column == Column::Gpu, |header| {
             header.tooltip(|window, cx| {
               Tooltip::new(t(cx, Text::GpuTotalHint)).build(window, cx)
             })
@@ -359,7 +305,6 @@ impl ProcessTable {
 
   fn rows(&self, range: Range<usize>, width: f32, cx: &App) -> Vec<AnyElement> {
     let palette = Palette::get(cx);
-    let kind = self.kind;
     range
       .filter_map(|index| Some((index, self.visible.get(index)?)))
       .map(|(index, row)| {
@@ -375,8 +320,8 @@ impl ProcessTable {
           .border_color(palette.muted_foreground.opacity(0.15))
           .text_size(px(13.))
           .hover(|style| style.bg(palette.muted.opacity(0.5)))
-          .children(Column::shown(kind, width).map(|column| {
-            let text = column.cell(row, cx);
+          .children(Column::shown(width).map(|column| {
+            let text = column.cell(row);
             let missing = column == Column::Gpu && row.gpu.is_none();
             let is_name = column == Column::Name;
             let cell = if is_name {
@@ -385,8 +330,8 @@ impl ProcessTable {
               numeric(text).truncate().text_right()
             };
             let name = row.name.clone();
-            sized(column, kind)
-              .id(column.title(kind).in_language(Language::En))
+            sized(column)
+              .id(column.title().in_language(Language::En))
               .px_2()
               .child(cell)
               .when(missing || column == Column::Pid, |cell| {
@@ -396,7 +341,7 @@ impl ProcessTable {
                 cell
                   .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
               })
-              .when(missing && kind == Kind::Live, |cell| {
+              .when(missing, |cell| {
                 cell.tooltip(|window, cx| {
                   Tooltip::new(t(cx, Text::GpuUnavailableHint)).build(window, cx)
                 })
@@ -408,8 +353,8 @@ impl ProcessTable {
   }
 }
 
-fn sized(column: Column, kind: Kind) -> gpui::Div {
-  match column.width(kind) {
+fn sized(column: Column) -> gpui::Div {
+  match column.width() {
     Some(width) => div().w(px(width)).min_w_0(),
     None => div().flex_1().min_w(px(NAME_WIDTH)),
   }
@@ -461,7 +406,6 @@ mod tests {
       cpu,
       gpu,
       memory_mib: 1.,
-      seconds: 0,
     }
   }
 
@@ -501,12 +445,9 @@ mod tests {
 
   #[test]
   fn the_pid_gives_way_to_the_names() {
-    let has_pid = |kind, width| Column::shown(kind, width).any(|c| c == Column::Pid);
-    assert!(has_pid(Kind::Live, 560.));
-    assert!(!has_pid(Kind::Live, 540.));
-    // History has a wider set of columns.
-    assert!(!has_pid(Kind::History, 880.));
-    assert!(has_pid(Kind::History, 900.));
+    let has_pid = |width| Column::shown(width).any(|column| column == Column::Pid);
+    assert!(has_pid(560.));
+    assert!(!has_pid(540.));
   }
 
   #[test]

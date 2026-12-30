@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::TestAppContext;
 use tempfile::tempdir;
 
@@ -21,6 +23,128 @@ fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppCo
   app.activate("Button", "Back to latest");
   assert!(app.get("Tab", "24h").is("selected"));
   assert_eq!(app.find("Button", "Back to latest"), None);
+}
+
+#[gpui::test]
+fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Row", "browser.exe");
+  assert!(app.get("Row", "browser.exe").is("expanded"));
+  let is_process = |name: &String| name.contains("PID");
+  assert!(
+    app.names("Row").iter().any(is_process),
+    "{:?}",
+    app.names("Row")
+  );
+
+  app.activate("ColumnHeader", "Last seen");
+  assert!(app.get("ColumnHeader", "Last seen").is("selected"));
+}
+
+#[gpui::test]
+fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.activate("Button", "Zoom in");
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+
+  // The form starts with the period on screen.
+  app.activate("Button", "Dates and times");
+  app.focus("TextInput", "From");
+  app.press("secondary-a");
+  app.type_text("2026-12-01 08:00");
+  app.press("enter");
+  app.pause(pause);
+  assert!(app.get("Button", "Newer").is_enabled());
+
+  app.activate("Button", "Back");
+  app.pause(pause);
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_day_of_activity_stays_as_the_user_left_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  app.activate("Tab", "7d");
+  let is_day = |name: &String| name.starts_with("20");
+  let days = |app: &mut Interface| {
+    let names = app.names("Button").into_iter();
+    names.filter(is_day).collect::<Vec<_>>()
+  };
+  let week = days(&mut app);
+  assert!(app.get("Button", &week[0]).is("expanded"));
+  assert!(!app.get("Button", &week[1]).is("expanded"));
+
+  app.activate("Button", &week[0]);
+  app.activate("Button", &week[1]);
+  app.activate("Tab", "30d");
+  assert!(days(&mut app).len() > week.len());
+  assert!(!app.get("Button", &week[0]).is("expanded"));
+  assert!(app.get("Button", &week[1]).is("expanded"));
+}
+
+#[gpui::test]
+fn the_graphs_of_an_activity_open_in_place(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  // Today has few activities or none early in the day, so a full day is opened.
+  app.activate("Tab", "7d");
+  let days = app.names("Button").into_iter();
+  let days: Vec<_> = days.filter(|name| name.starts_with("20")).collect();
+  app.activate("Button", &days[1]);
+  let links = |app: &mut Interface| app.names("Link");
+  let closed = links(&mut app);
+  let index = closed
+    .iter()
+    .rposition(|name| name.starts_with("Show graphs"));
+  let index = index.unwrap();
+  let show = &closed[index];
+  assert_eq!(app.find("Image", "CPU Usage"), None);
+
+  app.activate("Link", show);
+  app.get("Image", "CPU Usage");
+  app.get("Image", "CPU Temperature");
+  let hide = &links(&mut app)[index];
+  app.activate("Link", hide);
+  assert_eq!(app.find("Image", "CPU Usage"), None);
+  assert_eq!(links(&mut app), closed);
+}
+
+#[gpui::test]
+fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
+  cx: &mut TestAppContext,
+) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(640.), px(900.)));
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  app.activate("Tab", "7d");
+  app.activate("Tab", "Compare apps");
+  let apps = |app: &mut Interface| {
+    let names = app.names("Button").into_iter();
+    names
+      .filter(|name| name.ends_with(".exe"))
+      .collect::<Vec<_>>()
+  };
+  let latest = apps(&mut app);
+  assert!(latest.len() > 1);
+  assert!(app.get("ColumnHeader", "Last active").is("selected"));
+  app.activate("ColumnHeader", "App CPU usage Max");
+  assert_ne!(apps(&mut app), latest);
+  app.activate("ColumnHeader", "Last active");
+  assert_eq!(apps(&mut app), latest);
+  app.activate("ColumnHeader", "Time under load");
+  assert!(app.get("ColumnHeader", "Time under load").is("selected"));
+  assert_ne!(apps(&mut app), latest);
 }
 
 #[gpui::test]
@@ -148,11 +272,31 @@ fn the_next_start_opens_the_same_tab_and_period(
   let folder = tempdir().unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-3");
+  let pause = Duration::from_secs(1);
   app.activate("Tab", "7d");
+  app.pause(pause);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.activate("Button", "Back");
   app.activate("Tab", "Cooling");
 
   let mut app = Interface::open_in(folder.path(), next);
   assert!(app.get("Tab", "Cooling").is("selected"));
   app.activate("Tab", "History");
   assert!(app.get("Tab", "7d").is("selected"));
+}
+
+#[gpui::test]
+fn every_tab_has_its_own_help(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  for tab in ["History", "Cooling", "Activity"] {
+    app.activate("Tab", tab);
+    app.activate("Button", "Help");
+    app.get("Dialog", &format!("Help: {tab}"));
+    app.get("Heading", "How to use it");
+    app.press("escape");
+    app.wait(Duration::from_secs(1));
+    assert_eq!(app.names("Dialog"), Vec::<String>::new());
+  }
 }

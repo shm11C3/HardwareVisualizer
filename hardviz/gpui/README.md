@@ -118,7 +118,8 @@ with an exit code.
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
-installed under Program Files.
+installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
+PawnIO, a button leads there.
 
 ## Screens
 
@@ -126,8 +127,9 @@ installed under Program Files.
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                         |
 | System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                          |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
+| Insights: History     | One period for every chart and the process list. Drag, the wheel, or two dates with times change it, and it can be undone              |
 | Insights: Cooling     | Whether the cooling got worse, each load against the baseline, what moved with it, and what a hardware change did                      |
+| Insights: Activity    | Which apps kept the CPU or GPU busy, by day on a timeline or compared app by app, with the peaks of the machine                        |
 | Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
 
 "Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel

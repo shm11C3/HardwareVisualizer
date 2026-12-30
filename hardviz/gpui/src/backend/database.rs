@@ -18,20 +18,21 @@ use hardviz_persistence::database::{
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
 use hardviz_persistence::{
+  archive_data::ProcessExecutable,
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
+  process_usage::{self, AppProcessUsage},
+  workload_period::{self, WorkloadPeriods},
 };
 
-use super::Cooling;
+use super::{AppHistory, Cooling};
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
-  history::{
-    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
-  },
+  history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
 };
 
 /// Whether the PC reports a CPU temperature is judged by this many days.
@@ -125,7 +126,7 @@ pub async fn history(range: Range, gpu: Option<String>) -> History {
       None => None,
     }
   };
-  let (cpu, memory, cpu_temperature, power, gpu, processes) = tokio::join!(
+  let (cpu, memory, cpu_temperature, power, gpu) = tokio::join!(
     data_band(range, [Column::CpuAvg, Column::CpuMin, Column::CpuMax]),
     data_band(range, [Column::RamAvg, Column::RamMin, Column::RamMax]),
     data_band(
@@ -138,17 +139,16 @@ pub async fn history(range: Range, gpu: Option<String>) -> History {
     ),
     power_history(range),
     gpu_history,
-    processes(range),
   );
   History {
     range,
+    read_at: Utc::now(),
     buckets: range.buckets(),
     cpu,
     memory,
     cpu_temperature,
     power,
     gpu,
-    processes,
   }
 }
 
@@ -340,48 +340,44 @@ fn place(range: Range, series: Series, divisor: f32) -> Vec<Option<f32>> {
   on_grid(range, None, points)
 }
 
-async fn processes(range: Range) -> Result<Vec<ProcessHistoryRow>, String> {
-  let bound = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
-  let (start, end) = (bound(range.start), bound(range.end));
-  let (records, gpu) = tokio::try_join!(
-    async {
-      dispatch::process_stats::select_process_stats(&start, &end, true)
-        .await
-        .map_err(|e| e.to_string())
-    },
-    async {
-      dispatch::process_gpu_stats::select_process_gpu_stats(start.clone(), end.clone())
-        .await
-        .map_err(|e| e.to_string())
-    },
-  )?;
-  let gpu = match gpu {
-    NativeOnly::Available(stats) => stats.records,
-    NativeOnly::NeedsNativeDatabase => Vec::new(),
-  };
-  // A PID alone is reused by other programs.
-  let mut gpu: std::collections::HashMap<(i64, String), f64> = gpu
-    .into_iter()
-    .map(|record| ((record.pid, record.process_name), record.avg_gpu_usage))
-    .collect();
-  Ok(
-    records
-      .into_iter()
-      .filter(|record| record.total_execution_sec > 0)
-      .map(|record| {
-        let key = (record.pid, record.process_name);
-        let gpu = gpu.remove(&key).map(|value| value as f32);
-        ProcessHistoryRow {
-          pid: key.0,
-          name: key.1,
-          cpu: record.avg_cpu_usage as f32,
-          gpu,
-          memory_mib: (record.avg_memory_usage / 1024.) as f32,
-          seconds: record.total_execution_sec,
-        }
-      })
-      .collect(),
+/// Every app recorded in the range, and since when GPU use is recorded at all.
+pub async fn apps(range: Range) -> Result<AppHistory, String> {
+  let start = range.start.to_rfc3339_opts(SecondsFormat::Millis, true);
+  let (apps, gpu) = tokio::try_join!(
+    process_usage::app_usage(range.start, range.end),
+    // The first record is the same for every range, and an empty one is quick.
+    dispatch::process_gpu_stats::select_process_gpu_stats(start.clone(), start),
   )
+  .map_err(|e| e.to_string())?;
+  let since = native(gpu)?.recorded_since;
+  Ok(AppHistory {
+    apps: native(apps)?,
+    gpu_since: since.and_then(|since| since.parse::<DateTime<Utc>>().ok()),
+  })
+}
+
+pub async fn app_processes(
+  name: &str,
+  range: Range,
+) -> Result<Vec<AppProcessUsage>, String> {
+  let processes = process_usage::app_process_usage(name, range.start, range.end);
+  native(processes.await.map_err(|e| e.to_string())?)
+}
+
+pub async fn workload_periods(
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+  threads: usize,
+) -> Result<WorkloadPeriods, String> {
+  let text = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+  let periods = workload_period::workload_periods(text(start), text(end), threads);
+  native(periods.await.map_err(|e| e.to_string())?)
+}
+
+/// Where the program behind each recorded process name is.
+pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
+  let executables = dispatch::process_executables::select_all().await;
+  native(executables.map_err(|e| e.to_string())?)
 }
 
 pub async fn cooling() -> Result<Cooling, String> {
@@ -650,23 +646,27 @@ mod tests {
     check(&card.core_clock, 1_800., (210., 2_500.));
     check(&card.memory_clock, 6_500., (405., 7_000.));
 
-    let mut processes = read.processes.unwrap();
-    processes.sort_by_key(|process| process.pid);
-    let expected = |pid, name: &str, gpu, seconds| ProcessHistoryRow {
-      pid,
-      name: name.to_owned(),
-      cpu: 12.5,
-      gpu,
-      memory_mib: 3.,
-      seconds,
-    };
+    let mut read = apps(range).await.unwrap();
+    assert!(read.gpu_since.is_some());
+    read
+      .apps
+      .sort_by(|a, b| a.process_name.cmp(&b.process_name));
+    let apps = read.apps.iter().map(|app| {
+      let gpu = app.usage.gpu.map(|gpu| gpu.avg_usage);
+      (app.process_name.as_str(), app.usage.avg_cpu_usage, gpu)
+    });
     assert_eq!(
-      processes,
+      apps.collect::<Vec<_>>(),
       [
-        expected(7, "game", Some(75.), 90),
-        expected(8, "idle", None, 30)
+        ("game", 12.5, Some(75.)),
+        ("idle", 12.5, Some(0.)),
+        ("unknown", 12.5, Some(0.)),
       ]
     );
+    let processes = app_processes("game", range).await.unwrap();
+    assert_eq!(processes.len(), 1);
+    assert_eq!(processes[0].pid, 7);
+    assert_eq!(processes[0].usage.avg_memory_kib, 3_072.);
     assert_eq!(history(range, None).await.gpu, None);
     dispatch::shutdown().await.unwrap();
   }

@@ -15,5 +15,8 @@
   "delete": "Delete",
   "durationHours": "{{hours}}h {{minutes}}m",
   "durationMinutes": "{{minutes}}m",
-  "durationSeconds": "{{seconds}}s"
+  "durationSeconds": "{{seconds}}s",
+  "periodHours": "{{hours}}h",
+  "periodDays": "{{days}}d",
+  "periodYears": "{{years}}y"
 }

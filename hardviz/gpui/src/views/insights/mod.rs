@@ -1,10 +1,17 @@
 //! What the recorded history says. Each tab is a view of its own that reads only
 //! while it is on screen.
 
+mod activity;
+mod apps;
+mod chart_card;
 mod cooling;
 mod hardware_change;
+mod help;
 mod history;
+mod range_form;
+mod timeline;
 
+use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
@@ -38,6 +45,8 @@ pub enum Tab {
   #[serde(rename = "main")]
   History,
   Cooling,
+  #[serde(rename = "workload")]
+  Activity,
 }
 
 impl Tab {
@@ -47,17 +56,19 @@ impl Tab {
     let insight = match self {
       Self::History => Insight::Hardware,
       Self::Cooling => Insight::Cooling,
+      Self::Activity => Insight::Workload,
     };
     let opened = Capability::InsightOpened(insight);
     Backend::get(cx).record(ProductEvent::Capability(opened));
   }
 
-  const ALL: [Self; 2] = [Self::History, Self::Cooling];
+  const ALL: [Self; 3] = [Self::History, Self::Cooling, Self::Activity];
 
   fn label(self) -> Text {
     match self {
       Self::History => Text::History,
       Self::Cooling => Text::Cooling,
+      Self::Activity => Text::Activity,
     }
   }
 }
@@ -67,6 +78,7 @@ pub struct Insights {
   is_visible: bool,
   history: Entity<HistoryView>,
   cooling: Entity<CoolingView>,
+  activity: Entity<ActivityView>,
 }
 
 impl Insights {
@@ -81,6 +93,7 @@ impl Insights {
       is_visible: false,
       history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
       cooling: cx.new(|cx| CoolingView::new(live, cx)),
+      activity: cx.new(|_| ActivityView::new()),
     }
   }
 
@@ -109,6 +122,9 @@ impl Insights {
     self
       .cooling
       .update(cx, |view, cx| view.set_visible(shows(Tab::Cooling), cx));
+    self
+      .activity
+      .update(cx, |view, cx| view.set_visible(shows(Tab::Activity), cx));
   }
 }
 
@@ -170,6 +186,7 @@ impl Render for Insights {
     let tab = match self.tab {
       Tab::History => self.history.clone().into_any_element(),
       Tab::Cooling => self.cooling.clone().into_any_element(),
+      Tab::Activity => self.activity.clone().into_any_element(),
     };
     div()
       .flex()
@@ -187,16 +204,24 @@ impl Render for Insights {
           .items_center()
           .justify_between()
           .child(screen_title(Icon::ChartLine, Text::Insights, cx))
-          .child(segmented(
-            "insights-tab",
-            labels,
-            selected,
-            cx.listener(|this, index: &usize, _, cx| {
-              if let Some(tab) = Tab::ALL.get(*index) {
-                this.open(*tab, cx);
-              }
-            }),
-          )),
+          .child(
+            div()
+              .flex()
+              .flex_wrap()
+              .gap_2()
+              .items_center()
+              .child(segmented(
+                "insights-tab",
+                labels,
+                selected,
+                cx.listener(|this, index: &usize, _, cx| {
+                  if let Some(tab) = Tab::ALL.get(*index) {
+                    this.open(*tab, cx);
+                  }
+                }),
+              ))
+              .child(help::button(self.tab, cx)),
+          ),
       )
       .child(tab)
       .overflow_y_scrollbar()

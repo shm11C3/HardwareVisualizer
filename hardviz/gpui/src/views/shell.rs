@@ -36,7 +36,8 @@ actions!(
     ShowPerformance,
     ShowSpecifications,
     ShowInsights,
-    ShowSettings
+    ShowSettings,
+    ShowSensorSettings
   ]
 );
 
@@ -188,6 +189,13 @@ impl Shell {
     screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
+  }
+
+  fn show_sensor_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.show(Screen::Settings, window, cx);
+    self
+      .settings
+      .update(cx, |view, cx| view.show_sensors(window, cx));
   }
 
   /// Expensive reads run only for what is on screen.
@@ -445,6 +453,9 @@ impl Render for Shell {
       }))
       .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
         this.show(Screen::Settings, window, cx)
+      }))
+      .on_action(cx.listener(|this, _: &ShowSensorSettings, window, cx| {
+        this.show_sensor_settings(window, cx)
       }))
       .relative()
       .size_full()

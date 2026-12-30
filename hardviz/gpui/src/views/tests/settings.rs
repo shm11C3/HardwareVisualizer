@@ -1,4 +1,5 @@
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px};
+use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -112,6 +113,37 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   app.wait(Duration::from_secs(3));
   app.get("Button", "Restart the app");
   assert_eq!(app.find("Button", "Install PawnIO"), None);
+}
+
+#[gpui::test]
+fn a_missing_sensor_service_leads_to_its_settings(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  assert_eq!(app.find("Button", "Open sensor settings"), None);
+  app.window.update(|_, cx| {
+    main_window::live(cx).update(cx, |live, cx| {
+      let missing = MotherboardNotAnswered::ServiceUnavailable;
+      live.stay_at(
+        |snapshot| {
+          snapshot.optional_sensor_providers.motherboard_sensors =
+            Some(ProviderAttemptOutcome::NotAnswered(missing));
+        },
+        cx,
+      );
+    });
+  });
+
+  app.activate("Button", "Open sensor settings");
+  assert!(app.get("Tab", "Settings").is("selected"));
+  let section = app.focused().unwrap();
+  assert_eq!(
+    (section.role.as_str(), section.name.as_str()),
+    ("Group", "Sensors")
+  );
+  let (section, window) = (
+    app.window.debug_bounds("sensor-settings").unwrap(),
+    app.window.update(|window, _| window.viewport_size()),
+  );
+  assert!(section.top() >= px(0.) && section.top() < window.height / 2.);
 }
 
 #[gpui::test]
@@ -241,9 +273,9 @@ fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
   std::fs::write(folder.path().join("settings.json"), file.to_string()).unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-,");
-  assert!(app.get("Button", "Line Color: Reset").is_enabled());
-  app.activate("Button", "Line Color: Reset");
-  assert!(!app.get("Button", "Line Color: Reset").is_enabled());
+  assert!(app.get("Button", "Graph Colors: Reset").is_enabled());
+  app.activate("Button", "Graph Colors: Reset");
+  assert!(!app.get("Button", "Graph Colors: Reset").is_enabled());
   assert_ne!(
     saved(folder.path())["lineGraphColor"]["cpu"],
     json!([1, 2, 3])
@@ -254,8 +286,8 @@ fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
 fn the_fill_under_the_lines_can_be_turned_off(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-,");
-  app.activate("Switch", "Fill Under the Lines");
-  assert!(!app.get("Switch", "Fill Under the Lines").is("toggled"));
+  app.activate("Switch", "Fill Under Graph Lines");
+  assert!(!app.get("Switch", "Fill Under Graph Lines").is("toggled"));
   assert!(!app.settings(|s| s.values().line_graph_fill));
 }
 

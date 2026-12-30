@@ -1,11 +1,13 @@
 //! This machine: Core's collector, the archive workers, and one-off reads.
 
 use std::{
+  collections::HashMap,
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Duration,
 };
 
+use chrono::{DateTime, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -16,7 +18,11 @@ use hardviz_core::{
     ExternalComponentReasonKind, ExternalSensorDeviceCollection,
     hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
-  platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
+  platform::{
+    factory::PlatformFactory,
+    process_executable::{IconPixels, executable_icon},
+    traits::Platform as CorePlatform,
+  },
   providers::{
     environmental::EnvironmentalSensorRegistry,
     switchbot_meter::{DiscoveredSensor, SwitchBotMeterProvider},
@@ -31,12 +37,14 @@ use hardviz_persistence::{
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
+  process_usage::AppProcessUsage,
+  workload_period::WorkloadPeriods,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
-  database,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
+  StorageHealth, database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -358,6 +366,65 @@ impl Machine {
     async move {
       archive?;
       Ok(database::history(range, gpu).await)
+    }
+  }
+
+  pub fn apps(
+    &self,
+    range: Range,
+  ) -> impl Future<Output = Result<AppHistory, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::apps(range).await
+    }
+  }
+
+  pub fn app_processes(
+    &self,
+    name: String,
+    range: Range,
+  ) -> impl Future<Output = Result<Vec<AppProcessUsage>, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::app_processes(&name, range).await
+    }
+  }
+
+  pub fn workload_periods(
+    &self,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+  ) -> impl Future<Output = Result<WorkloadPeriods, String>> + use<> {
+    let archive = self.require_archive();
+    let history = Arc::clone(&self.history);
+    async move {
+      archive?;
+      // A sample may hold the lock for seconds under load.
+      let threads = blocking(move || Ok(history.logical_processor_count())).await?;
+      database::workload_periods(start, end, threads).await
+    }
+  }
+
+  pub fn app_icons(
+    &self,
+    names: Vec<String>,
+  ) -> impl Future<Output = Result<HashMap<String, IconPixels>, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let mut executables = database::executables().await?;
+      executables.retain(|executable| names.contains(&executable.process_name));
+      // This reads the files.
+      blocking(move || {
+        let icons = executables.into_iter().filter_map(|executable| {
+          let icon = executable_icon(Path::new(&executable.path))?;
+          Some((executable.process_name, icon))
+        });
+        Ok(icons.collect())
+      })
+      .await
     }
   }
 

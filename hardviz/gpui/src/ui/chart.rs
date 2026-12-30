@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gpui::{
   AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Div, Hitbox,
   HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, SharedString, Styled, TextAlign,
-  Window, canvas, div, fill, point, prelude::*, px, relative, size,
+  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, ScrollEvent, SharedString,
+  Styled, TextAlign, Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -21,6 +21,10 @@ const LEFT_GUTTER: f32 = 40.;
 const BOTTOM_GUTTER: f32 = 20.;
 const TOP_GUTTER: f32 = 6.;
 const LABEL_SIZE: f32 = 11.;
+/// Pixels for one line of the wheel.
+const WHEEL_LINE: f32 = 20.;
+/// Pixels that make a period about 2.7 times as long or as short.
+const WHEEL_ZOOM: f32 = 250.;
 /// Opacity of the area under a line, as the existing chart effectively has.
 const AREA_OPACITY: f32 = 0.18;
 const BAND_OPACITY: f32 = 0.22;
@@ -70,13 +74,21 @@ impl Series {
 }
 
 /// What the pointer did, as an index into the points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ChartEvent {
   Hover(usize),
   Press(usize),
   /// Moved with the button held.
   Drag(usize),
   Release,
+  /// The wheel with Ctrl, or Cmd on macOS. `at` is the share of the width where
+  /// the pointer is, and `factor` how many times as long the period becomes.
+  Zoom {
+    at: f32,
+    factor: f32,
+  },
+  /// The wheel with Shift, as a share of the width. Later times are positive.
+  Pan(f32),
 }
 
 type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
@@ -185,6 +197,7 @@ pub struct Chart {
   marks: Vec<usize>,
   plain: bool,
   on_event: Option<Handler>,
+  takes_wheel: bool,
 }
 
 impl Chart {
@@ -199,6 +212,7 @@ impl Chart {
       marks: Vec::new(),
       plain: false,
       on_event: None,
+      takes_wheel: false,
     }
   }
 
@@ -243,6 +257,12 @@ impl Chart {
   /// Points where something happened that the lines alone do not explain.
   pub fn marks(mut self, marks: Vec<usize>) -> Self {
     self.marks = marks;
+    self
+  }
+
+  /// Reports the wheel with Ctrl or Shift. Without them it still scrolls.
+  pub fn takes_wheel(mut self) -> Self {
+    self.takes_wheel = true;
     self
   }
 
@@ -368,6 +388,9 @@ impl Chart {
     let count = self.count();
     let span = self.span.unwrap_or(Span::all(count));
     if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
+      if self.takes_wheel {
+        listen_to_wheel(plot, hitbox.clone(), Rc::clone(&handler), window);
+      }
       window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
       listen(plot, span, count, hitbox, handler, window);
     }
@@ -485,6 +508,40 @@ fn listen(
     if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
       handler(ChartEvent::Release, window, cx);
     }
+  });
+}
+
+fn listen_to_wheel(
+  plot: Bounds<Pixels>,
+  hitbox: Hitbox,
+  handler: Handler,
+  window: &mut Window,
+) {
+  window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+      return;
+    }
+    let delta = event.delta.pixel_delta(px(WHEEL_LINE));
+    // Some systems turn the wheel sideways while Shift is held.
+    let turned = if delta.x.abs() > delta.y.abs() {
+      delta.x
+    } else {
+      delta.y
+    };
+    let action = if event.modifiers.secondary(cx) {
+      let at = (event.position.x - plot.left()) / plot.size.width;
+      ChartEvent::Zoom {
+        at: at.clamp(0., 1.),
+        factor: (-turned.as_f32() / WHEEL_ZOOM).exp(),
+      }
+    } else if event.modifiers.shift {
+      ChartEvent::Pan(-(turned / plot.size.width))
+    } else {
+      return;
+    };
+    // The page must not scroll as well.
+    cx.stop_propagation();
+    handler(action, window, cx);
   });
 }
 

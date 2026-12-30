@@ -49,7 +49,7 @@ impl Default for CoolingPeriod {
 
 impl From<CoolingPeriod> for String {
   fn from(period: CoolingPeriod) -> Self {
-    period.0.label().to_owned()
+    period.0.key().to_owned()
   }
 }
 
@@ -59,7 +59,7 @@ impl TryFrom<String> for CoolingPeriod {
   fn try_from(label: String) -> Result<Self, Self::Error> {
     Self::ALL
       .into_iter()
-      .find(|period| period.0.label() == label)
+      .find(|period| period.0.key() == label)
       .ok_or_else(|| format!("no cooling period is called {label:?}"))
   }
 }

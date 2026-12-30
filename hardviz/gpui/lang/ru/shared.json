@@ -15,5 +15,8 @@
   "delete": "Удалить",
   "durationHours": "{{hours}} ч {{minutes}} мин",
   "durationMinutes": "{{minutes}} мин",
-  "durationSeconds": "{{seconds}} с"
+  "durationSeconds": "{{seconds}} с",
+  "periodHours": "{{hours}} ч",
+  "periodDays": "{{days}} дн.",
+  "periodYears": "{{years}} г."
 }

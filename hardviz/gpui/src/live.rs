@@ -349,6 +349,20 @@ impl Live {
     self.latest = Some(snapshot);
   }
 
+  /// Shows a reading that the generated ones do not have, and takes no other.
+  #[cfg(test)]
+  pub fn stay_at(
+    &mut self,
+    change: impl FnOnce(&mut MetricsSnapshot),
+    cx: &mut Context<Self>,
+  ) {
+    self._snapshots = Task::ready(());
+    let mut snapshot = (**self.latest.as_ref().unwrap()).clone();
+    change(&mut snapshot);
+    self.latest = Some(Arc::new(snapshot));
+    cx.notify();
+  }
+
   /// The chosen adapter, else the first one that reports usage or anything else.
   pub fn gpu(&self) -> Option<&Gpu> {
     let chosen = self

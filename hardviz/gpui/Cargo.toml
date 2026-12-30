@@ -17,6 +17,8 @@ gpui = "=0.3.0"
 # Without these macOS draws no text and Linux has no window backend.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 gpui-component = "=1.1.0"
+# Its own scrollable has no way to scroll to a place.
+gpui-base = "=1.1.0"
 # The default icon bundle; gpui-component itself does not request it.
 gpui-kit-assets = "=1.1.0"
 async-trait = "0.1"

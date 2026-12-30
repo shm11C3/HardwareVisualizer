@@ -15,5 +15,8 @@
   "delete": "削除する",
   "durationHours": "{{hours}}時間{{minutes}}分",
   "durationMinutes": "{{minutes}}分",
-  "durationSeconds": "{{seconds}}秒"
+  "durationSeconds": "{{seconds}}秒",
+  "periodHours": "{{hours}}時間",
+  "periodDays": "{{days}}日",
+  "periodYears": "{{years}}年"
 }

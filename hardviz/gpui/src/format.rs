@@ -141,7 +141,7 @@ pub fn short_gpu_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{i18n::Language, settings::Settings};
+  use crate::{history::Period, i18n::Language, settings::Settings};
 
   #[test]
   fn a_missing_reading_is_not_zero() {
@@ -210,6 +210,15 @@ mod tests {
       assert_eq!(durations(Language::En), ["59s", "1m", "1h 01m"]);
       assert_eq!(durations(Language::Ja), ["59秒", "1分", "1時間01分"]);
       assert_eq!(durations(Language::Ru), ["59 с", "1 мин", "1 ч 01 мин"]);
+
+      let mut periods = |language| {
+        Settings::update(cx, |values| values.language = Some(language));
+        [Period::TenMinutes, Period::Day, Period::Week, Period::Year]
+          .map(|period| period.name(cx))
+      };
+      assert_eq!(periods(Language::En), ["10m", "24h", "7d", "1y"]);
+      assert_eq!(periods(Language::Ja), ["10分", "24時間", "7日", "1年"]);
+      assert_eq!(periods(Language::Ru), ["10 мин", "24 ч", "7 дн.", "1 г."]);
     });
   }
 
