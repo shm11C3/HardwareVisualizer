@@ -505,6 +505,9 @@ fn can_be_opened(paths: &AuthorityPaths) -> bool {
           NativeMetadataFacts::Present {
             state: NativeState::Selected,
             ..
+          } | NativeMetadataFacts::Legacy {
+            state: NativeState::Selected,
+            ..
           }
         )
     }
@@ -528,20 +531,21 @@ struct Aside {
 }
 
 impl Aside {
-  fn take(&mut self, file: &Path) -> io::Result<()> {
+  /// Each move is synced before the next one, so that a power loss cannot undo one
+  /// and keep a later one.
+  fn take(&mut self, file: &Path) -> Result<(), BackupError> {
     let Some(name) = file.file_name() else {
       return Ok(());
     };
     let to = self.folder.join(name);
     match fs::rename(file, &to) {
       Ok(()) => self.moved.push((file.to_owned(), to)),
-      Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-      Err(error) => return Err(error),
+      Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+      Err(error) => return Err(error.into()),
     }
-    Ok(())
+    self.sync()
   }
 
-  /// Makes the moves so far survive a power loss.
   fn sync(&self) -> Result<(), BackupError> {
     for folder in self.folder.ancestors().take(2) {
       sync_directory(folder).map_err(|error| BackupError::Database(error.into()))?;
@@ -552,30 +556,25 @@ impl Aside {
   /// Puts everything back after `error`, the marker first, so that the error means
   /// that nothing has changed and a retry finds the whole history.
   fn undo(self, error: BackupError) -> BackupError {
-    let mut stuck = None;
     for (from, to) in self.moved.iter().rev() {
-      if let Err(error) = fs::rename(to, from) {
-        stuck.get_or_insert(error);
+      // The rest stays too: the SQLite source must not come back alone.
+      if let Err(stuck) = fs::rename(to, from) {
+        return BackupError::HistorySplit {
+          folder: self.folder,
+          reason: format!("{error}; {stuck}"),
+        };
+      }
+      if let Err(error) = self.sync() {
+        log_warn!(
+          "could not sync the folders while putting a history back",
+          "native_database::backup::undo",
+          Some(error.to_string())
+        );
       }
     }
-    if let Err(error) = self.sync() {
-      log_warn!(
-        "could not sync the folders after putting a history back",
-        "native_database::backup::undo",
-        Some(error.to_string())
-      );
-    }
-    match stuck {
-      Some(stuck) => BackupError::HistorySplit {
-        folder: self.folder,
-        reason: format!("{error}; {stuck}"),
-      },
-      None => {
-        // An empty folder that stays does no harm.
-        let _ = fs::remove_dir(&self.folder);
-        error
-      }
-    }
+    // An empty folder that stays does no harm.
+    let _ = fs::remove_dir(&self.folder);
+    error
   }
 }
 
@@ -589,18 +588,10 @@ fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, Backup
     folder,
     moved: Vec::new(),
   };
-  if let Err(error) = move_files(paths, &mut aside) {
-    return Err(aside.undo(error));
+  match move_files(paths, &mut aside) {
+    Ok(()) => Ok(aside),
+    Err(error) => Err(aside.undo(error)),
   }
-  if let Err(error) = aside.sync() {
-    // Everything has moved, and the caller has to learn where it is.
-    log_warn!(
-      "could not sync the folders after setting a history aside",
-      "native_database::backup::move_aside",
-      Some(error.to_string())
-    );
-  }
-  Ok(aside)
 }
 
 /// In an order that never lets the next start create an empty history while a file
@@ -615,7 +606,6 @@ fn move_files(paths: &AuthorityPaths, aside: &mut Aside) -> Result<(), BackupErr
     {
       aside.take(&work)?;
     }
-    aside.sync()?;
   }
   // Then the SQLite source: alone, it would look like a history that was never
   // converted.
@@ -628,11 +618,8 @@ fn move_files(paths: &AuthorityPaths, aside: &mut Aside) -> Result<(), BackupErr
   ] {
     aside.take(file)?;
   }
-  // Without this a power loss could undo a move above and keep the marker's.
-  aside.sync()?;
   // The marker goes last: until then the next start reports a problem.
-  aside.take(&paths.marker)?;
-  Ok(())
+  aside.take(&paths.marker)
 }
 
 /// An interruption after the old files have moved leaves an empty history, and one
@@ -704,24 +691,26 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_file_that_cannot_be_put_back_is_reported_with_its_folder() {
+  fn a_file_that_cannot_be_put_back_keeps_the_earlier_ones_with_it() {
     let data = tempfile::tempdir().unwrap();
     let folder = data.path().join("aside");
     fs::create_dir(&folder).unwrap();
-    fs::write(data.path().join("kept"), "kept").unwrap();
     let mut aside = Aside {
       folder: folder.clone(),
       moved: Vec::new(),
     };
-    aside.take(&data.path().join("kept")).unwrap();
-    let lost = (data.path().join("lost"), folder.join("lost"));
-    aside.moved.push(lost);
+    for name in ["source", "native", "marker"] {
+      fs::write(data.path().join(name), name).unwrap();
+      aside.take(&data.path().join(name)).unwrap();
+    }
+    fs::remove_file(folder.join("native")).unwrap();
 
     let error = aside.undo(BackupError::HistoryUsable);
     assert!(
       matches!(&error, BackupError::HistorySplit { folder: at, .. } if *at == folder),
       "{error:?}"
     );
-    assert_eq!(fs::read(data.path().join("kept")).unwrap(), b"kept");
+    assert!(data.path().join("marker").exists());
+    assert!(folder.join("source").exists());
   }
 }

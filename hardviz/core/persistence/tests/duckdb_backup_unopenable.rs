@@ -119,6 +119,21 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
   std::fs::remove_dir_all(folder).unwrap();
   create().await.unwrap();
 
+  // --- Nor is one without a storage version, also when its SQLite source is left. ---
+  let legacy = tempfile::tempdir().unwrap();
+  let unversioned =
+    AuthorityPaths::in_directory(legacy.path(), "hv.db", "hv-data.duckdb");
+  create_empty_native_database(unversioned.clone(), get_native_schema())
+    .await
+    .unwrap();
+  std::fs::remove_file(&unversioned.marker).unwrap();
+  std::fs::write(&unversioned.source_database, "SQLite").unwrap();
+  duckdb::Connection::open(&unversioned.native_database)
+    .unwrap()
+    .execute_batch("ALTER TABLE __hv_native_metadata DROP COLUMN storage_version")
+    .unwrap();
+  set_history_aside(&unversioned, time).await.unwrap();
+
   // --- Nor is one that can only be read. Root can write to it all the same. ---
   let readable = tempfile::tempdir().unwrap();
   let locked = AuthorityPaths::in_directory(readable.path(), "hv.db", "hv-data.duckdb");
