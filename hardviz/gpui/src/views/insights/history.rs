@@ -88,9 +88,8 @@ pub struct HistoryView {
   earlier: Vec<Selection>,
   /// Open while the user enters a period.
   form: Option<(Entity<RangeForm>, Subscription)>,
-  /// Goes on with a file while it is closed.
+  /// Goes on with a file while it is not shown.
   export: Entity<ExportForm>,
-  is_export_open: bool,
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
@@ -156,8 +155,7 @@ impl HistoryView {
       shown: None,
       earlier: Vec::new(),
       form: None,
-      export: cx.new(ExportForm::new),
-      is_export_open: false,
+      export: ExportForm::shared(cx),
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
@@ -581,10 +579,10 @@ impl HistoryView {
             Button::new("export")
               .outline()
               .small()
-              .selected(self.is_export_open)
+              .selected(self.export.read(cx).is_open())
               .label(t(cx, Text::ExportCsv))
               .on_click(cx.listener(|this, _, _, cx| {
-                this.is_export_open = !this.is_export_open;
+                this.export.update(cx, |form, _| form.toggle());
                 cx.notify();
               })),
           ),
@@ -625,7 +623,7 @@ impl HistoryView {
     if let Some((form, _)) = &self.form {
       parts.push(form.clone().into_any_element());
     }
-    if self.is_export_open {
+    if self.export.read(cx).is_open() {
       let selection = self.selection;
       self
         .export

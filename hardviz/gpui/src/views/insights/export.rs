@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-  Context, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window, div,
-  prelude::*,
+  App, Context, Entity, Global, IntoElement, ParentElement, Render, SharedString, Styled,
+  Task, Window, div, prelude::*,
 };
 use gpui_component::{Disableable, Sizable, button::Button};
 use hardviz_persistence::archive_export::ArchiveExportKind;
@@ -50,7 +50,12 @@ enum Outcome {
   Failed,
 }
 
+struct Shared(Entity<ExportForm>);
+
+impl Global for Shared {}
+
 pub struct ExportForm {
+  is_open: bool,
   selection: Selection,
   /// One at a time. Dropping it stops it, and nothing is written then.
   saving: Option<Task<()>>,
@@ -62,21 +67,34 @@ pub struct ExportForm {
 }
 
 impl ExportForm {
-  pub fn new(cx: &mut Context<Self>) -> Self {
-    // Goes on when the window is closed to the tray.
-    cx.on_release(|this, _| {
-      if let Some(saving) = this.saving.take() {
-        saving.detach();
-      }
-    })
-    .detach();
+  /// The same one for every window. Closing to the tray removes the window, and the
+  /// next one has to show what still runs or how it ended.
+  pub fn shared(cx: &mut App) -> Entity<Self> {
+    if let Some(Shared(shared)) = cx.try_global() {
+      return shared.clone();
+    }
+    let shared = cx.new(|_| Self::new());
+    cx.set_global(Shared(shared.clone()));
+    shared
+  }
+
+  fn new() -> Self {
     Self {
+      is_open: false,
       selection: Selection::Latest(Period::default()),
       saving: None,
       is_writing: false,
       outcome: None,
       number: 0,
     }
+  }
+
+  pub fn is_open(&self) -> bool {
+    self.is_open
+  }
+
+  pub fn toggle(&mut self) {
+    self.is_open = !self.is_open;
   }
 
   /// The period on screen.
@@ -195,7 +213,7 @@ mod tests {
   #[gpui::test]
   fn what_came_of_it_is_known_and_a_cancelled_one_is_forgotten(cx: &mut TestAppContext) {
     let runtime = launch(Settings::in_memory(), None, false, cx);
-    let form = cx.new(ExportForm::new);
+    let form = cx.update(ExportForm::shared);
     let save = |kind, period, file: Option<&str>, cx: &mut TestAppContext| {
       form.update(cx, |form, cx| {
         form.set_selection(Selection::Latest(period));
