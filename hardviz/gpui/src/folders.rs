@@ -10,6 +10,26 @@ pub const IDENTIFIER: &str = if cfg!(debug_assertions) {
   "HardwareVisualizer"
 };
 
+/// The files that an installer puts beside the app, where 1.x has them.
+pub fn resources() -> Option<PathBuf> {
+  let executable = std::env::current_exe().ok()?;
+  resources_of(executable.parent()?)
+}
+
+fn resources_of(folder: &Path) -> Option<PathBuf> {
+  if cfg!(target_os = "macos") {
+    // In an app bundle. `cargo run` has none.
+    let contents = folder.parent()?;
+    return folder
+      .ends_with("Contents/MacOS")
+      .then(|| contents.join("Resources"));
+  }
+  if cfg!(target_os = "linux") && folder.ends_with("bin") {
+    return Some(folder.parent()?.join("lib/HardwareVisualizer"));
+  }
+  Some(folder.to_owned())
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Folders {
   /// `settings.json` and the history.
@@ -74,6 +94,25 @@ impl Folders {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_files_of_an_installer_are_found() {
+    let found = |folder: &str| resources_of(Path::new(folder));
+    if cfg!(target_os = "macos") {
+      assert_eq!(
+        found("/Applications/A.app/Contents/MacOS"),
+        Some("/Applications/A.app/Contents/Resources".into())
+      );
+      assert_eq!(found("/project/target/debug"), None);
+    } else if cfg!(target_os = "linux") {
+      assert_eq!(
+        found("/usr/bin"),
+        Some("/usr/lib/HardwareVisualizer".into())
+      );
+    } else {
+      assert_eq!(found("C:/App"), Some("C:/App".into()));
+    }
+  }
 
   #[cfg(debug_assertions)]
   #[test]
