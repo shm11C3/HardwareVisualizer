@@ -39,6 +39,15 @@ pub struct Series {
   pub area: bool,
   /// For a level to compare with, not a reading.
   pub dashed: bool,
+  /// Where a trend leads, which nothing recorded.
+  projection: Option<Projection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Projection {
+  Open,
+  /// The last point is as far as it can go.
+  ReachesLimit,
 }
 
 impl Series {
@@ -49,6 +58,21 @@ impl Series {
       band: Vec::new(),
       area: false,
       dashed: false,
+      projection: None,
+    }
+  }
+
+  /// Dotted, because a recorded line can be broken into dashes by gaps. With
+  /// `reaches_limit` a dot marks its end.
+  pub fn projection(color: Hsla, points: Vec<Option<f32>>, reaches_limit: bool) -> Self {
+    let projection = if reaches_limit {
+      Projection::ReachesLimit
+    } else {
+      Projection::Open
+    };
+    Self {
+      projection: Some(projection),
+      ..Self::line(color, points)
     }
   }
 
@@ -422,7 +446,11 @@ impl Chart {
 
     window.with_content_mask(
       Some(ContentMask {
-        bounds: plot.extend(gpui::Edges::all(px(1.))),
+        // Values end at the top of the plot, and a dot there is drawn whole.
+        bounds: plot.extend(gpui::Edges {
+          top: px(4.),
+          ..gpui::Edges::all(px(1.))
+        }),
       }),
       |window| {
         if let Some((from, to)) = self.selection {
@@ -595,8 +623,13 @@ fn paint_series(
       }
     }
     let mut line = PathBuilder::stroke(px(if series.dashed { 1.5 } else { 2. }));
-    if series.dashed {
+    if series.projection.is_some() {
+      line = line.dash_array(&[px(2.), px(4.)]);
+    } else if series.dashed {
       line = line.dash_array(&[px(6.), px(4.)]);
+    }
+    if series.projection == Some(Projection::ReachesLimit) {
+      paint_dot(points[points.len() - 1], px(3.5), series.color, window);
     }
     line.move_to(points[0]);
     trace(&mut line, &points, style);

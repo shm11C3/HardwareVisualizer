@@ -49,6 +49,13 @@ impl Topic {
         terms: Text::HelpActivityTerms,
         limits: Text::HelpActivityLimits,
       },
+      Tab::Storage => Self {
+        about: Text::HelpStorageAbout,
+        uses: Text::HelpStorageUses,
+        steps: Text::HelpStorageSteps,
+        terms: Text::HelpStorageTerms,
+        limits: Text::HelpStorageLimits,
+      },
     }
   }
 }

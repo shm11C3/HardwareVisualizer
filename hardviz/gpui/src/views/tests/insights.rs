@@ -26,6 +26,16 @@ fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_storage_tab_shows_each_volume(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Storage");
+  app.activate("Tab", "All records");
+  assert!(app.get("Tab", "All records").is("selected"));
+  app.get("Image", "Volume capacity C:");
+}
+
+#[gpui::test]
 fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
@@ -290,7 +300,7 @@ fn the_next_start_opens_the_same_tab_and_period(
 fn every_tab_has_its_own_help(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
-  for tab in ["History", "Cooling", "Activity"] {
+  for tab in ["History", "Cooling", "Activity", "Storage"] {
     app.activate("Tab", tab);
     app.activate("Button", "Help");
     app.get("Dialog", &format!("Help: {tab}"));

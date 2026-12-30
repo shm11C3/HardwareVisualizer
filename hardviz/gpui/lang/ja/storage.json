@@ -1,0 +1,15 @@
+{
+  "allRecords": "すべての記録",
+  "volumeCapacity": "ボリューム容量",
+  "volumeCapacityHint": "固定ボリュームごとの使用量です。10 分ごとに記録し、日ごとの記録として保持します。",
+  "volumeCapacityNone": "この期間のボリューム容量の履歴はありません。",
+  "volumeUsed": "{{total}} 中 {{used}} 使用 ({{percent}}%)",
+  "volumeLastRecorded": "最終記録 {{date}}",
+  "volumeFull": "全容量に到達",
+  "projection": "最近の傾向の延長",
+  "helpStorageAbout": "各ボリュームの使用量を日ごとに記録します。",
+  "helpStorageUses": "空き容量の減り方を確認する",
+  "helpStorageSteps": "一覧の上で期間を選びます。\n各ボリュームの線で、使用量の推移を確認します。",
+  "helpStorageTerms": "最近の傾向の延長: 最近の増え方を直線で延ばしたものです。十分な日数の記録があり、値が増えているときだけ表示します。",
+  "helpStorageLimits": "記録されるのは、記録を有効にして HardwareVisualizer を起動している間だけです。"
+}

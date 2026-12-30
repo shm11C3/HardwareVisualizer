@@ -55,6 +55,10 @@ use hardviz_persistence::{
     MetricWindowSummary,
   },
   process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
+  volume_capacity::{
+    SAMPLE_RETENTION_DAYS, TREND_RECORD_DAYS, VolumeCapacityHistory,
+    VolumeCapacityRecordPoint, VolumeCapacitySamplePoint, VolumeCapacitySeries,
+  },
   workload_period::{
     GpuSummary, MetricSummary, SystemSummary, WorkloadPeriod, WorkloadPeriods,
   },
@@ -68,6 +72,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
+  volume_capacity::VolumeCapacity,
 };
 
 const THREADS: usize = 16;
@@ -684,6 +689,93 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
     },
     gpu,
     buckets,
+  }
+}
+
+/// Used space `days` days ago: a drive that fills up, one that hardly changes,
+/// and one that was unplugged.
+fn used_bytes(volume: usize, days: f32) -> u64 {
+  let gigabytes = match volume {
+    0 => 905. - 1.4 * days + 6. * wave(days * 9., 3.),
+    1 => 1_240. + 25. * wave(days * 2., 5.),
+    _ => 310. - 0.5 * days,
+  };
+  (f64::from(gigabytes.max(20.)) * 1e9) as u64
+}
+
+pub fn volume_capacity(days: u32) -> VolumeCapacity {
+  const VOLUMES: [(&str, u64); 3] = [
+    ("C:", 1_000_000_000_000),
+    ("D:", 2_000_000_000_000),
+    ("E:", 500_000_000_000),
+  ];
+  /// How long ago the last one was unplugged.
+  const GONE: u32 = 12;
+
+  let now = Utc::now();
+  let today = now.with_timezone(&Local).date_naive();
+  let since = |volume| if volume == 2 { GONE } else { 0 };
+  let records = |days: u32| {
+    let series = VOLUMES.iter().enumerate().map(|(volume, (name, total))| {
+      let points = (since(volume)..days.min(400)).rev().map(|back| {
+        let used = used_bytes(volume, back as f32);
+        VolumeCapacityRecordPoint {
+          date: (today - chrono::Days::new(back.into())).to_string(),
+          start_used_bytes: used,
+          end_used_bytes: used,
+          min_used_bytes: used,
+          max_used_bytes: used,
+          sample_count: 100,
+        }
+      });
+      capacity_series(name, *total, volume != 2, points.collect())
+    });
+    series.collect::<Vec<_>>()
+  };
+  let history = if days <= SAMPLE_RETENTION_DAYS {
+    let volumes = VOLUMES.iter().enumerate().map(|(volume, (name, total))| {
+      let samples = (since(volume) * 144..days * 144).rev().filter_map(|back| {
+        let time = now - chrono::Duration::minutes(i64::from(back) * 10);
+        // Off for a while in the small hours, as in the other history.
+        let is_off = (2..6).contains(&time.with_timezone(&Local).hour());
+        (!is_off).then(|| VolumeCapacitySamplePoint {
+          sampled_at: time.to_rfc3339_opts(SecondsFormat::Secs, true),
+          used_bytes: used_bytes(volume, back as f32 / 144.),
+        })
+      });
+      let samples: Vec<_> = samples.collect();
+      let last = samples.last().map(|sample| sample.sampled_at.clone());
+      VolumeCapacitySeries {
+        last_sampled_at: last,
+        ..capacity_series(name, *total, volume != 2, samples)
+      }
+    });
+    VolumeCapacityHistory::Samples {
+      volumes: volumes.filter(|volume| !volume.points.is_empty()).collect(),
+      trend_records: records(TREND_RECORD_DAYS),
+    }
+  } else {
+    VolumeCapacityHistory::Records {
+      volumes: records(days),
+      trend_records: records(TREND_RECORD_DAYS),
+    }
+  };
+  VolumeCapacity::new(history, days, now)
+}
+
+fn capacity_series<P>(
+  name: &str,
+  total_bytes: u64,
+  is_current: bool,
+  points: Vec<P>,
+) -> VolumeCapacitySeries<P> {
+  VolumeCapacitySeries {
+    volume_id: name.into(),
+    mount_point: name.into(),
+    total_bytes,
+    is_current,
+    last_sampled_at: None,
+    points,
   }
 }
 
