@@ -110,7 +110,7 @@ pub struct Machine {
   cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
-  /// Why smartctl last failed to answer. Core does not report a check that works.
+  /// Why the last check needed smartctl but got no answer.
   smartctl: Arc<Mutex<Option<ExternalComponentReasonKind>>>,
   seen_devices: Arc<Mutex<DeviceEvidence>>,
   has_archive: bool,
@@ -172,14 +172,13 @@ impl Machine {
       });
       workers.storage = storage_key.map(|key| {
         let smartctl = Arc::clone(&smartctl);
-        StorageHealthController::setup_with_guidance_sink(
+        StorageHealthController::setup_with_check_sink(
           runtime.clone(),
           core.storage_health.retention_days,
           key,
-          Some(Arc::new(move |candidates| {
-            if let Some(candidate) = candidates.first() {
-              *lock_unpoisoned(&smartctl) = Some(candidate.reason_kind);
-            }
+          Some(Arc::new(move |outcome| {
+            let candidate = outcome.guidance_candidates.first();
+            *lock_unpoisoned(&smartctl) = candidate.map(|found| found.reason_kind);
           })),
         )
       });

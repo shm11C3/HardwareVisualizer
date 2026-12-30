@@ -9,12 +9,10 @@ use tokio::time::{Duration, MissedTickBehavior, interval};
 
 use crate::database::dispatch;
 use crate::volume_capacity::{VolumeCapacitySchedule, record_volume_capacity};
+use hardviz_core::models::SmartInfoCollectionOutcome;
 use hardviz_core::models::hardware::{
   SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthRecordDraft,
   StorageHealthStatus, StorageWarningLevel,
-};
-use hardviz_core::models::{
-  ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome,
 };
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::{
@@ -27,8 +25,9 @@ const STORAGE_HEALTH_CHECK_INTERVAL_SECONDS: u64 = 60;
 /// NVMe reports Data Units Written in thousands of 512-byte units.
 const NVME_DATA_UNIT_BYTES: u64 = 512_000;
 
-pub type ExternalComponentGuidanceSink =
-  Arc<dyn Fn(Vec<ExternalComponentGuidanceCandidate>) + Send + Sync + 'static>;
+/// Hears what every check of the drives found, whether it could read them or not.
+pub type StorageHealthCheckSink =
+  Arc<dyn Fn(&SmartInfoCollectionOutcome) + Send + Sync + 'static>;
 
 struct StorageHealthCollection {
   devices: Vec<StorageDeviceRecord>,
@@ -47,14 +46,14 @@ impl StorageHealthController {
     retention_days: u32,
     identity_hash_key: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   ) -> Self {
-    Self::setup_with_guidance_sink(runtime, retention_days, identity_hash_key, None)
+    Self::setup_with_check_sink(runtime, retention_days, identity_hash_key, None)
   }
 
-  pub fn setup_with_guidance_sink(
+  pub fn setup_with_check_sink(
     runtime: Handle,
     retention_days: u32,
     identity_hash_key: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-    guidance_sink: Option<ExternalComponentGuidanceSink>,
+    check_sink: Option<StorageHealthCheckSink>,
   ) -> Self {
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let (retention_days, kept_days) = watch::channel(retention_days);
@@ -66,7 +65,7 @@ impl StorageHealthController {
         kept_days(),
         &today,
         &identity_hash_key,
-        guidance_sink.as_ref(),
+        check_sink.as_ref(),
       )
       .await;
       let mut last_checked_date = Some(today);
@@ -100,7 +99,7 @@ impl StorageHealthController {
                 kept_days(),
                 &today,
                 &identity_hash_key,
-                guidance_sink.as_ref(),
+                check_sink.as_ref(),
               ).await;
               last_checked_date = Some(today);
             }
@@ -133,6 +132,11 @@ impl StorageHealthController {
     });
   }
 
+  /// How long the worker keeps the records now.
+  pub fn retention_days(&self) -> u32 {
+    *self.retention_days.borrow()
+  }
+
   pub async fn terminate(self) {
     let _ = self.stop_tx.send(true);
     let _ = self.handle.await;
@@ -158,10 +162,10 @@ async fn run_daily_record_for_date(
   retention_days: u32,
   date: &str,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-  guidance_sink: Option<&ExternalComponentGuidanceSink>,
+  check_sink: Option<&StorageHealthCheckSink>,
 ) {
   let collection =
-    match collect_storage_health_for_date(date, identity_hash_key, guidance_sink).await {
+    match collect_storage_health_for_date(date, identity_hash_key, check_sink).await {
       Ok(collection) => collection,
       Err(e) => {
         log_error!(
@@ -196,10 +200,10 @@ pub async fn refresh_storage_health_for_date(
   date: &str,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   active_device_ids: Vec<String>,
-  guidance_sink: Option<&ExternalComponentGuidanceSink>,
+  check_sink: Option<&StorageHealthCheckSink>,
 ) -> Result<(), String> {
   let collection =
-    collect_storage_health_for_date(date, identity_hash_key, guidance_sink).await?;
+    collect_storage_health_for_date(date, identity_hash_key, check_sink).await?;
   store_storage_health_collection(retention_days, active_device_ids, collection).await
 }
 
@@ -210,17 +214,15 @@ pub fn local_storage_health_date_string() -> String {
 async fn collect_storage_health_for_date(
   date: &str,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-  guidance_sink: Option<&ExternalComponentGuidanceSink>,
+  check_sink: Option<&StorageHealthCheckSink>,
 ) -> Result<StorageHealthCollection, String> {
   let collected_at = chrono::Utc::now().to_rfc3339();
   let outcome = tokio::task::spawn_blocking(collect_platform_smart_info_with_guidance)
     .await
     .map_err(|e| format!("Failed to join storage health collection task: {e}"))?;
 
-  if !outcome.guidance_candidates.is_empty()
-    && let Some(sink) = guidance_sink
-  {
-    sink(outcome.guidance_candidates.clone());
+  if let Some(sink) = check_sink {
+    sink(&outcome);
   }
 
   let disks = outcome.disks?;

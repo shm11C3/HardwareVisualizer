@@ -430,9 +430,9 @@ pub async fn refresh_storage_devices(
 
   let collector = lock_unpoisoned(&workers.live_storage_health).clone();
   let guidance_state = Arc::clone(guidance_state.inner());
-  let guidance_sink: hardviz_persistence::ExternalComponentGuidanceSink =
-    Arc::new(move |candidates| {
-      guidance_state.record_candidates(candidates);
+  let guidance_sink: hardviz_persistence::StorageHealthCheckSink =
+    Arc::new(move |check| {
+      guidance_state.record_candidates(check.guidance_candidates.clone());
     });
 
   hardware_service::refresh_storage_devices(
