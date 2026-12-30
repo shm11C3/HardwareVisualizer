@@ -29,10 +29,19 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.press("secondary-3");
   app.activate("Tab", "Cooling");
   app.get("Status", "No sustained rise above the baseline (+1.5°C).");
-  app.get("Image", "Recorded share of the day");
+  app.get(
+    "Image",
+    "Time at each CPU load (minutes with a CPU temperature)",
+  );
   app.activate("Tab", "24h");
-  app.get("Image", "CPU Temperature");
-  assert_eq!(app.find("Image", "Recorded share of the day"), None);
+  app.get("Image", "Room temperature");
+  assert_eq!(
+    app.find(
+      "Image",
+      "Time at each CPU load (minutes with a CPU temperature)"
+    ),
+    None
+  );
 }
 
 #[gpui::test]

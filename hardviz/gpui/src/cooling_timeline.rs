@@ -1,7 +1,10 @@
-//! What was recorded about the temperature of the CPU, on one grid of times.
+//! What was recorded about the temperature of the CPU and about what moves it,
+//! on one grid of times.
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
-use hardviz_persistence::cooling_rollup::DailyCoolingSummary;
+use hardviz_persistence::{
+  cooling_fan_trend::FanTrendSeries, cooling_rollup::DailyCoolingSummary,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{Band, Period};
@@ -61,6 +64,12 @@ impl TryFrom<String> for CoolingPeriod {
   }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fan {
+  pub name: String,
+  pub rpm: Vec<Option<f32>>,
+}
+
 /// Every list has one entry for each of `times`, which is `None` where nothing
 /// was recorded.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -68,10 +77,43 @@ pub struct Timeline {
   /// When each column starts, in local time.
   pub times: Vec<NaiveDateTime>,
   pub temperature: Band,
+  pub load: Load,
+  /// Watts.
+  pub power: Band,
+  pub fans: Vec<Fan>,
+  pub room: Vec<Option<f32>>,
+  /// The mean difference of the minutes that have both temperatures. It is not
+  /// the difference of the two averages.
+  pub above_room: Vec<Option<f32>>,
   /// Only daily summaries have what follows.
   pub idle: Vec<Option<f32>>,
   /// Percentage of the day.
   pub coverage: Vec<Option<f32>>,
+}
+
+/// The daily summaries keep how long the CPU was how busy, but no average.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Load {
+  /// Percent.
+  Usage(Vec<Option<f32>>),
+  /// Percentage of the minutes with a CPU temperature that were idle, low, mid
+  /// and high. The summaries count no other minutes by load.
+  Shares(Vec<Option<[f32; 4]>>),
+}
+
+impl Default for Load {
+  fn default() -> Self {
+    Self::Usage(Vec::new())
+  }
+}
+
+impl Load {
+  fn is_empty(&self) -> bool {
+    match self {
+      Self::Usage(values) => !has_value(values),
+      Self::Shares(values) => values.iter().all(Option::is_none),
+    }
+  }
 }
 
 pub fn has_value(values: &[Option<f32>]) -> bool {
@@ -79,8 +121,14 @@ pub fn has_value(values: &[Option<f32>]) -> bool {
 }
 
 impl Timeline {
+  /// Nothing recorded at all, so nothing can be said about the sensors either.
   pub fn is_empty(&self) -> bool {
-    !has_value(&self.coverage) && self.temperature.is_empty()
+    !has_value(&self.coverage)
+      && self.temperature.is_empty()
+      && self.load.is_empty()
+      && self.power.is_empty()
+      && !self.fans.iter().any(|fan| has_value(&fan.rpm))
+      && !has_value(&self.room)
   }
 
   pub fn is_daily(&self) -> bool {
@@ -90,7 +138,16 @@ impl Timeline {
   pub fn has_reading(&self, index: usize) -> bool {
     let is_present =
       |values: &[Option<f32>]| values.get(index).is_some_and(Option::is_some);
-    is_present(&self.coverage) || is_present(&self.temperature.average)
+    let has_load = match &self.load {
+      Load::Usage(values) => is_present(values),
+      Load::Shares(values) => values.get(index).is_some_and(Option::is_some),
+    };
+    has_load
+      || is_present(&self.coverage)
+      || is_present(&self.temperature.average)
+      || is_present(&self.power.average)
+      || is_present(&self.room)
+      || self.fans.iter().any(|fan| is_present(&fan.rpm))
   }
 
   /// The first column of a day.
@@ -99,7 +156,12 @@ impl Timeline {
   }
 
   /// The days up to and with `last`, also those without a summary.
-  pub fn daily(summaries: &[DailyCoolingSummary], count: u32, last: NaiveDate) -> Self {
+  pub fn daily(
+    summaries: &[DailyCoolingSummary],
+    fans: &[FanTrendSeries],
+    count: u32,
+    last: NaiveDate,
+  ) -> Self {
     let dates: Vec<_> = (0..u64::from(count))
       .rev()
       .filter_map(|back| last.checked_sub_days(Days::new(back)))
@@ -121,6 +183,27 @@ impl Timeline {
         range: days.iter().map(|day| temperature_range((*day)?)).collect(),
         ..Band::default()
       },
+      load: Load::Shares(days.iter().map(|day| load_shares((*day)?)).collect()),
+      power: Band {
+        average: read(|day| day.power.avg),
+        range: days
+          .iter()
+          .map(|day| day.and_then(|day| day.power.min.zip(day.power.max)))
+          .collect(),
+        ..Band::default()
+      },
+      fans: fans
+        .iter()
+        .map(|fan| {
+          let rpm = |date| fan.days.iter().find(|day| day.date == date);
+          Fan {
+            name: fan.source.clone(),
+            rpm: dates.iter().map(|date| Some(rpm(*date)?.rpm_avg)).collect(),
+          }
+        })
+        .collect(),
+      room: Vec::new(),
+      above_room: Vec::new(),
       idle: read(|day| day.idle.avg),
       coverage: read(|day| {
         Some((day.coverage_minutes as f32 / MINUTES_PER_DAY * 100.).min(100.))
@@ -149,6 +232,13 @@ fn temperature_range(day: &DailyCoolingSummary) -> Option<(f32, f32)> {
   minimum.zip(maximum)
 }
 
+fn load_shares(day: &DailyCoolingSummary) -> Option<[f32; 4]> {
+  let minutes =
+    [&day.idle, &day.low, &day.mid, &day.high].map(|band| band.sample_minutes as f32);
+  let total: f32 = minutes.iter().sum();
+  (total > 0.).then(|| minutes.map(|minutes| minutes / total * 100.))
+}
+
 /// The local start of a bucket of the archive.
 pub fn local_time(milliseconds: i64) -> NaiveDateTime {
   DateTime::from_timestamp_millis(milliseconds)
@@ -159,7 +249,10 @@ pub fn local_time(milliseconds: i64) -> NaiveDateTime {
 
 #[cfg(test)]
 mod tests {
-  use hardviz_persistence::cooling_rollup::{BandSummary, PowerSummary};
+  use hardviz_persistence::{
+    cooling_fan_rollup::FanDailySummary,
+    cooling_rollup::{BandSummary, PowerSummary},
+  };
 
   use super::*;
 
@@ -185,18 +278,48 @@ mod tests {
       power: PowerSummary::default(),
     };
     let days = [day(date("2026-12-27")), day(date("2026-12-29"))];
-    let timeline = Timeline::daily(&days, 3, date("2026-12-29"));
+    let fan = FanTrendSeries {
+      source: "Fan 1".into(),
+      days: vec![FanDailySummary {
+        date: date("2026-12-29"),
+        source: "Fan 1".into(),
+        rpm_avg: 900.,
+        rpm_max: 1_000,
+        rpm_min: 800,
+        sample_minutes: 720,
+      }],
+    };
+    let timeline = Timeline::daily(&days, &[fan], 3, date("2026-12-29"));
 
     assert_eq!(timeline.temperature.average, [Some(50.), None, Some(50.)]);
     let range = Some((35., 85.));
     assert_eq!(timeline.temperature.range, [range, None, range]);
     assert_eq!(timeline.idle, [Some(40.), None, Some(40.)]);
+    let shares = Some([75., 0., 0., 25.]);
+    assert_eq!(timeline.load, Load::Shares(vec![shares, None, shares]));
+    assert!(timeline.power.is_empty());
+    assert_eq!(timeline.fans[0].rpm, [None, None, Some(900.)]);
     assert_eq!(timeline.coverage, [Some(50.), None, Some(50.)]);
     assert_eq!(timeline.position(date("2026-12-28")), Some(1));
     assert_eq!(timeline.position(date("2026-12-30")), None);
     assert!(!timeline.is_empty());
-    let empty = Timeline::daily(&[], 3, date("2026-12-29"));
-    assert!(empty.is_empty() && empty.is_daily());
+    assert!(Timeline::daily(&[], &[], 3, date("2026-12-29")).is_empty());
+
+    // The fans are read for a window that can start a day before this one.
+    let old = FanTrendSeries {
+      source: "Fan 1".into(),
+      days: vec![FanDailySummary {
+        date: date("2026-12-26"),
+        source: "Fan 1".into(),
+        rpm_avg: 900.,
+        rpm_max: 1_000,
+        rpm_min: 800,
+        sample_minutes: 720,
+      }],
+    };
+    let timeline = Timeline::daily(&[], &[old], 3, date("2026-12-29"));
+    assert_eq!(timeline.fans.len(), 1);
+    assert!(timeline.is_empty());
   }
 
   #[test]

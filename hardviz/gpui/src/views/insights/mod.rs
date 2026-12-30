@@ -66,8 +66,8 @@ impl Insights {
     Self {
       tab: ViewState::get(cx).insights_tab,
       is_visible: false,
-      history: cx.new(|cx| HistoryView::new(live, inventory, window, cx)),
-      cooling: cx.new(CoolingView::new),
+      history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
+      cooling: cx.new(|cx| CoolingView::new(live, cx)),
     }
   }
 
