@@ -651,7 +651,7 @@ fn path_exists(path: &Path) -> bool {
   fs::symlink_metadata(path).is_ok()
 }
 
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
   let mut sidecar = path.as_os_str().to_os_string();
   sidecar.push(suffix);
   PathBuf::from(sidecar)

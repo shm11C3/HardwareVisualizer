@@ -24,11 +24,15 @@ use super::finalize::{
 };
 use super::publish::publish_without_replacing;
 use super::runtime::{NativeCancellation, NativeDatabase, OpenClaim, runtime_work};
-use super::selection::{read_metadata_row, selection_spill, sync_directory, sync_file};
+use super::selection::{
+  AuthorityPaths, AuthorityState, inspect_authority, observe_authority,
+  observe_authority_under, read_metadata_row, repair_authority_marker, selection_spill,
+  sidecar_path, sync_directory, sync_file,
+};
 use super::stored_text::datetime;
 use super::upgrade::apply_upgrade;
-use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod};
-use crate::database::native_schema::get_native_schema;
+use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
+use crate::database::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
 
 const BACKUP_TABLE: &str = "__hv_backup";
 /// The name of the copy while it is attached to the live instance.
@@ -431,7 +435,7 @@ pub(crate) fn exchange(
   require_no_wal(live)?;
   sync_file(live)?;
 
-  let previous = previous_path(live, label.created_at)?;
+  let previous = beside(live, "before-restore", label.created_at, ".duckdb")?;
   publish_without_replacing(live, &previous)
     .map_err(worker("keep the replaced database"))?;
   if let Err(error) = fs::rename(&staged.path, live) {
@@ -458,17 +462,82 @@ pub(crate) fn exchange(
   Ok(previous)
 }
 
-fn previous_path(live: &Path, at: DateTime<Utc>) -> Result<PathBuf, NativeDatabaseError> {
+pub(crate) fn set_aside(
+  paths: &AuthorityPaths,
+  at: DateTime<Utc>,
+) -> Result<PathBuf, BackupError> {
+  let live = &paths.native_database;
+  let claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
+  let facts = match &claim {
+    Some(claim) => observe_authority_under(paths, NATIVE_SCHEMA_VERSION, claim),
+    None => observe_authority(paths, NATIVE_SCHEMA_VERSION),
+  };
+  if inspect_authority(&facts) == AuthorityState::NativeSelected {
+    return Err(BackupError::HistoryUsable);
+  }
+
+  let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
+  fs::create_dir(&folder)?;
+  // The SQLite source goes first: alone, it would look like a history that was
+  // never converted. The marker goes last, so that until everything has moved the
+  // next start reports a problem instead of creating an empty history.
+  for file in [
+    paths.source_database.clone(),
+    sidecar_path(&paths.source_database, "-wal"),
+    sidecar_path(&paths.source_database, "-shm"),
+    live.clone(),
+    sidecar_path(live, ".wal"),
+    paths.marker.clone(),
+  ] {
+    let Some(name) = file.file_name() else {
+      continue;
+    };
+    match fs::rename(&file, folder.join(name)) {
+      Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+      _ => {}
+    }
+  }
+  Ok(folder)
+}
+
+/// An interruption after the old files have moved leaves an empty history, and one
+/// before the marker is written leaves the gap that every start repairs.
+pub(crate) fn restore_unopenable(
+  paths: &AuthorityPaths,
+  backup: &Path,
+  at: DateTime<Utc>,
+) -> Result<Restored, BackupError> {
+  let live = &paths.native_database;
+  // What a history without a SQLite source records.
+  let origin = Origin {
+    source_schema_sha256: String::new(),
+    source_rows: 0,
+  };
+  let staged = stage(backup, live, &origin)?;
+  let previous = set_aside(paths, at)?;
+  fs::rename(&staged.path, live)?;
+  repair_authority_marker(paths).map_err(|error| BackupError::Database(error.into()))?;
+  Ok(Restored {
+    contents: staged.contents,
+    previous,
+  })
+}
+
+/// `<name of live>-<what>-<time><extension>` in the folder of `live`.
+fn beside(
+  live: &Path,
+  what: &str,
+  at: DateTime<Utc>,
+  extension: &str,
+) -> Result<PathBuf, NativeDatabaseError> {
   let mut name = live
     .file_stem()
     .ok_or_else(|| NativeDatabaseError::Unavailable {
       path: live.to_owned(),
     })?
     .to_owned();
-  name.push(format!(
-    "-before-restore-{}.duckdb",
-    at.format("%Y%m%dT%H%M%S%3fZ")
-  ));
+  let time = at.format("%Y%m%dT%H%M%S%3fZ");
+  name.push(format!("-{what}-{time}{extension}"));
   Ok(live.with_file_name(name))
 }
 
