@@ -1,0 +1,17 @@
+{
+  "historyProblemTitle": "The history could not be opened",
+  "historyProblemEffect": "Current readings work as usual, but nothing is being recorded. Nothing has been deleted.",
+  "historyMayBeInUse": "Another app may be using the history file. Close it and try again. HardwareVisualizer restarts for that. If that does not help, you can start with an empty history. The old one is kept.",
+  "historyIsNewer": "A newer version of HardwareVisualizer has used this history. Install the newest version to open it.",
+  "goOnWithoutHistory": "Continue without history",
+  "startEmpty": "Start with an empty history…",
+  "setAsideFailed": "The files could not be moved. The history is as it was.",
+  "startEmptyTitle": "Start with an empty history?",
+  "startEmptyEffect": "HardwareVisualizer restarts and records into a new, empty history. What was recorded until now is no longer shown.",
+  "startEmptyKeeps": "The old history is not deleted. Its files move to a new folder in the data folder, named hv-database-unopened and the date.",
+  "startEmptyNow": "Start with an empty history",
+  "historySplitTitle": "A part of the history was moved",
+  "historySplitSteps": "Some files are in the first folder below and could not be moved back. Quit HardwareVisualizer and move them to the second folder before you start it again. Otherwise it may start with an empty history.",
+  "openSplitFolder": "Open the folder",
+  "showHistoryProblem": "What can I do?"
+}
