@@ -284,6 +284,24 @@ fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_version_can_be_copied_with_the_system(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Button", "Copy version");
+  let copied = app
+    .window
+    .read_from_clipboard()
+    .and_then(|item| item.text());
+  let expected = format!(
+    "HardwareVisualizer {} ({} {})",
+    env!("CARGO_PKG_VERSION"),
+    std::env::consts::OS,
+    std::env::consts::ARCH
+  );
+  assert_eq!(copied, Some(expected));
+}
+
+#[gpui::test]
 fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
   let folder = tempdir().unwrap();
   let file = json!({ "lineGraphColor": { "cpu": [1, 2, 3] } });

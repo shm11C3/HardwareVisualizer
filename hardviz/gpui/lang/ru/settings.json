@@ -152,6 +152,7 @@
   "setupFailed": "Установка не удалась.",
   "about": "О программе",
   "aboutUnfinished": "Незавершённая версия HardwareVisualizer 2. Некоторых функций 1.x пока нет.",
+  "copyVersion": "Копировать версию",
   "author": "Автор: {{name}}",
   "viewOnGitHub": "Посмотреть на GitHub",
   "latestVersion": "Проверить последнюю версию",

@@ -1,7 +1,10 @@
 //! Which app this is, and where to find out more.
 
 use gpui::{App, ClickEvent, Div, ParentElement, Styled, Window, div};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{
+  button::{Button, ButtonVariants},
+  clipboard::Clipboard,
+};
 
 use crate::{
   i18n::{Language, Text, language, message, t},
@@ -14,8 +17,26 @@ const REPOSITORY: &str = "https://github.com/shm11C3/HardwareVisualizer";
 pub fn facts(cx: &App) -> Div {
   div()
     .child(note(t(cx, Text::AboutUnfinished), cx).py_2())
-    .child(note(format!("{}: {VERSION}", t(cx, Text::Version)), cx))
+    .child(
+      div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(note(format!("{}: {VERSION}", t(cx, Text::Version)), cx))
+        .child(
+          Clipboard::new("copy-version")
+            .value(version())
+            .tooltip(t(cx, Text::CopyVersion))
+            .accessibility_label(t(cx, Text::CopyVersion)),
+        ),
+    )
     .child(note(message::author(cx, "shm11C3"), cx))
+}
+
+/// What a report of a problem has to say.
+fn version() -> String {
+  let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+  format!("HardwareVisualizer {VERSION} ({os} {arch})")
 }
 
 pub fn links(
