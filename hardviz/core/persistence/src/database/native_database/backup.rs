@@ -174,7 +174,8 @@ pub(crate) fn claim_if_present(
 }
 
 pub(crate) fn read(backup: &Path) -> Result<BackupContents, BackupError> {
-  let bytes = File::open(backup)?.metadata()?.len();
+  // Not from an open file: see `copy_file`.
+  let bytes = fs::metadata(backup)?.len();
   let spill = selection_spill().map_err(BackupError::Unreadable)?;
   let connection = open_database(backup, AccessMode::ReadOnly, spill.path())
     .map_err(BackupError::Unreadable)?;
@@ -288,11 +289,9 @@ pub(crate) fn stage(
   live: &Path,
   origin: &Origin,
 ) -> Result<StagedRestore, BackupError> {
-  let mut source = File::open(backup)?;
   let folder = runtime_work(live).map_err(|error| BackupError::Database(error.into()))?;
   let path = folder.path().join("restore.duckdb");
-  // Not `fs::copy`, which would also copy a read-only attribute.
-  let bytes = io::copy(&mut source, &mut File::create_new(&path)?)?;
+  let bytes = copy_file(backup, &path)?;
 
   let contents = {
     let connection =
@@ -310,6 +309,19 @@ pub(crate) fn stage(
     path,
     contents,
   })
+}
+
+/// The claim refuses the live database before it is opened here: on Linux and macOS,
+/// closing any handle to a file drops DuckDB's lock on it for the whole process.
+fn copy_file(backup: &Path, to: &Path) -> Result<u64, BackupError> {
+  // A missing file is not an unusable backup.
+  fs::metadata(backup)?;
+  let _claim = OpenClaim::acquire(backup).map_err(BackupError::Unreadable)?;
+  // Not `fs::copy`, which would also copy a read-only attribute.
+  Ok(io::copy(
+    &mut File::open(backup)?,
+    &mut File::create_new(to)?,
+  )?)
 }
 
 fn adopt(

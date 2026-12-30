@@ -128,6 +128,16 @@ fn schema(database: &Path) -> Vec<String> {
     .unwrap()
 }
 
+/// Whether a process holds a lock on `file`, which is what keeps others out.
+#[cfg(target_os = "linux")]
+fn is_locked(file: &Path) -> bool {
+  use std::os::unix::fs::MetadataExt;
+  let inode = format!(":{} ", std::fs::metadata(file).unwrap().ino());
+  std::fs::read_to_string("/proc/locks")
+    .unwrap()
+    .contains(&inode)
+}
+
 #[tokio::test]
 async fn a_backup_brings_the_history_back() {
   let data = tempfile::tempdir().unwrap();
@@ -312,6 +322,22 @@ async fn a_backup_brings_the_history_back() {
   assert!(
     matches!(refused, Err(BackupError::DestinationInUse)),
     "{refused:?}"
+  );
+
+  // --- The live history is not a backup, and choosing it leaves it locked. ---
+  let live = &paths.native_database;
+  #[cfg(target_os = "linux")]
+  assert!(is_locked(live));
+  let read = read_backup(live).await;
+  #[cfg(target_os = "linux")]
+  assert!(is_locked(live));
+  assert!(matches!(read, Err(BackupError::Unreadable(_))), "{read:?}");
+  let restored = restore_backup(live, now()).await;
+  #[cfg(target_os = "linux")]
+  assert!(is_locked(live));
+  assert!(
+    matches!(restored, Err(BackupError::Unreadable(_))),
+    "{restored:?}"
   );
 
   assert_eq!(files(), before);
