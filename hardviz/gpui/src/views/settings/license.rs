@@ -18,7 +18,10 @@ use crate::{
   folders,
   i18n::{Text, t},
   live::Loadable,
-  ui::parts::{card, load_failure, segmented, skeleton},
+  ui::{
+    label::label,
+    parts::{card, load_failure, segmented, skeleton},
+  },
 };
 
 const APPLICATION: &str = include_str!("../../../../../LICENSE");
@@ -142,7 +145,7 @@ impl Render for LicensePage {
                 div()
                   .h(px(20.))
                   .whitespace_nowrap()
-                  .child(lines[index].clone())
+                  .child(label(lines[index].clone()))
               })
               .collect::<Vec<_>>()
           },
