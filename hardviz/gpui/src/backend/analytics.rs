@@ -170,14 +170,19 @@ fn preferences(values: &Values) -> PreferenceFacts {
       core.environmental_sensors.switchbot_meter_enabled,
     ),
     (Feature::BurnInShift, values.burn_in_shift),
+    (
+      Feature::BackgroundImage,
+      values.selected_background_img.is_some(),
+    ),
   ];
   PreferenceFacts {
     features_on: features
       .into_iter()
       .filter_map(|(feature, is_on)| is_on.then_some(feature))
       .collect(),
-    // This app has one of each.
+    // This app has only this one.
     navigation: Navigation::Grouped,
+    // `follow_view` replaces it.
     performance_view: PerformanceView::Panels,
   }
 }
@@ -282,7 +287,20 @@ impl Analytics {
   }
 
   pub fn follow(&self, values: &Values) {
-    *lock_unpoisoned(&self.facts.preferences) = preferences(values);
+    let mut current = lock_unpoisoned(&self.facts.preferences);
+    *current = PreferenceFacts {
+      performance_view: current.performance_view,
+      ..preferences(values)
+    };
+  }
+
+  pub fn follow_view(&self, view: PerformanceView) {
+    lock_unpoisoned(&self.facts.preferences).performance_view = view;
+  }
+
+  #[cfg(test)]
+  pub fn performance_view(&self) -> PerformanceView {
+    lock_unpoisoned(&self.facts.preferences).performance_view
   }
 
   pub fn decide(
@@ -397,5 +415,10 @@ mod tests {
     let features = preferences(&values).features_on;
     assert!(features.contains(&Feature::BurnInShift));
     assert!(!features.contains(&Feature::HardwareArchive));
+    assert!(!features.contains(&Feature::BackgroundImage));
+
+    values.selected_background_img = Some("an id".to_owned());
+    let features = preferences(&values).features_on;
+    assert!(features.contains(&Feature::BackgroundImage));
   }
 }
