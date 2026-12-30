@@ -12,7 +12,10 @@ use gpui::{
   Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
-use crate::theme::Palette;
+use crate::{
+  settings::{LineStyle, Settings},
+  theme::Palette,
+};
 
 const LEFT_GUTTER: f32 = 40.;
 const BOTTOM_GUTTER: f32 = 20.;
@@ -42,8 +45,8 @@ impl Series {
     }
   }
 
-  pub fn area(mut self) -> Self {
-    self.area = true;
+  pub fn filled(mut self, is_filled: bool) -> Self {
+    self.area = is_filled;
     self
   }
 
@@ -337,6 +340,7 @@ impl Chart {
 
   fn draw(&self, plot: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let palette = Palette::get(cx);
+    let style = Settings::get(cx).values().line_graph_type;
     let count = self.count();
     let span = self.span.unwrap_or(Span::all(count));
     let across = |fraction: f32| plot.left() + plot.size.width * fraction;
@@ -372,7 +376,7 @@ impl Chart {
           window.paint_quad(fill(area, palette.foreground.opacity(0.12)));
         }
         for series in &self.series {
-          paint_series(series, plot, &x, &y, window);
+          paint_series(series, plot, &x, &y, style, window);
         }
         for index in &self.marks {
           let mut line = PathBuilder::stroke(px(1.5)).dash_array(&[px(4.), px(3.)]);
@@ -453,6 +457,7 @@ fn paint_series(
   plot: Bounds<Pixels>,
   x: &impl Fn(usize) -> Pixels,
   y: &impl Fn(f32) -> Pixels,
+  style: LineStyle,
   window: &mut Window,
 ) {
   for run in runs(&series.band) {
@@ -467,9 +472,9 @@ fn paint_series(
       .collect();
     let mut area = PathBuilder::fill();
     area.move_to(upper[0]);
-    trace(&mut area, &upper);
+    trace(&mut area, &upper, style);
     area.line_to(lower[0]);
-    trace(&mut area, &lower);
+    trace(&mut area, &lower, style);
     area.close();
     if let Ok(path) = area.build() {
       window.paint_path(path, series.color.opacity(BAND_OPACITY));
@@ -489,7 +494,7 @@ fn paint_series(
       let mut area = PathBuilder::fill();
       area.move_to(point(points[0].x, plot.bottom()));
       area.line_to(points[0]);
-      trace(&mut area, &points);
+      trace(&mut area, &points, style);
       area.line_to(point(points[points.len() - 1].x, plot.bottom()));
       area.close();
       if let Ok(path) = area.build() {
@@ -498,7 +503,7 @@ fn paint_series(
     }
     let mut line = PathBuilder::stroke(px(2.));
     line.move_to(points[0]);
-    trace(&mut line, &points);
+    trace(&mut line, &points, style);
     if let Ok(path) = line.build() {
       window.paint_path(path, series.color);
     }
@@ -526,9 +531,29 @@ fn runs<T: Copy>(values: &[Option<T>]) -> Vec<Vec<(usize, T)>> {
   runs
 }
 
-/// Continue a path through `points` with the monotone cubic the existing charts
-/// use. The path must already be at the first point.
-fn trace(path: &mut PathBuilder, points: &[Point<Pixels>]) {
+/// Continue a path through `points`. The path must already be at the first point.
+fn trace(path: &mut PathBuilder, points: &[Point<Pixels>], style: LineStyle) {
+  match style {
+    LineStyle::Curved => trace_curve(path, points),
+    LineStyle::Steps => {
+      for pair in points.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let middle = from.x + (to.x - from.x) / 2.;
+        path.line_to(point(middle, from.y));
+        path.line_to(point(middle, to.y));
+        path.line_to(to);
+      }
+    }
+    LineStyle::Straight => {
+      for to in points.iter().skip(1) {
+        path.line_to(*to);
+      }
+    }
+  }
+}
+
+/// The monotone cubic of 1.x.
+fn trace_curve(path: &mut PathBuilder, points: &[Point<Pixels>]) {
   let slopes = tangents(
     &points
       .iter()
@@ -617,6 +642,7 @@ pub struct Sparkline {
 
 impl RenderOnce for Sparkline {
   fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    let style = Settings::get(cx).values().line_graph_type;
     let baseline = Palette::get(cx).muted_foreground.opacity(0.2);
     canvas(
       |_, _, _| (),
@@ -639,6 +665,7 @@ impl RenderOnce for Sparkline {
             plot,
             &|index| plot.left() + plot.size.width * self.span.fraction(index, count),
             &|value| plot.bottom() - plot.size.height * (value / 100.).clamp(0., 1.),
+            style,
             window,
           );
         });

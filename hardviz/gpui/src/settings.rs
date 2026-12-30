@@ -82,6 +82,149 @@ impl TemperatureUnit {
   }
 }
 
+/// In percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageOpacity(pub u8);
+
+impl Default for ImageOpacity {
+  fn default() -> Self {
+    Self(50)
+  }
+}
+
+/// The three loads that are drawn as lines in every part of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Load {
+  #[serde(alias = "CPU")]
+  Cpu,
+  Memory,
+  #[serde(alias = "GPU")]
+  Gpu,
+}
+
+impl Load {
+  pub const ALL: [Self; 3] = [Self::Cpu, Self::Memory, Self::Gpu];
+
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::Cpu => "CPU",
+      Self::Memory => "RAM",
+      Self::Gpu => "GPU",
+    }
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PowerPart {
+  Cpu,
+  Gpu,
+  /// The neural engine of Apple Silicon.
+  Ane,
+  Package,
+}
+
+/// The lines a graph draws. The legend shows and hides them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Lines<T>(Vec<T>);
+
+impl<T: PartialEq> Lines<T> {
+  pub fn contains(&self, line: &T) -> bool {
+    self.0.contains(line)
+  }
+
+  pub fn toggle(&mut self, line: T) {
+    if self.contains(&line) {
+      self.0.retain(|shown| *shown != line);
+    } else {
+      self.0.push(line);
+    }
+  }
+}
+
+impl Default for Lines<Load> {
+  fn default() -> Self {
+    Self(Load::ALL.into())
+  }
+}
+
+impl Default for Lines<PowerPart> {
+  fn default() -> Self {
+    Self(vec![PowerPart::Cpu, PowerPart::Gpu, PowerPart::Package])
+  }
+}
+
+/// How a line gets from one reading to the next. The fourth style of 1.x drew a
+/// short peak too low, so it reads as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineStyle {
+  #[default]
+  #[serde(rename = "default")]
+  Curved,
+  #[serde(rename = "step")]
+  Steps,
+  #[serde(rename = "linear")]
+  Straight,
+}
+
+impl LineStyle {
+  pub const ALL: [Self; 3] = [Self::Curved, Self::Steps, Self::Straight];
+
+  pub fn label(self) -> Text {
+    match self {
+      Self::Curved => Text::LineCurved,
+      Self::Steps => Text::LineSteps,
+      Self::Straight => Text::LineStraight,
+    }
+  }
+}
+
+/// The colors of the lines as red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphColors {
+  cpu: [u8; 3],
+  memory: [u8; 3],
+  gpu: [u8; 3],
+}
+
+impl Default for GraphColors {
+  /// 1.x saves these for everyone, so they mean that nothing was chosen.
+  fn default() -> Self {
+    Self {
+      cpu: [75, 192, 192],
+      memory: [255, 99, 132],
+      gpu: [255, 206, 86],
+    }
+  }
+}
+
+impl GraphColors {
+  fn get(&self, load: Load) -> [u8; 3] {
+    match load {
+      Load::Cpu => self.cpu,
+      Load::Memory => self.memory,
+      Load::Gpu => self.gpu,
+    }
+  }
+
+  /// `None` leaves the color to the theme.
+  pub fn chosen(&self, load: Load) -> Option<[u8; 3]> {
+    let color = self.get(load);
+    (color != Self::default().get(load)).then_some(color)
+  }
+
+  pub fn set(&mut self, load: Load, color: [u8; 3]) {
+    match load {
+      Load::Cpu => self.cpu = color,
+      Load::Memory => self.memory = color,
+      Load::Gpu => self.gpu = color,
+    }
+  }
+}
+
 /// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +245,11 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
+  /// The id of a picture in [`crate::pictures`].
+  #[serde(deserialize_with = "or_default")]
+  pub selected_background_img: Option<String>,
+  #[serde(deserialize_with = "or_default")]
+  pub background_img_opacity: ImageOpacity,
   #[serde(deserialize_with = "or_default")]
   pub burn_in_shift: bool,
   #[serde(deserialize_with = "or_default")]
@@ -109,6 +257,19 @@ pub struct Values {
   /// Moves only while nobody uses the window.
   #[serde(deserialize_with = "or_default")]
   pub burn_in_shift_idle_only: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_color: GraphColors,
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_fill: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_type: LineStyle,
+  /// Every load in the same graph, or a graph for each.
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_mix: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub display_targets: Lines<Load>,
+  #[serde(deserialize_with = "or_default")]
+  pub power_display_targets: Lines<PowerPart>,
   #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
@@ -160,9 +321,17 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
+      selected_background_img: None,
+      background_img_opacity: ImageOpacity::default(),
       burn_in_shift: false,
       burn_in_shift_preset: Strength::default(),
       burn_in_shift_idle_only: true,
+      line_graph_color: GraphColors::default(),
+      line_graph_fill: true,
+      line_graph_type: LineStyle::default(),
+      line_graph_mix: true,
+      display_targets: Lines::default(),
+      power_display_targets: Lines::default(),
       tray_widget: WidgetSettings::default(),
       core,
     }
@@ -327,6 +496,31 @@ mod tests {
   }
 
   #[test]
+  fn only_a_color_that_differs_from_the_one_of_1_x_was_chosen() {
+    let (_folder, path) = saved_by_1_x();
+    let mut colors = Settings::load(path).values.line_graph_color;
+    assert_eq!(
+      Load::ALL.map(|load| colors.chosen(load)),
+      [None, None, Some([10, 20, 30])]
+    );
+    colors.set(Load::Cpu, [1, 2, 3]);
+    assert_eq!(colors.chosen(Load::Cpu), Some([1, 2, 3]));
+  }
+
+  #[test]
+  fn the_lines_of_1_x_are_shown_and_can_be_changed() {
+    let (_folder, path) = saved_by_1_x();
+    let mut values = Settings::load(path).values;
+    assert_eq!(values.line_graph_type, LineStyle::Curved);
+    assert_eq!(values.display_targets, Lines(vec![Load::Cpu, Load::Gpu]));
+    let power = &mut values.power_display_targets;
+    assert_eq!(*power, Lines(vec![PowerPart::Cpu, PowerPart::Ane]));
+    power.toggle(PowerPart::Cpu);
+    power.toggle(PowerPart::Package);
+    assert_eq!(*power, Lines(vec![PowerPart::Ane, PowerPart::Package]));
+  }
+
+  #[test]
   fn the_storage_identity_survives_a_restart() {
     let (_folder, path) = settings_file();
     let first = Settings::load(path.clone()).storage_identity_key();
@@ -352,7 +546,10 @@ mod tests {
       "updateIntervalSecs": 2,
       "laterChoice": 1
     },
-    "lineGraphColor": { "cpu": [75, 192, 192] },
+    "lineGraphColor": { "cpu": [75, 192, 192], "gpu": [10, 20, 30] },
+    "lineGraphType": "basis",
+    "displayTargets": ["cpu", "gpu"],
+    "powerDisplayTargets": ["cpu", "ane"],
     "hardwareArchive": {
       "enabled": false,
       "scheduledDataDeletion": false,

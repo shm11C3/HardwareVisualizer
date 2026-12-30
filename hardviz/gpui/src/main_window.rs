@@ -1,6 +1,6 @@
 //! The main window, which comes and goes while the app keeps recording.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
@@ -92,9 +92,9 @@ pub fn start(
 /// may still be starting, so the icon gets a few seconds.
 fn stay_in_tray(cx: &mut App) {
   cx.set_quit_mode(QuitMode::Explicit);
-  let given_up = Instant::now() + Duration::from_secs(10);
+  let given_up = cx.background_executor().now() + Duration::from_secs(10);
   cx.spawn(async move |cx| {
-    while Instant::now() < given_up {
+    while cx.background_executor().now() < given_up {
       let is_reachable = cx.update(|cx| tray::is_reachable(cx)).await;
       #[cfg(windows)]
       let is_reachable = is_reachable && cx.update(tray::insist);
@@ -396,7 +396,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::views::tests::Interface;
+  use crate::views::tests::{Interface, launch};
 
   #[test]
   fn the_first_close_asks_and_later_ones_do_what_was_chosen() {
@@ -424,6 +424,21 @@ mod tests {
     assert!(!["", "0", "false", "on"].into_iter().any(is_truthy));
   }
 
+  /// The system started the app, and there is no icon to open the window from.
+  #[gpui::test]
+  fn a_window_that_no_icon_can_open_opens_by_itself(cx: &mut TestAppContext) {
+    let _runtime = launch(Settings::in_memory(), None, true, cx);
+    let wait = |steps: u32| {
+      for _ in 0..steps {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+      }
+      cx.windows().len()
+    };
+    assert_eq!(wait(19), 0);
+    assert_eq!(wait(1), 1);
+  }
+
   #[gpui::test]
   fn a_dismissed_question_keeps_the_window_and_saves_nothing(cx: &mut TestAppContext) {
     let mut app = Interface::open(cx);
@@ -437,7 +452,7 @@ mod tests {
   #[gpui::test]
   fn the_answer_is_saved_and_the_window_opens_again(cx: &mut TestAppContext) {
     let mut app = Interface::open(cx);
-    app.press("secondary-2");
+    app.activate("ColumnHeader", "Memory");
     app.window.update(ask);
     app.activate("Button", "Continue in background");
     assert!(!app.is_open());
@@ -447,6 +462,7 @@ mod tests {
       show(cx);
     });
     app.settle();
-    assert!(app.is_open());
+    let mut app = app.reopened();
+    assert!(app.get("ColumnHeader", "Memory").is("selected"));
   }
 }

@@ -37,6 +37,47 @@ use crate::{
 /// More steps than any screen has controls.
 const FOCUS_LIMIT: usize = 100;
 
+/// Lets every read finish and the app take what came of it.
+pub fn settle(runtime: &Runtime, cx: &TestAppContext) {
+  for _ in 0..8 {
+    runtime.block_on(async {
+      for _ in 0..32 {
+        yield_now().await;
+      }
+    });
+    cx.run_until_parked();
+  }
+}
+
+/// Starts the app on generated data, as the system does at sign-in or as a user does.
+pub fn launch(
+  settings: Settings,
+  folder: Option<&Path>,
+  by_system: bool,
+  cx: &mut TestAppContext,
+) -> Runtime {
+  let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+  let (backend, receiver) = Backend::demo(runtime.handle().clone());
+  let (_, requests) = unbounded_channel();
+  cx.update(|cx| {
+    crate::prepare(settings, cx);
+    ViewState::load(folder.map(|folder| folder.join("store.json")), cx);
+    cx.set_global(SharedBackend(Arc::new(backend)));
+    cx.observe_global::<Settings>(crate::follow_settings)
+      .detach();
+    crate::pictures::start(folder.map(Into::into), cx);
+    super::shell::bind_keys(cx);
+    // Whatever the system of this machine speaks.
+    Settings::update(cx, |values| {
+      values.language.get_or_insert(Language::En);
+    });
+    let live = cx.new(|cx| Live::new(receiver, cx));
+    main_window::start(live, by_system, None, requests, cx);
+  });
+  cx.run_until_parked();
+  runtime
+}
+
 pub struct Interface {
   pub window: VisualTestContext,
   /// Runs on this thread and only when asked to, so that a test sees every read
@@ -63,9 +104,10 @@ impl Node {
     }
   }
 
-  /// A disabled control offers no action.
+  /// A disabled control offers no action, but a button can keep the focus.
   pub fn is_enabled(&self) -> bool {
-    !self.aria["on_action"].is_null()
+    let actions = self.aria["on_action"].as_array();
+    actions.is_some_and(|actions| actions.iter().any(|action| action != "Focus"))
   }
 }
 
@@ -86,24 +128,11 @@ impl Interface {
     folder: Option<&Path>,
     cx: &mut TestAppContext,
   ) -> Self {
-    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
-    let (backend, receiver) = Backend::demo(runtime.handle().clone());
-    let (_, requests) = unbounded_channel();
-    cx.update(|cx| {
-      crate::prepare(settings, cx);
-      ViewState::load(folder.map(|folder| folder.join("store.json")), cx);
-      cx.set_global(SharedBackend(Arc::new(backend)));
-      cx.observe_global::<Settings>(crate::follow_settings)
-        .detach();
-      super::shell::bind_keys(cx);
-      // Whatever the system of this machine speaks.
-      Settings::update(cx, |values| {
-        values.language.get_or_insert(Language::En);
-      });
-      let live = cx.new(|cx| Live::new(receiver, cx));
-      main_window::start(live, false, None, requests, cx);
-    });
-    cx.run_until_parked();
+    let runtime = launch(settings, folder, false, cx);
+    Self::of(runtime, cx)
+  }
+
+  fn of(runtime: Runtime, cx: &TestAppContext) -> Self {
     let window = cx.windows()[0];
     let mut window = VisualTestContext::from_window(window, cx);
     window.simulate_accessibility_activation();
@@ -112,16 +141,13 @@ impl Interface {
     interface
   }
 
-  /// Lets every read finish and the window draw what came of it.
+  /// Goes on in the window that was opened after this one.
+  pub fn reopened(self) -> Self {
+    Self::of(self.runtime, &self.window)
+  }
+
   pub fn settle(&mut self) {
-    for _ in 0..8 {
-      self.runtime.block_on(async {
-        for _ in 0..32 {
-          yield_now().await;
-        }
-      });
-      self.window.run_until_parked();
-    }
+    settle(&self.runtime, &self.window);
   }
 
   /// Lets work that takes a while go on, such as one that the demo imitates.

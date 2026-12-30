@@ -15,6 +15,7 @@ use crate::{
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
+  pictures,
   settings::Settings,
   theme::{self, Palette},
   ui::{
@@ -420,6 +421,7 @@ impl Render for Shell {
       .bg(palette.background)
       .text_color(palette.foreground)
       .children(theme::backdrop(cx))
+      .children(pictures::background(cx))
       .child(
         canvas(
           |_, _, _| (),

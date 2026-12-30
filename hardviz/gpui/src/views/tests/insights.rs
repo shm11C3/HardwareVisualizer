@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use tempfile::tempdir;
 
 use super::*;
 
@@ -20,6 +21,15 @@ fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppCo
   app.activate("Button", "Back to latest");
   assert!(app.get("Tab", "24h").is("selected"));
   assert_eq!(app.find("Button", "Back to latest"), None);
+}
+
+#[gpui::test]
+fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.get("Status", "No sustained rise above the baseline (+1.5°C).");
+  app.get("Image", "Daily CPU temperature");
 }
 
 #[gpui::test]
@@ -76,4 +86,21 @@ fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
   app.activate("Button", "Delete this record");
   app.activate("Button", "Delete");
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn the_next_start_opens_the_same_tab_and_period(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-3");
+  app.activate("Tab", "7d");
+  app.activate("Tab", "Cooling");
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Cooling").is("selected"));
+  app.activate("Tab", "History");
+  assert!(app.get("Tab", "7d").is("selected"));
 }
