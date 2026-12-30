@@ -13,6 +13,7 @@ use gpui_component::{
 
 use super::explained_row;
 use crate::{
+  backend::Backend,
   i18n::{Text, language, message, t},
   settings::{Settings, Values},
   ui::parts::note,
@@ -65,6 +66,7 @@ impl Kept {
       }
       (Self::StorageHealth, None) => {}
     });
+    Backend::get(cx).follow(&Settings::get(cx).values().core);
   }
 
   fn consequence(self, days: Option<u32>, cx: &App) -> String {

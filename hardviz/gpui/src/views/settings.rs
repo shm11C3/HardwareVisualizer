@@ -35,7 +35,6 @@ use crate::{
 };
 
 pub struct SettingsView {
-  /// Made once, so that the period from 1.x can be chosen again after another.
   retention: Entity<Retention>,
   storage_health_retention: Entity<Retention>,
   /// Whether closing to the tray is possible on this desktop.
