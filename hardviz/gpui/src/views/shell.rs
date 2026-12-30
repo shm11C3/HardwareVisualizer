@@ -2,7 +2,7 @@
 
 use gpui::{
   App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, ParentElement,
-  Render, Role, Styled, Window, WindowVisibility, actions, div, prelude::*, px,
+  Render, Role, Styled, Window, WindowVisibility, actions, canvas, div, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use serde::{Deserialize, Serialize};
@@ -12,8 +12,10 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
+  burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
+  settings::Settings,
   theme::{self, Palette},
   ui::{
     icon::{Icon, icon},
@@ -77,6 +79,7 @@ pub struct Shell {
   specifications: Entity<Specifications>,
   insights: Entity<Insights>,
   settings: Entity<SettingsView>,
+  burn_in: Entity<BurnInShift>,
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -105,6 +108,8 @@ impl Shell {
     let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
     let insights = cx.new(|cx| Insights::new(live.clone(), window, cx));
     let settings = cx.new(|cx| SettingsView::new(live.clone(), window, cx));
+    let burn_in = BurnInShift::new(cx);
+    cx.observe(&burn_in, |_, _, cx| cx.notify()).detach();
     let focus = cx.focus_handle();
     focus.focus(window, cx);
 
@@ -132,6 +137,7 @@ impl Shell {
       specifications,
       insights,
       settings,
+      burn_in,
     };
     shell.sync_visibility(window, cx);
     shell
@@ -299,7 +305,7 @@ fn elevation_notice(cx: &App) -> Option<impl IntoElement> {
     button::{Button, ButtonVariants},
   };
 
-  use crate::{elevation, settings::Settings};
+  use crate::elevation;
 
   if !elevation::has_notice(cx) {
     return None;
@@ -370,6 +376,28 @@ impl Render for Shell {
       Screen::Insights => self.insights.clone().into_any_element(),
       Screen::Settings => self.settings.clone().into_any_element(),
     };
+    let margin = burn_in::margin(Settings::get(cx).values(), window.viewport_size());
+    let shift = self.burn_in.read(cx).offset(margin, window, cx);
+    let margin = px(margin);
+    let burn_in = self.burn_in.clone();
+    let content = div()
+      .absolute()
+      .left(margin + shift.x)
+      .right(margin - shift.x)
+      .top(margin + shift.y)
+      .bottom(margin - shift.y)
+      .flex()
+      .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .flex_1()
+          .min_w_0()
+          .h_full()
+          .children((!is_bare).then(|| elevation_notice(cx)).flatten())
+          .child(div().flex_1().min_h_0().child(screen)),
+      );
     div()
       .id("shell")
       .track_focus(&self.focus)
@@ -386,22 +414,20 @@ impl Render for Shell {
         this.show(Screen::Settings, window, cx)
       }))
       .relative()
-      .flex()
       .size_full()
+      .overflow_hidden()
       .bg(palette.background)
       .text_color(palette.foreground)
       .children(theme::backdrop(cx))
-      .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
       .child(
-        div()
-          .flex()
-          .flex_col()
-          .flex_1()
-          .min_w_0()
-          .h_full()
-          .children((!is_bare).then(|| elevation_notice(cx)).flatten())
-          .child(div().flex_1().min_h_0().child(screen)),
+        canvas(
+          |_, _, _| (),
+          move |_, (), window, _| BurnInShift::watch_pointer(&burn_in, window),
+        )
+        .absolute()
+        .size_full(),
       )
+      .child(content)
   }
 }
 
