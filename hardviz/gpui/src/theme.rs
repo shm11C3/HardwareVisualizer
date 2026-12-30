@@ -1,12 +1,18 @@
 //! Colors of the existing UI, converted from the CSS tokens in
 //! `hardviz/frontend/src/index.css`.
 
-use std::rc::Rc;
+mod backdrop;
 
-use gpui::{App, Global, Hsla, WindowAppearance, rgba};
+use std::{rc::Rc, sync::Arc};
+
+use gpui::{
+  App, Global, Hsla, IntoElement, ObjectFit, RenderImage, Styled, StyledImage,
+  WindowAppearance, img, rgba,
+};
 use gpui_component::{Theme, ThemeMode, ThemeSet};
 use serde_json::json;
 
+use self::backdrop::{Gradient, Layer};
 use crate::settings::{Settings, ThemeChoice};
 
 /// Card radius of the existing UI (`rounded-2xl` under `--radius: 1rem`).
@@ -15,7 +21,10 @@ pub const CARD_RADIUS: f32 = 16.;
 /// One theme, as `0xRRGGBBAA`.
 struct Tokens {
   dark: bool,
+  /// Behind text and in small windows. The middle of `backdrop`, if there is one.
   background: u32,
+  /// Drawn over `background` in the main window.
+  backdrop: &'static [Layer],
   foreground: u32,
   card: u32,
   popover: u32,
@@ -41,6 +50,7 @@ struct Tokens {
 const LIGHT: Tokens = Tokens {
   dark: false,
   background: 0xe4e4e7ff,
+  backdrop: &[],
   foreground: 0x020817ff,
   card: 0xd4d4d8ff,
   popover: 0xffffffff,
@@ -65,6 +75,7 @@ const LIGHT: Tokens = Tokens {
 const DARK: Tokens = Tokens {
   dark: true,
   background: 0x101828ff,
+  backdrop: &[],
   foreground: 0xf8fafcff,
   card: 0x020618cc,
   popover: 0x020817ff,
@@ -101,6 +112,170 @@ const DARK_PLUS: Tokens = Tokens {
   gauge_face: 0x00000099,
   storage: 0x7abdffff,
   process: 0xe7aaf5ff,
+  ..DARK
+};
+
+const SKY: Tokens = Tokens {
+  background: 0xcbeafbff,
+  foreground: 0x003850ff,
+  card: 0xbeddedcc,
+  popover: 0xb4d3e3ff,
+  primary: 0x0092bdff,
+  primary_foreground: 0xe8f0f4ff,
+  secondary: 0x87c8e8ff,
+  muted: 0xbbd2deff,
+  muted_foreground: 0x304c59ff,
+  accent: 0x4aadc9ff,
+  border: 0x95b3c3ff,
+  input: 0x526771ff,
+  gauge_face: 0xcbeafb80,
+  storage: 0x25afd2ff,
+  process: 0x00aab5ff,
+  ..LIGHT
+};
+
+const GROVE: Tokens = Tokens {
+  background: 0xc8e1c6ff,
+  backdrop: &[Layer {
+    gradient: Gradient::Diagonal,
+    stops: &[(0., 0xd7ebdaff), (1., 0xbad8b3ff)],
+  }],
+  foreground: 0x0d2814ff,
+  card: 0xc1e1c6cc,
+  popover: 0xb8d8bdff,
+  primary: 0x499537ff,
+  secondary: 0xa3c9aaff,
+  muted: 0xbcd6c0ff,
+  accent: 0x75b168ff,
+  border: 0x98b79eff,
+  input: 0x57685aff,
+  gauge_face: 0xd7ebda80,
+  ..LIGHT
+};
+
+const SUNSET: Tokens = Tokens {
+  background: 0xff9d74ff,
+  backdrop: &[Layer {
+    gradient: Gradient::Diagonal,
+    stops: &[(0., 0xffd083ff), (0.4, 0xff966aff), (1., 0xff8386ff)],
+  }],
+  foreground: 0x361713ff,
+  card: 0xf6cdbfcc,
+  popover: 0xecc4b6ff,
+  primary: 0xe85a48ff,
+  primary_foreground: 0xfff6f6ff,
+  secondary: 0xebad97ff,
+  muted: 0xecc4b6ff,
+  // The CSS value #785c52 has a contrast of only 2.6 on the backdrop.
+  muted_foreground: 0x4f362eff,
+  accent: 0xec785bff,
+  border: 0xd5ada0ff,
+  input: 0x785c52ff,
+  danger: 0x991b1bff,
+  gauge_face: 0xffd08380,
+  ..LIGHT
+};
+
+const NEBULA: Tokens = Tokens {
+  background: 0x17151aff,
+  backdrop: &[
+    Layer {
+      gradient: Gradient::Diagonal,
+      stops: &[(0., 0x060509ff), (1., 0x1f1820ff)],
+    },
+    Layer {
+      gradient: Gradient::Circle(0.55, 0.15),
+      stops: &[(0., 0x00838866), (0.8, 0x00838800)],
+    },
+    Layer {
+      gradient: Gradient::Circle(0.65, 0.85),
+      stops: &[(0., 0x7e206699), (0.8, 0x7e206600)],
+    },
+    Layer {
+      gradient: Gradient::Circle(0.4, 0.75),
+      stops: &[(0., 0x00719280), (0.75, 0x00719200)],
+    },
+    Layer {
+      gradient: Gradient::Circle(0.8, 0.4),
+      stops: &[(0., 0x7e3179a6), (0.7, 0x7e317900)],
+    },
+    Layer {
+      gradient: Gradient::Circle(0.2, 0.3),
+      stops: &[(0., 0x432b66b2), (0.6, 0x432b6600)],
+    },
+  ],
+  foreground: 0xdfdde4ff,
+  card: 0x1a1220b2,
+  popover: 0x251d32cc,
+  primary: 0x994caaff,
+  primary_foreground: 0xf9f7feff,
+  secondary: 0x553b68ff,
+  muted: 0x322843ff,
+  muted_foreground: 0xbfbbc9ff,
+  accent: 0x2f3b97ff,
+  border: 0x241e2eff,
+  input: 0x6f3bb2ff,
+  gauge_face: 0x17151a80,
+  ..DARK
+};
+
+const ORBIT: Tokens = Tokens {
+  background: 0xd4d9e1ff,
+  backdrop: &[Layer {
+    gradient: Gradient::Diagonal,
+    stops: &[(0., 0xe1e5ebff), (1., 0xc8ced8ff)],
+  }],
+  foreground: 0x1f2227ff,
+  card: 0xd2d8e2cc,
+  popover: 0xc8ced8ff,
+  primary: 0x6f819fff,
+  secondary: 0xb6becbff,
+  muted: 0xc8ced8ff,
+  accent: 0x909fb8ff,
+  border: 0xa7aebbff,
+  input: 0x606369ff,
+  gauge_face: 0xe1e5eb80,
+  ..LIGHT
+};
+
+const CAPPUCCINO: Tokens = Tokens {
+  background: 0xeae5ddff,
+  backdrop: &[Layer {
+    gradient: Gradient::Diagonal,
+    stops: &[(0., 0xf1eee7ff), (1., 0xe3ddd3ff)],
+  }],
+  foreground: 0x322d22ff,
+  card: 0xebe4d6cc,
+  popover: 0xe3ddd3ff,
+  primary: 0xa38a6eff,
+  secondary: 0xd7cdb8ff,
+  muted: 0xddd7c9ff,
+  accent: 0xbfaa93ff,
+  border: 0xc4bdb0ff,
+  input: 0x67635aff,
+  gauge_face: 0xf1eee780,
+  ..LIGHT
+};
+
+const ESPRESSO: Tokens = Tokens {
+  background: 0x2c1e16ff,
+  backdrop: &[Layer {
+    gradient: Gradient::Diagonal,
+    stops: &[(0., 0x3a2a1fff), (1., 0x1e130eff)],
+  }],
+  foreground: 0xf4ede8ff,
+  card: 0x45372ecc,
+  popover: 0x291f18ff,
+  primary: 0xddb499ff,
+  secondary: 0x4b3526ff,
+  muted: 0x312620ff,
+  // The CSS value #94a3b8 has a contrast of only 4.5 on this card color.
+  muted_foreground: 0xc4b5a8ff,
+  accent: 0x6b4e3aff,
+  border: 0x45372eff,
+  input: 0x978d87ff,
+  danger: 0xfca5a5ff,
+  gauge_face: 0x3a2a1f80,
   ..DARK
 };
 
@@ -146,6 +321,26 @@ pub struct Palette {
 
 impl Global for Palette {}
 
+/// The picture of [`Tokens::backdrop`].
+struct Backdrop {
+  layers: &'static [Layer],
+  picture: Option<Arc<RenderImage>>,
+}
+
+impl Global for Backdrop {}
+
+/// Fills the main window, under everything else in it.
+pub fn backdrop(cx: &App) -> Option<impl IntoElement + use<>> {
+  let picture = cx.global::<Backdrop>().picture.clone()?;
+  Some(
+    img(picture)
+      .absolute()
+      .inset_0()
+      .size_full()
+      .object_fit(ObjectFit::Fill),
+  )
+}
+
 impl From<&Tokens> for Palette {
   fn from(tokens: &Tokens) -> Self {
     Self {
@@ -179,6 +374,13 @@ fn resolve(choice: ThemeChoice, os: WindowAppearance) -> &'static Tokens {
     ThemeChoice::Light => &LIGHT,
     ThemeChoice::Dark => &DARK,
     ThemeChoice::DarkPlus => &DARK_PLUS,
+    ThemeChoice::Sky => &SKY,
+    ThemeChoice::Grove => &GROVE,
+    ThemeChoice::Sunset => &SUNSET,
+    ThemeChoice::Nebula => &NEBULA,
+    ThemeChoice::Orbit => &ORBIT,
+    ThemeChoice::Cappuccino => &CAPPUCCINO,
+    ThemeChoice::Espresso => &ESPRESSO,
     ThemeChoice::System => match os {
       WindowAppearance::Dark | WindowAppearance::VibrantDark => &DARK,
       WindowAppearance::Light | WindowAppearance::VibrantLight => &LIGHT,
@@ -190,6 +392,7 @@ fn resolve(choice: ThemeChoice, os: WindowAppearance) -> &'static Tokens {
 pub fn apply(cx: &mut App) {
   let tokens = resolve(Settings::get(cx).values().theme, cx.window_appearance());
   cx.set_global(Palette::from(tokens));
+  paint_backdrop(tokens.backdrop, cx);
 
   let mode = if tokens.dark {
     ThemeMode::Dark
@@ -210,6 +413,22 @@ pub fn apply(cx: &mut App) {
   });
   Theme::change(mode, None, cx);
   cx.refresh_windows();
+}
+
+/// Every changed setting applies the theme again, mostly the same one.
+fn paint_backdrop(layers: &'static [Layer], cx: &mut App) {
+  let previous = cx.try_global::<Backdrop>();
+  if previous.is_some_and(|previous| std::ptr::eq(previous.layers, layers)) {
+    return;
+  }
+  let previous = previous.and_then(|previous| previous.picture.clone());
+  cx.set_global(Backdrop {
+    layers,
+    picture: backdrop::paint(layers),
+  });
+  if let Some(previous) = previous {
+    cx.drop_image(previous, None);
+  }
 }
 
 fn component_theme(tokens: &Tokens) -> serde_json::Value {
@@ -253,7 +472,8 @@ mod tests {
 
   #[test]
   fn every_component_theme_parses() {
-    for tokens in [&LIGHT, &DARK, &DARK_PLUS] {
+    for choice in ThemeChoice::ALL {
+      let tokens = resolve(choice, WindowAppearance::Dark);
       let set: ThemeSet = serde_json::from_value(component_theme(tokens)).unwrap();
       assert_eq!(set.themes.len(), 1);
     }
