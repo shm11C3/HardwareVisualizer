@@ -324,6 +324,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    cx.observe_global::<Settings>(follow_settings).detach();
     #[cfg(windows)]
     elevation::check(cx);
     shell::bind_keys(cx);
@@ -334,6 +335,16 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();
+}
+
+/// Applies what a setting changes outside the screens, so that a screen only has to
+/// save it. Runs before the next frame. After a change that could not be saved, the
+/// values are the old ones.
+fn follow_settings(cx: &mut App) {
+  let settings = Settings::get(cx);
+  gpui_component::set_locale(settings.language().code());
+  Backend::get(cx).follow(&settings.values().core);
+  theme::apply(cx);
 }
 
 fn show_problem(

@@ -387,7 +387,6 @@ impl Render for SettingsView {
         .and_then(|i| Language::ALL.get(i))
         .copied();
       Settings::update(cx, |values| values.language = chosen);
-      gpui_component::set_locale(Settings::get(cx).language().code());
     });
 
     let theme = segmented(
@@ -397,7 +396,6 @@ impl Render for SettingsView {
       |index, _, cx| {
         if let Some(choice) = ThemeChoice::ALL.get(*index) {
           Settings::update(cx, |values| values.theme = *choice);
-          crate::theme::apply(cx);
         }
       },
     );
@@ -463,8 +461,6 @@ impl Render for SettingsView {
         Settings::update(cx, |values| {
           values.core.hardware_archive.enabled = enabled;
         });
-        // What was saved, which is the old value when saving failed.
-        Backend::get(cx).follow(&Settings::get(cx).values().core);
       });
 
     let tray_widget_rows =
