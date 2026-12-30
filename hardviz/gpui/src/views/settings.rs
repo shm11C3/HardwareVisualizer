@@ -633,12 +633,7 @@ impl Render for SettingsView {
       .child(
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
-          .child(row(Text::ColorMode, None, theme, cx))
-          .child(self.background.clone())
-          .child(self.transparency.clone())
           .child(row(Text::TemperatureUnit, None, unit, cx))
-          .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
-          .children(burn_in_rows)
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
           .children(autostart_problem)
           .children(self.elevation_row(cx))
@@ -656,9 +651,17 @@ impl Render for SettingsView {
           ))
           .children(tray_widget_rows),
       )
-      .child(section(Text::Graphs, cx).child(self.graphs.clone()))
       .child(
-        section(Text::Insights, cx)
+        section(Text::Appearance, cx)
+          .child(row(Text::ColorMode, None, theme, cx))
+          .child(self.background.clone())
+          .child(self.transparency.clone())
+          .child(self.graphs.clone())
+          .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
+          .children(burn_in_rows),
+      )
+      .child(
+        section(Text::History, cx)
           .child(row(
             Text::RecordHistory,
             Some(Text::RecordHistoryHint),
@@ -667,12 +670,12 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
-          .children(self.room_sensor.clone())
           .child(self.old_copy.clone()),
       )
       .child(
         section(Text::Sensors, cx)
           .child(self.sensors.clone())
+          .children(self.room_sensor.clone())
           .child(row(
             Text::ShowGpuUsageSource,
             Some(Text::ShowGpuUsageSourceHint),
