@@ -5,7 +5,7 @@
 # msi          the upgrade a user starts, with PawnIO files from an older release
 # msi-updater  the upgrade the updater of 1.x starts
 # nsis         the same for setup.exe
-# msi-fresh    no 1.x, with the PawnIO option of the MSI
+# msi-fresh    no 1.x, with the PawnIO option of the MSI, and a SQLite history
 param(
   [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'msi-fresh')][string]$Kind,
   # Folders with one MSI and one setup.exe each.
@@ -117,6 +117,22 @@ if ($Kind -eq 'msi-fresh') {
   $result = Install msiexec "/i `"$newPackage`" /qn /norestart EXTERNAL_COMPONENT_PAWNIO=1 $log\new.log`""
   Assert 'the MSI installs' ($result -in 'exit 0', 'exit 3010') $result
   Test-PawnIo
+
+  # WinGet can skip the last 1.x, which converts the history from SQLite.
+  [void](New-Item -ItemType Directory -Force $settings)
+  $sqlite = "$settings\hv-database.db"
+  python -c "import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute('CREATE TABLE DATA_ARCHIVE (id INTEGER)')" $sqlite
+  $data = Get-DataHashes
+  $process = Start-Process $app -PassThru
+  $shown = Wait-Until { $process.Refresh(); $process.HasExited -or $process.MainWindowHandle -ne 0 } 60
+  Start-Sleep 15
+  Save-Screen 'sqlite'
+  $process.Refresh()
+  Assert 'a SQLite history is reported in a window' ($shown -and -not $process.HasExited)
+  Stop-App
+  $now = Get-DataHashes
+  Assert 'the SQLite history is left alone, and nothing is added' ($now.Count -eq 1 -and $now[$sqlite] -eq $data[$sqlite]) ($now.Keys -join ', ')
+  Remove-Item $settings -Recurse
 }
 else {
   $oldPackage = Get-Package $Old
