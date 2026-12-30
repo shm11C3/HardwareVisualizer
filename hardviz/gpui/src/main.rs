@@ -33,12 +33,15 @@ mod plural;
 mod report;
 mod sensor_setup;
 mod settings;
+mod storage_history;
 mod theme;
 mod transparency;
 mod tray;
+mod trend;
 mod ui;
 mod view_state;
 mod views;
+mod volume_capacity;
 
 use std::{
   fs::{File, TryLockError},

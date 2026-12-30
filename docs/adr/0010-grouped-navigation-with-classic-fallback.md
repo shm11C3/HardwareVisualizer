@@ -2,6 +2,10 @@
 
 Status: accepted
 
+[ADR 0040](0040-retire-classic-navigation-in-v2.md) retires the Classic Navigation
+fallback in v2.0.0, and [ADR 0041](0041-one-period-for-insights-history.md) merges the
+Insights views that this record leaves as they are. Both decisions leave 1.x unchanged.
+
 [ADR 0035](0035-performance-analysis-destination.md) extends the navigation
 structure with a planned Performance Analysis destination in both layouts.
 The five Classic entries described below keep their existing behavior; the

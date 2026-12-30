@@ -376,7 +376,7 @@ fn facts(facts: Vec<Fact>, columns: u16, cx: &App) -> Div {
     }))
 }
 
-fn health_look(status: StorageHealthStatus) -> (Icon, u32, Text) {
+pub(super) fn health_look(status: StorageHealthStatus) -> (Icon, u32, Text) {
   match status {
     StorageHealthStatus::Good => (Icon::Good, metric::GOOD, Text::HealthGood),
     StorageHealthStatus::Warning => (Icon::Warning, metric::WARNING, Text::HealthWarning),

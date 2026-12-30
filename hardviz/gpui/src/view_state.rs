@@ -11,10 +11,12 @@ use crate::{
   document::{self, or_default},
   history::Period,
   panels,
+  storage_history::HealthPeriod,
   views::{
     insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
     sensors::Group, shell::Screen,
   },
+  volume_capacity::CapacityPeriod,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +45,13 @@ pub struct ViewState {
   pub activity_gpu: Option<String>,
   #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
   pub cooling_period: CoolingPeriod,
+  /// Core's id of the drive that is open on the Storage tab.
+  #[serde(rename = "selectedStorageDeviceId", deserialize_with = "or_default")]
+  pub selected_drive: Option<String>,
+  #[serde(rename = "storageInsightPeriod", deserialize_with = "or_default")]
+  pub health_period: HealthPeriod,
+  #[serde(rename = "storageCapacityPeriod", deserialize_with = "or_default")]
+  pub capacity_period: CapacityPeriod,
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
@@ -286,6 +295,7 @@ mod tests {
         .insights_tab
     };
     assert_eq!(tab("cooling"), Tab::Cooling);
+    assert_eq!(tab("storage"), Tab::Storage);
     assert_eq!(tab("main"), Tab::History);
     // A GPU has a tab of its own in 1.x, saved under the name of the GPU.
     assert_eq!(tab("NVIDIA GeForce RTX 5080"), Tab::History);

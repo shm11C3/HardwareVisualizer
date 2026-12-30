@@ -47,16 +47,19 @@ tracking issue.
    Replacing the interface is not the whole release: v2.0.0 also adds value for
    users. A new feature is tracked in its own issue and may extend Core, the
    sensor service and the native schema under its own ADR. Performance Analysis
-   ([#3214](https://github.com/shm11C3/HardwareVisualizer/issues/3214)) and
-   HardvizAPI with a local MCP server
-   ([#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246)) are
-   candidates; whether v2.0.0 needs them is open.
+   ([#3214](https://github.com/shm11C3/HardwareVisualizer/issues/3214)) is
+   required: v2.0.0 does not ship before it is complete (decided by the maintainer
+   on 2026-12-30). The local MCP server
+   ([#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246)) is included
+   as far as it is ready ([ADR 0039](0039-hardviz-api-and-local-mcp-server.md)).
 2. **What a shipped feature is for is kept; its shipped form is not.** Some early
    features were kept simple on purpose to save effort. Where users would be
    better served, v2.0.0 rebuilds the feature instead of copying it. The
    maintainer discusses each case and records it in the tracking issue. Merging,
    delaying or dropping a feature is such a decision too, not a side effect of a
-   pull request.
+   pull request. No shipped feature waits for a later 2.x release, because the
+   updater offers v2.0.0 from its release and a missing feature would disappear for
+   the people who use it (decided by the maintainer on 2026-12-29).
 3. **An update keeps the user's installation and data.** v2.0.0 keeps the
    application identifier, executable name, MSI upgrade code, update signing key
    and data folders. It reads the existing settings and native history, and
@@ -121,7 +124,9 @@ Tauri supplies more than the window. These parts need an owner before v2.0.0:
   for every element, and text selection. GPUI also has no high contrast support;
   how well the shipped app follows Windows contrast themes has not been checked.
 - GPUI has no blur of adjustable strength, neither behind the window nor behind a
-  panel, so the Backdrop blur slider cannot be kept as it is.
+  panel, so the Backdrop blur slider cannot be kept as it is. The maintainer decided
+  on 2026-12-30: on or off on Windows and Linux, and the four levels of 1.x on macOS,
+  with our own code.
 - GPUI raises the minimum systems to about Windows 10 1903 (Zed's stated minimum)
   and macOS 12 (the version its shaders are built for). Neither has been tested.
 - With GPUI 0.3.0 the window stays black on Linux with X11, no GPU driver and a

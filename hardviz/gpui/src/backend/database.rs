@@ -25,6 +25,7 @@ use hardviz_persistence::{
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
   process_usage::{self, AppProcessUsage},
+  volume_capacity::{VolumeCapacityHistoryRange, trend_records_since},
   workload_period::{self, WorkloadPeriods},
 };
 
@@ -33,6 +34,8 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
+  storage_history::StorageHistory,
+  volume_capacity::VolumeCapacity,
 };
 
 /// Whether the PC reports a CPU temperature is judged by this many days.
@@ -378,6 +381,28 @@ pub async fn workload_periods(
 pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
   let executables = dispatch::process_executables::select_all().await;
   native(executables.map_err(|e| e.to_string())?)
+}
+
+pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
+  let today = Local::now().date_naive();
+  // A stored period can reach back further than a date can.
+  let since = today
+    .checked_sub_days(chrono::Days::new(days.saturating_sub(1).into()))
+    .unwrap_or(chrono::NaiveDate::MIN);
+  let devices = dispatch::storage_health::records_since(since)
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(StorageHistory::new(devices, days, today))
+}
+
+pub async fn volume_capacity(days: u32) -> Result<VolumeCapacity, String> {
+  let now = Utc::now();
+  let today = now.with_timezone(&Local).date_naive();
+  let range = VolumeCapacityHistoryRange::for_period(days, now, today);
+  let history = dispatch::volume_capacity::history(range, trend_records_since(today))
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(VolumeCapacity::new(native(history)?, days, now))
 }
 
 pub async fn cooling() -> Result<Cooling, String> {

@@ -64,6 +64,8 @@ use crate::{
   history::{History, Range},
   report::Evidence,
   settings::{Settings, Values},
+  storage_history::StorageHistory,
+  volume_capacity::VolumeCapacity,
 };
 
 /// A read running on the runtime.
@@ -474,6 +476,26 @@ impl Backend {
   /// The icons of the apps that have one. The generated apps have none.
   pub fn app_icons(&self, names: Vec<String>) -> Fetch<HashMap<String, IconPixels>> {
     fetch!(self, |machine| machine.app_icons(names), HashMap::new())
+  }
+
+  /// The Storage Health Records of every drive over the last `days` days.
+  pub fn storage_history(&self, days: u32) -> Fetch<StorageHistory> {
+    fetch!(
+      self,
+      |machine| machine.storage_history(days),
+      demo::storage_history(days)
+    )
+    .stop_when_dropped()
+  }
+
+  /// How full the volumes were over the last `days` days.
+  pub fn volume_capacity(&self, days: u32) -> Fetch<VolumeCapacity> {
+    fetch!(
+      self,
+      |machine| machine.volume_capacity(days),
+      demo::volume_capacity(days)
+    )
+    .stop_when_dropped()
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
