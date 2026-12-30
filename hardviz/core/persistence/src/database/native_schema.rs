@@ -20,7 +20,7 @@ use super::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 11;
+pub const NATIVE_SCHEMA_VERSION: u32 = 12;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -138,6 +138,7 @@ const NATIVE_ONLY_TABLES: &[&str] = &[
   "cooling_period_delta_baseline",
   "PROCESS_GPU_COVERAGE",
   "process_executables",
+  "detected_hardware",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -221,6 +222,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 10,
     to: 11,
     sql: HARDWARE_CHANGE_TIME_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 11,
+    to: 12,
+    sql: DETECTED_HARDWARE_SQL,
   },
 ];
 
@@ -392,6 +398,22 @@ CREATE TABLE process_executables (
 /// did not enter one, as for every record made before this version.
 const HARDWARE_CHANGE_TIME_SQL: &str =
   "ALTER TABLE hardware_changes ADD COLUMN time VARCHAR;";
+
+/// Version 12: the name each part of this PC last reported, so that a replaced
+/// part can be suggested as a Hardware Change.
+///
+/// One row per part, as its key in `hardware_changes`. `previous` and
+/// `detected_at`, a local time as `YYYY-MM-DD HH:MM`, are set while a suggestion
+/// waits for the user. The table has no `id`, so it needs no identity.
+const DETECTED_HARDWARE_SQL: &str = "
+CREATE TABLE detected_hardware (
+  part VARCHAR PRIMARY KEY,
+  name VARCHAR NOT NULL,
+  previous VARCHAR,
+  detected_at VARCHAR,
+  CHECK ((previous IS NULL) = (detected_at IS NULL))
+);
+";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {
   NativeSchemaDefinition {

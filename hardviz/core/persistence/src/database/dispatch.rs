@@ -1981,6 +1981,80 @@ pub mod cooling_band_power_fan_daily_summary {
   }
 }
 
+/// The parts this PC last reported, native-only (ADR 0030):
+/// `super::native_database::detected_hardware` is its only engine.
+pub mod detected_hardware {
+  use super::*;
+  use crate::detected_hardware::{DetectedChange, ReportedPart};
+  use chrono::NaiveDateTime;
+
+  pub async fn observe(
+    parts: Vec<ReportedPart>,
+    now: NaiveDateTime,
+  ) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::observe(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          parts,
+          now,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (parts, now);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn list() -> Result<NativeOnly<Vec<DetectedChange>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::list(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn dismiss(moment: NaiveDateTime) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::dismiss(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          moment,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = moment;
+        match never {}
+      }
+    }
+  }
+}
+
 /// Hardware Change records (#2543), native-only (ADR 0030):
 /// `super::native_database::hardware_change` is its only engine. While SQLite
 /// answers, and in builds without `duckdb-archive`, every call answers

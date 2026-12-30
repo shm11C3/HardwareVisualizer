@@ -3,6 +3,7 @@
 mod changes;
 mod comparison;
 mod covariates;
+mod suggestion;
 mod timeline;
 
 use chrono::NaiveDate;
@@ -151,11 +152,12 @@ impl CoolingView {
       Loadable::Loading => skeleton(320.),
       Loadable::Failed => failure("retry-cooling-timeline", cx),
     };
-    let mut parts = vec![
-      observation(cooling, cx).into_any_element(),
-      self.periods(cx).into_any_element(),
-      timeline,
-    ];
+    let mut parts = vec![observation(cooling, cx).into_any_element()];
+    for detected in &cooling.detected {
+      let suggestion = self.suggestion(detected, &cooling.changes, cx);
+      parts.extend(suggestion.map(Div::into_any_element));
+    }
+    parts.extend([self.periods(cx).into_any_element(), timeline]);
     if !cooling.has_no_temperature {
       parts.push(self.comparison(cooling, cx).into_any_element());
       parts.extend(self.covariates(cooling, cx).map(Div::into_any_element));

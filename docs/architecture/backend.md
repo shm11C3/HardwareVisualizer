@@ -735,6 +735,18 @@ the user can still add. A change recorded after its minutes expired has two
 empty parts, so its day counts for neither configuration. The part after a
 change of today is used from tomorrow on, like any other day.
 
+Detected Changes are native-only too. `detected_hardware` (native schema version
+12) keeps the name each part last reported: the processor brand string and the
+baseboard's manufacturer and product, on macOS the model name. At every start
+`detected_hardware::observe` compares them. A different name is kept with the one
+before it and the time of that start, which is when recording with the new part
+began. It is then suggested in Cooling Insight until the user records or
+dismisses it. The first start only stores the names, a part that could not be
+read is skipped, and a part that returns to its former name withdraws the
+suggestion. The GPU is not compared: it is no part of a Hardware Change, and an
+adapter can be missing for reasons other than a replacement. Serial numbers are
+not stored.
+
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean
 CPU package power per CPU-load band per day, and

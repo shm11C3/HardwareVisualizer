@@ -78,6 +78,10 @@ _Avoid_: CPU/Memory Insight, live sensor panel, cooling dashboard
 A user-entered record that parts of the PC changed on a local calendar date, such as the CPU cooler, thermal paste, or fans, with an optional time and note. Cooling Insight marks it on the timeline and compares each CPU-load band over the recorded days just before it with those just after it. The time divides the change day between the two; without it, that day is left out. One date holds at most one Hardware Change; parts recorded later for the same date are added to it.
 _Avoid_: Maintenance log, configuration change, hardware event, upgrade
 
+**Detected Change**:
+A suggestion that a part of the PC was replaced, made when the CPU or the motherboard reports another name at the start of the application than at the start before. It waits until the user records it as a Hardware Change or dismisses it, and it changes nothing by itself.
+_Avoid_: Automatic hardware change, hardware event
+
 **Baseline Period**:
 The stretch of days one configuration of the PC covers, from the start of history or from a Hardware Change up to the next one. A change day whose time is not recorded belongs to no period. The cooling baseline and the Thermal Delta Baseline each establish once per period from that period's own days, and Cooling Insight compares the present only with the current period's baselines.
 _Avoid_: Baseline reset, re-baseline, calibration period, epoch

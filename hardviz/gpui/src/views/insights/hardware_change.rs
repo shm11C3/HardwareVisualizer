@@ -71,6 +71,8 @@ pub enum Subject {
   New,
   /// A new change at a time that was picked, or only on a day.
   On(NaiveDate, Option<NaiveTime>),
+  /// A new change that is filled in as far as the app knows it.
+  Suggested(HardwareChange),
   Edit(HardwareChange),
 }
 
@@ -107,6 +109,7 @@ struct ChangeForm {
   original: Option<HardwareChange>,
   /// The time that was picked before the dialog opened, and its day.
   picked: Option<(NaiveDate, NaiveTime)>,
+  suggested_note: Option<String>,
   on_saved: Rc<dyn Fn(&mut App)>,
   dialog: Option<DialogId>,
 
@@ -196,6 +199,7 @@ impl ChangeForm {
       changes,
       original: None,
       picked: None,
+      suggested_note: None,
       on_saved,
       dialog: None,
       date_field,
@@ -218,6 +222,14 @@ impl ChangeForm {
         form.picked = time.map(|time| (date, time));
         form.load(None, window, cx);
         form.show_date(date, window, cx);
+        form.date_changed(window, cx);
+      }
+      Subject::Suggested(change) => {
+        form.picked = change.time.map(|time| (change.date, time));
+        form.suggested_note = change.note;
+        form.load(None, window, cx);
+        form.parts = change.parts.iter().collect();
+        form.show_date(change.date, window, cx);
         form.date_changed(window, cx);
       }
       Subject::Edit(change) => form.load(Some(change), window, cx),
@@ -333,7 +345,7 @@ impl ChangeForm {
       let picked = picked.map(|(_, time)| time);
       let (note, time) = match self.on_date(cx) {
         OnDate::Adds(change) => (change.note.clone(), change.time.or(picked)),
-        _ => (None, picked),
+        _ => (self.suggested_note.clone(), picked),
       };
       if self.note_field.read(cx).value() == self.filled_note {
         self.fill_note(note.unwrap_or_default(), window, cx);

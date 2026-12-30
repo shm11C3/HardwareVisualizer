@@ -95,6 +95,9 @@ no longer left out:
 - The two parts are folded from the one-minute archive when they are read. No rollup
   table gains a second row for a day, and correcting the time needs no repair. For that,
   the retention cleanup keeps the archived minutes of every change day.
+- The application may suggest a change it can detect itself, such as another CPU. The
+  suggestion starts no period and is never recorded without the user, because a record is
+  the user's statement that the configuration changed.
 - Editing the time re-derives the baselines of the period the change starts, like moving
   the change to another date does.
 
