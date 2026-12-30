@@ -3,10 +3,10 @@
 Status: accepted
 
 Decided by the maintainer on 2026-12-30. It applies to v2.0.0 only
-([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)). The screens are not
-implemented yet.
+([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)).
 
-Tracking issue: [#3314](https://github.com/shm11C3/HardwareVisualizer/issues/3314).
+[#3314](https://github.com/shm11C3/HardwareVisualizer/issues/3314) tracks what is not
+implemented yet.
 
 ## Context
 

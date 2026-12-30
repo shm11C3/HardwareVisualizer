@@ -303,17 +303,10 @@ pub(crate) fn upgrade_with_backup(
         ),
       }
     });
-  if let Some(kept) = kept {
-    let removed = if upgraded.is_ok() {
-      remove_others(live, &kept)
-    } else if needs_upgrade(paths, &get_native_schema()) {
-      // The history is as it was, and each start tries again. The older backup may be
-      // the one that is not damaged.
-      fs::remove_file(&kept)
-    } else {
-      // The failure came after the commit, or the version is unknown.
-      Ok(())
-    };
+  let Some(kept) = kept else {
+    return upgraded;
+  };
+  let warn = |removed: io::Result<()>| {
     if let Err(error) = removed {
       log_warn!(
         "could not remove a backup that is no longer needed",
@@ -321,8 +314,25 @@ pub(crate) fn upgrade_with_backup(
         Some(error.to_string())
       );
     }
+  };
+  let Err(error) = upgraded else {
+    warn(remove_others(live, &kept));
+    return upgraded;
+  };
+  if !needs_upgrade(paths, &get_native_schema()) {
+    // The failure came after the commit, or the version is unknown.
+    return Err(error);
   }
-  upgraded
+  // The history is as it was. The older backup may be the one that is not damaged.
+  warn(fs::remove_file(&kept));
+  // The new one may have taken the room that the upgrade needed, and then every start
+  // would fail in the same way.
+  log_warn!(
+    "upgrading the history again without a backup of it",
+    "native_database::backup::upgrade_with_backup",
+    Some(error.to_string())
+  );
+  upgrade_selected_native_database(paths, get_native_schema())
 }
 
 fn keep_before_upgrade(
@@ -360,6 +370,10 @@ fn keep_before_upgrade(
   let kept = beside(live, BEFORE_UPGRADE, label.created_at, ".duckdb")?;
   publish_without_replacing(&copy, &kept)
     .map_err(worker("name the backup before an upgrade"))?;
+  // Or a power loss could undo the name after the upgrade is written.
+  if let Some(folder) = kept.parent() {
+    sync_directory(folder)?;
+  }
   Ok(kept)
 }
 

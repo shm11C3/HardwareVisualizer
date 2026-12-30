@@ -662,12 +662,14 @@ one moment of the history, recording continues, and the screens wait. The
 instance may write to nothing but its spill directory, so the copy is made there
 and then moved to the chosen place.
 
-Before a schema upgrade at startup, `upgrade_with_backup` keeps the database as a
+Before a schema upgrade at the start of `hardviz-gpui`, `upgrade_with_backup` keeps the database as a
 Backup beside it (`*-before-upgrade-*.duckdb`), because an older version cannot open
 the upgraded one. Nothing has the database open then, so this is a file copy. The
 newest one replaces the one before. When it cannot be made, the upgrade goes on, and
-after an upgrade that leaves the history as it was the new one is removed again. An
-upgrade that fails after its commit keeps both.
+after an upgrade that leaves the history as it was the new one is removed again and
+the upgrade tried once more, because the copy may have taken the room it needs. An
+upgrade that fails after its commit keeps both. The Tauri app upgrades without a
+Backup.
 
 A restore first copies the backup, brings the copy to the current schema and
 reads every value in it, so a damaged, foreign or newer file changes nothing. Then
