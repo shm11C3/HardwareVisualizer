@@ -18,5 +18,15 @@
   "restoreAndRestart": "置き換えて再起動",
   "restoring": "復元しています。完了するとアプリが再起動します。",
   "restoreFailed": "バックアップを復元できませんでした。現在の履歴は変わっていません。",
-  "restoredWithoutSettings": "履歴は復元しましたが、バックアップの設定を保存できませんでした。現在の設定のまま続けるには、アプリを再起動してください。"
+  "restoredWithoutSettings": "履歴は復元しましたが、バックアップの設定を保存できませんでした。現在の設定のまま続けるには、アプリを再起動してください。",
+  "keptHistories": "以前の履歴",
+  "keptHistoriesHint": "復元や更新で置き換えられた履歴です。アプリは使っておらず、削除するまで残ります。ただし、更新前の履歴は、次の更新のときに新しいものへ入れ替わります。",
+  "keptRestore": "{{date}} 復元前（{{size}}）",
+  "keptUpgrade": "{{date}} 更新前（{{size}}）",
+  "keptUnopened": "{{date}} 開けなかった履歴（{{size}}）",
+  "keptRemove": "削除…",
+  "keptRemoveConfirm": "この以前の履歴を削除しますか？",
+  "keptRemoveConsequence": "完全に削除します。この操作は取り消せません。アプリに表示されている履歴には影響しません。",
+  "keptRemoveFailed": "以前の履歴を完全には削除できませんでした。",
+  "keptUnknown": "以前の履歴があるか確認できませんでした。"
 }

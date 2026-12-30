@@ -73,6 +73,14 @@ impl BackupSettings {
     shared
   }
 
+  pub fn can_restore(&self, cx: &App) -> bool {
+    let backend = Backend::get(cx);
+    // A settings file that cannot be read is never written, so its values would not
+    // fit the restored history.
+    let has_settings = backend.is_demo() || Settings::get(cx).file().is_some();
+    self.work.is_none() && backend.has_archive() && has_settings
+  }
+
   fn begin(&mut self, work: Work, cx: &mut Context<Self>) {
     self.work = Some(work);
     self.outcome = None;
@@ -157,7 +165,7 @@ impl BackupSettings {
   }
 
   /// Shows what is in `file` before anything is replaced.
-  fn open(&mut self, file: PathBuf, window: &Window, cx: &mut Context<Self>) {
+  pub fn open(&mut self, file: PathBuf, window: &Window, cx: &mut Context<Self>) {
     self.begin(Work::Reading, cx);
     let reading = Backend::get(cx).read_backup(file.clone());
     cx.spawn_in(window, async move |view, cx| {
@@ -272,9 +280,6 @@ impl Render for BackupSettings {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let backend = Backend::get(cx);
     let has_archive = backend.has_archive();
-    // A settings file that cannot be read is never written, so its values would not
-    // fit the restored history.
-    let has_settings = backend.is_demo() || Settings::get(cx).file().is_some();
     let is_busy = self.work.is_some();
     let buttons = div()
       .flex()
@@ -284,7 +289,7 @@ impl Render for BackupSettings {
         Button::new("restore-backup")
           .outline()
           .label(t(cx, Text::Restore))
-          .disabled(is_busy || !has_archive || !has_settings)
+          .disabled(!self.can_restore(cx))
           .on_click(cx.listener(|view, _, window, cx| view.choose(window, cx))),
       )
       .child(

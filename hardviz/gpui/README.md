@@ -60,7 +60,8 @@ Without enough free space the history is upgraded without that backup, so copy i
 
 Settings > History makes a backup and restores one. A restore replaces the history and most of the
 settings, starts the app again, and keeps the history from before as
-`hv-database-before-restore-<time>.duckdb`. With `--demo` nothing is written or read, but the app does
+`hv-database-before-restore-<time>.duckdb`. These files, and the folders of histories that could not be
+opened (`hv-database-unopened-<time>`), are listed there and can be deleted. With `--demo` nothing is written or read, but the app does
 start again.
 
 `--data-dir <path>` uses another folder and starts beside the installed app. To try a build on a copy

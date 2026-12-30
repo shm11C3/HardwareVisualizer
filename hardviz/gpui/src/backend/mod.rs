@@ -43,7 +43,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
-  backup::{BackupContents, BackupLabel},
+  backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
@@ -431,6 +431,24 @@ impl Backend {
       let _ = backup;
       current
     })
+  }
+
+  /// What a restore or an update replaced, the newest one first.
+  pub fn kept_histories(&self) -> Fetch<Vec<KeptHistory>> {
+    fetch!(
+      self,
+      |machine| machine.kept_histories(),
+      demo::kept_histories()
+    )
+  }
+
+  /// Deletes it for good, so only after the user agreed.
+  pub fn remove_kept_history(&self, path: PathBuf) -> Fetch<()> {
+    fetch!(
+      self,
+      |machine| machine.remove_kept_history(path),
+      drop(path)
+    )
   }
 
   /// The database that 1.x set aside when it converted the history.

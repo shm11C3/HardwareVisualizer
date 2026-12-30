@@ -22,6 +22,7 @@ use super::finalize::{
   open_database_with_storage_version, open_database_with_storage_version_under,
   require_no_wal,
 };
+use super::kept::{self, beside};
 use super::publish::publish_without_replacing;
 use super::runtime::{
   NativeCancellation, NativeDatabase, OpenClaim, opens, runtime_work,
@@ -37,13 +38,14 @@ use super::upgrade::{
   NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, apply_upgrade, needs_upgrade,
   upgrade_selected_native_database, upgrade_selected_native_database_after,
 };
-use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
+use crate::backup::{
+  BackupContents, BackupError, BackupLabel, KeptReason, RecordedPeriod, Restored,
+};
 use crate::database::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
 
 const BACKUP_TABLE: &str = "__hv_backup";
 /// The name of the copy while it is attached to the live instance.
 const COPY: &str = "__hv_backup_copy";
-const BEFORE_UPGRADE: &str = "before-upgrade";
 
 /// A finished backup in a folder that is removed with this value.
 pub(crate) struct Snapshot {
@@ -367,7 +369,7 @@ fn keep_before_upgrade(
   }
   require_no_wal(&copy)?;
   sync_file(&copy)?;
-  let kept = beside(live, BEFORE_UPGRADE, label.created_at, ".duckdb")?;
+  let kept = beside(live, KeptReason::Upgrade, label.created_at)?;
   publish_without_replacing(&copy, &kept)
     .map_err(worker("name the backup before an upgrade"))?;
   // Or a power loss could undo the name after the upgrade is written.
@@ -379,16 +381,10 @@ fn keep_before_upgrade(
 
 /// Only the newest backup from before an upgrade stays. One that cannot be removed
 /// is found again after the next upgrade.
-fn remove_others(live: &Path, kept: &Path) -> io::Result<()> {
-  let Some((folder, name)) = live.parent().zip(live.file_stem()) else {
-    return Ok(());
-  };
-  let prefix = format!("{}-{BEFORE_UPGRADE}-", name.to_string_lossy());
-  for entry in fs::read_dir(folder)? {
-    let path = entry?.path();
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if path != kept && name.starts_with(&prefix) && name.ends_with(".duckdb") {
-      fs::remove_file(&path)?;
+fn remove_others(live: &Path, newest: &Path) -> io::Result<()> {
+  for kept in kept::list(live)? {
+    if kept.reason == KeptReason::Upgrade && kept.path != newest {
+      fs::remove_file(&kept.path)?;
     }
   }
   Ok(())
@@ -562,7 +558,7 @@ pub(crate) fn exchange(
   require_no_wal(live)?;
   sync_file(live)?;
 
-  let previous = beside(live, "before-restore", label.created_at, ".duckdb")?;
+  let previous = beside(live, KeptReason::Restore, label.created_at)?;
   publish_without_replacing(live, &previous)
     .map_err(worker("keep the replaced database"))?;
   if let Err(error) = fs::rename(&staged.path, live) {
@@ -704,7 +700,7 @@ fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, Backup
   let live = &paths.native_database;
   let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
 
-  let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
+  let folder = beside(live, KeptReason::Unopened, at).map_err(BackupError::Unreadable)?;
   fs::create_dir(&folder)?;
   let mut aside = Aside {
     folder,
@@ -780,24 +776,6 @@ pub(crate) fn restore_unopenable(
     contents: staged.contents,
     previous: aside.folder,
   })
-}
-
-/// `<name of live>-<what>-<time><extension>` in the folder of `live`.
-fn beside(
-  live: &Path,
-  what: &str,
-  at: DateTime<Utc>,
-  extension: &str,
-) -> Result<PathBuf, NativeDatabaseError> {
-  let mut name = live
-    .file_stem()
-    .ok_or_else(|| NativeDatabaseError::Unavailable {
-      path: live.to_owned(),
-    })?
-    .to_owned();
-  let time = at.format("%Y%m%dT%H%M%S%3fZ");
-  name.push(format!("-{what}-{time}{extension}"));
-  Ok(live.with_file_name(name))
 }
 
 fn worker<E: std::fmt::Display>(
