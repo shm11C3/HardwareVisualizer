@@ -165,7 +165,11 @@ impl CoolingView {
             }
           });
         }
-        ChartEvent::Press(index) => on_press(index, window, cx),
+        ChartEvent::Press(index) => {
+          // The press would go on to focus the window behind the dialog it opens.
+          window.prevent_default();
+          on_press(index, window, cx);
+        }
         _ => {}
       });
     let legend = row.legend.into_iter().map(|entry| {
