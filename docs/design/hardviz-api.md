@@ -2,8 +2,9 @@
 
 Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
-exist in [`hardviz/mcp/`](../../hardviz/mcp/README.md) and answer from generated
-data. Nothing reaches the application or a package yet. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
+and the [transport](#transport) exist in
+[`hardviz/mcp/`](../../hardviz/mcp/README.md) and answer from generated data.
+Nothing reaches the application or a package yet. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
 Phases 0 to 2.
 
 ## Product claim
@@ -58,11 +59,11 @@ work, and closing the connection is the cancellation signal.
 Messages are a 32-bit length followed by JSON, the framing the sensor service
 already uses. The length is checked before memory is allocated.
 
-| Platform | Endpoint                                                                              | Who may connect                                                                                                                            |
-| -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Windows  | Named pipe whose name contains the application identifier and the user's SID          | An explicit ACL for that SID only, network callers denied, `PIPE_REJECT_REMOTE_CLIENTS`, first-instance protection, medium integrity label |
-| Linux    | Socket in `/run/user/<uid>/<identifier>/`, otherwise in `~/.config/<identifier>/run/` | Directory mode 0700, and the peer's user id must match                                                                                     |
-| macOS    | Socket in `~/Library/Application Support/<identifier>/run/`                           | Directory mode 0700, and the peer's user id must match                                                                                     |
+| Platform | Endpoint                                                                              | Who may connect                                                                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows  | Named pipe whose name contains the application identifier and the user's SID          | An explicit ACL for that SID only, network callers denied, `PIPE_REJECT_REMOTE_CLIENTS`, first-instance protection, medium integrity label that refuses lower ones both reading and writing |
+| Linux    | Socket in `/run/user/<uid>/<identifier>/`, otherwise in `~/.config/<identifier>/run/` | Directory mode 0700, and the peer's user id must match                                                                                                                                      |
+| macOS    | Socket in `~/Library/Application Support/<identifier>/run/`                           | Directory mode 0700, and the peer's user id must match                                                                                                                                      |
 
 Details that are easy to get wrong:
 
@@ -93,9 +94,10 @@ measurement before release.
 | Limit                                 | Value                                        |
 | ------------------------------------- | -------------------------------------------- |
 | Query size / answer size              | 16 KiB / 1 MiB                               |
-| Connections at once                   | 8, further ones get `busy`                   |
+| Queries at once                       | 8, further ones get `busy`                   |
 | Time to send a query after connecting | 2 seconds                                    |
 | Time for one answer                   | 10 seconds                                   |
+| Time to read a finished answer        | 2 seconds                                    |
 | History queries running at once       | 1, further ones wait within their 10 seconds |
 | Points per series                     | 120 by default, 1,000 at most                |
 | Series per query                      | 8                                            |

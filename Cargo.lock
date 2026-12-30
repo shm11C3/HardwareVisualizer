@@ -3661,10 +3661,13 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rmcp",
+ "rustix",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "windows 0.101.0",
 ]
 
 [[package]]
