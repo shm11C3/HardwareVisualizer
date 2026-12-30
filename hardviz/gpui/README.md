@@ -126,7 +126,7 @@ installed under Program Files.
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                         |
 | System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                          |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
+| Insights: History     | One period for every chart and the process list. Drag, the wheel, or two dates with times change it, and it can be undone              |
 | Insights: Cooling     | Whether the cooling got worse, each load against the baseline, what moved with it, and what a hardware change did                      |
 | Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
 

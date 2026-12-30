@@ -5,6 +5,7 @@ mod apps;
 mod cooling;
 mod hardware_change;
 mod history;
+mod range_form;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;

@@ -151,6 +151,12 @@ impl Interface {
     settle(&self.runtime, &self.window);
   }
 
+  /// Lets a pause of the app pass, for example before it reads what was chosen.
+  pub fn pause(&mut self, pause: Duration) {
+    self.window.executor().advance_clock(pause);
+    self.settle();
+  }
+
   /// Lets work that takes a while go on, such as one that the demo imitates.
   fn wait(&mut self, time: Duration) {
     self.runtime.block_on(async { sleep(time).await });

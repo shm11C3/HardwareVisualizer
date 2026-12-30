@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::TestAppContext;
 use tempfile::tempdir;
 
@@ -38,6 +40,32 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
 
   app.activate("ColumnHeader", "Last seen");
   assert!(app.get("ColumnHeader", "Last seen").is("selected"));
+}
+
+#[gpui::test]
+fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.activate("Button", "Zoom in");
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+
+  // The form starts with the period on screen.
+  app.activate("Button", "Dates and times");
+  app.focus("TextInput", "From");
+  app.press("secondary-a");
+  app.type_text("2026-12-01 08:00");
+  app.press("enter");
+  app.pause(pause);
+  assert!(app.get("Button", "Newer").is_enabled());
+
+  app.activate("Button", "Back");
+  app.pause(pause);
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
 }
 
 #[gpui::test]
@@ -165,7 +193,12 @@ fn the_next_start_opens_the_same_tab_and_period(
   let folder = tempdir().unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-3");
+  let pause = Duration::from_secs(1);
   app.activate("Tab", "7d");
+  app.pause(pause);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.activate("Button", "Back");
   app.activate("Tab", "Cooling");
 
   let mut app = Interface::open_in(folder.path(), next);
