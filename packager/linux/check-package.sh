@@ -74,8 +74,9 @@ if ldd "$app" | grep "not found"; then
   echo "the package does not name every library" >&2
   exit 1
 fi
+libraries=$(ldconfig -p)
 for library in libvulkan.so.1 libEGL.so.1; do
-  if ! ldconfig -p | grep -q "$library"; then
+  if ! grep -qF "$library" <<<"$libraries"; then
     echo "$library is missing, which GPUI opens while it runs" >&2
     exit 1
   fi
