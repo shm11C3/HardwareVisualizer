@@ -99,7 +99,14 @@ pub(crate) fn list(live: &Path) -> io::Result<Vec<KeptHistory>> {
 fn bytes_in(folder: &Path) -> io::Result<u64> {
   let mut bytes = 0;
   for entry in fs::read_dir(folder)? {
-    bytes += entry?.metadata()?.len();
+    let entry = entry?;
+    // Of the entry itself, so a link is not followed.
+    let metadata = entry.metadata()?;
+    bytes += if metadata.is_dir() {
+      bytes_in(&entry.path())?
+    } else {
+      metadata.len()
+    };
   }
   Ok(bytes)
 }
@@ -135,6 +142,9 @@ mod tests {
     fs::create_dir(&unopened).unwrap();
     fs::write(unopened.join("hv.duckdb"), "1234").unwrap();
     fs::write(unopened.join("marker"), "12").unwrap();
+    // The work of a conversion that was interrupted.
+    fs::create_dir(unopened.join("work")).unwrap();
+    fs::write(unopened.join("work").join("candidate"), "12345678").unwrap();
 
     // --- Neither the live one nor what only looks like a kept one. ---
     let others = [
@@ -159,7 +169,7 @@ mod tests {
     };
     let expected = [
       kept(&upgrade, KeptReason::Upgrade, 3, 5),
-      kept(&unopened, KeptReason::Unopened, 2, 6),
+      kept(&unopened, KeptReason::Unopened, 2, 14),
       kept(&restore, KeptReason::Restore, 1, 3),
     ];
     assert_eq!(list(&live).unwrap(), expected);
