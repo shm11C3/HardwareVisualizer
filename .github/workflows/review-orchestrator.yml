@@ -46,7 +46,7 @@ jobs:
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
   review:
-    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@cdf73c10e5d143d7d9a06259abfdd2ae6b46ecd5 # v0.16.0
+    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@b2c7115f895676906f21c335e04766c1055210e6 # v0.17.0
     permissions:
       contents: read
       pull-requests: write

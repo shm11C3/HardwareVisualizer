@@ -152,14 +152,15 @@ triage:
       reviews they skip. Judge those like code: L2 inside an existing procedure, L3 when
       a procedure's conditions change. Wording that leaves what agents do unchanged stays L1.
 
-# L2 gets a medium-effort Claude Sonnet review. At L3 and L4 CodeRabbit alone gives the first
-# review, because it currently finds more than the Claude review does; the medium-effort
-# Claude Opus review then covers later pushes, and stands in when CodeRabbit is rate limited,
-# fails or stays silent. The two do not review the same commit side by side. The model and
-# effort are kept modest to limit cost. The reviewer names carry both, so `report` keeps
-# their precision apart. The Claude reviewers authenticate through GitHub OIDC (see the
-# workflow); without a token they are unavailable, which hands L2 to CodeRabbit. They post
-# their review on the pull request. CI and Codex's own review cover L0 and L1.
+# L2 gets a medium-effort Claude Sonnet review. At L3 and L4 CodeRabbit gives the first
+# review alone, because it currently finds more than the Claude review does. At L3 a
+# high-effort Claude Sonnet review (on trial) covers later pushes, and stands in when
+# CodeRabbit is rate limited, fails or stays silent. At L4 CodeRabbit is asked on every push,
+# and a medium-effort Claude Opus review only stands in. The models and efforts are kept
+# modest to limit cost. The reviewer names carry both, so `report` keeps their precision
+# apart. The Claude reviewers authenticate through GitHub OIDC (see the workflow); without a
+# token they are unavailable, which hands L2 to CodeRabbit. They post their review on the
+# pull request. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
   L1: { type: skip }
@@ -170,16 +171,18 @@ strategies:
     reviewers: [claude-sonnet-medium]
     fallback: coderabbit
     block_on: { min_severity: high }
-  # handoff: the first reviewer reviews the pull request once, the second takes over.
+  # handoff: with two reviewers, the first reviews the pull request once and the second takes
+  # over. With one and a fallback, the first is asked on every push.
   # Waiting keeps the run alive, so the workflow's timeout-minutes must cover it.
   L3:
     type: handoff
-    reviewers: [coderabbit, claude-opus-medium]
+    reviewers: [coderabbit, claude-sonnet-high]
     wait_minutes: 15
     block_on: { min_severity: high }
   L4:
     type: handoff
-    reviewers: [coderabbit, claude-opus-medium]
+    reviewers: [coderabbit]
+    fallback: claude-opus-medium
     wait_minutes: 15
     block_on: { min_severity: high }
 
@@ -188,13 +191,18 @@ reviewers:
     adapter: anthropic
     model: claude-sonnet-5-6
     effort: medium
+  claude-sonnet-high:
+    adapter: anthropic
+    model: claude-sonnet-5-6
+    effort: high
+    # Above this many characters the rest of the diff is not in the message; Claude reads it
+    # with a tool, and a maintainer is asked when it could not read everything. The default
+    # is 200000.
+    max_patch_chars: 400000
   claude-opus-medium:
     adapter: anthropic
     model: claude-opus-5-6
     effort: medium
-    # Above this many characters the rest of the diff is not in the message; Claude reads it
-    # with a tool, and a maintainer is asked when it could not read everything. The default
-    # is 200000.
     max_patch_chars: 400000
   # Not used by a strategy.
   claude-opus-high:
