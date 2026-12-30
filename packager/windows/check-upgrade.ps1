@@ -196,14 +196,15 @@ if ($before) {
 
 $process = Start-Process $app -PassThru
 $shown = Wait-Until { $process.Refresh(); $process.HasExited -or $process.MainWindowHandle -ne 0 } 60
-Start-Sleep 15
+# A history that cannot be opened is only logged, so a new minute has to arrive.
+Start-Sleep $(if ($before) { 130 } else { 15 })
 Save-Screen 'new'
 $process.Refresh()
 Assert 'the new version opens its window' ($shown -and -not $process.HasExited)
 Stop-App
 if ($before) {
   $kept = Get-RecordedMinutes
-  Assert 'the new version keeps the history' ($kept -ge $minutes) "$minutes minutes before, $kept after"
+  Assert 'the new version keeps the history and adds to it' ($kept -gt $minutes) "$minutes minutes before, $kept after"
 }
 Copy-Item "$env:LOCALAPPDATA\HardwareVisualizer\logs" "$out\logs" -Recurse -ErrorAction SilentlyContinue
 
