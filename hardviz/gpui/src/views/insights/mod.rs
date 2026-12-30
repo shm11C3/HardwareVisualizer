@@ -3,6 +3,7 @@
 
 mod activity;
 mod apps;
+mod chart_card;
 mod cooling;
 mod hardware_change;
 mod history;

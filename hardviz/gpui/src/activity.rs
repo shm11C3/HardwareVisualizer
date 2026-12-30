@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use hardviz_persistence::workload_period::{
   GpuSummary, MAX_GAP_MINUTES, MIN_HIGH_LOAD_MINUTES,
   PROCESS_GPU_HEAVY_THRESHOLD_PERCENT, PROCESS_GPU_THRESHOLD_PERCENT, WorkloadPeriod,
@@ -11,7 +11,7 @@ use hardviz_persistence::workload_period::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::history::Period;
+use crate::history::{Period, Range, Selection};
 
 /// How far back the list goes. Shorter periods would rarely hold an activity,
 /// and longer ones take long to read. Saved in minutes, as 1.x does.
@@ -117,6 +117,26 @@ impl Driver {
 /// many threads shared it is not recorded.
 pub fn average_threads(period: &WorkloadPeriod, rule: Rule) -> Option<f64> {
   Some(period.process_cpu_usage.avg? / 100. * rule.threads as f64)
+}
+
+/// The time the graphs of an activity cover: the activity, or a little around a
+/// short one. One reading a minute draws no curve of a minute.
+pub fn graph_range(period: &WorkloadPeriod, now: DateTime<Utc>) -> Range {
+  let short = Duration::minutes(5);
+  let (mut start, mut end) = (period.start, period.end);
+  if end - start < short {
+    start -= short;
+    // The time after now would count as not recorded.
+    end = (end + short).min(now);
+  }
+  Selection::Fixed { start, end }.resolve(end)
+}
+
+/// Tells one activity from the others: an app has one at a time.
+pub type Key = (String, DateTime<Utc>);
+
+pub fn key(period: &WorkloadPeriod) -> Key {
+  (period.process_name.clone(), period.start)
 }
 
 /// The activities that started on one local day, the latest first.
@@ -306,6 +326,26 @@ mod tests {
     assert_eq!(read(43_200).unwrap(), Reach::ALL[3]);
     assert!(read(60).is_err());
     assert_eq!(serde_json::to_value(Reach::default()).unwrap(), 10_080);
+  }
+
+  #[test]
+  fn the_graphs_of_a_short_activity_start_before_it() {
+    let lasting = |minutes, since| {
+      let start = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();
+      let end = start + Duration::minutes(minutes);
+      let period = WorkloadPeriod {
+        end,
+        ..period("app", start)
+      };
+      let range = graph_range(&period, end + Duration::minutes(since));
+      (
+        (start - range.start).num_minutes(),
+        (range.end - end).num_minutes(),
+      )
+    };
+    assert_eq!(lasting(1, 60), (5, 5));
+    assert_eq!(lasting(1, 2), (5, 2));
+    assert_eq!(lasting(5, 60), (0, 0));
   }
 
   #[test]

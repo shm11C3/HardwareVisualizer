@@ -92,6 +92,34 @@ fn a_day_of_activity_stays_as_the_user_left_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_graphs_of_an_activity_open_in_place(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  // Today has few activities or none early in the day, so a full day is opened.
+  app.activate("Tab", "7d");
+  let days = app.names("Button").into_iter();
+  let days: Vec<_> = days.filter(|name| name.starts_with("20")).collect();
+  app.activate("Button", &days[1]);
+  let links = |app: &mut Interface| app.names("Link");
+  let closed = links(&mut app);
+  let index = closed
+    .iter()
+    .rposition(|name| name.starts_with("Show graphs"));
+  let index = index.unwrap();
+  let show = &closed[index];
+  assert_eq!(app.find("Image", "CPU Usage"), None);
+
+  app.activate("Link", show);
+  app.get("Image", "CPU Usage");
+  app.get("Image", "CPU Temperature");
+  let hide = &links(&mut app)[index];
+  app.activate("Link", hide);
+  assert_eq!(app.find("Image", "CPU Usage"), None);
+  assert_eq!(links(&mut app), closed);
+}
+
+#[gpui::test]
 fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
