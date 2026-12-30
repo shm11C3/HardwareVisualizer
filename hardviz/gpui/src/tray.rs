@@ -154,7 +154,7 @@ fn picture(cx: &App) -> Result<Icon, String> {
   let size = picture.size(0);
   let mut pixels = picture.as_bytes(0).unwrap_or_default().to_vec();
   // GPUI keeps blue first.
-  for pixel in pixels.chunks_exact_mut(4) {
+  for pixel in pixels.as_chunks_mut::<4>().0 {
     pixel.swap(0, 2);
   }
   Icon::from_rgba(pixels, size.width.into(), size.height.into())
@@ -183,7 +183,7 @@ mod host {
 
   #[cfg(test)]
   mod tests {
-    use zbus::{blocking::connection::Builder, interface};
+    use zbus::{connection::Builder, interface};
 
     use super::*;
 
@@ -200,14 +200,10 @@ mod host {
     #[test]
     fn a_desktop_with_tray_icons_is_told_from_one_without() {
       assert!(!is_there().unwrap_or(false));
-      let _desktop = Builder::session()
-        .unwrap()
+      let desktop = Builder::session()
         .name("org.kde.StatusNotifierWatcher")
-        .unwrap()
-        .serve_at("/StatusNotifierWatcher", Desktop)
-        .unwrap()
-        .build()
-        .unwrap();
+        .serve_at("/StatusNotifierWatcher", Desktop);
+      let _desktop = zbus::block_on(desktop.build()).unwrap();
       assert!(is_there().unwrap());
     }
   }

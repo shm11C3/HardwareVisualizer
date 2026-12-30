@@ -42,7 +42,7 @@ windows = { version = "0.101.0", features = [
 
 # The same version as GPUI's own D-Bus clients.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "service"] }
+zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
