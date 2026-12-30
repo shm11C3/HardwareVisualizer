@@ -1,4 +1,9 @@
 {
+  "panels": "パネル",
+  "panelsWithNew": "パネル、新規: {{names}}",
+  "new": "新規",
+  "newPanel": "{{name}}、新規",
+  "restoreDefaultPanels": "パネルを初期状態に戻す",
   "usageGraph": "使用率グラフ",
   "lastMinute": "直近 60 秒",
   "liveProcesses": "ライブプロセス",

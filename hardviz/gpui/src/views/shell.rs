@@ -73,7 +73,6 @@ impl Screen {
 pub struct Shell {
   screen: Screen,
   focus: FocusHandle,
-  live: Entity<Live>,
   inventory: Entity<Inventory>,
   performance: Entity<Performance>,
   specifications: Entity<Specifications>,
@@ -106,7 +105,7 @@ impl Shell {
     let performance =
       cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
     let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
-    let insights = cx.new(|cx| Insights::new(live.clone(), window, cx));
+    let insights = cx.new(|cx| Insights::new(live, window, cx));
     let settings = cx.new(|cx| SettingsView::new(window, cx));
     let burn_in = BurnInShift::new(cx);
     cx.observe(&burn_in, |_, _, cx| cx.notify()).detach();
@@ -131,7 +130,6 @@ impl Shell {
     let shell = Self {
       screen: ViewState::get(cx).screen,
       focus,
-      live,
       inventory,
       performance,
       specifications,
@@ -162,9 +160,6 @@ impl Shell {
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
     let settings = is_visible && self.screen == Screen::Settings;
-    self.live.update(cx, |live, cx| {
-      live.set_processes_visible(performance && !compact, cx)
-    });
     self
       .performance
       .update(cx, |view, cx| view.set_visible(performance, compact, cx));

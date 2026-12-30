@@ -367,10 +367,15 @@ pub fn processes() -> Processes {
     .collect();
   Processes {
     list,
-    memory: Some(MemoryBytes {
-      used: (now.memory / 100. * (32 * GIB) as f32) as u64,
-      total: 32 * GIB,
-    }),
+    memory: Some(memory_bytes()),
+  }
+}
+
+pub fn memory_bytes() -> MemoryBytes {
+  let now = moment(Utc::now().timestamp());
+  MemoryBytes {
+    used: (now.memory / 100. * (32 * GIB) as f32) as u64,
+    total: 32 * GIB,
   }
 }
 

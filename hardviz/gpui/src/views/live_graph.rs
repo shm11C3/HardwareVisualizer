@@ -9,11 +9,12 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::{Live, Slide, WINDOW},
+  panels::Panel,
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
-    icon::Icon,
-    parts::{card, heading, note, numeric},
+    panel::panel_heading,
+    parts::{card, note, numeric},
   },
 };
 
@@ -113,21 +114,9 @@ impl Render for LiveGraph {
     let hover = self.hover.filter(|_| window.is_window_hovered());
     let lines = self.lines(cx);
     let axis = self.axis(&lines);
-    let (icon, hue, title, id, value_width) = match self.shown {
-      Shown::Usage => (
-        Icon::ChartLine,
-        color(metric::CPU),
-        Text::UsageGraph,
-        "usage-graph",
-        36.,
-      ),
-      Shown::Power => (
-        Icon::Lightning,
-        color(metric::PACKAGE),
-        Text::PowerDraw,
-        "power-graph",
-        52.,
-      ),
+    let (panel, id, value_width) = match self.shown {
+      Shown::Usage => (Panel::Usage, "usage-graph", 36.),
+      Shown::Power => (Panel::Power, "power-graph", 52.),
     };
 
     // The legend doubles as the readout, so the numbers never cover the lines.
@@ -204,14 +193,14 @@ impl Render for LiveGraph {
           .items_center()
           .justify_between()
           .gap_x_4()
-          .child(heading(icon, hue, t(cx, title), cx))
+          .child(panel_heading(panel, cx))
           .child(legend),
       )
       .child(
         div()
           .id(id)
           .role(Role::Image)
-          .aria_label(t(cx, title))
+          .aria_label(t(cx, panel.title()))
           .flex_1()
           .min_h_0()
           .mt_3()

@@ -226,7 +226,7 @@ fn keep_running(window: &mut Window, cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Closed;
   let live = main.live.clone();
-  live.update(cx, |live, cx| live.set_processes_visible(false, cx));
+  live.update(cx, |live, cx| live.set_reads(None, cx));
   leave(window, cx);
 }
 

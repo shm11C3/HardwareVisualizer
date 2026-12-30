@@ -237,6 +237,11 @@ impl Backend {
     fetch!(self, |machine| machine.processes(), demo::processes())
   }
 
+  /// The memory in use, without the cost of listing the processes.
+  pub fn memory_bytes(&self) -> Fetch<MemoryBytes> {
+    fetch!(self, |machine| machine.memory_bytes(), demo::memory_bytes())
+  }
+
   pub fn cpu(&self) -> Fetch<Cpu> {
     fetch!(self, |machine| machine.cpu(), demo::cpu())
   }

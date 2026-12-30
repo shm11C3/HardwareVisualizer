@@ -15,37 +15,40 @@ use hardviz_core::models::{
 };
 
 use super::live_graph::{LiveGraph, Shown};
+use super::panel_menu::PanelMenu;
 use super::per_core::PerCore;
 use super::process_table::{Kind, ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW, memory_type},
+  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, WINDOW, memory_type},
+  panels::Panel,
   settings::Settings,
-  theme::{Palette, color, metric, numeric_font},
+  theme::{CARD_RADIUS, Palette, color, metric, numeric_font},
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
     icon::Icon,
     layout::{content_width, is_compact, is_narrow},
+    panel::panel_heading,
     parts::{
       CARD_PADDING, card, heading, note, numeric, pill, placeholder, screen_title,
       skeleton,
     },
   },
+  view_state::ViewState,
 };
 
-/// From this width the graph and the process list sit side by side.
+/// From this width two panels sit side by side.
 const WIDE: f32 = 1_140.;
-/// Between the graph and the process list.
+/// Between the panels.
 const GAP: f32 = 12.;
 const GAUGE: f32 = 116.;
 /// Gaps between the three cards.
 const CARD_GAPS: f32 = 24.;
 /// Card width not available to its two gauges.
 const GAUGE_MARGINS: f32 = 40.;
-const POWER_HEIGHT: f32 = 240.;
 /// Between two steps of the moving charts. A chart moves by less than 20 pixels
 /// per second, so more steps would not look smoother.
 const STEP: Duration = Duration::from_millis(33);
@@ -58,6 +61,9 @@ pub struct Performance {
   usage: Entity<LiveGraph>,
   power: Entity<LiveGraph>,
   sensors: Entity<Sensors>,
+  menu: Entity<PanelMenu>,
+  /// Whether the panels are on screen.
+  is_visible: bool,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
@@ -85,6 +91,8 @@ impl Performance {
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
     let sensors = cx.new(|_| Sensors::new(live.clone()));
+    let menu = cx.new(|_| PanelMenu::new());
+    ViewState::observe(cx, Self::sync);
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
@@ -102,15 +110,16 @@ impl Performance {
       usage,
       power,
       sensors,
+      menu,
+      is_visible: false,
       motion: None,
     }
   }
 
   /// `compact` shows only the readings of the three cards.
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
-    self
-      .sensors
-      .update(cx, |view, cx| view.set_visible(visible && !compact, cx));
+    self.is_visible = visible && !compact;
+    self.sync(cx);
     let moves = visible && !cx.reduce_motion();
     if self.motion.is_some() == moves {
       return;
@@ -122,6 +131,23 @@ impl Performance {
         }
       })
     });
+  }
+
+  /// What a hidden panel shows is not read.
+  fn sync(&mut self, cx: &mut Context<Self>) {
+    let panels = ViewState::get(cx).panels();
+    let shows = |panel| self.is_visible && panels.is_visible(panel);
+    let (sensors, processes) = (shows(Panel::Sensors), shows(Panel::Processes));
+    self
+      .sensors
+      .update(cx, |view, cx| view.set_visible(sensors, cx));
+    let reads = self.is_visible.then_some(if processes {
+      Reads::Processes
+    } else {
+      // The RAM card says how many bytes are in use.
+      Reads::Memory
+    });
+    self.live.update(cx, |live, cx| live.set_reads(reads, cx));
   }
 
   fn cards(
@@ -355,6 +381,75 @@ impl Performance {
       .into_any_element()
   }
 
+  /// One panel, `width` wide. In a row it is as high as its neighbor.
+  fn panel(
+    &self,
+    panel: Panel,
+    width: f32,
+    is_wide: bool,
+    cx: &mut Context<Self>,
+  ) -> AnyElement {
+    // A graph and a list fill the height they are given.
+    let filling = |height: f32, content: AnyElement| {
+      div()
+        .min_h(px(height))
+        .child(div().absolute().inset_0().child(content))
+    };
+    let content = match panel {
+      Panel::Usage => filling(
+        if is_wide { 420. } else { 320. },
+        self.usage.clone().into_any_element(),
+      ),
+      Panel::Processes => {
+        self.table.update(cx, |table, _| {
+          table.set_width(width - 2. * CARD_PADDING);
+        });
+        let processes = self.processes(self.live.read(cx), cx).size_full();
+        filling(
+          if is_wide { 420. } else { 400. },
+          processes.into_any_element(),
+        )
+      }
+      Panel::Power => filling(240., self.power.clone().into_any_element()),
+      Panel::Cores => {
+        self.cores.update(cx, |cores, _| cores.set_width(width));
+        div().child(self.cores.clone())
+      }
+      Panel::Sensors => {
+        self
+          .sensors
+          .update(cx, |sensors, _| sensors.set_width(width));
+        div().child(self.sensors.clone())
+      }
+    };
+    let highlight = Palette::get(cx).primary;
+    let landing = div()
+      .id(("landing", panel as usize))
+      .absolute()
+      .inset_0()
+      .rounded(px(CARD_RADIUS))
+      .border_2()
+      .border_color(gpui::transparent_black())
+      .drag_over(move |style, dragged: &Panel, _, _| {
+        if *dragged == panel {
+          style
+        } else {
+          style.border_color(highlight)
+        }
+      })
+      .on_drop(move |dragged: &Panel, _, cx| {
+        ViewState::change_panels(cx, |panels| panels.move_to(*dragged, panel));
+      });
+    content
+      .relative()
+      .flex()
+      .flex_col()
+      .flex_1()
+      .min_w_0()
+      .child(landing)
+      .into_any_element()
+  }
+
   fn processes(&self, live: &Live, cx: &App) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
@@ -375,12 +470,7 @@ impl Performance {
           .items_center()
           .justify_between()
           .gap_2()
-          .child(heading(
-            Icon::List,
-            Palette::get(cx).process,
-            t(cx, Text::LiveProcesses),
-            cx,
-          ))
+          .child(panel_heading(Panel::Processes, cx))
           .child(self.table.read(cx).search_field()),
       )
       .child(div().flex_1().min_h_0().mt_2().child(body))
@@ -647,42 +737,25 @@ impl Render for Performance {
       return compact(live, &snapshot, cx).into_any_element();
     }
     let width = content_width(window, cx);
-    let wide = width >= WIDE;
-    let processes = if wide { (width - GAP) / 2. } else { width };
-    self.table.update(cx, |table, _| {
-      table.set_width(processes - 2. * CARD_PADDING);
-    });
-    self.cores.update(cx, |cores, _| cores.set_width(width));
+    let is_wide = width >= WIDE;
+    let mut available = Panel::ALL.to_vec();
+    available.retain(|panel| *panel != Panel::Power || live.power.is_known());
+    let panels = ViewState::get(cx).panels();
+    let mut shown = panels.order();
+    shown.retain(|panel| panels.is_visible(*panel) && available.contains(panel));
     self
-      .sensors
-      .update(cx, |sensors, _| sensors.set_width(width));
+      .menu
+      .update(cx, |menu, cx| menu.set_available(available, cx));
 
-    let graph = div().child(self.usage.clone());
-    let live = self.live.read(cx);
-    let title = screen_title(Icon::Gauge, Text::Performance, cx);
-    let main = if wide {
-      div()
-        .flex()
-        .flex_none()
-        .gap(px(GAP))
-        .h(px(420.))
-        .child(graph.flex_1().min_w_0())
-        // Wrapped like the graph, or its padding would make it wider.
-        .child(
-          div()
-            .flex_1()
-            .min_w_0()
-            .child(self.processes(live, cx).size_full()),
-        )
-    } else {
-      div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_3()
-        .child(graph.h(px(320.)))
-        .child(self.processes(live, cx).h(px(400.)))
-    };
+    let mut rows = Vec::new();
+    for row in shown.chunks(if is_wide { 2 } else { 1 }) {
+      let gaps = GAP * (row.len() - 1) as f32;
+      let width = (width - gaps) / row.len() as f32;
+      let row = row
+        .iter()
+        .map(|panel| self.panel(*panel, width, is_wide, cx));
+      rows.push(div().flex().flex_none().gap(px(GAP)).children(row));
+    }
     div()
       .flex()
       .flex_col()
@@ -690,19 +763,17 @@ impl Render for Performance {
       .gap_3()
       .px_8()
       .py_6()
-      .child(title)
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .justify_between()
+          .gap_3()
+          .child(screen_title(Icon::Gauge, Text::Performance, cx))
+          .child(self.menu.clone()),
+      )
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
-      .child(main)
-      .child(div().flex_none().child(self.cores.clone()))
-      .when(live.power.is_known(), |screen| {
-        screen.child(
-          div()
-            .flex_none()
-            .h(px(POWER_HEIGHT))
-            .child(self.power.clone()),
-        )
-      })
-      .child(div().flex_none().child(self.sensors.clone()))
+      .children(rows)
       .overflow_y_scrollbar()
       .into_any_element()
   }
