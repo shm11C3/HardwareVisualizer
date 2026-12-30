@@ -1,12 +1,14 @@
 //! What the recorded history says. Each tab is a view of its own that reads only
 //! while it is on screen.
 
+mod activity;
 mod apps;
 mod cooling;
 mod hardware_change;
 mod history;
 mod range_form;
 
+use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
@@ -40,6 +42,8 @@ pub enum Tab {
   #[serde(rename = "main")]
   History,
   Cooling,
+  #[serde(rename = "workload")]
+  Activity,
 }
 
 impl Tab {
@@ -49,17 +53,19 @@ impl Tab {
     let insight = match self {
       Self::History => Insight::Hardware,
       Self::Cooling => Insight::Cooling,
+      Self::Activity => Insight::Workload,
     };
     let opened = Capability::InsightOpened(insight);
     Backend::get(cx).record(ProductEvent::Capability(opened));
   }
 
-  const ALL: [Self; 2] = [Self::History, Self::Cooling];
+  const ALL: [Self; 3] = [Self::History, Self::Cooling, Self::Activity];
 
   fn label(self) -> Text {
     match self {
       Self::History => Text::History,
       Self::Cooling => Text::Cooling,
+      Self::Activity => Text::Activity,
     }
   }
 }
@@ -69,6 +75,7 @@ pub struct Insights {
   is_visible: bool,
   history: Entity<HistoryView>,
   cooling: Entity<CoolingView>,
+  activity: Entity<ActivityView>,
 }
 
 impl Insights {
@@ -83,6 +90,7 @@ impl Insights {
       is_visible: false,
       history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
       cooling: cx.new(|cx| CoolingView::new(live, cx)),
+      activity: cx.new(|_| ActivityView::new()),
     }
   }
 
@@ -111,6 +119,9 @@ impl Insights {
     self
       .cooling
       .update(cx, |view, cx| view.set_visible(shows(Tab::Cooling), cx));
+    self
+      .activity
+      .update(cx, |view, cx| view.set_visible(shows(Tab::Activity), cx));
   }
 }
 
@@ -172,6 +183,7 @@ impl Render for Insights {
     let tab = match self.tab {
       Tab::History => self.history.clone().into_any_element(),
       Tab::Cooling => self.cooling.clone().into_any_element(),
+      Tab::Activity => self.activity.clone().into_any_element(),
     };
     div()
       .flex()

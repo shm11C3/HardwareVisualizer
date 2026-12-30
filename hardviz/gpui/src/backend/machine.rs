@@ -6,6 +6,7 @@ use std::{
   time::Duration,
 };
 
+use chrono::{DateTime, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -32,6 +33,7 @@ use hardviz_persistence::{
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
   process_usage::AppProcessUsage,
+  workload_period::WorkloadPeriods,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
@@ -382,6 +384,21 @@ impl Machine {
     async move {
       archive?;
       database::app_processes(&name, range).await
+    }
+  }
+
+  pub fn workload_periods(
+    &self,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+  ) -> impl Future<Output = Result<WorkloadPeriods, String>> + use<> {
+    let archive = self.require_archive();
+    let history = Arc::clone(&self.history);
+    async move {
+      archive?;
+      // A sample may hold the lock for seconds under load.
+      let threads = blocking(move || Ok(history.logical_processor_count())).await?;
+      database::workload_periods(start, end, threads).await
     }
   }
 

@@ -69,6 +69,29 @@ fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_day_of_activity_stays_as_the_user_left_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  app.activate("Tab", "7d");
+  let is_day = |name: &String| name.starts_with("20");
+  let days = |app: &mut Interface| {
+    let names = app.names("Button").into_iter();
+    names.filter(is_day).collect::<Vec<_>>()
+  };
+  let week = days(&mut app);
+  assert!(app.get("Button", &week[0]).is("expanded"));
+  assert!(!app.get("Button", &week[1]).is("expanded"));
+
+  app.activate("Button", &week[0]);
+  app.activate("Button", &week[1]);
+  app.activate("Tab", "30d");
+  assert!(days(&mut app).len() > week.len());
+  assert!(!app.get("Button", &week[0]).is("expanded"));
+  assert!(app.get("Button", &week[1]).is("expanded"));
+}
+
+#[gpui::test]
 fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
