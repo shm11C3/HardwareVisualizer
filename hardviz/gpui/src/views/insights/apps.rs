@@ -27,7 +27,9 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{CARD_PADDING, card, heading, load_failure, note, numeric, placeholder},
+    parts::{
+      CARD_PADDING, card, expander, heading, load_failure, note, numeric, placeholder,
+    },
   },
   view_state,
 };
@@ -546,16 +548,18 @@ impl AppsView {
             palette.muted_foreground,
           ))
           .child(div().truncate().child(name.clone()));
-        row
+        let view = cx.weak_entity();
+        let row = row
           .tab_index(0)
           .aria_label(name.clone())
-          .aria_expanded(is_open)
           .cursor_pointer()
           .hover(|style| style.bg(palette.muted.opacity(0.5)))
           .focus_visible(|style| style.bg(palette.muted))
-          .on_click(cx.listener(move |this, _, _, cx| this.toggle(&name, cx)))
-          .children(self.cells(&app.process_name, label, &app.usage, columns, cx))
-          .into_any_element()
+          .children(self.cells(&app.process_name, label, &app.usage, columns, cx));
+        expander(row, is_open, move |_, cx| {
+          let _ = view.update(cx, |this, cx| this.toggle(&name, cx));
+        })
+        .into_any_element()
       }
       Line::Process(process) => {
         let processes = self.opened.as_ref()?.processes.ready()?;

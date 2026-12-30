@@ -24,8 +24,8 @@ use crate::{
     icon::{Icon, icon},
     layout::content_width,
     parts::{
-      CARD_PADDING, heading, load_failure, note, numeric, placeholder, segmented,
-      skeleton,
+      CARD_PADDING, expander, heading, load_failure, note, numeric, placeholder,
+      segmented, skeleton,
     },
   },
   view_state::ViewState,
@@ -258,11 +258,11 @@ impl DrivesView {
       .as_ref()
       .map(|wear| format!("{} {:.0}%", t(cx, Text::StorageWear), wear.newest));
     let id = drive.id.clone();
-    div()
+    let view = cx.weak_entity();
+    let row = div()
       .id(("drive", index))
       .role(Role::Button)
       .aria_label(format!("{}, {}", drive.name, t(cx, status)))
-      .aria_expanded(is_open)
       .tab_index(0)
       .flex()
       .items_center()
@@ -273,7 +273,6 @@ impl DrivesView {
       .cursor_pointer()
       .hover(|style| style.bg(palette.foreground.opacity(0.05)))
       .focus_visible(|style| style.border_1().border_color(palette.foreground))
-      .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, is_open, cx)))
       .child(icon(symbol, px(18.), color(hue)))
       .child(
         div()
@@ -306,7 +305,10 @@ impl DrivesView {
           .children(worn.map(|text| note(text, cx)))
           .child(counters),
       )
-      .child(icon(caret, px(16.), palette.muted_foreground))
+      .child(icon(caret, px(16.), palette.muted_foreground));
+    expander(row, is_open, move |_, cx| {
+      let _ = view.update(cx, |this, cx| this.toggle(&id, is_open, cx));
+    })
   }
 
   fn detail(

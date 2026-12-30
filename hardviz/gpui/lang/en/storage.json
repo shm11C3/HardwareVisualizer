@@ -32,6 +32,6 @@
   "helpStorageAbout": "Keeps a daily record of each drive's health values and of how full each volume is.",
   "helpStorageUses": "See how fast an SSD is wearing or how much is written to it each day.\nNotice an error counter that has started to rise.\nSee how quickly free space is shrinking.",
   "helpStorageSteps": "Open a drive to see its details.\nCheck the counters first. A rise means more than a number that has stayed the same.\nScroll down to Volume capacity to see used space over time.",
-  "helpStorageTerms": "Storage Wear: How much of its rated life the drive reports as used. This is not how full it is.\nDaily writes: How much was written to the drive on each day.\nCounters: Events the drive counts, such as media errors. Marked days are the days a counter rose.\nProjection: The recent trend continued as a straight line. It appears only when enough days are recorded and the value is growing.",
+  "helpStorageTerms": "Storage Wear: How much of its rated life the drive reports as used. This is not how full it is.\nDaily writes: How much was written to the drive on each day.\nCounters: Events the drive counts, such as media errors. The day a counter last rose is shown next to it.\nProjection: The recent trend continued as a straight line. It appears only when enough days are recorded and the value is growing.",
   "helpStorageLimits": "Which values are available depends on the drive.\nA drive can fail without any warning in these values, so keep backups.\nUsed space is recorded only while HardwareVisualizer is running with recording turned on."
 }
