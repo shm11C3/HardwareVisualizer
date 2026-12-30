@@ -1,4 +1,4 @@
-//! Where a value that was recorded once per day is heading.
+//! Values that are recorded once per day, and where they are heading.
 
 use chrono::NaiveDate;
 
@@ -6,6 +6,18 @@ use chrono::NaiveDate;
 pub const HORIZON: f64 = 0.25;
 /// With fewer days a line would say more than is known.
 const FEWEST_DAYS: usize = 14;
+const YEAR: u32 = 365;
+
+/// How many of `days` days a chart needs. Records can be kept for centuries, which
+/// would leave the few years that have some no room.
+pub fn days_to_show(
+  days: u32,
+  oldest: impl Iterator<Item = NaiveDate>,
+  today: NaiveDate,
+) -> u32 {
+  let recorded = oldest.min().map_or(0, |date| (today - date).num_days() + 1);
+  days.clamp(1, YEAR.max(u32::try_from(recorded).unwrap_or(0)))
+}
 
 /// The growth per day, fitted by least squares. `None` when too little was
 /// recorded or when nothing grew: such a line would never arrive anywhere.
@@ -45,6 +57,21 @@ mod tests {
       .map(|day| first + chrono::Days::new(day))
       .zip(values)
       .collect()
+  }
+
+  #[test]
+  fn a_long_retention_shows_only_the_years_with_records() {
+    let today: NaiveDate = "2026-12-30".parse().unwrap();
+    let shown = |days, ago: &[u64]| {
+      let dates = ago.iter().map(|ago| today - chrono::Days::new(*ago));
+      days_to_show(days, dates, today)
+    };
+    assert_eq!(shown(100_000, &[10, 799]), 800);
+    assert_eq!(shown(100_000, &[10]), 365);
+    assert_eq!(shown(100_000, &[]), 365);
+    assert_eq!(shown(500, &[799]), 500);
+    assert_eq!(shown(90, &[10]), 90);
+    assert_eq!(shown(0, &[]), 1);
   }
 
   #[test]

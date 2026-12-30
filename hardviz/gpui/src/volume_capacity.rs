@@ -159,7 +159,11 @@ impl VolumeCapacity {
         trend_records,
       } => {
         let today = now.with_timezone(&Local).date_naive();
-        let recorded = days.max(1) as usize;
+        let first = |series: &VolumeCapacitySeries<VolumeCapacityRecordPoint>| {
+          series.points.first()?.date()
+        };
+        let recorded =
+          trend::days_to_show(days, volumes.iter().filter_map(first), today) as usize;
         let since = today - Days::new(recorded as u64 - 1);
         Self::build(
           Times::Daily { since },
@@ -268,7 +272,8 @@ fn local(text: &str) -> Option<NaiveDateTime> {
 }
 
 /// Two samples with a missed one between them have a gap, not a line. A sample
-/// that is only late must not leave one.
+/// that is only late must not leave one. A gap within one step, or between two
+/// neighbouring ones, is narrower than the line and is not shown.
 fn sampled(
   samples: &[VolumeCapacitySamplePoint],
   start: DateTime<Utc>,
@@ -429,6 +434,13 @@ mod tests {
       let recorded = VolumeCapacity::new(history, days, now()).recorded;
       assert!((100..=1_001).contains(&recorded), "{days}: {recorded}");
     }
+  }
+
+  #[test]
+  fn all_records_start_with_the_first_one() {
+    let capacity = over_days(100_000, |_| {});
+    assert_eq!(capacity.recorded, 365);
+    assert_eq!(capacity.volumes[0].recorded.len(), 365);
   }
 
   #[test]
