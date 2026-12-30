@@ -37,7 +37,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
-  backup::BackupLabel,
+  backup::{self, BackupContents, BackupError, BackupLabel},
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
@@ -50,7 +50,7 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageCheck, StorageHealth, Unread,
+  StorageCheck, StorageHealth, Unread, UnusableBackup,
   database::{self, HistoryProblem, SetAside},
   old_copy::{self, OldCopy},
 };
@@ -575,6 +575,50 @@ impl Machine {
     async move {
       archive?;
       database::edit_hardware_changes(edit).await
+    }
+  }
+
+  pub fn back_up(
+    &self,
+    label: BackupLabel,
+    destination: PathBuf,
+  ) -> impl Future<Output = Result<(), String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let made = backup::create_backup(label, &destination).await;
+      database::native(made.map_err(|e| e.to_string())?)
+    }
+  }
+
+  pub fn read_backup(
+    &self,
+    file: PathBuf,
+  ) -> impl Future<Output = Result<Result<BackupContents, UnusableBackup>, String>> + use<>
+  {
+    async move {
+      Ok(backup::read_backup(&file).await.map_err(|error| {
+        tracing::warn!(%error, "a file that cannot be restored");
+        match error {
+          BackupError::NewerVersion { app_version } => UnusableBackup::Newer(app_version),
+          _ => UnusableBackup::Unreadable,
+        }
+      }))
+    }
+  }
+
+  pub fn restore_backup(
+    &self,
+    file: PathBuf,
+    current: BackupLabel,
+  ) -> impl Future<Output = Result<BackupLabel, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let restored = backup::restore_backup(&file, current).await;
+      let restored = database::native(restored.map_err(|e| e.to_string())?)?;
+      tracing::info!(previous = %restored.previous.display(), "restored a backup");
+      Ok(restored.contents.label)
     }
   }
 

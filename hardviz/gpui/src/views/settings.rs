@@ -3,6 +3,7 @@
 pub mod about;
 mod analytics;
 mod background;
+mod backups;
 mod graphs;
 mod license;
 mod old_copy;
@@ -29,6 +30,7 @@ use gpui_component::{
 pub use sensors::{Guide, guide_button};
 
 use background::BackgroundSettings;
+use backups::BackupSettings;
 use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
@@ -78,6 +80,7 @@ pub struct SettingsView {
   offers_elevation: bool,
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
+  backups: Entity<BackupSettings>,
   old_copy: Entity<OldCopySetting>,
   sensors: Entity<SensorSettings>,
   background: Entity<BackgroundSettings>,
@@ -135,6 +138,7 @@ impl SettingsView {
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
+      backups: BackupSettings::shared(cx),
       old_copy: cx.new(|_| OldCopySetting::new()),
       sensors,
       background: cx.new(BackgroundSettings::new),
@@ -713,6 +717,7 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
+          .child(self.backups.clone())
           .child(self.old_copy.clone()),
       )
       .child(

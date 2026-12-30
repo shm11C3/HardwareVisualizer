@@ -226,6 +226,14 @@ impl ViewState {
     });
   }
 
+  /// The panels of a backup.
+  pub fn restore_panels(panels: serde_json::Value, cx: &mut App) {
+    match serde_json::from_value(panels) {
+      Ok(panels) => Self::update(cx, |state| state.panels = Some(panels)),
+      Err(error) => tracing::warn!(%error, "could not use the panels of a backup"),
+    }
+  }
+
   pub fn folded_sensors(&self) -> Vec<Group> {
     self.folded_sensors.clone().unwrap_or_else(|| {
       let old = self.panels_of_1_x.as_ref();

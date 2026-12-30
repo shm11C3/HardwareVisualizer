@@ -20,7 +20,7 @@ pub use sensors::{Sensors, SetupEnd};
 
 use std::{
   collections::HashMap,
-  path::Path,
+  path::{Path, PathBuf},
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -43,7 +43,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
-  backup::BackupLabel,
+  backup::{BackupContents, BackupLabel},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
@@ -69,6 +69,14 @@ use crate::{
   storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
+
+/// Why a file cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusableBackup {
+  /// This version of the app made it.
+  Newer(String),
+  Unreadable,
+}
 
 /// A read running on the runtime.
 pub struct Fetch<T> {
@@ -396,6 +404,36 @@ impl Backend {
     edit: Edit,
   ) -> Fetch<Result<(), HardwareChangeRejection>> {
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
+  }
+
+  /// Writes the history and `label` to `destination`, while recording continues.
+  pub fn back_up(&self, label: BackupLabel, destination: PathBuf) -> Fetch<()> {
+    fetch!(self, |machine| machine.back_up(label, destination), {
+      let _ = (label, destination);
+    })
+  }
+
+  pub fn read_backup(
+    &self,
+    backup: PathBuf,
+  ) -> Fetch<Result<BackupContents, UnusableBackup>> {
+    fetch!(self, |machine| machine.read_backup(backup), {
+      let _ = backup;
+      Ok(demo::backup_contents())
+    })
+  }
+
+  /// Replaces the history, so only after the user agreed. `current` labels the
+  /// history that is kept. Returns what the backup holds beside its history.
+  pub fn restore_backup(
+    &self,
+    backup: PathBuf,
+    current: BackupLabel,
+  ) -> Fetch<BackupLabel> {
+    fetch!(self, |machine| machine.restore_backup(backup, current), {
+      let _ = backup;
+      current
+    })
   }
 
   /// The database that 1.x set aside when it converted the history.

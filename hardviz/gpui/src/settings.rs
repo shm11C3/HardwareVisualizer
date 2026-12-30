@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Days, Utc};
 use gpui::{App, Global};
 use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings, RetentionDays};
+use hardviz_persistence::backup::{SettingsDocument, settings_after_restore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -490,6 +491,18 @@ impl Settings {
   /// `None` when changes are not saved.
   pub fn file(&self) -> Option<&Path> {
     self.path.as_deref()
+  }
+
+  /// Writes the settings of a backup for the next start. This run goes on with its
+  /// own. A backup that was made without settings changes nothing.
+  pub fn write_restored(&self, backup: SettingsDocument) -> Result<(), String> {
+    let Some(path) = self.path.as_deref().filter(|_| !backup.is_empty()) else {
+      return Ok(());
+    };
+    document::update(path, |document| {
+      *document = settings_after_restore(document, backup);
+      Ok(())
+    })
   }
 
   pub fn values(&self) -> &Values {
