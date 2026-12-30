@@ -51,7 +51,7 @@ pub(crate) struct SmartctlReading {
   /// itself which drives are unread.
   #[cfg_attr(target_os = "windows", allow(dead_code))]
   pub(crate) failures: Vec<(String, String)>,
-  /// The scan reported an error, so a disk may be in neither list.
+  /// A disk may be in neither list: only a scan without an error finds them all.
   #[cfg_attr(target_os = "windows", allow(dead_code))]
   pub(crate) is_partial: bool,
 }
@@ -153,7 +153,7 @@ pub(crate) fn collect_smart_info_from_devices_with(
   Ok(SmartctlReading {
     disks,
     failures,
-    is_partial: false,
+    is_partial: true,
   })
 }
 

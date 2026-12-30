@@ -282,6 +282,8 @@ mod tests {
         read_line(dev.path(), "sdz"),
       ]
     );
+    // A disk behind a RAID controller has no name of its own under `/dev`.
+    assert!(outcome.is_partial);
     // smartctl answers with JSON for a disk that it cannot read too.
     assert_eq!(model_names(&outcome), ["KINGSTON SNV2S2000G"]);
     let unread = ["hda", "mmcblk0", "mmcblk10", "sda", "sdaa", "sdz"]
