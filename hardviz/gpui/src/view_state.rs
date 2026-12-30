@@ -27,6 +27,9 @@ pub struct ViewState {
   /// 1.x has a period of its own for each chart instead.
   #[serde(rename = "insightHistoryPeriod", deserialize_with = "or_default")]
   pub history_period: Period,
+  /// Shows the load of each logical processor over the last minute.
+  #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
+  pub core_graphs: bool,
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
