@@ -549,28 +549,32 @@ impl Aside {
     Ok(())
   }
 
-  /// Puts everything back, the marker first, so that an error means that nothing
-  /// has changed and a retry finds the whole history.
-  fn undo(self) {
-    let mut failed = None;
+  /// Puts everything back after `error`, the marker first, so that the error means
+  /// that nothing has changed and a retry finds the whole history.
+  fn undo(self, error: BackupError) -> BackupError {
+    let mut stuck = None;
     for (from, to) in self.moved.iter().rev() {
       if let Err(error) = fs::rename(to, from) {
-        failed.get_or_insert(error.to_string());
+        stuck.get_or_insert(error);
       }
     }
     if let Err(error) = self.sync() {
-      failed.get_or_insert(error.to_string());
-    }
-    // Only succeeds once the folder is empty.
-    if let Err(error) = fs::remove_dir(&self.folder) {
-      failed.get_or_insert(error.to_string());
-    }
-    if let Some(error) = failed {
       log_warn!(
-        "could not put back every file of a history that was being set aside",
+        "could not sync the folders after putting a history back",
         "native_database::backup::undo",
-        Some(format!("{}: {error}", self.folder.display()))
+        Some(error.to_string())
       );
+    }
+    match stuck {
+      Some(stuck) => BackupError::HistorySplit {
+        folder: self.folder,
+        reason: format!("{error}; {stuck}"),
+      },
+      None => {
+        // An empty folder that stays does no harm.
+        let _ = fs::remove_dir(&self.folder);
+        error
+      }
     }
   }
 }
@@ -586,8 +590,7 @@ fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, Backup
     moved: Vec::new(),
   };
   if let Err(error) = move_files(paths, &mut aside) {
-    aside.undo();
-    return Err(error);
+    return Err(aside.undo(error));
   }
   if let Err(error) = aside.sync() {
     // Everything has moved, and the caller has to learn where it is.
@@ -652,8 +655,7 @@ pub(crate) fn restore_unopenable(
   let staged = stage(backup, live, &origin)?;
   let aside = move_aside(paths, at)?;
   if let Err(error) = fs::rename(&staged.path, live) {
-    aside.undo();
-    return Err(error.into());
+    return Err(aside.undo(error.into()));
   }
   // The marker's own sync does not run when writing it fails.
   sync_restored(live);
@@ -694,5 +696,32 @@ fn worker<E: std::fmt::Display>(
 ) -> impl FnOnce(E) -> NativeDatabaseError {
   move |error| NativeDatabaseError::Worker {
     message: format!("failed to {context}: {error}"),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_file_that_cannot_be_put_back_is_reported_with_its_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("aside");
+    fs::create_dir(&folder).unwrap();
+    fs::write(data.path().join("kept"), "kept").unwrap();
+    let mut aside = Aside {
+      folder: folder.clone(),
+      moved: Vec::new(),
+    };
+    aside.take(&data.path().join("kept")).unwrap();
+    let lost = (data.path().join("lost"), folder.join("lost"));
+    aside.moved.push(lost);
+
+    let error = aside.undo(BackupError::HistoryUsable);
+    assert!(
+      matches!(&error, BackupError::HistorySplit { folder: at, .. } if *at == folder),
+      "{error:?}"
+    );
+    assert_eq!(fs::read(data.path().join("kept")).unwrap(), b"kept");
   }
 }

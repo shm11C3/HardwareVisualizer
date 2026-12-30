@@ -71,6 +71,10 @@ pub enum BackupError {
   DestinationInUse,
   #[error("the current history is in use or can be opened")]
   HistoryUsable,
+  /// Setting a history aside failed, and so did putting it back. Tell the user the
+  /// folder: until its files are moved back by hand the history is incomplete.
+  #[error("a part of the history is left in {}: {reason}", folder.display())]
+  HistorySplit { folder: PathBuf, reason: String },
   #[error("the backup file could not be read or written: {0}")]
   File(#[from] io::Error),
 }
@@ -143,7 +147,8 @@ pub async fn restore_backup(
 /// Move the files of a history that cannot be opened into a folder beside them and
 /// return it, so that the app can start with an empty history. Nothing is deleted:
 /// the files keep their names and work again when they are moved back.
-/// When one of them cannot be moved, the others are put back.
+/// When one of them cannot be moved, the others are put back, and if that fails too
+/// the error is [`BackupError::HistorySplit`].
 ///
 /// Call it only after opening has failed and the user has confirmed, and before
 /// anything opens the database. A history that is open or can be opened is refused,
