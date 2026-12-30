@@ -231,13 +231,18 @@ impl CoolingView {
       notes.push(message::change_withheld(cx, minutes, paired));
     }
     // Below the width of the table the rest is reached sideways.
+    // The scrollbar is outside of what scrolls, or it would move along.
     let table = div()
-      .id("change-effect")
-      .overflow_x_scroll()
-      .restrict_scroll_to_axis()
-      .track_scroll(&self.change_scroll)
-      .horizontal_scrollbar(&self.change_scroll)
-      .child(table(&readings, cx));
+      .relative()
+      .child(
+        div()
+          .id("change-effect")
+          .overflow_x_scroll()
+          .restrict_scroll_to_axis()
+          .track_scroll(&self.change_scroll)
+          .child(table(&readings, cx)),
+      )
+      .horizontal_scrollbar(&self.change_scroll);
     let notes = notes.into_iter().map(|text| note(text, cx));
     Some(body.child(table).children(notes))
   }
@@ -460,13 +465,9 @@ fn table(readings: &[Reading], cx: &App) -> Div {
       }));
   let rows = readings.iter().map(|reading| {
     let spoken = reading.cells.iter().zip(loads).map(|(cell, (load, _))| {
-      let text = match cell {
-        Cell::Compared([before, after, difference]) => {
-          format!("{difference} ({before} → {after})")
-        }
-        Cell::Withheld(_) => "—".to_owned(),
-      };
-      format!("{} {text}", t(cx, load))
+      let (difference, detail) = cell_texts(cell);
+      let detail = detail.map_or_else(String::new, |detail| format!(" ({detail})"));
+      format!("{} {difference}{detail}", t(cx, load))
     });
     let spoken = spoken.collect::<Vec<_>>().join(", ");
     div()
@@ -502,20 +503,25 @@ fn table(readings: &[Reading], cx: &App) -> Div {
     .children(rows)
 }
 
-/// The difference, with what it is made of below.
-fn cell_text(cell: &Cell, cx: &App) -> AnyElement {
-  let small = |text: String| numeric(text).text_size(px(11.));
-  let muted = Palette::get(cx).muted_foreground;
+/// The difference and what it is made of, or the recorded time where that is too short.
+fn cell_texts(cell: &Cell) -> (String, Option<String>) {
   let time = |minutes: u32| format::duration(i64::from(minutes) * 60);
-  let (difference, detail) = match cell {
+  match cell {
     Cell::Compared([before, after, difference]) => {
       (difference.clone(), Some(format!("{before} → {after}")))
     }
     Cell::Withheld(minutes) => {
       let recorded = |(before, after)| format!("{} → {}", time(before), time(after));
-      ("—".to_owned(), minutes.map(recorded))
+      (format::MISSING.to_owned(), minutes.map(recorded))
     }
-  };
+  }
+}
+
+/// The difference, with the rest below.
+fn cell_text(cell: &Cell, cx: &App) -> AnyElement {
+  let small = |text: String| numeric(text).text_size(px(11.));
+  let muted = Palette::get(cx).muted_foreground;
+  let (difference, detail) = cell_texts(cell);
   div()
     .flex()
     .flex_col()
@@ -557,6 +563,9 @@ mod tests {
       assert_eq!(readings[2].name, "Above the room per watt (°F/W)");
       assert_eq!(readings[2].cells[0], Cell::Withheld(None));
       assert_eq!(readings[1].cells[3], Cell::Withheld(Some((22, 74))));
+      let (difference, detail) = cell_texts(&readings[1].cells[3]);
+      assert_eq!(difference, format::MISSING);
+      assert_eq!(detail.as_deref(), Some("22m → 1h 14m"));
     });
   }
 
