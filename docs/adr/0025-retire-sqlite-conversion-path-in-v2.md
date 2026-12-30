@@ -63,9 +63,9 @@ pinned by its content: every stable 2.x release carries the bridge release's
 GitHub's latest release, so download links and the install script lead to it. The second
 endpoint, which the bridge release has to know, is
 `releases/latest/download/latest-v2.json`. It does not exist before v2.0.0, and the
-bridge release has to read that as "no update". The files of the bridge release may not
-be uploaded again either, because its `latest.json` names them by their number. The
-other preconditions are unchanged.
+bridge release has to read that as "no update". A 1.x release after v2.0.0
+is never marked as the latest one, and reaches older versions through the next 2.x. The
+preconditions are unchanged.
 
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 

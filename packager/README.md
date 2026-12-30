@@ -54,8 +54,13 @@ The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update 
 it with a prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits
 the MSI to WinGet, but not for a prerelease.
 
-The files of the bridge release must never be deleted or uploaded again: its
-`latest.json` names them by their number, which a new upload changes.
+A published release cannot be changed here (immutable releases), so both update files
+have to be in the draft. The bridge release must never be deleted: its `latest.json` names
+the files by their number.
+
+A 1.x release after v2.0.0 must not become GitHub's latest release, because it has no
+`latest-v2.json` and would stop the updates of 2.x. To hand it out, set `BRIDGE_TAG` to
+it and publish the next 2.x.
 
 On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNING` or
 `APPLE_SIGNING_IDENTITY` is set.
