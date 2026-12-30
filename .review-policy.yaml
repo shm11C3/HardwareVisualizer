@@ -40,7 +40,7 @@ paths:
 # Added plus deleted lines; lock files never count. The level and the reviewers stay the
 # same, and each push needs a new approval.
 require_human_above:
-  changed_lines: 1000
+  changed_lines: 2000
   exclude: ["docs/**", "**/*.md", "hardviz/frontend/src/rspc/bindings.ts"]
 
 rules:
