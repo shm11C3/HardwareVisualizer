@@ -57,7 +57,7 @@ vi.mock("./components/UpdateBar", () => ({
   ),
 }));
 
-import { AppUpdate } from "@/features/updater/AppUpdate";
+import { AppUpdate, releaseNotesUrl } from "@/features/updater/AppUpdate";
 import { updateDialogOpenAtom } from "@/store/appUpdate";
 
 const renderAppUpdate = ({ dialogOpen = false } = {}) => {
@@ -285,5 +285,18 @@ describe("AppUpdate", () => {
     await user.click(updateButton);
 
     expect(mockInstall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("releaseNotesUrl", () => {
+  const releases = "https://github.com/shm11C3/HardwareVisualizer/releases";
+
+  it("names the offered version", () => {
+    expect(releaseNotesUrl("2.0.0")).toBe(`${releases}/tag/v2.0.0`);
+  });
+
+  it("opens the list when the version is not the tag", () => {
+    expect(releaseNotesUrl("2.0.0-20001")).toBe(releases);
+    expect(releaseNotesUrl(undefined)).toBe(releases);
   });
 });

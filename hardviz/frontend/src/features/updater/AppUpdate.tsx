@@ -65,6 +65,18 @@ export function AppUpdate() {
   return <AppUpdateModal meta={meta} install={install} errorMessage={null} />;
 }
 
+/**
+ * `releases/latest` can be 2.x while 1.x is offered, so the link names the
+ * version. A prerelease's app version differs from its tag (`2.0.0-20001` is
+ * `v2.0.0-beta.1`), so it links to the list instead.
+ */
+export function releaseNotesUrl(version: string | undefined) {
+  const releases = "https://github.com/shm11C3/HardwareVisualizer/releases";
+  return version && !version.includes("-")
+    ? `${releases}/tag/v${version}`
+    : releases;
+}
+
 function AppUpdateModal({
   meta,
   install,
@@ -99,7 +111,7 @@ function AppUpdateModal({
           style={{ wordBreak: "auto-phrase" }}
         >
           {t("pages.updater.releaseNotesDescription", {
-            releaseNotesUrl: `https://github.com/shm11C3/HardwareVisualizer/releases/tag/v${meta?.version}`,
+            releaseNotesUrl: releaseNotesUrl(meta?.version),
           })}
         </p>
         <div>
