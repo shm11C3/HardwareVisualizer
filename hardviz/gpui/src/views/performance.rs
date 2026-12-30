@@ -13,9 +13,11 @@ use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
 };
+use serde::{Deserialize, Serialize};
 
 use super::gpu_clocks::GpuClocks;
 use super::live_graph::{LiveGraph, Shown};
+use super::monitor::Monitor;
 use super::network;
 use super::panel_menu::PanelMenu;
 use super::per_core::PerCore;
@@ -57,6 +59,28 @@ const GAUGE_MARGINS: f32 = 40.;
 /// per second, so more steps would not look smoother.
 const STEP: Duration = Duration::from_millis(33);
 
+/// Saved under the names 1.x uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+  /// Cards with panels below them.
+  #[default]
+  Panels,
+  /// Only the graph.
+  Monitor,
+}
+
+impl View {
+  const ALL: [Self; 2] = [Self::Panels, Self::Monitor];
+
+  fn label(self) -> Text {
+    match self {
+      Self::Panels => Text::Panels,
+      Self::Monitor => Text::Monitor,
+    }
+  }
+}
+
 pub struct Performance {
   live: Entity<Live>,
   inventory: Entity<Inventory>,
@@ -67,6 +91,7 @@ pub struct Performance {
   sensors: Entity<Sensors>,
   gpu_clocks: Entity<GpuClocks>,
   menu: Entity<PanelMenu>,
+  monitor: Entity<Monitor>,
   is_visible: bool,
   /// Shows only the readings of the three cards.
   is_compact: bool,
@@ -116,6 +141,7 @@ impl Performance {
     let sensors = cx.new(|_| Sensors::new(live.clone()));
     let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
     let menu = cx.new(|_| PanelMenu::new());
+    let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));
     ViewState::observe(cx, Self::sync);
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
@@ -136,6 +162,7 @@ impl Performance {
       sensors,
       gpu_clocks,
       menu,
+      monitor,
       is_visible: false,
       is_compact: false,
       is_enlarged: false,
@@ -181,7 +208,10 @@ impl Performance {
   /// What a hidden panel shows is not read.
   fn sync(&mut self, cx: &mut Context<Self>) {
     let panels = ViewState::get(cx).panels();
-    let has_panels = self.is_visible && !self.is_compact;
+    let view = ViewState::get(cx).performance_view;
+    // A small window shows only the readings, except in Monitor.
+    let is_full = self.is_visible && !self.is_compact;
+    let has_panels = is_full && view == View::Panels;
     let shows = |panel| {
       has_panels
         && panels.is_visible(panel)
@@ -195,14 +225,14 @@ impl Performance {
     self.inventory.update(cx, |inventory, cx| {
       inventory.set_network_visible(network, cx);
     });
-    let reads = has_panels.then_some(if processes {
+    let reads = is_full.then_some(if processes {
       Reads::Processes
     } else {
       // The RAM card says how many bytes are in use.
       Reads::Memory
     });
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
-    let has_charts = self.is_visible && (self.is_compact || !self.is_enlarged);
+    let has_charts = self.is_visible && !(has_panels && self.is_enlarged);
     self.move_charts(has_charts && !cx.reduce_motion(), cx);
   }
 
@@ -344,7 +374,7 @@ impl Performance {
         limit: clock_limit(&gpu.latest, cx),
         note: (!gpu.is_live()).then_some(Text::GpuStale),
       },
-      Some(self.gpu_choice(live, gpu, cx)),
+      Some(gpu_choice(&self.live, gpu, cx)),
       cx,
     )
   }
@@ -373,73 +403,6 @@ impl Performance {
       facts.push(message::fan_level(cx, level));
     }
     facts
-  }
-
-  /// The adapter's name, or one pill per adapter when there is a choice.
-  fn gpu_choice(&self, live: &Live, current: &Gpu, cx: &App) -> AnyElement {
-    let palette = Palette::get(cx);
-    if live.gpus.len() == 1 {
-      let name = format::short_gpu_name(&current.latest.gpu_name).to_owned();
-      return note(name, cx).truncate().into_any_element();
-    }
-    div()
-      .id("gpus")
-      .role(Role::RadioGroup)
-      .aria_label("GPU")
-      .flex()
-      .gap_1()
-      .min_w_0()
-      .children(live.gpus.iter().enumerate().map(|(index, gpu)| {
-        let id = gpu.latest.gpu_id.clone();
-        let active = id == current.latest.gpu_id;
-        let number = live.gpu_number(index);
-        let name = SharedString::from(match number {
-          Some(number) => format!("{} #{number}", gpu.latest.gpu_name),
-          None => gpu.latest.gpu_name.clone(),
-        });
-        let label = format::short_gpu_name(&gpu.latest.gpu_name).to_owned();
-        let live = self.live.clone();
-        div()
-          .id(("gpu", index))
-          .role(Role::RadioButton)
-          .aria_label(name.clone())
-          .aria_toggled(if active {
-            Toggled::True
-          } else {
-            Toggled::False
-          })
-          .tab_index(0)
-          .flex()
-          .gap_1()
-          .min_w_0()
-          .max_w(px(120.))
-          .px_2()
-          .py(px(2.))
-          .rounded(px(12.))
-          .text_size(px(11.))
-          .line_height(px(16.))
-          .cursor_pointer()
-          .map(|pill| {
-            if active {
-              pill
-                .bg(palette.primary)
-                .text_color(palette.primary_foreground)
-            } else {
-              pill
-                .text_color(palette.muted_foreground)
-                .hover(|style| style.bg(palette.muted))
-            }
-          })
-          .focus_visible(|style| style.border_1().border_color(palette.foreground))
-          .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-          .on_click(move |_, _, cx| {
-            live.update(cx, |live, cx| live.select_gpu(id.clone(), cx));
-          })
-          .child(div().min_w_0().truncate().child(label))
-          // Outside the name, so that a narrow card does not cut it off.
-          .children(number.map(|number| div().flex_none().child(format!("#{number}"))))
-      }))
-      .into_any_element()
   }
 
   /// One panel, `width` wide. In a row it is as high as its neighbor.
@@ -516,6 +479,37 @@ impl Performance {
       .min_w_0()
       .child(landing)
       .into_any_element()
+  }
+
+  fn header(&self, view: View, cx: &App) -> Div {
+    let views = segmented(
+      "performance-view",
+      View::ALL.map(|view| t(cx, view.label()).into()),
+      View::ALL
+        .iter()
+        .position(|other| *other == view)
+        .unwrap_or(0),
+      |index, _, cx| {
+        let view = View::ALL[*index];
+        ViewState::update(cx, |state| state.performance_view = view);
+      },
+    );
+    div()
+      .flex()
+      .flex_none()
+      .flex_wrap()
+      .items_center()
+      .justify_between()
+      .gap_3()
+      .child(screen_title(Icon::Gauge, Text::Performance, cx))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_2()
+          .when(view == View::Panels, |bar| bar.child(self.menu.clone()))
+          .child(views),
+      )
   }
 
   /// The process list alone, as high as the window.
@@ -606,6 +600,74 @@ impl Performance {
       )
       .child(div().flex_1().min_h_0().mt_2().child(body))
   }
+}
+
+/// The adapter's name, or one pill per adapter when there is a choice.
+pub fn gpu_choice(entity: &Entity<Live>, current: &Gpu, cx: &App) -> AnyElement {
+  let live = entity.read(cx);
+  let palette = Palette::get(cx);
+  if live.gpus.len() == 1 {
+    let name = format::short_gpu_name(&current.latest.gpu_name).to_owned();
+    return note(name, cx).truncate().into_any_element();
+  }
+  div()
+    .id("gpus")
+    .role(Role::RadioGroup)
+    .aria_label("GPU")
+    .flex()
+    .gap_1()
+    .min_w_0()
+    .children(live.gpus.iter().enumerate().map(|(index, gpu)| {
+      let id = gpu.latest.gpu_id.clone();
+      let active = id == current.latest.gpu_id;
+      let number = live.gpu_number(index);
+      let name = SharedString::from(match number {
+        Some(number) => format!("{} #{number}", gpu.latest.gpu_name),
+        None => gpu.latest.gpu_name.clone(),
+      });
+      let label = format::short_gpu_name(&gpu.latest.gpu_name).to_owned();
+      let live = entity.clone();
+      div()
+        .id(("gpu", index))
+        .role(Role::RadioButton)
+        .aria_label(name.clone())
+        .aria_toggled(if active {
+          Toggled::True
+        } else {
+          Toggled::False
+        })
+        .tab_index(0)
+        .flex()
+        .gap_1()
+        .min_w_0()
+        .max_w(px(120.))
+        .px_2()
+        .py(px(2.))
+        .rounded(px(12.))
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .cursor_pointer()
+        .map(|pill| {
+          if active {
+            pill
+              .bg(palette.primary)
+              .text_color(palette.primary_foreground)
+          } else {
+            pill
+              .text_color(palette.muted_foreground)
+              .hover(|style| style.bg(palette.muted))
+          }
+        })
+        .focus_visible(|style| style.border_1().border_color(palette.foreground))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .on_click(move |_, _, cx| {
+          live.update(cx, |live, cx| live.select_gpu(id.clone(), cx));
+        })
+        .child(div().min_w_0().truncate().child(label))
+        // Outside the name, so that a narrow card does not cut it off.
+        .children(number.map(|number| div().flex_none().child(format!("#{number}"))))
+    }))
+    .into_any_element()
 }
 
 /// The reasons worth a line. The driver also reports some that say nothing about a
@@ -864,6 +926,17 @@ impl Render for Performance {
     let Some(snapshot) = live.latest.clone() else {
       return loading(cx).into_any_element();
     };
+    let view = ViewState::get(cx).performance_view;
+    if view == View::Monitor {
+      let header = self.header(view, cx).px_8().pt_6();
+      return div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .when(!is_compact(window), |screen| screen.child(header))
+        .child(div().flex_1().min_h_0().child(self.monitor.clone()))
+        .into_any_element();
+    }
     if is_compact(window) {
       return compact(live, &snapshot, cx).into_any_element();
     }
@@ -901,15 +974,7 @@ impl Render for Performance {
       .gap_3()
       .px_8()
       .py_6()
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .justify_between()
-          .gap_3()
-          .child(screen_title(Icon::Gauge, Text::Performance, cx))
-          .child(self.menu.clone()),
-      )
+      .child(self.header(view, cx))
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
       .children(rows)
       .overflow_y_scrollbar()

@@ -3,11 +3,12 @@
 mod gpu_clocks;
 pub mod insights;
 mod live_graph;
+pub mod monitor;
 mod network;
 pub mod notice;
 mod panel_menu;
 mod per_core;
-mod performance;
+pub mod performance;
 pub mod process_table;
 pub mod sensors;
 mod settings;

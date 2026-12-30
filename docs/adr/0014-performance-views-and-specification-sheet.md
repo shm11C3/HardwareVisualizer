@@ -213,6 +213,28 @@ A hidden panel still costs nothing: it is not drawn, and what only it shows is n
 read. The exception is the amount of memory in use, which the RAM card shows. It is
 read without the process list while the Live Process Table is hidden.
 
+## Revision: Monitor shows the values and holds its options in v2.0.0
+
+Reason: Monitor is read from a distance, but in 1.x it showed the numbers only in a
+tooltip, and its options were spread over the graph settings, where some worked only
+together with others.
+
+Decision:
+
+- The current usage of CPU, RAM and GPU is always above the graph in large type, with
+  the temperature, the watts and the memory in use beside it. The axes are always
+  drawn. There is no Monitor without numbers.
+- The large numbers are the legend: a click on one hides or shows its line. While the
+  pointer is on the graph, they stay at the current values, and the values of that
+  second are below the graph.
+- One graph or one for each line, the power graph and the margin are changed in
+  Monitor. The margin no longer depends on the setting that fits graphs to the window,
+  because they always fit.
+- A window that is too small for the cards shows the readings only in Panels. Monitor
+  keeps its numbers and its graph there, and leaves out its options.
+- The keys of 1.x are kept: `performanceLayoutPreset`, `performanceMonitorPowerMode`
+  and `graphMarginPx`.
+
 ## Consequences
 
 ### Positive

@@ -1,4 +1,10 @@
 {
+  "monitor": "Monitor",
+  "oneGraph": "One graph",
+  "separateGraphs": "Separate",
+  "graphMargin": "Margin",
+  "lessMargin": "Less margin",
+  "moreMargin": "More margin",
   "panels": "Panels",
   "panelsWithNew": "Panels, new: {{names}}",
   "new": "New",

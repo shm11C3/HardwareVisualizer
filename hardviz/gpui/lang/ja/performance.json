@@ -1,4 +1,10 @@
 {
+  "monitor": "モニター",
+  "oneGraph": "1つのグラフ",
+  "separateGraphs": "個別",
+  "graphMargin": "余白",
+  "lessMargin": "余白を減らす",
+  "moreMargin": "余白を増やす",
   "panels": "パネル",
   "panelsWithNew": "パネル、新規: {{names}}",
   "new": "新規",

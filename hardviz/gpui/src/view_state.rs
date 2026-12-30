@@ -11,7 +11,10 @@ use crate::{
   document::{self, or_default},
   history::Period,
   panels,
-  views::{insights::Tab, process_table::Sort, sensors::Group, shell::Screen},
+  views::{
+    insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
+    sensors::Group, shell::Screen,
+  },
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +46,14 @@ pub struct ViewState {
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
+  /// 1.x also has a compact view, which a small window shows here.
+  #[serde(rename = "performanceLayoutPreset", deserialize_with = "or_default")]
+  pub performance_view: View,
+  #[serde(
+    rename = "performanceMonitorPowerMode",
+    deserialize_with = "or_default"
+  )]
+  pub monitor_power: PowerMode,
   /// `None` until the user sorts the live processes.
   #[serde(rename = "processSort", deserialize_with = "or_default")]
   pub process_sort: Option<Sort>,
