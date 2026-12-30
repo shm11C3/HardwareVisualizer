@@ -107,7 +107,8 @@ impl Shell {
     let performance =
       cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
     let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
-    let insights = cx.new(|cx| Insights::new(live.clone(), window, cx));
+    let insights =
+      cx.new(|cx| Insights::new(live.clone(), inventory.clone(), window, cx));
     let settings = cx.new(|cx| SettingsView::new(window, cx));
     let burn_in = BurnInShift::new(cx);
     cx.observe(&burn_in, |_, _, cx| cx.notify()).detach();
