@@ -82,6 +82,70 @@ impl TemperatureUnit {
   }
 }
 
+/// The three loads that are drawn as lines in every part of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+  Cpu,
+  Memory,
+  Gpu,
+}
+
+impl Load {
+  pub const ALL: [Self; 3] = [Self::Cpu, Self::Memory, Self::Gpu];
+
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::Cpu => "CPU",
+      Self::Memory => "RAM",
+      Self::Gpu => "GPU",
+    }
+  }
+}
+
+/// The colors of the lines as red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphColors {
+  cpu: [u8; 3],
+  memory: [u8; 3],
+  gpu: [u8; 3],
+}
+
+impl Default for GraphColors {
+  /// 1.x saves these for everyone, so they mean that nothing was chosen.
+  fn default() -> Self {
+    Self {
+      cpu: [75, 192, 192],
+      memory: [255, 99, 132],
+      gpu: [255, 206, 86],
+    }
+  }
+}
+
+impl GraphColors {
+  fn get(&self, load: Load) -> [u8; 3] {
+    match load {
+      Load::Cpu => self.cpu,
+      Load::Memory => self.memory,
+      Load::Gpu => self.gpu,
+    }
+  }
+
+  /// `None` leaves the color to the theme.
+  pub fn chosen(&self, load: Load) -> Option<[u8; 3]> {
+    let color = self.get(load);
+    (color != Self::default().get(load)).then_some(color)
+  }
+
+  pub fn set(&mut self, load: Load, color: [u8; 3]) {
+    match load {
+      Load::Cpu => self.cpu = color,
+      Load::Memory => self.memory = color,
+      Load::Gpu => self.gpu = color,
+    }
+  }
+}
+
 /// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,6 +173,10 @@ pub struct Values {
   /// Moves only while nobody uses the window.
   #[serde(deserialize_with = "or_default")]
   pub burn_in_shift_idle_only: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_color: GraphColors,
+  #[serde(deserialize_with = "or_default")]
+  pub line_graph_fill: bool,
   #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
@@ -163,6 +231,8 @@ impl Default for Values {
       burn_in_shift: false,
       burn_in_shift_preset: Strength::default(),
       burn_in_shift_idle_only: true,
+      line_graph_color: GraphColors::default(),
+      line_graph_fill: true,
       tray_widget: WidgetSettings::default(),
       core,
     }
@@ -327,6 +397,18 @@ mod tests {
   }
 
   #[test]
+  fn only_a_color_that_differs_from_the_one_of_1_x_was_chosen() {
+    let (_folder, path) = saved_by_1_x();
+    let mut colors = Settings::load(path).values.line_graph_color;
+    assert_eq!(
+      Load::ALL.map(|load| colors.chosen(load)),
+      [None, None, Some([10, 20, 30])]
+    );
+    colors.set(Load::Cpu, [1, 2, 3]);
+    assert_eq!(colors.chosen(Load::Cpu), Some([1, 2, 3]));
+  }
+
+  #[test]
   fn the_storage_identity_survives_a_restart() {
     let (_folder, path) = settings_file();
     let first = Settings::load(path.clone()).storage_identity_key();
@@ -352,7 +434,7 @@ mod tests {
       "updateIntervalSecs": 2,
       "laterChoice": 1
     },
-    "lineGraphColor": { "cpu": [75, 192, 192] },
+    "lineGraphColor": { "cpu": [75, 192, 192], "gpu": [10, 20, 30] },
     "hardwareArchive": {
       "enabled": false,
       "scheduledDataDeletion": false,

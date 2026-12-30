@@ -102,9 +102,10 @@ impl Node {
     }
   }
 
-  /// A disabled control offers no action.
+  /// A disabled control offers no action, but a button can keep the focus.
   pub fn is_enabled(&self) -> bool {
-    !self.aria["on_action"].is_null()
+    let actions = self.aria["on_action"].as_array();
+    actions.is_some_and(|actions| actions.iter().any(|action| action != "Focus"))
   }
 }
 

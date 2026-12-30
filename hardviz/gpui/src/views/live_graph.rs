@@ -9,6 +9,7 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::{Live, Slide, WINDOW},
+  settings::{Load, Settings},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
@@ -48,31 +49,36 @@ impl LiveGraph {
 
   fn lines(&self, cx: &App) -> Vec<Line> {
     let live = self.live.read(cx);
+    let palette = Palette::get(cx);
     match self.shown {
       Shown::Usage => [
-        Some(("CPU", metric::CPU, &live.cpu)),
-        Some(("RAM", metric::MEMORY, &live.memory)),
-        live.gpu().map(|gpu| ("GPU", metric::GPU, &gpu.usage)),
+        Some((Load::Cpu, &live.cpu)),
+        Some((Load::Memory, &live.memory)),
+        live.gpu().map(|gpu| (Load::Gpu, &gpu.usage)),
       ]
       .into_iter()
       .flatten()
-      .map(|(name, hue, ring)| Line {
-        name,
-        color: color(hue),
+      .map(|(load, ring)| Line {
+        name: load.name(),
+        color: palette.load(load),
         points: ring.points(),
       })
       .collect(),
       Shown::Power => [
-        (Text::CpuPower, metric::CPU, &live.power.cpu),
-        (Text::GpuPower, metric::GPU, &live.power.gpu),
-        (Text::AnePower, metric::ANE, &live.power.ane),
-        (Text::PackagePower, metric::PACKAGE, &live.power.package),
+        (Text::CpuPower, palette.load(Load::Cpu), &live.power.cpu),
+        (Text::GpuPower, palette.load(Load::Gpu), &live.power.gpu),
+        (Text::AnePower, color(metric::ANE), &live.power.ane),
+        (
+          Text::PackagePower,
+          color(metric::PACKAGE),
+          &live.power.package,
+        ),
       ]
       .into_iter()
       .filter_map(|(name, hue, ring)| {
         Some(Line {
           name: t(cx, name),
-          color: color(hue),
+          color: hue,
           points: ring.as_ref()?.points(),
         })
       })
@@ -116,7 +122,7 @@ impl Render for LiveGraph {
     let (icon, hue, title, id, value_width) = match self.shown {
       Shown::Usage => (
         Icon::ChartLine,
-        color(metric::CPU),
+        Palette::get(cx).load(Load::Cpu),
         Text::UsageGraph,
         "usage-graph",
         36.,
@@ -164,9 +170,10 @@ impl Render for LiveGraph {
       }
       None => t(cx, Text::LastMinute).to_owned(),
     };
+    let is_filled = Settings::get(cx).values().line_graph_fill;
     let series = lines
       .into_iter()
-      .map(|line| Series::line(line.color, line.points).area())
+      .map(|line| Series::line(line.color, line.points).filled(is_filled))
       .collect();
     let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
     let times = [60, 45, 30, 15, 0]

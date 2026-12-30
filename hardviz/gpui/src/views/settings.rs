@@ -1,6 +1,7 @@
 //! The settings that change something the app shows or records.
 
 mod about;
+mod graphs;
 mod license;
 mod old_copy;
 mod retention;
@@ -19,6 +20,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
@@ -60,6 +62,7 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
   license: Option<Entity<LicensePage>>,
   is_visible: bool,
@@ -90,6 +93,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       license: None,
       is_visible: false,
     };
@@ -584,6 +588,7 @@ impl Render for SettingsView {
           ))
           .children(tray_widget_rows),
       )
+      .child(section(Text::Graphs, cx).child(self.graphs.clone()))
       .child(
         section(Text::Insights, cx)
           .child(row(
