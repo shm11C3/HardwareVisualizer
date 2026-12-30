@@ -9,12 +9,13 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::{Live, Slide, WINDOW},
+  panels::Panel,
   settings::{Load, PowerPart, Settings, Values},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
-    icon::Icon,
-    parts::{card, heading, note, numeric},
+    panel::panel_heading,
+    parts::{card, note, numeric},
   },
 };
 
@@ -148,21 +149,9 @@ impl Render for LiveGraph {
     // Without a line there is no reading at the pointer.
     let values = Settings::get(cx).values();
     let hover = hover.filter(|_| lines.iter().any(|line| line.kind.is_shown(values)));
-    let (icon, hue, title, id, value_width) = match self.shown {
-      Shown::Usage => (
-        Icon::ChartLine,
-        Palette::get(cx).load(Load::Cpu),
-        Text::UsageGraph,
-        "usage-graph",
-        36.,
-      ),
-      Shown::Power => (
-        Icon::Lightning,
-        color(metric::PACKAGE),
-        Text::PowerDraw,
-        "power-graph",
-        52.,
-      ),
+    let (panel, id, value_width) = match self.shown {
+      Shown::Usage => (Panel::Usage, "usage-graph", 36.),
+      Shown::Power => (Panel::Power, "power-graph", 52.),
     };
 
     let palette = Palette::get(cx);
@@ -277,14 +266,14 @@ impl Render for LiveGraph {
           .items_center()
           .justify_between()
           .gap_x_4()
-          .child(heading(icon, hue, t(cx, title), cx))
+          .child(panel_heading(panel, cx))
           .child(legend),
       )
       .child(
         div()
           .id(id)
           .role(Role::Image)
-          .aria_label(t(cx, title))
+          .aria_label(t(cx, panel.title()))
           .flex()
           .flex_col()
           .gap_2()

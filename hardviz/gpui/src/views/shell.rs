@@ -74,7 +74,6 @@ impl Screen {
 pub struct Shell {
   screen: Screen,
   focus: FocusHandle,
-  live: Entity<Live>,
   inventory: Entity<Inventory>,
   performance: Entity<Performance>,
   specifications: Entity<Specifications>,
@@ -133,7 +132,6 @@ impl Shell {
     let shell = Self {
       screen: ViewState::get(cx).screen,
       focus,
-      live,
       inventory,
       performance,
       specifications,
@@ -164,9 +162,6 @@ impl Shell {
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
     let settings = is_visible && self.screen == Screen::Settings;
-    self.live.update(cx, |live, cx| {
-      live.set_processes_visible(performance && !compact, cx)
-    });
     self
       .performance
       .update(cx, |view, cx| view.set_visible(performance, compact, cx));

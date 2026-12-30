@@ -181,6 +181,38 @@ cannot be read. It does not say "no limit" in those cases, because the driver
 may be reporting one. Core still collects every reason, and the reasons stay
 live only. The clocks keep saying when they are unsupported.
 
+## Revision: a Panels menu replaces the edit mode in v2.0.0
+
+Reason: v2.0.0 rebuilds this screen with GPUI
+([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)). In 1.x, showing or
+moving a panel takes entering a mode, and the number on its button does not say
+what is new. This revision applies to v2.0.0 only; 1.x keeps the decisions above.
+
+Decision:
+
+- A Panels menu lists every panel with a checkbox, and with buttons that move it up
+  or down. It also restores the default layout. There is no edit mode and no strip
+  of hidden panels.
+- A panel is moved at any time by dragging its heading onto another panel, whose
+  place it takes. The buttons in the menu do the same with the keyboard.
+- The width of the window decides between one and two columns. The stored column
+  count is not used, and a single column in a wide window goes away.
+- One Sensors panel replaces Motherboard Sensors, Cooling and Power Devices and the
+  core temperatures below Per-core Usage. Its groups are folded one by one, and a
+  folded group is not read. One Power panel shows the current watts and the graph
+  together.
+- A new installation shows every panel. A panel that an update adds arrives hidden
+  and is marked as new in the menu, and the button carries a mark until the menu has
+  been opened.
+- The order and the hidden panels of 1.x carry over. The Sensors panel takes the
+  place of the first of its three sources that was on screen, and the groups of the
+  others start folded, so that nothing is read that the user had hidden. v2.0.0
+  saves its own layout beside the one of 1.x and never changes that one.
+
+A hidden panel still costs nothing: it is not drawn, and what only it shows is not
+read. The exception is the amount of memory in use, which the RAM card shows. It is
+read without the process list while the Live Process Table is hidden.
+
 ## Consequences
 
 ### Positive

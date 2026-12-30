@@ -24,6 +24,7 @@ mod instance;
 mod live;
 mod logging;
 mod main_window;
+mod panels;
 mod pictures;
 mod plural;
 mod settings;

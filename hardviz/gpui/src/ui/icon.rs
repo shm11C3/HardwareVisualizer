@@ -57,6 +57,7 @@ icons! {
   Grid => "grid-nine";
   Grip => "dots-six-vertical";
   Wrench => "wrench";
+  Sliders => "sliders-horizontal";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {
