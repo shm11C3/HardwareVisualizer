@@ -34,6 +34,7 @@ pub mod cooling_load_temperature_explorer;
 pub mod cooling_rollup;
 pub mod cooling_thermal_delta_rollup;
 pub mod cooling_trend;
+pub mod cooling_verdict;
 pub mod hardware_change;
 pub mod hardware_change_comparison;
 pub mod preflight;

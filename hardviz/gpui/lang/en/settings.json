@@ -83,5 +83,10 @@
   "licenseLoadFailed": "Could not load the license text.",
   "openFolder": "Open the folder",
   "days_one": "{{count}} day",
-  "days_other": "{{count}} days"
+  "days_other": "{{count}} days",
+  "lineColor": "Line Color",
+  "lineColorHint": "Until you choose one, the colors fit the color mode.",
+  "reset": "Reset",
+  "graphFill": "Fill Under the Lines",
+  "graphPreview": "Preview"
 }

@@ -374,7 +374,7 @@ async fn processes(range: Range) -> Result<Vec<ProcessHistoryRow>, String> {
 }
 
 pub async fn cooling() -> Result<Cooling, String> {
-  let delta = hardviz_persistence::cooling_baseline_delta::load_cooling_baseline_delta()
+  let verdict = hardviz_persistence::cooling_verdict::load_cooling_verdict()
     .await
     .map_err(|e| e.to_string())?;
   let summaries = hardviz_persistence::cooling_trend::load_cooling_trend(COOLING_DAYS)
@@ -398,7 +398,7 @@ pub async fn cooling() -> Result<Cooling, String> {
     add_gaps(&mut days, change.date);
   }
   Ok(Cooling {
-    delta,
+    verdict,
     days,
     changes,
   })

@@ -29,7 +29,7 @@ use hardviz_core::{
   settings::CoreSettings,
 };
 use hardviz_persistence::{
-  cooling_baseline_delta::CoolingBaselineDelta, hardware_change::HardwareChangeRejection,
+  cooling_verdict::CoolingVerdict, hardware_change::HardwareChangeRejection,
 };
 use tokio::{
   runtime::Handle,
@@ -110,7 +110,7 @@ pub struct Platform {
 
 #[derive(Debug, Clone)]
 pub struct Cooling {
-  pub delta: CoolingBaselineDelta,
+  pub verdict: CoolingVerdict,
   pub days: Vec<CoolingDay>,
   pub changes: HardwareChanges,
 }
