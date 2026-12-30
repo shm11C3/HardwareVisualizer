@@ -731,7 +731,13 @@ impl Render for Performance {
         .gap(px(GAP))
         .h(px(420.))
         .child(graph.flex_1().min_w_0())
-        .child(self.processes(live, cx).flex_1().min_w_0())
+        // Wrapped like the graph, or its padding would make it wider.
+        .child(
+          div()
+            .flex_1()
+            .min_w_0()
+            .child(self.processes(live, cx).size_full()),
+        )
     } else {
       div()
         .flex()
