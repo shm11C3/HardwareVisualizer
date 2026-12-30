@@ -117,7 +117,7 @@ installed under Program Files.
 | Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                         |
 | System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                          |
 | Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
-| Insights: Cooling     | Whether the cooling got worse, the temperature, load, power and fans over time, and each load against the baseline                     |
+| Insights: Cooling     | Whether the cooling got worse, what moves the temperature, each load against the baseline, and what a hardware change did              |
 | Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
 
 "Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel

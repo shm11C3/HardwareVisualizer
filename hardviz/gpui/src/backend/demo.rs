@@ -40,10 +40,17 @@ use hardviz_persistence::{
     BandDeltaWindowSummary, BandWindowSummary, CoolingBandComparison,
   },
   cooling_baseline::EstablishedBaseline,
+  cooling_covariate_comparison::LeastSquaresFit,
   cooling_delta_baseline::DeltaBaselineState,
   cooling_rollup::CpuLoadBand,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
+  hardware_change_comparison::{
+    ChangeAmbientReading, ChangeBandComparison, ChangeBandDeltaComparison,
+    ChangeBandMetricComparison, ChangeComparisonState, ChangeDeltaPerWatt,
+    ChangeFanComparison, ChangeFans, ChangePower, ChangeWindow, HardwareChangeComparison,
+    MetricWindowSummary,
+  },
 };
 
 use super::{
@@ -801,6 +808,150 @@ fn cooling_bands() -> CoolingBandComparison {
   }
 }
 
+fn change_window(change: chrono::NaiveDate, is_after: bool) -> ChangeWindow {
+  let days = if is_after { 1..=7 } else { -7..=-1 };
+  let day = |days| change + chrono::Duration::days(days);
+  ChangeWindow {
+    dates: Some((day(*days.start()), day(*days.end()))),
+    recorded_days: 7,
+    cut_by: None,
+  }
+}
+
+const CHANGE_LOADS: [CpuLoadBand; 4] = [
+  CpuLoadBand::Idle,
+  CpuLoadBand::Low,
+  CpuLoadBand::Mid,
+  CpuLoadBand::High,
+];
+/// Recorded at each load, before and after.
+const CHANGE_MINUTES: [(u32, u32); 4] =
+  [(1_710, 1_480), (690, 742), (318, 296), (22, 74)];
+
+fn change_metric(values: [(f32, f32); 4]) -> [ChangeBandMetricComparison; 4] {
+  std::array::from_fn(|index| {
+    let side = |average, sample_minutes| MetricWindowSummary {
+      avg: Some(average),
+      sample_minutes,
+    };
+    let minutes = CHANGE_MINUTES[index];
+    ChangeBandMetricComparison {
+      band: CHANGE_LOADS[index],
+      before: side(values[index].0, minutes.0),
+      after: side(values[index].1, minutes.1),
+      comparability: change_comparability(index),
+    }
+  })
+}
+
+/// High load was too rare before the changes.
+fn change_comparability(index: usize) -> BandComparability {
+  if CHANGE_MINUTES[index].0 < 30 {
+    BandComparability::TooFewSampleMinutes
+  } else {
+    BandComparability::Comparable
+  }
+}
+
+fn change_temperatures(values: [(f32, f32); 4]) -> Box<[ChangeBandComparison; 4]> {
+  Box::new(change_metric(values).map(|metric| {
+    let side = |side: MetricWindowSummary| BandWindowSummary {
+      temperature_avg: side.avg,
+      sample_minutes: side.sample_minutes,
+    };
+    ChangeBandComparison {
+      band: metric.band,
+      before: side(metric.before),
+      after: side(metric.after),
+      comparability: metric.comparability,
+    }
+  }))
+}
+
+/// Recorded before there was a room sensor.
+fn fan_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  let temperatures = [(43.1, 42.6), (52.9, 51.7), (64.2, 62.5), (79.8, 77.4)];
+  let power = [(21.4, 21.6), (38.2, 38.9), (63.5, 62.8), (104.1, 105.3)];
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Compared {
+      before: change_window(date, false),
+      after: change_window(date, true),
+      bands: change_temperatures(temperatures),
+      ambient: ChangeAmbientReading::NoAmbientReading,
+      power: ChangePower::Compared(Box::new(change_metric(power))),
+      fans: ChangeFans::Paired {
+        fans: Vec::new(),
+        before_only: Vec::new(),
+        after_only: vec!["Chassis Fan 1".into()],
+      },
+    },
+  }
+}
+
+fn cooler_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  let temperatures = [(42.8, 40.2), (51.9, 47.9), (62.7, 57.3), (77.6, 71.4)];
+  let power = [(21.5, 21.3), (38.7, 38.1), (62.9, 64.2), (105.0, 112.4)];
+  let cpu_fan = [
+    (815., 702.),
+    (985., 858.),
+    (1_260., 1_065.),
+    (1_610., 1_390.),
+  ];
+  let chassis_fan = [(655., 648.), (724., 719.), (806., 801.), (912., 905.)];
+  let above = change_metric(temperatures).map(|metric| {
+    let index = CHANGE_LOADS
+      .iter()
+      .position(|load| *load == metric.band)
+      .unwrap_or(0);
+    let side = |side: MetricWindowSummary| BandDeltaWindowSummary {
+      delta_avg: side.avg.map(|average| average - 22.4),
+      sample_minutes: side.sample_minutes,
+    };
+    let fit = |slope, paired_minutes| LeastSquaresFit {
+      slope,
+      intercept: 11.,
+      pearson_r: 0.93,
+      paired_minutes,
+    };
+    let minutes = CHANGE_MINUTES[index];
+    let is_idle = metric.band == CpuLoadBand::Idle;
+    ChangeBandDeltaComparison {
+      band: metric.band,
+      before: side(metric.before),
+      after: side(metric.after),
+      comparability: metric.comparability,
+      delta_per_watt: ChangeDeltaPerWatt {
+        before: (!is_idle).then(|| fit(0.62, minutes.0)),
+        after: (!is_idle).then(|| fit(0.51, minutes.1)),
+        comparability: metric.comparability,
+      },
+    }
+  });
+  let fan = |name: &str, speeds| ChangeFanComparison {
+    fan_source: name.into(),
+    bands: change_metric(speeds),
+  };
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Compared {
+      before: change_window(date, false),
+      after: change_window(date, true),
+      bands: change_temperatures(temperatures),
+      ambient: ChangeAmbientReading::SameSource {
+        source: "Desk".into(),
+        bands: Box::new(above),
+      },
+      power: ChangePower::Compared(Box::new(change_metric(power))),
+      fans: ChangeFans::Paired {
+        fans: vec![fan("CPU Fan", cpu_fan), fan("Chassis Fan 1", chassis_fan)],
+        before_only: Vec::new(),
+        after_only: Vec::new(),
+      },
+    },
+  }
+}
+
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
@@ -828,6 +979,7 @@ pub fn cooling() -> Cooling {
   Cooling {
     has_no_temperature: false,
     bands: cooling_bands(),
+    comparisons: vec![fan_change(day(68)), cooler_change(day(60))],
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),
       periods: periods
