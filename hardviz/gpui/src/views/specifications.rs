@@ -1,20 +1,26 @@
 //! What this machine is made of: one flat page of facts, as in the existing app.
 
+use chrono::{DateTime, Local};
 use gpui::{
   AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-  ParentElement, Render, SharedString, Styled, Task, Window, div, px, relative,
+  ParentElement, Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
-use gpui_component::{button::Button, scroll::ScrollableElement};
-use hardviz_core::models::hardware::{
-  GraphicInfo, NetworkInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+use gpui_component::{button::Button, scroll::ScrollableElement, tooltip::Tooltip};
+use hardviz_core::{
+  models::hardware::{
+    GraphicInfo, LiveStorageHealth, NetworkInfo, SmartHealthStatus, StorageHealthRecord,
+    StorageHealthStatus, StorageInfo, StorageWarningLevel,
+  },
+  storage_health::{StorageWarningReason, worst_level},
 };
 use hardviz_product_analytics::{Capability, ProductEvent};
 
-use super::network::link_speed;
+use super::{drive_warning::warning_text, network::link_speed};
 use crate::{
   backend::{Backend, StorageHealth},
   format,
-  i18n::{Text, language, t},
+  i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable, memory_type},
   settings::{Load, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
@@ -400,10 +406,14 @@ fn is_stale(date: &str, today: chrono::NaiveDate) -> bool {
 #[derive(Debug, PartialEq)]
 struct Drive {
   name: String,
+  protocol: Option<&'static str>,
   status: StorageHealthStatus,
   date: String,
   is_stale: bool,
   facts: Vec<Fact>,
+  /// When the temperature was read, in UTC.
+  temperature_read: Option<String>,
+  /// As they are stored.
   warnings: Vec<String>,
 }
 
@@ -419,26 +429,110 @@ fn drives(
       let live = health
         .live
         .iter()
-        .find(|live| live.device_id == record.device_id)
-        .and_then(|live| live.temperature_celsius);
+        .find(|live| live.device_id == record.device_id);
       drive(record, live, is_stale(&record.date, today), unit)
     })
     .collect()
 }
 
+/// How a drive is connected. Each source writes it differently.
+fn protocol_label(protocol: &str) -> Option<&'static str> {
+  let protocol = protocol.trim().to_ascii_lowercase();
+  // The type "sat" of smartctl, which can have options, as in "sat,12".
+  let kind = protocol.split(',').next().unwrap_or_default();
+  match kind {
+    "sat" => return Some("SATA"),
+    "ata" => return Some("ATA"),
+    _ => {}
+  }
+  let known = [
+    ("nvme", "NVMe"),
+    ("sata", "SATA"),
+    ("scsi", "SCSI"),
+    ("usb", "USB"),
+    ("raid", "RAID"),
+    ("mmc", "eMMC"),
+  ];
+  let mut known = known.iter();
+  known
+    .find(|(part, _)| protocol.contains(part))
+    .map(|(_, label)| *label)
+}
+
+/// The state of a drive and its reasons. What was read just now, its temperature and
+/// SMART status, takes the place of what the record says about them: a drive that is
+/// hot now is not good, and one that has cooled down is no longer warned about.
+fn state_now(
+  record: &StorageHealthRecord,
+  live: Option<&LiveStorageHealth>,
+  is_stale: bool,
+) -> (StorageHealthStatus, Vec<String>) {
+  let recorded: &[String] = if is_stale {
+    &[]
+  } else {
+    &record.warning_reasons
+  };
+  let Some(live) = live else {
+    return if is_stale {
+      (StorageHealthStatus::Unknown, Vec::new())
+    } else {
+      (record.health_status.clone(), recorded.to_vec())
+    };
+  };
+
+  let mut reasons = Vec::new();
+  // Of a later version. They cannot be weighed, so the recorded level stays.
+  let mut others = Vec::new();
+  for text in recorded {
+    match text.parse::<StorageWarningReason>() {
+      Ok(reason) => reasons.push(reason),
+      Err(_) => others.push(text.clone()),
+    }
+  }
+  if let Some(celsius) = live.temperature_celsius {
+    reasons.retain(|reason| !reason.is_temperature());
+    reasons.extend(StorageWarningReason::of_temperature(celsius));
+  }
+  let smart = &live.smart_health_status;
+  let is_smart_known = *smart != SmartHealthStatus::Unknown;
+  if is_smart_known {
+    reasons.retain(|reason| *reason != StorageWarningReason::SmartFailed);
+  }
+  if *smart == SmartHealthStatus::Failed {
+    reasons.insert(0, StorageWarningReason::SmartFailed);
+  }
+
+  let base = if is_stale {
+    StorageWarningLevel::Unknown
+  } else if !others.is_empty() || record.warning_level == StorageWarningLevel::None {
+    record.warning_level.clone()
+  } else if is_smart_known {
+    StorageWarningLevel::None
+  } else {
+    // The record does not tell an unknown SMART status behind a warning.
+    StorageWarningLevel::Unknown
+  };
+  let level = worst_level(base, reasons.iter().copied());
+  let texts = reasons.iter().map(ToString::to_string).chain(others);
+  (level.into(), texts.collect())
+}
+
 fn drive(
   record: &StorageHealthRecord,
-  live_temperature: Option<f32>,
+  live: Option<&LiveStorageHealth>,
   is_stale: bool,
   unit: TemperatureUnit,
 ) -> Drive {
   let mut facts = Vec::new();
   // A daily value must not pass for a current one.
   let recorded = record.temperature_celsius.filter(|_| !is_stale);
-  if let Some((label, celsius)) = live_temperature
-    .map(|celsius| (Text::Temperature, celsius))
-    .or(recorded.map(|celsius| (Text::RecordedTemperature, celsius)))
-  {
+  let temperature = live
+    .and_then(|live| Some((live.temperature_celsius?, &live.collected_at)))
+    .map(|(celsius, read)| (Text::Temperature, celsius, read))
+    .or(
+      recorded.map(|celsius| (Text::RecordedTemperature, celsius, &record.collected_at)),
+    );
+  if let Some((label, celsius, _)) = temperature {
     facts.push((label, format::temperature(Some(celsius), unit)));
   }
   if !is_stale {
@@ -454,6 +548,7 @@ fn drive(
     // Counters are news only once they are above zero.
     for (label, count) in [
       (Text::MediaErrors, record.media_errors),
+      (Text::ErrorLogEntries, record.error_log_entries),
       (Text::Reallocated, record.reallocated_sector_count),
       (Text::Pending, record.current_pending_sector_count),
       (Text::Uncorrectable, record.offline_uncorrectable_count),
@@ -464,21 +559,16 @@ fn drive(
       }
     }
   }
+  let (status, warnings) = state_now(record, live, is_stale);
   Drive {
     name: record.display_name.clone(),
-    status: if is_stale {
-      StorageHealthStatus::Unknown
-    } else {
-      record.health_status.clone()
-    },
+    protocol: record.protocol.as_deref().and_then(protocol_label),
+    status,
     date: record.date.clone(),
     is_stale,
     facts,
-    warnings: if is_stale {
-      Vec::new()
-    } else {
-      record.warning_reasons.clone()
-    },
+    temperature_read: temperature.map(|(_, _, read)| read.clone()),
+    warnings,
   }
 }
 
@@ -498,6 +588,19 @@ impl Drive {
     format!("{} {date}", t(cx, label))
   }
 
+  /// When a temperature was read. The other facts have only the day of the record.
+  fn read_at(&self, label: Text, cx: &App) -> Option<String> {
+    let say = match label {
+      Text::Temperature => message::drive_read_live,
+      Text::RecordedTemperature => message::drive_read_recorded,
+      _ => return None,
+    };
+    let read = DateTime::parse_from_rfc3339(self.temperature_read.as_ref()?).ok()?;
+    let pattern = format!("{} %H:%M", language(cx).date_pattern());
+    let time = read.with_timezone(&Local).format(&pattern).to_string();
+    Some(say(cx, time))
+  }
+
   fn text(&self, cx: &App) -> String {
     let (_, _, status) = health_look(self.status.clone());
     let facts = self
@@ -507,10 +610,13 @@ impl Drive {
     let line = [t(cx, status).to_owned(), self.dated(cx)]
       .into_iter()
       .chain(facts)
-      .chain(self.warnings.iter().cloned())
+      .chain(self.warnings.iter().map(|text| warning_text(text, cx)))
       .collect::<Vec<_>>()
       .join(", ");
-    format!("{}: {line}", self.name)
+    match self.protocol {
+      Some(protocol) => format!("{} ({protocol}): {line}", self.name),
+      None => format!("{}: {line}", self.name),
+    }
   }
 }
 
@@ -521,7 +627,8 @@ fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
   div().grid().grid_cols(columns).gap_3().children(
     current_drives(health, cx)
       .iter()
-      .map(|drive| drive_card(drive, cx)),
+      .enumerate()
+      .map(|(index, drive)| drive_card(index, drive, cx)),
   )
 }
 
@@ -530,7 +637,7 @@ fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
   drives(health, chrono::Local::now().date_naive(), unit)
 }
 
-fn drive_card(drive: &Drive, cx: &App) -> Div {
+fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
   let palette = Palette::get(cx);
   let (symbol, hue, label) = health_look(drive.status.clone());
   let dated = drive.dated(cx);
@@ -554,7 +661,12 @@ fn drive_card(drive: &Drive, cx: &App) -> Div {
             .font_weight(FontWeight::SEMIBOLD)
             .child(drive.name.clone()),
         )
-        .child(note(t(cx, label), cx))
+        .children(
+          drive
+            .protocol
+            .map(|protocol| pill(protocol, cx).flex_none()),
+        )
+        .child(note(t(cx, label), cx).flex_none())
         .child(if drive.is_stale {
           pill(dated, cx)
         } else {
@@ -566,30 +678,45 @@ fn drive_card(drive: &Drive, cx: &App) -> Div {
         .flex()
         .flex_wrap()
         .gap_2()
-        .children(drive.facts.iter().map(|(label, value)| {
-          div()
-            .min_w(px(76.))
-            .px_2()
-            .py_1()
-            .rounded(px(8.))
-            .bg(palette.muted.opacity(0.5))
-            .child(
-              note(t(cx, *label), cx)
-                .text_size(px(11.))
-                .line_height(px(14.)),
-            )
-            .child(
-              numeric(value.clone())
-                .text_size(px(13.))
-                .line_height(px(18.)),
-            )
-        })),
+        .children(
+          drive
+            .facts
+            .iter()
+            .enumerate()
+            .map(|(place, (label, value))| {
+              div()
+                .id(SharedString::from(format!("drive-{index}-{place}")))
+                .when_some(drive.read_at(*label, cx), |tile, read| {
+                  let label = format!("{}: {value}, {read}", t(cx, *label));
+                  tile
+                    .role(Role::Note)
+                    .aria_label(label)
+                    .tooltip(move |window, cx| {
+                      Tooltip::new(read.clone()).build(window, cx)
+                    })
+                })
+                .min_w(px(76.))
+                .px_2()
+                .py_1()
+                .rounded(px(8.))
+                .bg(palette.muted.opacity(0.5))
+                .child(
+                  note(t(cx, *label), cx)
+                    .text_size(px(11.))
+                    .line_height(px(14.)),
+                )
+                .child(
+                  numeric(value.clone())
+                    .text_size(px(13.))
+                    .line_height(px(18.)),
+                )
+            }),
+        ),
     )
     .children(
-      drive
-        .warnings
-        .iter()
-        .map(|warning| note(warning.clone(), cx).text_color(palette.foreground)),
+      drive.warnings.iter().map(|warning| {
+        note(warning_text(warning, cx), cx).text_color(palette.foreground)
+      }),
     )
 }
 
@@ -842,7 +969,6 @@ impl Render for Specifications {
 #[cfg(test)]
 mod tests {
   use gpui::TestAppContext;
-  use hardviz_core::models::hardware::StorageWarningLevel;
 
   use super::*;
   use crate::backend::demo;
@@ -937,13 +1063,142 @@ mod tests {
     }
   }
 
+  fn live(celsius: f32) -> LiveStorageHealth {
+    LiveStorageHealth {
+      temperature_celsius: Some(celsius),
+      ..demo::storage_health().live.remove(0)
+    }
+  }
+
+  #[test]
+  fn the_state_of_a_drive_follows_what_was_read_just_now() {
+    use SmartHealthStatus as Smart;
+    use StorageHealthStatus::{Critical, Good, Unknown, Warning};
+    use StorageWarningLevel as Level;
+    const WEAR: &str = "NVMe percentage used is high (83%)";
+    const HOT: &str = "Temperature is critical (72°C)";
+    const WARM: &str = "Temperature is elevated (58°C)";
+    const FAILED: &str = "SMART overall health check failed";
+    const NEW: &str = "Something new";
+    let ok = |celsius| Some((Smart::Passed, Some(celsius)));
+
+    // What was recorded, what is read now, and what comes out.
+    for (level, recorded, now, status, reasons) in [
+      (Level::Warning, &[WARM][..], None, Warning, &[WARM][..]),
+      (Level::Warning, &[WARM], ok(41.), Good, &[]),
+      (Level::Warning, &[WARM], ok(72.), Critical, &[HOT]),
+      (Level::Warning, &[WARM, WEAR], ok(41.), Warning, &[WEAR]),
+      (Level::None, &[], ok(72.), Critical, &[HOT]),
+      (Level::Unknown, &[], None, Unknown, &[]),
+      (Level::Unknown, &[], ok(41.), Good, &[]),
+      // An overheated drive also fails SMART until it has cooled down.
+      (Level::Critical, &[FAILED, HOT], ok(41.), Good, &[]),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Failed, None)),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Failed, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      // Without a SMART status now, the record has the last word on it, and a
+      // warning hides whether it knew one.
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Unknown, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, Some(41.))),
+        Unknown,
+        &[],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, None)),
+        Warning,
+        &[WARM],
+      ),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Unknown, Some(41.))),
+        Good,
+        &[],
+      ),
+      (Level::Warning, &[NEW], ok(41.), Warning, &[NEW]),
+      (Level::Warning, &[NEW], ok(72.), Critical, &[HOT, NEW]),
+    ] {
+      let record = StorageHealthRecord {
+        health_status: level.clone().into(),
+        warning_level: level,
+        warning_reasons: recorded.iter().map(ToString::to_string).collect(),
+        ..record()
+      };
+      let live = now.map(|(smart_health_status, temperature_celsius)| {
+        let live = live(0.);
+        LiveStorageHealth {
+          smart_health_status,
+          temperature_celsius,
+          ..live
+        }
+      });
+      let (actual, texts) = state_now(&record, live.as_ref(), false);
+      assert_eq!(actual, status, "{recorded:?}");
+      assert_eq!(texts, reasons, "{recorded:?}");
+    }
+  }
+
+  #[test]
+  fn a_drive_with_an_old_record_can_still_be_hot_now() {
+    use StorageHealthStatus::{Critical, Unknown};
+    let state =
+      |celsius: Option<f32>| state_now(&record(), celsius.map(live).as_ref(), true);
+    assert_eq!(state(None), (Unknown, Vec::new()));
+    assert_eq!(state(Some(41.)), (Unknown, Vec::new()));
+    let hot = "Temperature is critical (72°C)".to_owned();
+    assert_eq!(state(Some(72.)), (Critical, vec![hot]));
+  }
+
+  #[test]
+  fn every_source_names_the_same_connection() {
+    let names = [
+      ("NVMe", Some("NVMe")),
+      ("sat,12", Some("SATA")),
+      ("SATA", Some("SATA")),
+      ("ATA", Some("ATA")),
+      ("USB", Some("USB")),
+      ("RAID", Some("RAID")),
+      ("MMC", Some("eMMC")),
+      ("Unknown", None),
+      ("", None),
+    ];
+    for (protocol, label) in names {
+      assert_eq!(protocol_label(protocol), label, "{protocol}");
+    }
+  }
+
   #[test]
   fn a_recorded_temperature_never_passes_for_a_current_one() {
+    let live = live(44.);
     let temperature = |live, is_stale| {
       let drive = drive(&record(), live, is_stale, TemperatureUnit::Celsius);
-      drive.facts.first().map(|(label, _)| *label)
+      let label = drive.facts.first().map(|(label, _)| *label);
+      assert_eq!(label.is_some(), drive.temperature_read.is_some());
+      label
     };
-    assert_eq!(temperature(Some(44.), false), Some(Text::Temperature));
+    assert_eq!(temperature(Some(&live), false), Some(Text::Temperature));
     assert_eq!(temperature(None, false), Some(Text::RecordedTemperature));
     assert_eq!(temperature(None, true), None);
   }

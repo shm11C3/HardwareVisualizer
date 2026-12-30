@@ -1,0 +1,15 @@
+{
+  "driveSmartFailed": "The drive reports that it is failing (SMART)",
+  "driveTemperatureCritical": "Temperature is critical ({{temperature}})",
+  "driveTemperatureElevated": "Temperature is high ({{temperature}})",
+  "driveWearCritical": "Storage Wear is critical ({{percent}}%)",
+  "driveWearHigh": "Storage Wear is high ({{percent}}%)",
+  "driveSpareCritical": "Available spare is critical ({{percent}}%)",
+  "driveSpareLow": "Available spare is low ({{percent}}%)",
+  "driveReallocatedSectors": "The drive has reallocated sectors",
+  "drivePendingSectors": "The drive has pending sectors",
+  "driveUncorrectableSectors": "The drive has uncorrectable sectors",
+  "driveMediaErrors": "The drive has media errors",
+  "driveReadLive": "Read now: {{time}}",
+  "driveReadRecorded": "Recorded: {{time}}"
+}

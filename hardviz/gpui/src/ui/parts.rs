@@ -2,12 +2,13 @@
 
 use gpui::{
   Anchor, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-  ParentElement, SharedString, Stateful, Styled, Window, accesskit::Action, div,
-  prelude::*, px,
+  ParentElement, ScrollHandle, SharedString, Stateful, Styled, Window, accesskit::Action,
+  div, prelude::*, px,
 };
 use gpui_component::{
   button::Button,
   menu::DropdownMenu,
+  scroll::{Scrollbar, ScrollbarMode},
   skeleton::Skeleton,
   tab::{Tab, TabBar},
 };
@@ -24,6 +25,8 @@ use crate::{
 
 /// On every side of a card.
 pub const CARD_PADDING: f32 = 16.;
+/// Below content that scrolls sideways.
+const SCROLLBAR_ROOM: f32 = 12.;
 
 pub fn card(cx: &App) -> Div {
   div()
@@ -32,6 +35,29 @@ pub fn card(cx: &App) -> Div {
     .rounded(px(CARD_RADIUS))
     .bg(Palette::get(cx).card)
     .p(px(CARD_PADDING))
+}
+
+/// Content that can be wider than its place. The scrollbar stays visible while a
+/// part is out of sight, because nothing else tells that there is more.
+pub fn sideways(
+  id: &'static str,
+  scroll: &ScrollHandle,
+  content: impl IntoElement,
+) -> Div {
+  let bar = Scrollbar::horizontal(scroll).mode(ScrollbarMode::Always);
+  // The scrollbar is outside of what scrolls, or it would move along.
+  div()
+    .relative()
+    .child(
+      div()
+        .id(id)
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(scroll)
+        .pb(px(SCROLLBAR_ROOM))
+        .child(content),
+    )
+    .child(div().absolute().inset_0().child(bar))
 }
 
 /// Icon and small heading at the top of a card.
