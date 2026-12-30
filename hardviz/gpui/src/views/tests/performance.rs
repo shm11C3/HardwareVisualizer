@@ -65,3 +65,23 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
   assert_eq!(app.names("Meter").len(), 5);
   assert_eq!(app.names("ColumnHeader").len(), 5);
 }
+
+#[gpui::test]
+fn a_click_on_its_name_hides_a_line_and_it_stays_hidden(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  for name in ["CPU", "RAM", "GPU"] {
+    assert!(app.get("Button", name).is("toggled"), "{name}");
+  }
+  app.activate("Button", "RAM");
+  assert!(!app.get("Button", "RAM").is("toggled"));
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(!app.get("Button", "RAM").is("toggled"));
+  assert!(app.get("Button", "CPU").is("toggled"));
+  app.activate("Button", "RAM");
+  assert!(app.get("Button", "RAM").is("toggled"));
+}
