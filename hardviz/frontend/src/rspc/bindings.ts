@@ -401,6 +401,12 @@ export const commands = {
 	 */
 	isMotherboardChipUnrecognized: (options?: InvokeOptions) => typedError<boolean, string>(__TAURI_INVOKE("is_motherboard_chip_unrecognized", undefined, options)),
 	/**
+	 * The program that keeps the motherboard sensors locked, if that is why the
+	 * latest monitor sample has none. It may search every open handle of the PC,
+	 * so ask only while the readings are missing.
+	 */
+	getMotherboardSensorBlocker: (options?: InvokeOptions) => typedError<MotherboardSensorBlockerInfo_Serialize | null, string>(__TAURI_INVOKE("get_motherboard_sensor_blocker", undefined, options)),
+	/**
 	 * Stop monitoring and exit the process.
 	 * 
 	 * Phase 5 (#1408): the explicit Quit path. Keep it gated to the
@@ -2410,6 +2416,21 @@ export type MotherboardInfo = {
 	biosVendor: string,
 	biosVersion: string,
 	biosReleaseDate: string,
+};
+
+/**  The other program that keeps the motherboard sensors locked. */
+export type MotherboardSensorBlockerInfo = MotherboardSensorBlockerInfo_Serialize | MotherboardSensorBlockerInfo_Deserialize;
+
+/**  The other program that keeps the motherboard sensors locked. */
+export type MotherboardSensorBlockerInfo_Deserialize = {
+	/**  Absent when the program runs with more rights than this one. */
+	program?: string | null,
+};
+
+/**  The other program that keeps the motherboard sensors locked. */
+export type MotherboardSensorBlockerInfo_Serialize = {
+	/**  Absent when the program runs with more rights than this one. */
+	program: string | null,
 };
 
 export type MotherboardTemperatureValue = {

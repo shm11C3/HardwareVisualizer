@@ -787,6 +787,7 @@ const buildInvokeHandlers = (
     !fixtureOverrides.sensorServiceMissing,
   is_motherboard_chip_unrecognized: () =>
     fixtureOverrides.motherboardChipUnrecognized,
+  get_motherboard_sensor_blocker: () => null,
   "plugin:shell|open": () => null,
   is_process_elevated: () => fixtureOverrides.processElevated,
   set_elevated_startup_mode: (args) => {

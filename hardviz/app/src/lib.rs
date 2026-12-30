@@ -526,6 +526,7 @@ fn build_specta_builder() -> Builder<Wry> {
       system::get_elevation_availability,
       commands::sensor_service::get_sensor_service_status,
       commands::sensor_service::is_motherboard_chip_unrecognized,
+      commands::sensor_service::get_motherboard_sensor_blocker,
       system::quit_app,
       system::is_close_to_tray_available,
       system::mark_close_to_tray_listener_ready,
