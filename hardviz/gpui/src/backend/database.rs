@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Local, SecondsFormat, Utc};
+use chrono::{DateTime, Local, NaiveDate, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
     AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
@@ -444,6 +444,11 @@ pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String>
     Some(days) => daily_timeline(days).await,
     None => recent_timeline(Selection::Latest(period.period()).resolve(Utc::now())).await,
   }
+}
+
+/// One day in small steps, also where the timeline shows whole days.
+pub async fn cooling_day(date: NaiveDate) -> Result<Timeline, String> {
+  recent_timeline(Range::day(date, Utc::now())).await
 }
 
 async fn daily_timeline(days: u32) -> Result<Timeline, String> {

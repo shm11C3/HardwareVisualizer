@@ -1,7 +1,8 @@
 //! Which stretch of recorded history is on screen, and the data for it.
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use gpui::App;
+use hardviz_persistence::cooling_rollup::local_day_utc_bounds;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::message;
@@ -279,6 +280,16 @@ impl Selection {
 }
 
 impl Range {
+  /// One local day in steps of five minutes, up to now at most.
+  pub fn day(date: NaiveDate, now: DateTime<Utc>) -> Self {
+    let (start, next) = local_day_utc_bounds(date);
+    Self {
+      start,
+      end: (next - Duration::milliseconds(1)).min(now),
+      bucket_ms: 5 * MINUTE_MS,
+    }
+  }
+
   /// Every bucket start in the range, on the same epoch grid the archive uses.
   pub fn buckets(self) -> Vec<i64> {
     let first = self.start.timestamp_millis().div_euclid(self.bucket_ms);

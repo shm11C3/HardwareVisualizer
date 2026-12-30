@@ -27,7 +27,7 @@ use std::{
   },
 };
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
@@ -515,6 +515,15 @@ impl Backend {
       self,
       |machine| machine.cooling_timeline(period),
       demo::cooling_timeline(period)
+    )
+  }
+
+  /// One day in small steps, to find the time of a change in it.
+  pub fn cooling_day(&self, date: NaiveDate) -> Fetch<Timeline> {
+    fetch!(
+      self,
+      |machine| machine.cooling_day(date),
+      demo::cooling_day(date)
     )
   }
 }

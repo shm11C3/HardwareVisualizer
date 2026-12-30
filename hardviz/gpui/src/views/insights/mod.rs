@@ -5,6 +5,7 @@ mod activity;
 mod apps;
 mod chart_card;
 mod cooling;
+mod day_chart;
 mod drives;
 mod hardware_change;
 mod help;

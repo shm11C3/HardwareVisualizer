@@ -7,7 +7,7 @@ use std::{
   time::Duration,
 };
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -468,6 +468,17 @@ impl Machine {
     async move {
       archive?;
       database::cooling_timeline(period).await
+    }
+  }
+
+  pub fn cooling_day(
+    &self,
+    date: NaiveDate,
+  ) -> impl Future<Output = Result<Timeline, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::cooling_day(date).await
     }
   }
 

@@ -1031,6 +1031,15 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
       .collect(),
     None => range.buckets().into_iter().map(local_time).collect(),
   };
+  timeline(times, is_daily)
+}
+
+pub fn cooling_day(date: chrono::NaiveDate) -> Timeline {
+  let buckets = Range::day(date, Utc::now()).buckets();
+  timeline(buckets.into_iter().map(local_time).collect(), false)
+}
+
+fn timeline(times: Vec<chrono::NaiveDateTime>, is_daily: bool) -> Timeline {
   // Days before now, and `None` while nothing was recorded.
   let recorded: Vec<Option<f32>> = times
     .iter()
