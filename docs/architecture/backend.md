@@ -641,6 +641,28 @@ replaces the chosen file only when the new one is complete. Process names are
 only in the process kind, which is its own file. The read is native-only,
 because the export arrives with v2.0.0.
 
+A Backup (#3314) is `hardviz-persistence`'s `backup` module: a copy of the native
+database with one more table for the settings document, the app version and the
+time. DuckDB makes the copy inside the live instance, on the read lane, so it is
+one moment of the history, recording continues, and the screens wait. The
+instance may write to nothing but its spill directory, so the copy is made there
+and then moved to the chosen place.
+
+A restore first copies the backup, brings the copy to the current schema and
+reads every value in it, so a damaged, foreign or newer file changes nothing. Then
+the dispatch boundary closes the live owner, the database gets a backup label and
+a second name (`*-before-restore-*.duckdb`), and the restored file is renamed over
+the live name. That rename is the only step that decides which history is live.
+The restored file takes over the origin the live metadata records (source schema
+hash and row count), so the authority marker stays valid without being rewritten.
+Only a healthy, selected database can be replaced this way.
+
+The settings are the caller's to write. `settings_after_restore` takes them from
+the backup except for the keys that belong to one PC, such as the room sensor,
+elevated start and Product Analytics. The Storage Health identity key does come
+from the backup: the drives in the restored history are recorded under it. The
+app has to restart afterwards, because running workers hold the old settings.
+
 `process_executables` (native schema version 10, #3283) holds the executable path last
 seen for each archived process name, native-only like the reads that use it, so
 a Workload Period can show the icon of a program that no longer runs. The
