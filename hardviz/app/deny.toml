@@ -129,7 +129,8 @@ exceptions = [
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
     # gpui-component watches files through notify.
     { allow = ["CC0-1.0"], crate = "notify" },
-    # The tray icon on Linux.
+    # The tray icon on Linux. A public domain dedication that the FSF lists as
+    # compatible with the GPL (#3303).
     { allow = ["Unlicense"], crate = "ksni" },
 ]
 
