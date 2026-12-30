@@ -29,6 +29,15 @@ cargo nextest run -p hardviz-gpui --test start --run-ignored only
 The second command opens the app and takes a picture of the whole screen to check that something is
 drawn. CI runs both on Windows, macOS and Ubuntu.
 
+The tests in `src/views/tests/` open the main window on generated data, without a display. They find
+a control by its role and name in the accessibility tree and use it with the keyboard, so they also
+fail when a screen reader or the keyboard can no longer reach it. A test cannot see plain text, colors
+or positions. When a control cannot be found, the test lists what there is.
+
+A test must not press the switches that change the system, such as "Start when you sign in": generated
+data keeps them harmless, but [mutation testing](../../docs/development/mutation-testing.md) can turn
+that protection off.
+
 ## Data
 
 A release build uses the settings and the history of the installed HardwareVisualizer. When that app

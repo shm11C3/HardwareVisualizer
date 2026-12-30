@@ -7,3 +7,6 @@ mod process_table;
 mod settings;
 pub mod shell;
 mod specifications;
+
+#[cfg(test)]
+pub mod tests;
