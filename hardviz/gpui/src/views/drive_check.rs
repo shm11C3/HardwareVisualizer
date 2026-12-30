@@ -78,7 +78,7 @@ pub fn unread(health: &StorageHealth) -> Vec<&str> {
   let StorageCheck::Done { unread, .. } = &health.check else {
     return Vec::new();
   };
-  let is_named = |id: &str| unread.iter().any(|d| d.device_id.as_deref() == Some(id));
+  let is_named = |id: &str| unread.iter().any(|d| d.device_ids.iter().any(|i| i == id));
   let records = health
     .records
     .iter()
@@ -87,11 +87,15 @@ pub fn unread(health: &StorageHealth) -> Vec<&str> {
   let candidates = missed.filter(|id| !is_named(id)).count();
   let strangers = unread
     .iter()
-    .filter(|drive| drive.device_id.is_none())
+    .filter(|drive| drive.device_ids.is_empty())
     .count();
-  let listed = unread.iter().filter(|drive| match &drive.device_id {
-    Some(id) => !records.clone().any(|record| record == id),
-    None => strangers > candidates,
+  let listed = unread.iter().filter(|drive| {
+    if drive.device_ids.is_empty() {
+      return strangers > candidates;
+    }
+    !records
+      .clone()
+      .any(|record| drive.device_ids.iter().any(|id| id == record))
   });
   listed.map(|drive| drive.name.as_str()).collect()
 }
@@ -177,7 +181,7 @@ mod tests {
     smartctl: Option<ExternalComponentReasonKind>,
     unread: &[&str],
   ) -> StorageCheck {
-    let unread = unread.iter().map(|name| drive(name, None)).collect();
+    let unread = unread.iter().map(|name| drive(name, &[])).collect();
     StorageCheck::Done {
       smartctl,
       read: Vec::new(),
@@ -185,10 +189,10 @@ mod tests {
     }
   }
 
-  fn drive(name: &str, device_id: Option<&str>) -> Unread {
+  fn drive(name: &str, device_ids: &[&str]) -> Unread {
     Unread {
       name: name.to_owned(),
-      device_id: device_id.map(ToOwned::to_owned),
+      device_ids: device_ids.iter().map(ToString::to_string).collect(),
     }
   }
 
@@ -197,9 +201,9 @@ mod tests {
     let mut health = demo::storage_health();
     let ids: Vec<_> = health.records.iter().map(|r| r.device_id.clone()).collect();
     let [first, second] = [ids[0].as_str(), ids[1].as_str()];
-    let new = drive("New", Some("storage:new"));
-    let known = drive("Known", Some(second));
-    let (sda, sdb) = (drive("/dev/sda", None), drive("/dev/sdb", None));
+    let new = drive("New", &["storage:new"]);
+    let known = drive("Known", &["storage:other", second]);
+    let (sda, sdb) = (drive("/dev/sda", &[]), drive("/dev/sdb", &[]));
     let cases: [(&[&str], Vec<Unread>, &[&str]); 6] = [
       (&[first], vec![known.clone()], &[]),
       (&[first], vec![known.clone(), new], &["New"]),
@@ -232,7 +236,7 @@ mod tests {
     let read = StorageCheck::Done {
       smartctl: missing,
       read: vec!["storage:one".to_owned()],
-      unread: vec![drive("Example HDD", None)],
+      unread: vec![drive("Example HDD", &[])],
     };
     assert!(!read.explains_nothing_read());
   }

@@ -213,9 +213,9 @@ pub enum StorageCheck {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
   pub name: String,
-  /// As in its records from other days, or `None` when the system does not tell
-  /// enough about the drive.
-  pub device_id: Option<String>,
+  /// The ones it can have in its records from other days. Empty when the system
+  /// does not tell enough about the drive.
+  pub device_ids: Vec<String>,
 }
 
 impl StorageCheck {
