@@ -40,6 +40,7 @@ pub mod cooling_trend;
 pub mod cooling_verdict;
 pub mod hardware_change;
 pub mod hardware_change_comparison;
+pub mod period_temperature;
 pub mod preflight;
 pub mod process_usage;
 pub mod storage_health;

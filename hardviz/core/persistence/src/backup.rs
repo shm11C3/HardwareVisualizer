@@ -20,7 +20,9 @@ use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
-use crate::database::native_database::{NativeDatabaseError, backup as native};
+use crate::database::native_database::{
+  AuthorityPaths, NativeDatabaseError, backup as native,
+};
 
 pub type SettingsDocument = Map<String, Value>;
 
@@ -52,7 +54,8 @@ pub struct RecordedPeriod {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Restored {
   pub contents: BackupContents,
-  /// The history from before the restore, as a backup.
+  /// The history from before the restore. A backup, except after
+  /// [`restore_unopenable`].
   pub previous: PathBuf,
 }
 
@@ -66,6 +69,12 @@ pub enum BackupError {
   NewerVersion { app_version: String },
   #[error("the backup cannot replace a database that is in use")]
   DestinationInUse,
+  #[error("the current history is in use or can be opened")]
+  HistoryUsable,
+  /// Setting a history aside failed, and so did putting it back. Tell the user the
+  /// folder: until its files are moved back by hand the history is incomplete.
+  #[error("a part of the history is left in {}: {reason}", folder.display())]
+  HistorySplit { folder: PathBuf, reason: String },
   #[error("the backup file could not be read or written: {0}")]
   File(#[from] io::Error),
 }
@@ -133,6 +142,40 @@ pub async fn restore_backup(
   let contents = staged.contents().clone();
   let previous = dispatch::backup::exchange(staged, current).await?;
   Ok(NativeOnly::Available(Restored { contents, previous }))
+}
+
+/// Move the files of a history that cannot be opened into a folder beside them and
+/// return it, so that the app can start with an empty history. Nothing is deleted:
+/// the files keep their names and work again when they are moved back.
+/// When one of them cannot be moved, the others are put back, and if that fails too
+/// the error is [`BackupError::HistorySplit`].
+///
+/// Call it only after opening has failed and the user has confirmed, and before
+/// anything opens the database. A history that is open or can be opened is refused,
+/// also one that first needs the upgrade or the marker repair of a start, which this
+/// then does, and one that 1.x has not converted yet.
+/// On Linux and macOS nothing here notices a second process that has it open.
+pub async fn set_history_aside(
+  paths: &AuthorityPaths,
+  at: DateTime<Utc>,
+) -> Result<PathBuf, BackupError> {
+  let paths = paths.clone();
+  blocking(move || native::set_aside(&paths, at)).await
+}
+
+/// [`restore_backup`] for a history that cannot be opened, under the conditions of
+/// [`set_history_aside`]. The files of that history are not a backup, so
+/// [`Restored::previous`] is the folder they were moved to.
+///
+/// The backup is checked before anything moves. Open the database afterwards the
+/// way the app does at its start, and write [`settings_after_restore`] first.
+pub async fn restore_unopenable(
+  paths: &AuthorityPaths,
+  backup: &Path,
+  at: DateTime<Utc>,
+) -> Result<Restored, BackupError> {
+  let (paths, backup) = (paths.clone(), backup.to_owned());
+  blocking(move || native::restore_unopenable(&paths, &backup, at)).await
 }
 
 async fn blocking<T: Send + 'static>(

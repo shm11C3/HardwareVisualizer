@@ -394,7 +394,7 @@ impl Machine {
 
   /// A drive that is gone leaves the list only when the others were found: a
   /// search that failed says nothing about it.
-  pub fn refresh_drives(&self) -> impl Future<Output = Result<(), String>> + use<> {
+  pub fn refresh_drives(&self) -> impl Future<Output = Result<usize, String>> + use<> {
     let drives = self.drives.clone();
     let workers = lock_unpoisoned(&self.workers);
     let days = workers
@@ -421,10 +421,11 @@ impl Machine {
       if let Err(error) = record_volume_capacity(days, &key).await {
         tracing::warn!(%error, "volume capacity could not be recorded");
       }
+      let check = lock_unpoisoned(&check);
       match health {
         // The search worked, and the screen says why it has no values.
-        Err(_) if lock_unpoisoned(&check).explains_nothing_read() => Ok(()),
-        health => health,
+        Err(_) if check.explains_nothing_read() => Ok(check.drives_found()),
+        health => health.map(|()| check.drives_found()),
       }
     }
   }
