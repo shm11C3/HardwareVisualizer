@@ -122,8 +122,7 @@ fn device(device: &ExternalSensorDevice, title: String, width: f32, cx: &App) ->
         .items_center()
         .gap_2()
         .text_size(px(13.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(title)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .child(pill(device.source.clone(), cx).text_size(px(10.))),
     )
     .children(reason.map(|reason| note(t(cx, reason), cx).pt_1()))
