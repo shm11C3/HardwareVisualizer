@@ -75,7 +75,11 @@ fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppCont
   let is_live = |line: &&str| line.contains(", Temp: ");
   assert_eq!(copied.lines().filter(is_live).count(), 1);
   let lines: Vec<_> = copied.lines().filter(|line| !is_live(line)).collect();
-  assert_eq!(lines.join("\n"), SPECS);
+  // Only Windows reports a base clock.
+  let is_expected =
+    |line: &&str| cfg!(windows) || !line.starts_with("Default Clock Speed");
+  let expected: Vec<_> = SPECS.lines().filter(is_expected).collect();
+  assert_eq!(lines, expected);
   app.get("Button", "Copied");
   app.window.executor().advance_clock(Duration::from_secs(3));
   app.settle();

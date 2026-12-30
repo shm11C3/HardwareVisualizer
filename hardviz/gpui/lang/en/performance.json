@@ -66,6 +66,8 @@
   "clocksNotReported": "This GPU is not reporting its clocks.",
   "noGpu": "No GPU is reporting readings.",
   "gpuStale": "This adapter is not reporting live readings.",
+  "cpuBaseClock": "base {{megahertz}} MHz",
+  "cpuFastestCoreClock": "fastest core {{megahertz}} MHz",
   "gpuCoreClock": "core {{megahertz}} MHz",
   "gpuMemoryClock": "memory {{megahertz}} MHz",
   "gpuClocksUnsupported": "clocks not supported",
