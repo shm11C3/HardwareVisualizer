@@ -27,7 +27,9 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
   settings::CoreSettings,
 };
-use hardviz_persistence::cooling_baseline_delta::CoolingBaselineDelta;
+use hardviz_persistence::{
+  cooling_baseline_delta::CoolingBaselineDelta, hardware_change::HardwareChangeRejection,
+};
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
@@ -35,6 +37,7 @@ use tokio::{
 };
 
 use crate::{
+  hardware_changes::{Edit, HardwareChanges},
   history::{CoolingDay, History, Range},
   settings::Settings,
 };
@@ -80,6 +83,7 @@ pub struct Platform {
 pub struct Cooling {
   pub delta: CoolingBaselineDelta,
   pub days: Vec<CoolingDay>,
+  pub changes: HardwareChanges,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -172,6 +176,14 @@ impl Backend {
       Source::Machine(machine) => machine.room_sensors(),
       Source::Demo => demo::room_sensors(),
     }
+  }
+
+  /// Generated data stays as it is.
+  pub fn edit_hardware_changes(
+    &self,
+    edit: Edit,
+  ) -> Fetch<Result<(), HardwareChangeRejection>> {
+    fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
   }
 
   /// The database that 1.x set aside when it converted the history.

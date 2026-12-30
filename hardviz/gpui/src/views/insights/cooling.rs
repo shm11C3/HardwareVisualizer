@@ -1,23 +1,30 @@
 //! Whether this PC cools as well as it did.
 
 use gpui::{
-  AnyElement, App, Context, Div, Hsla, IntoElement, ParentElement, Render, Role,
-  SharedString, Styled, Task, Window, div, prelude::*, px, relative,
+  AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Render,
+  Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
 };
+use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
   cooling_baseline::BaselineState, cooling_baseline_delta::CoolingDeltaObservation,
+  hardware_change::HardwareChange,
 };
 
-use super::{column, temperature_axis};
+use super::{
+  column,
+  hardware_change::{self, part_names},
+  temperature_axis,
+};
 use crate::{
   backend::{Backend, Cooling},
   format,
+  hardware_changes::HardwareChanges,
   i18n::{Text, language, message, t},
   live::Loadable,
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
-    chart::{Chart, ChartEvent, Series},
+    chart::{Chart, ChartEvent, Series, mark_labels},
     icon::Icon,
     parts::{card, heading, load_failure, note, numeric, placeholder, skeleton},
   },
@@ -92,6 +99,7 @@ impl CoolingView {
     vec![
       observation(cooling, cx).into_any_element(),
       self.cooling_days(cooling, hover, cx).into_any_element(),
+      changes(&cooling.changes, cx).into_any_element(),
     ]
   }
 
@@ -132,8 +140,11 @@ impl CoolingView {
       .items_center()
       .gap_4()
       .children(hovered.map(|day| {
-        let date = day.date.format(language(cx).date_pattern());
-        note(date.to_string(), cx)
+        let mut text = day.date.format(language(cx).date_pattern()).to_string();
+        if let Some(change) = cooling.changes.on(day.date) {
+          text = format!("{text} · {}", part_names(change, cx));
+        }
+        note(text, cx)
       }))
       .child(entry(
         Text::Average,
@@ -163,6 +174,16 @@ impl CoolingView {
           convert(Some(minimum)).zip(convert(Some(maximum)))
         })
         .collect();
+      let marks: Vec<_> = days
+        .iter()
+        .enumerate()
+        .filter_map(|(index, day)| Some((index, cooling.changes.on(day.date)?)))
+        .collect();
+      let lines = marks.iter().map(|(index, _)| *index).collect();
+      let labels = marks
+        .into_iter()
+        .map(|(index, change)| (index, mark_label(&cooling.changes, change, cx)))
+        .collect();
       let last = days.len() - 1;
       let mut times: Vec<(usize, SharedString)> = [0, last / 3, last * 2 / 3, last]
         .map(|index| {
@@ -177,7 +198,7 @@ impl CoolingView {
         })
         .to_vec();
       times.dedup_by_key(|(index, _)| *index);
-      Chart::new(
+      let chart = Chart::new(
         vec![
           Series::line(line_color, average).band(range),
           Series::line(idle_color, idle),
@@ -185,6 +206,7 @@ impl CoolingView {
         temperature_axis(unit),
       )
       .times(times)
+      .marks(lines)
       .hover(hover)
       .on_event({
         let this = cx.weak_entity();
@@ -199,8 +221,22 @@ impl CoolingView {
             }
           });
         }
-      })
-      .into_any_element()
+      });
+      div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(mark_labels(labels, days.len()))
+        .child(
+          div()
+            .id("cooling-chart")
+            .role(Role::Image)
+            .aria_label(t(cx, Text::CoolingTimeline))
+            .flex_1()
+            .min_h_0()
+            .child(chart),
+        )
+        .into_any_element()
     };
     card(cx)
       .flex_none()
@@ -220,8 +256,6 @@ impl CoolingView {
       .child(
         div()
           .id("cooling-days")
-          .role(Role::Image)
-          .aria_label(t(cx, Text::CoolingTimeline))
           .flex()
           .flex_col()
           .flex_1()
@@ -236,6 +270,111 @@ impl CoolingView {
           .child(body),
       )
   }
+}
+
+/// Opens the dialog for one change, or for a new one.
+fn open_change(
+  changes: &HardwareChanges,
+  change: Option<HardwareChange>,
+  cx: &Context<CoolingView>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
+  let changes = changes.clone();
+  let view = cx.weak_entity();
+  move |_, window, cx| {
+    let view = view.clone();
+    let on_saved = move |cx: &mut App| {
+      let _ = view.update(cx, |view, cx| view.read(cx));
+    };
+    hardware_change::open(changes.clone(), change.clone(), on_saved, window, cx);
+  }
+}
+
+/// Names the parts at a mark on the chart, and opens the change.
+fn mark_label(
+  changes: &HardwareChanges,
+  change: &HardwareChange,
+  cx: &Context<CoolingView>,
+) -> AnyElement {
+  let date = change.date.format(language(cx).date_pattern()).to_string();
+  let names = part_names(change, cx);
+  let mut all = format!("{date}: {names}");
+  if let Some(note) = &change.note {
+    all = format!("{all} ({note})");
+  }
+  Button::new(SharedString::from(format!("mark-{date}")))
+    .outline()
+    .xsmall()
+    .max_w_full()
+    .accessibility_label(all.clone())
+    .tooltip(all)
+    .child(div().min_w_0().truncate().child(names))
+    .on_click(open_change(changes, Some(change.clone()), cx))
+    .into_any_element()
+}
+
+/// Every change, also those from before the chart, and where one is recorded.
+fn changes(changes: &HardwareChanges, cx: &Context<CoolingView>) -> Div {
+  let palette = Palette::get(cx);
+  let date_pattern = language(cx).date_pattern();
+  let rows: Vec<_> = changes
+    .list
+    .iter()
+    .rev()
+    .map(|change| {
+      let date = change.date.format(date_pattern).to_string();
+      let edit = Button::new(SharedString::from(format!("edit-change-{date}")))
+        .outline()
+        .small()
+        .label(t(cx, Text::Edit))
+        .accessibility_label(format!("{}: {date}", t(cx, Text::Edit)))
+        .on_click(open_change(changes, Some(change.clone()), cx));
+      div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .py_2()
+        .border_t_1()
+        .border_color(palette.muted)
+        .text_size(px(14.))
+        .child(numeric(date).flex_none())
+        .child(
+          div()
+            .flex_1()
+            .min_w_0()
+            .child(part_names(change, cx))
+            .children(change.note.clone().map(|text| note(text, cx))),
+        )
+        .child(edit)
+    })
+    .collect();
+  card(cx)
+    .flex_none()
+    .gap_2()
+    .child(
+      div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(heading(
+          Icon::Wrench,
+          palette.primary,
+          t(cx, Text::HardwareChanges),
+          cx,
+        ))
+        .child(
+          Button::new("record-change")
+            .outline()
+            .small()
+            .label(t(cx, Text::ChangeRecord))
+            .on_click(open_change(changes, None, cx)),
+        ),
+    )
+    .when(rows.is_empty(), |card| {
+      card.child(note(t(cx, Text::HardwareChangesNone), cx))
+    })
+    .children(rows)
 }
 
 /// Days were recorded, but this machine reports no CPU temperature.
@@ -318,7 +457,7 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
         .items_center()
         .gap_3()
         .child(div().flex_none().size(px(10.)).rounded_full().bg(hue))
-        .child(div().text_size(px(15.)).child(sentence)),
+        .child(div().flex_1().min_w_0().text_size(px(15.)).child(sentence)),
     )
     .children(window.filter(|_| compared).map(|window| note(window, cx)))
     .when(compared, |card| {

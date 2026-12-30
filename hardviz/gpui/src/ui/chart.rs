@@ -6,10 +6,10 @@
 use std::rc::Rc;
 
 use gpui::{
-  App, Bounds, ContentMask, CursorStyle, DispatchPhase, Hitbox, HitboxBehavior, Hsla,
-  IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-  Pixels, Point, RenderOnce, SharedString, Styled, TextAlign, Window, canvas, fill,
-  point, px, size,
+  AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Div, Hitbox,
+  HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, SharedString, Styled, TextAlign,
+  Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::theme::Palette;
@@ -144,6 +144,7 @@ pub struct Chart {
   times: Vec<(f32, SharedString)>,
   hover: Option<usize>,
   selection: Option<(usize, usize)>,
+  marks: Vec<usize>,
   on_event: Option<Handler>,
 }
 
@@ -156,6 +157,7 @@ impl Chart {
       times: Vec::new(),
       hover: None,
       selection: None,
+      marks: Vec::new(),
       on_event: None,
     }
   }
@@ -192,6 +194,12 @@ impl Chart {
     self
   }
 
+  /// Points where something happened that the lines alone do not explain.
+  pub fn marks(mut self, marks: Vec<usize>) -> Self {
+    self.marks = marks;
+    self
+  }
+
   pub fn on_event(
     mut self,
     handler: impl Fn(ChartEvent, &mut Window, &mut App) + 'static,
@@ -199,6 +207,72 @@ impl Chart {
     self.on_event = Some(Rc::new(handler));
     self
   }
+}
+
+/// How much of the plot the label of a mark may take.
+const MARK_WIDTH: f32 = 0.24;
+const MARK_HEIGHT: f32 = 24.;
+
+/// The labels of [`Chart::marks`], to be placed right above a chart with `count`
+/// points. A label starts at its mark, or ends there near the right edge.
+pub fn mark_labels(marks: Vec<(usize, AnyElement)>, count: usize) -> Div {
+  let all = Span::all(count);
+  let places: Vec<_> = marks
+    .iter()
+    .map(|(index, _)| all.fraction(*index, count))
+    .collect();
+  let rows = mark_rows(&places);
+  let height = rows
+    .iter()
+    .max()
+    .map_or(0., |row| (row + 1) as f32 * MARK_HEIGHT);
+  let labels = marks.into_iter().zip(places).zip(rows);
+  div()
+    .relative()
+    .flex_none()
+    .ml(px(LEFT_GUTTER))
+    .h(px(height))
+    .children(labels.map(|(((_, label), at), row)| {
+      div()
+        .absolute()
+        .bottom(px(row as f32 * MARK_HEIGHT))
+        .max_w(relative(MARK_WIDTH))
+        .map(|place| {
+          if ends_at_mark(at) {
+            place.right(relative(1. - at))
+          } else {
+            place.left(relative(at))
+          }
+        })
+        .child(label)
+    }))
+}
+
+fn ends_at_mark(at: f32) -> bool {
+  at + MARK_WIDTH > 1.
+}
+
+/// The row of each label, counted from the chart, so that none covers another.
+fn mark_rows(places: &[f32]) -> Vec<usize> {
+  let mut rows = Vec::<Vec<f32>>::new();
+  places
+    .iter()
+    .map(|at| {
+      let start = if ends_at_mark(*at) {
+        at - MARK_WIDTH
+      } else {
+        *at
+      };
+      let is_free =
+        |row: &Vec<f32>| row.iter().all(|taken| (taken - start).abs() >= MARK_WIDTH);
+      let row = rows.iter().position(is_free).unwrap_or_else(|| {
+        rows.push(Vec::new());
+        rows.len() - 1
+      });
+      rows[row].push(start);
+      row
+    })
+    .collect()
 }
 
 impl RenderOnce for Chart {
@@ -272,6 +346,14 @@ impl Chart {
         }
         for series in &self.series {
           paint_series(series, plot, &x, &y, window);
+        }
+        for index in &self.marks {
+          let mut line = PathBuilder::stroke(px(1.5)).dash_array(&[px(4.), px(3.)]);
+          line.move_to(point(x(*index), plot.top()));
+          line.line_to(point(x(*index), plot.bottom()));
+          if let Ok(path) = line.build() {
+            window.paint_path(path, palette.primary);
+          }
         }
         if let Some(index) = self.hover.filter(|index| *index < count) {
           let line =
@@ -550,6 +632,15 @@ mod tests {
     let runs = runs(&[None, Some(1.), Some(2.), None, Some(3.)]);
     assert_eq!(runs, vec![vec![(1, 1.), (2, 2.)], vec![(4, 3.)]]);
     assert!(super::runs::<f32>(&[None, None]).is_empty());
+  }
+
+  #[test]
+  fn labels_of_marks_do_not_cover_each_other() {
+    assert_eq!(mark_rows(&[0.1, 0.5]), vec![0, 0]);
+    assert_eq!(mark_rows(&[0.1, 0.2, 0.3, 0.5]), vec![0, 1, 2, 0]);
+    // The last one reaches back from its mark.
+    assert_eq!(mark_rows(&[0.6, 0.8]), vec![0, 1]);
+    assert!(mark_rows(&[]).is_empty());
   }
 
   #[test]

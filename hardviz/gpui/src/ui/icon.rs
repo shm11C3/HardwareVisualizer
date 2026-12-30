@@ -56,6 +56,7 @@ icons! {
   Monitor => "monitor";
   Grid => "grid-nine";
   Grip => "dots-six-vertical";
+  Wrench => "wrench";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {

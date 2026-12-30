@@ -2,6 +2,7 @@
 //! while it is on screen.
 
 mod cooling;
+mod hardware_change;
 mod history;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
