@@ -276,7 +276,9 @@ impl Shell {
     let width = menu_width(window, cx);
     let toggle = menu_toggle(is_open, cx);
     let (symbol, label) = full_screen_toggle(window);
+    // The name changes with every use, and a new id would lose the focus.
     let full_screen = entry(t(cx, label), symbol, false, is_open, cx)
+      .id("toggle-full-screen")
       .role(Role::Button)
       .on_click(|_, window, _| window.toggle_fullscreen());
 

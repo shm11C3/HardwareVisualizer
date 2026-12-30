@@ -109,6 +109,8 @@ fn a_narrow_full_screen_keeps_the_menu(cx: &mut TestAppContext) {
   app.get("Tab", "Insights");
   app.activate("Button", "Exit full screen");
   assert!(!app.is_full_screen());
+  // The button keeps the focus although it has another name now.
+  assert_eq!(app.focused().unwrap().name, "Enter full screen");
 }
 
 /// The mini monitor is small when it opens, and the usual window comes back in full
