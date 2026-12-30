@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use gpui::{
-  AnyElement, AnyWindowHandle, App, ClipboardItem, Global, IntoElement, ParentElement,
-  Styled, Window, div, prelude::*, px,
+  AnyElement, App, ClipboardItem, Global, IntoElement, ParentElement, Styled, Window,
+  div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, WindowExt,
@@ -304,16 +304,15 @@ fn details(text: &str, cx: &App) -> impl IntoElement + use<> {
     )
 }
 
-fn set_aside(_: &gpui::ClickEvent, window: &mut Window, cx: &mut App) {
+fn set_aside(_: &gpui::ClickEvent, _: &mut Window, cx: &mut App) {
   if cx.global::<State>().step == Step::Moving {
     return;
   }
   go_to(Step::Moving, cx);
   let moving = Backend::get(cx).set_history_aside();
-  let window = window.window_handle();
   cx.spawn(async move |cx| {
     let moved = moving.settle().await;
-    cx.update(|cx| finish(moved, window, cx));
+    cx.update(|cx| finish(moved, cx));
   })
   .detach();
 }
@@ -333,7 +332,7 @@ fn after(moved: Result<SetAside, String>) -> Option<Step> {
   }
 }
 
-fn finish(moved: Result<SetAside, String>, window: AnyWindowHandle, cx: &mut App) {
+fn finish(moved: Result<SetAside, String>, cx: &mut App) {
   let Some(step) = after(moved) else {
     // Trying again is still right if the app cannot start itself.
     go_to(Step::Choose, cx);
@@ -342,12 +341,12 @@ fn finish(moved: Result<SetAside, String>, window: AnyWindowHandle, cx: &mut App
   };
   go_to(step, cx);
   let was_open = std::mem::replace(&mut cx.default_global::<State>().is_open, true);
-  let shown = window.update(cx, |_, window, cx| {
+  let is_seen = main_window::update(cx, |window, cx| {
     if !was_open {
       show(window, cx);
     }
   });
-  if shown.is_err() {
+  if !is_seen {
     // It closed to the tray meanwhile. The next window shows what is open.
     main_window::show(cx);
   }
@@ -489,9 +488,8 @@ mod tests {
   #[gpui::test]
   fn a_failed_move_leads_back_and_a_half_one_names_the_folder(cx: &mut TestAppContext) {
     let mut app = open(false, cx);
-    let window = app.window.window_handle();
     TestAppContext::update(&app.window, |cx| {
-      finish(Err("no space".to_owned()), window, cx);
+      finish(Err("no space".to_owned()), cx);
     });
     app.settle();
     app.get("Label", "no space");
@@ -502,7 +500,7 @@ mod tests {
       folder: folder.clone(),
       reason: "locked".to_owned(),
     };
-    TestAppContext::update(&app.window, |cx| finish(Ok(split), window, cx));
+    TestAppContext::update(&app.window, |cx| finish(Ok(split), cx));
     app.settle();
     let details = format!("{}\n→ data\n\nlocked", folder.display());
     app.get("Label", &details);
@@ -518,15 +516,32 @@ mod tests {
   #[gpui::test]
   fn a_failure_without_a_window_opens_one(cx: &mut TestAppContext) {
     let mut app = open(false, cx);
-    let window = app.window.window_handle();
     app.window.update(main_window::keep_running);
     app.settle();
     assert!(!app.is_open());
     TestAppContext::update(&app.window, |cx| {
-      finish(Err("no space".to_owned()), window, cx);
+      finish(Err("no space".to_owned()), cx);
     });
     app.settle();
     app.reopened().get("Label", "no space");
+  }
+
+  /// The question was dismissed with the window, and another window is open by now.
+  #[gpui::test]
+  fn a_failure_shows_in_the_window_that_is_open(cx: &mut TestAppContext) {
+    let mut app = open(false, cx);
+    app.window.update(|window, cx| {
+      dismiss(window, cx);
+      main_window::keep_running(window, cx);
+    });
+    app.settle();
+    TestAppContext::update(&app.window, main_window::show);
+    app.settle();
+    let mut app = app.reopened();
+    assert_eq!(app.find("Button", GO_ON), None);
+    TestAppContext::update(&app.window, |cx| finish(Err("no space".to_owned()), cx));
+    app.settle();
+    app.get("Label", "no space");
   }
 
   #[gpui::test]

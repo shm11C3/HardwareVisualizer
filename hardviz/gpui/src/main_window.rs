@@ -166,6 +166,21 @@ pub fn show(cx: &mut App) {
   }
 }
 
+/// Does something in the window. Returns whether there is one.
+pub fn update(cx: &mut App, change: impl FnOnce(&mut Window, &mut App)) -> bool {
+  let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
+  else {
+    return false;
+  };
+  let window = *window;
+  window
+    .update(cx, |_, window, cx| change(window, cx))
+    .is_ok()
+}
+
 /// Brings the window to the front, or opens it, and gives it an action. For one that
 /// did not reach the shell because the window is closed or minimized. A dialog keeps it
 /// from the shell as well, and then it comes here again.
