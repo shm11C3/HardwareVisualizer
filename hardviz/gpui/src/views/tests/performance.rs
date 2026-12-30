@@ -66,7 +66,7 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
   assert_eq!(app.names("ColumnHeader").len(), 5);
 }
 
-/// The headings in the order they are read, without the ones of the cards.
+/// The panels on the page, not in the order they are shown.
 fn panels(app: &mut Interface) -> Vec<&'static str> {
   // What stands for each panel in the accessibility tree.
   const MARKS: [(&str, &str, &str); 5] = [
