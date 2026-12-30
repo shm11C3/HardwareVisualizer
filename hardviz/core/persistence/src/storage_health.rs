@@ -194,10 +194,8 @@ async fn run_daily_record_for_date(
   }
 }
 
-/// Drives outside `active_device_ids` leave the current ones. When the list is
-/// empty, as on Linux and macOS, the drives that the check found stand in for it,
-/// if it can tell which drives they are. On Windows an empty list means that
-/// listing the drives failed, so none leaves.
+/// Drives that are neither in `listed_device_ids` nor found by the check leave the
+/// current ones (see [`present_device_ids`]).
 ///
 /// The dispatch write itself takes out a
 /// [`dispatch::acquire_write_permit`] (see [`store_storage_health_collection`])
@@ -210,14 +208,16 @@ pub async fn refresh_storage_health_for_date(
   retention_days: u32,
   date: &str,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-  mut active_device_ids: Vec<String>,
+  listed_device_ids: Vec<String>,
   check_sink: Option<&StorageHealthCheckSink>,
 ) -> Result<(), String> {
   let collection =
     collect_storage_health_for_date(date, identity_hash_key, check_sink).await?;
-  if active_device_ids.is_empty() && cfg!(not(target_os = "windows")) {
-    active_device_ids = collection.found_device_ids.clone();
-  }
+  let active_device_ids = present_device_ids(
+    listed_device_ids,
+    &collection.found_device_ids,
+    cfg!(target_os = "windows"),
+  );
   store_storage_health_collection(retention_days, active_device_ids, collection).await
 }
 
@@ -257,6 +257,24 @@ async fn collect_storage_health_for_date(
     records,
     found_device_ids,
   })
+}
+
+/// The drives that are there now. Empty when one that is there could be missing, so
+/// that none leaves the current ones.
+///
+/// The list names a drive by the protocol of its own source, so a drive that the
+/// check found counts too. Linux and macOS have no list (`has_list`). Where there is
+/// one, an empty list means that listing the drives failed.
+fn present_device_ids(
+  mut listed: Vec<String>,
+  found: &[String],
+  has_list: bool,
+) -> Vec<String> {
+  if found.is_empty() || (has_list && listed.is_empty()) {
+    return Vec::new();
+  }
+  listed.extend_from_slice(found);
+  listed
 }
 
 /// Every drive that a check found, whether it could read it or not. Empty when it
@@ -601,6 +619,24 @@ mod tests {
     outcome.unread_drives.clear();
     outcome.disks = Err("Permission denied".to_string());
     assert!(ids(&outcome).is_empty());
+  }
+
+  #[test]
+  fn a_drive_leaves_only_when_the_ones_that_are_there_are_known() {
+    let ids =
+      |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
+    let present = |listed: &[&str], found: &[&str], has_list| {
+      present_device_ids(ids(listed), &ids(found), has_list)
+    };
+    // An unread drive is in the list by another protocol than in its records.
+    let both = ids(&["ide:1", "nvme:2", "nvme:2", "sata:1"]);
+    assert_eq!(
+      present(&["ide:1", "nvme:2"], &["nvme:2", "sata:1"], true),
+      both
+    );
+    assert_eq!(present(&[], &["nvme:2"], false), ids(&["nvme:2"]));
+    assert!(present(&[], &["nvme:2"], true).is_empty());
+    assert!(present(&["ide:1"], &[], true).is_empty());
   }
 
   #[test]
