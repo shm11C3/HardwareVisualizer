@@ -48,6 +48,36 @@ fn check(app: &mut Interface, place: &str) {
     .map(|node| node.aria.to_string())
     .collect();
   assert!(unusable.is_empty(), "{place}:\n{}", unusable.join("\n"));
+  for role in ["Row", "Cell"] {
+    let names = app.names(role);
+    assert!(!names.contains(&String::new()), "{place}: {role} {names:?}");
+  }
+  let nodes = app.nodes();
+  let titles = nodes
+    .iter()
+    .filter(|node| node.role == "Heading" && node.aria["level"] == 1);
+  assert_eq!(titles.count(), 1, "{place}");
+  let repeated = repeated(&app.tree());
+  assert!(repeated.is_empty(), "{place}: {repeated:?}");
+}
+
+/// The texts that are read a second time as a part of the name of what holds them.
+fn repeated(tree: &Value) -> Vec<String> {
+  let nodes = tree["nodes"].as_object().unwrap();
+  let holders = nodes.values().flat_map(|holder| {
+    let name = holder["aria"]["label"].as_str().unwrap_or_default();
+    let held = holder["children"].as_array().into_iter().flatten();
+    held.map(move |held| (name, &nodes[held.as_str().unwrap()]["aria"]))
+  });
+  let texts = holders.filter_map(|(name, held)| {
+    let text = match held["role"].as_str()? {
+      "Label" => held["value"].as_str()?,
+      "Heading" => held["label"].as_str()?,
+      _ => return None,
+    };
+    name.contains(text).then(|| format!("{text} in {name}"))
+  });
+  texts.collect()
 }
 
 #[gpui::test]

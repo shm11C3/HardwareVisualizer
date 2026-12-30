@@ -1,0 +1,5 @@
+{
+  "changeBeforeOnly": "それまでは、変更前の値だけを表示します。",
+  "changeBeforeWithheld": "「—」: 変更前に、その負荷の記録が {{minutes}} 分未満です。",
+  "changeFansBeforeNewBoard": "マザーボードを交換したため、同じ名前のファンでも別の端子の場合があり、ファン回転数は比較しません。変更前: {{fans}}。"
+}

@@ -27,12 +27,16 @@ cargo nextest run -p hardviz-gpui --test start --run-ignored only
 ```
 
 The second command opens the app and takes a picture of the whole screen to check that something is
-drawn. CI runs both on Windows, macOS and Ubuntu.
+drawn. On macOS and Linux it then ends the app with SIGTERM. CI runs both on Windows, macOS and Ubuntu.
 
 The tests in `src/views/tests/` open the main window on generated data, without a display. They find
 a control by its role and name in the accessibility tree and use it with the keyboard, so they also
-fail when a screen reader or the keyboard can no longer reach it. A test cannot see plain text, colors
-or positions. When a control cannot be found, the test lists what there is.
+fail when a screen reader or the keyboard can no longer reach it. A test cannot see colors or
+positions. When a control cannot be found, the test lists what there is.
+
+Neither a test nor a screen reader can see a plain string. Text that stands on its own is a `label` or
+`heading_label` (`src/ui/label.rs`). Text inside a control that has a name stays a plain string, or it
+is read twice.
 
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
@@ -73,7 +77,8 @@ way to start again. The app starts that process with `--crashed <reason>`.
 
 `settings.json` and `store.json` (the open screen, the Insights tab, the side menu, the chosen GPU) have
 the format of 1.x. The app reads the values it has a use for, and writes only the ones that change. The
-window's position is not taken over from 1.x yet.
+first window opens where 1.x left its own, which is in `.window-state.json`. After that the app keeps
+the place in `store.json`. On Linux the size of 1.x is wrong when the desktop is scaled.
 
 ## Usage statistics
 
@@ -146,10 +151,19 @@ line. One graph or one per line, the power graph and the margin are changed ther
 The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
 own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
 window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
-animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
+animations turned off in the system they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
+
+`F11` and a button in the side menu turn full screen on and off, on macOS also `⌃⌘F`. The app opens in full
+screen again after a restart. A closed side menu is hidden there: a button to open it shows when the pointer is
+at the left edge, and one to leave full screen at the top.
+
+macOS shows a menu bar in the language of the app. `⌘Q` ends the app without asking, `⌘W` does the same as the
+close button, and `⌘H`, `⌥⌘H` and `⌘M` hide and minimize as in other apps. Without a window it can still open a
+screen or end the app.
 
 ## Layout
 
+- `src/app_menu.rs`: the menu bar on macOS and its shortcuts.
 - `src/autostart.rs`: starting with the system.
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
@@ -159,6 +173,8 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
+- `src/placement.rs`: on which display a window opens, and where on it.
+- `src/motion.rs`: whether the system asks for less motion.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.

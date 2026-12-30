@@ -29,7 +29,7 @@ use crate::{
     },
   },
   view_state::ViewState,
-  views::specifications::health_look,
+  views::{drive_warning::warning_text, specifications::health_look},
 };
 
 const CHART_HEIGHT: f32 = 140.;
@@ -452,7 +452,8 @@ fn status_strip(
 }
 
 fn reasons(warning: &Warning, cx: &App) -> Div {
-  let reasons = warning.reasons.join(", ");
+  let reasons = warning.reasons.iter().map(|text| warning_text(text, cx));
+  let reasons = reasons.collect::<Vec<_>>().join(", ");
   let text = match warning.since {
     Some(date) => {
       let date = date.format(language(cx).date_pattern()).to_string();

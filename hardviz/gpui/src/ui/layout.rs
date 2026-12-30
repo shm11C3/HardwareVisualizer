@@ -44,8 +44,16 @@ pub fn is_menu_open(window: &Window, cx: &App) -> bool {
   menu_may_open(window) && ViewState::get(cx).menu_open
 }
 
+/// In full screen the menu is there only while it is open. A screen too narrow for
+/// the open menu keeps the icons, because nothing else leads to the other screens.
+pub fn is_menu_hidden(window: &Window, cx: &App) -> bool {
+  window.is_fullscreen() && menu_may_open(window) && !is_menu_open(window, cx)
+}
+
 pub fn menu_width(window: &Window, cx: &App) -> Pixels {
-  px(if is_menu_open(window, cx) {
+  px(if is_menu_hidden(window, cx) {
+    0.
+  } else if is_menu_open(window, cx) {
     MENU_OPEN
   } else {
     MENU_CLOSED

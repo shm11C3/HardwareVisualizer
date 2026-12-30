@@ -448,7 +448,7 @@ impl From<ChangeComparisonState> for HardwareChangeComparisonState {
   fn from(value: ChangeComparisonState) -> Self {
     match value {
       ChangeComparisonState::EvidenceExpired => Self::EvidenceExpired,
-      ChangeComparisonState::Collecting { before, after } => Self::Collecting {
+      ChangeComparisonState::Collecting { before, after, .. } => Self::Collecting {
         before: before.into(),
         after: after.into(),
       },
@@ -596,6 +596,9 @@ mod tests {
       BandComparability, BandDeltaWindowSummary, BandWindowSummary,
     };
     use hardviz_persistence::cooling_rollup::CpuLoadBand;
+    use hardviz_persistence::hardware_change_comparison::{
+      ChangeBeforeFans, ChangeBeforeReadings,
+    };
     use serde_json::json;
 
     use super::*;
@@ -642,6 +645,13 @@ mod tests {
             recorded_days: 0,
             cut_by: None,
           },
+          // Only the GPUI interface shows these (#3459).
+          before_readings: Box::new(ChangeBeforeReadings {
+            bands: core_bands().map(|band| band.before),
+            ambient: None,
+            power: None,
+            fans: ChangeBeforeFans::NotArchived,
+          }),
         },
       };
       let expired = CoreHardwareChangeComparison {

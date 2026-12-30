@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, Context, Global};
 use hardviz_product_analytics::PerformanceView;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
   activity::Reach,
@@ -25,6 +26,9 @@ use crate::{
 pub struct ViewState {
   #[serde(rename = "display", deserialize_with = "or_default")]
   pub screen: Screen,
+  /// The cards of the Dashboard of 1.x, and `title` unless the titles are hidden.
+  #[serde(rename = "dashboardVisibleItems", deserialize_with = "or_default")]
+  dashboard_items: Option<Vec<String>>,
   #[serde(rename = "sideMenuOpen", deserialize_with = "or_default")]
   pub menu_open: bool,
   /// Core's id of the GPU the live screen shows.
@@ -83,9 +87,13 @@ pub struct ViewState {
     deserialize_with = "or_default"
   )]
   seen_in_1_x: panels::Discovered,
-  /// 1.x keeps this in physical pixels in a file of its own.
+  /// 1.x keeps this in physical pixels in a file of its own, see
+  /// [`crate::placement::take_over`].
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// `Some(false)` in full screen, which 1.x saves this way.
+  #[serde(rename = "window_decorated", deserialize_with = "or_default")]
+  is_decorated: Option<bool>,
   /// Whether the mini monitor is open instead of the usual window.
   #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
   is_mini: bool,
@@ -101,6 +109,9 @@ pub struct Placement {
   pub width: f32,
   pub height: f32,
   pub maximized: bool,
+  /// The display that the position is on.
+  #[serde(default)]
+  pub display: Option<Uuid>,
 }
 
 /// What a view showed when the window was closed to the tray, for the next
@@ -160,6 +171,16 @@ impl ViewState {
     self.is_mini && self.screen == Screen::Performance
   }
 
+  pub fn is_full_screen(&self) -> bool {
+    self.is_decorated == Some(false)
+  }
+
+  pub fn set_full_screen(&mut self, is_full_screen: bool) {
+    if self.is_full_screen() != is_full_screen {
+      self.is_decorated = Some(!is_full_screen);
+    }
+  }
+
   /// The mini monitor counts as the compact view of 1.x, which it replaces.
   pub fn reported_view(&self) -> PerformanceView {
     if self.is_mini() {
@@ -169,6 +190,13 @@ impl ViewState {
       View::Panels => PerformanceView::Panels,
       View::Monitor => PerformanceView::Monitor,
     }
+  }
+
+  /// 1.x has the switch on its Dashboard. It also hides the titles of Performance and
+  /// System Specifications.
+  pub fn hid_titles_in_1_x(&self) -> bool {
+    let items = self.dashboard_items.as_ref();
+    items.is_some_and(|items| !items.iter().any(|item| item == "title"))
   }
 
   pub fn set_mini(&mut self, is_mini: bool) {
@@ -294,6 +322,20 @@ mod tests {
     state.folded_sensors = Some(Vec::new());
     assert!(state.panels().is_visible(Panel::Usage));
     assert_eq!(state.folded_sensors(), []);
+  }
+
+  #[test]
+  fn the_titles_are_hidden_when_they_were_in_1_x() {
+    let hid_titles = |saved| {
+      let state: ViewState = serde_json::from_value(saved).unwrap();
+      state.hid_titles_in_1_x()
+    };
+    assert!(!hid_titles(json!({})));
+    let shown = json!({ "dashboardVisibleItems": ["cpu", "title"] });
+    assert!(!hid_titles(shown));
+    assert!(hid_titles(
+      json!({ "dashboardVisibleItems": ["cpu", "gpu"] })
+    ));
   }
 
   /// 1.x starts with `dashboard`, a screen this app does not have.

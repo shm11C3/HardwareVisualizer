@@ -8,7 +8,7 @@ mod provider_outcome;
 
 pub use external_component_guidance::{
   ExternalComponent, ExternalComponentGuidanceCandidate, ExternalComponentReasonKind,
-  ExternalComponentUsage, SmartInfoCollectionOutcome,
+  ExternalComponentUsage, SmartInfoCollectionOutcome, UnreadDrive,
 };
 pub use external_sensor_device::{
   DuplicateExternalSensorChannel, ExternalSensorChannel, ExternalSensorChannelRole,
@@ -27,5 +27,5 @@ pub use metrics::{
 };
 pub use provider_outcome::{
   AttemptResult, ConfigurationSequence, CpuTemperatureNotAnswered,
-  MotherboardNotAnswered, ProviderAttemptOutcome,
+  MotherboardNotAnswered, MotherboardSensorBlocker, ProviderAttemptOutcome,
 };

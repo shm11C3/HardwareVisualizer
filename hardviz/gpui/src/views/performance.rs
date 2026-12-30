@@ -9,6 +9,7 @@ use gpui::{
   Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
   prelude::*, px, relative,
 };
+use gpui_base::cached_unless_a11y;
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
@@ -143,12 +144,17 @@ impl Performance {
     let cores = cx.new(|_| PerCore::new(live.clone()));
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
-    let sensors = cx.new(|_| Sensors::new(live.clone()));
+    let sensors = cx.new(|cx| Sensors::new(live.clone(), cx));
     let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
     let menu = cx.new(|_| PanelMenu::new());
     let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));
     ViewState::observe(cx, Self::sync);
-    cx.observe(&live, |_, _, cx| cx.notify()).detach();
+    cx.observe(&live, |this, _, cx| {
+      // The system can ask for less motion at any time.
+      this.move_charts(cx);
+      cx.notify();
+    })
+    .detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
         let rows = processes.iter().map(Row::from).collect();
@@ -198,7 +204,10 @@ impl Performance {
     }
   }
 
-  fn move_charts(&mut self, moves: bool, cx: &mut Context<Self>) {
+  fn move_charts(&mut self, cx: &mut Context<Self>) {
+    let is_panels = ViewState::get(cx).performance_view == View::Panels;
+    let is_list_only = self.is_enlarged && is_panels && !self.is_compact;
+    let moves = self.is_visible && !is_list_only && !cx.reduce_motion();
     if self.motion.is_some() == moves {
       return;
     }
@@ -239,8 +248,7 @@ impl Performance {
       (is_full || is_monitor).then_some(Reads::Memory)
     };
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
-    let has_charts = self.is_visible && !(has_panels && self.is_enlarged);
-    self.move_charts(has_charts && !cx.reduce_motion(), cx);
+    self.move_charts(cx);
   }
 
   fn cards(
@@ -408,6 +416,7 @@ impl Performance {
     panel: Panel,
     width: f32,
     is_wide: bool,
+    window: &Window,
     cx: &mut Context<Self>,
   ) -> AnyElement {
     // A graph and a list fill the height they are given.
@@ -425,7 +434,7 @@ impl Performance {
         self.table.update(cx, |table, _| {
           table.set_width(width - 2. * CARD_PADDING);
         });
-        let processes = self.processes(self.live.read(cx), cx).size_full();
+        let processes = self.processes(self.live.read(cx), window, cx).size_full();
         filling(
           if is_wide { 420. } else { 400. },
           processes.into_any_element(),
@@ -511,7 +520,7 @@ impl Performance {
   }
 
   /// The process list alone, as high as the window.
-  fn enlarged(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  fn enlarged(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
     self.table.update(cx, |table, _| {
       table.set_width(width - 2. * CARD_PADDING);
     });
@@ -519,7 +528,7 @@ impl Performance {
       .size_full()
       .px_8()
       .py_6()
-      .child(self.processes(self.live.read(cx), cx).size_full())
+      .child(self.processes(self.live.read(cx), window, cx).size_full())
   }
 
   fn enlarge_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -554,18 +563,19 @@ impl Performance {
     })
   }
 
-  fn processes(&self, live: &Live, cx: &Context<Self>) -> Div {
+  fn processes(&self, live: &Live, window: &Window, cx: &Context<Self>) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
       Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
         .text_color(Palette::get(cx).danger)
         .into_any_element(),
-      // Reused while the charts move, because nothing in it changed.
-      Loadable::Ready(_) => self
-        .table
-        .clone()
-        .cached(StyleRefinement::default().size_full())
-        .into_any_element(),
+      // Reused while the charts move, because nothing in it changed. GPUI does not
+      // report what it reuses to assistive technology.
+      Loadable::Ready(_) => cached_unless_a11y(
+        self.table.clone().into(),
+        StyleRefinement::default().size_full(),
+        window,
+      ),
     };
     let grouping = segmented(
       "process-grouping",
@@ -861,7 +871,7 @@ impl Render for Performance {
     }
     let width = content_width(window, cx);
     if self.is_enlarged {
-      return self.enlarged(width, cx).into_any_element();
+      return self.enlarged(width, window, cx).into_any_element();
     }
     let is_wide = width >= WIDE;
     let mut available = Panel::ALL.to_vec();
@@ -883,7 +893,7 @@ impl Render for Performance {
       let width = (width - gaps) / row.len() as f32;
       let row = row
         .iter()
-        .map(|panel| self.panel(*panel, width, is_wide, cx));
+        .map(|panel| self.panel(*panel, width, is_wide, window, cx));
       rows.push(div().flex().flex_none().gap(px(GAP)).children(row));
     }
     div()
@@ -937,6 +947,28 @@ mod tests {
       assert_eq!(without, ["base 3800 MHz", "8C/16T"]);
     } else {
       assert_eq!(without, ["8C/16T"]);
+    }
+  }
+
+  #[gpui::test]
+  fn the_charts_stop_moving_when_the_system_asks_for_it(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let bus = EventBus::new();
+    let live = cx.new(|cx| Live::new(bus.subscribe(), cx));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let window = cx.windows()[0];
+    let performance = cx.update_window(window, |_, window, cx| {
+      cx.new(|cx| Performance::new(live, inventory, false, window, cx))
+    });
+    let performance = performance.unwrap();
+    performance.update(cx, |view, cx| view.set_visible(true, false, cx));
+    for reduces in [false, true, false] {
+      cx.update(|cx| cx.set_reduce_motion(reduces));
+      bus.publish(Arc::unwrap_or_clone(snapshot(Vec::new())));
+      cx.run_until_parked();
+      let moves = performance.read_with(cx, |view, _| view.motion.is_some());
+      assert_eq!(moves, !reduces);
     }
   }
 

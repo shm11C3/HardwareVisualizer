@@ -71,8 +71,18 @@ fn a_column_sorts_and_a_search_leaves_only_what_matches(cx: &mut TestAppContext)
   app.focus("TextInput", "Search by name or PID");
   app.type_text("1204");
   assert_eq!(app.names("Row").len(), 1);
+  // A reading is in its cell, not in the name of the row, which a screen reader
+  // would say again with every reading.
+  assert_eq!(app.names("Row"), ["game-client.exe"]);
+  let cells = app.names("Cell");
+  let columns = ["PID: 1204", "CPU Usage: ", "GPU Usage: ", "Memory: 6.3 GB"];
+  assert_eq!(cells.len(), columns.len());
+  for (cell, column) in cells.iter().zip(columns) {
+    assert!(cell.starts_with(column), "{cells:?}");
+  }
   app.type_text("x");
   assert_eq!(app.names("Row").len(), 0);
+  app.get("Label", "No matching process.");
 }
 
 /// A small window beside other work has room for the readings only.
@@ -211,6 +221,13 @@ fn processes_are_added_up_by_app_and_the_choice_is_remembered(
   app.activate("Row", BROWSER);
   assert!(app.get("Row", BROWSER).is("expanded"));
   assert_eq!(app.names("Row").len(), 4);
+  assert!(
+    app.names("Row")[1..]
+      .iter()
+      .all(|name| name.starts_with("PID "))
+  );
+  // One of its processes has no GPU reading.
+  app.get("Cell", "GPU Usage: Unavailable or still measuring");
 
   let mut app = Interface::open_in(folder.path(), next);
   assert!(app.get("Tab", "Apps").is("selected"));
@@ -314,8 +331,9 @@ fn escape_works_after_the_focused_row_was_scrolled_away(cx: &mut TestAppContext)
   app.activate("Tab", "Apps");
   app.activate("Button", "Enlarge the process list");
   let rows = |app: &mut Interface| app.names("Row");
-  let first = rows(&mut app).into_iter().find(|name| !name.is_empty());
-  let first = first.unwrap();
+  // Only a row that opens takes the focus.
+  let mut opening = rows(&mut app).into_iter();
+  let first = opening.find(|name| name.ends_with(" processes")).unwrap();
   app.activate("Row", &first);
   app.window.simulate_event(ScrollEvent {
     position: point(px(500.), px(400.)),
@@ -346,4 +364,33 @@ fn a_click_on_its_name_hides_a_line_and_it_stays_hidden(
   assert!(app.get("Button", "CPU").is("toggled"));
   app.activate("Button", "RAM");
   assert!(app.get("Button", "RAM").is("toggled"));
+}
+
+#[gpui::test]
+fn the_app_that_blocks_the_motherboard_sensors_is_named(cx: &mut TestAppContext) {
+  use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
+
+  let mut app = Interface::open(cx);
+  let mut names_it = |reason: MotherboardNotAnswered| {
+    app.window.update(|_, cx| {
+      main_window::live(cx).update(cx, |live, cx| {
+        live.stay_at(
+          |snapshot| {
+            snapshot.optional_sensor_providers.motherboard_sensors =
+              Some(ProviderAttemptOutcome::NotAnswered(reason));
+          },
+          cx,
+        );
+      });
+    });
+    app.settle();
+    app
+      .window
+      .debug_bounds("motherboard-sensors-blocked")
+      .is_some()
+  };
+
+  assert!(!names_it(MotherboardNotAnswered::NoChip));
+  assert!(names_it(MotherboardNotAnswered::AccessFailed));
+  assert!(!names_it(MotherboardNotAnswered::NoChip));
 }

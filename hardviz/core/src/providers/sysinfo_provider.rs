@@ -26,7 +26,7 @@ pub fn get_cpu_info(
 
   // Collect CPU information
   let cpu_info = models::hardware::CpuInfo {
-    name: cpus[0].brand().to_string(),
+    name: format_cpu_name(cpus[0].brand()),
     vendor: format_vendor_name(cpus[0].vendor_id()),
     core_count: sysinfo::System::physical_core_count().unwrap_or(0) as u32,
     clock: cpus[0].frequency() as u32,
@@ -35,6 +35,11 @@ pub fn get_cpu_info(
   };
 
   Ok(cpu_info)
+}
+
+/// Many CPUs pad the brand string to its fixed length of 48 bytes with spaces.
+fn format_cpu_name(brand: &str) -> String {
+  brand.trim().to_string()
 }
 
 ///
@@ -192,6 +197,14 @@ mod tests {
     assert_eq!(format_vendor_name("GenuineIntel"), "Intel");
     assert_eq!(format_vendor_name("AuthenticAMD"), "AMD");
     assert_eq!(format_vendor_name("UnknownVendor"), "UnknownVendor");
+  }
+
+  #[test]
+  fn a_padded_cpu_name_loses_its_spaces() {
+    assert_eq!(
+      format_cpu_name("AMD Ryzen 7 7800X3D 8-Core Processor           "),
+      "AMD Ryzen 7 7800X3D 8-Core Processor"
+    );
   }
 
   fn capacity(

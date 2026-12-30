@@ -105,7 +105,7 @@ impl DayChart {
           _ => {}
         });
       });
-    let title = t(cx, Text::ChangeDay);
+    let title = t(cx, title(timeline));
     div()
       .flex()
       .flex_col()
@@ -131,6 +131,15 @@ impl DayChart {
           }))
           .child(chart),
       )
+  }
+}
+
+/// Says which of [`lines`] the chart shows.
+fn title(timeline: &Timeline) -> Text {
+  if timeline.temperature.is_empty() {
+    Text::ChangeDayUsage
+  } else {
+    Text::ChangeDay
   }
 }
 
@@ -192,5 +201,20 @@ impl Render for DayChart {
       Loadable::Ready(timeline) => self.chart(*date, timeline, cx).into_any_element(),
     });
     div().children(content)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{backend::demo, history::Band};
+
+  #[test]
+  fn the_title_names_what_the_chart_shows() {
+    let yesterday = Local::now().date_naive().pred_opt().unwrap();
+    let mut timeline = demo::cooling_day(yesterday);
+    assert!(matches!(title(&timeline), Text::ChangeDay));
+    timeline.temperature = Band::default();
+    assert!(matches!(title(&timeline), Text::ChangeDayUsage));
   }
 }

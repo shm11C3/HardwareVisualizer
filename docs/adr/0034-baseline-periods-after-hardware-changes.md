@@ -94,7 +94,8 @@ no longer left out:
   day stays out of both, as decided above.
 - The two parts are folded from the one-minute archive when they are read. No rollup
   table gains a second row for a day, and correcting the time needs no repair. For that,
-  the retention cleanup keeps the archived minutes of every change day.
+  the retention cleanup keeps the archived minutes of every change day. The rollup does not
+  read them again once the daily rows of that day have expired.
 - The application may suggest a change it can detect itself, such as another CPU. The
   suggestion starts no period and is never recorded without the user, because a record is
   the user's statement that the configuration changed.

@@ -24,8 +24,8 @@ gpui-kit-assets = "=1.1.0"
 async-trait = "0.1"
 # The version of GPUI, whose pictures are made of its frames.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-uuid = { version = "1.23.2", features = ["v7"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time"] }
+uuid = { version = "1.23.2", features = ["serde", "v7"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 chrono = "0.4.44"
@@ -59,12 +59,17 @@ windows = { version = "0.101.0", features = [
 windows-registry = "0.6.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The version of GPUI, whose display ids it takes.
+core-graphics = "0.24.0"
 raw-window-handle = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "objc2-core-foundation",
+  "NSApplication",
   "NSGraphics",
+  "NSMenu",
+  "NSMenuItem",
   "NSResponder",
   "NSView",
   "NSVisualEffectView",

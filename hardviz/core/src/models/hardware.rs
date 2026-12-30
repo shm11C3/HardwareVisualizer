@@ -381,6 +381,7 @@ pub struct LiveStorageHealth {
   /// displays can join live signals to persisted device rows.
   pub device_id: String,
   pub display_name: String,
+  pub smart_health_status: SmartHealthStatus,
   pub temperature_celsius: Option<f32>,
   pub available_spare_percent: Option<f32>,
   pub percentage_used: Option<f32>,

@@ -26,7 +26,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{expander, numeric, placeholder, sorted_header},
+    parts::{expander, numeric, placeholder, reading_cell, sorted_header},
   },
   view_state::{self, ViewState},
 };
@@ -449,9 +449,10 @@ impl ProcessTable {
         let Entry { row, members } = self.visible.get(entry)?;
         let name = row.name.clone();
         if members.is_empty() {
-          let label = div().truncate().child(name);
+          let label = div().truncate().child(name.clone());
           return Some(
             element
+              .aria_label(name)
               .children(self.cells(row, label, true, width, cx))
               .into_any_element(),
           );
@@ -494,6 +495,7 @@ impl ProcessTable {
           .text_color(palette.muted_foreground)
           .child(message::member_process(cx, row.pid));
         element
+          .aria_label(message::member_process(cx, row.pid))
           .bg(palette.muted.opacity(0.3))
           .children(self.cells(row, label, false, width, cx))
           .into_any_element()
@@ -528,8 +530,14 @@ impl ProcessTable {
           return cell.into_any_element();
         }
         let missing = column == Column::Gpu && row.gpu.is_none();
-        cell
-          .child(numeric(column.cell(row)).truncate().text_right())
+        let reading = column.cell(row);
+        let spoken = if missing {
+          t(cx, Text::GpuUnavailableHint)
+        } else {
+          &reading
+        };
+        reading_cell(cell, t(cx, column.title()), spoken)
+          .child(numeric(reading.clone()).truncate().text_right())
           .when(missing || column == Column::Pid, |cell| {
             cell.text_color(muted)
           })

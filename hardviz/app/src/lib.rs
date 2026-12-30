@@ -1072,12 +1072,12 @@ pub fn run() {
             Ok(identity_hash_key) => {
               let storage_guidance_state = Arc::clone(&guidance_for_setup);
               let storage_guidance_sink:
-                hardviz_persistence::ExternalComponentGuidanceSink =
-                Arc::new(move |candidates| {
-                  storage_guidance_state.record_candidates(candidates);
+                hardviz_persistence::StorageHealthCheckSink =
+                Arc::new(move |check| {
+                  storage_guidance_state.record_candidates(check.guidance_candidates.clone());
                 });
               let storage_health =
-                hardviz_persistence::StorageHealthController::setup_with_guidance_sink(
+                hardviz_persistence::StorageHealthController::setup_with_check_sink(
                   runtime_handle.clone(),
                   core_settings.storage_health.retention_days,
                   identity_hash_key,

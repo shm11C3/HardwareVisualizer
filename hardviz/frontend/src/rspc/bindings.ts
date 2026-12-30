@@ -2348,6 +2348,7 @@ export type LiveStorageHealth = LiveStorageHealth_Serialize | LiveStorageHealth_
 export type LiveStorageHealth_Deserialize = {
 	deviceId: string,
 	displayName: string,
+	smartHealthStatus: SmartHealthStatus,
 	temperatureCelsius?: number | null,
 	availableSparePercent?: number | null,
 	percentageUsed?: number | null,
@@ -2361,6 +2362,7 @@ export type LiveStorageHealth_Deserialize = {
 export type LiveStorageHealth_Serialize = {
 	deviceId: string,
 	displayName: string,
+	smartHealthStatus: SmartHealthStatus,
 	temperatureCelsius: number | null,
 	availableSparePercent: number | null,
 	percentageUsed: number | null,
@@ -2559,6 +2561,8 @@ export type Screen = "dashboard" | "performance" | "systemSpecifications" | "usa
 export type SensorSupport = "unknown" | "supported" | "unsupported";
 
 export type SizeUnit = "B" | "KB" | "MB" | "GB";
+
+export type SmartHealthStatus = "passed" | "failed" | "unknown";
 
 /**  The SQLite database kept after a conversion, as history from before it. */
 export type SqliteRecoveryCopy = SqliteRecoveryCopy_Serialize | SqliteRecoveryCopy_Deserialize;
