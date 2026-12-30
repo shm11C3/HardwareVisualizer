@@ -56,6 +56,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::{Edit, HardwareChanges},
   history::{History, Range},
+  report::Evidence,
   settings::{Settings, Values},
 };
 
@@ -253,6 +254,14 @@ impl Backend {
     match &self.source {
       Source::Machine(machine) => machine.room_sensors(),
       Source::Demo(_) => demo::room_sensors(),
+    }
+  }
+
+  /// What the compatibility report knows beside the readings.
+  pub fn report_evidence(&self) -> Evidence {
+    match &self.source {
+      Source::Machine(machine) => machine.report_evidence(),
+      Source::Demo(_) => Evidence::default(),
     }
   }
 

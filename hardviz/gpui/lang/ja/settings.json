@@ -163,5 +163,12 @@
   "lineSteps": "階段",
   "lineStraight": "直線",
   "graphMix": "1つのグラフにまとめる",
-  "graphMixHint": "オフにすると、使用率のグラフを1つずつ分けて表示します。線の表示は、グラフの上にある名前をクリックして切り替えます。"
+  "graphMixHint": "オフにすると、使用率のグラフを1つずつ分けて表示します。線の表示は、グラフの上にある名前をクリックして切り替えます。",
+  "compatibilityReport": "ハードウェア互換性レポート",
+  "compatibilityReportHint": "保存や共有の前に、レポートの全文を確認してください。シリアル番号は含まれません。GitHub の投稿は公開されます。アプリはレポートをコピーしてフォームを開き、投稿はご自身で行います。",
+  "saveMarkdown": "Markdown を保存…",
+  "copyAndOpenForm": "コピーして GitHub フォームを開く",
+  "reportNotSaved": "レポートを保存できませんでした。",
+  "reportSaved": "レポートを保存しました。",
+  "compatibilityGuide": "対応ハードウェアと検証協力の募集"
 }

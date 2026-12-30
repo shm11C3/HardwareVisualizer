@@ -166,5 +166,12 @@
   "lineSteps": "Steps",
   "lineStraight": "Straight",
   "graphMix": "One Graph for All Lines",
-  "graphMixHint": "Off draws a usage graph for each. To show or hide a line, click its name above the graph."
+  "graphMixHint": "Off draws a usage graph for each. To show or hide a line, click its name above the graph.",
+  "compatibilityReport": "Hardware Compatibility Report",
+  "compatibilityReportHint": "Review the full report before you save or share it. It has no serial numbers. GitHub posts are public: the app copies the report and opens the form, and you post it yourself.",
+  "saveMarkdown": "Save Markdown…",
+  "copyAndOpenForm": "Copy and open GitHub form",
+  "reportNotSaved": "Could not save the report.",
+  "reportSaved": "The report was saved.",
+  "compatibilityGuide": "Supported and wanted hardware"
 }

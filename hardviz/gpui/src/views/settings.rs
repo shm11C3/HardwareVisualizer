@@ -7,14 +7,16 @@ mod graphs;
 mod license;
 mod old_copy;
 mod percent_slider;
+mod report;
 mod retention;
 mod room_sensor;
 mod sensors;
 mod transparency;
 
 use gpui::{
-  Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
-  IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, AnyView, App, ClickEvent, Context, DismissEvent, Div, DragMoveEvent, Entity,
+  EventEmitter, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
+  Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -30,9 +32,10 @@ use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
 use percent_slider::percent;
+use report::ReportPage;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
-use sensors::SensorSettings;
+use sensors::{ReportWanted, SensorSettings};
 use transparency::TransparencySettings;
 
 use crate::{
@@ -40,7 +43,7 @@ use crate::{
   backend::Backend,
   burn_in::Strength,
   i18n::{Language, Text, message, t},
-  live::Live,
+  live::{Inventory, Live},
   settings::{Settings, TemperatureUnit, ThemeChoice, Values},
   theme::Palette,
   tray::{
@@ -78,12 +81,19 @@ pub struct SettingsView {
   transparency: Entity<TransparencySettings>,
   graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
-  license: Option<Entity<LicensePage>>,
+  page: Option<AnyView>,
+  live: Entity<Live>,
+  inventory: Entity<Inventory>,
   is_visible: bool,
 }
 
 impl SettingsView {
-  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(
+    live: Entity<Live>,
+    inventory: Entity<Inventory>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     Self::check_tray(cx);
     // Both can be changed in the system in the meantime.
@@ -92,6 +102,11 @@ impl SettingsView {
         Self::check_tray(cx);
         view.read_autostart(cx);
       }
+    })
+    .detach();
+    let sensors = cx.new(|cx| SensorSettings::new(live.clone(), cx));
+    cx.subscribe(&sensors, |view, _, _: &ReportWanted, cx| {
+      view.show_report(cx)
     })
     .detach();
     let mut view = Self {
@@ -107,11 +122,13 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
-      sensors: cx.new(|cx| SensorSettings::new(live, cx)),
+      sensors,
       background: cx.new(BackgroundSettings::new),
       transparency: cx.new(TransparencySettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
-      license: None,
+      page: None,
+      live,
+      inventory,
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -140,17 +157,30 @@ impl SettingsView {
   /// Settings opens on its own page again, but only after another screen was
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
-    self.license = None;
+    self.page = None;
   }
 
   fn show_license(&mut self, cx: &mut Context<Self>) {
     let page = cx.new(LicensePage::new);
+    self.show_page(page, cx);
+  }
+
+  fn show_report(&mut self, cx: &mut Context<Self>) {
+    let page = ReportPage::new(&self.live, &self.inventory, cx);
+    let page = cx.new(|_| page);
+    self.show_page(page, cx);
+  }
+
+  fn show_page<P>(&mut self, page: Entity<P>, cx: &mut Context<Self>)
+  where
+    P: Render + EventEmitter<DismissEvent>,
+  {
     cx.subscribe(&page, |view, _, _: &DismissEvent, cx| {
-      view.license = None;
+      view.page = None;
       cx.notify();
     })
     .detach();
-    self.license = Some(page);
+    self.page = Some(page.into());
     cx.notify();
   }
 
@@ -365,6 +395,33 @@ fn section(title: Text, cx: &App) -> Div {
   )
 }
 
+/// The title of a page that covers the settings, and the way back.
+fn page_title(
+  title: Text,
+  back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+  cx: &App,
+) -> Div {
+  div()
+    .flex()
+    .items_center()
+    .gap_3()
+    .child(
+      Button::new("close-page")
+        .ghost()
+        .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
+        .tooltip(t(cx, Text::Back))
+        .accessibility_label(t(cx, Text::Back))
+        .on_click(back),
+    )
+    .child(
+      div()
+        .text_size(px(26.))
+        .line_height(px(34.))
+        .font_weight(FontWeight::BOLD)
+        .child(t(cx, title)),
+    )
+}
+
 fn burn_in_rows(values: &Values, cx: &App) -> Div {
   let strength = segmented(
     "burn-in-strength",
@@ -432,8 +489,8 @@ fn explained_row(
 
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    if let Some(license) = &self.license {
-      return license.clone().into_any_element();
+    if let Some(page) = &self.page {
+      return page.clone().into_any_element();
     }
     let settings = Settings::get(cx);
     let values = settings.values().clone();
@@ -611,6 +668,7 @@ impl Render for SettingsView {
           .child(about::facts(cx))
           .child(about::links(
             cx.listener(|view, _, _, cx| view.show_license(cx)),
+            cx.listener(|view, _, _, cx| view.show_report(cx)),
             cx,
           )),
       )
