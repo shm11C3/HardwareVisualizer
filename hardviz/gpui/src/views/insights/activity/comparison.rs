@@ -6,14 +6,10 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 use chrono::{DateTime, Utc};
 use gpui::{
-  App, Context, Div, FontWeight, ParentElement, Role, SharedString, Stateful, Styled,
-  div, prelude::*, px,
+  Anchor, App, Context, Div, FontWeight, ParentElement, Role, SharedString, Stateful,
+  Styled, div, prelude::*, px,
 };
-use gpui_component::{
-  button::Button,
-  menu::{DropdownMenu, PopupMenuItem},
-  scroll::ScrollableElement,
-};
+use gpui_component::{button::Button, scroll::ScrollableElement};
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 
 use super::{Activity, ActivityView, clock_span, notes};
@@ -25,7 +21,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{card, expander, note, numeric},
+    parts::{card, choice_menu, expander, note, numeric, sorted_header},
   },
 };
 
@@ -360,23 +356,19 @@ impl ActivityView {
     let view = cx.entity().downgrade();
     let button = Button::new("machine-reading")
       .label(t(cx, current.title()))
-      .accessibility_label(format!("{name}: {}", t(cx, current.title())))
-      .dropdown_caret(true)
-      .dropdown_menu(move |menu, _, cx| {
-        readings.iter().copied().fold(menu, |menu, reading| {
-          let view = view.clone();
-          menu.item(
-            PopupMenuItem::new(t(cx, reading.title()))
-              .checked(reading == current)
-              .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                  this.choice.machine = reading;
-                  cx.notify();
-                });
-              }),
-          )
-        })
+      .accessibility_label(format!("{name}: {}", t(cx, current.title())));
+    let choices = readings
+      .iter()
+      .map(|reading| (t(cx, reading.title()).into(), *reading == current))
+      .collect();
+    let button = choice_menu(button, Anchor::TopLeft, choices, move |index, _, cx| {
+      let _ = view.update(cx, |this, cx| {
+        if let Some(reading) = readings.get(index) {
+          this.choice.machine = *reading;
+          cx.notify();
+        }
       });
+    });
     div()
       .flex()
       .flex_none()
@@ -581,11 +573,11 @@ impl ActivityView {
       || title.to_owned(),
       |reading| format!("{} {title}", t(cx, reading)),
     );
-    div()
+    let header = div()
       .id(SharedString::from(name.clone()))
       .role(Role::ColumnHeader)
-      .aria_label(name)
-      .aria_selected(is_sorted)
+      .aria_label(name);
+    sorted_header(header, is_sorted.then_some(true), cx)
       .tab_index(0)
       .flex()
       .items_center()

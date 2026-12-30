@@ -34,6 +34,10 @@ a control by its role and name in the accessibility tree and use it with the key
 fail when a screen reader or the keyboard can no longer reach it. A test cannot see plain text, colors
 or positions. When a control cannot be found, the test lists what there is.
 
+Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
+state and handler. `assistive.rs` checks this for every control of every screen, so add new menus and
+forms to it.
+
 A test must not press the switches that change the system, such as "Start when you sign in": generated
 data keeps them harmless, but [mutation testing](../../docs/development/mutation-testing.md) can turn
 that protection off.

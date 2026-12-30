@@ -21,7 +21,7 @@ use crate::{
   history::{Range, RangeError, Selection},
   i18n::{Language, Text, language, message, t},
   theme::Palette,
-  ui::parts::note,
+  ui::parts::{note, opener},
 };
 
 /// The user entered a period.
@@ -196,16 +196,13 @@ impl RangeForm {
           cx.notify();
         });
       })
-      .trigger(
+      .trigger(opener(
         Button::new((id, 1_usize))
           .outline()
           .small()
           .icon(IconName::Calendar)
-          .accessibility_label(t(cx, Text::ChangeOpenCalendar))
-          // The popover opens by itself. This only tells assistive technology
-          // that the button can be pressed.
-          .on_click(|_, _, _| {}),
-      )
+          .accessibility_label(t(cx, Text::ChangeOpenCalendar)),
+      ))
       .content(move |_, _, _| Calendar::new(&calendar).border_0().p_0());
     let label = t(cx, end.label());
     div()

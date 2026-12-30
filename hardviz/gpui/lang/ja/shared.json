@@ -5,6 +5,8 @@
   "maximum": "最大",
   "memory": "メモリ",
   "retry": "再試行",
+  "sortedAscending": "並べ替え中、昇順",
+  "sortedDescending": "並べ替え中、降順",
   "loading": "読み込み中...",
   "average": "平均",
   "minimum": "最小",

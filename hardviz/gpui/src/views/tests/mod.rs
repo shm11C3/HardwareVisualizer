@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod assistive;
 mod consent;
 mod insights;
 mod performance;
@@ -107,10 +108,19 @@ impl Node {
     }
   }
 
+  /// What it says beside its name, such as how a table is sorted by it.
+  pub fn description(&self) -> &str {
+    self.aria["description"].as_str().unwrap_or_default()
+  }
+
+  fn actions(&self) -> impl Iterator<Item = &str> {
+    let actions = self.aria["on_action"].as_array().into_iter().flatten();
+    actions.filter_map(Value::as_str)
+  }
+
   /// A disabled control offers no action, but a button can keep the focus.
   pub fn is_enabled(&self) -> bool {
-    let actions = self.aria["on_action"].as_array();
-    actions.is_some_and(|actions| actions.iter().any(|action| action != "Focus"))
+    self.actions().any(|action| action != "Focus")
   }
 }
 

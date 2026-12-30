@@ -29,6 +29,7 @@ use crate::{
     icon::{Icon, icon},
     parts::{
       CARD_PADDING, card, expander, heading, load_failure, note, numeric, placeholder,
+      sorted_header,
     },
   },
   view_state,
@@ -474,11 +475,11 @@ impl AppsView {
         } else {
           Icon::CaretUp
         };
-        sized(column)
+        let header = sized(column)
           .id(title)
           .role(Role::ColumnHeader)
-          .aria_label(title)
-          .aria_selected(is_sorted)
+          .aria_label(title);
+        sorted_header(header, is_sorted.then_some(self.sort.descending), cx)
           .tab_index(0)
           .flex()
           .items_center()

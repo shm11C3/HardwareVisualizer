@@ -3,7 +3,7 @@
 
 use gpui::{
   App, Context, Div, Entity, IntoElement, ObjectFit, ParentElement, PathPromptOptions,
-  Render, SharedString, Styled, Window, div, img, prelude::*, px,
+  Render, SharedString, Styled, Window, accesskit::Toggled, div, img, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -83,7 +83,12 @@ fn tile(
     .id(id.into())
     .role(gpui::Role::RadioButton)
     .aria_label(label)
-    .aria_selected(is_chosen)
+    // Windows offers a radio button to assistive technology only with this state.
+    .aria_toggled(if is_chosen {
+      Toggled::True
+    } else {
+      Toggled::False
+    })
     .tab_index(0)
     .flex()
     .items_center()
@@ -177,6 +182,9 @@ impl Render for BackgroundSettings {
     let tiles = (chosen.is_some() || !pictures.list.is_empty()).then(|| {
       let list = pictures.list.iter().enumerate();
       div()
+        .id("pictures")
+        .role(gpui::Role::RadioGroup)
+        .aria_label(t(cx, Text::BackgroundPicture))
         .w_full()
         .flex()
         .flex_wrap()

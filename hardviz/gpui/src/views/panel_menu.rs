@@ -15,7 +15,10 @@ use crate::{
   i18n::{Text, message, t},
   panels::{Layout, Panel},
   theme::Palette,
-  ui::{icon::Icon, parts::pill},
+  ui::{
+    icon::Icon,
+    parts::{opener, pill},
+  },
   view_state::ViewState,
 };
 
@@ -175,7 +178,7 @@ impl Render for PanelMenu {
       .on_open_change(move |is_open, _, cx| {
         let _ = this.update(cx, |this, cx| this.open_changed(*is_open, cx));
       })
-      .trigger(button)
+      .trigger(opener(button))
       .content(move |_, _, cx| {
         let rows = menu.upgrade().map(|menu| menu.read(cx).rows(cx));
         let is_default = ViewState::get(cx).panels() == Layout::default();
