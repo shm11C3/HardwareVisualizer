@@ -1,12 +1,13 @@
 //! Whether this PC cools as well as it did.
 
+use chrono::NaiveDate;
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Render,
   Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
-  cooling_baseline::BaselineState, cooling_baseline_delta::CoolingDeltaObservation,
+  cooling_verdict::{Level, Reading},
   hardware_change::HardwareChange,
 };
 
@@ -375,73 +376,102 @@ fn has_no_temperature(cooling: &Cooling) -> bool {
   !cooling.days.is_empty() && cooling.days.iter().all(|day| day.average.is_none())
 }
 
-/// The one-sentence answer to "is cooling getting worse".
-fn observation(cooling: &Cooling, cx: &App) -> Div {
+/// The one-sentence answer to "is cooling getting worse", with its color.
+fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
   let palette = Palette::get(cx);
   let unit = Settings::get(cx).values().temperature_unit;
-  let delta = &cooling.delta;
-  let difference = delta
-    .delta
-    .map(|value| format::temperature_difference(value, unit))
-    .unwrap_or_default();
-  let days = delta.sustained_days;
-  let date_pattern = language(cx).date_pattern();
-  let (hue, sentence) = match delta.observation {
-    CoolingDeltaObservation::Establishing if has_no_temperature(cooling) => (
+  let verdict = &cooling.verdict;
+  let signed = |difference: Option<f32>| {
+    let difference = difference.map(|value| format::temperature_difference(value, unit));
+    difference.unwrap_or_default()
+  };
+  let difference = signed(verdict.difference());
+  let days = i64::from(verdict.days);
+  let has_room = verdict.reading == Reading::IdleAboveRoom;
+  match verdict.level {
+    Level::Establishing { .. } if has_no_temperature(cooling) => (
       palette.muted_foreground,
       t(cx, Text::CoolingNoTemperature).to_owned(),
     ),
-    CoolingDeltaObservation::Establishing => {
-      let (qualifying, required) = match delta.baseline_state {
-        BaselineState::Establishing {
+    Level::Establishing {
+      qualifying_days,
+      required_days,
+    } => (
+      palette.muted_foreground,
+      // Nothing from before a change of the hardware is compared.
+      match cooling.changes.list.last() {
+        Some(change) => message::cooling_establishing_after_change(
+          cx,
+          day(change.date, cx),
+          part_names(change, cx),
           qualifying_days,
           required_days,
-        } => (qualifying_days, required_days),
-        BaselineState::Established { .. } => (0, 0),
-      };
-      (
-        palette.muted_foreground,
-        message::cooling_establishing(cx, qualifying, required),
-      )
-    }
-    CoolingDeltaObservation::NotComparable => (
+        ),
+        None => message::cooling_establishing(cx, qualifying_days, required_days),
+      },
+    ),
+    Level::NotComparable => (
       palette.muted_foreground,
       t(cx, Text::CoolingNotComparable).to_owned(),
     ),
-    CoolingDeltaObservation::WithinRange => (
+    Level::Steady if has_room => (
+      color(metric::GOOD),
+      message::cooling_steady_above_room(cx, difference),
+    ),
+    Level::Steady => (
       color(metric::GOOD),
       message::cooling_within_range(cx, difference),
     ),
-    CoolingDeltaObservation::SustainedMildRise => (
+    Level::Seasonal => (
+      color(metric::GOOD),
+      message::cooling_seasonal(cx, difference, signed(verdict.difference_to_year_ago())),
+    ),
+    Level::Rise if has_room => (
+      color(metric::WARNING),
+      message::cooling_rise_above_room(cx, days, difference),
+    ),
+    Level::Rise => (
       color(metric::WARNING),
       message::cooling_mild_rise(cx, days, difference),
     ),
-    CoolingDeltaObservation::SustainedLargeRise => (
+    Level::LargeRise => (
       color(metric::CRITICAL),
       message::cooling_large_rise(cx, days, difference),
     ),
-  };
-  let window = match delta.baseline_state {
-    BaselineState::Established {
-      window_start_date,
-      window_end_date,
-      idle_temperature_avg,
-      ..
-    } => Some(format!(
-      "{}: {} ({} – {})",
-      t(cx, Text::Baseline),
-      format::temperature(Some(idle_temperature_avg), unit),
-      window_start_date.format(date_pattern),
-      window_end_date.format(date_pattern)
-    )),
-    BaselineState::Establishing { .. } => None,
-  };
-  // Both explain a comparison, so they are only shown with one.
-  let compared = !matches!(
-    delta.observation,
-    CoolingDeltaObservation::Establishing | CoolingDeltaObservation::NotComparable
-  );
+  }
+}
+
+fn day(date: NaiveDate, cx: &App) -> String {
+  date.format(language(cx).date_pattern()).to_string()
+}
+
+/// The answer and what it is based on.
+fn observation(cooling: &Cooling, cx: &App) -> impl IntoElement {
+  let unit = Settings::get(cx).values().temperature_unit;
+  let verdict = &cooling.verdict;
+  let has_room = verdict.reading == Reading::IdleAboveRoom;
+  let (hue, sentence) = answer(cooling, cx);
+  let compared = verdict.difference().is_some();
+  let windows = [
+    (Text::Baseline, verdict.baseline),
+    (Text::Recently, verdict.recent),
+    (Text::YearAgo, verdict.year_ago),
+  ];
+  let windows = windows.into_iter().filter_map(|(name, window)| {
+    let window = window.filter(|_| compared)?;
+    let average = if has_room {
+      format::temperature_difference(window.average, unit)
+    } else {
+      format::exact_temperature(window.average, unit)
+    };
+    let days = format!("{} – {}", day(window.start, cx), day(window.end, cx));
+    Some(note(format!("{}: {average} ({days})", t(cx, name)), cx))
+  });
+  let is_rise = matches!(verdict.level, Level::Rise | Level::LargeRise);
   card(cx)
+    .id("cooling-answer")
+    .role(Role::Status)
+    .aria_label(sentence.clone())
     .flex_none()
     .gap_2()
     .child(
@@ -452,9 +482,37 @@ fn observation(cooling: &Cooling, cx: &App) -> Div {
         .child(div().flex_none().size(px(10.)).rounded_full().bg(hue))
         .child(div().flex_1().min_w_0().text_size(px(15.)).child(sentence)),
     )
-    .children(window.filter(|_| compared).map(|window| note(window, cx)))
-    .when(compared, |card| {
-      card.child(note(t(cx, Text::CoolingDisclaimer), cx).max_w(relative(1.)))
+    .child(
+      div()
+        .flex()
+        .flex_wrap()
+        .gap_x_5()
+        .children(compared.then(|| {
+          let reading = if has_room {
+            Text::IdleAboveRoom
+          } else {
+            Text::IdleTemperature
+          };
+          note(t(cx, reading), cx)
+        }))
+        .children(windows.collect::<Vec<_>>()),
+    )
+    .when(is_rise, |card| {
+      let checks = [
+        Text::CheckDust,
+        Text::CheckAirflow,
+        Text::CheckFanCurve,
+        Text::CheckThermalPaste,
+      ];
+      card
+        .child(
+          div()
+            .mt_1()
+            .text_size(px(14.))
+            .child(t(cx, Text::CoolingChecks)),
+        )
+        .children(checks.map(|check| note(format!("• {}", t(cx, check)), cx)))
+        .child(note(t(cx, Text::CoolingDisclaimer), cx).max_w(relative(1.)))
     })
 }
 
@@ -463,5 +521,49 @@ impl Render for CoolingView {
     // Windows does not report the pointer leaving the window as a move.
     let hover = self.hover.filter(|_| window.is_window_hovered());
     column(self.parts(hover, cx))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+  use crate::{backend::demo, i18n::Language};
+
+  #[gpui::test]
+  fn the_answer_says_what_a_rise_was_compared_with(cx: &mut TestAppContext) {
+    let mut cooling = demo::cooling();
+    let mut window = cooling.verdict.recent.unwrap();
+    window.average = 45.2;
+    cooling.verdict.year_ago = Some(window);
+    cx.update(|cx| {
+      crate::prepare(Settings::in_memory(), cx);
+      Settings::update(cx, |values| values.language = Some(Language::En));
+      let mut answer = |level, reading, average, days| {
+        cooling.verdict.level = level;
+        cooling.verdict.reading = reading;
+        cooling.verdict.days = days;
+        if let Some(recent) = &mut cooling.verdict.recent {
+          recent.average = average;
+        }
+        super::answer(&cooling, cx)
+      };
+      let (hue, sentence) = answer(Level::Rise, Reading::Idle, 52.2, 1);
+      assert_eq!(hue, color(metric::WARNING));
+      assert_eq!(
+        sentence,
+        "Idle temperature has been +12.0°C above baseline for 1 recorded day. A \
+         warmer room can be the reason."
+      );
+      let (_, sentence) = answer(Level::Rise, Reading::IdleAboveRoom, 46.2, 4);
+      assert!(sentence.starts_with("Compared with the room"), "{sentence}");
+      assert!(!sentence.contains("warmer room"), "{sentence}");
+      let (hue, sentence) = answer(Level::Seasonal, Reading::Idle, 46.2, 4);
+      assert_eq!(hue, color(metric::GOOD));
+      assert!(sentence.contains("a year ago (+1.0°C)"), "{sentence}");
+      let (hue, _) = answer(Level::LargeRise, Reading::IdleAboveRoom, 52.2, 4);
+      assert_eq!(hue, color(metric::CRITICAL));
+    });
   }
 }

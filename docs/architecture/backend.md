@@ -834,6 +834,23 @@ sensor's minutes may no more carry a band over the threshold than enter its
 average. The Explorer's baseline medians and the co-variate comparison keep
 reading the pinned windows unchanged.
 
+**One verdict answers "has cooling got worse"** in the v2 app:
+`cooling_verdict::load_cooling_verdict`. It reads the same baselines and the
+same thresholds as `cooling_baseline_delta` (5 °C, 10 °C and three days), which
+stays for the 1.x app, and it changes how a rise is judged:
+
+- With an established ΔT baseline and a comparable recent window, the idle ΔT
+  is judged. Otherwise the idle temperature is, and then the verdict is never
+  `LargeRise`: without a room sensor a hot summer looks the same as a clogged
+  cooler.
+- A rise is counted in recorded days. A day the PC was off neither adds to it
+  nor ends it.
+- Without a room sensor, a rise that is less than 5 °C above the same weeks a
+  year ago (364 days back, 7 days to each side) is `Seasonal`. The year-ago days
+  must be in the current Baseline Period.
+- The recent window ends at the last recorded day, so a PC that was off
+  yesterday still gets an answer.
+
 **The ΔT baseline establishes independently of the absolute one**, over its own
 window, from one ambient source, and is pinned into its own single-row
 `cooling_delta_baseline` table together with that source.

@@ -16,3 +16,12 @@ fn stepping_back_in_time_leaves_the_latest_period(cx: &mut TestAppContext) {
   assert!(app.get("Tab", "24h").is("selected"));
   assert_eq!(app.find("Button", "Back to latest"), None);
 }
+
+#[gpui::test]
+fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.get("Status", "No sustained rise above the baseline (+1.5°C).");
+  app.get("Image", "Daily CPU temperature");
+}
