@@ -1,12 +1,15 @@
 //! Which apps kept the CPU or GPU busy, day by day, and what the machine did
 //! meanwhile.
 
+mod comparison;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use gpui::{
   AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement, Render, Role,
-  SharedString, Stateful, Styled, Task, Window, div, prelude::*, px, relative,
+  ScrollHandle, SharedString, Stateful, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
 use gpui_component::{
   Sizable,
@@ -14,6 +17,7 @@ use gpui_component::{
 };
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 
+use self::comparison::Choice;
 use super::{
   chart_card::{CHART_HEIGHT, Metric, Pointer},
   column,
@@ -126,6 +130,12 @@ pub struct ActivityView {
   /// Whether a day is open, for the days the user opened or closed. Without that
   /// only the latest one is.
   toggled: BTreeMap<NaiveDate, bool>,
+  /// Shows a row per app instead of the days.
+  compares: bool,
+  choice: Choice,
+  /// The apps whose activities are listed below them.
+  open_apps: BTreeSet<String>,
+  table_scroll: ScrollHandle,
   graphs: Option<Graphs>,
   loads: BTreeMap<NaiveDate, Load>,
   icons: AppIcons,
@@ -141,6 +151,10 @@ impl ActivityView {
       reading: None,
       is_visible: false,
       toggled: BTreeMap::new(),
+      compares: false,
+      choice: Choice::default(),
+      open_apps: BTreeSet::new(),
+      table_scroll: ScrollHandle::new(),
       graphs: None,
       loads: BTreeMap::new(),
       icons: AppIcons::default(),
@@ -331,6 +345,19 @@ impl ActivityView {
     ))
   }
 
+  fn view_choice(&self, cx: &mut Context<Self>) -> Div {
+    let views = [Text::ActivityByDay, Text::ActivityByApp];
+    div().flex().flex_none().child(segmented(
+      "activity-view",
+      views.map(|view| t(cx, view).into()),
+      usize::from(self.compares),
+      cx.listener(|this, index: &usize, _, cx| {
+        this.compares = *index == 1;
+        cx.notify();
+      }),
+    ))
+  }
+
   fn gpu_choice(gpus: &[String], shown: Option<&str>, cx: &mut Context<Self>) -> Div {
     let selected = gpus.iter().position(|name| Some(name.as_str()) == shown);
     let labels = gpus
@@ -407,12 +434,32 @@ impl ActivityView {
       return parts;
     }
     let gpu = activity.gpu(cx);
-    if activity.gpus.len() > 1 {
-      let choice = Self::gpu_choice(&activity.gpus, gpu.as_deref(), cx);
-      parts.push(choice.into_any_element());
+    parts.push(self.view_choice(cx).into_any_element());
+    // On one line, so that the GPU does not push the table down when graphs open.
+    let mut choices = div().flex().flex_none().flex_wrap().gap_3();
+    if self.compares {
+      choices = choices.child(self.machine_choice(activity, gpu.as_deref(), cx));
+    }
+    // The graphs of an activity show a GPU in either view.
+    let shows_gpu = activity.gpus.len() > 1
+      && (!self.compares || self.graphs.is_some() || self.choice.machine.is_of_gpu());
+    if shows_gpu {
+      choices = choices.child(Self::gpu_choice(&activity.gpus, gpu.as_deref(), cx));
+    }
+    if self.compares || shows_gpu {
+      parts.push(choices.into_any_element());
     }
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
     let is_refreshing = self.reading.is_some();
+    let footnote = note(t(cx, Text::ActivityFootnote), cx).flex_none();
+    if self.compares {
+      let inner = width - CARD_PADDING * 2.;
+      let table = self.comparison(activity, gpu.as_deref(), inner, columns, cx);
+      let table = table.flex_none();
+      let table = table.when(is_refreshing, |table| table.opacity(0.75));
+      parts.extend([table.into_any_element(), footnote.into_any_element()]);
+      return parts;
+    }
     let days = activity.days.iter().enumerate().map(|(index, day)| {
       let is_open = self.is_open(index, day.date);
       div()
@@ -432,11 +479,7 @@ impl ActivityView {
         .into_any_element()
     });
     parts.extend(days.collect::<Vec<_>>());
-    parts.push(
-      note(t(cx, Text::ActivityFootnote), cx)
-        .flex_none()
-        .into_any_element(),
-    );
+    parts.push(footnote.into_any_element());
     parts
   }
 
@@ -490,6 +533,32 @@ impl ActivityView {
     })
   }
 
+  /// `time` tells the button from those of the other activities.
+  fn graphs_button(
+    &self,
+    of: Key,
+    time: &str,
+    is_open: bool,
+    cx: &mut Context<Self>,
+  ) -> Button {
+    let label = t(
+      cx,
+      if is_open {
+        Text::ActivityHideGraphs
+      } else {
+        Text::ActivityShowGraphs
+      },
+    );
+    Button::new(SharedString::from(format!("graphs-{}-{}", of.0, of.1)))
+      .link()
+      .small()
+      .label(label)
+      .accessibility_label(format!("{label}: {}, {time}", of.0))
+      .on_click(cx.listener(move |this, _, _, cx| {
+        this.toggle_graphs(of.clone(), cx);
+      }))
+  }
+
   fn cards(
     &self,
     day: &Day,
@@ -507,24 +576,7 @@ impl ActivityView {
         let opened = self.graphs.as_ref().filter(|graphs| graphs.of == key);
         let is_open = opened.is_some();
         let time = clock_span(period.start, period.end, language(cx));
-        let label = t(
-          cx,
-          if is_open {
-            Text::ActivityHideGraphs
-          } else {
-            Text::ActivityShowGraphs
-          },
-        );
-        let button =
-          Button::new(SharedString::from(format!("graphs-{}-{}", key.0, key.1)))
-            .link()
-            .small()
-            .label(label)
-            // Every card has one.
-            .accessibility_label(format!("{label}: {}, {time}", key.0))
-            .on_click(cx.listener(move |this, _, _, cx| {
-              this.toggle_graphs(key.clone(), cx);
-            }));
+        let button = self.graphs_button(key, &time, is_open, cx);
         row = row.child(
           activity_card(period, rule, gpu, &self.icons, cx)
             .flex_1()
@@ -752,17 +804,6 @@ fn activity_card(
         .child(numeric(value).text_size(px(12.)).line_height(px(18.)))
     })
     .collect::<Vec<_>>();
-  let mut notes = Vec::new();
-  if !period.gpu_usage_recorded {
-    notes.push(t(cx, Text::ActivityGpuNotRecorded).to_owned());
-  }
-  if !period.overlapping_process_names.is_empty() {
-    let names = period.overlapping_process_names.join(", ");
-    notes.push(message::activity_overlaps(cx, names));
-  }
-  if period.generic_runtime {
-    notes.push(t(cx, Text::GenericRuntime).to_owned());
-  }
   card(cx)
     .gap_3()
     .text_size(px(14.))
@@ -784,7 +825,23 @@ fn activity_card(
     .when(!machine.is_empty(), |card| {
       card.child(div().flex().flex_wrap().gap_x_4().children(machine))
     })
-    .children(notes.into_iter().map(|text| note(text, cx)))
+    .children(notes(period, cx))
+    .when(period.generic_runtime, |card| {
+      card.child(note(t(cx, Text::GenericRuntime), cx))
+    })
+}
+
+/// What to know about the readings of an activity.
+fn notes(period: &WorkloadPeriod, cx: &App) -> Vec<Div> {
+  let mut notes = Vec::new();
+  if !period.gpu_usage_recorded {
+    notes.push(t(cx, Text::ActivityGpuNotRecorded).to_owned());
+  }
+  if !period.overlapping_process_names.is_empty() {
+    let names = period.overlapping_process_names.join(", ");
+    notes.push(message::activity_overlaps(cx, names));
+  }
+  notes.into_iter().map(|text| note(text, cx)).collect()
 }
 
 /// The highest readings of the machine during the activity. What it did not

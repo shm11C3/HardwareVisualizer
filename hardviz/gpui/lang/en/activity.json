@@ -16,5 +16,14 @@
   "activityFootnote": "Usage sums the processes with the same name. It counts only the processes recorded each minute, so it can read lower than the real use. GPU usage sums every GPU and engine, so it can exceed 100%, and averages only the time a GPU reading was recorded. Times are accurate to the minute.",
   "weekdays": "Mon Tue Wed Thu Fri Sat Sun",
   "activityShowGraphs": "Show graphs for this time",
-  "activityHideGraphs": "Hide graphs"
+  "activityHideGraphs": "Hide graphs",
+  "activityByDay": "By day",
+  "activityByApp": "Compare apps",
+  "app": "App",
+  "lastActive": "Last active",
+  "minutesUnderLoad": "Time under load",
+  "machineReading": "PC reading",
+  "machineCpuUsage": "PC CPU Usage",
+  "machineGpuUsage": "PC GPU Usage",
+  "machineMemoryUsage": "PC Memory Usage"
 }
