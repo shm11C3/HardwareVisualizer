@@ -1,0 +1,15 @@
+{
+  "allRecords": "All records",
+  "volumeCapacity": "Volume capacity",
+  "volumeCapacityHint": "Used space of each fixed volume, sampled every 10 minutes and kept as daily records.",
+  "volumeCapacityNone": "No volume capacity history in this period.",
+  "volumeUsed": "{{used}} of {{total}} used ({{percent}}%)",
+  "volumeLastRecorded": "Last recorded {{date}}",
+  "volumeFull": "Reaches the total size",
+  "projection": "Projection of the recent trend",
+  "helpStorageAbout": "Keeps a daily record of how full each volume is.",
+  "helpStorageUses": "See how quickly free space is shrinking.",
+  "helpStorageSteps": "Choose a period at the top of the list.\nLook at the line of each volume to see used space over time.",
+  "helpStorageTerms": "Projection: The recent trend continued as a straight line. It appears only when enough days are recorded and the value is growing.",
+  "helpStorageLimits": "Used space is recorded only while HardwareVisualizer is running with recording turned on."
+}

@@ -26,6 +26,39 @@ fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_storage_tab_shows_each_volume(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Storage");
+  for volume in ["C:", "D:", "E:"] {
+    app.get("Image", &format!("Volume capacity {volume}"));
+  }
+
+  app.activate("Tab", "7d");
+  app.get("Image", "Volume capacity C:");
+  app.get("Image", "Volume capacity D:");
+  // It was unplugged before that week.
+  assert_eq!(app.find("Image", "Volume capacity E:"), None);
+}
+
+#[gpui::test]
+fn the_storage_period_is_kept_for_the_next_start(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Storage");
+  app.activate("Tab", "7d");
+
+  let mut app = Interface::open_in(folder.path(), next);
+  app.press("secondary-3");
+  assert!(app.get("Tab", "Storage").is("selected"));
+  assert!(app.get("Tab", "7d").is("selected"));
+}
+
+#[gpui::test]
 fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
@@ -290,7 +323,7 @@ fn the_next_start_opens_the_same_tab_and_period(
 fn every_tab_has_its_own_help(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
-  for tab in ["History", "Cooling", "Activity"] {
+  for tab in ["History", "Cooling", "Activity", "Storage"] {
     app.activate("Tab", tab);
     app.activate("Button", "Help");
     app.get("Dialog", &format!("Help: {tab}"));

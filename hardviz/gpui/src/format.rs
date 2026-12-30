@@ -95,6 +95,18 @@ pub fn file_size(bytes: u64) -> String {
   format!("{} {unit}", tenths(size as f32))
 }
 
+/// In decimal units, which drive makers state sizes in.
+pub fn drive_size(bytes: f64) -> String {
+  // Anything that would round to 1000 is written in the larger unit.
+  if bytes >= 999.5e9 {
+    format!("{:.1} TB", bytes / 1e12)
+  } else if bytes >= 999.5e6 {
+    format!("{:.0} GB", bytes / 1e9)
+  } else {
+    format!("{:.0} MB", bytes / 1e6)
+  }
+}
+
 pub fn gibibytes(bytes: u64) -> f32 {
   bytes as f32 / (1024. * 1024. * 1024.)
 }
@@ -194,6 +206,10 @@ mod tests {
   fn units_step_up() {
     assert_eq!(mebibytes(900.4), "900 MB");
     assert_eq!(mebibytes(2048.), "2.0 GB");
+    assert_eq!(drive_size(4e8), "400 MB");
+    assert_eq!(drive_size(999.4e9), "999 GB");
+    assert_eq!(drive_size(999.99e9), "1.0 TB");
+    assert_eq!(drive_size(1.92e12), "1.9 TB");
     assert_eq!(link_speed(2_500_000_000), "2.5 Gb/s");
     assert_eq!(link_speed(866_000_000), "866 Mb/s");
     assert_eq!(file_size(1_023), "1023 B");
