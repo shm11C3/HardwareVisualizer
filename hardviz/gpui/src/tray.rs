@@ -1,8 +1,10 @@
 //! The icon beside the clock, which keeps the app within reach without a window.
 
-use std::sync::Arc;
+pub mod widget;
 
-use gpui::{App, Global, Task};
+use std::{sync::Arc, time::Instant};
+
+use gpui::{App, Entity, Global, Task};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tray_icon::{
   Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -12,6 +14,7 @@ use tray_icon::{
 use crate::{
   folders::IDENTIFIER,
   i18n::{Text, t},
+  live::Live,
   settings::Settings,
 };
 
@@ -26,15 +29,20 @@ pub enum Request {
 }
 
 struct Tray {
-  _icon: TrayIcon,
+  icon: TrayIcon,
   open: MenuItem,
   quit: MenuItem,
+  /// At the top of the menu while there are readings, because GNOME shows no
+  /// tooltip.
+  #[cfg(target_os = "linux")]
+  readings: (Menu, MenuItem),
+  shown: Option<(String, Instant)>,
 }
 
 impl Global for Tray {}
 
 /// Without a tray the app still works, but closing its window ends it.
-pub fn create(cx: &mut App) -> UnboundedReceiver<Request> {
+pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
   let (sender, requests) = unbounded_channel();
   // The handlers run inside the system's own event handling, or on a thread of
   // the tray on Linux, so they only pass the request on.
@@ -61,7 +69,14 @@ pub fn create(cx: &mut App) -> UnboundedReceiver<Request> {
   match build(cx) {
     Ok(tray) => {
       cx.set_global(tray);
-      cx.observe_global::<Settings>(translate).detach();
+      let readings = live.clone();
+      cx.observe_global::<Settings>(move |cx| {
+        translate(cx);
+        show_readings(&readings, true, cx);
+      })
+      .detach();
+      cx.observe(live, |live, cx| show_readings(&live, false, cx))
+        .detach();
     }
     Err(error) => tracing::warn!(%error, "no tray icon"),
   }
@@ -82,15 +97,59 @@ fn build(cx: &App) -> Result<Tray, String> {
   #[cfg(not(target_os = "macos"))]
   let icon = icon.with_icon(picture);
   let icon = icon
-    .with_menu(Box::new(menu))
+    .with_menu(Box::new(menu.clone()))
     .with_menu_on_left_click(false)
     .build()
     .map_err(|e| e.to_string())?;
   Ok(Tray {
-    _icon: icon,
+    icon,
     open,
     quit,
+    #[cfg(target_os = "linux")]
+    readings: (menu, MenuItem::new("", false, None)),
+    shown: None,
   })
+}
+
+/// Puts the live readings at the icon. `now` does not wait for the interval.
+fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
+  let Some(tray) = cx.try_global::<Tray>() else {
+    return;
+  };
+  let widget = &Settings::get(cx).values().tray_widget;
+  let shown = tray.shown.as_ref();
+  if !now && shown.is_some_and(|(_, at)| !widget.is_due(at.elapsed())) {
+    return;
+  }
+  let readings = widget::readings(live.read(cx), cx);
+  let tooltip = readings.as_ref().map_or_else(
+    || IDENTIFIER.to_owned(),
+    |readings| widget::labelled(readings, "\n", cx),
+  );
+  if shown.is_some_and(|(text, _)| *text == tooltip) {
+    return;
+  }
+  if let Err(error) = tray.icon.set_tooltip(Some(&tooltip)) {
+    tracing::debug!(%error, "the tray icon did not take its tooltip");
+  }
+  #[cfg(target_os = "macos")]
+  tray.icon.set_title(readings.as_deref().map(widget::title));
+  #[cfg(target_os = "linux")]
+  {
+    let (menu, item) = &tray.readings;
+    match &readings {
+      Some(readings) => {
+        item.set_text(widget::labelled(readings, "  ·  ", cx));
+        if !menu.items().iter().any(|other| other.id() == item.id()) {
+          let _ = menu.prepend(item);
+        }
+      }
+      None => {
+        let _ = menu.remove(item);
+      }
+    }
+  }
+  cx.global_mut::<Tray>().shown = Some((tooltip, Instant::now()));
 }
 
 fn translate(cx: &mut App) {

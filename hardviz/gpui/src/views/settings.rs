@@ -4,14 +4,20 @@ use gpui::{
   App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString,
   Styled, Window, div, px,
 };
-use gpui_component::{Disableable, scroll::ScrollableElement, switch::Switch};
+use gpui_component::{
+  Disableable, Sizable,
+  button::{Button, ButtonVariants},
+  checkbox::Checkbox,
+  scroll::ScrollableElement,
+  switch::Switch,
+};
 
 use crate::{
   backend::Backend,
   i18n::{Language, Text, message, t},
   settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
   theme::Palette,
-  tray,
+  tray::{self, widget::WidgetSettings},
   ui::{
     icon::Icon,
     parts::{note, screen_title, segmented},
@@ -86,6 +92,83 @@ fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> 
     .child(control)
 }
 
+/// Which readings the tray shows, their order and how often they change.
+fn tray_widget_rows(widget: &WidgetSettings, cx: &App) -> Div {
+  let order = widget.order();
+  let visible = widget.visible();
+  let last = order.len() - 1;
+  let metrics = order.into_iter().enumerate().map(|(index, metric)| {
+    let name = t(cx, metric.label());
+    let is_visible = visible.contains(&metric);
+    let step = |id, label, icon: Icon, target: Option<usize>| {
+      Button::new((id, index))
+        .ghost()
+        .small()
+        .icon(gpui_component::Icon::default().path(icon.path()))
+        .tooltip(t(cx, label))
+        .accessibility_label(format!("{}: {name}", t(cx, label)))
+        .disabled(target.is_none())
+        .on_click(move |_, _, cx| {
+          if let Some(target) = target {
+            Settings::update(cx, |values| values.tray_widget.swap(index, target));
+          }
+        })
+    };
+    div()
+      .flex()
+      .items_center()
+      .gap_2()
+      .child(step(
+        "up",
+        Text::MoveUp,
+        Icon::CaretUp,
+        index.checked_sub(1),
+      ))
+      .child(step(
+        "down",
+        Text::MoveDown,
+        Icon::CaretDown,
+        (index < last).then_some(index + 1),
+      ))
+      .child(
+        Checkbox::new(("tray-metric", index))
+          .accessibility_label(name)
+          // Its own label cuts off the lower part of a "g".
+          .child(div().mt(px(-1.)).line_height(px(20.)).child(name))
+          .checked(is_visible)
+          .disabled(is_visible && visible.len() == 1)
+          .on_click(move |checked, _, cx| {
+            let checked = *checked;
+            Settings::update(cx, |values| {
+              values.tray_widget.set_visible(metric, checked);
+            });
+          }),
+      )
+  });
+  let interval = segmented(
+    "tray-interval",
+    WidgetSettings::INTERVALS.map(|seconds| message::seconds(cx, seconds).into()),
+    position(&WidgetSettings::INTERVALS, &widget.interval()),
+    |index, _, cx| {
+      if let Some(seconds) = WidgetSettings::INTERVALS.get(*index) {
+        Settings::update(cx, |values| {
+          values.tray_widget.update_interval_secs = *seconds;
+        });
+      }
+    },
+  );
+  div()
+    .flex()
+    .flex_col()
+    .child(row(
+      Text::TrayMetrics,
+      None,
+      div().flex().flex_col().gap_1().children(metrics),
+      cx,
+    ))
+    .child(row(Text::UpdateInterval, None, interval, cx))
+}
+
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let settings = Settings::get(cx);
@@ -146,6 +229,15 @@ impl Render for SettingsView {
       Text::CloseToTrayUnavailable
     };
 
+    let has_tray_widget = self.has_tray && values.tray_widget.enabled;
+    let tray_widget = Switch::new("tray-widget")
+      .checked(has_tray_widget)
+      .disabled(!self.has_tray)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.tray_widget.enabled = enabled);
+      });
+
     let record = Switch::new("record-history")
       .accessibility_label(t(cx, Text::RecordHistory))
       .checked(values.core.hardware_archive.enabled)
@@ -203,7 +295,14 @@ impl Render for SettingsView {
             Some(close_to_tray_hint),
             close_to_tray,
             cx,
-          )),
+          ))
+          .child(row(
+            Text::TrayWidget,
+            Some(Text::TrayWidgetHint),
+            tray_widget,
+            cx,
+          ))
+          .children(has_tray_widget.then(|| tray_widget_rows(&values.tray_widget, cx))),
       )
       .child(
         section(Text::Insights, cx)

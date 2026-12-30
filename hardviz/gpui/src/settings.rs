@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
   document::{self, or_default},
   i18n::{Language, Text},
+  tray::widget::WidgetSettings,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +83,8 @@ pub struct Values {
   /// Until then, closing the window asks.
   #[serde(deserialize_with = "or_default")]
   pub close_to_tray_choice_made: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
   #[serde(skip)]
   pub core: CoreSettings,
@@ -121,6 +124,7 @@ impl Default for Values {
       temperature_unit: TemperatureUnit::default(),
       close_to_tray: false,
       close_to_tray_choice_made: false,
+      tray_widget: WidgetSettings::default(),
       core,
     }
   }
@@ -298,6 +302,13 @@ mod tests {
     "theme": "nebula",
     "temperatureUnit": "F",
     "closeToTray": true,
+    "trayWidget": {
+      "enabled": true,
+      "metricOrder": ["gpu", "cpu", "gpu-temp"],
+      "visibleMetrics": ["cpu", "gpu"],
+      "updateIntervalSecs": 2,
+      "laterChoice": 1
+    },
     "lineGraphColor": { "cpu": [75, 192, 192] },
     "hardwareArchive": {
       "enabled": false,
@@ -346,6 +357,10 @@ mod tests {
       values.temperature_unit = TemperatureUnit::Celsius;
     });
     expected["temperatureUnit"] = "C".into();
+    assert_eq!(document(&path), expected);
+
+    change(&path, |values| values.tray_widget.update_interval_secs = 5);
+    expected["trayWidget"]["updateIntervalSecs"] = 5.into();
     assert_eq!(document(&path), expected);
 
     change(&path, |values| values.set_retention(Some(30)));
