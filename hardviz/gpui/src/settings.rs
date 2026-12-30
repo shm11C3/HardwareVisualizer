@@ -81,8 +81,6 @@ impl TemperatureUnit {
   }
 }
 
-/// A saved value this app does not know, such as a theme of a later version, reads
-/// as the default and stays in the file until the user picks another one.
 /// In percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageOpacity(pub u8);
@@ -93,6 +91,8 @@ impl Default for ImageOpacity {
   }
 }
 
+/// A saved value this app does not know, such as a theme of a later version, reads
+/// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Values {

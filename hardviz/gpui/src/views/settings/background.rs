@@ -177,7 +177,8 @@ impl Render for BackgroundSettings {
       cx,
     )
     .child(note(t(cx, Text::NoPicture), cx));
-    let tiles = (!pictures.list.is_empty()).then(|| {
+    // The chosen picture can be gone from the folder.
+    let tiles = (chosen.is_some() || !pictures.list.is_empty()).then(|| {
       let list = pictures.list.iter().enumerate();
       div()
         .w_full()
