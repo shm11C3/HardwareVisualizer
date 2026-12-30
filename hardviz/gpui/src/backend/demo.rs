@@ -26,9 +26,10 @@ use hardviz_core::{
     MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
     SensorSupport, SensorTemperature,
     hardware::{
-      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, SmartHealthStatus, StorageHealthDeviceHistory, StorageHealthRecord,
-      StorageHealthStatus, StorageInfo, StorageWarningLevel,
+      CpuInfo, DimmTemperature, GraphicInfo, LiveStorageHealth, MemoryDetails,
+      MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, SmartHealthStatus,
+      StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+      StorageWarningLevel,
     },
   },
   platform::traits::ElevationAvailability,
@@ -468,6 +469,16 @@ pub fn memory() -> MemoryInfo {
     total_slots: 4,
     memory_type: "DDR5".into(),
     is_detailed: true,
+  }
+}
+
+pub fn memory_details() -> MemoryDetails {
+  MemoryDetails {
+    memory: memory(),
+    dimm_temperature: DimmTemperature::Available {
+      locator: "DIMM_A2".into(),
+      temperature_celsius: 41.,
+    },
   }
 }
 

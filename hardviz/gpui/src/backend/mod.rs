@@ -35,8 +35,8 @@ use hardviz_core::{
     CpuCcdTemperature, CpuCoreTemperature, ExternalComponentReasonKind,
     ExternalSensorDeviceCollection, MetricsSnapshot, MotherboardSensorBlocker,
     hardware::{
-      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, StorageHealthRecord, StorageInfo,
+      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryDetails, MemoryInfo,
+      MotherboardInfo, NetworkInfo, ProcessInfo, StorageHealthRecord, StorageInfo,
     },
   },
   platform::process_executable::IconPixels,
@@ -435,6 +435,15 @@ impl Backend {
 
   pub fn memory(&self) -> Fetch<MemoryInfo> {
     fetch!(self, |_machine| machine::memory(), demo::memory())
+  }
+
+  /// Linux asks for an administrator's password, so only when the user wants it.
+  pub fn memory_details(&self) -> Fetch<MemoryDetails> {
+    fetch!(
+      self,
+      |_machine| machine::memory_details(),
+      demo::memory_details()
+    )
   }
 
   pub fn gpus(&self) -> Fetch<Vec<GraphicInfo>> {
