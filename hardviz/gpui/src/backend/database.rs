@@ -385,7 +385,10 @@ pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
 
 pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
   let today = Local::now().date_naive();
-  let since = today - chrono::Days::new(days.max(1).into()) + chrono::Days::new(1);
+  // A stored period can reach back further than a date can.
+  let since = today
+    .checked_sub_days(chrono::Days::new(days.saturating_sub(1).into()))
+    .unwrap_or(chrono::NaiveDate::MIN);
   let devices = dispatch::storage_health::records_since(since)
     .await
     .map_err(|e| e.to_string())?;
