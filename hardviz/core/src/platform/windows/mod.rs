@@ -21,6 +21,8 @@ pub mod memory;
 #[cfg(feature = "full")]
 pub mod motherboard;
 #[cfg(feature = "full")]
+mod motherboard_sensor_blocker;
+#[cfg(feature = "full")]
 pub mod network;
 #[cfg(feature = "full")]
 pub mod process_elevation;
@@ -139,6 +141,12 @@ impl SensorPlatform for WindowsPlatform {
 
   fn sample_motherboard_sensors(&self) -> crate::models::MotherboardSensorCollection {
     sensors::sample_motherboard_sensors()
+  }
+
+  fn motherboard_sensor_blocker(
+    &self,
+  ) -> Option<crate::models::MotherboardSensorBlocker> {
+    motherboard_sensor_blocker::find()
   }
 
   fn external_sensor_device_providers(

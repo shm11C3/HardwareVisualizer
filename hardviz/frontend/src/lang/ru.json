@@ -392,6 +392,8 @@
       "coreTemperatureGroupProcessor": "Ядро в группе {{group}}, P{{processor}}",
       "ccdTemperatures": "Температура CCD процессора",
       "ccdTemperatureSlot": "CCD {{slot}}",
+      "motherboardSensorsBlockedBy": "{{program}} блокирует датчики материнской платы. Полностью закройте эту программу, чтобы показания вернулись.",
+      "motherboardSensorsBlocked": "Другая программа мониторинга блокирует датчики материнской платы. Полностью закройте её, чтобы показания вернулись.",
       "motherboardSensorsUnavailable": "Датчики материнской платы не обнаружены в этой системе.",
       "power": {
         "cpu": "ЦП",

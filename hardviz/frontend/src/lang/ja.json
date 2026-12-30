@@ -402,6 +402,8 @@
       "coreTemperatureGroupProcessor": "グループ{{group}}の P{{processor}} のコア",
       "ccdTemperatures": "CPU CCD 別温度",
       "ccdTemperatureSlot": "CCD {{slot}}",
+      "motherboardSensorsBlockedBy": "{{program}} がマザーボードセンサーへのアクセスを妨げています。完全に終了すると、再び取得できます。",
+      "motherboardSensorsBlocked": "他の監視アプリがマザーボードセンサーへのアクセスを妨げています。完全に終了すると、再び取得できます。",
       "motherboardSensorsUnavailable": "このシステムではマザーボードセンサーを検出できません。",
       "power": {
         "cpu": "CPU",

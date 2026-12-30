@@ -402,6 +402,8 @@
       "coreTemperatureGroupProcessor": "Core at group {{group}}, P{{processor}}",
       "ccdTemperatures": "CPU CCD temperatures",
       "ccdTemperatureSlot": "CCD {{slot}}",
+      "motherboardSensorsBlockedBy": "{{program}} is blocking the motherboard sensors. Close it completely to get the readings back.",
+      "motherboardSensorsBlocked": "Another monitoring app is blocking the motherboard sensors. Close it completely to get the readings back.",
       "motherboardSensorsUnavailable": "No motherboard sensors detected on this system.",
       "power": {
         "cpu": "CPU",

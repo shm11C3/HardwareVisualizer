@@ -1,6 +1,7 @@
 import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useMotherboardSensorBlocker } from "@/features/hardware/hooks/useMotherboardSensorBlocker";
 import { hasCpuUsageHistoryAtom } from "@/features/hardware/store/liveUsage";
 import {
   motherboardFanSpeedsAtom,
@@ -23,13 +24,25 @@ export const MotherboardSensorsPanel = () => {
   // delivered at least one sample; only then is absence a fact rather than a
   // startup state.
   const hasSample = useAtomValue(hasCpuUsageHistoryAtom);
+  const isEmpty =
+    motherboardTemps.length === 0 && motherboardFanSpeeds.length === 0;
+  const blocker = useMotherboardSensorBlocker(hasSample && isEmpty);
   const temperatureUnit = settings.temperatureUnit === "C" ? "°C" : "°F";
 
-  if (motherboardTemps.length === 0 && motherboardFanSpeeds.length === 0) {
+  const emptyText = () => {
+    if (blocker == null) {
+      return t("pages.performance.motherboardSensorsUnavailable");
+    }
+    return blocker.program == null
+      ? t("pages.performance.motherboardSensorsBlocked")
+      : t("pages.performance.motherboardSensorsBlockedBy", {
+          program: blocker.program,
+        });
+  };
+
+  if (isEmpty) {
     return hasSample ? (
-      <p className="px-4 pb-4 text-sm text-muted-foreground">
-        {t("pages.performance.motherboardSensorsUnavailable")}
-      </p>
+      <p className="px-4 pb-4 text-sm text-muted-foreground">{emptyText()}</p>
     ) : (
       <div className="px-4 pb-4">
         <Skeleton
