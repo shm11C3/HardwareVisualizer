@@ -133,7 +133,7 @@ fn is_nvme_namespace(device_name: &str) -> bool {
 mod tests {
   use super::*;
   use crate::models::ExternalComponentReasonKind;
-  use crate::storage_health::{storage_device_id, unread_drive_id};
+  use crate::storage_health::{storage_device_id, unread_drive_ids};
   use std::cell::RefCell;
   use std::os::unix::process::ExitStatusExt;
   use std::process::ExitStatus;
@@ -355,10 +355,10 @@ mod tests {
       fs::write(path, content).unwrap();
     }
     let key = [7; 32];
-    let id = |name: &str| {
+    let ids = |name: &str| {
       let mut drive = UnreadDrive::named(name);
       identify(&mut drive, sys.path());
-      unread_drive_id(&drive, &key)
+      unread_drive_ids(&drive, &key)
     };
     let recorded = |protocol: &str, serial: &str| {
       let mut disk = get_smart_info_with_guidance_at(sys.path(), &|args| {
@@ -372,14 +372,14 @@ mod tests {
       .remove(0);
       disk.protocol = Some(protocol.to_owned());
       disk.serial_number = Some(serial.to_owned());
-      Some(storage_device_id(&disk, &key))
+      storage_device_id(&disk, &key)
     };
 
-    assert_eq!(id("/dev/sda"), recorded("ATA", "S3Z9NB0K123456"));
-    assert_eq!(id("/dev/nvme0"), recorded("NVMe", "S64DNF0R000001"));
-    assert_eq!(id("/dev/nvme0n1"), id("/dev/nvme0"));
-    assert_eq!(id("/dev/sdb"), None);
-    assert_eq!(id("/dev/sdc"), None);
+    assert_eq!(ids("/dev/sda")[0], recorded("ATA", "S3Z9NB0K123456"));
+    assert_eq!(ids("/dev/nvme0")[0], recorded("NVMe", "S64DNF0R000001"));
+    assert_eq!(ids("/dev/nvme0n1"), ids("/dev/nvme0"));
+    assert!(ids("/dev/sdb").is_empty());
+    assert!(ids("/dev/sdc").is_empty());
   }
 
   #[test]
