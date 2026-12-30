@@ -26,7 +26,11 @@ use hardviz_product_analytics::{
   spawn_flush_loop,
 };
 use serde::Deserialize;
-use tokio::{runtime::Handle, sync::broadcast::Receiver, task::JoinHandle};
+use tokio::{
+  runtime::Handle,
+  sync::{RwLock, broadcast::Receiver},
+  task::JoinHandle,
+};
 
 use super::machine;
 use crate::{
@@ -183,6 +187,8 @@ pub struct Analytics {
   facts: Arc<Facts>,
   pub service: Arc<AnalyticsService>,
   sending: Mutex<Option<JoinHandle<()>>>,
+  /// Held for reading while a choice is being saved.
+  saving: Arc<RwLock<()>>,
 }
 
 impl Analytics {
@@ -261,6 +267,7 @@ impl Analytics {
       facts,
       service: Arc::new(service),
       sending: Mutex::default(),
+      saving: Arc::default(),
     }
   }
 
@@ -278,12 +285,28 @@ impl Analytics {
     *lock_unpoisoned(&self.facts.preferences) = preferences(values);
   }
 
-  /// Quitting without an answer to the question counts as a no.
+  pub fn decide(
+    &self,
+    decision: ProductAnalyticsDecision,
+    runtime: &Handle,
+  ) -> JoinHandle<Result<(), String>> {
+    let service = Arc::clone(&self.service);
+    // Taken before the task starts, so that `stop` cannot overtake it.
+    let saving = Arc::clone(&self.saving).try_read_owned();
+    runtime.spawn(async move {
+      let _saving = saving;
+      service.set_consent(decision).await
+    })
+  }
+
+  /// Quitting without an answer to the question counts as a no. An answer that was
+  /// just given is saved first.
   pub async fn stop(&self) {
     let sending = lock_unpoisoned(&self.sending).take();
     if let Some(sending) = sending {
       sending.abort();
     }
+    drop(self.saving.write().await);
     if let Err(error) = self.service.decline_open_prompt().await {
       tracing::error!(%error, "could not save the choice about product analytics");
     }
@@ -334,6 +357,29 @@ mod tests {
     let granted = store.persist_decision(ProductAnalyticsDecision::Granted);
     assert!(granted.is_err());
     assert_eq!(store.load(), ProductAnalyticsSettings::default());
+  }
+
+  #[test]
+  fn quitting_right_after_an_answer_still_saves_it() {
+    let (_folder, path) = saved(json!({}));
+    let analytics = Analytics::new(
+      Store::load(Some(&path)),
+      Facts {
+        preferences: Mutex::new(preferences(&Values::default())),
+        history: None,
+        providers: Arc::default(),
+        database: Database::Unavailable,
+      },
+      Arc::new(LoggingTransport),
+    );
+    // Its only thread runs nothing before `block_on`.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+      .build()
+      .unwrap();
+    let _unwatched =
+      analytics.decide(ProductAnalyticsDecision::Declined, runtime.handle());
+    runtime.block_on(analytics.stop());
+    assert_eq!(document(&path)[SECTION]["consent"], "declined");
   }
 
   #[test]

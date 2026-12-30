@@ -240,12 +240,7 @@ impl Backend {
   }
 
   pub fn decide_on_analytics(&self, decision: ProductAnalyticsDecision) -> Fetch<()> {
-    let service = Arc::clone(&self.analytics.service);
-    Fetch(
-      self
-        .runtime
-        .spawn(async move { service.set_consent(decision).await }),
-    )
+    Fetch(self.analytics.decide(decision, &self.runtime))
   }
 
   /// Counts one use, if the user agreed to that.
