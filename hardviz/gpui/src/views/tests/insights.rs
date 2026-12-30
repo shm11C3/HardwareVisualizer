@@ -152,6 +152,29 @@ fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_wheel_zooms_and_moves_every_chart_with_a_key(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  let zoom = app.window.update(|_, cx| Modifiers::secondary_key(cx));
+  for keys in [Modifiers::shift(), zoom] {
+    // Back in time or closer. The page is taller than the window, and scrolls down.
+    app.turn_wheel_with(keys, "cpu", 5.);
+    app.pause(pause);
+    assert!(!app.get("Tab", "24h").is("selected"), "{keys:?}");
+    // The way the page could scroll.
+    let place = app.place("cpu");
+    app.turn_wheel_with(keys, "cpu", -1.);
+    assert_eq!(app.place("cpu"), place, "{keys:?}");
+    app.activate("Tab", "24h");
+    app.pause(pause);
+    assert!(app.get("Tab", "24h").is("selected"));
+  }
+}
+
+#[gpui::test]
 fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

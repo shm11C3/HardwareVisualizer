@@ -216,11 +216,21 @@ impl Interface {
   /// Turns the wheel by some lines, away from the user when `lines` is positive.
   /// Pixels would be a touchpad, whose gesture macOS keeps with what it began on.
   fn turn_wheel(&mut self, selector: &'static str, lines: f32) {
+    self.turn_wheel_with(Modifiers::default(), selector, lines);
+  }
+
+  /// Turns the wheel while keys such as Shift are held.
+  fn turn_wheel_with(
+    &mut self,
+    modifiers: Modifiers,
+    selector: &'static str,
+    lines: f32,
+  ) {
     let position = self.place(selector);
-    let none = Modifiers::default();
-    self.window.simulate_mouse_move(position, None, none);
+    self.window.simulate_mouse_move(position, None, modifiers);
     self.window.simulate_event(ScrollEvent {
       position,
+      modifiers,
       delta: ScrollDelta::Lines(point(0., lines)),
       ..ScrollEvent::default()
     });
