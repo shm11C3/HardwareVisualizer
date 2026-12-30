@@ -182,6 +182,11 @@ impl Interface {
         is_held: false,
         prefer_character_input: false,
       });
+      // The mini monitor closes as soon as a key is down.
+      let window = self.window.window_handle();
+      if !self.window.windows().contains(&window) {
+        break;
+      }
       // Controls react to the release.
       self.window.simulate_event(KeyUpEvent { keystroke });
     }

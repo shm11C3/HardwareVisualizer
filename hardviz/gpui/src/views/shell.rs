@@ -18,7 +18,7 @@ use crate::{
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
-  pictures,
+  main_window, pictures,
   settings::Settings,
   theme::{self, Palette},
   transparency,
@@ -96,6 +96,8 @@ struct Counted;
 impl Global for Counted {}
 
 pub struct Shell {
+  /// Whether this is the window of the mini monitor.
+  is_mini: bool,
   screen: Screen,
   focus: FocusHandle,
   inventory: Entity<Inventory>,
@@ -127,8 +129,9 @@ fn key_bindings() -> [KeyBinding; 4] {
 impl Shell {
   pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let inventory = cx.new(Inventory::new);
+    let is_mini = ViewState::get(cx).is_mini();
     let performance =
-      cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
+      cx.new(|cx| Performance::new(live.clone(), inventory.clone(), is_mini, window, cx));
     let specifications = cx.new(|cx| Specifications::new(&live, inventory.clone(), cx));
     let insights =
       cx.new(|cx| Insights::new(live.clone(), inventory.clone(), window, cx));
@@ -161,6 +164,7 @@ impl Shell {
       .detach();
 
     let shell = Self {
+      is_mini,
       screen: ViewState::get(cx).screen,
       focus,
       inventory,
@@ -183,9 +187,21 @@ impl Shell {
     if self.screen == screen {
       return;
     }
+    if self.is_mini {
+      screen.record(cx);
+      main_window::reopen(window, cx, |state| {
+        state.set_mini(false);
+        state.screen = screen;
+      });
+      return;
+    }
     self.screen = screen;
     self.settings.update(cx, |view, _| view.leave());
-    ViewState::update(cx, |state| state.screen = screen);
+    ViewState::update(cx, |state| {
+      state.screen = screen;
+      // A mini monitor that was left open on another screen does not come back.
+      state.set_mini(false);
+    });
     screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
@@ -410,7 +426,8 @@ impl Render for Shell {
     let palette = Palette::get(cx);
     // The small layout is only the readings; making the window larger brings the
     // menu back.
-    let is_bare = self.screen == Screen::Performance && is_compact(window);
+    let is_bare =
+      self.is_mini || self.screen == Screen::Performance && is_compact(window);
     let screen = match self.screen {
       Screen::Performance => self.performance.clone().into_any_element(),
       Screen::Specifications => self.specifications.clone().into_any_element(),
@@ -458,7 +475,12 @@ impl Render for Shell {
         this.show_sensor_settings(window, cx)
       }))
       .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-        if event.keystroke.key == "escape" {
+        if event.keystroke.key != "escape" {
+          return;
+        }
+        if this.is_mini {
+          main_window::set_mini(false, window, cx);
+        } else {
           this
             .performance
             .update(cx, |view, cx| view.leave_enlarged(window, cx));

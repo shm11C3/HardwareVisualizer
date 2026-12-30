@@ -57,6 +57,8 @@
   "railVoltage": "Напряжение",
   "railCurrent": "Ток",
   "railPower": "Мощность",
+  "miniMonitor": "Мини-монитор",
+  "leaveMiniMonitor": "Вернуть полное окно",
   "gpuClocks": "Частоты GPU",
   "coreClockGraph": "Частота ядра",
   "memoryClockGraph": "Частота памяти",

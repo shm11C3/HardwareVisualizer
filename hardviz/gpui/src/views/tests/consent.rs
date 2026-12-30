@@ -81,6 +81,25 @@ fn the_question_comes_back_with_the_window(cx: &mut TestAppContext) {
   assert_becomes(&mut app, Granted);
 }
 
+/// The mini monitor has no room for it.
+#[gpui::test]
+fn the_question_waits_for_the_full_window(cx: &mut TestAppContext) {
+  let mut app = asked(cx);
+  app.window.update(|window, cx| {
+    ViewState::update(cx, |state| state.set_mini(true));
+    main_window::keep_running(window, cx);
+  });
+  app.settle();
+  TestAppContext::update(&app.window, main_window::show);
+  app.settle();
+  app.follow();
+  assert_eq!(app.find("Button", "Share"), None);
+  app.activate("Button", "Back to the full window");
+  app.follow();
+  app.activate("Button", "Share");
+  assert_becomes(&mut app, Granted);
+}
+
 #[gpui::test]
 fn the_switch_in_settings_changes_the_choice(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);

@@ -46,7 +46,7 @@ pub struct ViewState {
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
-  /// 1.x also has a compact view, which a small window shows here.
+  /// 1.x also has a compact view, which is the mini monitor here.
   #[serde(rename = "performanceLayoutPreset", deserialize_with = "or_default")]
   pub performance_view: View,
   #[serde(
@@ -76,6 +76,11 @@ pub struct ViewState {
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// Whether the mini monitor is open instead of the usual window.
+  #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
+  is_mini: bool,
+  #[serde(rename = "miniMonitorPlacement", deserialize_with = "or_default")]
+  pub mini_window: Option<Placement>,
 }
 
 /// Where the window was when it was closed, in logical pixels.
@@ -132,6 +137,18 @@ impl ViewState {
 
   pub fn get(cx: &App) -> &Self {
     &cx.global::<Saved>().state
+  }
+
+  /// 1.x opens it only on its Performance screen.
+  pub fn is_mini(&self) -> bool {
+    self.is_mini && self.screen == Screen::Performance
+  }
+
+  pub fn set_mini(&mut self, is_mini: bool) {
+    self.is_mini = is_mini;
+    if is_mini {
+      self.screen = Screen::Performance;
+    }
   }
 
   /// Until the user changes something, they are as 1.x left them.

@@ -139,7 +139,13 @@ fn open(cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Opening;
   let live = main.live.clone();
-  let options = crate::window_options(window_bounds(ViewState::get(cx).window, cx));
+  let state = ViewState::get(cx);
+  let bounds = if state.is_mini() {
+    mini_bounds(state.mini_window, cx)
+  } else {
+    window_bounds(state.window, cx)
+  };
+  let options = crate::window_options(bounds);
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
       close(window, cx);
@@ -229,6 +235,22 @@ fn end(window: &mut Window, cx: &mut App) {
 fn leave(window: &mut Window, cx: &mut App) {
   remember_placement(window, cx);
   window.remove_window();
+}
+
+pub fn set_mini(is_mini: bool, window: &mut Window, cx: &mut App) {
+  reopen(window, cx, |state| state.set_mini(is_mini));
+}
+
+/// Changes between the mini monitor and the usual window. Each is a window of its
+/// own, because GPUI can neither move a window nor, on Windows, make a maximized one
+/// smaller.
+pub fn reopen(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut ViewState)) {
+  cx.set_quit_mode(QuitMode::Explicit);
+  leave(window, cx);
+  ViewState::update(cx, change);
+  // Without a window there may be no way back to the app.
+  cx.global_mut::<MainWindow>().may_stay_closed = false;
+  open(cx);
 }
 
 /// The window goes instead of being hidden, so nothing is read or drawn for it.
@@ -372,23 +394,46 @@ fn remember_placement(window: &Window, cx: &mut App) {
     height: bounds.size.height.as_f32(),
     maximized,
   };
-  ViewState::update(cx, |state| state.window = Some(placement));
+  ViewState::update(cx, |state| {
+    if state.is_mini() {
+      state.mini_window = Some(placement);
+    } else {
+      state.window = Some(placement);
+    }
+  });
 }
 
 /// The saved placement, unless its display is no longer connected.
-fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  if let Some(saved) = saved {
-    let bounds = Bounds::new(
-      point(px(saved.x), px(saved.y)),
-      size(px(saved.width), px(saved.height)),
-    );
-    if cx.displays().iter().any(|d| d.bounds().intersects(&bounds)) {
-      return if saved.maximized {
-        WindowBounds::Maximized(bounds)
-      } else {
-        WindowBounds::Windowed(bounds)
-      };
+fn saved_bounds(saved: Option<Placement>, cx: &App) -> Option<WindowBounds> {
+  let saved = saved?;
+  let bounds = Bounds::new(
+    point(px(saved.x), px(saved.y)),
+    size(px(saved.width), px(saved.height)),
+  );
+  let is_connected = cx.displays().iter().any(|d| d.bounds().intersects(&bounds));
+  is_connected.then_some(if saved.maximized {
+    WindowBounds::Maximized(bounds)
+  } else {
+    WindowBounds::Windowed(bounds)
+  })
+}
+
+/// In the lower right corner until the user moves it.
+fn mini_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
+  saved_bounds(saved, cx).unwrap_or_else(|| {
+    let size = size(px(420.), px(220.));
+    let mut bounds = Bounds::centered(None, size, cx);
+    if let Some(display) = cx.primary_display() {
+      let corner = display.visible_bounds().bottom_right();
+      bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
     }
+    WindowBounds::Windowed(bounds)
+  })
+}
+
+fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
+  if let Some(bounds) = saved_bounds(saved, cx) {
+    return bounds;
   }
   // GPUI adds the title bar and borders on top of this size.
   let mut size = size(px(1_320.), px(900.));

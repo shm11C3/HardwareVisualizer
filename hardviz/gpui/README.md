@@ -138,8 +138,9 @@ onto another one moves it there. What a hidden panel shows is not read.
 "Monitor" shows only the graph, with the current values in large type above it. A click on one hides its
 line. One graph or one per line, the power graph and the margin are changed there as well.
 
-Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
-compact view. The live charts move at a constant speed, two seconds behind the numbers. With
+The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
+own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
+window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
 animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
 ## Layout

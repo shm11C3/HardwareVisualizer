@@ -70,8 +70,12 @@ pub fn has_failed(cx: &App) -> bool {
 }
 
 /// Asks when the first window has opened, or not at all until the next start. Who
-/// is in Settings then has the switch there.
+/// is in Settings then has the switch there. The mini monitor has no room for the
+/// question, so it waits for the full window.
 pub fn offer(window: &mut Window, cx: &mut App) {
+  if ViewState::get(cx).is_mini() {
+    return;
+  }
   let question = cx.default_global::<Question>();
   let was_open = question.is_open;
   let was_settled = std::mem::replace(&mut question.is_settled, true);

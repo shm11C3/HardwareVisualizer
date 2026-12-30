@@ -61,6 +61,7 @@ icons! {
   Sliders => "sliders-horizontal";
   Enlarge => "arrows-out";
   Shrink => "arrows-in";
+  MiniMonitor => "picture-in-picture";
   Plus => "plus";
   Minus => "minus";
 }

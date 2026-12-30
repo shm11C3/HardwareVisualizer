@@ -235,6 +235,23 @@ Decision:
 - The keys of 1.x are kept: `performanceLayoutPreset`, `performanceMonitorPowerMode`
   and `graphMarginPx`.
 
+## Revision: a mini monitor replaces Compact in v2.0.0
+
+Reason: Compact was useful only in a small window, so the user had to choose the view,
+expand it and make the window smaller, and undo all of it afterwards.
+
+Decision:
+
+- A button on Performance opens the mini monitor: a window with only the readings of
+  CPU, RAM and GPU, which remembers its own size and place. The usual window closes
+  meanwhile and returns where it was, with the button in the mini monitor, Escape or a
+  shortcut to another screen.
+- It is open again after a restart, as the expanded Compact of 1.x was, under the same
+  key `performanceCompactExpanded`. A stored Compact view that was not expanded opens
+  Panels.
+- The usual window still shows the same readings when it is made too small for the
+  cards. It has no button there, because making it larger is enough.
+
 ## Consequences
 
 ### Positive

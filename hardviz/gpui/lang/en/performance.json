@@ -57,6 +57,8 @@
   "railVoltage": "Voltage",
   "railCurrent": "Current",
   "railPower": "Power",
+  "miniMonitor": "Mini monitor",
+  "leaveMiniMonitor": "Back to the full window",
   "gpuClocks": "GPU clocks",
   "coreClockGraph": "Core clock",
   "memoryClockGraph": "Memory clock",
