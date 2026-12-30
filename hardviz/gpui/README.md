@@ -31,8 +31,12 @@ drawn. CI runs both on Windows, macOS and Ubuntu.
 
 The tests in `src/views/tests/` open the main window on generated data, without a display. They find
 a control by its role and name in the accessibility tree and use it with the keyboard, so they also
-fail when a screen reader or the keyboard can no longer reach it. A test cannot see plain text, colors
-or positions. When a control cannot be found, the test lists what there is.
+fail when a screen reader or the keyboard can no longer reach it. A test cannot see colors or
+positions. When a control cannot be found, the test lists what there is.
+
+Neither a test nor a screen reader can see a plain string. Text that stands on its own is a `label` or
+`heading_label` (`src/ui/label.rs`). Text inside a control that has a name stays a plain string, or it
+is read twice.
 
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
