@@ -207,12 +207,13 @@ the one of the fastest core and not an average
   has, on a CPU with different kinds of cores.
 - Without a trustworthy source there is no live clock, and the static value never
   passes for one.
+- Windows reports a base clock, so the card shows it there under that name while there
+  is no live clock. The maintainer decided this on 2026-12-30, after #3454 was built
+  this way. 1.x always shows this number, and leaving it out would take it away from
+  users of Windows 10, which probably has no source for the live clock yet.
 
-A choice of the implementation (#3454): Windows reports a base clock, so the card shows
-it there under that name while there is no live clock. 1.x always shows this number, and
-leaving it out would take it away from users of Windows 10, which probably has no source
-for the live clock yet. On Linux and macOS the static value is the speed of one core at
-the start. The card and the System Specifications sheet leave it out there.
+A choice of the implementation (#3454): on Linux and macOS the static value is the speed
+of one core at the start. The card and the System Specifications sheet leave it out there.
 
 ## Revision: the sheet shows every drive at once in v2.0.0
 
