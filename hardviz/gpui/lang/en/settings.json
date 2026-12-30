@@ -148,6 +148,7 @@
   "setupFailed": "Setup failed.",
   "about": "About",
   "aboutUnfinished": "An unfinished version of HardwareVisualizer 2. Some features of 1.x are still missing.",
+  "copyVersion": "Copy version",
   "author": "Author: {{name}}",
   "viewOnGitHub": "View on GitHub",
   "latestVersion": "Check for the latest version",
