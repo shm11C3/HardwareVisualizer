@@ -32,8 +32,8 @@ use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
   models::{
-    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorDeviceCollection,
-    MetricsSnapshot, MotherboardSensorBlocker,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalComponentReasonKind,
+    ExternalSensorDeviceCollection, MetricsSnapshot, MotherboardSensorBlocker,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageInfo,
@@ -189,6 +189,23 @@ pub struct Cooling {
 pub struct StorageHealth {
   pub records: Vec<StorageHealthRecord>,
   pub live: Vec<LiveStorageHealth>,
+  pub check: StorageCheck,
+}
+
+/// What the last check of the drives says about those without a record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StorageCheck {
+  /// Turned off in the settings file, or that file could not be used.
+  #[default]
+  Off,
+  /// The first one since the app started has not finished.
+  Running,
+  Done {
+    /// Why smartctl was needed but did not answer.
+    smartctl: Option<ExternalComponentReasonKind>,
+    /// The names of the drives that no source could read.
+    unread: Vec<String>,
+  },
 }
 
 pub enum Source {
@@ -446,6 +463,11 @@ impl Backend {
       |machine| machine.storage_health(),
       demo::storage_health()
     )
+  }
+
+  /// Looks for the drives again and renews the record of today.
+  pub fn refresh_drives(&self) -> Fetch<()> {
+    fetch!(self, |machine| machine.refresh_drives(), ())
   }
 
   pub fn gpu_names(&self) -> Fetch<Vec<String>> {

@@ -16,7 +16,7 @@ use hardviz_core::{
 };
 use hardviz_product_analytics::{Capability, ProductEvent};
 
-use super::{drive_warning::warning_text, network::link_speed};
+use super::{drive_check, drive_warning::warning_text, network::link_speed};
 use crate::{
   backend::{Backend, StorageHealth},
   format,
@@ -301,9 +301,14 @@ fn report(
   }
   if let Some(health) = inventory.storage_health.ready() {
     let drives = current_drives(health, cx);
+    let unread = drive_check::unread(health);
+    let unread = unread
+      .iter()
+      .map(|name| format!("{name}: {}", t(cx, Text::DriveNotRead)));
     let lines = drives
       .iter()
       .map(|drive| drive.text(cx))
+      .chain(unread)
       .collect::<Vec<_>>();
     blocks.push(format!(
       "{}\n{}",
@@ -621,15 +626,29 @@ impl Drive {
 }
 
 fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
-  if health.records.is_empty() {
-    return note(t(cx, Text::StorageHealthNone), cx);
-  }
-  div().grid().grid_cols(columns).gap_3().children(
-    current_drives(health, cx)
-      .iter()
-      .enumerate()
-      .map(|(index, drive)| drive_card(index, drive, cx)),
-  )
+  let drives = current_drives(health, cx);
+  let empty = drives
+    .is_empty()
+    .then(|| drive_check::no_records(&health.check));
+  let cards = drives
+    .iter()
+    .enumerate()
+    .map(|(index, drive)| drive_card(index, drive, cx));
+  let unread = drive_check::unread(health).iter();
+  div()
+    .flex()
+    .flex_col()
+    .gap_3()
+    .children(empty.flatten().map(|text| note(t(cx, text), cx)))
+    .child(
+      div()
+        .grid()
+        .grid_cols(columns)
+        .gap_3()
+        .children(cards)
+        .children(unread.map(|name| drive_check::unread_card(name, cx))),
+    )
+    .children(drive_check::next_step(&health.check, cx))
 }
 
 fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
@@ -937,7 +956,7 @@ impl Render for Specifications {
       .child(
         section(Icon::HardDrives, palette.storage, t(cx, Text::Storage), cx)
           .child(storage)
-          .child(note(t(cx, Text::StorageHealth), cx).mt_2())
+          .child(drive_check::heading(&self.inventory, cx))
           .child(storage_health),
       )
       .child(

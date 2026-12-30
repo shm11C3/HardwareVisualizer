@@ -34,6 +34,8 @@ pub struct ExternalComponentGuidanceCandidate {
 pub struct SmartInfoCollectionOutcome {
   pub disks: Result<Vec<SmartDiskInfo>, String>,
   pub guidance_candidates: Vec<ExternalComponentGuidanceCandidate>,
+  /// The names of the drives that were found but that no source could read.
+  pub unread_drives: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

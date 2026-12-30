@@ -507,6 +507,8 @@ pub struct Inventory {
   pub motherboard: Loadable<MotherboardInfo>,
   pub platform: Loadable<Platform>,
   pub network: Loadable<Vec<NetworkInfo>>,
+  /// The search for drives that the user asked for. `Ready` before the first one.
+  pub drive_refresh: Loadable<()>,
   storage_health_poll: Option<Task<()>>,
   network_poll: Option<Task<()>>,
   /// Parts being read. A part is never read twice at once, so an older answer
@@ -531,6 +533,7 @@ impl Inventory {
       motherboard: Loadable::Loading,
       platform: Loadable::Loading,
       network: Loadable::Loading,
+      drive_refresh: Loadable::Ready(()),
       storage_health_poll: None,
       network_poll: None,
       pending: HashSet::new(),
@@ -611,6 +614,25 @@ impl Inventory {
     self.read(cx, Backend::storage_health, "storage health", |i| {
       &mut i.storage_health
     });
+  }
+
+  pub fn refresh_drives(&mut self, cx: &mut Context<Self>) {
+    if matches!(self.drive_refresh, Loadable::Loading) {
+      return;
+    }
+    self.drive_refresh = Loadable::Loading;
+    let fetch = Backend::get(cx).refresh_drives();
+    cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |inventory, cx| {
+        inventory.drive_refresh.settle(result, "drive refresh");
+        // Also after a failure, which can have a new reason.
+        inventory.read_changing(cx);
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
   }
 
   fn read<T: 'static>(

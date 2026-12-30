@@ -68,7 +68,7 @@ use hardviz_persistence::{
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
-  StorageHealth,
+  StorageCheck, StorageHealth,
 };
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
@@ -605,6 +605,10 @@ pub fn storage_health() -> StorageHealth {
   StorageHealth {
     records: vec![worn, good],
     live: vec![live],
+    check: StorageCheck::Done {
+      smartctl: None,
+      unread: Vec::new(),
+    },
   }
 }
 

@@ -1,6 +1,5 @@
-use crate::models::external_component_guidance::all_storage_health_signal_names;
+use crate::models::SmartInfoCollectionOutcome;
 use crate::models::hardware::SmartDiskInfo;
-use crate::models::{ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome};
 use crate::providers::smartctl::{self, SmartctlDevice};
 use std::fs;
 use std::path::Path;
@@ -20,47 +19,21 @@ fn get_smart_info_with_guidance_at(
   dev: &Path,
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
 ) -> SmartInfoCollectionOutcome {
-  match smartctl::collect_smart_info_from_scan_with(run_smartctl) {
-    Ok(disks) => SmartInfoCollectionOutcome {
-      disks: Ok(disks),
-      guidance_candidates: Vec::new(),
-    },
-    Err(scan_error) => {
-      let devices = linux_device_candidates(dev);
-      if devices.is_empty() {
-        return SmartInfoCollectionOutcome {
-          disks: Err(scan_error.clone()),
-          guidance_candidates: vec![
-            ExternalComponentGuidanceCandidate::smartctl_storage_health(
-              all_storage_health_signal_names(),
-              None,
-              scan_error,
-            ),
-          ],
-        };
-      }
-
-      match smartctl::collect_smart_info_from_devices_with(&devices, run_smartctl) {
-        Ok(disks) => SmartInfoCollectionOutcome {
-          disks: Ok(disks),
-          guidance_candidates: Vec::new(),
-        },
-        Err(fallback_error) => {
-          let detail = format!(
-            "Failed to collect SMART info from smartctl scan ({scan_error}) and Linux device candidates ({fallback_error})"
-          );
-          SmartInfoCollectionOutcome {
-            disks: Err(detail.clone()),
-            guidance_candidates: vec![
-              ExternalComponentGuidanceCandidate::smartctl_storage_health(
-                all_storage_health_signal_names(),
-                None,
-                detail,
-              ),
-            ],
-          }
-        }
-      }
+  let scan_error = match smartctl::collect_smart_info_from_scan_with(run_smartctl) {
+    Ok(reading) => return reading.into_outcome(),
+    Err(error) => error,
+  };
+  let devices = linux_device_candidates(dev);
+  if devices.is_empty() {
+    return smartctl::failed_outcome(scan_error, devices);
+  }
+  match smartctl::collect_smart_info_from_devices_with(&devices, run_smartctl) {
+    Ok(reading) => reading.into_outcome(),
+    Err(fallback_error) => {
+      let detail = format!(
+        "Failed to collect SMART info from smartctl scan ({scan_error}) and Linux device candidates ({fallback_error})"
+      );
+      smartctl::failed_outcome(detail, devices)
     }
   }
 }
@@ -319,6 +292,31 @@ mod tests {
     };
     assert_eq!(candidate.reason_kind, ExternalComponentReasonKind::Missing);
     assert_eq!(candidate.diagnostic_detail, Some(error));
+    let disk = dev.path().join("sda").display().to_string();
+    assert_eq!(outcome.unread_drives, [disk]);
+  }
+
+  #[test]
+  fn a_disk_that_smartctl_may_not_read_is_named_beside_the_others() {
+    let dev = dev_with(&[]);
+    let smartctl = |args: &[&str]| match args.join(" ").as_str() {
+      "--scan-open -j" => Ok(smartctl_output(SCAN_OPEN)),
+      "-a -j -d nvme /dev/sda" => Ok(smartctl_output(KINGSTON_NV2)),
+      _ => Err("Permission denied".to_string()),
+    };
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    assert_eq!(model_names(&outcome), ["KINGSTON SNV2S2000G"]);
+    assert_eq!(outcome.unread_drives, ["/dev/sdb"]);
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(
+      candidate.reason_kind,
+      ExternalComponentReasonKind::Permission
+    );
+    assert_eq!(candidate.affected_device_count, Some(1));
   }
 
   #[test]
