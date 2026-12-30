@@ -44,7 +44,9 @@ use super::{
 };
 use crate::{
   hardware_changes::HardwareChanges,
-  history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
+  history::{
+    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
+  },
 };
 
 const THREADS: usize = 16;
@@ -571,47 +573,69 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
         .iter()
         .map(|p| p.map(|(_, min, max)| (min, max)))
         .collect(),
+      minutes: points
+        .iter()
+        .map(|p| p.map_or(0, |_| range.bucket_ms / 60_000))
+        .collect(),
     }
+  };
+  // Reports nothing, as some hardware does.
+  let missing = || Band {
+    average: vec![None; buckets.len()],
+    range: vec![None; buckets.len()],
+    minutes: vec![0; buckets.len()],
   };
   let gpu = gpu.map(|name| {
     if name == INTEGRATED_GPU_NAME {
       // Reports usage and nothing else, as on the live screen.
-      let missing = Band {
-        average: vec![None; buckets.len()],
-        range: vec![None; buckets.len()],
-      };
       GpuHistory {
-        usage: band(2., 100., |m| m.integrated_gpu),
-        temperature: missing.clone(),
-        memory: missing,
+        usage: Ok(band(2., 100., |m| m.integrated_gpu)),
+        temperature: Ok(missing()),
+        memory: Ok(missing()),
+        core_clock: Ok(missing()),
+        memory_clock: Ok(missing()),
       }
     } else {
       GpuHistory {
-        usage: band(8., 100., |m| m.gpu),
-        temperature: band(3., 90., |m| m.gpu_temperature),
-        memory: band(0.4, GPU_MEMORY_GIB, |m| m.gpu_memory_gib),
+        usage: Ok(band(8., 100., |m| m.gpu)),
+        temperature: Ok(band(3., 90., |m| m.gpu_temperature)),
+        memory: Ok(band(0.4, GPU_MEMORY_GIB, |m| m.gpu_memory_gib)),
+        core_clock: Ok(band(60., 2_900., |m| 700. + m.gpu * 21.)),
+        memory_clock: Ok(band(
+          0.,
+          14_000.,
+          |m| if m.gpu > 12. { 14_000. } else { 810. },
+        )),
       }
     }
   });
   let minutes = (range.end - range.start).num_minutes();
   History {
     range,
-    cpu: band(9., 100., |m| m.cpu),
-    memory: band(2., 100., |m| m.memory),
-    cpu_temperature: band(4., 95., |m| m.cpu_temperature),
+    cpu: Ok(band(9., 100., |m| m.cpu)),
+    memory: Ok(band(2., 100., |m| m.memory)),
+    cpu_temperature: Ok(band(4., 95., |m| m.cpu_temperature)),
+    power: PowerHistory {
+      cpu: Ok(band(6., 142., |m| 14. + m.cpu * 1.1)),
+      gpu: Ok(band(9., 250., |m| 16. + m.gpu * 2.1)),
+      ane: Ok(missing()),
+      package: Ok(band(7., 162., |m| 28. + m.cpu * 1.2)),
+    },
     gpu,
-    processes: PROCESSES
-      .iter()
-      .enumerate()
-      .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
-        pid: 1_204 + index as i64 * 772,
-        name: (*name).into(),
-        cpu: cpu * 48.,
-        gpu: gpu.map(|gpu| gpu * 61.),
-        memory_mib: *memory,
-        seconds: minutes * 60 * (14 - index as i64) / 20,
-      })
-      .collect(),
+    processes: Ok(
+      PROCESSES
+        .iter()
+        .enumerate()
+        .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
+          pid: 1_204 + index as i64 * 772,
+          name: (*name).into(),
+          cpu: cpu * 48.,
+          gpu: gpu.map(|gpu| gpu * 61.),
+          memory_mib: *memory,
+          seconds: minutes * 60 * (14 - index as i64) / 20,
+        })
+        .collect(),
+    ),
     buckets,
   }
 }
@@ -717,9 +741,10 @@ mod tests {
   fn generated_history_covers_every_bucket() {
     let range = Selection::Latest(Period::Day).resolve(Utc::now());
     let history = history(range, Some(GPU_NAME));
-    assert_eq!(history.cpu.average.len(), history.buckets.len());
-    assert_eq!(history.cpu.range.len(), history.buckets.len());
-    assert!(history.cpu.average.iter().any(Option::is_none));
+    let cpu = history.cpu.unwrap();
+    assert_eq!(cpu.average.len(), history.buckets.len());
+    assert_eq!(cpu.range.len(), history.buckets.len());
+    assert!(cpu.average.iter().any(Option::is_none));
   }
 
   #[test]
@@ -728,8 +753,9 @@ mod tests {
     let read = |name| history(range, Some(name)).gpu.unwrap();
     let (discrete, integrated) = (read(GPU_NAME), read(INTEGRATED_GPU_NAME));
     assert_ne!(discrete.usage, integrated.usage);
-    assert!(!integrated.usage.is_empty());
-    assert!(integrated.temperature.is_empty() && integrated.memory.is_empty());
+    assert!(!integrated.usage.unwrap().is_empty());
+    assert!(integrated.temperature.unwrap().is_empty());
+    assert!(integrated.memory.unwrap().is_empty());
     assert_eq!(history(range, None).gpu, None);
   }
 }

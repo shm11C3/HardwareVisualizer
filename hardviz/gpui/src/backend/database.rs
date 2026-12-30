@@ -24,7 +24,9 @@ use hardviz_persistence::{
 use super::Cooling;
 use crate::{
   hardware_changes::{Edit, HardwareChanges},
-  history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
+  history::{
+    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
+  },
 };
 
 /// Days of daily summaries on the Cooling tab.
@@ -109,16 +111,16 @@ fn prepare_existing(paths: &AuthorityPaths) -> Result<(), String> {
   }
 }
 
-pub async fn history(range: Range, gpu: Option<String>) -> Result<History, String> {
+pub async fn history(range: Range, gpu: Option<String>) -> History {
   use DataArchiveColumn as Column;
 
   let gpu_history = async {
     match gpu {
-      Some(name) => gpu_history(range, &name).await.map(Some),
-      None => Ok(None),
+      Some(name) => Some(gpu_history(range, &name).await),
+      None => None,
     }
   };
-  let (cpu, memory, cpu_temperature, gpu, processes) = tokio::try_join!(
+  let (cpu, memory, cpu_temperature, power, gpu, processes) = tokio::join!(
     data_band(range, [Column::CpuAvg, Column::CpuMin, Column::CpuMax]),
     data_band(range, [Column::RamAvg, Column::RamMin, Column::RamMax]),
     data_band(
@@ -129,36 +131,77 @@ pub async fn history(range: Range, gpu: Option<String>) -> Result<History, Strin
         Column::CpuTemperatureMax
       ]
     ),
+    power_history(range),
     gpu_history,
     processes(range),
-  )?;
-  Ok(History {
+  );
+  History {
     range,
     buckets: range.buckets(),
     cpu,
     memory,
     cpu_temperature,
+    power,
     gpu,
     processes,
-  })
+  }
 }
 
-async fn gpu_history(range: Range, name: &str) -> Result<GpuHistory, String> {
+async fn power_history(range: Range) -> PowerHistory {
+  use DataArchiveColumn as Column;
+
+  let (cpu, gpu, ane, package) = tokio::join!(
+    data_band(
+      range,
+      [
+        Column::CpuPowerAvg,
+        Column::CpuPowerMin,
+        Column::CpuPowerMax
+      ]
+    ),
+    data_band(
+      range,
+      [
+        Column::GpuPowerAvg,
+        Column::GpuPowerMin,
+        Column::GpuPowerMax
+      ]
+    ),
+    data_band(
+      range,
+      [
+        Column::AnePowerAvg,
+        Column::AnePowerMin,
+        Column::AnePowerMax
+      ]
+    ),
+    data_band(
+      range,
+      [
+        Column::PackagePowerAvg,
+        Column::PackagePowerMin,
+        Column::PackagePowerMax
+      ]
+    ),
+  );
+  PowerHistory {
+    cpu,
+    gpu,
+    ane,
+    package,
+  }
+}
+
+async fn gpu_history(range: Range, name: &str) -> GpuHistory {
   use GpuArchiveColumn as Column;
 
   /// GPU memory is archived in KiB.
   const KIB_PER_GIB: f32 = 1024. * 1024.;
 
-  let (usage, temperature, memory) = tokio::try_join!(
-    gpu_band(
-      range,
-      name,
-      [Column::UsageAvg, Column::UsageMin, Column::UsageMax],
-      1.
-    ),
-    gpu_band(
-      range,
-      name,
+  let read = |columns, divisor| gpu_band(range, name, columns, divisor);
+  let (usage, temperature, memory, core_clock, memory_clock) = tokio::join!(
+    read([Column::UsageAvg, Column::UsageMin, Column::UsageMax], 1.),
+    read(
       [
         Column::TemperatureAvg,
         Column::TemperatureMin,
@@ -166,9 +209,7 @@ async fn gpu_history(range: Range, name: &str) -> Result<GpuHistory, String> {
       ],
       1.
     ),
-    gpu_band(
-      range,
-      name,
+    read(
       [
         Column::DedicatedMemoryAvg,
         Column::DedicatedMemoryMin,
@@ -176,12 +217,30 @@ async fn gpu_history(range: Range, name: &str) -> Result<GpuHistory, String> {
       ],
       KIB_PER_GIB
     ),
-  )?;
-  Ok(GpuHistory {
+    read(
+      [
+        Column::CoreClockAvg,
+        Column::CoreClockMin,
+        Column::CoreClockMax
+      ],
+      1.
+    ),
+    read(
+      [
+        Column::MemoryClockAvg,
+        Column::MemoryClockMin,
+        Column::MemoryClockMax
+      ],
+      1.
+    ),
+  );
+  GpuHistory {
     usage,
     temperature,
     memory,
-  })
+    core_clock,
+    memory_clock,
+  }
 }
 
 /// Average, minimum and maximum column, in that order.
@@ -237,12 +296,23 @@ fn band(
   divisor: f32,
 ) -> Band {
   let buckets = range.buckets();
+  let index = |point: &ArchiveSeriesPoint| {
+    let index = (point.timestamp - buckets[0]) / range.bucket_ms;
+    usize::try_from(index)
+      .ok()
+      .filter(|index| *index < buckets.len())
+  };
+  let mut minutes = vec![0; buckets.len()];
+  for point in &average {
+    if let Some(index) = index(point) {
+      minutes[index] = point.value_count;
+    }
+  }
   let place = |series: Series| {
     let mut values = vec![None; buckets.len()];
     for point in series {
-      let index = (point.timestamp - buckets[0]) / range.bucket_ms;
-      if let Some(slot) = usize::try_from(index).ok().and_then(|i| values.get_mut(i)) {
-        *slot = point.value.map(|value| value as f32 / divisor);
+      if let Some(index) = index(&point) {
+        values[index] = point.value.map(|value| value as f32 / divisor);
       }
     }
     values
@@ -254,6 +324,7 @@ fn band(
       .zip(place(maximum))
       .map(|(minimum, maximum)| minimum.zip(maximum))
       .collect(),
+    minutes,
   }
 }
 
@@ -486,6 +557,7 @@ mod tests {
     let point = |offset: i64, value: f64| ArchiveSeriesPoint {
       timestamp: first + offset * range.bucket_ms,
       value: Some(value),
+      value_count: 1,
     };
     let result = band(
       range,
@@ -496,6 +568,7 @@ mod tests {
       ),
       10.,
     );
+    assert_eq!(result.minutes[..3], [0, 1, 0]);
     assert_eq!(result.average[0], None);
     assert_eq!(result.average[1], Some(2.));
     assert_eq!(result.range[1], Some((1., 3.)));
