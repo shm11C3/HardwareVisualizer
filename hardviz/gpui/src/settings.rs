@@ -83,6 +83,16 @@ impl TemperatureUnit {
 
 /// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
+/// In percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageOpacity(pub u8);
+
+impl Default for ImageOpacity {
+  fn default() -> Self {
+    Self(50)
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Values {
@@ -101,6 +111,11 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
+  /// The id of a picture in [`crate::pictures`].
+  #[serde(deserialize_with = "or_default")]
+  pub selected_background_img: Option<String>,
+  #[serde(deserialize_with = "or_default")]
+  pub background_img_opacity: ImageOpacity,
   #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
@@ -152,6 +167,8 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
+      selected_background_img: None,
+      background_img_opacity: ImageOpacity::default(),
       tray_widget: WidgetSettings::default(),
       core,
     }

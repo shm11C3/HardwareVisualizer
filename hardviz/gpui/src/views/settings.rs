@@ -1,5 +1,6 @@
 //! The settings that change something the app shows or records.
 
+mod background;
 mod old_copy;
 mod retention;
 mod room_sensor;
@@ -17,6 +18,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use background::BackgroundSettings;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
@@ -56,6 +58,7 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  background: Entity<BackgroundSettings>,
   is_visible: bool,
 }
 
@@ -84,6 +87,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      background: cx.new(BackgroundSettings::new),
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -97,6 +101,7 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
+      crate::pictures::list(cx);
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
@@ -494,6 +499,7 @@ impl Render for SettingsView {
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::ColorMode, None, theme, cx))
+          .child(self.background.clone())
           .child(row(Text::TemperatureUnit, None, unit, cx))
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
           .children(autostart_problem)
