@@ -1,6 +1,8 @@
 //! How numbers are written on screen.
 
-use crate::settings::TemperatureUnit;
+use gpui::App;
+
+use crate::{i18n::message, settings::TemperatureUnit};
 
 /// Shown where a reading does not exist. A missing reading is never `0`.
 pub const MISSING: &str = "—";
@@ -107,14 +109,14 @@ pub fn link_speed(bits_per_second: u64) -> String {
   }
 }
 
-pub fn duration(seconds: i64) -> String {
+pub fn duration(seconds: i64, cx: &App) -> String {
   let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
   if hours > 0 {
-    format!("{hours}h {minutes:02}m")
+    message::duration_hours(cx, hours, format!("{minutes:02}"))
   } else if minutes > 0 {
-    format!("{minutes}m")
+    message::duration_minutes(cx, minutes)
   } else {
-    format!("{seconds}s")
+    message::duration_seconds(cx, seconds)
   }
 }
 
@@ -139,6 +141,7 @@ pub fn short_gpu_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{history::Period, i18n::Language, settings::Settings};
 
   #[test]
   fn a_missing_reading_is_not_zero() {
@@ -189,14 +192,34 @@ mod tests {
     assert_eq!(mebibytes(2048.), "2.0 GB");
     assert_eq!(link_speed(2_500_000_000), "2.5 Gb/s");
     assert_eq!(link_speed(866_000_000), "866 Mb/s");
-    assert_eq!(duration(59), "59s");
-    assert_eq!(duration(60), "1m");
-    assert_eq!(duration(3_660), "1h 01m");
     assert_eq!(file_size(1_023), "1023 B");
     assert_eq!(file_size(1_024), "1 KB");
     assert_eq!(file_size(5 << 29), "2.5 GB");
     assert_eq!(file_size(3 << 40), "3072 GB");
     assert_eq!(gibibytes(3 << 29), 1.5);
+  }
+
+  #[gpui::test]
+  fn a_duration_is_in_the_chosen_language(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+      cx.set_global(Settings::in_memory());
+      let mut durations = |language| {
+        Settings::update(cx, |values| values.language = Some(language));
+        [59, 60, 3_660].map(|seconds| duration(seconds, cx))
+      };
+      assert_eq!(durations(Language::En), ["59s", "1m", "1h 01m"]);
+      assert_eq!(durations(Language::Ja), ["59秒", "1分", "1時間01分"]);
+      assert_eq!(durations(Language::Ru), ["59 с", "1 мин", "1 ч 01 мин"]);
+
+      let mut periods = |language| {
+        Settings::update(cx, |values| values.language = Some(language));
+        [Period::TenMinutes, Period::Day, Period::Week, Period::Year]
+          .map(|period| period.name(cx))
+      };
+      assert_eq!(periods(Language::En), ["10m", "24h", "7d", "1y"]);
+      assert_eq!(periods(Language::Ja), ["10分", "24時間", "7日", "1年"]);
+      assert_eq!(periods(Language::Ru), ["10 мин", "24 ч", "7 дн.", "1 г."]);
+    });
   }
 
   #[test]

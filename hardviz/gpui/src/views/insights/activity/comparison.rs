@@ -251,11 +251,12 @@ impl Choice {
     gpu: Option<&str>,
     unit: TemperatureUnit,
     date_time: &str,
+    cx: &App,
   ) -> Div {
     let text = match column {
       Column::App => String::new(),
       Column::Latest => when(latest(periods), date_time),
-      Column::Minutes => format::duration(minutes(periods) * 60),
+      Column::Minutes => format::duration(minutes(periods) * 60, cx),
       _ => self.value(column, periods, gpu).map_or_else(
         || format::MISSING.into(),
         |(reading, value)| reading.show(value, unit),
@@ -398,13 +399,13 @@ impl ActivityView {
     let unit = Settings::get(cx).values().temperature_unit;
     let choice = self.choice;
     let date_time = format!("{} %H:%M", language(cx).short_date_pattern());
-    let cells = |periods: &[&WorkloadPeriod], is_app: bool| -> Vec<Div> {
+    let cells = |periods: &[&WorkloadPeriod], is_app: bool, cx: &App| -> Vec<Div> {
       let cells = columns.iter().skip(1);
       cells
         .map(|column| match column {
           // The name of an activity is its time.
           Column::Latest if !is_app => column.sized(),
-          _ => choice.cell(*column, periods, gpu, unit, &date_time),
+          _ => choice.cell(*column, periods, gpu, unit, &date_time, cx),
         })
         .collect()
     };
@@ -424,7 +425,7 @@ impl ActivityView {
         about = format!("{about}   {}", when(latest(&periods), &date_time));
       }
       if !columns.contains(&Column::Minutes) {
-        about = format!("{about}   {}", format::duration(minutes(&periods) * 60));
+        about = format!("{about}   {}", format::duration(minutes(&periods) * 60, cx));
       }
       let title = div()
         .min_w_0()
@@ -468,7 +469,7 @@ impl ActivityView {
             .child(self.icons.show(name, 20., cx))
             .child(title),
         )
-        .children(cells(&periods, true));
+        .children(cells(&periods, true, cx));
       let view = cx.weak_entity();
       table = table.child(expander(row, is_open, move |_, cx| {
         let _ = view.update(cx, |this, cx| {
@@ -507,7 +508,7 @@ impl ActivityView {
                     cx,
                   ))),
               )
-              .children(cells(&[period], false)),
+              .children(cells(&[period], false, cx)),
           )
           // As wide as the window shows, where the table itself can be wider.
           .children(graphs.map(|graphs| {

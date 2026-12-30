@@ -1,7 +1,10 @@
 //! Which stretch of recorded history is on screen, and the data for it.
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use gpui::App;
 use serde::{Deserialize, Serialize};
+
+use crate::i18n::message;
 
 /// The archive writes one row per minute, so nothing is finer than that.
 const MINUTE_MS: i64 = 60_000;
@@ -72,7 +75,26 @@ impl Period {
     std::time::Duration::from_secs((self.minutes().1 * 60).clamp(60, 300) as u64)
   }
 
-  pub fn label(self) -> &'static str {
+  /// How it is called on the screen.
+  pub fn name(self, cx: &App) -> String {
+    match self {
+      Self::TenMinutes => message::duration_minutes(cx, 10),
+      Self::HalfHour => message::duration_minutes(cx, 30),
+      Self::Hour => message::period_hours(cx, 1),
+      Self::ThreeHours => message::period_hours(cx, 3),
+      Self::SixHours => message::period_hours(cx, 6),
+      Self::HalfDay => message::period_hours(cx, 12),
+      Self::Day => message::period_hours(cx, 24),
+      Self::Week => message::period_days(cx, 7),
+      Self::TwoWeeks => message::period_days(cx, 14),
+      Self::Month => message::period_days(cx, 30),
+      Self::Quarter => message::period_days(cx, 90),
+      Self::Year => message::period_years(cx, 1),
+    }
+  }
+
+  /// The name that the settings of 1.x use.
+  pub fn key(self) -> &'static str {
     match self {
       Self::TenMinutes => "10m",
       Self::HalfHour => "30m",

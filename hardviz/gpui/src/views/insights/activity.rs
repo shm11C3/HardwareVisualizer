@@ -331,7 +331,8 @@ impl ActivityView {
   fn reach_choice(&self, cx: &mut Context<Self>) -> Div {
     let reach = ViewState::get(cx).activity_reach;
     let selected = Reach::ALL.iter().position(|other| *other == reach);
-    let labels = Reach::ALL.map(|reach| format!("{}d", reach.length().num_days()).into());
+    let labels =
+      Reach::ALL.map(|reach| message::period_days(cx, reach.length().num_days()).into());
     div().flex().flex_none().child(segmented(
       "activity-reach",
       labels,
@@ -751,7 +752,7 @@ fn activity_card(
     Driver::Cpu => (Icon::Cpu, Text::MainlyCpu),
     Driver::Gpu => (Icon::GraphicsCard, Text::MainlyGpu),
   };
-  let duration = format::duration(i64::from(period.high_load_minutes) * 60);
+  let duration = format::duration(i64::from(period.high_load_minutes) * 60, cx);
   let title = div()
     .flex()
     .justify_between()

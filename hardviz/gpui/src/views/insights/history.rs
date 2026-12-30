@@ -376,7 +376,7 @@ impl HistoryView {
       .gap_3()
       .child(segmented(
         "period",
-        Period::ALL.map(|period| period.label().into()),
+        Period::ALL.map(|period| period.name(cx).into()),
         selected,
         cx.listener(|this, index: &usize, _, cx| {
           if let Some(period) = Period::ALL.get(*index) {

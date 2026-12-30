@@ -115,14 +115,15 @@ impl Column {
     let gpu = usage.gpu.as_ref();
     match self {
       Self::Name => String::new(),
-      Self::CpuUse => minutes(usage.cpu_minutes),
-      Self::GpuUse => {
-        gpu.map_or_else(|| format::MISSING.into(), |gpu| minutes(gpu.gpu_minutes))
-      }
+      Self::CpuUse => minutes(usage.cpu_minutes, cx),
+      Self::GpuUse => gpu.map_or_else(
+        || format::MISSING.into(),
+        |gpu| minutes(gpu.gpu_minutes, cx),
+      ),
       Self::AvgCpu => format::percent(Some(usage.avg_cpu_usage as f32)),
       Self::AvgGpu => format::percent(gpu.map(|gpu| gpu.avg_usage as f32)),
       Self::Memory => format::mebibytes((usage.avg_memory_kib / 1024.) as f32),
-      Self::Recorded => minutes(usage.recorded_minutes.into()),
+      Self::Recorded => minutes(usage.recorded_minutes.into(), cx),
       Self::LastSeen => {
         let date = Settings::get(cx).language().short_date_pattern();
         let time = usage.last_seen.with_timezone(&Local);
@@ -132,8 +133,8 @@ impl Column {
   }
 }
 
-fn minutes(minutes: f64) -> String {
-  format::duration((minutes * 60.).round() as i64)
+fn minutes(minutes: f64, cx: &App) -> String {
+  format::duration((minutes * 60.).round() as i64, cx)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

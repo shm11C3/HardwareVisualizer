@@ -116,7 +116,7 @@ impl CoolingView {
       .unwrap_or(0);
     div().flex().child(segmented(
       "cooling-period",
-      CoolingPeriod::ALL.map(|period| period.period().label().into()),
+      CoolingPeriod::ALL.map(|period| period.period().name(cx).into()),
       selected,
       cx.listener(|this, index: &usize, _, cx| {
         if let Some(period) = CoolingPeriod::ALL.get(*index) {
