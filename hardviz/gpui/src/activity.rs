@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, Timelike, Utc};
 use hardviz_persistence::workload_period::{
   GpuSummary, MAX_GAP_MINUTES, MIN_HIGH_LOAD_MINUTES,
   PROCESS_GPU_HEAVY_THRESHOLD_PERCENT, PROCESS_GPU_THRESHOLD_PERCENT, WorkloadPeriod,
@@ -155,6 +155,52 @@ impl Day {
   }
 }
 
+/// The whole local hours that hold every activity of a day, so that short ones
+/// are wide enough to see. They reach past midnight when an activity does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hours {
+  start: DateTime<Utc>,
+  count: i64,
+}
+
+impl Hours {
+  pub fn around(periods: &[WorkloadPeriod]) -> Self {
+    let start = periods.iter().map(|period| period.start).min();
+    let start = start.unwrap_or_default();
+    let local = start.with_timezone(&Local);
+    let into_hour = Duration::seconds((local.minute() * 60 + local.second()).into());
+    let start = start - into_hour;
+    let end = periods.iter().map(|period| period.end).max();
+    let seconds = (end.unwrap_or(start) - start).num_seconds().max(1) as u64;
+    Self {
+      start,
+      count: seconds.div_ceil(3_600) as i64,
+    }
+  }
+
+  /// In buckets that are narrow enough for a small chart.
+  pub fn range(self) -> Range {
+    let (start, end) = (self.start, self.start + Duration::hours(self.count));
+    Selection::Fixed { start, end }.resolve(end)
+  }
+
+  /// Where `time` is, from 0 at the start to 1 at the end.
+  pub fn share(self, time: DateTime<Utc>) -> f32 {
+    let seconds = (time - self.start).num_seconds() as f32;
+    (seconds / (self.count * 3_600) as f32).clamp(0., 1.)
+  }
+
+  /// The hours to label, few enough to stay readable.
+  pub fn ticks(self) -> Vec<DateTime<Utc>> {
+    let steps = [1, 2, 3, 6, 12, 24];
+    let fits = |step: &i64| self.count / step < 8;
+    let step = steps.into_iter().find(fits).unwrap_or(self.count);
+    (0..=self.count / step)
+      .map(|index| self.start + Duration::hours(index * step))
+      .collect()
+  }
+}
+
 /// The latest day first.
 pub fn by_day(periods: Vec<WorkloadPeriod>) -> Vec<Day> {
   let mut days = BTreeMap::<NaiveDate, Vec<WorkloadPeriod>>::new();
@@ -290,6 +336,28 @@ mod tests {
     // It belongs to the day it started on, also when it ends on the next.
     assert_eq!(days[0].periods[0].start, at(2, 23));
     assert_eq!(days[0].names(), ["a", "b"]);
+  }
+
+  #[test]
+  fn a_timeline_covers_whole_hours() {
+    let at = |day, hour, minute| {
+      let time = Local.with_ymd_and_hms(2026, 6, day, hour, minute, 0);
+      time.unwrap().with_timezone(&Utc)
+    };
+    let lasting = |start, end| WorkloadPeriod {
+      end,
+      ..period("app", start)
+    };
+    let short = Hours::around(&[lasting(at(1, 9, 40), at(1, 10, 0))]);
+    assert_eq!(short.ticks(), [at(1, 9, 0), at(1, 10, 0)]);
+    assert_eq!(short.share(at(1, 9, 30)), 0.5);
+
+    let late = lasting(at(1, 22, 5), at(2, 1, 20));
+    let long = Hours::around(&[late, lasting(at(1, 9, 40), at(1, 10, 0))]);
+    let range = long.range();
+    assert_eq!((range.start, range.end), (at(1, 9, 0), at(2, 2, 0)));
+    let hours = long.ticks().len();
+    assert_eq!((long.ticks()[1], hours), (at(1, 12, 0), 6));
   }
 
   #[test]

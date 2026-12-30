@@ -8,6 +8,7 @@ mod cooling;
 mod hardware_change;
 mod history;
 mod range_form;
+mod timeline;
 
 use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};

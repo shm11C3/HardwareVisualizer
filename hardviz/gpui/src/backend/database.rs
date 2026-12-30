@@ -18,6 +18,7 @@ use hardviz_persistence::database::{
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
 use hardviz_persistence::{
+  archive_data::ProcessExecutable,
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
@@ -371,6 +372,12 @@ pub async fn workload_periods(
   let text = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
   let periods = workload_period::workload_periods(text(start), text(end), threads);
   native(periods.await.map_err(|e| e.to_string())?)
+}
+
+/// Where the program behind each recorded process name is.
+pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
+  let executables = dispatch::process_executables::select_all().await;
+  native(executables.map_err(|e| e.to_string())?)
 }
 
 pub async fn cooling() -> Result<Cooling, String> {

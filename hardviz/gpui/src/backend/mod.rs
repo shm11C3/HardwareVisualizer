@@ -19,6 +19,7 @@ pub use old_copy::OldCopy;
 pub use sensors::{Sensors, SetupEnd};
 
 use std::{
+  collections::HashMap,
   path::Path,
   sync::{
     Arc,
@@ -38,6 +39,7 @@ use hardviz_core::{
       ProcessInfo, StorageHealthRecord, StorageInfo,
     },
   },
+  platform::process_executable::IconPixels,
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
@@ -458,6 +460,11 @@ impl Backend {
       demo::workload_periods(start, end)
     )
     .stop_when_dropped()
+  }
+
+  /// The icons of the apps that have one. The generated apps have none.
+  pub fn app_icons(&self, names: Vec<String>) -> Fetch<HashMap<String, IconPixels>> {
+    fetch!(self, |machine| machine.app_icons(names), HashMap::new())
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
