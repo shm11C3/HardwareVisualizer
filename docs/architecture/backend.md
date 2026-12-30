@@ -743,9 +743,10 @@ before it and the time of that start, which is when recording with the new part
 began. It is then suggested in Cooling Insight until the user records or
 dismisses it. The first start only stores the names, a part that could not be
 read is skipped, and a part that returns to its former name withdraws the
-suggestion. The GPU is not compared: it is no part of a Hardware Change, and an
-adapter can be missing for reasons other than a replacement. Serial numbers are
-not stored.
+suggestion. While one waits, a further part only replaces the new name, and one
+that the user recorded by hand is settled at the next start. The GPU is not
+compared: it is no part of a Hardware Change, and an adapter can be missing for
+reasons other than a replacement. Serial numbers are not stored.
 
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean

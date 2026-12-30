@@ -56,10 +56,20 @@ impl DetectedChange {
 
 /// Compares the parts with what they were the last time. The first time there is
 /// nothing to compare with.
+///
+/// A change that was recorded by hand is settled first. Otherwise a later return
+/// to the former part, a change of its own, would only withdraw it.
 pub async fn observe(
   parts: Vec<ReportedPart>,
   now: NaiveDateTime,
 ) -> Result<NativeOnly<()>, DispatchError> {
+  if let NativeOnly::Available(changes) = hardware_change::list().await?
+    && let NativeOnly::Available(detected) = dispatch::detected_hardware::list().await?
+  {
+    for change in detected.iter().filter(|c| c.is_recorded_in(&changes)) {
+      dismiss(change.moment).await?;
+    }
+  }
   dispatch::detected_hardware::observe(parts, now).await
 }
 

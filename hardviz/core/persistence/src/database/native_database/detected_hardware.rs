@@ -31,6 +31,8 @@ fn decode_error(what: &str) -> NativeDatabaseError {
 
 /// Store the names that are new. A name that differs from the stored one is
 /// noticed at `now`, and one that returns to what it was is no change any more.
+/// While a change waits, a further part only replaces the new name: the PC still
+/// differs from the last known configuration since the first of them.
 pub async fn observe(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -45,21 +47,24 @@ pub async fn observe(
           transaction.check_cancelled()?;
           let key = part.part.key();
           let name = part.name.as_str();
-          let stored: Option<(String, Option<String>)> = transaction
+          type Stored = (String, Option<String>, Option<String>);
+          let stored: Option<Stored> = transaction
             .connection()
             .query_row(
-              "SELECT name, previous FROM detected_hardware WHERE part = ?",
+              "SELECT name, previous, detected_at FROM detected_hardware \
+               WHERE part = ?",
               params![key],
-              |row| Ok((row.get(0)?, row.get(1)?)),
+              |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|error| {
               NativeDatabaseError::duckdb("read a detected hardware row", error)
             })?;
           let (previous, detected_at) = match stored {
-            Some((stored, _)) if stored == name => continue,
-            Some((_, Some(previous))) if previous == name => (None, None),
-            Some((stored, _)) => (Some(stored), Some(now.as_str())),
+            Some((stored, ..)) if stored == name => continue,
+            Some((_, Some(previous), _)) if previous == name => (None, None),
+            Some((_, Some(previous), since)) => (Some(previous), since),
+            Some((stored, None, _)) => (Some(stored), Some(now.clone())),
             None => (None, None),
           };
           transaction
@@ -255,6 +260,16 @@ mod tests {
       moment: at("2026-12-03T18:20:00"),
       parts: vec![replaced(Cpu, "A", "B")],
     };
+    assert_eq!(waiting().await, std::slice::from_ref(&cpu));
+
+    // Trying a third one meanwhile keeps the change that waits.
+    start("2026-12-05T10:00:00", &[(Cpu, "C")]).await.unwrap();
+    let third = DetectedChange {
+      moment: cpu.moment,
+      parts: vec![replaced(Cpu, "A", "C")],
+    };
+    assert_eq!(waiting().await, [third]);
+    start("2026-12-05T11:00:00", &[(Cpu, "B")]).await.unwrap();
     assert_eq!(waiting().await, std::slice::from_ref(&cpu));
 
     // Dismissing one leaves the other, and it does not come back.

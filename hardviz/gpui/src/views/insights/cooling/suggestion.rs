@@ -2,7 +2,7 @@
 //! until the user saves it.
 
 use chrono::NaiveDateTime;
-use gpui::{App, Context, Div, ParentElement, Styled, div, px};
+use gpui::{App, Context, Div, ParentElement, SharedString, Styled, div, px};
 use gpui_component::{
   Sizable,
   button::{Button, ButtonVariants},
@@ -58,7 +58,8 @@ impl CoolingView {
     let parts: Vec<_> = parts.collect();
     let hue = Palette::get(cx).primary;
     let text = message::change_detected(cx, when(&draft, cx));
-    let review = Button::new("review-detected")
+    let id = |name| SharedString::from(format!("{name}-{moment}"));
+    let review = Button::new(id("review-detected"))
       .primary()
       .small()
       .label(t(cx, Text::ChangeDetectedReview))
@@ -70,7 +71,7 @@ impl CoolingView {
         let subject = Subject::Suggested(draft.clone());
         hardware_change::open(changes.clone(), subject, on_saved, window, cx);
       });
-    let dismiss = Button::new("dismiss-detected")
+    let dismiss = Button::new(id("dismiss-detected"))
       .outline()
       .small()
       .label(t(cx, Text::ChangeDetectedDismiss))
