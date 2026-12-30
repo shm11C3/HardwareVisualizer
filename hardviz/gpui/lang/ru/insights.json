@@ -91,5 +91,9 @@
   "checkAirflow": "Обдув корпуса",
   "checkFanCurve": "Недавние изменения вентиляторов или их кривых",
   "checkThermalPaste": "Состояние термопасты и кулера (после долгой работы)",
+  "recorded": "Записано",
+  "recordedDayShare": "Записанная доля суток",
+  "minimumToMaximum": "Мин – макс",
+  "notRecorded": "Нет записи",
   "noTemperatureInPeriod": "За этот период нет записей температуры CPU."
 }

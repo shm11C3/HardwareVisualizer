@@ -33,6 +33,8 @@ pub struct Series {
   pub band: Vec<Option<(f32, f32)>>,
   /// Fill down to the axis.
   pub area: bool,
+  /// For a level to compare with, not a reading.
+  pub dashed: bool,
 }
 
 impl Series {
@@ -42,11 +44,17 @@ impl Series {
       points,
       band: Vec::new(),
       area: false,
+      dashed: false,
     }
   }
 
   pub fn filled(mut self, is_filled: bool) -> Self {
     self.area = is_filled;
+    self
+  }
+
+  pub fn dashed(mut self) -> Self {
+    self.dashed = true;
     self
   }
 
@@ -86,6 +94,28 @@ pub struct Axis {
 }
 
 impl Axis {
+  /// Follows the values, so that a few degrees show as a slope. The ends and the
+  /// middle are whole numbers.
+  pub fn around(
+    values: impl IntoIterator<Item = f32>,
+    label: impl Fn(f32) -> String,
+  ) -> Self {
+    let (minimum, maximum) = values
+      .into_iter()
+      .map(|value| (value, value))
+      .reduce(|(low, high), (value, _)| (low.min(value), high.max(value)))
+      .unwrap_or((0., 10.));
+    let minimum = (minimum / 10.).floor() * 10.;
+    let maximum = (maximum / 10.).ceil().max(minimum / 10. + 1.) * 10.;
+    let ticks = [minimum, (minimum + maximum) / 2., maximum]
+      .map(|value| (value, SharedString::from(label(value))));
+    Self {
+      minimum,
+      maximum,
+      ticks: ticks.to_vec(),
+    }
+  }
+
   pub fn percent() -> Self {
     Self::from_zero(100., |value| format!("{value:.0}%"))
   }
@@ -511,7 +541,10 @@ fn paint_series(
         window.paint_path(path, series.color.opacity(AREA_OPACITY));
       }
     }
-    let mut line = PathBuilder::stroke(px(2.));
+    let mut line = PathBuilder::stroke(px(if series.dashed { 1.5 } else { 2. }));
+    if series.dashed {
+      line = line.dash_array(&[px(6.), px(4.)]);
+    }
     line.move_to(points[0]);
     trace(&mut line, &points, style);
     if let Ok(path) = line.build() {
