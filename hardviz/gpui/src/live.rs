@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{Context, EventEmitter, Task};
 use hardviz_core::models::{
-  GpuMetric, MetricsSnapshot,
+  GpuClockLimits, GpuMetric, MetricsSnapshot,
   hardware::{
     GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, StorageInfo,
   },
@@ -99,11 +99,23 @@ pub struct Gpu {
 }
 
 impl Gpu {
-  /// `true` while the adapter answers. Until it is dropped, a silent adapter
-  /// keeps its last values and says so.
+  /// `true` while the adapter reports something. Until it is dropped, an adapter
+  /// that went silent keeps its last values and says so.
   pub fn is_live(&self) -> bool {
-    self.missed == 0
+    self.missed == 0 && has_reading(&self.latest)
   }
+}
+
+/// An adapter can be listed by its driver and report nothing else.
+fn has_reading(gpu: &GpuMetric) -> bool {
+  gpu.gpu_usage.is_some()
+    || gpu.gpu_temperature.is_some()
+    || gpu.gpu_cooler_level.is_some()
+    || gpu.gpu_dedicated_memory_usage_kb.is_some()
+    || gpu.gpu_clocks.core_mhz.is_some()
+    || gpu.gpu_clocks.memory_mhz.is_some()
+    // That nothing limits the clocks is an answer too.
+    || matches!(gpu.gpu_clock_limits, GpuClockLimits::Reported(_))
 }
 
 /// A one-off read: running, done, or failed. Failure is a state of its own so
@@ -233,7 +245,7 @@ impl Live {
     self.latest = Some(snapshot);
   }
 
-  /// The chosen adapter, else the first one that reports usage.
+  /// The chosen adapter, else the first one that reports usage or anything else.
   pub fn gpu(&self) -> Option<&Gpu> {
     let chosen = self
       .selected_gpu
@@ -241,7 +253,21 @@ impl Live {
       .and_then(|id| self.gpus.iter().find(|gpu| gpu.latest.gpu_id == *id));
     chosen
       .or_else(|| self.gpus.iter().find(|g| g.latest.gpu_usage.is_some()))
+      .or_else(|| self.gpus.iter().find(|g| has_reading(&g.latest)))
       .or_else(|| self.gpus.first())
+  }
+
+  /// Tells cards of the same name apart. `None` when the name is enough.
+  pub fn gpu_number(&self, index: usize) -> Option<usize> {
+    let name = &self.gpus.get(index)?.latest.gpu_name;
+    let mut same = self
+      .gpus
+      .iter()
+      .enumerate()
+      .filter(|(_, gpu)| gpu.latest.gpu_name == *name)
+      .map(|(index, _)| index);
+    let number = same.clone().position(|other| other == index)? + 1;
+    (same.nth(1).is_some()).then_some(number)
   }
 
   pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
@@ -568,12 +594,37 @@ mod tests {
   }
 
   #[test]
+  fn only_cards_of_the_same_name_are_numbered() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![
+      gpu("a", None),
+      gpu("b", None),
+      gpu("c", None),
+    ]));
+    live.gpus[0].latest.gpu_name = "twin".into();
+    live.gpus[2].latest.gpu_name = "twin".into();
+    let numbers = [0, 1, 2, 3].map(|index| live.gpu_number(index));
+    assert_eq!(numbers, [Some(1), None, Some(2), None]);
+  }
+
+  #[test]
+  fn any_reading_makes_an_adapter_live() {
+    let mut metric = gpu("a", None);
+    assert!(!has_reading(&metric));
+    metric.gpu_clock_limits = GpuClockLimits::Unsupported;
+    assert!(!has_reading(&metric));
+    metric.gpu_clock_limits = GpuClockLimits::Reported(Vec::new());
+    assert!(has_reading(&metric));
+  }
+
+  #[test]
   fn the_first_adapter_with_a_reading_is_chosen_until_the_user_picks() {
     let mut live = Live::empty();
     live.apply(snapshot(vec![gpu("silent", None), gpu("busy", Some(5.))]));
     assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");
     live.selected_gpu = Some("silent".into());
     assert_eq!(live.gpu().unwrap().latest.gpu_id, "silent");
+    assert!(!live.gpu().unwrap().is_live());
     // A picked adapter that went away does not leave the card empty.
     live.selected_gpu = Some("gone".into());
     assert_eq!(live.gpu().unwrap().latest.gpu_id, "busy");

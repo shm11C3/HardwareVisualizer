@@ -15,6 +15,13 @@
   "pawnIoMissing": "Motherboard sensors need PawnIO.",
   "noGpu": "No GPU is reporting readings.",
   "gpuStale": "This adapter is not reporting live readings.",
+  "gpuCoreClock": "core {{megahertz}} MHz",
+  "gpuMemoryClock": "memory {{megahertz}} MHz",
+  "gpuClocksUnsupported": "clocks not supported",
+  "gpuClockLimit": "clock limit: {{reasons}}",
+  "limitedByPower": "power limit",
+  "limitedByTemperature": "temperature limit",
+  "limitedByHardware": "hardware slowdown",
   "estimatedTemperature": "Estimated from an ACPI thermal zone",
   "fanLevel": "fan {{level}}%",
   "secondsAgo": "{{seconds}} s ago"

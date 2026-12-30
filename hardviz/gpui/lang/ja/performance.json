@@ -15,6 +15,13 @@
   "pawnIoMissing": "マザーボードセンサーの取得には PawnIO が必要です。",
   "noGpu": "値を取得できる GPU がありません。",
   "gpuStale": "このアダプターは現在値を報告していません。",
+  "gpuCoreClock": "コア {{megahertz}} MHz",
+  "gpuMemoryClock": "メモリ {{megahertz}} MHz",
+  "gpuClocksUnsupported": "クロック非対応",
+  "gpuClockLimit": "クロック制限: {{reasons}}",
+  "limitedByPower": "電力上限",
+  "limitedByTemperature": "温度上限",
+  "limitedByHardware": "ハードウェアによる減速",
   "estimatedTemperature": "ACPI サーマルゾーンからの推定値",
   "fanLevel": "ファン {{level}}%",
   "secondsAgo": "{{seconds}} 秒前"

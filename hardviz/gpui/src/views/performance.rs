@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
   AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement,
-  Render, Role, SharedString, StyleRefinement, Styled, Task, Window, div, prelude::*, px,
-  relative,
+  Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
+  prelude::*, px, relative,
 };
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
-  FanSpeedStatus, MetricsSnapshot, MotherboardNotAnswered, ProviderAttemptOutcome,
+  FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot,
+  MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
 };
 
 use super::process_table::{Kind, ProcessTable, Row};
@@ -165,6 +166,7 @@ impl Performance {
         points: live.cpu.points(),
         span: span(live, cx),
         facts,
+        limit: None,
         note: (cfg!(windows) && estimated).then_some(Text::EstimatedTemperature),
       },
       None,
@@ -209,6 +211,7 @@ impl Performance {
         points: live.memory.points(),
         span: span(live, cx),
         facts,
+        limit: None,
         note: None,
       },
       amount,
@@ -236,6 +239,7 @@ impl Performance {
         points: gpu.usage.points(),
         span: span(live, cx),
         facts: self.gpu_facts(gpu, cx),
+        limit: clock_limit(&gpu.latest, cx),
         note: (!gpu.is_live()).then_some(Text::GpuStale),
       },
       Some(self.gpu_choice(live, gpu, cx)),
@@ -245,8 +249,15 @@ impl Performance {
 
   fn gpu_facts(&self, gpu: &Gpu, cx: &App) -> Vec<String> {
     let mut facts = Vec::new();
-    if let Some(megahertz) = gpu.latest.gpu_clocks.core_mhz {
-      facts.push(format!("{megahertz} MHz"));
+    let clocks = &gpu.latest.gpu_clocks;
+    if let Some(megahertz) = clocks.core_mhz {
+      facts.push(message::gpu_core_clock(cx, megahertz));
+    }
+    if let Some(megahertz) = clocks.memory_mhz {
+      facts.push(message::gpu_memory_clock(cx, megahertz));
+    }
+    if clocks.support == SensorSupport::Unsupported {
+      facts.push(t(cx, Text::GpuClocksUnsupported).to_owned());
     }
     if let Some(kib) = gpu.latest.gpu_dedicated_memory_usage_kb {
       let used = kib / (1024. * 1024.);
@@ -270,23 +281,36 @@ impl Performance {
       return note(name, cx).truncate().into_any_element();
     }
     div()
+      .id("gpus")
+      .role(Role::RadioGroup)
+      .aria_label("GPU")
       .flex()
       .gap_1()
       .min_w_0()
       .children(live.gpus.iter().enumerate().map(|(index, gpu)| {
         let id = gpu.latest.gpu_id.clone();
         let active = id == current.latest.gpu_id;
-        let name = SharedString::from(gpu.latest.gpu_name.clone());
+        let number = live.gpu_number(index);
+        let name = SharedString::from(match number {
+          Some(number) => format!("{} #{number}", gpu.latest.gpu_name),
+          None => gpu.latest.gpu_name.clone(),
+        });
         let label = format::short_gpu_name(&gpu.latest.gpu_name).to_owned();
         let live = self.live.clone();
         div()
           .id(("gpu", index))
           .role(Role::RadioButton)
           .aria_label(name.clone())
-          .aria_selected(active)
+          .aria_toggled(if active {
+            Toggled::True
+          } else {
+            Toggled::False
+          })
           .tab_index(0)
+          .flex()
+          .gap_1()
+          .min_w_0()
           .max_w(px(120.))
-          .truncate()
           .px_2()
           .py(px(2.))
           .rounded(px(12.))
@@ -309,7 +333,9 @@ impl Performance {
           .on_click(move |_, _, cx| {
             live.update(cx, |live, cx| live.select_gpu(id.clone(), cx));
           })
-          .child(label)
+          .child(div().min_w_0().truncate().child(label))
+          // Outside the name, so that a narrow card does not cut it off.
+          .children(number.map(|number| div().flex_none().child(format!("#{number}"))))
       }))
       .into_any_element()
   }
@@ -468,6 +494,29 @@ impl Performance {
   }
 }
 
+/// The reasons worth a line. The driver also reports some that say nothing about a
+/// problem: a GeForce RTX 5080 reports a reliability limit while nearly idle.
+fn clock_limit(gpu: &GpuMetric, cx: &App) -> Option<String> {
+  let GpuClockLimits::Reported(reasons) = &gpu.gpu_clock_limits else {
+    return None;
+  };
+  let names: Vec<_> = reasons
+    .iter()
+    .filter_map(|reason| match reason {
+      GpuClockLimitReason::PowerLimit => Some(Text::LimitedByPower),
+      GpuClockLimitReason::Thermal => Some(Text::LimitedByTemperature),
+      GpuClockLimitReason::HardwareSlowdown => Some(Text::LimitedByHardware),
+      _ => None,
+    })
+    .map(|name| t(cx, name))
+    .collect();
+  Some(if names.is_empty() {
+    String::new()
+  } else {
+    message::gpu_clock_limit(cx, names.join(", "))
+  })
+}
+
 struct Instrument {
   id: &'static str,
   gauge: f32,
@@ -479,6 +528,9 @@ struct Instrument {
   points: Vec<Option<f32>>,
   span: Span,
   facts: Vec<String>,
+  /// Has a line of its own, empty while there is nothing to say: what holds the
+  /// clocks down can change every second, and the screen below must not move.
+  limit: Option<String>,
   note: Option<Text>,
 }
 
@@ -536,20 +588,26 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
         points: data.points,
         span: data.span,
       }))
-      .child(
-        div()
-          .font_family("Consolas")
-          .flex()
-          .flex_wrap()
-          .gap_x_3()
-          .min_h(px(16.))
-          .text_size(px(11.))
-          .line_height(px(16.))
-          .text_color(palette.muted_foreground)
-          .children(data.facts),
+      .child(facts_line(cx).children(data.facts))
+      .children(
+        data
+          .limit
+          .map(|limit| facts_line(cx).child(div().w_full().child(limit))),
       )
       .children(data.note.map(|text| note(t(cx, text), cx))),
   )
+}
+
+fn facts_line(cx: &App) -> Div {
+  div()
+    .font_family("Consolas")
+    .flex()
+    .flex_wrap()
+    .gap_x_3()
+    .min_h(px(16.))
+    .text_size(px(11.))
+    .line_height(px(16.))
+    .text_color(Palette::get(cx).muted_foreground)
 }
 
 fn cores(snapshot: &MetricsSnapshot, width: f32, cx: &App) -> Div {
@@ -716,8 +774,14 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
       )
     }),
   ];
-  div().flex().flex_col().size_full().px_4().py_2().children(
-    rows.into_iter().flatten().enumerate().map(
+  let is_silent = gpu.is_some_and(|gpu| !gpu.is_live());
+  div()
+    .flex()
+    .flex_col()
+    .size_full()
+    .px_4()
+    .py_2()
+    .children(rows.into_iter().flatten().enumerate().map(
       |(index, (name, hue, usage, temperature, points))| {
         div()
           .flex()
@@ -776,8 +840,8 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
               }),
           )
       },
-    ),
-  )
+    ))
+    .children(is_silent.then(|| note(t(cx, Text::GpuStale), cx).flex_none()))
 }
 
 fn loading(cx: &App) -> Div {
