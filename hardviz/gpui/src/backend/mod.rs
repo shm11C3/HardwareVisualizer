@@ -80,6 +80,15 @@ pub struct CpuTemperatures {
 }
 
 impl CpuTemperatures {
+  pub fn has_reading(&self) -> bool {
+    let mut cores = self.cores.iter();
+    cores.any(|core| core.temperature_celsius.is_some())
+      || self
+        .ccds
+        .iter()
+        .any(|ccd| ccd.temperature_celsius.is_some())
+  }
+
   /// Keeps the list of what is measured.
   pub fn forget_readings(&mut self) {
     for core in &mut self.cores {

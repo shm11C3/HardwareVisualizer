@@ -195,15 +195,21 @@ impl Sensors {
 
   fn cpu(&self, snapshot: &MetricsSnapshot, cx: &Context<Self>) -> Option<Div> {
     let CpuTemperatures { cores, ccds } = &self.cpu;
-    let is_empty = cores.is_empty() && ccds.is_empty() && !self.is_cpu_failed;
+    let outcome = snapshot.optional_sensor_providers.cpu_package_temperature;
+    let missing = if self.cpu.has_reading() {
+      None
+    } else {
+      missing_cpu_reason(self.is_cpu_failed, outcome)
+    };
+    let is_empty = cores.is_empty() && ccds.is_empty() && missing.is_none();
     // Nothing is read while it is folded, so it cannot turn out empty then.
     if is_empty && !Group::Cpu.is_folded(cx) {
       return None;
     }
     let unit = Settings::get(cx).values().temperature_unit;
     let body = || {
-      if self.is_cpu_failed {
-        return vec![note(t(cx, missing_cpu_reason(snapshot)), cx).into_any_element()];
+      if let Some(reason) = missing {
+        return vec![note(t(cx, reason), cx).into_any_element()];
       }
       let first_group = cores.first().map(|core| core.processor_group);
       let has_groups = cores
@@ -320,15 +326,20 @@ fn fan_speed(fan: &MotherboardFanSpeed, cx: &App) -> SharedString {
   }
 }
 
-fn missing_cpu_reason(snapshot: &MetricsSnapshot) -> Text {
-  match snapshot.optional_sensor_providers.cpu_package_temperature {
+/// Why there is no reading. Without PawnIO the read succeeds and has none, so what
+/// the package temperature ran into decides.
+fn missing_cpu_reason(
+  is_failed: bool,
+  outcome: Option<ProviderAttemptOutcome<CpuTemperatureNotAnswered>>,
+) -> Option<Text> {
+  match outcome {
     Some(ProviderAttemptOutcome::NotAnswered(
       CpuTemperatureNotAnswered::ServiceUnavailable,
-    )) => Text::CpuSensorServiceMissing,
+    )) => Some(Text::CpuSensorServiceMissing),
     Some(ProviderAttemptOutcome::NotAnswered(
       CpuTemperatureNotAnswered::PawnIoUnavailable,
-    )) => Text::CpuPawnIoMissing,
-    _ => Text::CpuTemperaturesFailed,
+    )) => Some(Text::CpuPawnIoMissing),
+    _ => is_failed.then_some(Text::CpuTemperaturesFailed),
   }
 }
 
@@ -360,5 +371,23 @@ impl Render for Sensors {
       .children(self.cpu(&snapshot, cx))
       .children(self.thermal(&snapshot, cx))
       .child(self.motherboard(&snapshot, cx))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_missing_component_is_named_even_when_the_read_succeeds() {
+    let not_answered = |reason| Some(ProviderAttemptOutcome::NotAnswered(reason));
+    let pawn_io = not_answered(CpuTemperatureNotAnswered::PawnIoUnavailable);
+    let service = not_answered(CpuTemperatureNotAnswered::ServiceUnavailable);
+    let unsupported = not_answered(CpuTemperatureNotAnswered::UnsupportedCpu);
+    let reason = missing_cpu_reason;
+    assert_eq!(reason(false, pawn_io), Some(Text::CpuPawnIoMissing));
+    assert_eq!(reason(true, service), Some(Text::CpuSensorServiceMissing));
+    assert_eq!(reason(true, None), Some(Text::CpuTemperaturesFailed));
+    assert_eq!(reason(false, unsupported), None);
   }
 }
