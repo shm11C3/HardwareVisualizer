@@ -2,8 +2,8 @@
 
 use gpui::{
   App, Context, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-  ParentElement, Render, Role, Styled, Window, WindowVisibility, actions, canvas, div,
-  prelude::*, px,
+  KeyDownEvent, ParentElement, Render, Role, Styled, Window, WindowVisibility, actions,
+  canvas, div, prelude::*, px,
 };
 use gpui_component::{
   Sizable,
@@ -486,6 +486,13 @@ impl Render for Shell {
       }))
       .on_action(cx.listener(|this, _: &ShowSensorSettings, window, cx| {
         this.show_sensor_settings(window, cx)
+      }))
+      .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+        if event.keystroke.key == "escape" {
+          this
+            .performance
+            .update(cx, |view, cx| view.leave_enlarged(window, cx));
+        }
       }))
       .relative()
       .size_full()

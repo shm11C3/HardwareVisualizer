@@ -1,4 +1,4 @@
-use gpui::TestAppContext;
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point};
 use tempfile::tempdir;
 
 use super::*;
@@ -171,6 +171,78 @@ fn a_network_adapter_is_listed_with_its_address_and_speed(cx: &mut TestAppContex
   let mut app = Interface::open(cx);
   let name = "2.5GbE Controller, 192.0.2.10, 2.5 Gb/s";
   assert!(app.find("ListItem", name).is_some());
+}
+
+#[gpui::test]
+fn processes_are_added_up_by_app_and_the_choice_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  const BROWSER: &str = "browser.exe, 3 processes";
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  assert!(app.find("Row", BROWSER).is_none());
+  app.activate("Tab", "Apps");
+  app.focus("TextInput", "Search by name or PID");
+  app.type_text("browser");
+  assert_eq!(app.names("Row"), [BROWSER]);
+  assert!(!app.get("Row", BROWSER).is("expanded"));
+  app.activate("Row", BROWSER);
+  assert!(app.get("Row", BROWSER).is("expanded"));
+  assert_eq!(app.names("Row").len(), 4);
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Apps").is("selected"));
+  assert!(app.find("Row", BROWSER).is_some());
+}
+
+#[gpui::test]
+fn the_order_of_the_processes_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.activate("ColumnHeader", "Memory");
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("ColumnHeader", "Memory").is("selected"));
+}
+
+#[gpui::test]
+fn the_process_list_fills_the_window_until_escape(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Button", "Enlarge the process list");
+  assert_eq!(panels(&mut app), ["processes"]);
+  assert_eq!(app.names("Meter").len(), 0);
+  app.press("escape");
+  assert_eq!(panels(&mut app), ALL);
+
+  // The same with the button, which keeps the focus.
+  app.press("enter");
+  assert_eq!(panels(&mut app), ["processes"]);
+  app.activate("Button", "Back to all panels");
+  assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn escape_works_after_the_focused_row_was_scrolled_away(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_000.), px(520.)));
+  app.activate("Tab", "Apps");
+  app.activate("Button", "Enlarge the process list");
+  let rows = |app: &mut Interface| app.names("Row");
+  let first = rows(&mut app).into_iter().find(|name| !name.is_empty());
+  let first = first.unwrap();
+  app.activate("Row", &first);
+  app.window.simulate_event(ScrollEvent {
+    position: point(px(500.), px(400.)),
+    delta: ScrollDelta::Pixels(point(px(0.), px(-2_000.))),
+    ..Default::default()
+  });
+  app.settle();
+  assert!(!rows(&mut app).contains(&first));
+  app.press("escape");
+  assert_eq!(panels(&mut app), ALL);
 }
 
 #[gpui::test]

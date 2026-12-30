@@ -59,6 +59,8 @@ icons! {
   Wrench => "wrench";
   AppWindow => "app-window";
   Sliders => "sliders-horizontal";
+  Enlarge => "arrows-out";
+  Shrink => "arrows-in";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {
