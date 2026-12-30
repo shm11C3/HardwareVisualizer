@@ -99,8 +99,9 @@ no longer left out:
 - The application may suggest a change it can detect itself, such as another CPU. The
   suggestion starts no period and is never recorded without the user, because a record is
   the user's statement that the configuration changed.
-- Editing the time re-derives the baselines of the period the change starts, like moving
-  the change to another date does.
+- Editing the time of the latest change re-derives the baselines of the period it starts,
+  like moving the change to another date does. An earlier period keeps the baselines it
+  pinned: only the current period derives any, and a part of one day moves them little.
 
 ## Consequences
 

@@ -723,9 +723,10 @@ change, or left out when the time is not recorded. The period
 before the first change keeps the single-row `cooling_baseline` and
 `cooling_delta_baseline`; each later period pins its own row in
 `cooling_period_baseline` and `cooling_period_delta_baseline`, keyed by the
-change's date and written once like the single rows. Moving a change or
-editing its time deletes its rows in the same transaction, so its period
-re-derives from the new moment;
+change's date and written once like the single rows. Moving a change, or editing
+the time of the latest one, deletes its rows in the same transaction, so its
+period re-derives from the new moment. Editing the time of an earlier change
+keeps its rows, because only the current period derives baselines;
 deleting a change deletes its rows, and the period before takes over the
 present with the baselines it pinned. The retention cleanup exempts every
 period's pinned windows and every period's per-source first qualifying days.

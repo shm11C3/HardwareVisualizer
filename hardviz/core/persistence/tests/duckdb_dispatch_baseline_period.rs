@@ -327,6 +327,19 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   let corrected = load_cooling_baseline().await.unwrap();
   assert_eq!(established_temperature(&corrected), Some(32.0));
 
+  // --- Nothing would derive the baseline of an earlier period again, so it
+  // stays when the time is corrected after a later change. ---
+  let later = today - Duration::days(2);
+  hardware_change::record(cooler_change(later)).await.unwrap();
+  hardware_change::update(moved_to, timed(12)).await.unwrap();
+  let periods = baseline_period::load_period_baselines().await.unwrap();
+  let earlier = periods
+    .iter()
+    .find(|entry| entry.period == BaselinePeriod::AfterChange(moved_to))
+    .unwrap();
+  assert_eq!(earlier.baseline.unwrap().idle_temperature_avg, 32.0);
+  hardware_change::delete(later).await.unwrap();
+
   // --- The minutes of the change day outlive the Retention Period, those of
   // the days around it do not. ---
   let next_day = moved_to + Duration::days(1);
