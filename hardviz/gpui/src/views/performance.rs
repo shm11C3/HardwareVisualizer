@@ -11,13 +11,13 @@ use gpui::{
 };
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
-  FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot,
-  MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
+  GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
 };
 
 use super::live_graph::{LiveGraph, Shown};
 use super::per_core::PerCore;
 use super::process_table::{Kind, ProcessTable, Row};
+use super::sensors::Sensors;
 use crate::{
   format,
   i18n::{Text, message, t},
@@ -28,7 +28,7 @@ use crate::{
     chart::{Span, Sparkline},
     gauge::Gauge,
     icon::Icon,
-    layout::{columns, content_width, is_compact, is_narrow},
+    layout::{content_width, is_compact, is_narrow},
     parts::{
       CARD_PADDING, card, heading, note, numeric, pill, placeholder, screen_title,
       skeleton,
@@ -45,7 +45,6 @@ const GAUGE: f32 = 116.;
 const CARD_GAPS: f32 = 24.;
 /// Card width not available to its two gauges.
 const GAUGE_MARGINS: f32 = 40.;
-const SENSOR_WIDTH: f32 = 250.;
 const POWER_HEIGHT: f32 = 240.;
 /// Between two steps of the moving charts. A chart moves by less than 20 pixels
 /// per second, so more steps would not look smoother.
@@ -58,6 +57,7 @@ pub struct Performance {
   cores: Entity<PerCore>,
   usage: Entity<LiveGraph>,
   power: Entity<LiveGraph>,
+  sensors: Entity<Sensors>,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
@@ -84,6 +84,7 @@ impl Performance {
     let cores = cx.new(|_| PerCore::new(live.clone()));
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
+    let sensors = cx.new(|_| Sensors::new(live.clone()));
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
@@ -100,11 +101,16 @@ impl Performance {
       cores,
       usage,
       power,
+      sensors,
       motion: None,
     }
   }
 
-  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+  /// `compact` shows only the readings of the three cards.
+  pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
+    self
+      .sensors
+      .update(cx, |view, cx| view.set_visible(visible && !compact, cx));
     let moves = visible && !cx.reduce_motion();
     if self.motion.is_some() == moves {
       return;
@@ -513,79 +519,6 @@ pub fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
     )
 }
 
-fn sensors(snapshot: &MetricsSnapshot, width: f32, cx: &App) -> Div {
-  let palette = Palette::get(cx);
-  let unit = Settings::get(cx).values().temperature_unit;
-  let mut rows: Vec<(SharedString, SharedString)> = Vec::new();
-  rows.extend(snapshot.motherboard_temperatures.iter().map(|sensor| {
-    (
-      sensor.name.clone().into(),
-      format::temperature(Some(sensor.temperature), unit).into(),
-    )
-  }));
-  rows.extend(snapshot.motherboard_fan_speeds.iter().map(|fan| {
-    let value = match (fan.status, fan.rpm) {
-      (FanSpeedStatus::Active, Some(rpm)) => format!("{rpm} RPM"),
-      (FanSpeedStatus::Inactive, _) => t(cx, Text::FanStopped).into(),
-      (FanSpeedStatus::Invalid, _) => t(cx, Text::FanInvalid).into(),
-      (FanSpeedStatus::Active, None) => format::MISSING.into(),
-    };
-    (fan.name.clone().into(), value.into())
-  }));
-
-  let panel = card(cx).child(heading(
-    Icon::ThermometerLine,
-    color(metric::MOTHERBOARD),
-    t(cx, Text::Sensors),
-    cx,
-  ));
-  let missing = missing_sensor_reason(snapshot);
-  let is_empty = rows.is_empty();
-  panel
-    .child(
-      div()
-        .grid()
-        .grid_cols(columns(width, SENSOR_WIDTH))
-        .gap_x_6()
-        .mt_1()
-        .children(rows.into_iter().map(|(label, value)| {
-          div()
-            .flex()
-            .justify_between()
-            .gap_2()
-            .py(px(6.))
-            .border_b_1()
-            .border_color(palette.muted_foreground.opacity(0.2))
-            .text_size(px(13.))
-            .child(
-              div()
-                .truncate()
-                .text_color(palette.muted_foreground)
-                .child(label),
-            )
-            .child(numeric(value).flex_none())
-        })),
-    )
-    .children(
-      missing
-        .or(is_empty.then_some(Text::NoSensors))
-        .map(|reason| note(t(cx, reason), cx).mt_2()),
-    )
-}
-
-/// Why the motherboard has no readings, when the user can do something about it.
-fn missing_sensor_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
-  match snapshot.optional_sensor_providers.motherboard_sensors? {
-    ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::ServiceUnavailable) => {
-      Some(Text::SensorServiceMissing)
-    }
-    ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::PawnIoUnavailable) => {
-      Some(Text::PawnIoMissing)
-    }
-    _ => None,
-  }
-}
-
 fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
   let palette = Palette::get(cx);
   let unit = Settings::get(cx).values().temperature_unit;
@@ -720,6 +653,9 @@ impl Render for Performance {
       table.set_width(processes - 2. * CARD_PADDING);
     });
     self.cores.update(cx, |cores, _| cores.set_width(width));
+    self
+      .sensors
+      .update(cx, |sensors, _| sensors.set_width(width));
 
     let graph = div().child(self.usage.clone());
     let live = self.live.read(cx);
@@ -766,7 +702,7 @@ impl Render for Performance {
             .child(self.power.clone()),
         )
       })
-      .child(sensors(&snapshot, width, cx).flex_none())
+      .child(div().flex_none().child(self.sensors.clone()))
       .overflow_y_scrollbar()
       .into_any_element()
   }

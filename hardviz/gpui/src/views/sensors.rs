@@ -1,0 +1,403 @@
+//! Temperatures and fans of the machine, in groups the user can fold away.
+
+use std::time::Duration;
+
+use gpui::{
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render, Role,
+  SharedString, Styled, Task, Window, div, prelude::*, px,
+};
+use hardviz_core::models::{
+  CpuTemperatureNotAnswered, FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed,
+  MotherboardNotAnswered, ProviderAttemptOutcome,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+  backend::{Backend, CpuTemperatures},
+  format,
+  i18n::{Text, message, t},
+  live::Live,
+  settings::{Settings, TemperatureUnit},
+  theme::{Palette, color, metric},
+  ui::{
+    icon::{Icon, icon},
+    layout::columns,
+    parts::{card, expander, heading, note, numeric, pill, skeleton},
+  },
+  view_state::ViewState,
+};
+
+const CPU_INTERVAL: Duration = Duration::from_secs(3);
+const ROW_WIDTH: f32 = 250.;
+/// Core and CCD names are short and there are many of them.
+const CORE_WIDTH: f32 = 170.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Group {
+  Cpu,
+  Thermal,
+  Motherboard,
+}
+
+impl Group {
+  fn id(self) -> &'static str {
+    match self {
+      Self::Cpu => "sensors-cpu",
+      Self::Thermal => "sensors-thermal",
+      Self::Motherboard => "sensors-motherboard",
+    }
+  }
+
+  fn title(self) -> Text {
+    match self {
+      Self::Cpu => Text::CpuTemperatures,
+      Self::Thermal => Text::ThermalSensors,
+      Self::Motherboard => Text::MotherboardSensors,
+    }
+  }
+
+  fn is_folded(self, cx: &App) -> bool {
+    ViewState::get(cx).folded_sensors.contains(&self)
+  }
+}
+
+pub struct Sensors {
+  live: Entity<Live>,
+  width: f32,
+  is_visible: bool,
+  /// `None` until the first answer.
+  cpu: Option<CpuTemperatures>,
+  is_cpu_failed: bool,
+  cpu_poll: Option<Task<()>>,
+}
+
+impl Sensors {
+  pub fn new(live: Entity<Live>) -> Self {
+    Self {
+      live,
+      width: 0.,
+      is_visible: false,
+      cpu: None,
+      is_cpu_failed: false,
+      cpu_poll: None,
+    }
+  }
+
+  pub fn set_width(&mut self, width: f32) {
+    self.width = width;
+  }
+
+  pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    self.is_visible = visible;
+    self.sync(cx);
+  }
+
+  /// Each of these reads costs a request to the sensor service, so they run only
+  /// while someone can see the result.
+  fn sync(&mut self, cx: &mut Context<Self>) {
+    if !self.is_visible || Group::Cpu.is_folded(cx) {
+      self.cpu_poll = None;
+      // The rows stay for the next time, but not readings that will be old by then.
+      if let Some(cpu) = &mut self.cpu {
+        cpu.forget_readings();
+      }
+    } else if self.cpu_poll.is_none() {
+      self.cpu_poll = Some(cx.spawn(async move |this, cx| {
+        loop {
+          let fetch = cx.update(|cx| Backend::get(cx).cpu_temperatures());
+          let result = fetch.settle().await;
+          let applied = this.update(cx, |this, cx| this.apply_cpu(result, cx));
+          if applied.is_err() {
+            break;
+          }
+          cx.background_executor().timer(CPU_INTERVAL).await;
+        }
+      }));
+    }
+  }
+
+  fn apply_cpu(
+    &mut self,
+    result: Result<CpuTemperatures, String>,
+    cx: &mut Context<Self>,
+  ) {
+    let was_failed = self.is_cpu_failed;
+    self.is_cpu_failed = result.is_err();
+    self.cpu = Some(result.unwrap_or_else(|error| {
+      // It keeps failing for as long as the sensor service is missing.
+      if !was_failed {
+        tracing::warn!(%error, "CPU temperatures could not be read");
+      }
+      CpuTemperatures::default()
+    }));
+    cx.notify();
+  }
+
+  fn toggle(&mut self, group: Group, cx: &mut Context<Self>) {
+    ViewState::update(cx, |state| {
+      let folded = &mut state.folded_sensors;
+      match folded.iter().position(|other| *other == group) {
+        Some(index) => {
+          folded.remove(index);
+        }
+        None => folded.push(group),
+      }
+    });
+    self.sync(cx);
+    cx.notify();
+  }
+
+  /// `body` is only built while the group is open.
+  fn group(
+    &self,
+    group: Group,
+    source: Option<&str>,
+    body: impl FnOnce() -> Vec<AnyElement>,
+    cx: &Context<Self>,
+  ) -> Div {
+    let palette = Palette::get(cx);
+    let is_open = !group.is_folded(cx);
+    let title = t(cx, group.title());
+    let this = cx.weak_entity();
+    let header = div()
+      .id(group.id())
+      .role(Role::Button)
+      .aria_label(title)
+      .tab_index(0)
+      .flex()
+      .items_center()
+      .gap_2()
+      .h(px(28.))
+      .cursor_pointer()
+      .text_size(px(13.))
+      .rounded(px(6.))
+      .border_1()
+      .border_color(gpui::transparent_black())
+      .hover(|style| style.bg(palette.muted))
+      .focus_visible(|style| style.border_color(palette.foreground))
+      .child(icon(
+        if is_open {
+          Icon::CaretUp
+        } else {
+          Icon::CaretDown
+        },
+        px(14.),
+        palette.muted_foreground,
+      ))
+      .child(div().truncate().child(title))
+      .children(source.map(|source| pill(source.to_owned(), cx).text_size(px(10.))));
+    div()
+      .flex()
+      .flex_col()
+      .child(expander(header, is_open, move |_, cx| {
+        let _ = this.update(cx, |this, cx| this.toggle(group, cx));
+      }))
+      .when(is_open, |group| group.children(body()))
+  }
+
+  fn cpu(&self, snapshot: &MetricsSnapshot, cx: &Context<Self>) -> Option<Div> {
+    let is_loading = self.cpu.is_none();
+    let (cores, ccds) = self.cpu.as_ref().map_or((&[][..], &[][..]), |cpu| {
+      (cpu.cores.as_slice(), cpu.ccds.as_slice())
+    });
+    let outcome = snapshot.optional_sensor_providers.cpu_package_temperature;
+    let missing = if self.cpu.as_ref().is_some_and(CpuTemperatures::has_reading) {
+      None
+    } else {
+      missing_cpu_reason(self.is_cpu_failed, outcome)
+    };
+    let is_empty =
+      !is_loading && cores.is_empty() && ccds.is_empty() && missing.is_none();
+    // Nothing is read while it is folded, so it cannot turn out empty then.
+    if is_empty && !Group::Cpu.is_folded(cx) {
+      return None;
+    }
+    let unit = Settings::get(cx).values().temperature_unit;
+    let body = || {
+      if let Some(reason) = missing {
+        return vec![note(t(cx, reason), cx).into_any_element()];
+      }
+      if is_loading {
+        return vec![skeleton(18.)];
+      }
+      let first_group = cores.first().map(|core| core.processor_group);
+      let has_groups = cores
+        .iter()
+        .any(|core| Some(core.processor_group) != first_group);
+      let cores = cores.iter().map(|core| {
+        let name = if has_groups {
+          message::core_in_group(cx, core.processor_group, core.logical_processor)
+        } else {
+          message::core_at_processor(cx, core.logical_processor)
+        };
+        (name.into(), reading(core.temperature_celsius, unit))
+      });
+      let ccds = ccds.iter().map(|ccd| {
+        let name = format!("CCD {}", ccd.ccd_slot);
+        (name.into(), reading(ccd.temperature_celsius, unit))
+      });
+      let width = if has_groups { ROW_WIDTH } else { CORE_WIDTH };
+      vec![
+        self
+          .rows(ccds.chain(cores).collect(), width, cx)
+          .into_any_element(),
+      ]
+    };
+    Some(self.group(Group::Cpu, None, body, cx))
+  }
+
+  fn thermal(&self, snapshot: &MetricsSnapshot, cx: &Context<Self>) -> Option<Div> {
+    let sensors = &snapshot.sensor_temperatures;
+    let unit = Settings::get(cx).values().temperature_unit;
+    (!sensors.is_empty()).then(|| {
+      let body = || {
+        let rows = sensors.iter().map(|sensor| {
+          (
+            sensor.name.clone().into(),
+            reading(Some(sensor.temperature), unit),
+          )
+        });
+        vec![self.rows(rows.collect(), ROW_WIDTH, cx).into_any_element()]
+      };
+      self.group(Group::Thermal, None, body, cx)
+    })
+  }
+
+  fn motherboard(&self, snapshot: &MetricsSnapshot, cx: &Context<Self>) -> Div {
+    let temperatures = &snapshot.motherboard_temperatures;
+    let fans = &snapshot.motherboard_fan_speeds;
+    let source = temperatures
+      .first()
+      .map(|sensor| sensor.source.as_str())
+      .or_else(|| fans.first().map(|fan| fan.source.as_str()));
+    let unit = Settings::get(cx).values().temperature_unit;
+    let body = || {
+      let rows: Vec<_> = temperatures
+        .iter()
+        .map(|sensor| {
+          (
+            sensor.name.clone().into(),
+            reading(Some(sensor.temperature), unit),
+          )
+        })
+        .chain(
+          fans
+            .iter()
+            .map(|fan| (fan.name.clone().into(), fan_speed(fan, cx))),
+        )
+        .collect();
+      let missing = missing_motherboard_reason(snapshot)
+        .or_else(|| rows.is_empty().then_some(Text::NoMotherboardSensors))
+        .map(|reason| note(t(cx, reason), cx).into_any_element());
+      let rows =
+        (!rows.is_empty()).then(|| self.rows(rows, ROW_WIDTH, cx).into_any_element());
+      rows.into_iter().chain(missing).collect()
+    };
+    self.group(Group::Motherboard, source, body, cx)
+  }
+
+  fn rows(&self, rows: Vec<(SharedString, SharedString)>, width: f32, cx: &App) -> Div {
+    let palette = Palette::get(cx);
+    div()
+      .grid()
+      .grid_cols(columns(self.width, width))
+      .gap_x_6()
+      .children(rows.into_iter().map(|(label, value)| {
+        div()
+          .flex()
+          .justify_between()
+          .gap_2()
+          .py(px(6.))
+          .border_b_1()
+          .border_color(palette.muted_foreground.opacity(0.2))
+          .text_size(px(13.))
+          .child(
+            div()
+              .truncate()
+              .text_color(palette.muted_foreground)
+              .child(label),
+          )
+          .child(numeric(value).flex_none())
+      }))
+  }
+}
+
+fn reading(celsius: Option<f32>, unit: TemperatureUnit) -> SharedString {
+  format::temperature(celsius, unit).into()
+}
+
+fn fan_speed(fan: &MotherboardFanSpeed, cx: &App) -> SharedString {
+  match (fan.status, fan.rpm) {
+    (FanSpeedStatus::Active, Some(rpm)) => format!("{rpm} RPM").into(),
+    (FanSpeedStatus::Inactive, _) => t(cx, Text::FanStopped).into(),
+    (FanSpeedStatus::Invalid, _) => t(cx, Text::FanInvalid).into(),
+    (FanSpeedStatus::Active, None) => format::MISSING.into(),
+  }
+}
+
+/// Why there is no reading. Without PawnIO the read succeeds and has none, so what
+/// the package temperature ran into decides.
+fn missing_cpu_reason(
+  is_failed: bool,
+  outcome: Option<ProviderAttemptOutcome<CpuTemperatureNotAnswered>>,
+) -> Option<Text> {
+  match outcome {
+    Some(ProviderAttemptOutcome::NotAnswered(
+      CpuTemperatureNotAnswered::ServiceUnavailable,
+    )) => Some(Text::CpuSensorServiceMissing),
+    Some(ProviderAttemptOutcome::NotAnswered(
+      CpuTemperatureNotAnswered::PawnIoUnavailable,
+    )) => Some(Text::CpuPawnIoMissing),
+    _ => is_failed.then_some(Text::CpuTemperaturesFailed),
+  }
+}
+
+/// Why the motherboard has no readings, when the user can do something about it.
+fn missing_motherboard_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
+  match snapshot.optional_sensor_providers.motherboard_sensors? {
+    ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::ServiceUnavailable) => {
+      Some(Text::SensorServiceMissing)
+    }
+    ProviderAttemptOutcome::NotAnswered(MotherboardNotAnswered::PawnIoUnavailable) => {
+      Some(Text::PawnIoMissing)
+    }
+    _ => None,
+  }
+}
+
+impl Render for Sensors {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let panel = card(cx).gap_2().child(heading(
+      Icon::ThermometerLine,
+      color(metric::MOTHERBOARD),
+      t(cx, Text::Sensors),
+      cx,
+    ));
+    let Some(snapshot) = self.live.read(cx).latest.clone() else {
+      return panel;
+    };
+    panel
+      .children(self.cpu(&snapshot, cx))
+      .children(self.thermal(&snapshot, cx))
+      .child(self.motherboard(&snapshot, cx))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_missing_component_is_named_even_when_the_read_succeeds() {
+    let not_answered = |reason| Some(ProviderAttemptOutcome::NotAnswered(reason));
+    let pawn_io = not_answered(CpuTemperatureNotAnswered::PawnIoUnavailable);
+    let service = not_answered(CpuTemperatureNotAnswered::ServiceUnavailable);
+    let unsupported = not_answered(CpuTemperatureNotAnswered::UnsupportedCpu);
+    let reason = missing_cpu_reason;
+    assert_eq!(reason(false, pawn_io), Some(Text::CpuPawnIoMissing));
+    assert_eq!(reason(true, service), Some(Text::CpuSensorServiceMissing));
+    assert_eq!(reason(true, None), Some(Text::CpuTemperaturesFailed));
+    assert_eq!(reason(false, unsupported), None);
+  }
+}

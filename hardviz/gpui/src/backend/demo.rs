@@ -11,9 +11,10 @@ use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
   models::{
-    FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuClocks, GpuMetric,
-    MetricsSnapshot, MotherboardFanSpeed, MotherboardTemperature,
-    OptionalSensorProviderOutcomes, PowerDraw, SensorSupport, SensorTemperature,
+    CpuCcdTemperature, CpuCoreTemperature, FanSpeedStatus, GpuClockLimitReason,
+    GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
+    MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, SensorSupport,
+    SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
@@ -34,7 +35,9 @@ use hardviz_persistence::{
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
 
-use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth};
+use super::{
+  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+};
 use crate::{
   hardware_changes::HardwareChanges,
   history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
@@ -187,10 +190,16 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     process_gpu_collected_seconds: 0.,
     cpu_temperature: Some(now.cpu_temperature.round()),
     cpu_package_thermal_status: None,
-    sensor_temperatures: vec![SensorTemperature {
-      name: "CPU Package (PawnIO AMD SMN)".into(),
-      temperature: now.cpu_temperature.round(),
-    }],
+    sensor_temperatures: vec![
+      SensorTemperature {
+        name: "CPU Package (PawnIO AMD SMN)".into(),
+        temperature: now.cpu_temperature.round(),
+      },
+      SensorTemperature {
+        name: "TZ00".into(),
+        temperature: 28.,
+      },
+    ],
     motherboard_temperatures: vec![
       temperature("System", 33. + wave(seconds / 9., 1.)),
       temperature("VRM", 41. + now.cpu * 0.2),
@@ -213,6 +222,30 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     super_io_identification: None,
     external_component_guidance_candidates: Vec::new(),
     optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+  }
+}
+
+pub fn cpu_temperatures() -> CpuTemperatures {
+  let time = Utc::now().timestamp();
+  let now = moment(time);
+  let near = |seed: u8| {
+    let offset = 2. * wave((time % 86_400) as f32 / 4., f32::from(seed));
+    Some(now.cpu_temperature - 3. + offset)
+  };
+  CpuTemperatures {
+    cores: (0..THREADS as u8)
+      .step_by(2)
+      .map(|logical_processor| CpuCoreTemperature {
+        processor_group: 0,
+        logical_processor,
+        temperature_celsius: near(logical_processor),
+      })
+      .collect(),
+    ccds: vec![CpuCcdTemperature {
+      package_index: 0,
+      ccd_slot: 1,
+      temperature_celsius: near(1),
+    }],
   }
 }
 
