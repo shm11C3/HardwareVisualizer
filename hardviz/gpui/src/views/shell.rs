@@ -18,6 +18,7 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
+  app_menu,
   backend::Backend,
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
@@ -44,6 +45,7 @@ actions!(
     ShowInsights,
     ShowSettings,
     ShowSensorSettings,
+    ShowAbout,
     ToggleFullScreen
   ]
 );
@@ -118,6 +120,14 @@ pub struct Shell {
 pub fn bind_keys(cx: &mut App) {
   cx.bind_keys(key_bindings());
   cx.on_action(|_: &ToggleFullScreen, cx| main_window::toggle_full_screen(cx));
+  // The shell handles these itself. Without a window they come from the menu bar.
+  cx.on_action(|_: &ShowPerformance, cx| main_window::show_with(ShowPerformance, cx));
+  cx.on_action(|_: &ShowSpecifications, cx| {
+    main_window::show_with(ShowSpecifications, cx);
+  });
+  cx.on_action(|_: &ShowInsights, cx| main_window::show_with(ShowInsights, cx));
+  cx.on_action(|_: &ShowSettings, cx| main_window::show_with(ShowSettings, cx));
+  cx.on_action(|_: &ShowAbout, cx| main_window::show_with(ShowAbout, cx));
 }
 
 fn key_bindings() -> Vec<KeyBinding> {
@@ -131,12 +141,13 @@ fn key_bindings() -> Vec<KeyBinding> {
     KeyBinding::new(keys[1], ShowSpecifications, None),
     KeyBinding::new(keys[2], ShowInsights, None),
     KeyBinding::new(keys[3], ShowSettings, None),
-    KeyBinding::new("f11", ToggleFullScreen, None),
   ];
-  // macOS keeps F11 for itself unless the user turns that off.
+  // macOS keeps F11 for itself unless the user turns that off. The menu bar shows the
+  // first one.
   if cfg!(target_os = "macos") {
     bindings.push(KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None));
   }
+  bindings.push(KeyBinding::new("f11", ToggleFullScreen, None));
   bindings
 }
 
@@ -164,6 +175,7 @@ impl Shell {
       .detach();
     cx.observe_window_bounds(window, |this, window, cx| {
       main_window::follow_placement(window, cx);
+      app_menu::follow_full_screen(window, cx);
       this.sync_visibility(window, cx);
     })
     .detach();
@@ -173,6 +185,7 @@ impl Shell {
     })
     .detach();
     transparency::apply(window, cx);
+    app_menu::follow_full_screen(window, cx);
 
     // A focused control that goes away would take the shortcuts with it.
     cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
@@ -227,6 +240,18 @@ impl Shell {
     self
       .settings
       .update(cx, |view, cx| view.show_sensors(window, cx));
+  }
+
+  fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.show(Screen::Settings, window, cx);
+    // The mini monitor gives way to another window, which has settings of its own.
+    if self.is_mini {
+      main_window::then(ShowAbout, cx);
+      return;
+    }
+    self
+      .settings
+      .update(cx, |view, cx| view.show_about(window, cx));
   }
 
   /// Expensive reads run only for what is on screen.
@@ -606,6 +631,9 @@ impl Render for Shell {
       .on_action(cx.listener(|this, _: &ShowSensorSettings, window, cx| {
         this.show_sensor_settings(window, cx)
       }))
+      .on_action(
+        cx.listener(|this, _: &ShowAbout, window, cx| this.show_about(window, cx)),
+      )
       .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
         if event.keystroke.key != "escape" {
           return;

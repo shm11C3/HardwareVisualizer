@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod app_menu;
 mod assistive;
 mod consent;
 mod insights;
@@ -79,6 +80,7 @@ pub fn launch(
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);
     });
+    crate::app_menu::start(true, cx);
     let live = cx.new(|cx| Live::new(receiver, cx));
     main_window::save_at_quit(cx);
     main_window::start(live, by_system, None, requests, cx);

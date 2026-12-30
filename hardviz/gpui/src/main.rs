@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod activity;
+mod app_menu;
 mod autostart;
 mod backend;
 mod burn_in;
@@ -357,6 +358,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     #[cfg(windows)]
     elevation::check(cx);
     shell::bind_keys(cx);
+    app_menu::start(true, cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let requests = tray::create(&live, cx);
@@ -373,6 +375,7 @@ fn follow_settings(cx: &mut App) {
   let settings = Settings::get(cx);
   gpui_component::set_locale(settings.language().code());
   Backend::get(cx).follow(settings.values());
+  app_menu::follow_language(cx);
   theme::apply(cx);
 }
 
@@ -419,6 +422,7 @@ fn show_notice<V: Render>(
 ) {
   application().run(move |cx| {
     prepare(settings, cx);
+    app_menu::start(false, cx);
     let size = size(px(560.), height);
     let bounds = Bounds::centered(None, size, cx);
     // The text and the button do not fit in less.

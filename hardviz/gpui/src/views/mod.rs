@@ -13,7 +13,7 @@ mod per_core;
 pub mod performance;
 pub mod process_table;
 pub mod sensors;
-mod settings;
+pub mod settings;
 pub mod shell;
 mod specifications;
 
