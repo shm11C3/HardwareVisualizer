@@ -391,6 +391,14 @@ fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
   app.type_text(&yesterday.to_string());
   assert!(app.get("Button", "Save").is_enabled());
 
+  // The time may be left empty, but not be wrong.
+  app.focus("TextInput", "Time (optional)");
+  app.type_text("half past two");
+  assert!(!app.get("Button", "Save").is_enabled());
+  app.press("secondary-a");
+  app.type_text("14:30");
+  assert!(app.get("Button", "Save").is_enabled());
+
   // The note takes several lines, but not the Tab key.
   app.focus("MultilineTextInput", "Note (optional)");
   app.press("tab");

@@ -609,13 +609,14 @@ pub(crate) async fn ensure_delta_baseline_pinned() {
   use crate::database::dispatch;
 
   let resolve = async {
-    let period = crate::baseline_period::load_current().await?;
-    let days = period.retain(
+    let current = crate::baseline_period::load_current_period().await?;
+    let days = current.rows(
       dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
         .await?,
       |day| day.date,
+      |own| own.thermal_deltas.clone(),
     );
-    resolve_delta_baseline_state(period, &days).await
+    resolve_delta_baseline_state(current.period, &days).await
   };
 
   if let Err(e) = resolve.await {

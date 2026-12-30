@@ -111,6 +111,16 @@ pub struct DailyIdleSample {
   pub idle_sample_minutes: u32,
 }
 
+impl From<&crate::cooling_rollup::DailyCoolingSummary> for DailyIdleSample {
+  fn from(day: &crate::cooling_rollup::DailyCoolingSummary) -> Self {
+    Self {
+      date: day.date,
+      idle_temperature_avg: day.idle.avg,
+      idle_sample_minutes: day.idle.sample_minutes,
+    }
+  }
+}
+
 impl DailyIdleSample {
   /// This day projected into the shape the shared establishment rule
   /// reads (see [`derive_baseline_window`]).
@@ -684,16 +694,17 @@ pub async fn load_cooling_baseline()
   use crate::database::dispatch;
 
   let today = chrono::Local::now().date_naive();
-  let period = crate::baseline_period::load_current().await?;
-  let days = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let days = current.rows(
     dispatch::cooling_daily_summary::select_daily_idle_samples().await?,
     |day| day.date,
+    |own| own.summary.iter().map(DailyIdleSample::from).collect(),
   );
   // The rollup only ever summarizes completed local days, so the newest day
   // that can carry a row is yesterday - see `load_cooling_baseline_from_pool`
   // for why the recent window ends there rather than at the newest row.
   let recent = summarize_recent_idle(&days, today - Duration::days(1));
-  let state = resolve_baseline_state(period, &days).await?;
+  let state = resolve_baseline_state(current.period, &days).await?;
 
   Ok(CoolingBaseline { state, recent })
 }

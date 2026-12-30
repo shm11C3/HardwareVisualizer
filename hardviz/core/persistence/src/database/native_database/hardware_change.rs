@@ -2,17 +2,17 @@
 //!
 //! `hardware_changes` keeps one row per local date: the parts the user
 //! changed that day, as their stored keys sorted in display order and joined
-//! with commas, and the user's note. The rules are documented on
-//! [`crate::hardware_change`]; the checks that depend on the stored rows run
-//! here, inside the write transaction, so a check and the write it guards see
-//! the same rows.
+//! with commas, the user's note and, if known, the local time as `HH:MM`. The
+//! rules are documented on [`crate::hardware_change`]; the checks that depend on
+//! the stored rows run here, inside the write transaction, so a check and the
+//! write it guards see the same rows.
 //!
 //! The table has no SQLite counterpart: while SQLite is authoritative the
 //! dispatch boundary answers
 //! [`crate::database::dispatch::NativeOnly::NeedsNativeDatabase`] instead of
 //! reaching these functions.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use duckdb::{OptionalExt, params};
 
 use super::NativeDatabaseError;
@@ -54,16 +54,35 @@ fn decode_error(what: &str) -> NativeDatabaseError {
   )
 }
 
-/// A stored row as `(date, parts, note)` text.
-type StoredRow = (String, String, Option<String>);
+const TIME_FORMAT: &str = "%H:%M";
+
+fn time_text(change: &HardwareChange) -> Option<String> {
+  change.time.map(|time| time.format(TIME_FORMAT).to_string())
+}
+
+/// A stored row as `(date, time, parts, note)` text.
+type StoredRow = (String, Option<String>, String, Option<String>);
+
+fn stored_row(row: &duckdb::Row<'_>) -> duckdb::Result<StoredRow> {
+  Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+}
 
 fn decode(row: StoredRow) -> Result<HardwareChange, NativeDatabaseError> {
-  let (date, parts, note) = row;
+  let (date, time, parts, note) = row;
   let date = date
     .parse::<NaiveDate>()
     .map_err(|_| decode_error("date"))?;
+  let time = time
+    .map(|time| NaiveTime::parse_from_str(&time, TIME_FORMAT))
+    .transpose()
+    .map_err(|_| decode_error("time"))?;
   let parts = parse_parts(&parts).ok_or_else(|| decode_error("parts"))?;
-  Ok(HardwareChange { date, parts, note })
+  Ok(HardwareChange {
+    date,
+    time,
+    parts,
+    note,
+  })
 }
 
 /// Every record, oldest first.
@@ -77,12 +96,12 @@ pub async fn list(
         transaction.check_cancelled()?;
         let mut statement = transaction
           .connection()
-          .prepare("SELECT date, parts, note FROM hardware_changes ORDER BY date")
+          .prepare("SELECT date, time, parts, note FROM hardware_changes ORDER BY date")
           .map_err(|error| {
             NativeDatabaseError::duckdb("prepare the hardware change query", error)
           })?;
         statement
-          .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+          .query_map([], stored_row)
           .map_err(|error| {
             NativeDatabaseError::duckdb("run the hardware change query", error)
           })?
@@ -105,9 +124,9 @@ fn stored(
   transaction
     .connection()
     .query_row(
-      "SELECT date, parts, note FROM hardware_changes WHERE date = ?",
+      "SELECT date, time, parts, note FROM hardware_changes WHERE date = ?",
       params![date],
-      |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+      stored_row,
     )
     .optional()
     .map_err(|error| NativeDatabaseError::duckdb("read a hardware change", error))?
@@ -123,9 +142,10 @@ fn insert(
   transaction
     .connection()
     .execute(
-      "INSERT INTO hardware_changes (date, parts, note) VALUES (?, ?, ?)",
+      "INSERT INTO hardware_changes (date, time, parts, note) VALUES (?, ?, ?, ?)",
       params![
         date_key(change.date),
+        time_text(change),
         parts_text(&change.parts),
         change.note.as_deref()
       ],
@@ -134,16 +154,24 @@ fn insert(
   Ok(())
 }
 
+/// Writes `change` over `existing`, the record on the same date. Another time
+/// moves minutes of that day into or out of the period the change starts, so
+/// that period's baselines are derived again.
 fn replace_content(
   transaction: &NativeTransactionContext<'_, '_>,
+  existing: &HardwareChange,
   change: &HardwareChange,
 ) -> Result<(), NativeDatabaseError> {
+  if existing.time != change.time {
+    cooling_period_baseline::delete_for_change(transaction, &date_key(change.date))?;
+  }
   transaction.check_cancelled()?;
   transaction
     .connection()
     .execute(
-      "UPDATE hardware_changes SET parts = ?, note = ? WHERE date = ?",
+      "UPDATE hardware_changes SET time = ?, parts = ?, note = ? WHERE date = ?",
       params![
+        time_text(change),
         parts_text(&change.parts),
         change.note.as_deref(),
         date_key(change.date)
@@ -166,7 +194,7 @@ fn delete_row(
 }
 
 /// Record `change`. On a date that already has a record, its parts are added
-/// to that record's and its note replaces that record's.
+/// to that record's and its time and note replace that record's.
 pub async fn record(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -178,6 +206,7 @@ pub async fn record(
         match stored(transaction, &date_key(change.date))? {
           Some(existing) => replace_content(
             transaction,
+            &existing,
             &HardwareChange {
               parts: existing.parts.union(&change.parts),
               ..change
@@ -206,13 +235,13 @@ pub async fn update(
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
         let original = date_key(original_date);
-        if stored(transaction, &original)?.is_none() {
+        let Some(existing) = stored(transaction, &original)? else {
           return Ok(HardwareChangeWrite::Rejected(
             HardwareChangeRejection::NotFound,
           ));
-        }
+        };
         if change.date == original_date {
-          replace_content(transaction, &change)?;
+          replace_content(transaction, &existing, &change)?;
         } else {
           if stored(transaction, &date_key(change.date))?.is_some() {
             return Ok(HardwareChangeWrite::Rejected(
@@ -267,7 +296,7 @@ mod tests {
   };
   use HardwareChangePart::*;
 
-  /// The columns of the schema's version 5 step, and the period baseline
+  /// The columns of the schema's version 5 and 11 steps, and the period baseline
   /// tables of its version 7 step that the writes keep in step. The
   /// production DDL itself is written through dispatch in
   /// `tests/duckdb_dispatch.rs`.
@@ -275,7 +304,8 @@ mod tests {
 CREATE TABLE hardware_changes (
   date VARCHAR PRIMARY KEY,
   parts VARCHAR NOT NULL CHECK (parts <> ''),
-  note VARCHAR
+  note VARCHAR,
+  time VARCHAR
 );
 CREATE TABLE cooling_period_baseline (
   change_date VARCHAR PRIMARY KEY,

@@ -453,19 +453,22 @@ pub async fn load_cooling_baseline_delta()
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let period = crate::baseline_period::load_current().await?;
-  let summaries = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let summaries = current.rows(
     dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?,
     |day| day.date,
+    |own| own.summary.iter().cloned().collect(),
   );
   let days: Vec<_> = summaries.iter().map(to_idle_sample).collect();
-  let baseline_state = resolve_baseline_state(period, &days).await?;
-  let delta_days = period.retain(
+  let baseline_state = resolve_baseline_state(current.period, &days).await?;
+  let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline_state = resolve_delta_baseline_state(period, &delta_days).await?;
+  let delta_baseline_state =
+    resolve_delta_baseline_state(current.period, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   Ok(derive_baseline_delta(

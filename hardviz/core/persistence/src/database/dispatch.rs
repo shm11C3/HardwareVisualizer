@@ -2230,21 +2230,32 @@ pub mod data_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::hardware_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::data_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2543,21 +2554,32 @@ pub mod ambient_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::ambient_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::ambient_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2662,21 +2684,32 @@ pub mod fan_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::fan_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::fan_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())

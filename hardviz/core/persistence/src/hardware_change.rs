@@ -17,6 +17,10 @@
 //!   merging would delete a record the user did not ask to delete (DP-06).
 //! - The date lies between the oldest day the cooling daily rollup keeps
 //!   ([`COOLING_DAILY_SUMMARY_RETENTION_DAYS`](crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)) and today.
+//! - The time of day is optional. With it, the change day is divided between
+//!   the configurations before and after the change ([`crate::change_day`]);
+//!   without it, nobody knows which minutes belong to which, so the day counts
+//!   for neither.
 //!
 //! The records are user-entered facts about the machine, so nothing expires
 //! them and they are not Application Preferences. They are native-only
@@ -26,7 +30,7 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use chrono::{Local, NaiveDate};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use crate::cooling_rollup::oldest_kept_date;
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
@@ -105,6 +109,9 @@ impl HardwareChangeParts {
 pub struct HardwareChange {
   /// The local date of the change.
   pub date: NaiveDate,
+  /// The local time of the change, to the minute; `None` when the user does
+  /// not know it.
+  pub time: Option<NaiveTime>,
   pub parts: HardwareChangeParts,
   /// The user's note, trimmed; `None` when they wrote none.
   pub note: Option<String>,
@@ -117,7 +124,23 @@ impl HardwareChange {
     let note = note
       .map(|note| note.trim().to_owned())
       .filter(|note| !note.is_empty());
-    Self { date, parts, note }
+    Self {
+      date,
+      time: None,
+      parts,
+      note,
+    }
+  }
+
+  /// The same change at `time`, of which the seconds are dropped.
+  pub fn at(self, time: Option<NaiveTime>) -> Self {
+    let time = time.and_then(|time| time.with_second(0)?.with_nanosecond(0));
+    Self { time, ..self }
+  }
+
+  /// When the change was made, if the time is known.
+  pub fn moment(&self) -> Option<NaiveDateTime> {
+    self.time.map(|time| self.date.and_time(time))
   }
 }
 
@@ -126,8 +149,8 @@ impl HardwareChange {
 /// an error message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HardwareChangeRejection {
-  /// The date is before the oldest day the cooling daily rollup keeps, or
-  /// after today.
+  /// The date is before the oldest day the cooling daily rollup keeps, or the
+  /// change would be in the future.
   #[error("the date is outside the range a Hardware Change can be recorded for")]
   DateOutOfRange,
   /// An edit would move the record onto a date that already has one.
@@ -173,16 +196,24 @@ pub fn current_recordable_dates() -> RangeInclusive<NaiveDate> {
   recordable_dates(today())
 }
 
-fn check_date(date: NaiveDate, today: NaiveDate) -> Result<(), HardwareChangeRejection> {
-  if recordable_dates(today).contains(&date) {
+fn check_date(
+  change: &HardwareChange,
+  now: NaiveDateTime,
+) -> Result<(), HardwareChangeRejection> {
+  let is_future = change.moment().is_some_and(|moment| moment > now);
+  if recordable_dates(now.date()).contains(&change.date) && !is_future {
     Ok(())
   } else {
     Err(HardwareChangeRejection::DateOutOfRange)
   }
 }
 
+fn now() -> NaiveDateTime {
+  Local::now().naive_local()
+}
+
 fn today() -> NaiveDate {
-  Local::now().date_naive()
+  now().date()
 }
 
 /// Every Hardware Change, oldest first.
@@ -191,13 +222,12 @@ pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
 }
 
 /// Record `change`. On a date that already has a record, the parts are added
-/// to that record and the note replaces its note: the caller shows the
-/// existing record before saving, so the note it sends is the one the user
-/// kept.
+/// to that record, and the time and the note replace its own: the caller shows
+/// the existing record before saving, so what it sends is what the user kept.
 pub async fn record(
   change: HardwareChange,
 ) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
-  check_date(change.date, today())?;
+  check_date(&change, now())?;
   write(dispatch::hardware_change::record(change)).await
 }
 
@@ -207,7 +237,7 @@ pub async fn update(
   original_date: NaiveDate,
   change: HardwareChange,
 ) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
-  check_date(change.date, today())?;
+  check_date(&change, now())?;
   write(dispatch::hardware_change::update(original_date, change)).await
 }
 
@@ -240,6 +270,10 @@ mod tests {
   use HardwareChangePart::*;
 
   fn day(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+  }
+
+  fn time(text: &str) -> NaiveTime {
     text.parse().unwrap()
   }
 
@@ -297,21 +331,39 @@ mod tests {
   fn dates_run_from_the_oldest_kept_cooling_day_to_today() {
     let today = day("2026-12-06");
     let dates = recordable_dates(today);
+    let now = today.and_time(time("15:00"));
+    let check = |date, time| {
+      let parts = HardwareChangeParts::new([Cooler]).unwrap();
+      check_date(&HardwareChange::new(date, parts, None).at(time), now)
+    };
 
     assert_eq!(*dates.end(), today);
     assert_eq!(
       (*dates.end() - *dates.start()).num_days(),
       i64::from(crate::cooling_rollup::COOLING_DAILY_SUMMARY_RETENTION_DAYS)
     );
-    assert_eq!(check_date(today, today), Ok(()));
-    assert_eq!(check_date(*dates.start(), today), Ok(()));
+    let refused = Err(HardwareChangeRejection::DateOutOfRange);
+    assert_eq!(check(today, None), Ok(()));
+    assert_eq!(check(*dates.start(), None), Ok(()));
+    assert_eq!(check(today.succ_opt().unwrap(), None), refused);
+    assert_eq!(check(dates.start().pred_opt().unwrap(), None), refused);
+    assert_eq!(check(today, Some(time("15:00"))), Ok(()));
+    assert_eq!(check(today, Some(time("15:01"))), refused);
     assert_eq!(
-      check_date(today.succ_opt().unwrap(), today),
-      Err(HardwareChangeRejection::DateOutOfRange)
+      check(today.pred_opt().unwrap(), Some(time("23:59"))),
+      Ok(())
     );
+  }
+
+  #[test]
+  fn a_time_is_kept_to_the_minute() {
+    let parts = HardwareChangeParts::new([Cooler]).unwrap();
+    let change = HardwareChange::new(day("2026-12-06"), parts, None);
+    assert_eq!(change.moment(), None);
+    let change = change.at(Some(time("15:04:59")));
     assert_eq!(
-      check_date(dates.start().pred_opt().unwrap(), today),
-      Err(HardwareChangeRejection::DateOutOfRange)
+      change.moment(),
+      Some(day("2026-12-06").and_time(time("15:04")))
     );
   }
 

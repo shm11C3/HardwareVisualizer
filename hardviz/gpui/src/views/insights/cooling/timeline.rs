@@ -60,10 +60,19 @@ impl CoolingView {
     cx: &mut Context<Self>,
   ) -> Div {
     let hover = self.hover.filter(|index| *index < timeline.times.len());
+    let marks: Vec<_> = changes
+      .list
+      .iter()
+      .filter_map(|change| Some((timeline.position(change.date, change.time)?, change)))
+      .collect();
     let hovered = hover.map(|index| {
       let time = timeline.times[index];
       let mut text = moment(time, timeline, cx);
-      if let Some(change) = changes.on(time.date()) {
+      let change = marks.iter().find(|(mark, change)| {
+        // Without its time, a change belongs to the whole day.
+        *mark == index || change.time.is_none() && change.date == time.date()
+      });
+      if let Some((_, change)) = change {
         text = format!("{text} · {}", part_names(change, cx));
       }
       if !timeline.has_reading(index) {
@@ -91,11 +100,6 @@ impl CoolingView {
       return card.child(div().h(px(120.)).child(placeholder(t(cx, text), cx)));
     }
 
-    let marks: Vec<_> = changes
-      .list
-      .iter()
-      .filter_map(|change| Some((timeline.position(change.date)?, change)))
-      .collect();
     let lines: Vec<_> = marks.iter().map(|(index, _)| *index).collect();
     let labels = marks
       .into_iter()
@@ -511,7 +515,7 @@ mod tests {
     let changes = demo::cooling().changes;
     let last = changes.list.last().unwrap().date;
     let baselines = baselines(&timeline, &changes);
-    let changed = timeline.position(last).unwrap();
+    let changed = timeline.position(last, None).unwrap();
     assert!(!has_value(&baselines[..=changed]));
     assert!(baselines[changed + 1..].iter().all(|b| *b == Some(40.2)));
   }

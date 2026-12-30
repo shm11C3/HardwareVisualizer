@@ -2,15 +2,15 @@
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
 //! through the production conversion against the production schema definition.
 //!
-//! Production is at version 10. Its first step adds the native-only
+//! Production is at version 11. Its first step adds the native-only
 //! `PROCESS_GPU_STATS` (#2720), its third the two native-only volume
 //! capacity tables (#2948), its fourth the native-only Hardware Change
 //! records (#2543), its fifth the native-only per-band power and fan
 //! rollups (#2543 slice 3), its sixth the native-only pinned baselines
 //! of the Baseline Periods after Hardware Changes (#2544), its seventh the
 //! native-only per-minute GPU collection coverage (#3169), its eighth the
-//! GPU archive's clocks (#2980), and its ninth the native-only executable paths
-//! by process name (#3283). A database a version 1 build selected is
+//! GPU archive's clocks (#2980), its ninth the native-only executable paths by
+//! process name (#3283), and its tenth the time of a Hardware Change. A database a version 1 build selected is
 //! reproduced with [`v1`], the production definition before that step.
 //! Nothing here hand-writes a native file.
 
@@ -44,7 +44,7 @@ const ID_LESS_TABLES: [&str; 9] = [
 
 fn production() -> NativeSchemaDefinition {
   let schema = native_schema::get_native_schema();
-  assert_eq!(schema.version, 10);
+  assert_eq!(schema.version, 11);
   assert_eq!(
     schema.native_only_tables,
     &[
@@ -219,17 +219,17 @@ async fn a_converted_and_selected_v1_database_upgrades_to_production() {
 
   assert_eq!(
     upgrade_selected_native_database(&paths, production()).unwrap(),
-    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 10 }
+    NativeSchemaUpgradeOutcome::Upgraded { from: 1, to: 11 }
   );
 
-  assert_eq!(recorded_version(&fixture.finalized), 10);
+  assert_eq!(recorded_version(&fixture.finalized), 11);
   assert_eq!(
-    inspect_authority(&observe_authority(&paths, 10)),
+    inspect_authority(&observe_authority(&paths, 11)),
     AuthorityState::NativeSelected
   );
   let upgraded_marker: serde_json::Value =
     serde_json::from_slice(&std::fs::read(&paths.marker).unwrap()).unwrap();
-  assert_eq!(upgraded_marker["schema_version"], 10);
+  assert_eq!(upgraded_marker["schema_version"], 11);
   assert_eq!(upgraded_marker["total_rows"], marker.total_rows);
   assert_eq!(count(&fixture.finalized, "PROCESS_STATS"), process_rows);
   assert_eq!(count(&fixture.finalized, "DATA_ARCHIVE"), archive_rows);
@@ -312,7 +312,7 @@ async fn converting_creates_process_gpu_stats_empty() {
 
   let report = fixture.finalize().await;
 
-  assert_eq!(report.schema_version, 10);
+  assert_eq!(report.schema_version, 11);
   assert_eq!(report.tables.len(), production().tables.len());
   assert!(
     report
@@ -321,7 +321,7 @@ async fn converting_creates_process_gpu_stats_empty() {
       .all(|table| table.name != NATIVE_ONLY_TABLE)
   );
   assert_eq!(report.total_rows, 4);
-  assert_eq!(recorded_version(&fixture.finalized), 10);
+  assert_eq!(recorded_version(&fixture.finalized), 11);
   for table in ID_LESS_TABLES {
     assert_eq!(count(&fixture.finalized, table), 0, "{table}");
   }
@@ -348,7 +348,7 @@ async fn reconciliation_leaves_native_only_rows_alone() {
        ('volume:a', '/', 1000, 400, '2026-09-01T00:00:00Z', '2026-09-01'); \
        INSERT INTO volume_capacity_daily_records VALUES \
        ('volume:a', '2026-09-01', '/', 1000, 400, 400, 400, 400, 1); \
-       INSERT INTO hardware_changes VALUES ('2026-09-01', 'cooler', NULL); \
+       INSERT INTO hardware_changes VALUES ('2026-09-01', 'cooler', NULL, '15:04'); \
        INSERT INTO cooling_band_power_daily_summary VALUES \
        ('2026-09-01', 'idle', 14.5, 300); \
        INSERT INTO cooling_band_fan_daily_summary VALUES \
@@ -365,7 +365,7 @@ async fn reconciliation_leaves_native_only_rows_alone() {
 
   let (report, _verified) = fixture.try_reconcile().await.unwrap();
 
-  assert_eq!(report.schema_version, 10);
+  assert_eq!(report.schema_version, 11);
   assert_eq!(report.tables.len(), production().tables.len());
   assert_eq!(report.total_rows, finalized.total_rows);
   assert_eq!(count(&fixture.finalized, NATIVE_ONLY_TABLE), 1);

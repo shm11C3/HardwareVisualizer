@@ -379,19 +379,19 @@ async fn expire(database: &NativeDatabase, table: &str, retention_days: u32) -> 
   let cancellation = NativeCancellation::new();
   match table {
     "DATA_ARCHIVE" => {
-      native_data::delete_old_data(database, cancellation, retention_days).await
+      native_data::delete_old_data(database, cancellation, retention_days, &[]).await
     }
     "GPU_DATA_ARCHIVE" => {
       native_gpu::delete_old_data(database, cancellation, retention_days).await
     }
     "FAN_ARCHIVE" => {
-      native_fan::delete_old_data(database, cancellation, retention_days).await
+      native_fan::delete_old_data(database, cancellation, retention_days, &[]).await
     }
     "PROCESS_STATS" => {
       native_process::delete_old_data(database, cancellation, retention_days).await
     }
     "AMBIENT_ARCHIVE" => {
-      native_ambient::delete_old_data(database, cancellation, retention_days).await
+      native_ambient::delete_old_data(database, cancellation, retention_days, &[]).await
     }
     other => panic!("no expiry for {other}"),
   }

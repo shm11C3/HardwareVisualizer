@@ -623,22 +623,26 @@ pub async fn load_cooling_covariate_comparison(
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let period = crate::baseline_period::load_current().await?;
-  let delta_days = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline_state = resolve_delta_baseline_state(period, &delta_days).await?;
-  let covariate_days = period.retain(
+  let delta_baseline_state =
+    resolve_delta_baseline_state(current.period, &delta_days).await?;
+  let covariate_days = current.rows(
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.covariates.bands.clone(),
   );
-  let fan_days = period.retain(
+  let fan_days = current.rows(
     dispatch::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.covariates.fans.clone(),
   );
   // The hardware rollup's recorded days, for the recent window only (see
   // `derive_covariate_comparison`). The idle-sample projection is the
@@ -648,8 +652,12 @@ pub async fn load_cooling_covariate_comparison(
       .await?
       .iter()
       .map(|day| day.date)
-      .filter(|date| period.admits(*date))
       .collect();
+  let recorded_dates = current.rows(
+    recorded_dates,
+    |date| *date,
+    |own| own.summary.iter().map(|day| day.date).collect(),
+  );
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   Ok(derive_covariate_comparison(

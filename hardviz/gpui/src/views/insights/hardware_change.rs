@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, rc::Rc};
 
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, NaiveTime};
 use gpui::{
   App, Context, Div, Entity, Focusable, FontWeight, IntoElement, ParentElement, Render,
   Styled, Subscription, Window, div, prelude::*, px,
@@ -32,6 +32,8 @@ use crate::{
   ui::parts::{note, opener},
 };
 
+const TIME_PATTERN: &str = "%H:%M";
+
 pub fn part_name(part: HardwareChangePart) -> Text {
   match part {
     HardwareChangePart::Cpu => Text::PartCpu,
@@ -51,6 +53,15 @@ pub fn part_names(change: &HardwareChange, cx: &App) -> String {
     .map(|part| t(cx, part_name(part)))
     .collect();
   names.join(", ")
+}
+
+/// The date, with the time if it is known.
+pub fn when(change: &HardwareChange, cx: &App) -> String {
+  let date = change.date.format(language(cx).date_pattern());
+  match change.time {
+    Some(time) => format!("{date} {}", time.format(TIME_PATTERN)),
+    None => date.to_string(),
+  }
 }
 
 /// `change` is the one to edit, `None` to record a new one. `on_saved` runs after
@@ -88,6 +99,9 @@ struct ChangeForm {
   dialog: Option<DialogId>,
 
   date_field: Entity<InputState>,
+  time_field: Entity<InputState>,
+  /// The time that was filled in for the user, like `filled_note`.
+  filled_time: String,
   calendar: Entity<CalendarState>,
   is_calendar_open: bool,
   parts: BTreeSet<HardwareChangePart>,
@@ -98,7 +112,7 @@ struct ChangeForm {
   is_writing: bool,
   is_confirming: bool,
   failure: Option<Text>,
-  _changed: [Subscription; 2],
+  _changed: [Subscription; 3],
 }
 
 impl ChangeForm {
@@ -110,6 +124,7 @@ impl ChangeForm {
     cx: &mut Context<Self>,
   ) -> Self {
     let date_field = cx.new(|cx| InputState::new(window, cx));
+    let time_field = cx.new(|cx| InputState::new(window, cx).placeholder("14:30"));
     let calendar = cx.new(|cx| {
       let dates = current_recordable_dates();
       // Changes that are too old to be recorded today can still be opened.
@@ -137,6 +152,18 @@ impl ChangeForm {
         _ => {}
       },
     );
+    let time_typed = cx.subscribe_in(
+      &time_field,
+      window,
+      |this, _, event: &InputEvent, window, cx| match event {
+        InputEvent::Change => {
+          this.failure = None;
+          cx.notify();
+        }
+        InputEvent::PressEnter { .. } => this.save(window, cx),
+        _ => {}
+      },
+    );
     let picked = cx.subscribe_in(
       &calendar,
       window,
@@ -155,6 +182,8 @@ impl ChangeForm {
       on_saved,
       dialog: None,
       date_field,
+      time_field,
+      filled_time: String::new(),
       calendar,
       is_calendar_open: false,
       parts: BTreeSet::new(),
@@ -163,7 +192,7 @@ impl ChangeForm {
       is_writing: false,
       is_confirming: false,
       failure: None,
-      _changed: [typed, picked],
+      _changed: [typed, time_typed, picked],
     };
     form.load(original, window, cx);
     form
@@ -183,8 +212,10 @@ impl ChangeForm {
       .flat_map(|change| change.parts.iter())
       .collect();
     let note = original.as_ref().and_then(|change| change.note.clone());
+    let time = original.as_ref().and_then(|change| change.time);
     self.original = original;
     self.fill_note(note.unwrap_or_default(), window, cx);
+    self.fill_time(time, window, cx);
     self.show_date(date, window, cx);
     self.date_changed(window, cx);
   }
@@ -194,6 +225,20 @@ impl ChangeForm {
     self
       .note_field
       .update(cx, |field, cx| field.set_value(note, window, cx));
+  }
+
+  fn fill_time(
+    &mut self,
+    time: Option<NaiveTime>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let text = time.map(|time| time.format(TIME_PATTERN).to_string());
+    let text = text.unwrap_or_default();
+    self.filled_time.clone_from(&text);
+    self
+      .time_field
+      .update(cx, |field, cx| field.set_value(text, window, cx));
   }
 
   fn show_date(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,6 +252,22 @@ impl ChangeForm {
   fn date(&self, cx: &App) -> Option<NaiveDate> {
     let text = self.date_field.read(cx).value();
     NaiveDate::parse_from_str(text.trim(), language(cx).date_pattern()).ok()
+  }
+
+  /// The time, `None` where it is left empty, or why it cannot be saved.
+  fn time(&self, cx: &App) -> Result<Option<NaiveTime>, Text> {
+    let text = self.time_field.read(cx).value();
+    let text = text.trim();
+    if text.is_empty() {
+      return Ok(None);
+    }
+    let time = NaiveTime::parse_from_str(text, TIME_PATTERN)
+      .map_err(|_| Text::ChangeTimeInvalid)?;
+    let moment = self.date(cx).map(|date| date.and_time(time));
+    if moment.is_some_and(|moment| moment > Local::now().naive_local()) {
+      return Err(Text::ChangeTimeInFuture);
+    }
+    Ok(Some(time))
   }
 
   fn on_date(&self, cx: &App) -> OnDate<'_> {
@@ -223,15 +284,19 @@ impl ChangeForm {
         .calendar
         .update(cx, |calendar, cx| calendar.set_date(date, window, cx));
     }
-    // Saving replaces the note of a change that this one is added to, so that
-    // note is shown and kept unless the user writes another.
-    let is_untouched = self.note_field.read(cx).value() == self.filled_note;
-    if self.original.is_none() && is_untouched {
-      let note = match self.on_date(cx) {
-        OnDate::Adds(change) => change.note.clone(),
-        _ => None,
+    // Saving replaces the note and the time of a change that this one is added
+    // to, so they are shown and kept unless the user writes others.
+    if self.original.is_none() {
+      let (note, time) = match self.on_date(cx) {
+        OnDate::Adds(change) => (change.note.clone(), change.time),
+        _ => (None, None),
       };
-      self.fill_note(note.unwrap_or_default(), window, cx);
+      if self.note_field.read(cx).value() == self.filled_note {
+        self.fill_note(note.unwrap_or_default(), window, cx);
+      }
+      if self.time_field.read(cx).value() == self.filled_time {
+        self.fill_time(time, window, cx);
+      }
     }
     cx.notify();
   }
@@ -257,7 +322,8 @@ impl ChangeForm {
     let parts = already.into_iter().flat_map(HardwareChangeParts::iter);
     let parts = HardwareChangeParts::new(self.parts.iter().copied().chain(parts))?;
     let note = self.note_field.read(cx).value().to_string();
-    Some(HardwareChange::new(self.date(cx)?, parts, Some(note)))
+    let change = HardwareChange::new(self.date(cx)?, parts, Some(note));
+    Some(change.at(self.time(cx).ok()?))
   }
 
   fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,14 +390,14 @@ impl ChangeForm {
     let (text, is_error) = match self.on_date(cx) {
       OnDate::Free => return None,
       OnDate::Adds(change) => {
-        let date = change.date.format(pattern);
         let names = part_names(change, cx);
-        (message::change_adds_to_existing(cx, date, names), false)
+        let text = message::change_adds_to_existing(cx, when(change, cx), names);
+        (text, false)
       }
       OnDate::Taken(change) => {
-        let date = change.date.format(pattern);
         let names = part_names(change, cx);
-        (message::change_date_taken(cx, date, names), true)
+        let text = message::change_date_taken(cx, when(change, cx), names);
+        (text, true)
       }
       OnDate::OutOfRange(_) => {
         let dates = current_recordable_dates();
@@ -368,18 +434,31 @@ impl ChangeForm {
           .accessibility_label(t(cx, Text::ChangeOpenCalendar)),
       ))
       .content(move |_, _, _| Calendar::new(&calendar).border_0().p_0());
-    part(Text::ChangeDate, cx)
-      .child(
-        div()
-          .flex()
-          .gap_2()
-          .child(
-            div()
-              .w(px(160.))
-              .child(Input::new(&self.date_field).aria_label(t(cx, Text::ChangeDate))),
-          )
-          .child(picker),
-      )
+    let date = part(Text::ChangeDate, cx).child(
+      div()
+        .flex()
+        .gap_2()
+        .child(
+          div()
+            .w(px(160.))
+            .child(Input::new(&self.date_field).aria_label(t(cx, Text::ChangeDate))),
+        )
+        .child(picker),
+    );
+    let time = part(Text::ChangeTime, cx).child(
+      div()
+        .w(px(100.))
+        .child(Input::new(&self.time_field).aria_label(t(cx, Text::ChangeTime))),
+    );
+    let time_note = match self.time(cx) {
+      Ok(_) => note(t(cx, Text::ChangeTimeHint), cx),
+      Err(problem) => note(t(cx, problem), cx).text_color(Palette::get(cx).danger),
+    };
+    div()
+      .flex()
+      .flex_col()
+      .gap_2()
+      .child(div().flex().flex_wrap().gap_4().child(date).child(time))
       .children(self.date_message(cx))
       .children(existing.map(|change| {
         div().flex().child(
@@ -392,6 +471,7 @@ impl ChangeForm {
             })),
         )
       }))
+      .child(time_note)
   }
 
   fn parts_part(&self, cx: &mut Context<Self>) -> Div {

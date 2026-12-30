@@ -29,27 +29,7 @@ use super::{
   cooling_daily_summary, cooling_fan_daily_summary, cooling_hourly_summary,
   cooling_thermal_delta_daily_summary,
 };
-use crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary;
-use crate::cooling_covariate_rollup::CovariateDaySummary;
-use crate::cooling_fan_rollup::FanDailySummary;
-use crate::cooling_hourly_rollup::HourlyCoolingSummary;
-use crate::cooling_rollup::DailyCoolingSummary;
-use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-
-/// Everything one rolled-up day writes, gathered so the six tables cross the
-/// transaction boundary together rather than as five loose argument lists.
-#[derive(Debug, Default)]
-pub struct DayRollup {
-  /// `None` for a day that produced no daily row at all - the other
-  /// projections may still have rows, and the day still commits.
-  pub summary: Option<DailyCoolingSummary>,
-  pub hours: Vec<HourlyCoolingSummary>,
-  pub fans: Vec<FanDailySummary>,
-  pub thermal_deltas: Vec<ThermalDeltaDailySummary>,
-  pub covariates: CovariateDaySummary,
-  /// Native-only (#2543 slice 3).
-  pub band_power_fans: BandPowerFanDaySummary,
-}
+use crate::cooling_rollup::DayRollup;
 
 /// Write one day's rollup projections in a single transaction.
 pub async fn persist_day_rollup(

@@ -1112,13 +1112,13 @@ fn cooling_bands() -> CoolingBandComparison {
     BandComparison {
       band,
       baseline: absolute(baseline),
-      baseline_window_start_date: day(59),
+      baseline_window_start_date: day(60),
       baseline_window_end_date: day(end),
       recent: absolute(recent),
       comparability: BandComparability::Comparable,
       ambient_adjusted: Some(AmbientAdjustedBandComparison {
         baseline: above(baseline, 22.6),
-        baseline_window_start_date: day(59),
+        baseline_window_start_date: day(60),
         baseline_window_end_date: day(end),
         recent: above(recent, 23.),
         comparability: BandComparability::Comparable,
@@ -1126,16 +1126,16 @@ fn cooling_bands() -> CoolingBandComparison {
     }
   });
   CoolingBandComparison::Established {
-    baseline_window_start_date: day(59),
-    baseline_window_end_date: day(53),
+    baseline_window_start_date: day(60),
+    baseline_window_end_date: day(54),
     recent_window_start_date: day(7),
     recent_window_end_date: day(1),
     bands: Box::new(bands),
     ambient_adjusted_baseline: DeltaBaselineState::Established {
       source: "Desk".into(),
       delta_temperature_avg: 17.6,
-      window_start_date: day(59),
-      window_end_date: day(53),
+      window_start_date: day(60),
+      window_end_date: day(54),
       sample_minutes: 1_260,
     },
   }
@@ -1168,8 +1168,8 @@ fn cooling_covariates() -> CoolingCovariateComparison {
   CoolingCovariateComparison::Established(Box::new(EstablishedCovariateComparison {
     band: CpuLoadBand::Idle,
     baseline_source: "Desk".into(),
-    baseline_window_start_date: day(59),
-    baseline_window_end_date: day(53),
+    baseline_window_start_date: day(60),
+    baseline_window_end_date: day(54),
     recent_source: Some("Desk".into()),
     recent_window_start_date: day(7),
     recent_window_end_date: day(1),
@@ -1190,8 +1190,18 @@ fn cooling_covariates() -> CoolingCovariateComparison {
   }))
 }
 
-fn change_window(change: chrono::NaiveDate, is_after: bool) -> ChangeWindow {
-  let days = if is_after { 1..=7 } else { -7..=-1 };
+/// The day of the change is a part of both windows if its time is known.
+fn change_window(
+  change: chrono::NaiveDate,
+  has_time: bool,
+  is_after: bool,
+) -> ChangeWindow {
+  let own = i64::from(!has_time);
+  let days = if is_after {
+    own..=own + 6
+  } else {
+    -own - 6..=-own
+  };
   let day = |days| change + chrono::Duration::days(days);
   ChangeWindow {
     dates: Some((day(*days.start()), day(*days.end()))),
@@ -1257,8 +1267,8 @@ fn fan_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
   HardwareChangeComparison {
     change_date: date,
     state: ChangeComparisonState::Compared {
-      before: change_window(date, false),
-      after: change_window(date, true),
+      before: change_window(date, false, false),
+      after: change_window(date, false, true),
       bands: change_temperatures(temperatures),
       ambient: ChangeAmbientReading::NoAmbientReading,
       power: ChangePower::Compared(Box::new(change_metric(power))),
@@ -1317,8 +1327,8 @@ fn cooler_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
   HardwareChangeComparison {
     change_date: date,
     state: ChangeComparisonState::Compared {
-      before: change_window(date, false),
-      after: change_window(date, true),
+      before: change_window(date, true, false),
+      after: change_window(date, true, true),
       bands: change_temperatures(temperatures),
       ambient: ChangeAmbientReading::SameSource {
         source: "Desk".into(),
@@ -1343,14 +1353,15 @@ pub fn cooling() -> Cooling {
     Some(HardwareChange::new(day(days), parts, note))
   };
   let cooler = [HardwareChangePart::Cooler, HardwareChangePart::ThermalPaste];
+  let cooler = change(60, &cooler, Some("240 mm AIO"));
   let changes = [
     change(68, &[HardwareChangePart::Fan], None),
-    change(60, &cooler, Some("240 mm AIO")),
+    cooler.map(|change| change.at(NaiveTime::from_hms_opt(14, 30, 0))),
   ];
   let baseline = EstablishedBaseline {
     idle_temperature_avg: 40.2,
-    window_start_date: day(59),
-    window_end_date: day(53),
+    window_start_date: day(60),
+    window_end_date: day(54),
     sample_minutes: 1_260,
   };
   let periods = [
@@ -1373,8 +1384,8 @@ pub fn cooling() -> Cooling {
       level: Level::Steady,
       reading: Reading::IdleAboveRoom,
       baseline: Some(Window {
-        start: day(59),
-        end: day(53),
+        start: day(60),
+        end: day(54),
         average: 17.6,
       }),
       recent: Some(Window {

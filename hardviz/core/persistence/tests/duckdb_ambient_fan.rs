@@ -536,13 +536,13 @@ async fn native_retention_takes_the_same_rows_as_sqlite() {
   assert!(ambient_before > 0 && fan_before > 0);
 
   assert_eq!(
-    native_ambient::delete_old_data(native, cancel(), 0)
+    native_ambient::delete_old_data(native, cancel(), 0, &[])
       .await
       .unwrap(),
     ambient_before
   );
   assert_eq!(
-    native_fan::delete_old_data(native, cancel(), 0)
+    native_fan::delete_old_data(native, cancel(), 0, &[])
       .await
       .unwrap(),
     fan_before
@@ -552,7 +552,7 @@ async fn native_retention_takes_the_same_rows_as_sqlite() {
 
   // A second pass deletes nothing rather than failing.
   assert_eq!(
-    native_ambient::delete_old_data(native, cancel(), 0)
+    native_ambient::delete_old_data(native, cancel(), 0, &[])
       .await
       .unwrap(),
     0

@@ -410,7 +410,7 @@ pub(crate) fn utc_to_date_for_offset<Tz: TimeZone>(
 /// occurred) falls back to treating the naive value as if it were
 /// already UTC rather than panicking a persistence worker over a
 /// vanishingly rare midnight edge case.
-fn local_naive_to_utc<Tz: TimeZone>(
+pub(crate) fn local_naive_to_utc<Tz: TimeZone>(
   naive: chrono::NaiveDateTime,
   zone: &Tz,
 ) -> DateTime<Utc> {
@@ -992,6 +992,21 @@ async fn backfill_band_power_fan(
   Ok(())
 }
 
+/// Everything one rolled-up day writes, gathered so the projections cross the
+/// transaction boundary together rather than as loose argument lists.
+#[derive(Debug, Clone, Default)]
+pub struct DayRollup {
+  /// `None` for a day that produced no daily row at all - the other
+  /// projections may still have rows, and the day still commits.
+  pub summary: Option<DailyCoolingSummary>,
+  pub hours: Vec<crate::cooling_hourly_rollup::HourlyCoolingSummary>,
+  pub fans: Vec<crate::cooling_fan_rollup::FanDailySummary>,
+  pub thermal_deltas: Vec<crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary>,
+  pub covariates: crate::cooling_covariate_rollup::CovariateDaySummary,
+  /// Native-only (#2543 slice 3).
+  pub band_power_fans: crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary,
+}
+
 /// Roll one completed local day up into both projections the Cooling
 /// Insight queries read: the per-band daily summary and the per-hour
 /// load/temperature pairs (#2023).
@@ -1002,9 +1017,30 @@ async fn backfill_band_power_fan(
 async fn roll_up_day(
   date: NaiveDate,
 ) -> Result<(), crate::database::dispatch::DispatchError> {
+  let (start, end) = local_day_utc_bounds(date);
+  let rollup = fold_day(date, start, end).await?;
+  // Routed through the dispatch boundary (#2134): the six projections stay
+  // one transaction on either backend - see `dispatch::cooling_rollup`.
+  crate::database::dispatch::cooling_rollup::persist_day_rollup(
+    rollup.summary.as_ref(),
+    &rollup.hours,
+    &rollup.fans,
+    &rollup.thermal_deltas,
+    &rollup.covariates,
+    &rollup.band_power_fans,
+  )
+  .await
+}
+
+/// Fold the archived minutes in `[start, end)` of the local day `date`: the
+/// whole day, or one part of a change day ([`crate::change_day`]).
+pub(crate) async fn fold_day(
+  date: NaiveDate,
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+) -> Result<DayRollup, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  let (start, end) = local_day_utc_bounds(date);
   let minutes =
     dispatch::cooling_daily_summary::select_archive_minutes_for_range(&start, &end)
       .await?;
@@ -1014,8 +1050,8 @@ async fn roll_up_day(
   let hours = crate::cooling_hourly_rollup::summarize_hours(&minutes, &chrono::Local);
   // The fan archive is a separate table from `DATA_ARCHIVE` (fan count is
   // configuration-dependent, so fans are rows rather than columns), so it
-  // needs its own read - but it is folded into the same day's transaction
-  // below rather than by a second worker.
+  // needs its own read - but it is written in the same day's transaction
+  // rather than by a second worker.
   let fan_minutes =
     dispatch::fan_archive::select_fan_minutes_for_range(&start, &end).await?;
   let fans = crate::cooling_fan_rollup::summarize_fan_day(date, &fan_minutes);
@@ -1050,17 +1086,14 @@ async fn roll_up_day(
       &fan_minutes,
     );
 
-  // Routed through the dispatch boundary (#2134): the six projections stay
-  // one transaction on either backend - see `dispatch::cooling_rollup`.
-  dispatch::cooling_rollup::persist_day_rollup(
-    summary.as_ref(),
-    &hours,
-    &fans,
-    &thermal_deltas,
-    &covariates,
-    &band_power_fans,
-  )
-  .await
+  Ok(DayRollup {
+    summary,
+    hours,
+    fans,
+    thermal_deltas,
+    covariates,
+    band_power_fans,
+  })
 }
 
 /// Write one day's rollup projections in a single transaction.

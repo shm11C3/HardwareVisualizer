@@ -21,7 +21,7 @@ use changes::OpenChange;
 
 use super::{
   column,
-  hardware_change::{self, part_names},
+  hardware_change::{self, part_names, when},
 };
 use crate::{
   backend::{Backend, Cooling},
@@ -198,13 +198,12 @@ fn mark_label(
   change: &HardwareChange,
   cx: &Context<CoolingView>,
 ) -> AnyElement {
-  let date = change.date.format(language(cx).date_pattern()).to_string();
   let names = part_names(change, cx);
-  let mut all = format!("{date}: {names}");
+  let mut all = format!("{}: {names}", when(change, cx));
   if let Some(note) = &change.note {
     all = format!("{all} ({note})");
   }
-  Button::new(SharedString::from(format!("mark-{date}")))
+  Button::new(SharedString::from(format!("mark-{}", change.date)))
     .outline()
     .xsmall()
     .max_w_full()
