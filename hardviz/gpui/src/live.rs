@@ -61,12 +61,17 @@ impl Ring {
 
 /// Samples missing between two of them, which are one second apart. Uses the clock
 /// time, because on some systems `Instant` stands still while the PC sleeps.
-fn missing_samples(previous: SystemTime, now: SystemTime) -> usize {
+///
+/// `waiting` samples have arrived but are not applied yet, after the window was
+/// busy for a while. They fill that time, so they are not missing.
+fn missing_samples(previous: SystemTime, now: SystemTime, waiting: usize) -> usize {
   let passed = now.duration_since(previous).unwrap_or_default();
   if passed < GAP {
     return 0;
   }
-  (passed.as_secs() as usize - 1).min(KEPT)
+  (passed.as_secs() as usize - 1)
+    .saturating_sub(waiting)
+    .min(KEPT)
 }
 
 /// Moves the live charts to the left at a constant speed, one sample per second.
@@ -197,9 +202,10 @@ impl Live {
       loop {
         match receiver.recv().await {
           Ok(snapshot) => {
+            let waiting = receiver.len();
             let applied = this.update(cx, |live, cx| {
               let now = SystemTime::now();
-              live.skip(missing_samples(previous, now));
+              live.skip(missing_samples(previous, now, waiting));
               previous = now;
               live.apply(snapshot);
               live.slide.advance(Instant::now());
@@ -595,12 +601,21 @@ mod tests {
   fn time_without_samples_becomes_a_gap() {
     let start = SystemTime::now();
     let after =
-      |seconds| missing_samples(start, start + Duration::from_secs_f32(seconds));
+      |seconds| missing_samples(start, start + Duration::from_secs_f32(seconds), 0);
     assert_eq!([after(0.), after(1.), after(2.9)], [0, 0, 0]);
     assert_eq!(after(5.2), 4);
     assert_eq!(after(36_000.), KEPT);
     // The clock was set back.
-    assert_eq!(missing_samples(start + Duration::from_secs(60), start), 0);
+    assert_eq!(
+      missing_samples(start + Duration::from_secs(60), start, 0),
+      0
+    );
+    // The window was busy, and four more samples are waiting.
+    assert_eq!(missing_samples(start, start + Duration::from_secs(5), 4), 0);
+    assert_eq!(
+      missing_samples(start, start + Duration::from_secs(60), 4),
+      55
+    );
 
     let mut live = Live::empty();
     live.apply(snapshot(vec![gpu("a", Some(50.))]));
