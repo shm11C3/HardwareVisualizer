@@ -6,7 +6,7 @@ on:
   workflow_call:
     inputs:
       profile:
-        description: "The Cargo profile to build with"
+        description: "The Cargo profile to build with, ci or release"
         type: string
         default: "ci"
       version:
