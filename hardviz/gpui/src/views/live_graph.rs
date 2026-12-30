@@ -145,6 +145,9 @@ impl Render for LiveGraph {
     // Windows does not report the pointer leaving the window as a move.
     let hover = self.hover.filter(|_| window.is_window_hovered());
     let lines = self.lines(cx);
+    // Without a line there is no reading at the pointer.
+    let values = Settings::get(cx).values();
+    let hover = hover.filter(|_| lines.iter().any(|line| line.kind.is_shown(values)));
     let (icon, hue, title, id, value_width) = match self.shown {
       Shown::Usage => (
         Icon::ChartLine,
@@ -162,7 +165,6 @@ impl Render for LiveGraph {
       ),
     };
 
-    let values = Settings::get(cx).values();
     let palette = Palette::get(cx);
     // The legend doubles as the readout, so the numbers never cover the lines.
     let legend =
