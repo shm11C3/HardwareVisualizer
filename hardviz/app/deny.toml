@@ -128,6 +128,8 @@ exceptions = [
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
     # gpui-component watches files through notify.
     { allow = ["CC0-1.0"], crate = "notify" },
+    # The tray icon on Linux.
+    { allow = ["Unlicense"], crate = "ksni" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,
