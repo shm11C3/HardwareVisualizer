@@ -80,8 +80,8 @@ fn identifiers_are_copied_only_when_asked_for(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-2");
   let text = copied(&mut app);
-  for secret in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
-    assert!(!text.contains(secret), "{secret}");
+  for identifier in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
+    assert!(!text.contains(identifier), "{identifier}");
   }
   app.activate("CheckBox", "Include serial number and addresses");
   let text = copied(&mut app);
