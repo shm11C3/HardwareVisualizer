@@ -28,6 +28,7 @@ use crate::{
   backend::Backend,
   format,
   history::{Band, History, Range, Read},
+  history_problem,
   i18n::{Language, Text, language, message, t},
   live::Loadable,
   settings::{self, Settings, TemperatureUnit},
@@ -380,12 +381,8 @@ impl ActivityView {
   }
 
   fn parts(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let mut parts = vec![self.reach_choice(cx).into_any_element()];
     if !Settings::get(cx).values().core.hardware_archive.enabled {

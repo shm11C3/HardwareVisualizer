@@ -95,6 +95,11 @@ otherwise skip the days they had reported. `--demo` does not ask, and forgets th
 After the window has opened the app shows at most one of them at a time, before the question about usage
 statistics:
 
+- When the history could not be opened, nothing is recorded, and the app says so (`history_problem.rs`).
+  Try again restarts the app. Starting with an empty history asks once more and moves the old files to
+  `hv-database-unopened-<time>` in the data folder. For a history of a newer version it leads to the
+  download page instead of trying again. A start at sign-in opens the window for this instead of staying
+  in the tray. Insights leads back to it.
 - An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
   again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next

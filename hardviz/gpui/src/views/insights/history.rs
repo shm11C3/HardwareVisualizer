@@ -25,6 +25,7 @@ use crate::{
   backend::Backend,
   format,
   history::{Band, History, Period, Range, Selection},
+  history_problem,
   i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable},
   settings::{Load, Settings},
@@ -599,12 +600,8 @@ impl HistoryView {
     hover: Option<usize>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let mut parts = vec![self.controls(cx).into_any_element()];
     if let Some((form, _)) = &self.form {

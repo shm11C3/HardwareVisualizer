@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(windows)]
 use crate::elevation;
 use crate::{
-  autostart, consent,
+  autostart, consent, history_problem,
   i18n::{Text, t},
   live::Live,
   msi_notice,
@@ -72,7 +72,12 @@ pub fn start(
     then: None,
     is_passing_on: false,
   });
-  if by_system {
+  let has_problem = history_problem::exists(cx);
+  if has_problem {
+    ViewState::update(cx, |state| state.set_mini(false));
+  }
+  // Nothing is recorded with a problem, which the tray would hide.
+  if by_system && !has_problem {
     stay_in_tray(cx);
   } else {
     show(cx);
@@ -244,9 +249,9 @@ fn open(cx: &mut App) {
           if let Some(action) = cx.global_mut::<MainWindow>().then.take() {
             pass_on(action, window, cx);
           }
-          // One at a time. The notice makes the offer itself when it closes.
+          // One at a time. Each offers the next one itself when it closes.
           let _ = window.update(cx, |_, window, cx| {
-            if !msi_notice::offer(window, cx) {
+            if !history_problem::offer(window, cx) && !msi_notice::offer(window, cx) {
               consent::offer(window, cx);
             }
           });
@@ -374,6 +379,7 @@ pub fn quit(cx: &mut App) {
 fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
+  history_problem::dismiss(window, cx);
   msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
   if window.has_active_dialog(cx) {
@@ -447,6 +453,11 @@ fn returns_maximized(_: &Window) -> bool {
 /// Ends this process and starts the app again with the window open.
 pub fn restart(window: &Window, cx: &mut App) {
   remember_placement(window, cx);
+  restart_app(cx);
+}
+
+/// [`restart`] while the app is only in the tray.
+pub fn restart_app(cx: &mut App) {
   #[cfg_attr(not(windows), expect(unused_mut))]
   let mut arguments: Vec<String> = std::env::args_os()
     .skip(1)
