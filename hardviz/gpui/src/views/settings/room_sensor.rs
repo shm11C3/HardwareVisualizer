@@ -16,7 +16,7 @@ use crate::{
   backend::Backend,
   format,
   i18n::{Text, t},
-  settings::{Settings, Values},
+  settings::Settings,
   ui::parts::note,
 };
 
@@ -68,11 +68,6 @@ impl RoomSensor {
       cx.notify();
     }
   }
-
-  fn change(cx: &mut gpui::App, change: impl FnOnce(&mut Values)) {
-    Settings::update(cx, change);
-    Backend::get(cx).follow(&Settings::get(cx).values().core);
-  }
 }
 
 /// The meter is read together with the history, so there is nothing to choose from
@@ -98,7 +93,7 @@ impl Render for RoomSensor {
       .checked(is_on)
       .on_click(|enabled, _, cx| {
         let enabled = *enabled;
-        Self::change(cx, |values| values.set_room_sensor(enabled));
+        Settings::update(cx, |values| values.set_room_sensor(enabled));
       });
 
     let choice = if !records_history {
@@ -135,7 +130,7 @@ impl Render for RoomSensor {
             .children(options)
             .on_change(move |index, _, cx| {
               if let Some(id) = ids.get(*index) {
-                Self::change(cx, |values| {
+                Settings::update(cx, |values| {
                   values.core.environmental_sensors.switchbot_meter_device =
                     Some(id.clone());
                 });
