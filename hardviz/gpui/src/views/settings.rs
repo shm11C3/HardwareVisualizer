@@ -512,7 +512,6 @@ impl Render for SettingsView {
     }
     let settings = Settings::get(cx);
     let values = settings.values().clone();
-    let problem = settings.problem;
 
     let languages = std::iter::once(t(cx, Text::FollowSystem))
       .chain(Language::ALL.iter().map(|language| language.native_name()))
@@ -636,8 +635,7 @@ impl Render for SettingsView {
 
     if std::mem::take(&mut self.scrolls_to_sensors) {
       // Below the title, General, Appearance and History.
-      let index = 4 + usize::from(problem.is_some());
-      self.scroll.scroll_to_top_of_item(index);
+      self.scroll.scroll_to_top_of_item(4);
     }
     let settings = div()
       .id("settings")
@@ -650,12 +648,6 @@ impl Render for SettingsView {
       .overflow_y_scroll()
       .lock_scroll_axis()
       .child(screen_title(Icon::Gear, Text::Settings, cx).flex_none())
-      .children(problem.map(|problem| {
-        note(t(cx, problem), cx)
-          .flex_none()
-          .mt_2()
-          .text_color(Palette::get(cx).danger)
-      }))
       .child(
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
