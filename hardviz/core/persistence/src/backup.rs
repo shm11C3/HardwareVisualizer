@@ -21,7 +21,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
 use crate::database::native_database::{
-  AuthorityPaths, NativeDatabaseError, backup as native,
+  AuthorityPaths, NativeDatabaseError, NativeSchemaUpgradeError,
+  NativeSchemaUpgradeOutcome, backup as native, kept,
 };
 
 pub type SettingsDocument = Map<String, Value>;
@@ -33,6 +34,9 @@ pub struct BackupLabel {
   pub created_at: DateTime<Utc>,
   /// The whole `settings.json`, also the values that a restore leaves out.
   pub settings: SettingsDocument,
+  /// The order and visibility of the panels of Performance, which the app keeps
+  /// outside `settings.json`. Only the app knows what is in it.
+  pub panels: Option<Value>,
 }
 
 /// What to show the user before a restore.
@@ -57,6 +61,26 @@ pub struct Restored {
   /// The history from before the restore. A backup, except after
   /// [`restore_unopenable`].
   pub previous: PathBuf,
+}
+
+/// A history that was replaced and stays beside the live one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHistory {
+  pub path: PathBuf,
+  pub reason: KeptReason,
+  /// When it was replaced.
+  pub at: DateTime<Utc>,
+  pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptReason {
+  /// Replaced by [`restore_backup`]. A backup.
+  Restore,
+  /// From before [`upgrade_with_backup`]. A backup.
+  Upgrade,
+  /// The folder of a history that could not be opened. Not a backup.
+  Unopened,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +134,34 @@ pub async fn create_backup(
     .persist(destination)
     .map_err(|error| BackupError::File(error.error))?;
   Ok(NativeOnly::Available(()))
+}
+
+/// Bring the history up to the schema of this version at the start of the app, and
+/// first keep it as a backup, because the version before cannot open it afterwards.
+///
+/// The backup is beside the database as `<name>-before-upgrade-<time>.duckdb`. It
+/// replaces the one of the upgrade before. When it cannot be made, for example on a
+/// full disk, the reason is logged and the upgrade goes on. When the upgrade fails
+/// and the history is as it was, no new backup stays, and it is tried once more in
+/// the room that this leaves.
+///
+/// Blocking, and before anything opens the database.
+pub fn upgrade_with_backup(
+  paths: &AuthorityPaths,
+  label: &BackupLabel,
+) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  native::upgrade_with_backup(paths, label)
+}
+
+/// The replaced histories, the newest one first. Blocking.
+pub fn kept_histories(paths: &AuthorityPaths) -> io::Result<Vec<KeptHistory>> {
+  kept::list(&paths.native_database)
+}
+
+/// Delete one of [`kept_histories`] for good, after the user has confirmed. Any
+/// other path is refused. Blocking.
+pub fn remove_kept_history(paths: &AuthorityPaths, path: &Path) -> io::Result<()> {
+  kept::remove(&paths.native_database, path)
 }
 
 /// Read what `backup` contains, without changing anything.

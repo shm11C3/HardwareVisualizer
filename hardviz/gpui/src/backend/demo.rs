@@ -37,6 +37,7 @@ use hardviz_core::{
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
+  backup::{BackupContents, BackupLabel, KeptHistory, KeptReason, RecordedPeriod},
   baseline_period::{BaselinePeriod, PeriodBaseline},
   cooling_band_comparison::{
     AmbientAdjustedBandComparison, BandComparability, BandComparison,
@@ -67,6 +68,7 @@ use hardviz_persistence::{
     GpuSummary, MetricSummary, SystemSummary, WorkloadPeriod, WorkloadPeriods,
   },
 };
+use serde_json::json;
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
@@ -79,6 +81,40 @@ use crate::{
   storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
+
+/// A year of history, of which the retention period of the backup keeps 90 days.
+pub fn backup_contents() -> BackupContents {
+  let last = Utc::now() - chrono::Duration::days(3);
+  let settings = json!({ "hardwareArchive": { "retentionDays": 90 } });
+  BackupContents {
+    label: BackupLabel {
+      app_version: env!("CARGO_PKG_VERSION").to_owned(),
+      created_at: last,
+      settings: serde_json::from_value(settings).unwrap_or_default(),
+      panels: None,
+    },
+    bytes: 132 << 20,
+    recorded: Some(RecordedPeriod {
+      first: last - chrono::Duration::days(365),
+      last,
+    }),
+  }
+}
+
+pub fn kept_histories() -> Vec<KeptHistory> {
+  let kept = [
+    (KeptReason::Restore, 2, 128 << 20),
+    (KeptReason::Upgrade, 9, 126 << 20),
+    (KeptReason::Unopened, 40, 118 << 20),
+  ];
+  let kept = kept.map(|(reason, days, bytes)| KeptHistory {
+    path: format!("{reason:?}").into(),
+    reason,
+    at: Utc::now() - chrono::Duration::days(days),
+    bytes,
+  });
+  kept.into()
+}
 
 const THREADS: usize = 16;
 const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";

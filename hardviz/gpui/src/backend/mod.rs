@@ -20,7 +20,7 @@ pub use sensors::{Sensors, SetupEnd};
 
 use std::{
   collections::HashMap,
-  path::Path,
+  path::{Path, PathBuf},
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -43,6 +43,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
@@ -68,6 +69,14 @@ use crate::{
   storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
+
+/// Why a file cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusableBackup {
+  /// This version of the app made it.
+  Newer(String),
+  Unreadable,
+}
 
 /// A read running on the runtime.
 pub struct Fetch<T> {
@@ -292,16 +301,18 @@ impl Backend {
     (backend, receiver)
   }
 
-  /// Start reading this machine and recording into `directory`.
+  /// Start reading this machine and recording into `directory`. `label` is for the
+  /// backup that is kept when the history has to be upgraded first.
   pub fn machine(
     runtime: Handle,
     directory: &Path,
     settings: &mut Settings,
+    label: BackupLabel,
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
     let machine =
-      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings, label);
     let analytics = Analytics::start(
       settings.file(),
       settings.values(),
@@ -393,6 +404,54 @@ impl Backend {
     edit: Edit,
   ) -> Fetch<Result<(), HardwareChangeRejection>> {
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
+  }
+
+  /// Writes the history and `label` to `destination`, while recording continues.
+  pub fn back_up(&self, label: BackupLabel, destination: PathBuf) -> Fetch<()> {
+    fetch!(self, |machine| machine.back_up(label, destination), {
+      let _ = (label, destination);
+    })
+  }
+
+  pub fn read_backup(
+    &self,
+    backup: PathBuf,
+  ) -> Fetch<Result<BackupContents, UnusableBackup>> {
+    fetch!(self, |machine| machine.read_backup(backup), {
+      let _ = backup;
+      Ok(demo::backup_contents())
+    })
+  }
+
+  /// Replaces the history, so only after the user agreed. `current` labels the
+  /// history that is kept. Returns what the backup holds beside its history.
+  pub fn restore_backup(
+    &self,
+    backup: PathBuf,
+    current: BackupLabel,
+  ) -> Fetch<BackupLabel> {
+    fetch!(self, |machine| machine.restore_backup(backup, current), {
+      let _ = backup;
+      current
+    })
+  }
+
+  /// What a restore or an update replaced, the newest one first.
+  pub fn kept_histories(&self) -> Fetch<Vec<KeptHistory>> {
+    fetch!(
+      self,
+      |machine| machine.kept_histories(),
+      demo::kept_histories()
+    )
+  }
+
+  /// Deletes it for good, so only after the user agreed.
+  pub fn remove_kept_history(&self, path: PathBuf) -> Fetch<()> {
+    fetch!(
+      self,
+      |machine| machine.remove_kept_history(path),
+      drop(path)
+    )
   }
 
   /// The database that 1.x set aside when it converted the history.

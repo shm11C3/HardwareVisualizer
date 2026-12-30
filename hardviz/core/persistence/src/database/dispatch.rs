@@ -457,7 +457,8 @@ mod boundary {
   }
 
   /// Close the live native owner, let `exchange` replace its file, and open what
-  /// is there afterwards, also when `exchange` failed.
+  /// is there afterwards, also when `exchange` failed. An error means that
+  /// `exchange` did not replace it.
   ///
   /// Detached like [`reobserve_authority`], so dropping the caller cannot leave
   /// the boundary without an owner. Consumers wait for the lock meanwhile.
@@ -488,12 +489,16 @@ mod boundary {
       let reopened =
         reobserve_authority_locked(&mut guard, config(), Expectation::Selected).await;
       let exchanged = exchanged?;
-      match reopened? {
-        AuthorityState::NativeSelected => Ok(exchanged),
-        state => Err(DispatchError::NativeUnavailable {
-          reason: format!("the replaced database is not usable: {state:?}"),
-        }),
+      // The files are exchanged, and the caller has to learn that to finish the
+      // rest of the restore. The next start opens the database again.
+      if !matches!(reopened, Ok(AuthorityState::NativeSelected)) {
+        hardviz_core::log_warn!(
+          "the replaced database could not be opened again",
+          "dispatch::exchange_native",
+          Some(format!("{reopened:?}"))
+        );
       }
+      Ok(exchanged)
     })
     .await
     .map_err(|error| DispatchError::NativeUnavailable {

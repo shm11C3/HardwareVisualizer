@@ -48,7 +48,9 @@ fn check(app: &mut Interface, place: &str) {
     // A disabled control offers nothing at all.
     .filter(|node| node.actions().next().is_some())
     // These only take the focus for what is in them.
-    .filter(|node| !["Dialog", "Group", "Menu"].contains(&node.role.as_str()))
+    .filter(|node| {
+      !["AlertDialog", "Dialog", "Group", "Menu"].contains(&node.role.as_str())
+    })
     .filter(|node| !is_usable(node) && !KEYBOARD_ONLY.contains(&node.name.as_str()))
     .map(|node| node.aria.to_string())
     .collect();
@@ -219,6 +221,12 @@ fn settings_can_be_used(cx: &mut TestAppContext) {
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-,");
   check(&mut app, "Settings");
+  app.activate("Button", "Restore…");
+  let chosen = |_: &_| Some(vec!["chosen.hvbackup".into()]);
+  app.window.simulate_path_prompt_response(chosen);
+  app.settle();
+  check(&mut app, "the question before a restore");
+  app.press("escape");
   app.activate("Button", "Color Mode: System Default");
   check(&mut app, "the menu of the color modes");
   app.press("escape");
