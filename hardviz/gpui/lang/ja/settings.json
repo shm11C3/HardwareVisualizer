@@ -1,5 +1,6 @@
 {
   "general": "一般",
+  "appearance": "外観",
   "languageLabel": "言語",
   "followSystem": "システムの既定",
   "colorMode": "カラーモード",
@@ -159,8 +160,8 @@
   "lineColorHint": "選ぶまでは、カラーモードに合わせた色になります。",
   "reset": "リセット",
   "graphFill": "グラフ下部の塗りつぶし",
-  "graphPreview": "プレビュー",
-  "lineStyle": "線のスタイル",
+  "graphPreview": "グラフのプレビュー",
+  "lineStyle": "グラフの線のスタイル",
   "lineCurved": "曲線",
   "lineSteps": "階段",
   "lineStraight": "直線",
