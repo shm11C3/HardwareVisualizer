@@ -43,6 +43,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  archive_export::ArchiveExportKind,
   backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
@@ -602,6 +603,21 @@ impl Backend {
       |machine| machine.history(range, gpu),
       demo::history(range, gpu.as_deref())
     )
+    .stop_when_dropped()
+  }
+
+  /// Writes the recorded minutes of `range` to `file` and returns how many rows it
+  /// has. The file appears only once it is complete, so this may be stopped.
+  pub fn export_csv(
+    &self,
+    kind: ArchiveExportKind,
+    range: Range,
+    file: PathBuf,
+  ) -> Fetch<u64> {
+    fetch!(self, |machine| machine.export_csv(kind, range, file), {
+      let _ = file;
+      demo::exported_rows(kind, range)
+    })
     .stop_when_dropped()
   }
 

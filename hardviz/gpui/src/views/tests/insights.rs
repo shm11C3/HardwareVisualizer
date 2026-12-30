@@ -259,6 +259,24 @@ fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
 }
 
 #[gpui::test]
+fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  app.activate("Button", "Save as CSV");
+  app.activate("Button", "Processes…");
+  assert!(!app.get("Button", "Fans…").is_enabled());
+  app
+    .window
+    .simulate_new_path_selection(|_| Some("chosen.csv".into()));
+  app.settle();
+  assert!(app.get("Button", "Fans…").is_enabled());
+  let nodes = app.nodes();
+  assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
+}
+
+#[gpui::test]
 fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

@@ -652,7 +652,8 @@ writes the recorded minutes of a period to a CSV file. It reads one day at a
 time on the read lane, so a long period does not hold back the screens, and
 replaces the chosen file only when the new one is complete. Process names are
 only in the process kind, which is its own file. The read is native-only,
-because the export arrives with v2.0.0.
+because the export arrives with v2.0.0. The user starts it on the History tab of the
+Insights Screen, for the period on screen. Stopping it leaves no file.
 
 A Backup (#3314, [ADR 0042](../adr/0042-backup-and-restore-of-the-history.md)) is
 `hardviz-persistence`'s `backup` module: a copy of the native database with one more

@@ -37,6 +37,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
+  archive_export::ArchiveExportKind,
   backup::{self, BackupContents, BackupError, BackupLabel, KeptHistory},
   cleanup_old_data,
   database::{db, dispatch},
@@ -463,6 +464,19 @@ impl Machine {
     async move {
       archive?;
       Ok(database::history(range, gpu).await)
+    }
+  }
+
+  pub fn export_csv(
+    &self,
+    kind: ArchiveExportKind,
+    range: Range,
+    file: PathBuf,
+  ) -> impl Future<Output = Result<u64, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::export_csv(kind, range, &file).await
     }
   }
 
