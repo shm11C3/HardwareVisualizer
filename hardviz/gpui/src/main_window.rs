@@ -1,5 +1,7 @@
 //! The main window, which comes and goes while the app keeps recording.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
   prelude::*, px, size,
@@ -27,7 +29,8 @@ const CLOSE_TO_BACKGROUND: &str = "HARDVIZ_CLOSE_TO_BACKGROUND";
 struct MainWindow {
   live: Entity<Live>,
   state: State,
-  was_open: bool,
+  /// Whether the app goes on when the window cannot be opened.
+  may_stay_closed: bool,
 }
 
 enum State {
@@ -38,9 +41,11 @@ enum State {
 
 impl Global for MainWindow {}
 
-/// Opens the window and follows the tray and later launches of the app.
+/// Opens the window, unless the system started the app, and follows the tray and
+/// later launches of the app.
 pub fn start(
   live: Entity<Live>,
+  by_system: bool,
   shown_again: Option<UnboundedReceiver<()>>,
   mut requests: UnboundedReceiver<Request>,
   cx: &mut App,
@@ -48,9 +53,13 @@ pub fn start(
   cx.set_global(MainWindow {
     live,
     state: State::Closed,
-    was_open: false,
+    may_stay_closed: false,
   });
-  show(cx);
+  if by_system {
+    stay_in_tray(cx);
+  } else {
+    show(cx);
+  }
   cx.spawn(async move |cx| {
     while let Some(request) = requests.recv().await {
       cx.update(|cx| match request {
@@ -74,6 +83,33 @@ pub fn start(
     })
     .detach();
   }
+}
+
+/// Leaves the window closed, unless there is no icon to open it from. The desktop
+/// may still be starting, so the icon gets a few seconds.
+fn stay_in_tray(cx: &mut App) {
+  cx.set_quit_mode(QuitMode::Explicit);
+  let given_up = Instant::now() + Duration::from_secs(10);
+  cx.spawn(async move |cx| {
+    while Instant::now() < given_up {
+      let is_reachable = cx.update(|cx| tray::is_reachable(cx)).await;
+      #[cfg(windows)]
+      let is_reachable = is_reachable && cx.update(tray::insist);
+      if is_reachable {
+        cx.update(|cx| cx.global_mut::<MainWindow>().may_stay_closed = true);
+        return;
+      }
+      cx.background_executor()
+        .timer(Duration::from_millis(500))
+        .await;
+    }
+    cx.update(|cx| {
+      if matches!(cx.global::<MainWindow>().state, State::Closed) {
+        show(cx);
+      }
+    });
+  })
+  .detach();
 }
 
 /// Brings the window to the front, or opens it again.
@@ -111,11 +147,11 @@ fn open(cx: &mut App) {
       match window {
         Ok(window) => {
           main.state = State::Open(window.into());
-          main.was_open = true;
+          main.may_stay_closed = true;
           cx.set_quit_mode(QuitMode::LastWindowClosed);
         }
         // Recording goes on, and the tray icon can try again.
-        Err(error) if main.was_open => {
+        Err(error) if main.may_stay_closed => {
           main.state = State::Closed;
           tracing::error!("could not open the window again: {error:#}");
         }

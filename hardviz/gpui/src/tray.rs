@@ -230,6 +230,21 @@ pub fn remove(cx: &mut App) {
   }
 }
 
+/// Whether the taskbar has the icon, asking for it again if not. A busy taskbar
+/// refuses it, as after signing in, and `tray-icon` neither tells nor retries.
+#[cfg(windows)]
+pub fn insist(cx: &mut App) -> bool {
+  let tray = cx.try_global::<Tray>();
+  if tray.is_some_and(|tray| tray.icon.rect().is_some()) {
+    return true;
+  }
+  tracing::info!("the taskbar did not take the icon");
+  if let Ok(tray) = build(cx) {
+    cx.set_global(tray);
+  }
+  false
+}
+
 /// Whether the user can see the icon, and so get back to an app without a window.
 pub fn is_reachable(cx: &App) -> Task<bool> {
   if !cx.has_global::<Tray>() {
@@ -287,25 +302,32 @@ fn picture(cx: &App) -> Result<Icon, String> {
 /// without one, so ask the desktop.
 #[cfg(target_os = "linux")]
 mod host {
-  use zbus::{Connection, Proxy};
+  use std::time::Duration;
+
+  use zbus::{Proxy, connection::Builder, proxy};
 
   pub fn is_there() -> zbus::Result<bool> {
     zbus::block_on(async {
-      let session = Connection::session().await?;
-      let watcher = Proxy::new(
-        &session,
-        "org.kde.StatusNotifierWatcher",
-        "/StatusNotifierWatcher",
-        "org.kde.StatusNotifierWatcher",
-      )
-      .await?;
+      // A desktop that is still starting may own the name and not answer yet.
+      let session = Builder::session()
+        .method_timeout(Duration::from_secs(2))
+        .build()
+        .await?;
+      // Filling the cache would wait without a limit.
+      let watcher = proxy::Builder::<Proxy>::new(&session)
+        .destination("org.kde.StatusNotifierWatcher")
+        .path("/StatusNotifierWatcher")
+        .interface("org.kde.StatusNotifierWatcher")
+        .cache_properties(proxy::CacheProperties::No)
+        .build()
+        .await?;
       watcher.get_property("IsStatusNotifierHostRegistered").await
     })
   }
 
   #[cfg(test)]
   mod tests {
-    use zbus::{connection::Builder, interface};
+    use zbus::interface;
 
     use super::*;
 
