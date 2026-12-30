@@ -19,7 +19,7 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     icon::Icon,
-    label::{heading_label, named},
+    label::{heading_label, label, named},
     parts::{card, heading, note, numeric},
   },
 };
@@ -131,7 +131,7 @@ impl CoolingView {
       .flex_col()
       .gap_1()
       .text_size(px(14.))
-      .children(summary);
+      .children(summary.into_iter().map(|line| label(line)));
     let table = div()
       .flex()
       .flex_col()
