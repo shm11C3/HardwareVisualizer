@@ -145,7 +145,9 @@ pub async fn restore_backup(
 /// the files keep their names and work again when they are moved back.
 ///
 /// Call it only after opening has failed and the user has confirmed, and before
-/// anything opens the database. A history that is open or can be opened is refused.
+/// anything opens the database. A history that is open or can be opened is refused,
+/// also one that first needs the upgrade or the marker repair of a start, which this
+/// then does, and one that 1.x has not converted yet.
 /// On Linux and macOS nothing here notices a second process that has it open.
 pub async fn set_history_aside(
   paths: &AuthorityPaths,

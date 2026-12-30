@@ -70,6 +70,55 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
   }
   assert_eq!(names(data.path()), before);
 
+  // --- So is one that a start repairs or upgrades. ---
+  let upgrade = get_native_schema().upgrades.last().unwrap();
+  let older = format!(
+    "UPDATE __hv_native_metadata SET schema_version = {}",
+    upgrade.from
+  );
+  let edit = |sql: &str| {
+    std::fs::remove_file(&paths.marker).unwrap();
+    duckdb::Connection::open(&paths.native_database)
+      .unwrap()
+      .execute_batch(sql)
+      .unwrap();
+  };
+  assert!(upgrade.sql.contains("process_executables"));
+  for sql in ["", &format!("DROP TABLE process_executables; {older}")] {
+    edit(sql);
+    let refused = set_history_aside(&paths, time).await;
+    assert!(
+      matches!(refused, Err(BackupError::HistoryUsable)),
+      "{sql}: {refused:?}"
+    );
+    assert_eq!(state(&paths), AuthorityState::NativeSelected);
+  }
+
+  // --- And one that 1.x has not converted, or not completely. ---
+  let unconverted = tempfile::tempdir().unwrap();
+  let old = AuthorityPaths::in_directory(unconverted.path(), "hv.db", "hv-data.duckdb");
+  std::fs::write(&old.source_database, "SQLite").unwrap();
+  for native in [None, Some("incomplete")] {
+    if let Some(content) = native {
+      std::fs::write(&old.native_database, content).unwrap();
+    }
+    let before = names(unconverted.path());
+    let refused = restore_unopenable(&old, &backup, time).await;
+    assert!(
+      matches!(refused, Err(BackupError::HistoryUsable)),
+      "{refused:?}"
+    );
+    assert_eq!(names(unconverted.path()), before);
+  }
+
+  // --- One whose upgrade fails is not usable: here a table is missing. ---
+  edit(&format!("DROP TABLE GPU_DATA_ARCHIVE; {older}"));
+  let folder = set_history_aside(&paths, at("2026-12-01T12:00:00Z"))
+    .await
+    .unwrap();
+  std::fs::remove_dir_all(folder).unwrap();
+  create().await.unwrap();
+
   // --- Every file moves, under its own name, and the app can start empty. ---
   std::fs::write(&paths.native_database, "damaged").unwrap();
   let files = ["hv-data.duckdb.wal", "hv.db", "hv.db-shm", "hv.db-wal"];

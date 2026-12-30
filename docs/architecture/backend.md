@@ -658,7 +658,9 @@ hash and row count), so the authority marker stays valid without being rewritten
 A history that cannot be opened has no live owner and cannot be labelled. For it,
 `set_history_aside` moves its files, the marker last, into a folder beside them
 (`*-unopened-*`) so that the app can start empty, and `restore_unopenable` does the
-same and puts a checked backup in their place. Both refuse a history that opens.
+same and puts a checked backup in their place. Both first try what a start does,
+the schema upgrade and the marker repair, and refuse a history that then opens or
+that 1.x has not converted yet.
 
 The settings are the caller's to write. `settings_after_restore` takes them from
 the backup except for the keys that belong to one PC, such as the room sensor,

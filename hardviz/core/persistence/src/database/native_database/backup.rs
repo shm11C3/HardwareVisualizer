@@ -25,12 +25,14 @@ use super::finalize::{
 use super::publish::publish_without_replacing;
 use super::runtime::{NativeCancellation, NativeDatabase, OpenClaim, runtime_work};
 use super::selection::{
-  AuthorityPaths, AuthorityState, inspect_authority, observe_authority,
-  observe_authority_under, read_metadata_row, repair_authority_marker, selection_spill,
-  sidecar_path, sync_directory, sync_file,
+  AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
+  NativeState, inspect_authority, observe_authority, read_metadata_row,
+  repair_authority_marker, selection_spill, sidecar_path, sync_directory, sync_file,
 };
 use super::stored_text::datetime;
-use super::upgrade::apply_upgrade;
+use super::upgrade::{
+  NativeSchemaUpgradeError, apply_upgrade, upgrade_selected_native_database,
+};
 use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
 use crate::database::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
 
@@ -462,19 +464,52 @@ pub(crate) fn exchange(
   Ok(previous)
 }
 
+/// Whether the next start would open this history, or version 1.x would. It does what
+/// a start does, so it can upgrade the database and repair the marker: only trying
+/// tells an old history from one whose upgrade fails.
+fn can_be_opened(paths: &AuthorityPaths) -> bool {
+  if let Err(NativeSchemaUpgradeError::Unclaimed(_)) =
+    upgrade_selected_native_database(paths, get_native_schema())
+  {
+    return true;
+  }
+  let facts = observe_authority(paths, NATIVE_SCHEMA_VERSION);
+  match inspect_authority(&facts) {
+    AuthorityState::NativeSelected => true,
+    AuthorityState::Inconsistent {
+      recovery: AuthorityRecovery::RepairSelectionMarkerFromNativeMetadata,
+      ..
+    } => {
+      // A database whose upgrade failed gets its marker too, and still does not open.
+      repair_authority_marker(paths).is_ok()
+        && inspect_authority(&observe_authority(paths, NATIVE_SCHEMA_VERSION))
+          == AuthorityState::NativeSelected
+    }
+    // Without a selection the SQLite history is still the one that counts, and only
+    // 1.x can open or convert it.
+    _ => {
+      facts.source_database_present
+        && facts.marker == MarkerFacts::Absent
+        && !matches!(
+          facts.native_metadata,
+          NativeMetadataFacts::Present {
+            state: NativeState::Selected,
+            ..
+          }
+        )
+    }
+  }
+}
+
 pub(crate) fn set_aside(
   paths: &AuthorityPaths,
   at: DateTime<Utc>,
 ) -> Result<PathBuf, BackupError> {
-  let live = &paths.native_database;
-  let claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
-  let facts = match &claim {
-    Some(claim) => observe_authority_under(paths, NATIVE_SCHEMA_VERSION, claim),
-    None => observe_authority(paths, NATIVE_SCHEMA_VERSION),
-  };
-  if inspect_authority(&facts) == AuthorityState::NativeSelected {
+  if can_be_opened(paths) {
     return Err(BackupError::HistoryUsable);
   }
+  let live = &paths.native_database;
+  let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
 
   let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
   fs::create_dir(&folder)?;
