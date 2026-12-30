@@ -22,8 +22,14 @@ $previousVersion = $env:HARDVIZ_SENSOR_VERSION
 Push-Location -LiteralPath $repoRoot
 
 try {
-  $config = Get-Content -LiteralPath (Join-Path $repoRoot 'hardviz/app/tauri.conf.json') -Raw | ConvertFrom-Json
-  $env:HARDVIZ_SENSOR_VERSION = $config.version
+  $metadataJson = & cargo metadata --offline --locked --no-deps --format-version 1
+  if ($LASTEXITCODE -ne 0) {
+    throw "Cannot read the Cargo workspace ($LASTEXITCODE)"
+  }
+
+  $metadata = $metadataJson | ConvertFrom-Json
+  # The service is installed with the app and has the same version.
+  $env:HARDVIZ_SENSOR_VERSION = ($metadata.packages | Where-Object name -EQ 'hardviz-gpui').version
 
   $cargoArgs = @('build', '--locked', '--profile', $BuildProfile, '-p', 'hardviz-sensor-service')
   $serviceTarget = $env:TAURI_ENV_TARGET_TRIPLE
@@ -37,12 +43,6 @@ try {
     throw "Sensor service build failed ($LASTEXITCODE)"
   }
 
-  $metadataJson = & cargo metadata --offline --locked --no-deps --format-version 1
-  if ($LASTEXITCODE -ne 0) {
-    throw "Cannot resolve Cargo output directory ($LASTEXITCODE)"
-  }
-
-  $metadata = $metadataJson | ConvertFrom-Json
   $outputDir = $metadata.target_directory
   if ($serviceTarget) {
     $outputDir = Join-Path $outputDir $serviceTarget
