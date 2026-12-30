@@ -23,12 +23,21 @@ use super::finalize::{
   require_no_wal,
 };
 use super::publish::publish_without_replacing;
-use super::runtime::{NativeCancellation, NativeDatabase, OpenClaim, runtime_work};
-use super::selection::{read_metadata_row, selection_spill, sync_directory, sync_file};
+use super::runtime::{
+  NativeCancellation, NativeDatabase, OpenClaim, opens, runtime_work,
+};
+use super::selection::{
+  AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
+  NativeState, conversion_work_directory, inspect_authority, observe_authority,
+  read_metadata_row, repair_authority_marker, selection_spill, sidecar_path,
+  sync_directory, sync_file,
+};
 use super::stored_text::datetime;
-use super::upgrade::apply_upgrade;
-use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod};
-use crate::database::native_schema::get_native_schema;
+use super::upgrade::{
+  NativeSchemaUpgradeError, apply_upgrade, upgrade_selected_native_database,
+};
+use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
+use crate::database::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
 
 const BACKUP_TABLE: &str = "__hv_backup";
 /// The name of the copy while it is attached to the live instance.
@@ -431,7 +440,7 @@ pub(crate) fn exchange(
   require_no_wal(live)?;
   sync_file(live)?;
 
-  let previous = previous_path(live, label.created_at)?;
+  let previous = beside(live, "before-restore", label.created_at, ".duckdb")?;
   publish_without_replacing(live, &previous)
     .map_err(worker("keep the replaced database"))?;
   if let Err(error) = fs::rename(&staged.path, live) {
@@ -445,30 +454,227 @@ pub(crate) fn exchange(
     }
     return Err(worker("replace the database")(error));
   }
-  if let Some(folder) = live.parent()
-    && let Err(error) = sync_directory(folder)
-  {
-    // The exchange itself is done, and both files are complete.
-    log_warn!(
-      "could not sync the folder after a restore",
-      "native_database::backup::exchange",
-      Some(error.to_string())
-    );
-  }
+  sync_restored(live);
   Ok(previous)
 }
 
-fn previous_path(live: &Path, at: DateTime<Utc>) -> Result<PathBuf, NativeDatabaseError> {
+/// A failure is only logged: the restore is done, both files are complete, and the
+/// caller has to learn where the old history is.
+fn sync_restored(live: &Path) {
+  if let Some(folder) = live.parent()
+    && let Err(error) = sync_directory(folder)
+  {
+    log_warn!(
+      "could not sync the folder after a restore",
+      "native_database::backup::sync_restored",
+      Some(error.to_string())
+    );
+  }
+}
+
+/// Whether the next start would open this history, or version 1.x would. It does what
+/// a start does, so it can upgrade the database and repair the marker: only trying
+/// tells an old history from one whose upgrade fails.
+fn can_be_opened(paths: &AuthorityPaths) -> bool {
+  if let Err(NativeSchemaUpgradeError::Unclaimed(_)) =
+    upgrade_selected_native_database(paths, get_native_schema())
+  {
+    return true;
+  }
+  let facts = observe_authority(paths, NATIVE_SCHEMA_VERSION);
+  let opens = || opens(&paths.native_database, NATIVE_SCHEMA_VERSION);
+  match inspect_authority(&facts) {
+    AuthorityState::NativeSelected => opens(),
+    AuthorityState::Inconsistent {
+      recovery: AuthorityRecovery::RepairSelectionMarkerFromNativeMetadata,
+      ..
+    } => {
+      // A database whose upgrade failed gets its marker too, and still does not open.
+      repair_authority_marker(paths).is_ok()
+        && inspect_authority(&observe_authority(paths, NATIVE_SCHEMA_VERSION))
+          == AuthorityState::NativeSelected
+        && opens()
+    }
+    // Without a selection the SQLite history is still the one that counts, and only
+    // 1.x can open or convert it.
+    _ => {
+      facts.source_database_present
+        && facts.marker == MarkerFacts::Absent
+        && !matches!(
+          facts.native_metadata,
+          NativeMetadataFacts::Present {
+            state: NativeState::Selected,
+            ..
+          } | NativeMetadataFacts::Legacy {
+            state: NativeState::Selected,
+            ..
+          }
+        )
+    }
+  }
+}
+
+pub(crate) fn set_aside(
+  paths: &AuthorityPaths,
+  at: DateTime<Utc>,
+) -> Result<PathBuf, BackupError> {
+  if can_be_opened(paths) {
+    return Err(BackupError::HistoryUsable);
+  }
+  Ok(move_aside(paths, at)?.folder)
+}
+
+/// The files that have moved into `folder`, each with the path it came from.
+struct Aside {
+  folder: PathBuf,
+  moved: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Aside {
+  /// Each move is synced before the next one, so that a power loss cannot undo one
+  /// and keep a later one.
+  fn take(&mut self, file: &Path) -> Result<(), BackupError> {
+    let Some(name) = file.file_name() else {
+      return Ok(());
+    };
+    let to = self.folder.join(name);
+    match fs::rename(file, &to) {
+      Ok(()) => self.moved.push((file.to_owned(), to)),
+      Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+      Err(error) => return Err(error.into()),
+    }
+    self.sync()
+  }
+
+  fn sync(&self) -> Result<(), BackupError> {
+    for folder in self.folder.ancestors().take(2) {
+      sync_directory(folder).map_err(|error| BackupError::Database(error.into()))?;
+    }
+    Ok(())
+  }
+
+  /// Puts everything back after `error`, the marker first, so that the error means
+  /// that nothing has changed and a retry finds the whole history.
+  fn undo(self, error: BackupError) -> BackupError {
+    for (from, to) in self.moved.iter().rev() {
+      // The rest stays too: the SQLite source must not come back alone.
+      if let Err(stuck) = fs::rename(to, from) {
+        return BackupError::HistorySplit {
+          folder: self.folder,
+          reason: format!("{error}; {stuck}"),
+        };
+      }
+      if let Err(error) = self.sync() {
+        log_warn!(
+          "could not sync the folders while putting a history back",
+          "native_database::backup::undo",
+          Some(error.to_string())
+        );
+      }
+    }
+    // An empty folder that stays does no harm.
+    let _ = fs::remove_dir(&self.folder);
+    error
+  }
+}
+
+fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, BackupError> {
+  let live = &paths.native_database;
+  let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
+
+  let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
+  fs::create_dir(&folder)?;
+  let mut aside = Aside {
+    folder,
+    moved: Vec::new(),
+  };
+  match move_files(paths, &mut aside) {
+    Ok(()) => Ok(aside),
+    Err(error) => Err(aside.undo(error)),
+  }
+}
+
+/// In an order that never lets the next start create an empty history while a file
+/// of the old one is still in its place.
+fn move_files(paths: &AuthorityPaths, aside: &mut Aside) -> Result<(), BackupError> {
+  let live = &paths.native_database;
+  // What an interrupted conversion or creation left goes first: with nothing else
+  // in place, a start would delete it.
+  if let Some(data) = live.parent() {
+    while let Some(work) =
+      conversion_work_directory(data).map_err(BackupError::Unreadable)?
+    {
+      aside.take(&work)?;
+    }
+  }
+  // Then the SQLite source: alone, it would look like a history that was never
+  // converted.
+  for file in [
+    &paths.source_database,
+    &sidecar_path(&paths.source_database, "-wal"),
+    &sidecar_path(&paths.source_database, "-shm"),
+    live,
+    &sidecar_path(live, ".wal"),
+  ] {
+    aside.take(file)?;
+  }
+  // The marker goes last: until then the next start reports a problem.
+  aside.take(&paths.marker)
+}
+
+/// An interruption after the old files have moved leaves an empty history, and one
+/// before the marker is written leaves the gap that every start repairs.
+pub(crate) fn restore_unopenable(
+  paths: &AuthorityPaths,
+  backup: &Path,
+  at: DateTime<Utc>,
+) -> Result<Restored, BackupError> {
+  // Before the copy is staged, because opening the database clears its spill scope.
+  if can_be_opened(paths) {
+    return Err(BackupError::HistoryUsable);
+  }
+  let live = &paths.native_database;
+  // What a history without a SQLite source records.
+  let origin = Origin {
+    source_schema_sha256: String::new(),
+    source_rows: 0,
+  };
+  let staged = stage(backup, live, &origin)?;
+  let aside = move_aside(paths, at)?;
+  if let Err(error) = fs::rename(&staged.path, live) {
+    return Err(aside.undo(error.into()));
+  }
+  // The marker's own sync does not run when writing it fails.
+  sync_restored(live);
+  if let Err(error) = repair_authority_marker(paths) {
+    // The restore is done, and the caller has to learn where the old files are.
+    log_warn!(
+      "could not write the authority marker after a restore; the next start does",
+      "native_database::backup::restore_unopenable",
+      Some(error.to_string())
+    );
+  }
+  Ok(Restored {
+    contents: staged.contents,
+    previous: aside.folder,
+  })
+}
+
+/// `<name of live>-<what>-<time><extension>` in the folder of `live`.
+fn beside(
+  live: &Path,
+  what: &str,
+  at: DateTime<Utc>,
+  extension: &str,
+) -> Result<PathBuf, NativeDatabaseError> {
   let mut name = live
     .file_stem()
     .ok_or_else(|| NativeDatabaseError::Unavailable {
       path: live.to_owned(),
     })?
     .to_owned();
-  name.push(format!(
-    "-before-restore-{}.duckdb",
-    at.format("%Y%m%dT%H%M%S%3fZ")
-  ));
+  let time = at.format("%Y%m%dT%H%M%S%3fZ");
+  name.push(format!("-{what}-{time}{extension}"));
   Ok(live.with_file_name(name))
 }
 
@@ -477,5 +683,34 @@ fn worker<E: std::fmt::Display>(
 ) -> impl FnOnce(E) -> NativeDatabaseError {
   move |error| NativeDatabaseError::Worker {
     message: format!("failed to {context}: {error}"),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_file_that_cannot_be_put_back_keeps_the_earlier_ones_with_it() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("aside");
+    fs::create_dir(&folder).unwrap();
+    let mut aside = Aside {
+      folder: folder.clone(),
+      moved: Vec::new(),
+    };
+    for name in ["source", "native", "marker"] {
+      fs::write(data.path().join(name), name).unwrap();
+      aside.take(&data.path().join(name)).unwrap();
+    }
+    fs::remove_file(folder.join("native")).unwrap();
+
+    let error = aside.undo(BackupError::HistoryUsable);
+    assert!(
+      matches!(&error, BackupError::HistorySplit { folder: at, .. } if *at == folder),
+      "{error:?}"
+    );
+    assert!(data.path().join("marker").exists());
+    assert!(folder.join("source").exists());
   }
 }

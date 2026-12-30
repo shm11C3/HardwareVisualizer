@@ -467,8 +467,8 @@ fn the_compatibility_report_opens_and_a_demo_cannot_post_it(cx: &mut TestAppCont
     app.settle();
   };
   save(&mut app, "missing/report.md");
-  app.get("Label", "Could not save the report.");
+  app.get("Status", "Could not save the report.");
   save(&mut app, "report.md");
-  app.get("Label", "The report was saved.");
+  app.get("Status", "The report was saved.");
   assert_eq!(app.find("Switch", "Record history"), None);
 }

@@ -525,7 +525,7 @@ impl ActivityView {
                 Column::App
                   .sized()
                   .pl_5()
-                  .child(numeric(time.clone()))
+                  .child(named(numeric(time.clone())))
                   .children(notes(period, cx))
                   .child(div().flex().child(self.graphs_button(
                     key,

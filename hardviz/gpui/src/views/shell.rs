@@ -23,7 +23,7 @@ use crate::{
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
-  main_window, pictures,
+  main_window, motion, pictures,
   settings::Settings,
   theme::{self, Palette},
   transparency,
@@ -169,6 +169,12 @@ impl Shell {
 
     cx.observe_window_visibility(window, |this, _, window, cx| {
       this.sync_visibility(window, cx);
+    })
+    .detach();
+    cx.observe_window_activation(window, |_, window, cx| {
+      if window.is_window_active() {
+        motion::read_again(cx);
+      }
     })
     .detach();
     cx.observe_window_appearance(window, |_, _, cx| crate::theme::apply(cx))

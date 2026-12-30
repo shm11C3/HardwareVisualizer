@@ -266,7 +266,7 @@ impl Table {
     div()
       .id(name)
       .role(Role::Row)
-      .aria_label(format!("{name}: {spoken}"))
+      .aria_label(format!("{name} ({load}): {spoken}"))
       .flex()
       .flex_col()
       .py_2()

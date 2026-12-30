@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::{
   button::Button,
+  live_region::LiveRegion,
   menu::DropdownMenu,
   scroll::{Scrollbar, ScrollbarMode},
   skeleton::Skeleton,
@@ -15,7 +16,7 @@ use gpui_component::{
 
 use super::{
   icon::{Icon, icon},
-  label::{Label, announced, heading_label, label},
+  label::{heading_label, label},
 };
 use crate::{
   backend::Backend,
@@ -131,21 +132,25 @@ pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
 
 #[track_caller]
 pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
-  note_of(label(text), cx)
-}
-
-/// What came of a press, which a screen reader reads out.
-#[track_caller]
-pub fn announced_note(text: impl Into<SharedString>, cx: &App) -> Div {
-  note_of(announced(text), cx)
-}
-
-fn note_of(text: Label, cx: &App) -> Div {
   div()
     .text_size(px(12.))
     .line_height(px(18.))
     .text_color(Palette::get(cx).muted_foreground)
-    .child(text)
+    .child(label(text))
+}
+
+/// What came of a press, such as a failure. A screen reader reads it out when it
+/// appears and when its words change, so readings must not use it. The same words
+/// again need another id to be read out.
+pub fn announced_note(
+  id: impl Into<ElementId>,
+  text: impl Into<SharedString>,
+  cx: &App,
+) -> LiveRegion {
+  LiveRegion::new(id, text)
+    .text_size(px(12.))
+    .line_height(px(18.))
+    .text_color(Palette::get(cx).muted_foreground)
 }
 
 /// Centered message where content would be.

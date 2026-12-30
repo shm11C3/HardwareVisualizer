@@ -117,9 +117,9 @@ impl Render for ReportPage {
       );
     let saved = self.saved.map(|is_saved| {
       if is_saved {
-        announced_note(t(cx, Text::ReportSaved), cx)
+        announced_note("report-saved", t(cx, Text::ReportSaved), cx)
       } else {
-        announced_note(t(cx, Text::ReportNotSaved), cx)
+        announced_note("report-saved", t(cx, Text::ReportNotSaved), cx)
           .text_color(Palette::get(cx).danger)
       }
     });

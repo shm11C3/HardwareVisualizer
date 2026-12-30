@@ -150,7 +150,12 @@ impl Performance {
     let menu = cx.new(|_| PanelMenu::new());
     let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));
     ViewState::observe(cx, Self::sync);
-    cx.observe(&live, |_, _, cx| cx.notify()).detach();
+    cx.observe(&live, |this, _, cx| {
+      // The system can ask for less motion at any time.
+      this.move_charts(cx);
+      cx.notify();
+    })
+    .detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
       if let Loadable::Ready(processes) = &live.read(cx).processes {
         let rows = processes.iter().map(Row::from).collect();
@@ -200,7 +205,10 @@ impl Performance {
     }
   }
 
-  fn move_charts(&mut self, moves: bool, cx: &mut Context<Self>) {
+  fn move_charts(&mut self, cx: &mut Context<Self>) {
+    let is_panels = ViewState::get(cx).performance_view == View::Panels;
+    let is_list_only = self.is_enlarged && is_panels && !self.is_compact;
+    let moves = self.is_visible && !is_list_only && !cx.reduce_motion();
     if self.motion.is_some() == moves {
       return;
     }
@@ -241,8 +249,7 @@ impl Performance {
       (is_full || is_monitor).then_some(Reads::Memory)
     };
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
-    let has_charts = self.is_visible && !(has_panels && self.is_enlarged);
-    self.move_charts(has_charts && !cx.reduce_motion(), cx);
+    self.move_charts(cx);
   }
 
   fn cards(
@@ -941,6 +948,28 @@ mod tests {
       assert_eq!(without, ["base 3800 MHz", "8C/16T"]);
     } else {
       assert_eq!(without, ["8C/16T"]);
+    }
+  }
+
+  #[gpui::test]
+  fn the_charts_stop_moving_when_the_system_asks_for_it(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let bus = EventBus::new();
+    let live = cx.new(|cx| Live::new(bus.subscribe(), cx));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let window = cx.windows()[0];
+    let performance = cx.update_window(window, |_, window, cx| {
+      cx.new(|cx| Performance::new(live, inventory, false, window, cx))
+    });
+    let performance = performance.unwrap();
+    performance.update(cx, |view, cx| view.set_visible(true, false, cx));
+    for reduces in [false, true, false] {
+      cx.update(|cx| cx.set_reduce_motion(reduces));
+      bus.publish(Arc::unwrap_or_clone(snapshot(Vec::new())));
+      cx.run_until_parked();
+      let moves = performance.read_with(cx, |view, _| view.motion.is_some());
+      assert_eq!(moves, !reduces);
     }
   }
 

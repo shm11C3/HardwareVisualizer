@@ -48,7 +48,8 @@ pub struct Specifications {
   inventory: Entity<Inventory>,
   usage_sources: Vec<(String, Option<String>)>,
   copied: Option<Task<()>>,
-  copy_failed: bool,
+  /// How many times in a row.
+  failed_copies: usize,
   /// Whether a copy has the serial number and the addresses. Asked for each time
   /// the app runs.
   with_identifiers: bool,
@@ -91,7 +92,7 @@ impl Specifications {
       inventory,
       usage_sources: live.read(cx).usage_sources(),
       copied: None,
-      copy_failed: false,
+      failed_copies: 0,
       with_identifiers: false,
     }
   }
@@ -101,8 +102,10 @@ impl Specifications {
     Backend::get(cx).record(ProductEvent::Capability(copied));
     let inventory = self.inventory.read(cx);
     let text = report(inventory, &self.usage_sources, self.with_identifiers, cx);
-    self.copy_failed = !write_to_clipboard(text, cx);
-    if self.copy_failed {
+    if write_to_clipboard(text, cx) {
+      self.failed_copies = 0;
+    } else {
+      self.failed_copies += 1;
       self.copied = None;
       cx.notify();
       return;
@@ -1129,8 +1132,9 @@ impl Render for Specifications {
               .child(copy),
           ),
       )
-      .when(self.copy_failed, |page| {
-        let failed = announced_note(t(cx, Text::CopyFailed), cx);
+      .when(self.failed_copies > 0, |page| {
+        let id = ("copy-failed", self.failed_copies);
+        let failed = announced_note(id, t(cx, Text::CopyFailed), cx);
         page.child(failed.text_right().text_color(palette.danger))
       })
       .child(section(Icon::Cpu, Palette::get(cx).load(Load::Cpu), "CPU", cx).child(cpu))

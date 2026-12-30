@@ -188,10 +188,12 @@ impl Render for Unconverted {
       .on_click(move |_, _, cx| cx.open_url(&url));
     let direct = file.is_some();
     let step = |number: &'static str| {
-      div()
-        .flex()
-        .gap_3()
-        .child(div().w_4().font_weight(FontWeight::SEMIBOLD).child(number))
+      div().flex().gap_3().child(
+        div()
+          .w_4()
+          .font_weight(FontWeight::SEMIBOLD)
+          .child(label(number)),
+      )
     };
     div()
       .flex()
@@ -218,7 +220,7 @@ impl Render for Unconverted {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(install)
+            .child(label(install))
             .child(
               div()
                 .flex()

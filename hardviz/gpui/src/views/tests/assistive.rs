@@ -149,6 +149,12 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
     app.activate("Button", opener);
     check(&mut app, place);
     app.press("escape");
+    if tab == "Compare apps" {
+      let apps = app.names("Row");
+      app.activate("Row", &apps[1]);
+      assert!(app.names("Row").len() > apps.len());
+      check(&mut app, "the activities of an app");
+    }
   }
   app.activate("Button", "Dates and times");
   check(&mut app, "the form for a period");

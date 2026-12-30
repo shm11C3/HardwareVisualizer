@@ -579,10 +579,12 @@ fn table(readings: &[Reading], cx: &App) -> Div {
       format!("{} {difference}{detail}", t(cx, load))
     });
     let spoken = spoken.collect::<Vec<_>>().join(", ");
+    let source = reading.source.as_ref();
+    let source = source.map_or_else(String::new, |source| format!(" ({source})"));
     div()
       .id(SharedString::from(reading.name.clone()))
       .role(Role::Row)
-      .aria_label(format!("{}: {spoken}", reading.name))
+      .aria_label(format!("{}{source}: {spoken}", reading.name))
       .flex()
       .items_center()
       .py(px(6.))

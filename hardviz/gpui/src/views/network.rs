@@ -84,7 +84,8 @@ fn row(index: usize, adapter: &NetworkInfo, cx: &App) -> impl IntoElement {
   let name = adapter.description.clone().unwrap_or_default();
   let address = adapter.ipv4.first().or(adapter.ipv6.first()).cloned();
   let speed = link_speed(adapter, cx);
-  let spoken: Vec<_> = [Some(&name), address.as_ref(), Some(&speed)]
+  let spoken_speed = format!("{}: {speed}", t(cx, Text::LinkSpeed));
+  let spoken: Vec<_> = [Some(&name), address.as_ref(), Some(&spoken_speed)]
     .into_iter()
     .flatten()
     .map(String::as_str)

@@ -14,6 +14,8 @@
   "driveReadRecorded": "記録値: {{time}}",
   "redetectDrives": "ストレージを再検出",
   "redetectDrivesFailed": "ストレージの再検出に失敗しました。",
+  "driveSearchEnded": "再検出が終わりました。読めたドライブはありません ({{time}})",
+  "drivesFound_other": "{{count}} 台のドライブが見つかりました ({{time}})",
   "driveCheckOff": "ドライブの状態は収集していません。設定ファイルでオフになっているか、設定ファイルを使用できませんでした。",
   "driveCheckRunning": "ドライブの状態を読み取っています…",
   "driveNotRead": "このドライブの状態を読み取れませんでした。",

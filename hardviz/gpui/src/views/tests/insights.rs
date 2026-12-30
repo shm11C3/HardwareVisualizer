@@ -402,9 +402,9 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.get("Image", "Room temperature");
 
-  app.get("Row", "Idle: +17.6°C, +18.7°C, +1.1°C");
+  app.get("Row", "Idle (< 10%): +17.6°C, +18.7°C, +1.1°C");
   app.activate("Tab", "CPU Temperature");
-  app.get("Row", "Idle: 40.2 °C, 41.7 °C, +1.5°C");
+  app.get("Row", "Idle (< 10%): 40.2 °C, 41.7 °C, +1.5°C");
   assert_eq!(
     app.find(
       "Image",
