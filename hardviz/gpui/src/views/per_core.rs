@@ -11,7 +11,8 @@ use crate::{
   i18n::{Text, message, t},
   live::{KEPT, Live},
   panels::Panel,
-  theme::{Palette, color, metric},
+  settings::{Load, Settings},
+  theme::Palette,
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     layout::columns,
@@ -45,7 +46,7 @@ impl PerCore {
   }
 
   fn bars(&self, cx: &Context<Self>) -> Div {
-    let hue = color(metric::CPU);
+    let hue = Palette::get(cx).load(Load::Cpu);
     let muted = Palette::get(cx).muted_foreground;
     let live = self.live.read(cx);
     self
@@ -64,31 +65,35 @@ impl PerCore {
   }
 
   fn graphs(&self, hover: Option<usize>, cx: &Context<Self>) -> Div {
-    let hue = color(metric::CPU);
+    let hue = Palette::get(cx).load(Load::Cpu);
     let muted = Palette::get(cx).muted_foreground;
     let live = self.live.read(cx);
     let span = span(live, cx);
+    let is_filled = Settings::get(cx).values().line_graph_fill;
     self
       .grid(12.)
       .children(live.cores.iter().enumerate().map(|(index, core)| {
         let points = core.points();
         let value = hover.map_or(core.latest(), |index| points[index]);
         let this = cx.weak_entity();
-        let graph = Chart::new(vec![Series::line(hue, points).area()], Axis::percent())
-          .plain()
-          .span(span)
-          .hover(hover)
-          .on_event(move |event, _, cx| {
-            let ChartEvent::Hover(index) = event else {
-              return;
-            };
-            let _ = this.update(cx, |this, cx| {
-              if this.hover != Some(index) {
-                this.hover = Some(index);
-                cx.notify();
-              }
-            });
+        let graph = Chart::new(
+          vec![Series::line(hue, points).filled(is_filled)],
+          Axis::percent(),
+        )
+        .plain()
+        .span(span)
+        .hover(hover)
+        .on_event(move |event, _, cx| {
+          let ChartEvent::Hover(index) = event else {
+            return;
+          };
+          let _ = this.update(cx, |this, cx| {
+            if this.hover != Some(index) {
+              this.hover = Some(index);
+              cx.notify();
+            }
           });
+        });
         div()
           .flex()
           .flex_col()

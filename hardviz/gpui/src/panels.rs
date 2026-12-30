@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::{
   document::or_default,
   i18n::Text,
+  settings::Load,
   theme::{Palette, color, metric},
   ui::icon::Icon,
 };
@@ -57,7 +58,7 @@ impl Panel {
 
   pub fn hue(self, cx: &App) -> Hsla {
     match self {
-      Self::Usage | Self::Cores => color(metric::CPU),
+      Self::Usage | Self::Cores => Palette::get(cx).load(Load::Cpu),
       Self::Processes => Palette::get(cx).process,
       Self::Power => color(metric::PACKAGE),
       Self::Sensors => color(metric::MOTHERBOARD),

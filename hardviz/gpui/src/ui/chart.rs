@@ -42,8 +42,8 @@ impl Series {
     }
   }
 
-  pub fn area(mut self) -> Self {
-    self.area = true;
+  pub fn filled(mut self, is_filled: bool) -> Self {
+    self.area = is_filled;
     self
   }
 
