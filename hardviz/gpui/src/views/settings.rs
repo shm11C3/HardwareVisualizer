@@ -40,6 +40,10 @@ pub struct SettingsView {
   autostart_failed: bool,
   /// Whether changing it takes administrator rights.
   autostart_locked: bool,
+  /// Only for who has it on already. Read once, so that it can be turned on
+  /// again.
+  #[cfg(windows)]
+  offers_elevation: bool,
 }
 
 impl SettingsView {
@@ -61,6 +65,8 @@ impl SettingsView {
       autostart: Some(false),
       autostart_failed: false,
       autostart_locked: false,
+      #[cfg(windows)]
+      offers_elevation: Settings::get(cx).values().elevated_startup_mode,
     };
     view.read_autostart(cx);
     view
@@ -221,6 +227,36 @@ impl SettingsView {
       .flex_col()
       .child(row(Text::TrayMetrics, None, list, cx))
       .child(row(Text::UpdateInterval, None, interval, cx))
+  }
+
+  #[cfg(windows)]
+  fn elevation_row(&self, cx: &App) -> Option<Div> {
+    use crate::elevation;
+
+    if !self.offers_elevation {
+      return None;
+    }
+    let is_on = Settings::get(cx).values().elevated_startup_mode;
+    let hint = if elevation::is_not_applied(cx) {
+      Text::ElevatedStartupRefused
+    } else if !is_on && elevation::is_elevated() {
+      Text::ElevatedUntilRestart
+    } else {
+      Text::ElevatedStartupHint
+    };
+    let switch = Switch::new("elevated-startup")
+      .accessibility_label(t(cx, Text::ElevatedStartup))
+      .checked(is_on)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.elevated_startup_mode = enabled);
+      });
+    Some(row(Text::ElevatedStartup, Some(hint), switch, cx))
+  }
+
+  #[cfg(not(windows))]
+  fn elevation_row(&self, _: &App) -> Option<Div> {
+    None
   }
 
   fn check_tray(cx: &mut Context<Self>) {
@@ -437,6 +473,7 @@ impl Render for SettingsView {
           .child(row(Text::TemperatureUnit, None, unit, cx))
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
           .children(autostart_problem)
+          .children(self.elevation_row(cx))
           .child(row(
             Text::CloseToTray,
             Some(close_to_tray_hint),

@@ -286,6 +286,73 @@ impl Shell {
   }
 }
 
+/// Says that the app does not run as administrator although the user wants it to.
+#[cfg(windows)]
+fn elevation_notice(cx: &App) -> Option<impl IntoElement> {
+  use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+  };
+
+  use crate::{elevation, settings::Settings};
+
+  if !elevation::has_notice(cx) {
+    return None;
+  }
+  let palette = Palette::get(cx);
+  let title = t(cx, Text::ElevationNotApplied);
+  let notice = div()
+    .id("elevation-notice")
+    .role(Role::Status)
+    .aria_label(title)
+    .aria_description(t(cx, Text::ElevatedStartupRefused))
+    .flex()
+    .flex_none()
+    .items_start()
+    .gap_3()
+    .px_6()
+    .py_3()
+    .bg(palette.muted)
+    .child(icon(Icon::Warning, px(20.), palette.foreground))
+    .child(
+      div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .text_size(px(14.))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(t(cx, Text::ElevatedStartupRefused))
+        .child(
+          div().flex().pt_1().child(
+            Button::new("elevation-off")
+              .outline()
+              .small()
+              .label(t(cx, Text::TurnOffSetting))
+              .on_click(|_, _, cx| {
+                Settings::update(cx, |values| values.elevated_startup_mode = false);
+              }),
+          ),
+        ),
+    )
+    .child(
+      Button::new("dismiss-elevation")
+        .ghost()
+        .small()
+        .icon(gpui_component::Icon::default().path("icons/close.svg"))
+        .tooltip(t(cx, Text::Close))
+        .accessibility_label(t(cx, Text::Close))
+        .on_click(|_, _, cx| elevation::dismiss_notice(cx)),
+    );
+  Some(notice)
+}
+
+#[cfg(not(windows))]
+fn elevation_notice(_: &App) -> Option<gpui::Empty> {
+  None
+}
+
 impl Render for Shell {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let palette = Palette::get(cx);
@@ -319,7 +386,16 @@ impl Render for Shell {
       .bg(palette.background)
       .text_color(palette.foreground)
       .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
-      .child(div().flex_1().min_w_0().h_full().child(screen))
+      .child(
+        div()
+          .flex()
+          .flex_col()
+          .flex_1()
+          .min_w_0()
+          .h_full()
+          .children((!is_bare).then(|| elevation_notice(cx)).flatten())
+          .child(div().flex_1().min_h_0().child(screen)),
+      )
   }
 }
 

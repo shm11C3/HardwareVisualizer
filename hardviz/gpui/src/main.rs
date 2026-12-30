@@ -10,6 +10,8 @@ mod autostart;
 mod backend;
 mod crash;
 mod document;
+#[cfg(windows)]
+mod elevation;
 mod folders;
 mod format;
 mod history;
@@ -117,18 +119,22 @@ struct Started {
 
 enum Start {
   Ready(Started),
-  /// Another instance is running and shows its window instead.
+  /// Another process takes over: the one that already runs, or this app started
+  /// again as administrator.
   HandedOver,
   /// The history is still SQLite, and nothing was written. The settings are only
   /// for how the notice looks.
   Unconverted(Settings),
 }
 
+/// `arguments` are for starting again as administrator.
+///
 /// `shown_again` asks to show the window, because the app was started again. It
 /// is set even when the rest fails: from the claim on, a second launch leaves
 /// everything to this process, whichever window it opens.
 fn start(
   options: Options,
+  #[cfg_attr(not(windows), allow(unused))] arguments: &[String],
   runtime: &Handle,
   shown_again: &mut Option<UnboundedReceiver<()>>,
 ) -> Result<Start, String> {
@@ -165,10 +171,14 @@ fn start(
     std::fs::create_dir_all(folder).map_err(|e| at(folder, &e))?;
   }
   let lock = lock(&folders.data, LOCK_WAIT)?;
+  let mut settings = Settings::load(settings_file);
+  #[cfg(windows)]
+  if settings.values().elevated_startup_mode && elevation::relaunch(arguments) {
+    return Ok(Start::HandedOver);
+  }
   if options.data_directory.is_none() {
     autostart::take_over();
   }
-  let mut settings = Settings::load(settings_file);
   let (backend, receiver) =
     Backend::machine(runtime.clone(), &folders.data, &mut settings);
   Ok(Start::Ready(Started {
@@ -243,6 +253,9 @@ fn main() -> Result<(), String> {
     show_problem(true, details.unwrap_or_default(), arguments, None);
     return WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err);
   }
+  #[cfg(windows)]
+  let parent = elevation::take_parent(&mut arguments);
+  let all_arguments = arguments.clone();
   let by_system = arguments.iter().any(|argument| argument == autostart::FLAG);
   // Starting again after a crash is up to the user, who then expects a window.
   arguments.retain(|argument| argument != autostart::FLAG);
@@ -258,8 +271,15 @@ fn main() -> Result<(), String> {
   // A release build on Windows has no console, so mistakes in the arguments are
   // shown in the window as well.
   let mut shown_again = None;
-  let started = parse(arguments.iter().cloned())
-    .and_then(|options| start(options, runtime.handle(), &mut shown_again));
+  let options = parse(arguments.iter().cloned());
+  #[cfg(windows)]
+  let options = options.and_then(|options| {
+    parent?.as_ref().map_or(Ok(()), elevation::wait_for)?;
+    Ok(options)
+  });
+  let started = options.and_then(|options| {
+    start(options, &all_arguments, runtime.handle(), &mut shown_again)
+  });
   // For a mistake in the arguments, which name the folder of the log file.
   logging::init(None);
   match started {
@@ -303,6 +323,8 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    #[cfg(windows)]
+    elevation::check(cx);
     shell::bind_keys(cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
