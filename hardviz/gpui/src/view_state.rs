@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   document::{self, or_default},
-  views::shell::Screen,
+  views::{sensors::Group, shell::Screen},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -23,6 +23,8 @@ pub struct ViewState {
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
+  #[serde(rename = "foldedSensorGroups", deserialize_with = "or_default")]
+  pub folded_sensors: Vec<Group>,
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,

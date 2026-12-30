@@ -18,6 +18,7 @@ use crate::{
   ui::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
+    parts::expander,
   },
   view_state::ViewState,
 };
@@ -150,17 +151,17 @@ impl Shell {
   /// Expensive reads run only for what is on screen.
   fn sync_visibility(&self, window: &Window, cx: &mut Context<Self>) {
     let is_visible = window.visibility() == WindowVisibility::Visible;
-    let table = is_visible && self.screen == Screen::Performance && !is_compact(window);
     let performance = is_visible && self.screen == Screen::Performance;
+    let compact = is_compact(window);
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
     let settings = is_visible && self.screen == Screen::Settings;
-    self
-      .live
-      .update(cx, |live, cx| live.set_processes_visible(table, cx));
+    self.live.update(cx, |live, cx| {
+      live.set_processes_visible(performance && !compact, cx)
+    });
     self
       .performance
-      .update(cx, |view, cx| view.set_visible(performance, cx));
+      .update(cx, |view, cx| view.set_visible(performance, compact, cx));
     self
       .insights
       .update(cx, |view, cx| view.set_visible(insights, cx));
@@ -232,7 +233,6 @@ impl Shell {
       .id("toggle-menu")
       .role(Role::Button)
       .aria_label(toggle_label)
-      .aria_expanded(is_open)
       .tab_index(0)
       .flex()
       .items_center()
@@ -243,10 +243,10 @@ impl Shell {
       .hover(|style| style.bg(palette.foreground.opacity(0.14)))
       .focus_visible(|style| style.border_1().border_color(palette.foreground))
       .tooltip(move |window, cx| Tooltip::new(toggle_label).build(window, cx))
-      .on_click(|_, _, cx| {
-        ViewState::update(cx, |state| state.menu_open = !state.menu_open);
-      })
       .child(icon(toggle, px(16.), palette.foreground));
+    let toggle = expander(toggle, is_open, |_, cx| {
+      ViewState::update(cx, |state| state.menu_open = !state.menu_open);
+    });
 
     let items =
       Screen::TOP.map(|screen| self.item(screen, is_open, cx).into_any_element());
