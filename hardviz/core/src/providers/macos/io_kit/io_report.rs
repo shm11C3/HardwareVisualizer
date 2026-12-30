@@ -35,7 +35,11 @@ use crate::providers::cpu_clock::fastest_core_mhz;
 const GPU_STATS: &str = "GPU Stats";
 const GPU_PERFORMANCE_STATES: &str = "GPU Performance States";
 const CPU_STATS: &str = "CPU Stats";
-const CPU_CORE_PERFORMANCE_STATES: &str = "CPU Core Performance States";
+/// The clock of each core cluster. The channels of the single cores in
+/// `CPU Core Performance States` do not show the lower limit of a cluster with
+/// several busy cores: on an M4 they stayed at 4464 MHz while a timed loop ran
+/// at 3934 MHz and the cluster reported 3936 MHz (#3313).
+const CPU_COMPLEX_PERFORMANCE_STATES: &str = "CPU Complex Performance States";
 
 pub type WithError<T> = Result<T, Box<dyn std::error::Error>>;
 pub type CVoidRef = *const std::ffi::c_void;
@@ -175,7 +179,10 @@ fn build_channels() -> WithError<CFMutableDictionaryRef> {
   let mut groups = vec![copy_channels(GPU_STATS, Some(GPU_PERFORMANCE_STATES))];
   if cfg!(target_arch = "aarch64") {
     groups.push(copy_channels("Energy Model", None));
-    groups.push(copy_channels(CPU_STATS, Some(CPU_CORE_PERFORMANCE_STATES)));
+    groups.push(copy_channels(
+      CPU_STATS,
+      Some(CPU_COMPLEX_PERFORMANCE_STATES),
+    ));
   }
   let mut groups = groups.into_iter().flatten();
   let base = groups
@@ -245,8 +252,8 @@ pub struct GpuUsageIOReport {
 pub struct IOReportSample {
   pub gpu_usage: Option<f32>,
   pub power: PowerDraw,
-  /// The clock of the fastest core, averaged over its active time since the
-  /// previous sample.
+  /// The clock of the fastest core cluster, averaged over its active time
+  /// since the previous sample. The cores of a cluster share one clock.
   pub cpu_fastest_core_clock_mhz: Option<u32>,
 }
 
@@ -553,12 +560,12 @@ impl CpuClockTables {
     }
   }
 
-  /// The table for one core, from its channel name such as `ECPU000`, or
-  /// `DIE_1_PCPU000` on a chip with several dies.
+  /// The table for one cluster, from its channel name such as `ECPM`, which a
+  /// chip with several clusters or dies extends with their numbers.
   fn for_channel(&self, channel: &str) -> Option<&[f64]> {
-    if channel.contains("ECPU") {
+    if channel.contains("ECPM") {
       Some(&self.efficiency)
-    } else if channel.contains("PCPU") {
+    } else if channel.contains("PCPM") {
       Some(&self.performance)
     } else {
       None
@@ -584,38 +591,40 @@ fn compute_cpu_clock_from_delta(
   tables: &CpuClockTables,
 ) -> Option<u32> {
   let arr = dict_get_array(delta, "IOReportChannels")?;
-  let mut cores = Vec::new();
+  let mut clusters = Vec::new();
   for i in 0..unsafe { CFArrayGetCount(arr) } {
     let Some(item) = array_get_dict(arr, i) else {
       continue;
     };
-    if get_group(item) == CPU_STATS && get_subgroup(item) == CPU_CORE_PERFORMANCE_STATES {
-      cores.push((get_channel(item), get_residencies(item)));
+    if get_group(item) == CPU_STATS
+      && get_subgroup(item) == CPU_COMPLEX_PERFORMANCE_STATES
+    {
+      clusters.push((get_channel(item), get_residencies(item)));
     }
   }
-  fastest_core_clock_mhz(&cores, tables)
+  fastest_cluster_clock_mhz(&clusters, tables)
 }
 
-/// The clock of the fastest core that ran during the interval.
+/// The clock of the fastest cluster that ran during the interval.
 ///
-/// One core that no table fits leaves the whole CPU without a clock: that core
-/// may be the fastest one, and the others would then pass for it.
-fn fastest_core_clock_mhz(
-  cores: &[(String, Vec<(String, i64)>)],
+/// One cluster that no table fits leaves the whole CPU without a clock: that
+/// cluster may be the fastest one, and the others would then pass for it.
+fn fastest_cluster_clock_mhz(
+  clusters: &[(String, Vec<(String, i64)>)],
   tables: &CpuClockTables,
 ) -> Option<u32> {
-  let clocks = cores
+  let clocks = clusters
     .iter()
     .map(|(channel, residencies)| {
-      active_core_clock_mhz(residencies, tables.for_channel(channel)?)
+      active_cluster_clock_mhz(residencies, tables.for_channel(channel)?)
     })
     .collect::<Option<Vec<_>>>()?;
   fastest_core_mhz(clocks)
 }
 
-/// The average clock of one core over the time it was active, 0 when it never
+/// The average clock of one cluster over the time it was active, 0 when it never
 /// was. `None` when `table` does not list exactly the active states.
-fn active_core_clock_mhz(residencies: &[(String, i64)], table: &[f64]) -> Option<f64> {
+fn active_cluster_clock_mhz(residencies: &[(String, i64)], table: &[f64]) -> Option<f64> {
   let active: Vec<f64> = residencies
     .iter()
     .filter(|(name, _)| !is_idle_state(name))
@@ -803,7 +812,7 @@ mod tests {
 
   // ── CPU clock ──
 
-  fn core(channel: &str, residencies: [i64; 4]) -> (String, Vec<(String, i64)>) {
+  fn cluster(channel: &str, residencies: [i64; 4]) -> (String, Vec<(String, i64)>) {
     let states = ["IDLE", "DOWN", "V0P1", "V1P0"];
     (
       channel.to_owned(),
@@ -832,35 +841,38 @@ mod tests {
   }
 
   #[test]
-  fn cpu_clock_is_the_fastest_core_over_its_active_time() {
-    let cores = [
-      core("ECPU000", [0, 0, 0, 100]),
-      core("PCPU000", [900, 0, 25, 75]),
-      core("PCPU010", [500, 500, 0, 0]),
+  fn cpu_clock_is_the_fastest_cluster_over_its_active_time() {
+    let clusters = [
+      cluster("ECPM", [0, 0, 0, 100]),
+      cluster("PCPM", [900, 0, 25, 75]),
+      cluster("PCPM1", [500, 500, 0, 0]),
     ];
-    assert_eq!(fastest_core_clock_mhz(&cores, &clock_tables()), Some(2_500));
+    assert_eq!(
+      fastest_cluster_clock_mhz(&clusters, &clock_tables()),
+      Some(2_500)
+    );
   }
 
   #[test]
-  fn a_core_no_table_fits_leaves_the_cpu_without_a_clock() {
-    let efficiency = core("ECPU000", [0, 0, 0, 100]);
-    let unknown = [efficiency.clone(), core("XCPU000", [0, 0, 0, 100])];
-    assert_eq!(fastest_core_clock_mhz(&unknown, &clock_tables()), None);
+  fn a_cluster_no_table_fits_leaves_the_cpu_without_a_clock() {
+    let efficiency = cluster("ECPM", [0, 0, 0, 100]);
+    let unknown = [efficiency.clone(), cluster("XCPM", [0, 0, 0, 100])];
+    assert_eq!(fastest_cluster_clock_mhz(&unknown, &clock_tables()), None);
 
-    let other_length = [efficiency, core("PCPU000", [0, 0, 0, 100])];
+    let other_length = [efficiency, cluster("PCPM", [0, 0, 0, 100])];
     let tables = CpuClockTables {
       performance: vec![1_000.0, 2_000.0, 3_000.0],
       ..clock_tables()
     };
-    assert_eq!(fastest_core_clock_mhz(&other_length, &tables), None);
+    assert_eq!(fastest_cluster_clock_mhz(&other_length, &tables), None);
   }
 
   #[test]
-  fn a_cpu_without_core_channels_has_no_clock() {
-    assert_eq!(fastest_core_clock_mhz(&[], &clock_tables()), None);
+  fn a_cpu_without_cluster_channels_has_no_clock() {
+    assert_eq!(fastest_cluster_clock_mhz(&[], &clock_tables()), None);
   }
 
-  /// Needs an Apple Silicon Mac: a virtual machine has no core channels.
+  /// Needs an Apple Silicon Mac: a virtual machine has no cluster channels.
   /// Prints what the clock is made of, to compare with `powermetrics`.
   #[test]
   #[ignore = "reads the real CPU clock"]
