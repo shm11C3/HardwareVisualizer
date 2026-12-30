@@ -686,6 +686,10 @@ others are put back. Both first try what a start does,
 the schema upgrade and the marker repair, and refuse a history that then opens or
 that 1.x has not converted yet.
 
+Nothing but their names records what these steps leave beside the live database, so
+`kept_histories` finds them by name, and `remove_kept_history` deletes only what it
+finds.
+
 The settings are the caller's to write. `settings_after_restore` takes them from
 the backup except for the keys that belong to one PC, such as the room sensor,
 elevated start and Product Analytics. The Storage Health identity key does come

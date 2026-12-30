@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 use crate::database::dispatch::{self, DispatchError, NativeOnly};
 use crate::database::native_database::{
   AuthorityPaths, NativeDatabaseError, NativeSchemaUpgradeError,
-  NativeSchemaUpgradeOutcome, backup as native,
+  NativeSchemaUpgradeOutcome, backup as native, kept,
 };
 
 pub type SettingsDocument = Map<String, Value>;
@@ -61,6 +61,26 @@ pub struct Restored {
   /// The history from before the restore. A backup, except after
   /// [`restore_unopenable`].
   pub previous: PathBuf,
+}
+
+/// A history that was replaced and stays beside the live one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHistory {
+  pub path: PathBuf,
+  pub reason: KeptReason,
+  /// When it was replaced.
+  pub at: DateTime<Utc>,
+  pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptReason {
+  /// Replaced by [`restore_backup`]. A backup.
+  Restore,
+  /// From before [`upgrade_with_backup`]. A backup.
+  Upgrade,
+  /// The folder of a history that could not be opened. Not a backup.
+  Unopened,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -131,6 +151,17 @@ pub fn upgrade_with_backup(
   label: &BackupLabel,
 ) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
   native::upgrade_with_backup(paths, label)
+}
+
+/// The replaced histories, the newest one first. Blocking.
+pub fn kept_histories(paths: &AuthorityPaths) -> io::Result<Vec<KeptHistory>> {
+  kept::list(&paths.native_database)
+}
+
+/// Delete one of [`kept_histories`] for good, after the user has confirmed. Any
+/// other path is refused. Blocking.
+pub fn remove_kept_history(paths: &AuthorityPaths, path: &Path) -> io::Result<()> {
+  kept::remove(&paths.native_database, path)
 }
 
 /// Read what `backup` contains, without changing anything.

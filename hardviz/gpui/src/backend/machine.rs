@@ -37,7 +37,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
-  backup::{self, BackupContents, BackupError, BackupLabel},
+  backup::{self, BackupContents, BackupError, BackupLabel, KeptHistory},
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
@@ -619,6 +619,30 @@ impl Machine {
       let restored = database::native(restored.map_err(|e| e.to_string())?)?;
       tracing::info!(previous = %restored.previous.display(), "restored a backup");
       Ok(restored.contents.label)
+    }
+  }
+
+  pub fn kept_histories(
+    &self,
+  ) -> impl Future<Output = Result<Vec<KeptHistory>, String>> + use<> {
+    let paths = database::paths(&self.directory);
+    blocking(move || backup::kept_histories(&paths).map_err(|e| e.to_string()))
+  }
+
+  /// While the current history cannot be used, an earlier one is a way back.
+  pub fn remove_kept_history(
+    &self,
+    path: PathBuf,
+  ) -> impl Future<Output = Result<(), String>> + use<> {
+    let archive = self.require_archive();
+    let paths = database::paths(&self.directory);
+    async move {
+      archive?;
+      dispatch::checkpoint().await.map_err(|e| e.to_string())?;
+      blocking(move || {
+        backup::remove_kept_history(&paths, &path).map_err(|e| e.to_string())
+      })
+      .await
     }
   }
 

@@ -268,6 +268,34 @@ fn a_backup_is_restored_after_a_question(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_earlier_history_is_restored_or_removed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  let earlier = |app: &mut Interface, action: &str| -> Vec<String> {
+    let mut names = app.names("Button");
+    names.retain(|name| name.starts_with(&format!("{action}… ")));
+    names
+  };
+  app.press("secondary-,");
+  let removable = earlier(&mut app, "Remove");
+  assert_eq!(removable.len(), 3);
+  // One that cannot be opened is no backup.
+  let restorable = earlier(&mut app, "Restore");
+  assert!(restorable.len() == 2 && restorable[0].contains("before a restore"));
+
+  for (answer, left) in [("Cancel", &removable[..]), ("Delete", &removable[1..])] {
+    app.activate("Button", &removable[0]);
+    app.activate("Button", answer);
+    assert_eq!(earlier(&mut app, "Remove"), left);
+  }
+
+  app.activate("Button", &restorable[1]);
+  assert!(restart.try_recv().unwrap().is_none());
+  app.activate("Button", "Replace and Restart");
+  assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui::test]
 fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-,");

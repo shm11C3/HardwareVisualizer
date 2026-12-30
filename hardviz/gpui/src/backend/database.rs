@@ -42,7 +42,7 @@ use crate::{
 /// Whether the PC reports a CPU temperature is judged by this many days.
 const COOLING_DAYS: u32 = 90;
 
-fn paths(directory: &Path) -> AuthorityPaths {
+pub fn paths(directory: &Path) -> AuthorityPaths {
   AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb")
 }
 

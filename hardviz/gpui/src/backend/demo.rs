@@ -37,7 +37,7 @@ use hardviz_core::{
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
-  backup::{BackupContents, BackupLabel, RecordedPeriod},
+  backup::{BackupContents, BackupLabel, KeptHistory, KeptReason, RecordedPeriod},
   baseline_period::{BaselinePeriod, PeriodBaseline},
   cooling_band_comparison::{
     AmbientAdjustedBandComparison, BandComparability, BandComparison,
@@ -99,6 +99,21 @@ pub fn backup_contents() -> BackupContents {
       last,
     }),
   }
+}
+
+pub fn kept_histories() -> Vec<KeptHistory> {
+  let kept = [
+    (KeptReason::Restore, 2, 128 << 20),
+    (KeptReason::Upgrade, 9, 126 << 20),
+    (KeptReason::Unopened, 40, 118 << 20),
+  ];
+  let kept = kept.map(|(reason, days, bytes)| KeptHistory {
+    path: format!("{reason:?}").into(),
+    reason,
+    at: Utc::now() - chrono::Duration::days(days),
+    bytes,
+  });
+  kept.into()
 }
 
 const THREADS: usize = 16;

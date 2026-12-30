@@ -29,6 +29,7 @@ pub mod fan_archive;
 mod finalize;
 pub mod gpu_archive;
 pub mod hardware_change;
+pub(crate) mod kept;
 mod paging;
 mod preflight;
 pub mod process_executables;
