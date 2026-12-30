@@ -26,7 +26,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(150);
 
 pub struct GraphSettings {
   pickers: [(Load, Entity<ColorPickerState>); 3],
-  saving: Option<Task<()>>,
+  /// One for each picker, so that a quick change of another does not cancel it.
+  saving: [Option<Task<()>>; 3],
 }
 
 impl GraphSettings {
@@ -57,12 +58,12 @@ impl GraphSettings {
     .detach();
     Self {
       pickers,
-      saving: None,
+      saving: Default::default(),
     }
   }
 
   fn save(&mut self, load: Load, color: [u8; 3], cx: &mut Context<Self>) {
-    self.saving = Some(cx.spawn(async move |_, cx| {
+    self.saving[load as usize] = Some(cx.spawn(async move |_, cx| {
       cx.background_executor().timer(SAVE_DELAY).await;
       cx.update(|cx| {
         Settings::update(cx, |values| values.line_graph_color.set(load, color));
@@ -112,7 +113,7 @@ impl Render for GraphSettings {
           ))
           .disabled(is_default)
           .on_click(cx.listener(|view, _, _, cx| {
-            view.saving = None;
+            view.saving = Default::default();
             Settings::update(cx, |values| {
               values.line_graph_color = GraphColors::default();
             });
@@ -154,4 +155,28 @@ fn example(load: Load) -> Vec<Option<f32>> {
     Load::Gpu => [8., 10., 9., 14., 30., 44., 47., 45., 38., 18., 11., 9.],
   };
   values.map(Some).into()
+}
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+
+  #[gpui::test]
+  fn a_quick_change_of_another_color_loses_none(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::prepare(Settings::in_memory(), cx));
+    let (view, cx) = cx.add_window_view(GraphSettings::new);
+    view.update(cx, |view, cx| {
+      view.save(Load::Cpu, [9, 9, 9], cx);
+      view.save(Load::Cpu, [1, 2, 3], cx);
+      view.save(Load::Gpu, [4, 5, 6], cx);
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let colors = cx.read(|cx| Settings::get(cx).values().line_graph_color);
+    let chosen = Load::ALL.map(|load| colors.chosen(load));
+    assert_eq!(chosen, [Some([1, 2, 3]), None, Some([4, 5, 6])]);
+  }
 }
