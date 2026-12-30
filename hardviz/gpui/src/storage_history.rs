@@ -205,7 +205,9 @@ impl StorageHistory {
     days: u32,
     today: NaiveDate,
   ) -> Self {
-    let days = days.max(1) as usize;
+    let first = |device: &StorageHealthDeviceHistory| date(device.records.first()?);
+    let first = devices.iter().filter_map(first);
+    let days = trend::days_to_show(days, first, today) as usize;
     let since = today - Days::new(days as u64 - 1);
     devices.retain(|device| !device.records.is_empty());
     let newest = |device: &StorageHealthDeviceHistory| device.records.last().cloned();
@@ -486,6 +488,11 @@ mod tests {
     assert_eq!(known, [true, false, false, true]);
     assert_eq!(drive.counter_summary(), CounterSummary::NotReported);
     assert_eq!(drive.not_reported.len(), Signal::ALL.len());
+  }
+
+  #[test]
+  fn all_records_start_with_the_first_one() {
+    assert_eq!(drive(100_000, vec![record(3), record(0)]).days.len(), 365);
   }
 
   #[test]

@@ -65,6 +65,12 @@ fn one_drive_is_open_at_a_time(cx: &mut TestAppContext) {
   app.activate("Tab", "Storage");
   let (worn, good) = ("Example SSD 2TB, Warning", "Example SSD 1TB, Good");
   assert!(app.get("Button", worn).is("expanded"));
+  // A screen reader asks to open and close by name.
+  let actions = app.get("Button", worn).aria["on_action"].to_string();
+  assert!(
+    actions.contains("Expand") && actions.contains("Collapse"),
+    "{actions}"
+  );
 
   app.activate("Button", good);
   assert!(app.get("Button", good).is("expanded"));
