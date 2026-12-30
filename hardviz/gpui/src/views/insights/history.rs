@@ -254,6 +254,11 @@ impl HistoryView {
     self.read(Duration::ZERO, cx);
   }
 
+  /// Whether a held button is moving the period.
+  fn is_gliding(&self) -> bool {
+    self.hold.is_some() && self.has_glided
+  }
+
   fn release(&mut self, cx: &mut Context<Self>) {
     if self.hold.take().is_some() && self.has_glided {
       // The apps were left out on the way.
@@ -305,7 +310,7 @@ impl HistoryView {
     }
     self.is_refreshing = true;
     let selection = self.selection;
-    let is_passing = self.hold.is_some() && self.has_glided;
+    let is_passing = self.is_gliding();
     // Until the user picks one here, show the GPU the live screen shows.
     let preferred = self.gpu.clone().or_else(|| {
       let live = self.live.read(cx);
@@ -789,7 +794,9 @@ impl HistoryView {
     }
 
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
-    let opacity = if self.is_refreshing && self.drag.is_none() {
+    // Every step of a glide reads, and dimming each of them would flicker.
+    let is_moving = self.drag.is_some() || self.is_gliding();
+    let opacity = if self.is_refreshing && !is_moving {
       0.75
     } else {
       1.

@@ -586,7 +586,8 @@ fn listen_to_wheel(
   window: &mut Window,
 ) {
   window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+    // The page around takes the wheel on the way down, whenever it can scroll.
+    if phase != DispatchPhase::Capture || !hitbox.is_hovered(window) {
       return;
     }
     let delta = event.delta.pixel_delta(px(WHEEL_LINE));
