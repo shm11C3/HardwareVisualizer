@@ -2,6 +2,11 @@
 
 Status: proposed
 
+This describes 1.x. In v2.0.0 System Specifications shows every drive at once, each with
+its own status, so nothing is selected there and no drive hides another (decided by the
+maintainer on 2026-12-29 in
+[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)).
+
 A Storage Health Display shows one storage device at a time. By default it surfaces the Focus Storage Device (the worst-health device), but once a user explicitly picks a Selected Storage Device the whole overview — including the top-level status icon — follows that selection, even when another device is in a worse state. Overall danger is instead surfaced through per-device health badges in the device selector list, so a more critical device elsewhere stays visible without forcing the view back to it. We chose "selection wins, badges raise the alarm" over keeping the top icon as an always-worst aggregate, because mixing an aggregate icon with a per-device label and metrics panel is confusing, and it keeps the interaction consistent with the GPU selector. Until the user makes an explicit selection, the default still shows the Focus Storage Device, so the header keeps acting as an overall alarm out of the box.
 
 ## Considered Options
