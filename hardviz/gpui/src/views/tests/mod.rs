@@ -126,12 +126,21 @@ impl Interface {
     cx: &mut TestAppContext,
   ) -> Self {
     let runtime = launch(settings, folder, false, cx);
+    Self::of(runtime, cx)
+  }
+
+  fn of(runtime: Runtime, cx: &TestAppContext) -> Self {
     let window = cx.windows()[0];
     let mut window = VisualTestContext::from_window(window, cx);
     window.simulate_accessibility_activation();
     let mut interface = Self { window, runtime };
     interface.settle();
     interface
+  }
+
+  /// Goes on in the window that was opened after this one.
+  pub fn reopened(self) -> Self {
+    Self::of(self.runtime, &self.window)
   }
 
   pub fn settle(&mut self) {

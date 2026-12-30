@@ -418,7 +418,7 @@ mod tests {
   #[gpui::test]
   fn the_answer_is_saved_and_the_window_opens_again(cx: &mut TestAppContext) {
     let mut app = Interface::open(cx);
-    app.press("secondary-2");
+    app.activate("ColumnHeader", "Memory");
     app.window.update(ask);
     app.activate("Button", "Continue in background");
     assert!(!app.is_open());
@@ -428,6 +428,7 @@ mod tests {
       show(cx);
     });
     app.settle();
-    assert!(app.is_open());
+    let mut app = app.reopened();
+    assert!(app.get("ColumnHeader", "Memory").is("selected"));
   }
 }
