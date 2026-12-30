@@ -83,6 +83,9 @@ pub struct Values {
   /// Until then, closing the window asks.
   #[serde(deserialize_with = "or_default")]
   pub close_to_tray_choice_made: bool,
+  /// Windows only.
+  #[serde(deserialize_with = "or_default")]
+  pub elevated_startup_mode: bool,
   #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
@@ -124,6 +127,7 @@ impl Default for Values {
       temperature_unit: TemperatureUnit::default(),
       close_to_tray: false,
       close_to_tray_choice_made: false,
+      elevated_startup_mode: false,
       tray_widget: WidgetSettings::default(),
       core,
     }

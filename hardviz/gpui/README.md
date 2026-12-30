@@ -73,6 +73,10 @@ does the Dock icon on macOS.
 `--autostart`. The app then starts in the tray, whatever "Close to tray" says, and opens its window only
 when the desktop shows no tray icons. An entry from 1.x gets the argument at the next start.
 
+"Run as administrator on startup" (Windows) is offered only while it is on from 1.x. The app then starts
+itself again as administrator and passes `--wait-for-parent <process id>:<creation time>`, so that the
+new process waits until the old one has ended.
+
 On Linux the desktop has to show tray icons, for which GNOME needs an extension. Without one, closing
 the window quits the app.
 
@@ -114,6 +118,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
+- `src/elevation.rs`: running as administrator on Windows.
 - `src/installer.rs`: the arguments an installer starts the app with.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
