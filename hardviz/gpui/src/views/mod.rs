@@ -1,6 +1,6 @@
 //! The screens.
 
-mod insights;
+pub mod insights;
 mod live_graph;
 pub mod notice;
 mod per_core;
