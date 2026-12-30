@@ -1,6 +1,6 @@
 //! The settings that change something the app shows or records.
 
-mod about;
+pub mod about;
 mod analytics;
 mod background;
 mod graphs;
@@ -85,14 +85,20 @@ pub struct SettingsView {
   /// Shown in place of the settings.
   page: Option<AnyView>,
   scroll: ScrollHandle,
-  /// On the section about sensors when another screen leads there.
+  /// On a section when something outside this screen leads there.
   sensors_focus: FocusHandle,
-  /// Until the next drawing, which knows where the section is.
-  scrolls_to_sensors: bool,
+  about_focus: FocusHandle,
+  /// Its place, until the next drawing, which knows where it is.
+  scrolls_to: Option<usize>,
   live: Entity<Live>,
   inventory: Entity<Inventory>,
   is_visible: bool,
 }
+
+/// Below the title, General, Appearance and History.
+const SENSORS_PLACE: usize = 4;
+/// Below those, Sensors and Privacy.
+const ABOUT_PLACE: usize = 6;
 
 impl SettingsView {
   pub fn new(
@@ -136,7 +142,8 @@ impl SettingsView {
       page: None,
       scroll: ScrollHandle::new(),
       sensors_focus: cx.focus_handle(),
-      scrolls_to_sensors: false,
+      about_focus: cx.focus_handle(),
+      scrolls_to: None,
       live,
       inventory,
       is_visible: false,
@@ -172,9 +179,23 @@ impl SettingsView {
 
   /// Goes to where the sensor service and PawnIO are set up.
   pub fn show_sensors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.go_to(SENSORS_PLACE, &self.sensors_focus.clone(), window, cx);
+  }
+
+  pub fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.go_to(ABOUT_PLACE, &self.about_focus.clone(), window, cx);
+  }
+
+  fn go_to(
+    &mut self,
+    place: usize,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     self.page = None;
-    self.scrolls_to_sensors = true;
-    self.sensors_focus.focus(window, cx);
+    self.scrolls_to = Some(place);
+    focus.focus(window, cx);
     cx.notify();
   }
 
@@ -628,9 +649,8 @@ impl Render for SettingsView {
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
 
-    if std::mem::take(&mut self.scrolls_to_sensors) {
-      // Below the title, General, Appearance and History.
-      self.scroll.scroll_to_top_of_item(4);
+    if let Some(place) = self.scrolls_to.take() {
+      self.scroll.scroll_to_top_of_item(place);
     }
     let settings = div()
       .id("settings")
@@ -704,6 +724,11 @@ impl Render for SettingsView {
       .child(section(Text::Privacy, cx).child(analytics::rows(cx)))
       .child(
         section(Text::About, cx)
+          .id("about")
+          .debug_selector(|| "about".to_owned())
+          .role(Role::Group)
+          .aria_label(t(cx, Text::About))
+          .track_focus(&self.about_focus)
           .child(about::facts(cx))
           .child(about::links(
             cx.listener(|view, _, _, cx| view.show_license(cx)),

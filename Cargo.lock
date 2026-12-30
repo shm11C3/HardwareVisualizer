@@ -3817,6 +3817,7 @@ dependencies = [
  "async-trait",
  "auto-launch",
  "chrono",
+ "core-graphics 0.24.0",
  "gpui",
  "gpui-base",
  "gpui-component",
