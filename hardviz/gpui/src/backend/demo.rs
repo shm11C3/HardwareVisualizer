@@ -159,6 +159,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
       ..PowerDraw::default()
     },
     cpu_power_support: supported,
+    cpu_fastest_core_clock_mhz: Some(3_800 + (now.cpu * 9.) as u32),
     processes: Vec::new(),
     process_gpu_collected_seconds: 0.,
     cpu_temperature: Some(now.cpu_temperature.round()),

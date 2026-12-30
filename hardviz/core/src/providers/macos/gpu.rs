@@ -12,6 +12,7 @@ use crate::{
 /// Store the `f32` as raw bits so it can be kept inside an `AtomicU32`.
 static GPU_USAGE_BITS: OnceLock<AtomicU32> = OnceLock::new();
 static POWER_DRAW: OnceLock<Mutex<PowerDraw>> = OnceLock::new();
+static CPU_FASTEST_CORE_CLOCK_MHZ: Mutex<Option<u32>> = Mutex::new(None);
 
 /// Indicates whether the sampler thread has been started.
 static GPU_SAMPLER_STARTED: AtomicBool = AtomicBool::new(false);
@@ -82,6 +83,7 @@ pub fn init_gpu_usage_sampler_thread() -> Result<(), String> {
         if let Some(power) = POWER_DRAW.get() {
           *lock_unpoisoned(power) = sample.power;
         }
+        *lock_unpoisoned(&CPU_FASTEST_CORE_CLOCK_MHZ) = sample.cpu_fastest_core_clock_mhz;
       }
     });
 
@@ -103,6 +105,12 @@ pub fn read_power_draw_cached() -> PowerDraw {
     .get()
     .map(|power| *lock_unpoisoned(power))
     .unwrap_or_default()
+}
+
+/// The clock of the fastest CPU core from the sampler's last tick. The sampler
+/// reads it with the GPU because both come from one IOReport subscription.
+pub fn read_cpu_fastest_core_clock_mhz_cached() -> Option<u32> {
+  *lock_unpoisoned(&CPU_FASTEST_CORE_CLOCK_MHZ)
 }
 
 pub fn read_gpu_usage_cached() -> Option<f32> {

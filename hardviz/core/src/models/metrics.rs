@@ -498,6 +498,11 @@ pub struct MetricsSnapshot {
   pub power_draw: PowerDraw,
   /// Whether CPU package-power collection is supported by this hardware.
   pub cpu_power_support: SensorSupport,
+  /// The clock of the fastest core in MHz, averaged since the previous
+  /// snapshot where the source allows it. `None` when the platform has no
+  /// trustworthy live source or did not answer this tick; the static
+  /// `CpuInfo::clock` must never stand in for it (#3313).
+  pub cpu_fastest_core_clock_mhz: Option<u32>,
   /// Every process. Linux threads are left out, because their process's own
   /// entry already includes them.
   pub processes: Vec<ProcessSample>,

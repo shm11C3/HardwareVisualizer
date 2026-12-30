@@ -117,6 +117,10 @@ impl SuperIoPlatform for WindowsPlatform {
 #[cfg(feature = "full")]
 #[async_trait]
 impl SensorPlatform for WindowsPlatform {
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    crate::providers::pdh_provider::sample_fastest_core_clock_mhz()
+  }
+
   async fn sensor_service_status(&self) -> bool {
     crate::sensor_service::windows::status().await
   }

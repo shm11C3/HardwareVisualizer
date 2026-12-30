@@ -2,6 +2,8 @@
 // provider, compiled on every host so their tests run everywhere.
 pub mod acpi_thermal_zone;
 #[cfg(feature = "full")]
+mod cpu_clock;
+#[cfg(feature = "full")]
 pub mod environmental;
 #[cfg(feature = "full")]
 pub mod external_sensor_device;

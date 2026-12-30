@@ -74,6 +74,7 @@ pub async fn collect_snapshot(
     &sensors.motherboard.guidance_candidates,
   );
   snapshot.optional_sensor_providers = sensors.optional_sensor_providers;
+  snapshot.cpu_fastest_core_clock_mhz = sensors.cpu_fastest_core_clock_mhz;
   snapshot.process_gpu_collected_seconds = process_gpu_collected_seconds;
   Some(snapshot)
 }
@@ -95,6 +96,7 @@ async fn run_blocking<T: Send + 'static>(
 struct PlatformSensorSample {
   power_draw: PowerDraw,
   cpu_power_support: crate::models::SensorSupport,
+  cpu_fastest_core_clock_mhz: Option<u32>,
   temperature: TemperatureSample,
   motherboard: MotherboardSensorCollection,
   optional_sensor_providers: OptionalSensorProviderOutcomes,
@@ -107,6 +109,7 @@ fn sample_platform_sensors(platform: &PlatformHandle) -> PlatformSensorSample {
     Ok(platform) => PlatformSensorSample {
       power_draw: platform.sample_power_draw(),
       cpu_power_support: platform.cpu_power_support(),
+      cpu_fastest_core_clock_mhz: platform.sample_cpu_fastest_core_clock_mhz(),
       temperature: platform.sample_temperatures(),
       motherboard: platform.sample_motherboard_sensors(),
       optional_sensor_providers: platform.optional_sensor_provider_outcomes(),
@@ -114,6 +117,7 @@ fn sample_platform_sensors(platform: &PlatformHandle) -> PlatformSensorSample {
     Err(error) => PlatformSensorSample {
       power_draw: PowerDraw::default(),
       cpu_power_support: crate::models::SensorSupport::Unknown,
+      cpu_fastest_core_clock_mhz: None,
       temperature: TemperatureSample::unavailable(error.to_string()),
       motherboard: MotherboardSensorCollection::unavailable(error.to_string()),
       optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
@@ -299,6 +303,7 @@ pub fn build_metrics_snapshot(
     gpus: build_gpu_metrics(gpu_samples),
     power_draw,
     cpu_power_support,
+    cpu_fastest_core_clock_mhz: None,
     processes: system_sample.processes,
     process_gpu_collected_seconds: 0.0,
     cpu_temperature: temperature_sample.cpu_temperature.map(|t| t.round()),
@@ -457,6 +462,10 @@ mod tests {
 
   #[async_trait]
   impl SensorPlatform for FakePlatform {
+    fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+      Some(4_860)
+    }
+
     fn sample_temperatures(&self) -> TemperatureSample {
       self.reads.lock().unwrap().push("temperatures");
       TemperatureSample {
@@ -560,6 +569,7 @@ mod tests {
     assert_eq!(snapshot.gpus[0].gpu_usage, Some(12.0));
     assert_eq!(snapshot.gpus[0].gpu_temperature, Some(56.0));
     assert_eq!(snapshot.cpu_temperature, Some(42.0));
+    assert_eq!(snapshot.cpu_fastest_core_clock_mhz, Some(4_860));
     assert_eq!(snapshot.power_draw.package_watts, Some(4.0));
     assert_eq!(
       snapshot.cpu_power_support,
@@ -633,6 +643,7 @@ mod tests {
     assert!(snapshot.gpus.is_empty());
     assert_eq!(snapshot.power_draw, PowerDraw::default());
     assert_eq!(snapshot.cpu_temperature, None);
+    assert_eq!(snapshot.cpu_fastest_core_clock_mhz, None);
     assert_eq!(
       snapshot.cpu_power_support,
       crate::models::SensorSupport::Unknown
