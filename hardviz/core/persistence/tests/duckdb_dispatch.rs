@@ -26,6 +26,7 @@ use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
 use hardviz_persistence::hardware_change_comparison;
+use hardviz_persistence::period_temperature;
 use hardviz_persistence::volume_capacity::{
   VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
@@ -293,6 +294,17 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     comparisons[0].state,
     hardware_change_comparison::ChangeComparisonState::Collecting { .. }
   ));
+  // The same record starts the period whose temperatures are current.
+  let dispatch::NativeOnly::Available(temperatures) =
+    period_temperature::load_period_temperatures()
+      .await
+      .unwrap()
+  else {
+    panic!("the selected native database answers the period temperatures");
+  };
+  let current = temperatures.periods.last().unwrap();
+  assert_eq!(current.period.change_date(), Some(today));
+  assert_eq!(current.recorded_days, 0);
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
   assert_eq!(

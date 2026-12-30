@@ -722,6 +722,13 @@ period's pinned windows and every period's per-source first qualifying days.
 While SQLite is authoritative there are no Hardware Changes, so every day
 belongs to the first period.
 
+`period_temperature::load_period_temperatures` (#3459) reads the same periods as
+a whole: the mean CPU temperature of each load band, weighted by minutes, and the
+Thermal Delta from one ambient source for all periods. It leaves out the day of
+each change and every day before the retention period, including the days the
+cleanup exempts, and it reads no baseline. It is for the GPUI app; 1.x has no such
+table.
+
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean
 CPU package power per CPU-load band per day, and
