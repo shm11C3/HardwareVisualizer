@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod app_menu;
 mod assistive;
 mod consent;
 mod insights;
@@ -33,7 +34,7 @@ use crate::{
   backend::{Backend, SharedBackend},
   i18n::Language,
   live::Live,
-  main_window,
+  main_window, placement,
   settings::Settings,
   view_state::ViewState,
 };
@@ -66,6 +67,9 @@ pub fn launch(
   cx.update(|cx| {
     crate::prepare(settings, cx);
     ViewState::load(folder.map(|folder| folder.join("store.json")), cx);
+    if let Some(folder) = folder {
+      placement::take_over(folder, cx);
+    }
     cx.set_global(SharedBackend(Arc::new(backend)));
     cx.observe_global::<Settings>(crate::follow_settings)
       .detach();
@@ -76,7 +80,9 @@ pub fn launch(
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);
     });
+    crate::app_menu::start(true, cx);
     let live = cx.new(|cx| Live::new(receiver, cx));
+    main_window::save_at_quit(cx);
     main_window::start(live, by_system, None, requests, cx);
   });
   cx.run_until_parked();

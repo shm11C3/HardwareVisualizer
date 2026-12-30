@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, Context, Global};
 use hardviz_product_analytics::PerformanceView;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
   activity::Reach,
@@ -83,9 +84,13 @@ pub struct ViewState {
     deserialize_with = "or_default"
   )]
   seen_in_1_x: panels::Discovered,
-  /// 1.x keeps this in physical pixels in a file of its own.
+  /// 1.x keeps this in physical pixels in a file of its own, see
+  /// [`crate::placement::take_over`].
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// `Some(false)` in full screen, which 1.x saves this way.
+  #[serde(rename = "window_decorated", deserialize_with = "or_default")]
+  is_decorated: Option<bool>,
   /// Whether the mini monitor is open instead of the usual window.
   #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
   is_mini: bool,
@@ -101,6 +106,9 @@ pub struct Placement {
   pub width: f32,
   pub height: f32,
   pub maximized: bool,
+  /// The display that the position is on.
+  #[serde(default)]
+  pub display: Option<Uuid>,
 }
 
 /// What a view showed when the window was closed to the tray, for the next
@@ -158,6 +166,16 @@ impl ViewState {
   /// 1.x opens it only on its Performance screen.
   pub fn is_mini(&self) -> bool {
     self.is_mini && self.screen == Screen::Performance
+  }
+
+  pub fn is_full_screen(&self) -> bool {
+    self.is_decorated == Some(false)
+  }
+
+  pub fn set_full_screen(&mut self, is_full_screen: bool) {
+    if self.is_full_screen() != is_full_screen {
+      self.is_decorated = Some(!is_full_screen);
+    }
   }
 
   /// The mini monitor counts as the compact view of 1.x, which it replaces.

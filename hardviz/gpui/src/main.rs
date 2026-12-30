@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod activity;
+mod app_menu;
 mod autostart;
 mod backend;
 mod burn_in;
@@ -29,6 +30,7 @@ mod logging;
 mod main_window;
 mod panels;
 mod pictures;
+mod placement;
 mod plural;
 mod report;
 mod sensor_setup;
@@ -335,6 +337,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
   // The Dock icon, clicked while no window is open.
   application.on_reopen(main_window::show);
   application.run(move |cx| {
+    main_window::save_at_quit(cx);
     // Signing out ends the process without returning from `run`. The work is
     // done in the handler itself, because the future it returns gets 200 ms.
     cx.on_app_quit(move |cx| {
@@ -346,12 +349,16 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    if let Some(folder) = &data_folder {
+      placement::take_over(folder, cx);
+    }
     pictures::start(data_folder, cx);
     cx.observe_global::<Settings>(follow_settings).detach();
     ViewState::follow(cx, follow_view_state);
     #[cfg(windows)]
     elevation::check(cx);
     shell::bind_keys(cx);
+    app_menu::start(true, cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let requests = tray::create(&live, cx);
@@ -368,6 +375,7 @@ fn follow_settings(cx: &mut App) {
   let settings = Settings::get(cx);
   gpui_component::set_locale(settings.language().code());
   Backend::get(cx).follow(settings.values());
+  app_menu::follow_language(cx);
   theme::apply(cx);
 }
 
@@ -414,6 +422,7 @@ fn show_notice<V: Render>(
 ) {
   application().run(move |cx| {
     prepare(settings, cx);
+    app_menu::start(false, cx);
     let size = size(px(560.), height);
     let bounds = Bounds::centered(None, size, cx);
     // The text and the button do not fit in less.
