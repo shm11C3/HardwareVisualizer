@@ -1,0 +1,17 @@
+{
+  "activity": "Activity",
+  "activityRule": "Apps that kept using the CPU or GPU. An app is listed once it used at least about one CPU thread ({{cpu}}% of this PC's CPU) or {{gpu}}% of the GPU for {{minutes}} minutes in total. For a heavy load, at least {{heavyCpu}}% of the CPU or {{heavyGpu}}% of the GPU, 1 minute is enough. Pauses of up to {{gap}} minutes count as the same activity.",
+  "activityNone": "No app kept using the CPU or GPU in this range.",
+  "activityCount_one": "{{count}} activity",
+  "activityCount_other": "{{count}} activities",
+  "timeUnderLoad": "{{duration}} under load",
+  "mainlyCpu": "Mainly CPU",
+  "mainlyGpu": "Mainly GPU",
+  "appCpuUsage": "App CPU usage",
+  "appGpuUsage": "App GPU usage",
+  "averageThreads": "Equal to about {{threads}} CPU threads on average",
+  "activityGpuNotRecorded": "GPU usage was not recorded for all of this time",
+  "activityOverlaps": "Active at the same time: {{names}}",
+  "genericRuntime": "Generic runtime: may combine several programs",
+  "weekdays": "Mon Tue Wed Thu Fri Sat Sun"
+}

@@ -6,7 +6,7 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use chrono::{Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
@@ -55,6 +55,9 @@ use hardviz_persistence::{
     MetricWindowSummary,
   },
   process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
+  workload_period::{
+    GpuSummary, MetricSummary, SystemSummary, WorkloadPeriod, WorkloadPeriods,
+  },
 };
 
 use super::{
@@ -743,6 +746,79 @@ fn usage(
       known_minutes: minutes as u32,
     }),
     last_seen: range.end - chrono::Duration::minutes(minutes as i64 % 50),
+  }
+}
+
+/// Name, minutes after midnight, minutes of load, and use of CPU and GPU.
+const ACTIVITIES: [(&str, i64, u32, f64, Option<f64>); 5] = [
+  ("compiler.exe", 582, 47, 38.4, None),
+  ("python.exe", 700, 26, 7.1, Some(12.)),
+  ("video-editor.exe", 845, 95, 24.6, Some(31.2)),
+  ("compiler.exe", 868, 12, 51.8, None),
+  ("game-client.exe", 1_175, 142, 19.7, Some(81.4)),
+];
+
+pub fn workload_periods(start: DateTime<Utc>, end: DateTime<Utc>) -> WorkloadPeriods {
+  let summary = |average: f64, peak: f64, minutes| MetricSummary {
+    avg: Some(average),
+    max: Some(peak.min(100.)),
+    recorded_minutes: minutes,
+  };
+  let first = start.with_timezone(&Local).date_naive();
+  let days = first.iter_days().enumerate();
+  let days = days.take_while(|(_, date)| *date <= end.with_timezone(&Local).date_naive());
+  let mut periods = Vec::new();
+  for (day, date) in days {
+    let midnight = date.and_time(chrono::NaiveTime::MIN);
+    let Some(midnight) = midnight.and_local_timezone(Local).earliest() else {
+      continue;
+    };
+    for (index, (name, minute, minutes, cpu, gpu)) in ACTIVITIES.into_iter().enumerate() {
+      let begins = midnight + chrono::Duration::minutes(minute + day as i64 * 7 % 40);
+      let begins = begins.with_timezone(&Utc);
+      let ends = begins + chrono::Duration::minutes(i64::from(minutes) + 3);
+      if (day + index) % 3 == 1 || begins < start || ends > end {
+        continue;
+      }
+      let busy = moment(begins.timestamp() + 1_800);
+      let temperature = f64::from(busy.cpu_temperature);
+      periods.push(WorkloadPeriod {
+        process_name: name.into(),
+        generic_runtime: name == "python.exe",
+        start: begins,
+        end: ends,
+        high_load_minutes: minutes,
+        process_cpu_usage: summary(cpu, cpu * 1.7, minutes),
+        process_gpu_usage: gpu.map_or_else(MetricSummary::default, |gpu| {
+          summary(gpu, gpu * 1.2, minutes)
+        }),
+        gpu_usage_recorded: (day + index) % 5 != 0,
+        overlapping_process_names: Vec::new(),
+        system: SystemSummary {
+          cpu_temperature: summary(temperature, temperature + 9., minutes),
+          cpu_power: summary(14. + cpu * 1.1, 22. + cpu * 1.6, minutes),
+          gpu_power: summary(16. + gpu.unwrap_or(1.), 24. + gpu.unwrap_or(1.), minutes),
+          ..SystemSummary::default()
+        },
+        gpus: [
+          (GPU_NAME, busy.gpu, Some(busy.gpu_temperature)),
+          (INTEGRATED_GPU_NAME, busy.integrated_gpu, None),
+        ]
+        .map(|(name, usage, temperature)| GpuSummary {
+          gpu_name: name.into(),
+          usage: summary(usage.into(), usage.into(), minutes),
+          temperature: temperature.map_or_else(MetricSummary::default, |value| {
+            summary(value.into(), f64::from(value) + 5., minutes)
+          }),
+          dedicated_memory: MetricSummary::default(),
+        })
+        .into(),
+      });
+    }
+  }
+  WorkloadPeriods {
+    logical_processors: THREADS,
+    periods,
   }
 }
 

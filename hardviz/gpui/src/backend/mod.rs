@@ -47,6 +47,7 @@ use hardviz_persistence::{
   hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
   process_usage::{AppProcessUsage, AppUsage},
+  workload_period::WorkloadPeriods,
 };
 use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision};
 use tokio::{
@@ -443,6 +444,19 @@ impl Backend {
       demo::app_processes(&name, range)
     )
     .stop_when_dropped()
+  }
+
+  /// When an app kept the CPU or GPU busy.
+  pub fn workload_periods(
+    &self,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+  ) -> Fetch<WorkloadPeriods> {
+    fetch!(
+      self,
+      |machine| machine.workload_periods(start, end),
+      demo::workload_periods(start, end)
+    )
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {

@@ -24,6 +24,7 @@ use hardviz_persistence::{
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
   process_usage::{self, AppProcessUsage},
+  workload_period::{self, WorkloadPeriods},
 };
 
 use super::{AppHistory, Cooling};
@@ -360,6 +361,16 @@ pub async fn app_processes(
 ) -> Result<Vec<AppProcessUsage>, String> {
   let processes = process_usage::app_process_usage(name, range.start, range.end);
   native(processes.await.map_err(|e| e.to_string())?)
+}
+
+pub async fn workload_periods(
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+  threads: usize,
+) -> Result<WorkloadPeriods, String> {
+  let text = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+  let periods = workload_period::workload_periods(text(start), text(end), threads);
+  native(periods.await.map_err(|e| e.to_string())?)
 }
 
 pub async fn cooling() -> Result<Cooling, String> {
