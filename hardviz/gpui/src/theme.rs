@@ -454,6 +454,8 @@ fn paint_backdrop(layers: &'static [Layer], cx: &mut App) {
 
 fn component_theme(tokens: &Tokens) -> serde_json::Value {
   let hex = |value: u32| format!("#{value:08x}");
+  // Has to stand out from the page and still look less active than `primary`.
+  let switch_off = if tokens.dark { 0x80 } else { 0xa0 };
   json!({
     "name": "HardwareVisualizer",
     "themes": [{
@@ -481,7 +483,7 @@ fn component_theme(tokens: &Tokens) -> serde_json::Value {
         "tab.active.background": hex(tokens.background),
         "tab.active.foreground": hex(tokens.foreground),
         "tab.foreground": hex(tokens.muted_foreground),
-        "switch.background": hex(tokens.input),
+        "switch.background": hex(tokens.muted_foreground & 0xffffff00 | switch_off),
       }
     }]
   })

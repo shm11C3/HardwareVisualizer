@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
+  AnyElement, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
   SharedString, Styled, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
@@ -14,13 +14,13 @@ use gpui_component::{
   button::{Button, ButtonVariants as _},
 };
 
-use super::{column, moment, temperature_axis};
+use super::{column, moment, stretch, temperature_axis};
 use crate::{
   backend::Backend,
   format,
-  history::{Band, History, Period, Range, Selection},
+  history::{Band, History, Period, Range, Read, Selection},
   i18n::{Text, message, t},
-  live::{Live, Loadable},
+  live::{Inventory, Live, Loadable},
   settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
@@ -36,7 +36,7 @@ use crate::{
   views::process_table::{Kind, ProcessTable, Row},
 };
 
-const CHART_HEIGHT: f32 = 210.;
+const CHART_HEIGHT: f32 = 228.;
 /// From this width the charts are in two columns.
 const TWO_COLUMNS: f32 = 860.;
 /// Stepping quickly through periods reads only the one the user stops at.
@@ -61,6 +61,7 @@ struct Choice {
 
 pub struct HistoryView {
   live: Entity<Live>,
+  inventory: Entity<Inventory>,
   period: Period,
   selection: Selection,
   history: Loadable<History>,
@@ -70,6 +71,7 @@ pub struct HistoryView {
   /// The chart a drag started on, and the buckets it covers.
   drag: Option<Drag>,
   gpus: Vec<String>,
+  are_gpus_unknown: bool,
   /// The GPU the user picked on this screen.
   gpu: Option<String>,
   /// The GPU the charts describe.
@@ -80,7 +82,12 @@ pub struct HistoryView {
 }
 
 impl HistoryView {
-  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(
+    live: Entity<Live>,
+    inventory: Entity<Inventory>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
     let table = cx.new(|cx| ProcessTable::new(Kind::History, window, cx));
     cx.on_release(|this, cx| {
       let choice = Choice {
@@ -101,6 +108,7 @@ impl HistoryView {
     });
     Self {
       live,
+      inventory,
       period: choice.period,
       selection: choice.selection,
       history: Loadable::Loading,
@@ -108,6 +116,7 @@ impl HistoryView {
       hover: None,
       drag: None,
       gpus: Vec::new(),
+      are_gpus_unknown: false,
       gpu: choice.gpu,
       shown_gpu: None,
       table,
@@ -168,9 +177,13 @@ impl HistoryView {
           .settle()
           .await;
         let applied = this.update(cx, |this, cx| {
-          if let Ok(names) = names {
-            this.gpus = names;
-            this.shown_gpu = gpu;
+          this.are_gpus_unknown = names.is_err();
+          match names {
+            Ok(names) => {
+              this.gpus = names;
+              this.shown_gpu = gpu;
+            }
+            Err(error) => tracing::warn!(%error, "recorded GPU names read failed"),
           }
           this.apply(result, cx);
         });
@@ -190,7 +203,10 @@ impl HistoryView {
     self.is_refreshing = false;
     self.history = match result {
       Ok(history) => {
-        let rows = history.processes.iter().map(Row::from).collect();
+        for error in history.errors() {
+          tracing::warn!(%error, "part of the history could not be read");
+        }
+        let rows = history.processes.iter().flatten().map(Row::from).collect();
         self.table.update(cx, |table, cx| table.set_rows(rows, cx));
         Loadable::Ready(history)
       }
@@ -372,6 +388,18 @@ impl HistoryView {
     if self.gpus.len() > 1 {
       parts.push(self.gpu_choice(cx));
     }
+    if self.are_gpus_unknown {
+      parts.push(
+        load_failure(
+          "retry-gpus",
+          Text::GpuNamesFailed,
+          cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+          cx,
+        )
+        .flex_none()
+        .into_any_element(),
+      );
+    }
     let unit = Settings::get(cx).values().temperature_unit;
     let percent = |value: f32| format!("{value:.0}%");
     let mut charts = vec![
@@ -394,6 +422,43 @@ impl HistoryView {
       )
       .temperature(unit),
     ];
+    let power = &history.power;
+    for (id, title, symbol, hue, band) in [
+      (
+        "cpu-power",
+        Text::CpuPowerHistory,
+        Icon::Cpu,
+        metric::CPU,
+        &power.cpu,
+      ),
+      (
+        "package-power",
+        Text::PackagePowerHistory,
+        Icon::Cpu,
+        metric::PACKAGE,
+        &power.package,
+      ),
+      (
+        "ane-power",
+        Text::AnePowerHistory,
+        Icon::Cpu,
+        metric::ANE,
+        &power.ane,
+      ),
+      (
+        "gpu-power",
+        Text::GpuPowerHistory,
+        Icon::GraphicsCard,
+        metric::GPU,
+        &power.gpu,
+      ),
+    ] {
+      charts.extend(Metric::new(id, title, symbol, hue, band).if_reported(
+        10.,
+        |value| format!("{value:.0} W"),
+        |value| format!("{value:.1} W"),
+      ));
+    }
     if let Some(gpu) = &history.gpu {
       let hue = Icon::GraphicsCard;
       charts.push(
@@ -417,12 +482,40 @@ impl HistoryView {
         metric::GPU_MEMORY,
         &gpu.memory,
       );
-      let maximum = gpu.memory.maximum().unwrap_or(1.).ceil().max(1.);
+      let used = gpu.memory.as_ref().ok().and_then(Band::maximum);
+      let capacity = self
+        .shown_gpu
+        .as_ref()
+        .and_then(|name| self.inventory.read(cx).gpu_memory_gib(name));
+      let maximum = used.unwrap_or(1.).ceil().max(capacity.unwrap_or(1.));
       let gigabytes = |value: f32| format!("{value:.1} GB");
       charts.push(memory.show(
         Axis::from_zero(maximum, |value| format!("{value:.1}")),
         gigabytes,
       ));
+      for (id, title, hue, band) in [
+        (
+          "gpu-clock",
+          Text::GpuClockHistory,
+          metric::GPU,
+          &gpu.core_clock,
+        ),
+        (
+          "gpu-memory-clock",
+          Text::GpuMemoryClockHistory,
+          metric::GPU_MEMORY,
+          &gpu.memory_clock,
+        ),
+      ] {
+        let clock = |value: f32| format!("{value:.0} MHz");
+        charts.extend(
+          Metric::new(id, title, Icon::GraphicsCard, hue, band).if_reported(
+            500.,
+            |value| format!("{value:.0}"),
+            clock,
+          ),
+        );
+      }
     }
 
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
@@ -472,13 +565,28 @@ impl HistoryView {
     let title = t(cx, metric.title);
     let range = history.range;
     let language = Settings::get(cx).language();
-    let is_empty = metric.band.is_empty();
+    let summary = metric
+      .band
+      .as_ref()
+      .ok()
+      .and_then(|band| band.summary(range, Utc::now()));
+    let summary = summary.map(|summary| {
+      let value = |name, value| format!("{} {}", t(cx, name), (metric.format)(value));
+      format!(
+        "{}   {}   {}   {}",
+        value(Text::Average, summary.average),
+        value(Text::Minimum, summary.minimum),
+        value(Text::Maximum, summary.maximum),
+        message::recorded_share(cx, format::share(summary.recorded))
+      )
+    });
 
-    // With no pointer on a chart the readout describes the whole period.
-    let readout = match hover.filter(|index| *index < history.buckets.len()) {
-      Some(index) => {
-        let time = moment(history.buckets[index], range, language);
-        match (metric.band.average[index], metric.band.range[index]) {
+    let hovered = hover.filter(|index| *index < history.buckets.len());
+    let readout = hovered
+      .zip(metric.band.as_ref().ok())
+      .map(|(index, band)| {
+        let time = stretch(history.buckets[index], range, language);
+        match (band.average[index], band.range[index]) {
           (Some(average), Some((minimum, maximum))) => format!(
             "{time}   {}  ({} – {})",
             (metric.format)(average),
@@ -488,41 +596,47 @@ impl HistoryView {
           (Some(average), None) => format!("{time}   {}", (metric.format)(average)),
           (None, _) => format!("{time}   {}", format::MISSING),
         }
-      }
-      // Not the average: buckets hold different amounts of recorded time.
-      None => metric.band.maximum().map_or_else(String::new, |maximum| {
-        format!("{} {}", t(cx, Text::Maximum), (metric.format)(maximum))
-      }),
-    };
-
-    let body = if is_empty {
-      placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element()
-    } else {
-      let last = history.buckets.len().saturating_sub(1);
-      let times = [0, last / 4, last / 2, last * 3 / 4, last]
-        .map(|index| {
-          let label = moment(history.buckets[index], range, language);
-          (index, SharedString::from(label))
-        })
-        .to_vec();
-      Chart::new(
-        vec![Series::line(metric.color, metric.band.average).band(metric.band.range)],
-        metric.axis,
-      )
-      .times(times)
-      .hover(hover)
-      .selection(
-        self
-          .drag
-          .map(|drag| (range.position(drag.from), range.position(drag.to))),
-      )
-      .on_event({
-        let (this, id) = (cx.weak_entity(), metric.id);
-        move |event, _, cx| {
-          let _ = this.update(cx, |this, cx| this.on_chart(id, event, range, cx));
-        }
       })
-      .into_any_element()
+      .unwrap_or_default();
+
+    let body = match metric.band {
+      Err(_) => load_failure(
+        SharedString::from(format!("retry-{}", metric.id)),
+        Text::LoadFailed,
+        cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+        cx,
+      )
+      .into_any_element(),
+      Ok(band) if band.is_empty() => {
+        placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element()
+      }
+      Ok(band) => {
+        let last = history.buckets.len().saturating_sub(1);
+        let times = [0, last / 4, last / 2, last * 3 / 4, last]
+          .map(|index| {
+            let label = moment(history.buckets[index], range, language);
+            (index, SharedString::from(label))
+          })
+          .to_vec();
+        Chart::new(
+          vec![Series::line(metric.color, band.average).band(band.range)],
+          metric.axis,
+        )
+        .times(times)
+        .hover(hover)
+        .selection(
+          self
+            .drag
+            .map(|drag| (range.position(drag.from), range.position(drag.to))),
+        )
+        .on_event({
+          let (this, id) = (cx.weak_entity(), metric.id);
+          move |event, _, cx| {
+            let _ = this.update(cx, |this, cx| this.on_chart(id, event, range, cx));
+          }
+        })
+        .into_any_element()
+      }
     };
 
     card(cx)
@@ -543,6 +657,14 @@ impl HistoryView {
               .text_color(palette.foreground),
           ),
       )
+      .children(summary.map(|summary| {
+        numeric(summary)
+          .truncate()
+          .mt_1()
+          .text_size(px(12.))
+          .line_height(px(16.))
+          .text_color(palette.muted_foreground)
+      }))
       .child(
         div()
           .id(metric.id)
@@ -583,11 +705,19 @@ impl HistoryView {
       .into_any_element()
   }
 
-  fn processes(&self, history: &History, cx: &App) -> Div {
-    let body = if history.processes.is_empty() {
-      placeholder(t(cx, Text::NoProcessData), cx).into_any_element()
-    } else {
-      self.table.clone().into_any_element()
+  fn processes(&self, history: &History, cx: &mut Context<Self>) -> Div {
+    let body = match &history.processes {
+      Err(_) => load_failure(
+        "retry-processes",
+        Text::LoadFailed,
+        cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+        cx,
+      )
+      .into_any_element(),
+      Ok(rows) if rows.is_empty() => {
+        placeholder(t(cx, Text::NoProcessData), cx).into_any_element()
+      }
+      Ok(_) => self.table.clone().into_any_element(),
     };
     card(cx)
       .flex_none()
@@ -623,13 +753,19 @@ struct Metric {
   title: Text,
   symbol: Icon,
   color: Hsla,
-  band: Band,
+  band: Read<Band>,
   axis: Axis,
   format: fn(f32) -> String,
 }
 
 impl Metric {
-  fn new(id: &'static str, title: Text, symbol: Icon, hue: u32, band: &Band) -> Self {
+  fn new(
+    id: &'static str,
+    title: Text,
+    symbol: Icon,
+    hue: u32,
+    band: &Read<Band>,
+  ) -> Self {
     Self {
       id,
       title,
@@ -649,14 +785,32 @@ impl Metric {
     }
   }
 
+  /// For readings many PCs do not have: no chart when nothing was recorded. The
+  /// scale ends at a multiple of `step` above the highest value.
+  fn if_reported(
+    self,
+    step: f32,
+    tick: fn(f32) -> String,
+    format: fn(f32) -> String,
+  ) -> Option<Self> {
+    let maximum = match &self.band {
+      Ok(band) => band.maximum()?,
+      Err(_) => 0.,
+    };
+    let top = (maximum / step).ceil().max(1.) * step;
+    Some(self.show(Axis::from_zero(top, tick), format))
+  }
+
   /// Convert the recorded Celsius values and use the matching scale.
   fn temperature(mut self, unit: TemperatureUnit) -> Self {
     let convert = |value: f32| format::temperature_value(value, unit);
-    for value in self.band.average.iter_mut().flatten() {
-      *value = convert(*value);
-    }
-    for (minimum, maximum) in self.band.range.iter_mut().flatten() {
-      (*minimum, *maximum) = (convert(*minimum), convert(*maximum));
+    if let Ok(band) = &mut self.band {
+      for value in band.average.iter_mut().flatten() {
+        *value = convert(*value);
+      }
+      for (minimum, maximum) in band.range.iter_mut().flatten() {
+        (*minimum, *maximum) = (convert(*minimum), convert(*maximum));
+      }
     }
     let label = match unit {
       TemperatureUnit::Celsius => |value: f32| format!("{value:.0}°C"),

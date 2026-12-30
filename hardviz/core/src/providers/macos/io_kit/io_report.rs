@@ -8,6 +8,7 @@ Licensed under the MIT License. See THIRD_PARTY_NOTICES.md for the full text.
 */
 
 use std::{
+  collections::HashSet,
   ptr::{null, null_mut},
   time::Instant,
 };
@@ -243,6 +244,7 @@ pub struct GpuUsageIOReport {
   subs: IOReportSubscriptionRef,
   chan: CFMutableDictionaryRef,
   prev: Option<(CFDictionaryRef, Instant)>,
+  energy: EnergyCounters,
   /// GPU DVFS frequencies for active P-states (P1, P2, …, PN) in MHz.
   /// Empty if the frequency table could not be read from PMGR.
   gpu_freqs: Vec<u32>,
@@ -286,6 +288,7 @@ impl GpuUsageIOReport {
       subs,
       chan,
       prev: None,
+      energy: EnergyCounters::default(),
       gpu_freqs,
       cpu_clocks: CpuClockTables::read(),
     })
@@ -301,6 +304,10 @@ impl GpuUsageIOReport {
 
   /// Returns usage for the interval since the previous call (keeps prev, delta-based).
   pub fn sample(&mut self) -> WithError<IOReportSample> {
+    // Put back only when the interval was read. After a failure nothing says
+    // whether the counters kept moving.
+    let mut energy = std::mem::take(&mut self.energy);
+
     // Initialize prev if needed. A null sample (transient IOReport failure,
     // e.g. the GPU is power-gated) is surfaced as an error rather than stored.
     let Some(prev) = self.prev.take() else {
@@ -334,7 +341,8 @@ impl GpuUsageIOReport {
     // a failed computation does not leak a CF dictionary on each sample tick.
     let elapsed = next.1.duration_since(prev.1).as_secs_f64();
     let gpu_usage = compute_gpu_usage_from_delta(delta, &self.gpu_freqs).ok();
-    let power = compute_power_from_delta(delta, elapsed);
+    let power = energy.power(&energy_channels(delta), elapsed);
+    self.energy = energy;
     let cpu_fastest_core_clock_mhz =
       compute_cpu_clock_from_delta(delta, &self.cpu_clocks);
     unsafe { CFRelease(delta as _) };
@@ -387,11 +395,11 @@ fn derive_package_power(
   Some((((cpu? + gpu? + ane?) * 10.0).round()) / 10.0)
 }
 
-fn compute_power_from_delta(delta: CFDictionaryRef, elapsed_seconds: f64) -> PowerDraw {
-  let Some(arr) = dict_get_array(delta, "IOReportChannels") else {
-    return PowerDraw::default();
-  };
+fn energy_channels(delta: CFDictionaryRef) -> Vec<EnergyChannel> {
   let mut channels = Vec::new();
+  let Some(arr) = dict_get_array(delta, "IOReportChannels") else {
+    return channels;
+  };
   for i in 0..unsafe { CFArrayGetCount(arr) } {
     let Some(item) = array_get_dict(arr, i) else {
       continue;
@@ -409,7 +417,7 @@ fn compute_power_from_delta(delta: CFDictionaryRef, elapsed_seconds: f64) -> Pow
       unit: cfstr_to_string(unsafe { IOReportChannelGetUnitLabel(item) }),
     });
   }
-  power_from_channels(&channels, elapsed_seconds)
+  channels
 }
 
 /// One "Energy Model" channel and how far its counter moved.
@@ -423,43 +431,64 @@ fn is_ane(channel: &str) -> bool {
   channel.starts_with("ANE") && !channel.contains("SRAM")
 }
 
-/// Convert the energy counters to watts.
+/// Converts the energy counters to watts.
 ///
 /// macOS 27 can list these counters without updating them (#3323). A running
 /// CPU always uses energy, so a CPU counter that did not move shows this
-/// state. No counter that stood still in the same sample is then a reading,
+/// state. No counter that stood still in the same interval is then a reading,
 /// while one that moved, as `GPU Energy` does on an M4, still is.
-fn power_from_channels(channels: &[EnergyChannel], elapsed_seconds: f64) -> PowerDraw {
-  let stalled = channels
-    .iter()
-    .any(|channel| channel.name == "CPU Energy" && channel.delta == 0);
-  let mut power = PowerDraw::default();
-  let mut gpu_energy = None;
-  let mut gpu_fallback = None;
-  let mut ane_total = None;
-  for channel in channels {
-    let watts = if stalled && channel.delta == 0 {
-      None
-    } else {
-      power_from_delta(channel.delta, &channel.unit, elapsed_seconds)
-    };
-    match channel.name.as_str() {
-      "CPU Energy" => power.cpu_watts = watts,
-      "GPU Energy" => gpu_energy = Some(watts),
-      "GPU" => gpu_fallback = watts,
-      name if is_ane(name) => {
-        if let Some(watts) = watts {
-          ane_total = Some(ane_total.unwrap_or(0.0) + watts);
+///
+/// A counter that moves again brings the energy of the whole standstill at
+/// once, which one interval would turn into hundreds of watts. So a counter is
+/// a reading only if it was also up to date at the start of the interval, and
+/// the first interval has none.
+#[derive(Default)]
+struct EnergyCounters {
+  /// The channels that were up to date at the end of the last interval.
+  up_to_date: HashSet<String>,
+}
+
+impl EnergyCounters {
+  fn power(&mut self, channels: &[EnergyChannel], elapsed_seconds: f64) -> PowerDraw {
+    let stalled = channels
+      .iter()
+      .any(|channel| channel.name == "CPU Energy" && channel.delta == 0);
+    let up_to_date = channels
+      .iter()
+      .filter(|channel| !stalled || channel.delta != 0)
+      .map(|channel| channel.name.clone())
+      .collect();
+    let before = std::mem::replace(&mut self.up_to_date, up_to_date);
+
+    let mut power = PowerDraw::default();
+    let mut gpu_energy = None;
+    let mut gpu_fallback = None;
+    let mut ane_total = None;
+    for channel in channels {
+      let watts =
+        if before.contains(&channel.name) && self.up_to_date.contains(&channel.name) {
+          power_from_delta(channel.delta, &channel.unit, elapsed_seconds)
+        } else {
+          None
+        };
+      match channel.name.as_str() {
+        "CPU Energy" => power.cpu_watts = watts,
+        "GPU Energy" => gpu_energy = Some(watts),
+        "GPU" => gpu_fallback = watts,
+        name if is_ane(name) => {
+          if let Some(watts) = watts {
+            ane_total = Some(ane_total.unwrap_or(0.0) + watts);
+          }
         }
+        _ => {}
       }
-      _ => {}
     }
+    power.gpu_watts = gpu_energy.unwrap_or(gpu_fallback);
+    power.ane_watts = ane_total.map(|watts| (watts * 10.0_f32).round() / 10.0_f32);
+    power.package_watts =
+      derive_package_power(power.cpu_watts, power.gpu_watts, power.ane_watts);
+    power
   }
-  power.gpu_watts = gpu_energy.unwrap_or(gpu_fallback);
-  power.ane_watts = ane_total.map(|watts| (watts * 10.0_f32).round() / 10.0_f32);
-  power.package_watts =
-    derive_package_power(power.cpu_watts, power.gpu_watts, power.ane_watts);
-  power
 }
 
 /// Compute GPU usage from the GPUPH channel in the IOReport delta.
@@ -731,22 +760,72 @@ mod tests {
     }
   }
 
+  /// The power of the last interval, after the ones before it.
+  fn last_power(intervals: &[&[EnergyChannel]], elapsed_seconds: f64) -> PowerDraw {
+    let mut counters = EnergyCounters::default();
+    intervals
+      .iter()
+      .map(|channels| counters.power(channels, elapsed_seconds))
+      .last()
+      .unwrap()
+  }
+
   /// Deltas over about 2 s with all cores busy on an M4 with macOS 27.3.
-  #[test]
-  fn energy_counters_that_stand_still_are_no_reading() {
-    let channels = [
+  fn stalled_m4() -> [EnergyChannel; 4] {
+    [
       energy("CPU Energy", 0, "mJ"),
       energy("ANE", 0, "mJ"),
       energy("GPU", 0, "mJ"),
       energy("GPU Energy", 1_223_595_415, "nJ"),
-    ];
+    ]
+  }
+
+  /// Synthetic: the counters of `stalled_m4` while macOS updates them.
+  fn moving(cpu_mj: i64) -> [EnergyChannel; 4] {
+    [
+      energy("CPU Energy", cpu_mj, "mJ"),
+      energy("ANE", 200, "mJ"),
+      energy("GPU", 1_200, "mJ"),
+      energy("GPU Energy", 1_200_000_000, "nJ"),
+    ]
+  }
+
+  const M4_GPU_ONLY: PowerDraw = PowerDraw {
+    cpu_watts: None,
+    gpu_watts: Some(0.6),
+    ane_watts: None,
+    package_watts: None,
+  };
+
+  #[test]
+  fn energy_counters_that_stand_still_are_no_reading() {
     assert_eq!(
-      power_from_channels(&channels, 2.0),
+      last_power(&[&moving(3_000), &stalled_m4()], 2.0),
+      M4_GPU_ONLY
+    );
+  }
+
+  /// The first step after a standstill carries the energy of all of it: an M4
+  /// with macOS 27.3 showed 768.6 W for one second.
+  #[test]
+  fn energy_that_built_up_during_a_standstill_is_no_reading() {
+    let catch_up = moving(1_537_200);
+    assert_eq!(last_power(&[&stalled_m4(), &catch_up], 2.0), M4_GPU_ONLY);
+    assert_eq!(
+      last_power(&[&stalled_m4(), &catch_up, &moving(3_000)], 2.0),
       PowerDraw {
+        cpu_watts: Some(1.5),
         gpu_watts: Some(0.6),
-        ..PowerDraw::default()
+        ane_watts: Some(0.1),
+        package_watts: Some(2.2),
       }
     );
+  }
+
+  /// The counters may have stood still since before the first sample.
+  #[test]
+  fn the_first_interval_is_no_reading() {
+    assert_eq!(last_power(&[&moving(1_537_200)], 2.0), PowerDraw::default());
   }
 
   #[test]
@@ -757,7 +836,7 @@ mod tests {
       energy("GPU Energy", 0, "nJ"),
     ];
     assert_eq!(
-      power_from_channels(&channels, 1.0),
+      last_power(&[&channels, &channels], 1.0),
       PowerDraw {
         cpu_watts: Some(1.5),
         gpu_watts: Some(0.0),
