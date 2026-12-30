@@ -55,17 +55,6 @@ impl TemperatureUnit {
   }
 }
 
-/// Days of history the user can choose to keep, with `None` for all of it. 1.x
-/// accepts any number of days, so the saved one is offered as well.
-pub fn retention_choices(saved: Option<u32>) -> Vec<Option<u32>> {
-  let mut choices = vec![Some(30), Some(90), Some(365), Some(1095), None];
-  if !choices.contains(&saved) {
-    choices.push(saved);
-    choices.sort_by_key(|days| days.unwrap_or(u32::MAX));
-  }
-  choices
-}
-
 /// A saved value this app does not know, such as a theme it cannot draw yet, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -407,14 +396,6 @@ mod tests {
     let (_folder, path) = saved_by_1_x();
     change(&path, |values| values.language = None);
     assert_eq!(document(&path).get("language"), None);
-  }
-
-  #[test]
-  fn a_retention_period_typed_in_1_x_is_offered() {
-    let offered = [Some(30), Some(90), Some(180), Some(365), Some(1095), None];
-    assert_eq!(retention_choices(Some(180)), offered);
-    assert_eq!(retention_choices(Some(90)).len(), 5);
-    assert_eq!(retention_choices(None).len(), 5);
   }
 
   #[test]

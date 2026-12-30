@@ -43,6 +43,7 @@ struct StorageHealthCollection {
 pub struct StorageHealthController {
   handle: JoinHandle<()>,
   stop_tx: watch::Sender<bool>,
+  retention_days: watch::Sender<u32>,
 }
 
 impl StorageHealthController {
@@ -61,11 +62,13 @@ impl StorageHealthController {
     guidance_sink: Option<ExternalComponentGuidanceSink>,
   ) -> Self {
     let (stop_tx, mut stop_rx) = watch::channel(false);
+    let (retention_days, kept_days) = watch::channel(retention_days);
 
     let handle = runtime.spawn(async move {
+      let kept_days = || *kept_days.borrow();
       let today = local_date_string();
       run_daily_record_for_date(
-        retention_days,
+        kept_days(),
         &today,
         &identity_hash_key,
         guidance_sink.as_ref(),
@@ -74,7 +77,7 @@ impl StorageHealthController {
       let mut last_checked_date = Some(today);
       let mut capacity_schedule = VolumeCapacitySchedule::default();
       if capacity_schedule.take_due(tokio::time::Instant::now()) {
-        run_volume_capacity_sample(retention_days, &identity_hash_key).await;
+        run_volume_capacity_sample(kept_days(), &identity_hash_key).await;
       }
 
       let mut ticker =
@@ -99,7 +102,7 @@ impl StorageHealthController {
             let today = local_date_string();
             if last_checked_date.as_deref() != Some(today.as_str()) {
               run_daily_record_for_date(
-                retention_days,
+                kept_days(),
                 &today,
                 &identity_hash_key,
                 guidance_sink.as_ref(),
@@ -107,14 +110,32 @@ impl StorageHealthController {
               last_checked_date = Some(today);
             }
             if capacity_schedule.take_due(tokio::time::Instant::now()) {
-              run_volume_capacity_sample(retention_days, &identity_hash_key).await;
+              run_volume_capacity_sample(kept_days(), &identity_hash_key).await;
             }
           }
         }
       }
     });
 
-    Self { handle, stop_tx }
+    Self {
+      handle,
+      stop_tx,
+      retention_days,
+    }
+  }
+
+  /// Keep records for `days` from now on if that is longer than so far. The
+  /// worker deletes every day, so a longer period that waited for the next start
+  /// would lose records the user just asked to keep. A shorter one does wait,
+  /// which leaves time to correct a mistake.
+  pub fn extend_retention(&self, days: u32) {
+    self.retention_days.send_if_modified(|current| {
+      let is_longer = days > *current;
+      if is_longer {
+        *current = days;
+      }
+      is_longer
+    });
   }
 
   pub async fn terminate(self) {
@@ -484,6 +505,20 @@ mod tests {
   use hardviz_core::models::hardware::SmartAttribute;
 
   const TEST_IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x42; 32];
+
+  #[tokio::test]
+  async fn a_running_worker_keeps_records_longer_but_never_shorter() {
+    let (retention_days, kept_days) = watch::channel(365);
+    let controller = StorageHealthController {
+      handle: tokio::spawn(async {}),
+      stop_tx: watch::channel(false).0,
+      retention_days,
+    };
+    controller.extend_retention(183);
+    assert_eq!(*kept_days.borrow(), 365);
+    controller.extend_retention(1825);
+    assert_eq!(*kept_days.borrow(), 1825);
+  }
 
   fn disk(attributes: Vec<SmartAttribute>) -> SmartDiskInfo {
     SmartDiskInfo {

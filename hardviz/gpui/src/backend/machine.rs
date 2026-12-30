@@ -195,6 +195,9 @@ impl Machine {
     if let Some(recorder) = &workers.recorder {
       recorder.is_on.send_replace(records);
     }
+    if let Some(storage) = &workers.storage {
+      storage.extend_retention(settings.storage_health.retention_days);
+    }
     if let Some(scan) = &workers.room_scan {
       scan
         .is_on
