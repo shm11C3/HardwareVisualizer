@@ -143,6 +143,8 @@ mod tests {
   #[test]
   fn a_missing_reading_is_not_zero() {
     assert_eq!(percent(None), MISSING);
+    assert_eq!(watts(None), MISSING);
+    assert_eq!(watts(Some(0.)), "0.0 W");
     assert_eq!(temperature(None, TemperatureUnit::Celsius), MISSING);
     assert_eq!(percent(Some(0.)), "0%");
   }
@@ -170,13 +172,31 @@ mod tests {
   }
 
   #[test]
+  fn an_exact_temperature_keeps_its_tenths() {
+    assert_eq!(
+      exact_temperature(24.96, TemperatureUnit::Celsius),
+      "25.0 °C"
+    );
+    assert_eq!(
+      exact_temperature(24.5, TemperatureUnit::Fahrenheit),
+      "76.1 °F"
+    );
+  }
+
+  #[test]
   fn units_step_up() {
     assert_eq!(mebibytes(900.4), "900 MB");
     assert_eq!(mebibytes(2048.), "2.0 GB");
     assert_eq!(link_speed(2_500_000_000), "2.5 Gb/s");
     assert_eq!(link_speed(866_000_000), "866 Mb/s");
     assert_eq!(duration(59), "59s");
+    assert_eq!(duration(60), "1m");
     assert_eq!(duration(3_660), "1h 01m");
+    assert_eq!(file_size(1_023), "1023 B");
+    assert_eq!(file_size(1_024), "1 KB");
+    assert_eq!(file_size(5 << 29), "2.5 GB");
+    assert_eq!(file_size(3 << 40), "3072 GB");
+    assert_eq!(gibibytes(3 << 29), 1.5);
   }
 
   #[test]
