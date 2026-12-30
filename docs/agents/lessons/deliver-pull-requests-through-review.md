@@ -6,7 +6,7 @@ scope: pull request creation, CI follow-through, and automated review handling
 trigger: an agent is asked to create or publish a HardwareVisualizer pull request
 failure_signature: work stopped at PR creation, review follow-through expanded a simple workflow into speculative handling, or every correction triggered another broad review
 root_cause: discovery and verification reviews were not separated, so new review scope was introduced on every correction instead of converging on approval
-guardrail: .agents/skills/deliver-pull-request/SKILL.md owns primary review, strict triage, incremental verification, and an approval gate; .coderabbit.yml turns automatic review off, so pushes are never re-reviewed and review-orchestrator's risk level decides which PRs get a CodeRabbit review
+guardrail: .agents/skills/deliver-pull-request/SKILL.md owns primary review, strict triage, incremental verification, and an approval gate; .coderabbit.yml limits CodeRabbit to PRs that review-orchestrator labels, so the risk level decides which PRs get a CodeRabbit review and whether later pushes get one (L4) or go to Claude (L3)
 canonical_refs: AGENTS.md, .agents/skills/deliver-pull-request/SKILL.md
 verification: confirm the skill performs one broad primary review, uses incremental verification after batched corrections, fixes only in-scope merge-blocking findings, tracks out-of-scope critical findings separately, requires approval, and escalates non-converging review
 evidence: "maintainer corrections during HardwareVisualizer PR #1934"
