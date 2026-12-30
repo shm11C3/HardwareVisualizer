@@ -19,7 +19,8 @@ gpui-component = "=1.1.0"
 # The default icon bundle; gpui-component itself does not request it.
 gpui-kit-assets = "=1.1.0"
 # The version of GPUI, whose pictures are made of its frames.
-image = { version = "0.25.10", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+uuid = { version = "1.23.2", features = ["v7"] }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
@@ -60,7 +61,6 @@ zbus = { version = "6.8.0", default-features = false, features = ["default-rt", 
 [dev-dependencies]
 # Windows without a display, for the tests that use the screens.
 gpui = { version = "=0.3.0", features = ["test-support"] }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3.27.0"
 
 [build-dependencies]
