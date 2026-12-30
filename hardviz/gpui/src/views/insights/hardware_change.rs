@@ -234,6 +234,17 @@ impl ChangeForm {
     cx.notify();
   }
 
+  /// The note that saving would replace without the user having seen it.
+  fn replaced_note(&self, cx: &App) -> Option<&str> {
+    match self.on_date(cx) {
+      OnDate::Adds(change) => change
+        .note
+        .as_deref()
+        .filter(|note| *note != self.filled_note),
+      _ => None,
+    }
+  }
+
   /// What would be saved, if it can be.
   fn entered(&self, cx: &App) -> Option<HardwareChange> {
     let already = match self.on_date(cx) {
@@ -514,7 +525,12 @@ impl Render for ChangeForm {
       .child(self.parts_part(cx))
       .child(
         part(Text::ChangeNote, cx)
-          .child(Textarea::new(&self.note_field).aria_label(t(cx, Text::ChangeNote))),
+          .child(Textarea::new(&self.note_field).aria_label(t(cx, Text::ChangeNote)))
+          .children(
+            self
+              .replaced_note(cx)
+              .map(|text| note(message::change_note_replaced(cx, text), cx)),
+          ),
       )
       .children(
         self

@@ -37,6 +37,7 @@
   "changePartsHint": "Select at least one. For a rebuild, select every part you changed.",
   "changeNote": "Note (optional)",
   "changeNoteExample": "For example: replaced the stock cooler with a 240 mm AIO",
+  "changeNoteReplaced": "Saving replaces the note this record has now: “{{note}}”",
   "changeDelete": "Delete this record",
   "changeDeleteConfirm": "Delete the record for {{date}}? This cannot be undone.",
   "changeDeleteBaseline": "The baseline goes back to the one from before this change ({{start}}–{{end}}). Recorded temperature history is not deleted.",

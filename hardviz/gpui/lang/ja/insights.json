@@ -42,6 +42,7 @@
   "changePartsHint": "1つ以上選んでください。組み直したときは、変えたパーツをすべて選びます。",
   "changeNote": "メモ（任意）",
   "changeNoteExample": "例：純正クーラーを240mmの簡易水冷に交換",
+  "changeNoteReplaced": "保存すると、この記録に今あるメモは置き換わります：「{{note}}」",
   "changeDelete": "この記録を削除",
   "changeDeleteConfirm": "{{date}}の記録を削除しますか？元に戻すことはできません。",
   "changeDeleteBaseline": "ベースラインはこの変更の前のもの（{{start}}–{{end}}）に戻ります。記録した温度の履歴は消えません。",
