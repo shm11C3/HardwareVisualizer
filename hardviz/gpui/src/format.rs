@@ -20,6 +20,14 @@ fn tenths(value: f32) -> String {
   }
 }
 
+/// A share from 0 to 1. Only a complete one is 100%, and only nothing is 0%.
+pub fn share(share: f32) -> String {
+  match share * 100. {
+    percent if percent > 0. && percent < 1. => "<1%".into(),
+    percent => format!("{:.0}%", percent.floor()),
+  }
+}
+
 pub fn temperature_value(celsius: f32, unit: TemperatureUnit) -> f32 {
   match unit {
     TemperatureUnit::Celsius => celsius,
@@ -133,6 +141,12 @@ mod tests {
     assert_eq!(percent(None), MISSING);
     assert_eq!(temperature(None, TemperatureUnit::Celsius), MISSING);
     assert_eq!(percent(Some(0.)), "0%");
+  }
+
+  #[test]
+  fn a_share_is_complete_or_empty_only_when_it_is() {
+    let shares = [0., 0.004, 0.5, 0.999, 1.].map(share);
+    assert_eq!(shares, ["0%", "<1%", "50%", "99%", "100%"]);
   }
 
   #[test]
