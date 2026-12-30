@@ -69,11 +69,13 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
 /// The panels on the page, not in the order they are shown.
 fn panels(app: &mut Interface) -> Vec<&'static str> {
   // What stands for each panel in the accessibility tree.
-  const MARKS: [(&str, &str, &str); 5] = [
+  const MARKS: [(&str, &str, &str); 7] = [
     ("usage", "Image", "Usage graphs"),
     ("processes", "ColumnHeader", "Name"),
     ("power", "Image", "Power draw"),
+    ("clocks", "Group", "GPU clocks"),
     ("cores", "Group", "Per-core usage"),
+    ("network", "List", "Network"),
     ("sensors", "Button", "Motherboard sensors"),
   ];
   let is_shown = |app: &mut Interface, role, name| app.find(role, name).is_some();
@@ -84,7 +86,15 @@ fn panels(app: &mut Interface) -> Vec<&'static str> {
     .collect()
 }
 
-const ALL: [&str; 5] = ["usage", "processes", "power", "cores", "sensors"];
+const ALL: [&str; 7] = [
+  "usage",
+  "processes",
+  "power",
+  "clocks",
+  "cores",
+  "network",
+  "sensors",
+];
 
 #[gpui::test]
 fn a_panel_is_hidden_in_the_menu_and_stays_hidden(
@@ -96,10 +106,11 @@ fn a_panel_is_hidden_in_the_menu_and_stays_hidden(
   assert_eq!(panels(&mut app), ALL);
   app.activate("Button", "Panels");
   app.activate("CheckBox", "Live processes");
-  assert_eq!(panels(&mut app), ["usage", "power", "cores", "sensors"]);
+  let left: Vec<_> = ALL.into_iter().filter(|p| *p != "processes").collect();
+  assert_eq!(panels(&mut app), left);
 
   let mut app = Interface::open_in(folder.path(), next);
-  assert_eq!(panels(&mut app), ["usage", "power", "cores", "sensors"]);
+  assert_eq!(panels(&mut app), left);
   app.activate("Button", "Panels");
   app.activate("Button", "Restore the default panels");
   assert_eq!(panels(&mut app), ALL);
@@ -118,7 +129,7 @@ fn the_keyboard_moves_a_panel(cx: &mut TestAppContext) {
     .window
     .update(|_, cx| ViewState::get(cx).panels().order());
   use crate::panels::Panel::*;
-  assert_eq!(order, [Usage, Processes, Sensors, Power, Cores]);
+  assert_eq!(order[3..], [GpuClocks, Sensors, Cores, Network]);
 }
 
 /// 1.x hid what an update added, and so many users never saw it.
@@ -128,17 +139,38 @@ fn a_panel_the_user_has_not_seen_is_marked_until_the_menu_was_open(
 ) {
   let folder = tempdir().unwrap();
   let saved = r#"{ "performancePanels": {
-    "order": ["usage", "processes", "power", "cores"], "hidden": []
+    "order": ["usage", "processes", "power", "cores", "gpuClocks", "network"],
+    "hidden": []
   } }"#;
   std::fs::write(folder.path().join("store.json"), saved).unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
-  assert_eq!(panels(&mut app), ["usage", "processes", "power", "cores"]);
+  let seen: Vec<_> = ALL.into_iter().filter(|p| *p != "sensors").collect();
+  assert_eq!(panels(&mut app), seen);
   app.activate("Button", "Panels, new: Sensors");
   assert!(!app.get("CheckBox", "Sensors, new").is("toggled"));
   app.press("escape");
   app.activate("Button", "Panels");
   app.activate("CheckBox", "Sensors");
   assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn the_clocks_are_those_of_the_chosen_gpu(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let graphs = |app: &mut Interface| {
+    ["Core clock", "Memory clock"].map(|name| app.find("Image", name).is_some())
+  };
+  assert_eq!(graphs(&mut app), [true, true]);
+  // It has no clocks, and says so in place of the graphs.
+  app.activate("RadioButton", GPUS[1]);
+  assert_eq!(graphs(&mut app), [false, false]);
+}
+
+#[gpui::test]
+fn a_network_adapter_is_listed_with_its_address_and_speed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let name = "2.5GbE Controller, 192.0.2.10, 2.5 Gb/s";
+  assert!(app.find("ListItem", name).is_some());
 }
 
 #[gpui::test]

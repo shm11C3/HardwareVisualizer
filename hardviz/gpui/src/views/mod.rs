@@ -1,7 +1,9 @@
 //! The screens.
 
+mod gpu_clocks;
 pub mod insights;
 mod live_graph;
+mod network;
 pub mod notice;
 mod panel_menu;
 mod per_core;

@@ -16,6 +16,8 @@ enum Old {
   MotherboardSensors,
   Power,
   ExternalSensorDevices,
+  Network,
+  GpuClocks,
 }
 
 impl Panel {
@@ -27,6 +29,8 @@ impl Panel {
       Self::Processes => &[Old::ProcessTable],
       Self::Power => &[Old::Power],
       Self::Cores => &[Old::PerCore],
+      Self::GpuClocks => &[Old::GpuClocks],
+      Self::Network => &[Old::Network],
       Self::Sensors => &[
         Old::MotherboardSensors,
         Old::ExternalSensorDevices,
@@ -123,7 +127,7 @@ mod tests {
           "processTable", "motherboardSensors", "usageGraphs", "gpuClocks", "power",
           "perCore", "network", "externalSensorDevices",
         ],
-        "visible": ["usageGraphs", "motherboardSensors", "processTable"],
+        "visible": ["usageGraphs", "motherboardSensors", "processTable", "gpuClocks"],
       }),
       json!(["perCore"]),
     );
@@ -133,8 +137,10 @@ mod tests {
         Panel::Processes,
         Panel::Sensors,
         Panel::Usage,
+        Panel::GpuClocks,
         Panel::Cores,
-        Panel::Power
+        Panel::Power,
+        Panel::Network,
       ]
     );
     assert!(layout.is_visible(Panel::Processes));
@@ -143,6 +149,8 @@ mod tests {
     assert!(!layout.is_new(Panel::Cores));
     // Hidden without the user having seen it.
     assert!(layout.is_new(Panel::Power));
+    assert!(layout.is_visible(Panel::GpuClocks));
+    assert!(layout.is_new(Panel::Network));
   }
 
   #[test]
