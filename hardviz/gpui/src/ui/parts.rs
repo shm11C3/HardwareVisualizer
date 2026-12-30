@@ -15,7 +15,7 @@ use gpui_component::{
 
 use super::{
   icon::{Icon, icon},
-  label::{heading_label, label},
+  label::{Label, announced, heading_label, label},
 };
 use crate::{
   backend::Backend,
@@ -131,11 +131,21 @@ pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
 
 #[track_caller]
 pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+  note_of(label(text), cx)
+}
+
+/// What came of a press, which a screen reader reads out.
+#[track_caller]
+pub fn announced_note(text: impl Into<SharedString>, cx: &App) -> Div {
+  note_of(announced(text), cx)
+}
+
+fn note_of(text: Label, cx: &App) -> Div {
   div()
     .text_size(px(12.))
     .line_height(px(18.))
     .text_color(Palette::get(cx).muted_foreground)
-    .child(label(text))
+    .child(text)
 }
 
 /// Centered message where content would be.

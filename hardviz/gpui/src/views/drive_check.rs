@@ -1,9 +1,7 @@
 //! Beside the drives: a button that looks for them again, and why the health of
 //! some could not be read.
 
-use gpui::{
-  App, Div, Entity, FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px,
-};
+use gpui::{App, Div, Entity, FontWeight, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Disableable, button::Button};
 use hardviz_core::models::{ExternalComponentReasonKind, hardware::StorageHealthStatus};
 
@@ -16,7 +14,7 @@ use crate::{
   i18n::{Text, t},
   live::{Inventory, Loadable},
   theme::{Palette, color},
-  ui::{icon::icon, parts::note},
+  ui::{icon::icon, label::heading_label, parts::note},
 };
 
 pub fn heading(inventory: &Entity<Inventory>, cx: &App) -> Div {
@@ -129,7 +127,7 @@ pub fn unread_card(name: &str, cx: &App) -> Div {
             .truncate()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(SharedString::from(name.to_owned())),
+            .child(heading_label(name.to_owned(), 3)),
         )
         .child(note(t(cx, label), cx).flex_none()),
     )

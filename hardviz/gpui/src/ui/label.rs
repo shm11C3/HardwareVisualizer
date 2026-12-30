@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{
   AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, GlobalElementId,
-  InspectorElementId, IntoElement, LayoutId, Pixels, Role, SharedString, Text, Window,
-  div, prelude::*,
+  InspectorElementId, IntoElement, LayoutId, Pixels, Role, SharedString, Text,
+  TextLayout, Window, accesskit, div, prelude::*,
 };
 
 type Place = (AnyWindowHandle, GlobalElementId);
@@ -27,6 +27,7 @@ pub fn label(text: impl Into<SharedString>) -> Label {
   Label {
     text: text.into(),
     level: None,
+    is_announced: false,
     place: ElementId::CodeLocation(*Location::caller()),
   }
 }
@@ -40,9 +41,20 @@ pub fn heading_label(text: impl Into<SharedString>, level: usize) -> Label {
   }
 }
 
+/// What came of a press, such as a failure. It is read out when it appears and when
+/// its words change, so readings must not use it.
+#[track_caller]
+pub fn announced(text: impl Into<SharedString>) -> Label {
+  Label {
+    is_announced: true,
+    ..label(text)
+  }
+}
+
 pub struct Label {
   text: SharedString,
   level: Option<usize>,
+  is_announced: bool,
   place: ElementId,
 }
 
@@ -80,6 +92,7 @@ impl Label {
         .aria_label(text.clone())
         .child(text)
         .into_any_element(),
+      None if self.is_announced => Announced { id, text }.into_any_element(),
       None => Text::new(id, text).into_any_element(),
     }
   }
@@ -131,6 +144,73 @@ impl Element for Label {
     cx: &mut App,
   ) {
     element.paint(window, cx);
+  }
+}
+
+/// GPUI can only draw this as `Text`, which has no way to say that it is live.
+struct Announced {
+  id: ElementId,
+  text: SharedString,
+}
+
+impl Element for Announced {
+  type RequestLayoutState = TextLayout;
+  type PrepaintState = ();
+
+  fn id(&self) -> Option<ElementId> {
+    Some(self.id.clone())
+  }
+
+  fn source_location(&self) -> Option<&'static Location<'static>> {
+    None
+  }
+
+  fn a11y_role(&self) -> Option<Role> {
+    Some(Role::Label)
+  }
+
+  fn write_a11y_info(&self, node: &mut accesskit::Node) {
+    node.set_value(self.text.to_string());
+    node.set_live(accesskit::Live::Polite);
+  }
+
+  fn request_layout(
+    &mut self,
+    id: Option<&GlobalElementId>,
+    inspector: Option<&InspectorElementId>,
+    window: &mut Window,
+    cx: &mut App,
+  ) -> (LayoutId, TextLayout) {
+    Element::request_layout(&mut self.text, id, inspector, window, cx)
+  }
+
+  fn prepaint(
+    &mut self,
+    id: Option<&GlobalElementId>,
+    inspector: Option<&InspectorElementId>,
+    bounds: Bounds<Pixels>,
+    layout: &mut TextLayout,
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    self
+      .text
+      .prepaint(id, inspector, bounds, layout, window, cx);
+  }
+
+  fn paint(
+    &mut self,
+    id: Option<&GlobalElementId>,
+    inspector: Option<&InspectorElementId>,
+    bounds: Bounds<Pixels>,
+    layout: &mut TextLayout,
+    (): &mut (),
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    self
+      .text
+      .paint(id, inspector, bounds, layout, &mut (), window, cx);
   }
 }
 
@@ -228,6 +308,17 @@ mod tests {
     let mut texts = texts.collect::<Vec<_>>();
     texts.sort();
     texts
+  }
+
+  /// Windows and macOS read out a live text when it appears.
+  #[test]
+  fn an_announced_text_is_live() {
+    let mut node = accesskit::Node::new(Role::Label);
+    let text = "Couldn't save.".into();
+    let id = "failed".into();
+    Announced { id, text }.write_a11y_info(&mut node);
+    assert_eq!(node.live(), Some(accesskit::Live::Polite));
+    assert_eq!(node.value(), Some("Couldn't save."));
   }
 
   #[gpui::test]

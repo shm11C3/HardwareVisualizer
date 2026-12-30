@@ -29,8 +29,9 @@ use crate::{
   theme::{Palette, color, metric},
   ui::{
     icon::{Icon, icon},
+    label::{heading_label, label, named},
     layout::{columns, content_width},
-    parts::{load_failure, note, numeric, pill, screen_title, skeleton},
+    parts::{announced_note, load_failure, note, numeric, pill, screen_title, skeleton},
   },
   view_state::ViewState,
 };
@@ -496,7 +497,7 @@ fn section(symbol: Icon, hue: Hsla, title: impl Into<SharedString>, cx: &App) ->
           div()
             .text_size(px(16.))
             .font_weight(FontWeight::BOLD)
-            .child(title.into()),
+            .child(heading_label(title, 2)),
         ),
     )
 }
@@ -508,7 +509,7 @@ fn facts(facts: Vec<Fact>, columns: u16, cx: &App) -> Div {
     .grid()
     .grid_cols(columns)
     .gap_x(px(48.))
-    .children(facts.into_iter().map(|(label, value)| {
+    .children(facts.into_iter().map(|(name, value)| {
       div()
         .flex()
         .justify_between()
@@ -521,7 +522,7 @@ fn facts(facts: Vec<Fact>, columns: u16, cx: &App) -> Div {
           div()
             .flex_none()
             .text_color(palette.muted_foreground)
-            .child(t(cx, label)),
+            .child(label(t(cx, name))),
         )
         .child(numeric(value).min_w_0().text_right())
     }))
@@ -827,7 +828,7 @@ fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
             .truncate()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(drive.name.clone()),
+            .child(heading_label(drive.name.clone(), 3)),
         )
         .children(
           drive
@@ -852,9 +853,11 @@ fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
             .iter()
             .enumerate()
             .map(|(place, (label, value))| {
-              div()
+              let read = drive.read_at(*label, cx);
+              let is_named = read.is_some();
+              let tile = div()
                 .id(SharedString::from(format!("drive-{index}-{place}")))
-                .when_some(drive.read_at(*label, cx), |tile, read| {
+                .when_some(read, |tile, read| {
                   let label = format!("{}: {value}, {read}", t(cx, *label));
                   tile
                     .role(Role::Note)
@@ -877,7 +880,12 @@ fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
                   numeric(value.clone())
                     .text_size(px(13.))
                     .line_height(px(18.)),
-                )
+                );
+              if is_named {
+                named(tile).into_any_element()
+              } else {
+                tile.into_any_element()
+              }
             }),
         ),
     )
@@ -921,7 +929,7 @@ fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
                 .items_center()
                 .gap_2()
                 // Japanese fonts draw the backslash of "C:\" as a yen sign.
-                .child(volume.name.trim_end_matches('\\').to_owned())
+                .child(label(volume.name.trim_end_matches('\\').to_owned()))
                 .child(note(
                   format!("{} · {}", volume.storage_type, volume.file_system),
                   cx,
@@ -975,7 +983,10 @@ fn adapters(adapters: &[NetworkInfo], columns: u16, cx: &App) -> AnyElement {
             .gap_3()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(adapter.description.clone().unwrap_or_default())
+            .child(heading_label(
+              adapter.description.clone().unwrap_or_default(),
+              3,
+            ))
             .children(adapter.ipv4.iter().map(|address| pill(address.clone(), cx))),
         )
         .child(facts(network_facts(adapter), columns, cx))
@@ -1119,7 +1130,7 @@ impl Render for Specifications {
           ),
       )
       .when(self.copy_failed, |page| {
-        let failed = note(t(cx, Text::CopyFailed), cx);
+        let failed = announced_note(t(cx, Text::CopyFailed), cx);
         page.child(failed.text_right().text_color(palette.danger))
       })
       .child(section(Icon::Cpu, Palette::get(cx).load(Load::Cpu), "CPU", cx).child(cpu))

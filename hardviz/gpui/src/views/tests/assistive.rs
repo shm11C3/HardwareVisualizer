@@ -126,6 +126,9 @@ fn readings_and_hints_can_be_read(cx: &mut TestAppContext) {
   app.get("Heading", "python.exe");
   app.press("secondary-,");
   app.get("Label", "Color Mode");
+  app.press("secondary-2");
+  app.get("Label", "AMD Ryzen 7 9700X 8-Core Processor");
+  app.get("Heading", "Memory");
 }
 
 #[gpui::test]
