@@ -76,11 +76,11 @@ pub fn launch(
     ViewState::follow(cx, crate::follow_view_state);
     crate::pictures::start(folder.map(Into::into), cx);
     super::shell::bind_keys(cx);
-    crate::app_menu::start(true, cx);
     // Whatever the system of this machine speaks.
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);
     });
+    crate::app_menu::start(true, cx);
     let live = cx.new(|cx| Live::new(receiver, cx));
     main_window::save_at_quit(cx);
     main_window::start(live, by_system, None, requests, cx);

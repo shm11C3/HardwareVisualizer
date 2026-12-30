@@ -208,6 +208,10 @@ fn name_system_menus() {
     let index = bar.numberOfItems() - place;
     bar.itemAtIndex(index)?.submenu()
   };
-  app.setWindowsMenu(from_the_end(2).as_deref());
+  // Once more for the same menu adds a second line above the windows.
+  let windows = from_the_end(2);
+  if app.windowsMenu() != windows {
+    app.setWindowsMenu(windows.as_deref());
+  }
   app.setHelpMenu(from_the_end(1).as_deref());
 }
