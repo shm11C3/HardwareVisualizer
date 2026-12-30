@@ -119,7 +119,7 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
         options.data_directory = Some(path.into());
       }
       // A misspelled `--data-dir` must not open the history of this user.
-      other if other.starts_with("--") => {
+      other if other.starts_with('-') => {
         return Err(format!("unknown argument: {other}"));
       }
       // Something that starts the app can add its own, such as the name of a file.
@@ -547,7 +547,8 @@ mod tests {
     assert!(arguments(&["--data-dir", "some\u{fffd}where"]).is_err());
     assert!(arguments(&["--dmo"]).is_err());
     assert!(arguments(&["--data-dri", "somewhere"]).is_err());
-    let options = arguments(&["notes.txt", "-psn_0_1", "--demo"]).unwrap();
+    assert!(arguments(&["-data-dir", "somewhere"]).is_err());
+    let options = arguments(&["notes.txt", "--demo"]).unwrap();
     assert!(options.demo && options.data_directory.is_none());
   }
 
