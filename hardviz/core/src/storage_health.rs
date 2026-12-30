@@ -249,15 +249,30 @@ pub fn storage_device_id(
   format!("storage:{}", hash_identifier(&identity, identity_hash_key))
 }
 
-/// The [`storage_device_id`] that the drive has in the records of the days on which
-/// it could be read. `None` when the system does not tell enough about it.
-pub fn unread_drive_id(
+/// Every [`storage_device_id`] that the drive can have in the records of the days on
+/// which it could be read. There is one for each name that a source has for the
+/// protocol: a SATA drive is `ATA` to smartctl, `IDE` to WMI and `SATA` to the bus
+/// query of Windows. Empty when the system does not tell the serial number.
+pub fn unread_drive_ids(
   drive: &UnreadDrive,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
-) -> Option<String> {
-  let serial = drive.serial_number.as_deref()?.trim();
-  let protocol = drive.protocol.as_deref()?;
-  (!serial.is_empty()).then(|| serial_device_id(protocol, serial, identity_hash_key))
+) -> Vec<String> {
+  const BY_OTHER_SOURCES: [&str; 4] = ["ATA", "IDE", "NVMe", "SCSI"];
+
+  let serial = drive.serial_number.as_deref().unwrap_or_default().trim();
+  if serial.is_empty() {
+    return Vec::new();
+  }
+  let own = drive.protocol.as_deref();
+  own
+    .into_iter()
+    .chain(
+      BY_OTHER_SOURCES
+        .into_iter()
+        .filter(|name| own != Some(name)),
+    )
+    .map(|protocol| serial_device_id(protocol, serial, identity_hash_key))
+    .collect()
 }
 
 fn serial_device_id(
@@ -425,6 +440,28 @@ mod tests {
       total_bytes,
       used_bytes: 1_000,
     }
+  }
+
+  #[test]
+  fn an_unread_drive_has_the_id_of_its_records_whichever_source_wrote_them() {
+    let mut drive = UnreadDrive {
+      name: "Example SSD".to_string(),
+      protocol: Some("SATA".to_string()),
+      serial_number: Some("  SERIAL123 ".to_string()),
+    };
+    let ids = unread_drive_ids(&drive, &TEST_IDENTITY_HASH_KEY);
+    for protocol in ["SATA", "ATA", "IDE"] {
+      let mut recorded = disk(Vec::new());
+      recorded.protocol = Some(protocol.to_string());
+      let id = storage_device_id(&recorded, &TEST_IDENTITY_HASH_KEY);
+      assert_eq!(ids.iter().filter(|known| **known == id).count(), 1);
+    }
+    let mut other = disk(Vec::new());
+    other.serial_number = Some("SERIAL124".to_string());
+    assert!(!ids.contains(&storage_device_id(&other, &TEST_IDENTITY_HASH_KEY)));
+
+    drive.serial_number = Some(" ".to_string());
+    assert!(unread_drive_ids(&drive, &TEST_IDENTITY_HASH_KEY).is_empty());
   }
 
   /// Records written since 1.x hold these texts, so they must not change.

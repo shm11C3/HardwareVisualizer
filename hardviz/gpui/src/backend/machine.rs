@@ -31,7 +31,7 @@ use hardviz_core::{
     sysinfo_provider,
   },
   settings::{CoreSettings, STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES},
-  storage_health::{storage_device_id, unread_drive_id},
+  storage_health::{storage_device_id, unread_drive_ids},
   utils::sync::lock_unpoisoned,
 };
 use hardviz_persistence::{
@@ -122,7 +122,7 @@ fn check_sink(
     let read = outcome.disks.iter().flatten();
     let unread = outcome.unread_drives.iter().map(|drive| Unread {
       name: drive.name.clone(),
-      device_id: unread_drive_id(drive, &key),
+      device_ids: unread_drive_ids(drive, &key),
     });
     *lock_unpoisoned(&last) = StorageCheck::Done {
       smartctl: guidance.next().map(|candidate| candidate.reason_kind),

@@ -518,6 +518,8 @@ pub struct Inventory {
   /// Parts being read. A part is never read twice at once, so an older answer
   /// cannot replace a newer one.
   pending: HashSet<&'static str>,
+  /// Pending parts that changed after their read began, so they are read again.
+  outdated: HashSet<&'static str>,
 }
 
 /// Core names a type it could not read "Unknown", which is no fact to show.
@@ -542,6 +544,7 @@ impl Inventory {
       storage_health_poll: None,
       network_poll: None,
       pending: HashSet::new(),
+      outdated: HashSet::new(),
     }
   }
 
@@ -654,6 +657,7 @@ impl Inventory {
       let result = fetch.settle().await;
       let _ = this.update(cx, |inventory, cx| {
         inventory.drive_refresh.settle(result, "drive refresh");
+        inventory.outdated = inventory.pending.clone();
         // Also after a failure, which can have a new reason.
         inventory.read_changing(cx);
         cx.notify();
@@ -679,6 +683,9 @@ impl Inventory {
       let _ = this.update(cx, |inventory, cx| {
         inventory.pending.remove(what);
         part(inventory).settle(result, what);
+        if inventory.outdated.remove(what) {
+          inventory.read(cx, start, what, part);
+        }
         cx.notify();
       });
     })
@@ -810,6 +817,41 @@ pub mod tests {
     assert!(reads_after(SLOW_READ_INTERVAL, cx));
     inventory.update(cx, |inventory, cx| inventory.set_visible(false, cx));
     assert!(!reads_after(SLOW_READ_INTERVAL, cx));
+  }
+
+  #[gpui::test]
+  fn what_was_being_read_during_a_drive_refresh_is_read_again(cx: &mut TestAppContext) {
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    let (backend, _) = Backend::demo(runtime.handle().clone());
+    let backend = Arc::new(backend);
+    cx.update(|cx| cx.set_global(SharedBackend(Arc::clone(&backend))));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let volume_reads = || {
+      let reads = backend.reads.lock().unwrap();
+      let volumes = reads
+        .iter()
+        .filter(|name| name.contains("machine::storage()"));
+      volumes.count()
+    };
+    let before = volume_reads();
+    inventory.update(cx, |inventory, cx| {
+      inventory.refresh_drives(cx);
+      // Still pending when the refresh ends.
+      inventory.pending.insert("storage");
+    });
+    settle(&runtime, cx);
+    assert_eq!(volume_reads(), before);
+    inventory.update(cx, |inventory, cx| {
+      assert!(inventory.outdated.contains("storage"));
+      inventory.pending.remove("storage");
+      inventory.read(cx, Backend::storage, "storage", |i| &mut i.storage);
+    });
+    settle(&runtime, cx);
+    assert_eq!(volume_reads(), before + 2);
+    inventory.read_with(cx, |inventory, _| {
+      assert!(inventory.pending.is_empty() && inventory.outdated.is_empty());
+    });
   }
 
   #[test]
