@@ -22,8 +22,8 @@ use crate::{
   format,
   i18n::{Text, message, t},
   live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW, memory_type},
-  settings::Settings,
-  theme::{Palette, color, metric},
+  settings::{Load, Settings},
+  theme::Palette,
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
@@ -175,7 +175,7 @@ impl Performance {
         gauge,
         symbol: Icon::Cpu,
         name: "CPU",
-        color: color(metric::CPU),
+        color: Palette::get(cx).load(Load::Cpu),
         usage: Some(snapshot.cpu_usage),
         temperature: snapshot.cpu_temperature,
         points: live.cpu.points(),
@@ -220,7 +220,7 @@ impl Performance {
         gauge,
         symbol: Icon::Memory,
         name: "RAM",
-        color: color(metric::MEMORY),
+        color: Palette::get(cx).load(Load::Memory),
         usage: Some(snapshot.memory_usage),
         temperature: None,
         points: live.memory.points(),
@@ -239,7 +239,12 @@ impl Performance {
       return card(cx)
         .flex_1()
         .min_w_0()
-        .child(heading(Icon::GraphicsCard, color(metric::GPU), "GPU", cx))
+        .child(heading(
+          Icon::GraphicsCard,
+          Palette::get(cx).load(Load::Gpu),
+          "GPU",
+          cx,
+        ))
         .child(placeholder(t(cx, Text::NoGpu), cx));
     };
     instrument(
@@ -248,7 +253,7 @@ impl Performance {
         gauge,
         symbol: Icon::GraphicsCard,
         name: "GPU",
-        color: color(metric::GPU),
+        color: Palette::get(cx).load(Load::Gpu),
         usage: gpu.latest.gpu_usage,
         temperature: gpu.latest.gpu_temperature,
         points: gpu.usage.points(),
@@ -526,14 +531,14 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
   let rows = [
     Some((
       "CPU",
-      metric::CPU,
+      Load::Cpu,
       Some(snapshot.cpu_usage),
       snapshot.cpu_temperature,
       live.cpu.points(),
     )),
     Some((
       "RAM",
-      metric::MEMORY,
+      Load::Memory,
       Some(snapshot.memory_usage),
       None,
       live.memory.points(),
@@ -541,7 +546,7 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
     gpu.map(|gpu| {
       (
         "GPU",
-        metric::GPU,
+        Load::Gpu,
         gpu.latest.gpu_usage,
         gpu.latest.gpu_temperature,
         gpu.usage.points(),
@@ -556,7 +561,7 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
     .px_4()
     .py_2()
     .children(rows.into_iter().flatten().enumerate().map(
-      |(index, (name, hue, usage, temperature, points))| {
+      |(index, (name, load, usage, temperature, points))| {
         div()
           .flex()
           .flex_1()
@@ -580,7 +585,7 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
           .child(div().flex().min_w(px(48.)).w(px(96.)).child(bar(
             usage.unwrap_or_default(),
             8.,
-            color(hue),
+            palette.load(load),
             cx,
           )))
           .child(
@@ -608,7 +613,7 @@ fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
               .h_full()
               .max_h(px(96.))
               .child(Sparkline {
-                color: color(hue),
+                color: palette.load(load),
                 points,
                 span: span(live, cx),
               }),

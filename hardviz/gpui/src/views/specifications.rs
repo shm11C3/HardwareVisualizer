@@ -14,7 +14,7 @@ use crate::{
   format,
   i18n::{Text, language, t},
   live::{Inventory, Loadable, memory_type},
-  settings::{Settings, TemperatureUnit},
+  settings::{Load, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
     icon::{Icon, icon},
@@ -738,11 +738,24 @@ impl Render for Specifications {
           ))
           .child(copy),
       )
-      .child(section(Icon::Cpu, color(metric::CPU), "CPU", cx).child(cpu))
-      .child(section(Icon::GraphicsCard, color(metric::GPU), "GPU", cx).child(gpus))
+      .child(section(Icon::Cpu, Palette::get(cx).load(Load::Cpu), "CPU", cx).child(cpu))
       .child(
-        section(Icon::Memory, color(metric::MEMORY), t(cx, Text::Memory), cx)
-          .child(memory),
+        section(
+          Icon::GraphicsCard,
+          Palette::get(cx).load(Load::Gpu),
+          "GPU",
+          cx,
+        )
+        .child(gpus),
+      )
+      .child(
+        section(
+          Icon::Memory,
+          Palette::get(cx).load(Load::Memory),
+          t(cx, Text::Memory),
+          cx,
+        )
+        .child(memory),
       )
       .child(
         section(Icon::HardDrives, palette.storage, t(cx, Text::Storage), cx)
