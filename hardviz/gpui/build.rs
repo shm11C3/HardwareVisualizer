@@ -283,6 +283,8 @@ fn generate_texts(
     .map(|(name, _)| *name)
     .collect();
   let variants: Vec<String> = names.iter().map(|name| capitalized(name)).collect();
+  // Windows uses every text, so an unused one is still found there.
+  code.push_str("#[cfg_attr(not(windows), allow(dead_code))]\n");
   writeln!(
     code,
     "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum Text {{ {} }}",
