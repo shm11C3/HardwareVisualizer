@@ -130,7 +130,7 @@ PawnIO, a button leads there.
 | Insights: History     | One period for every chart and the process list. Drag, the wheel, or two dates with times change it, and it can be undone |
 | Insights: Cooling     | Whether the cooling got worse, each load against the baseline, what moved with it, and what a hardware change did         |
 | Insights: Activity    | Which apps kept the CPU or GPU busy, by day on a timeline or compared app by app, with the peaks of the machine           |
-| Insights: Storage     | How full each volume was, and where its recent growth leads                                                               |
+| Insights: Storage     | The health, wear and writes of each drive, how full each volume was, and where the recent trend leads                     |
 | Settings              | General, appearance, history, sensors, privacy and About on one page, with the licenses and the compatibility report      |
 
 "Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel

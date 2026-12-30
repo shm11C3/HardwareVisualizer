@@ -59,6 +59,28 @@ fn the_storage_period_is_kept_for_the_next_start(
 }
 
 #[gpui::test]
+fn one_drive_is_open_at_a_time(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Storage");
+  let (worn, good) = ("Example SSD 2TB, Warning", "Example SSD 1TB, Good");
+  assert!(app.get("Button", worn).is("expanded"));
+  // A screen reader asks to open and close by name.
+  let actions = app.get("Button", worn).aria["on_action"].to_string();
+  assert!(
+    actions.contains("Expand") && actions.contains("Collapse"),
+    "{actions}"
+  );
+
+  app.activate("Button", good);
+  assert!(app.get("Button", good).is("expanded"));
+  assert!(!app.get("Button", worn).is("expanded"));
+
+  app.activate("Button", good);
+  assert!(!app.get("Button", good).is("expanded"));
+}
+
+#[gpui::test]
 fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

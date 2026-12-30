@@ -6,7 +6,9 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use chrono::{DateTime, Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{
+  DateTime, Local, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc,
+};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
@@ -25,8 +27,8 @@ use hardviz_core::{
     SensorSupport, SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
-      StorageWarningLevel,
+      ProcessInfo, StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus,
+      StorageInfo, StorageWarningLevel,
     },
   },
   platform::traits::ElevationAvailability,
@@ -72,6 +74,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
+  storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
 
@@ -594,6 +597,89 @@ pub fn storage_health() -> StorageHealth {
     records: vec![worn, good],
     live: vec![live],
   }
+}
+
+/// The drives of [`storage_health`] over time, and one that was taken out.
+pub fn storage_history(days: u32) -> StorageHistory {
+  /// Days since the hard drive was taken out.
+  const GONE: u32 = 24;
+  /// Days for which the worn drive has been a warning.
+  const WARNED: u32 = 21;
+
+  let today = Local::now().date_naive();
+  let current = storage_health().records;
+  let device = |newest: &StorageHealthRecord, back_from: u32| {
+    // Off for a few days now and then.
+    let recorded = (back_from..days.min(500))
+      .rev()
+      .filter(|back| back % 47 > 2);
+    StorageHealthDeviceHistory {
+      device_id: newest.device_id.clone(),
+      is_active: back_from == 0,
+      last_seen_at: None,
+      records: std::iter::empty()
+        .chain(recorded)
+        .chain((back_from == 0 && days > 0).then_some(0))
+        .map(|back| StorageHealthRecord {
+          date: (today - chrono::Days::new(back.into())).to_string(),
+          ..newest.clone()
+        })
+        .collect(),
+    }
+  };
+  let back = |record: &StorageHealthRecord| {
+    let date: NaiveDate = record.date.parse().unwrap_or(today);
+    (today - date).num_days() as u32
+  };
+
+  let mut worn = device(&current[0], 0);
+  for record in &mut worn.records {
+    let back = back(record);
+    record.percentage_used = Some((83.4 - 0.11 * back as f32).floor());
+    record.host_writes_bytes = Some(written(38_400, 95., back));
+    record.power_on_hours = Some(6_312 - u64::from(back) * 9);
+    record.unsafe_shutdown_count = Some(14 - u64::from(back / 60));
+    if back > WARNED {
+      record.health_status = StorageHealthStatus::Good;
+      record.warning_level = StorageWarningLevel::None;
+      record.warning_reasons.clear();
+    }
+  }
+  let mut good = device(&current[1], 0);
+  for record in &mut good.records {
+    let back = back(record);
+    record.percentage_used = Some((7.6 - 0.008 * back as f32).floor());
+    record.host_writes_bytes = Some(written(21_700, 24., back));
+    record.power_on_hours = Some(6_312 - u64::from(back) * 9);
+  }
+  let disk = StorageHealthRecord {
+    device_id: "demo:c".into(),
+    display_name: "Example HDD 500GB".into(),
+    protocol: Some("SATA".into()),
+    percentage_used: None,
+    host_writes_bytes: None,
+    available_spare_percent: None,
+    media_errors: None,
+    error_log_entries: None,
+    unsafe_shutdown_count: None,
+    power_on_hours: Some(31_480),
+    current_pending_sector_count: Some(0),
+    offline_uncorrectable_count: Some(0),
+    ..current[1].clone()
+  };
+  let mut disk = device(&disk, GONE);
+  for record in &mut disk.records {
+    let is_failing = back(record) < GONE + 9;
+    record.reallocated_sector_count = Some(if is_failing { 24 } else { 8 });
+  }
+  StorageHistory::new(vec![good, worn, disk], days, today)
+}
+
+/// All a drive has written, `back` days ago, with quiet and busy days.
+fn written(gigabytes: u64, per_day: f32, back: u32) -> u64 {
+  let amounts = (0..back).map(|day| per_day * (1. + 0.7 * wave(day as f32 * 97., 2.)));
+  let since = amounts.sum::<f32>() as u64;
+  gigabytes.saturating_sub(since) * 1_000_000_000
 }
 
 pub fn gpu_names() -> Vec<String> {

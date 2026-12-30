@@ -206,7 +206,7 @@ impl VolumeCapacity {
           .map(|per_day| per_day * times.days_per_step());
         let (projected, fills_up) = growth
           .and_then(|growth| {
-            project(&points, growth, series.total_bytes as f64, recorded + ahead)
+            trend::project(&points, growth, series.total_bytes as f64, recorded + ahead)
           })
           .unwrap_or_default();
         let sampled_at = series.last_sampled_at.as_deref().and_then(local);
@@ -319,27 +319,6 @@ fn daily(
     }
   }
   points
-}
-
-/// The line from the newest point to the end of the chart, or to a full volume,
-/// and whether it is the latter.
-fn project(
-  points: &[Option<f64>],
-  growth: f64,
-  total: f64,
-  count: usize,
-) -> Option<(Vec<Option<f64>>, bool)> {
-  let from = points.iter().rposition(Option::is_some)?;
-  let used = points[from].filter(|used| *used < total)?;
-  let mut line = vec![None; count];
-  for (steps, point) in line[from..].iter_mut().enumerate() {
-    let value = used + growth * steps as f64;
-    *point = Some(value.min(total));
-    if value >= total {
-      return Some((line, true));
-    }
-  }
-  Some((line, false))
 }
 
 #[cfg(test)]

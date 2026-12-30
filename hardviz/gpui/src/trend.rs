@@ -47,6 +47,27 @@ pub fn growth_per_day(days: &[(NaiveDate, f64)]) -> Option<f64> {
   (slope > 0.).then_some(slope)
 }
 
+/// The line from the newest point to the end of the chart, or to `limit`, and
+/// whether it is the latter. `growth` is per point.
+pub fn project(
+  points: &[Option<f64>],
+  growth: f64,
+  limit: f64,
+  count: usize,
+) -> Option<(Vec<Option<f64>>, bool)> {
+  let from = points.iter().rposition(Option::is_some)?;
+  let newest = points[from].filter(|value| *value < limit)?;
+  let mut line = vec![None; count];
+  for (steps, point) in line[from..].iter_mut().enumerate() {
+    let value = newest + growth * steps as f64;
+    *point = Some(value.min(limit));
+    if value >= limit {
+      return Some((line, true));
+    }
+  }
+  Some((line, false))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

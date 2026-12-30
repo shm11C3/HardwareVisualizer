@@ -34,6 +34,7 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
+  storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
 
@@ -380,6 +381,18 @@ pub async fn workload_periods(
 pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
   let executables = dispatch::process_executables::select_all().await;
   native(executables.map_err(|e| e.to_string())?)
+}
+
+pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
+  let today = Local::now().date_naive();
+  // A stored period can reach back further than a date can.
+  let since = today
+    .checked_sub_days(chrono::Days::new(days.saturating_sub(1).into()))
+    .unwrap_or(chrono::NaiveDate::MIN);
+  let devices = dispatch::storage_health::records_since(since)
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(StorageHistory::new(devices, days, today))
 }
 
 pub async fn volume_capacity(days: u32) -> Result<VolumeCapacity, String> {
