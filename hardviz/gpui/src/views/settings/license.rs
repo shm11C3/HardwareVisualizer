@@ -3,13 +3,14 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-  Context, DismissEvent, EventEmitter, FontWeight, IntoElement, ParentElement, Render,
-  SharedString, Styled, Task, UniformListScrollHandle, Window, div, px, uniform_list,
+  Context, DismissEvent, EventEmitter, FontWeight, IntoElement,
+  ListHorizontalSizingBehavior, ParentElement, Render, SharedString, Styled, Task,
+  UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use gpui_component::{
   ActiveTheme,
   button::{Button, ButtonVariants},
-  scroll::ScrollableElement,
+  scroll::{ScrollableElement, ScrollbarAxis},
 };
 
 use crate::{
@@ -131,6 +132,7 @@ impl Render for LicensePage {
       .into_any_element(),
       Loadable::Ready(lines) => {
         let lines = lines.clone();
+        let widest = (0..lines.len()).max_by_key(|index| lines[*index].chars().count());
         uniform_list(
           ("license-text", self.tab),
           lines.len(),
@@ -145,6 +147,9 @@ impl Render for LicensePage {
               .collect::<Vec<_>>()
           },
         )
+        // For a window that is narrower than the longest line.
+        .with_width_from_item(widest)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&self.scroll)
         .size_full()
         .into_any_element()
@@ -207,7 +212,7 @@ impl Render for LicensePage {
               .flex_1()
               .min_h_0()
               .child(content)
-              .vertical_scrollbar(&self.scroll),
+              .scrollbar(&self.scroll, ScrollbarAxis::Both),
           ),
       )
   }
