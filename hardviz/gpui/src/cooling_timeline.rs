@@ -96,7 +96,8 @@ pub struct Timeline {
 pub enum Load {
   /// Percent.
   Usage(Vec<Option<f32>>),
-  /// Percentage of the recorded time that was idle, low, mid and high.
+  /// Percentage of the minutes with a CPU temperature that were idle, low, mid
+  /// and high. The summaries count no other minutes by load.
   Shares(Vec<Option<[f32; 4]>>),
 }
 
@@ -126,7 +127,7 @@ impl Timeline {
       && self.temperature.is_empty()
       && self.load.is_empty()
       && self.power.is_empty()
-      && self.fans.is_empty()
+      && !self.fans.iter().any(|fan| has_value(&fan.rpm))
       && !has_value(&self.room)
   }
 
@@ -303,6 +304,22 @@ mod tests {
     assert_eq!(timeline.position(date("2026-12-30")), None);
     assert!(!timeline.is_empty());
     assert!(Timeline::daily(&[], &[], 3, date("2026-12-29")).is_empty());
+
+    // The fans are read for a window that can start a day before this one.
+    let old = FanTrendSeries {
+      source: "Fan 1".into(),
+      days: vec![FanDailySummary {
+        date: date("2026-12-26"),
+        source: "Fan 1".into(),
+        rpm_avg: 900.,
+        rpm_max: 1_000,
+        rpm_min: 800,
+        sample_minutes: 720,
+      }],
+    };
+    let timeline = Timeline::daily(&[], &[old], 3, date("2026-12-29"));
+    assert_eq!(timeline.fans.len(), 1);
+    assert!(timeline.is_empty());
   }
 
   #[test]

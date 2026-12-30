@@ -698,6 +698,8 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
   };
   let load = |age: f32| 34. + wave(age * 31., 2.) * 24.;
   let warm = |age: f32| (75. - age) * 0.03 + wave(age * 3., 2.) * 1.6;
+  let temperature = |age: f32| 40. + load(age) * 0.24 + warm(age);
+  let room = |age: f32| 22.5 + wave(age * 24., 4.) * 1.8;
   let band = |average: &dyn Fn(f32) -> f32, below: f32, above: f32| Band {
     average: read(average),
     range: read(average)
@@ -714,7 +716,7 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
     [100. - high - middle - 22., 22., middle, high]
   };
   Timeline {
-    temperature: band(&|age| 40. + load(age) * 0.24 + warm(age), 10., 24.),
+    temperature: band(&temperature, 10., 24.),
     load: if is_daily {
       Load::Shares(recorded.iter().map(|age| age.map(shares)).collect())
     } else {
@@ -731,8 +733,8 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
         rpm: read(&|age| 620. + load(age) * 3.),
       },
     ],
-    room: recent(read(&|age| 22.5 + wave(age * 24., 4.) * 1.8)),
-    above_room: recent(read(&|age| 17.5 + load(age) * 0.24 + warm(age))),
+    room: recent(read(&room)),
+    above_room: recent(read(&|age| temperature(age) - room(age))),
     idle: daily(read(&|age| 39.5 + warm(age))),
     coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
     times,

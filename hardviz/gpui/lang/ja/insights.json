@@ -80,7 +80,7 @@
   "checkFanCurve": "最近のファンやファンカーブの変更",
   "checkThermalPaste": "サーマルペーストとクーラーの状態（長期間使用した場合）",
   "cpuLoad": "CPU 負荷",
-  "cpuLoadShares": "CPU 負荷ごとの時間の割合",
+  "cpuLoadShares": "CPU 負荷ごとの時間の割合（CPU 温度を記録できた時間）",
   "loadLow": "低負荷",
   "loadMiddle": "中負荷",
   "loadHigh": "高負荷",

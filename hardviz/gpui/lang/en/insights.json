@@ -84,7 +84,7 @@
   "checkFanCurve": "Recent fan or fan-curve changes",
   "checkThermalPaste": "Thermal paste and cooler condition (after extended use)",
   "cpuLoad": "CPU load",
-  "cpuLoadShares": "Time at each CPU load",
+  "cpuLoadShares": "Time at each CPU load (minutes with a CPU temperature)",
   "loadLow": "Low",
   "loadMiddle": "Medium",
   "loadHigh": "High",
