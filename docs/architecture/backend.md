@@ -668,7 +668,13 @@ a second name (`*-before-restore-*.duckdb`), and the restored file is renamed ov
 the live name. That rename is the only step that decides which history is live.
 The restored file takes over the origin the live metadata records (source schema
 hash and row count), so the authority marker stays valid without being rewritten.
-Only a healthy, selected database can be replaced this way.
+A history that cannot be opened has no live owner and cannot be labelled. For it,
+`set_history_aside` moves its files, the marker last, into a folder beside them
+(`*-unopened-*`) so that the app can start empty, and `restore_unopenable` does the
+same and puts a checked backup in their place. When a file cannot be moved, the
+others are put back. Both first try what a start does,
+the schema upgrade and the marker repair, and refuse a history that then opens or
+that 1.x has not converted yet.
 
 The settings are the caller's to write. `settings_after_restore` takes them from
 the backup except for the keys that belong to one PC, such as the room sensor,
@@ -734,6 +740,13 @@ retention cleanup therefore keeps the `DATA_ARCHIVE`, `FAN_ARCHIVE` and
 the user can still add. A change recorded after its minutes expired has two
 empty parts, so its day counts for neither configuration. The part after a
 change of today is used from tomorrow on, like any other day.
+
+`period_temperature::load_period_temperatures` (#3459) reads the same periods as
+a whole: the mean CPU temperature of each load band, weighted by minutes, and the
+Thermal Delta from one ambient source for all periods. It leaves out the day of
+each change and every day before the retention period, including the days the
+cleanup exempts, and it reads no baseline. It is for the GPUI app; 1.x has no such
+table.
 
 Detected Changes are native-only too. `detected_hardware` (native schema version
 12) keeps the name each part last reported: the processor brand string and the

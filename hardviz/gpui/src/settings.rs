@@ -259,6 +259,13 @@ impl GraphColors {
   }
 }
 
+/// Which readings the user does not want to set up, by the keys of Core.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Guidance {
+  pub acknowledged_keys: Vec<String>,
+}
+
 /// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -279,6 +286,11 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
+  /// The user does not want to hear about the MSI again. Windows only.
+  #[serde(deserialize_with = "or_default")]
+  pub nsis_migration_notice_dismissed: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub external_component_guidance: Guidance,
   #[serde(deserialize_with = "or_default")]
   pub transparent_ui: bool,
   #[serde(deserialize_with = "or_default")]
@@ -366,6 +378,8 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
+      nsis_migration_notice_dismissed: false,
+      external_component_guidance: Guidance::default(),
       transparent_ui: false,
       window_opacity: WindowOpacity::default(),
       glass_blur: GlassBlur::default(),

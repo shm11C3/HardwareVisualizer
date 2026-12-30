@@ -222,6 +222,14 @@ pub struct Unread {
 }
 
 impl StorageCheck {
+  /// How many drives the check found, with those that it could not read.
+  pub fn drives_found(&self) -> usize {
+    match self {
+      Self::Done { read, unread, .. } => read.len() + unread.len(),
+      Self::Off | Self::Running => 0,
+    }
+  }
+
   /// No drive could be read, and there is something to say about it.
   pub fn explains_nothing_read(&self) -> bool {
     match self {
@@ -516,9 +524,14 @@ impl Backend {
     )
   }
 
-  /// Looks for the drives again and renews the record of today.
-  pub fn refresh_drives(&self) -> Fetch<()> {
-    fetch!(self, |machine| machine.refresh_drives(), ())
+  /// Looks for the drives again and renews the record of today. The answer is how
+  /// many there are.
+  pub fn refresh_drives(&self) -> Fetch<usize> {
+    fetch!(
+      self,
+      |machine| machine.refresh_drives(),
+      demo::storage_health().check.drives_found()
+    )
   }
 
   pub fn gpu_names(&self) -> Fetch<Vec<String>> {
