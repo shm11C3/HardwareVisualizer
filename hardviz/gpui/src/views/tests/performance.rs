@@ -140,3 +140,23 @@ fn a_panel_the_user_has_not_seen_is_marked_until_the_menu_was_open(
   app.activate("CheckBox", "Sensors");
   assert_eq!(panels(&mut app), ALL);
 }
+
+#[gpui::test]
+fn a_click_on_its_name_hides_a_line_and_it_stays_hidden(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  for name in ["CPU", "RAM", "GPU"] {
+    assert!(app.get("Button", name).is("toggled"), "{name}");
+  }
+  app.activate("Button", "RAM");
+  assert!(!app.get("Button", "RAM").is("toggled"));
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(!app.get("Button", "RAM").is("toggled"));
+  assert!(app.get("Button", "CPU").is("toggled"));
+  app.activate("Button", "RAM");
+  assert!(app.get("Button", "RAM").is("toggled"));
+}

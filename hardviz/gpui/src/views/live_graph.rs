@@ -1,8 +1,8 @@
 //! A card with a graph of the last minute and the values beside it.
 
 use gpui::{
-  App, Context, Entity, Hsla, IntoElement, ParentElement, Render, Role, Styled, Window,
-  div, prelude::*, px,
+  App, Context, Entity, Hsla, IntoElement, ParentElement, Render, Role, Styled, Toggled,
+  Window, div, prelude::*, px, transparent_black,
 };
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
   i18n::{Text, message, t},
   live::{Live, Slide, WINDOW},
   panels::Panel,
-  settings::{Load, Settings},
+  settings::{Load, PowerPart, Settings, Values},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
@@ -27,10 +27,33 @@ pub enum Shown {
   Power,
 }
 
+#[derive(Clone, Copy)]
+enum Kind {
+  Load(Load),
+  Power(PowerPart),
+}
+
 struct Line {
+  kind: Kind,
   name: &'static str,
   color: Hsla,
   points: Vec<Option<f32>>,
+}
+
+impl Kind {
+  fn is_shown(self, values: &Values) -> bool {
+    match self {
+      Self::Load(load) => values.display_targets.contains(&load),
+      Self::Power(part) => values.power_display_targets.contains(&part),
+    }
+  }
+
+  fn toggle(self, values: &mut Values) {
+    match self {
+      Self::Load(load) => values.display_targets.toggle(load),
+      Self::Power(part) => values.power_display_targets.toggle(part),
+    }
+  }
 }
 
 pub struct LiveGraph {
@@ -60,26 +83,30 @@ impl LiveGraph {
       .into_iter()
       .flatten()
       .map(|(load, ring)| Line {
+        kind: Kind::Load(load),
         name: load.name(),
         color: palette.load(load),
         points: ring.points(),
       })
       .collect(),
       Shown::Power => [
-        (Text::CpuPower, palette.load(Load::Cpu), &live.power.cpu),
-        (Text::GpuPower, palette.load(Load::Gpu), &live.power.gpu),
-        (Text::AnePower, color(metric::ANE), &live.power.ane),
-        (
-          Text::PackagePower,
-          color(metric::PACKAGE),
-          &live.power.package,
-        ),
+        (PowerPart::Cpu, &live.power.cpu),
+        (PowerPart::Gpu, &live.power.gpu),
+        (PowerPart::Ane, &live.power.ane),
+        (PowerPart::Package, &live.power.package),
       ]
       .into_iter()
-      .filter_map(|(name, hue, ring)| {
+      .filter_map(|(part, ring)| {
+        let (name, color) = match part {
+          PowerPart::Cpu => (Text::CpuPower, palette.load(Load::Cpu)),
+          PowerPart::Gpu => (Text::GpuPower, palette.load(Load::Gpu)),
+          PowerPart::Ane => (Text::AnePower, color(metric::ANE)),
+          PowerPart::Package => (Text::PackagePower, color(metric::PACKAGE)),
+        };
         Some(Line {
+          kind: Kind::Power(part),
           name: t(cx, name),
-          color: hue,
+          color,
           points: ring.as_ref()?.points(),
         })
       })
@@ -119,39 +146,65 @@ impl Render for LiveGraph {
     // Windows does not report the pointer leaving the window as a move.
     let hover = self.hover.filter(|_| window.is_window_hovered());
     let lines = self.lines(cx);
-    let axis = self.axis(&lines);
+    // Without a line there is no reading at the pointer.
+    let values = Settings::get(cx).values();
+    let hover = hover.filter(|_| lines.iter().any(|line| line.kind.is_shown(values)));
     let (panel, id, value_width) = match self.shown {
       Shown::Usage => (Panel::Usage, "usage-graph", 36.),
       Shown::Power => (Panel::Power, "power-graph", 52.),
     };
 
+    let palette = Palette::get(cx);
     // The legend doubles as the readout, so the numbers never cover the lines.
-    let legend = div()
-      .flex()
-      .flex_wrap()
-      .gap_x_4()
-      .children(lines.iter().map(|line| {
-        let value = hover.map_or(line.points.last(), |index| line.points.get(index));
-        div()
-          .flex()
-          .items_center()
-          .gap_1p5()
-          .text_size(px(12.))
-          .child(
-            div()
-              .flex_none()
-              .w(px(10.))
-              .h(px(3.))
-              .rounded_full()
-              .bg(line.color),
-          )
-          .child(line.name)
-          .child(
-            numeric(self.value(value.copied().flatten()))
-              .w(px(value_width))
-              .text_right(),
-          )
-      }));
+    let legend =
+      div()
+        .flex()
+        .flex_wrap()
+        .gap_x_1()
+        .children(lines.iter().enumerate().map(|(index, line)| {
+          let value = hover.map_or(line.points.last(), |index| line.points.get(index));
+          let kind = line.kind;
+          let is_shown = kind.is_shown(values);
+          div()
+            .id(("line", index))
+            .role(Role::Button)
+            .aria_label(line.name)
+            .aria_toggled(if is_shown {
+              Toggled::True
+            } else {
+              Toggled::False
+            })
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .px_1p5()
+            .py_0p5()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(transparent_black())
+            .text_size(px(12.))
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.muted))
+            .focus_visible(|style| style.border_color(palette.foreground))
+            .when(!is_shown, |line| line.opacity(0.5))
+            .on_click(move |_, _, cx| {
+              Settings::update(cx, |values| kind.toggle(values));
+            })
+            .child(div().flex_none().w(px(10.)).h(px(3.)).rounded_full().bg(
+              if is_shown {
+                line.color
+              } else {
+                palette.muted_foreground
+              },
+            ))
+            .child(line.name)
+            .child(
+              numeric(self.value(value.copied().flatten()))
+                .w(px(value_width))
+                .text_right(),
+            )
+        }));
     let moment = match hover {
       Some(index) => {
         let newest = lines.first().map_or(0, |line| line.points.len() - 1);
@@ -159,13 +212,22 @@ impl Render for LiveGraph {
       }
       None => t(cx, Text::LastMinute).to_owned(),
     };
-    let is_filled = Settings::get(cx).values().line_graph_fill;
-    let series = lines
+    let is_filled = values.line_graph_fill;
+    let is_split = self.shown == Shown::Usage && !values.line_graph_mix;
+    let shown: Vec<_> = lines
       .into_iter()
-      .map(|line| Series::line(line.color, line.points).filled(is_filled))
+      .filter(|line| line.kind.is_shown(values))
       .collect();
+    let axis = self.axis(&shown);
+    let mut series: Vec<_> = shown
+      .into_iter()
+      .map(|line| vec![Series::line(line.color, line.points).filled(is_filled)])
+      .collect();
+    if !is_split || series.is_empty() {
+      series = vec![series.into_iter().flatten().collect()];
+    }
     let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
-    let times = [60, 45, 30, 15, 0]
+    let times: Vec<_> = [60, 45, 30, 15, 0]
       .into_iter()
       .filter(|ago| (edge..edge + WINDOW).contains(ago))
       .map(|ago| {
@@ -175,21 +237,25 @@ impl Render for LiveGraph {
       .collect();
     let span = span(self.live.read(cx), cx);
     let this = cx.weak_entity();
-    let chart = Chart::new(series, axis)
-      .span(span)
-      .fixed_times(times)
-      .hover(hover)
-      .on_event(move |event, _, cx| {
-        let ChartEvent::Hover(index) = event else {
-          return;
-        };
-        let _ = this.update(cx, |this, cx| {
-          if this.hover != Some(index) {
-            this.hover = Some(index);
-            cx.notify();
-          }
+    let charts = series.into_iter().map(|series| {
+      let this = this.clone();
+      let chart = Chart::new(series, axis.clone())
+        .span(span)
+        .fixed_times(times.clone())
+        .hover(hover)
+        .on_event(move |event, _, cx| {
+          let ChartEvent::Hover(index) = event else {
+            return;
+          };
+          let _ = this.update(cx, |this, cx| {
+            if this.hover != Some(index) {
+              this.hover = Some(index);
+              cx.notify();
+            }
+          });
         });
-      });
+      div().flex_1().min_h_0().child(chart)
+    });
 
     card(cx)
       .size_full()
@@ -208,6 +274,9 @@ impl Render for LiveGraph {
           .id(id)
           .role(Role::Image)
           .aria_label(t(cx, panel.title()))
+          .flex()
+          .flex_col()
+          .gap_2()
           .flex_1()
           .min_h_0()
           .mt_3()
@@ -217,7 +286,7 @@ impl Render for LiveGraph {
               cx.notify();
             }
           }))
-          .child(chart),
+          .children(charts),
       )
       .child(
         note(moment, cx)

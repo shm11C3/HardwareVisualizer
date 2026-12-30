@@ -88,5 +88,11 @@
   "lineColorHint": "Until you choose one, the colors fit the color mode.",
   "reset": "Reset",
   "graphFill": "Fill Under the Lines",
-  "graphPreview": "Preview"
+  "graphPreview": "Preview",
+  "lineStyle": "Line Style",
+  "lineCurved": "Curved",
+  "lineSteps": "Steps",
+  "lineStraight": "Straight",
+  "graphMix": "One Graph for All Lines",
+  "graphMixHint": "Off draws a usage graph for each. To show or hide a line, click its name above the graph."
 }

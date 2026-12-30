@@ -125,3 +125,17 @@ fn the_fill_under_the_lines_can_be_turned_off(cx: &mut TestAppContext) {
   assert!(!app.get("Switch", "Fill Under the Lines").is("toggled"));
   assert!(!app.settings(|s| s.values().line_graph_fill));
 }
+
+#[gpui::test]
+fn the_style_and_the_split_of_the_graphs_are_saved(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  app.activate("Tab", "Steps");
+  app.activate("Switch", "One Graph for All Lines");
+  assert!(app.get("Tab", "Steps").is("selected"));
+  assert!(!app.get("Switch", "One Graph for All Lines").is("toggled"));
+  let file = saved(folder.path());
+  assert_eq!(file["lineGraphType"], "step");
+  assert_eq!(file["lineGraphMix"], false);
+}
