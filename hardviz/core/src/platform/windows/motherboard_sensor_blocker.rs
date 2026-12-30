@@ -46,7 +46,9 @@ struct HandleEntry {
   reserved: u32,
 }
 
-/// `None` when this user may wait on the mutex, or when it does not exist.
+/// `None` when this user may wait on the mutex, when it does not exist, and when
+/// it gives this user no right at all. The last is the default of a program that
+/// runs as a service: the sensor service can still wait on such a mutex.
 pub(super) fn find() -> Option<MotherboardSensorBlocker> {
   find_for(ACCESS_ISABUS_MUTEX)
 }
@@ -67,10 +69,10 @@ fn find_for(mutex: &str) -> Option<MotherboardSensorBlocker> {
       Err(_) => return None,
     }
     // Any right at all is enough to compare it with the handles of others.
-    OpenMutexW(any_access, false, &name).map(|handle| Owned::new(handle))
+    Owned::new(OpenMutexW(any_access, false, &name).ok()?)
   };
   Some(MotherboardSensorBlocker {
-    program: mutex.ok().and_then(|mutex| program_holding(*mutex)),
+    program: program_holding(*mutex),
   })
 }
 
@@ -185,6 +187,7 @@ mod tests {
 
   /// Set for the copy of this test binary that plays the other program.
   const HELD_MUTEX: &str = "HARDVIZ_TEST_HELD_MUTEX";
+  const HELD_ACCESS: &str = "HARDVIZ_TEST_HELD_ACCESS";
   const HELD: &str = "the mutex is held";
 
   /// Does nothing in a normal run.
@@ -199,12 +202,12 @@ mod tests {
     let Ok(name) = std::env::var(HELD_MUTEX) else {
       return;
     };
+    let access = HSTRING::from(std::env::var(HELD_ACCESS).unwrap());
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: the descriptor stays allocated until this process ends.
     let _held = unsafe {
-      // Everyone may do anything except wait, as read on a PC running NZXT CAM.
       ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        windows::core::w!("D:(A;;CCSDRCWDWO;;;WD)"),
+        &access,
         SDDL_REVISION_1,
         &mut descriptor,
         None,
@@ -221,13 +224,12 @@ mod tests {
     std::io::stdin().read_line(&mut String::new()).unwrap();
   }
 
-  #[test]
-  fn the_program_that_denies_the_wait_is_named() {
-    let name = "Local\\HardwareVisualizer.Test.Blocked";
-    let this_program = std::env::current_exe().unwrap();
-    let mut other = Command::new(&this_program)
+  /// What is found while another program holds `name` with `access`.
+  fn find_while_held(name: &str, access: &str) -> Option<MotherboardSensorBlocker> {
+    let mut other = Command::new(std::env::current_exe().unwrap())
       .args(["play_the_other_program", "--nocapture"])
       .env(HELD_MUTEX, name)
+      .env(HELD_ACCESS, access)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .spawn()
@@ -242,8 +244,25 @@ mod tests {
     drop(other.stdin.take());
     lines.for_each(drop);
     assert!(other.wait().unwrap().success());
+    blocker
+  }
+
+  #[test]
+  fn the_program_that_denies_the_wait_is_named() {
+    let name = "Local\\HardwareVisualizer.Test.Blocked";
+    // Everyone may do anything except wait, as read on a PC running NZXT CAM.
+    let blocker = find_while_held(name, "D:(A;;CCSDRCWDWO;;;WD)");
+    let this_program = std::env::current_exe().unwrap();
     let program = this_program.file_stem().unwrap().to_str().unwrap();
     assert_eq!(blocker.unwrap().program.as_deref(), Some(program));
     assert_eq!(find_for(name), None);
+  }
+
+  #[test]
+  fn a_mutex_that_only_the_system_may_use_blames_nobody() {
+    let name = "Local\\HardwareVisualizer.Test.SystemOnly";
+    // The owner is this user here, and has rights unless they are denied.
+    let access = "D:(D;;RCWD;;;OW)(A;;0x1f0001;;;SY)";
+    assert_eq!(find_while_held(name, access), None);
   }
 }
