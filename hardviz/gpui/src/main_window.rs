@@ -1,0 +1,306 @@
+//! The main window, which comes and goes while the app keeps recording.
+
+use gpui::{
+  AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
+  prelude::*, px, size,
+};
+use gpui_component::{
+  Root, WindowExt,
+  button::{Button, ButtonVariants},
+  dialog::DialogFooter,
+};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::{
+  i18n::{Text, t},
+  live::Live,
+  settings::{Settings, Values},
+  tray::{self, Request},
+  view_state::{Placement, ViewState},
+  views::shell::Shell,
+};
+
+/// Closes to the tray without asking and whatever is saved, for measuring the
+/// app in the background. 1.x has it as well.
+const CLOSE_TO_BACKGROUND: &str = "HARDVIZ_CLOSE_TO_BACKGROUND";
+
+struct MainWindow {
+  live: Entity<Live>,
+  state: State,
+  was_open: bool,
+}
+
+enum State {
+  Closed,
+  Opening,
+  Open(AnyWindowHandle),
+}
+
+impl Global for MainWindow {}
+
+/// Opens the window and follows the tray and later launches of the app.
+pub fn start(
+  live: Entity<Live>,
+  shown_again: Option<UnboundedReceiver<()>>,
+  mut requests: UnboundedReceiver<Request>,
+  cx: &mut App,
+) {
+  cx.set_global(MainWindow {
+    live,
+    state: State::Closed,
+    was_open: false,
+  });
+  show(cx);
+  cx.spawn(async move |cx| {
+    while let Some(request) = requests.recv().await {
+      cx.update(|cx| match request {
+        Request::Open => show(cx),
+        Request::Quit => quit(cx),
+      });
+    }
+  })
+  .detach();
+  if let Some(mut shown_again) = shown_again {
+    cx.spawn(async move |cx| {
+      while shown_again.recv().await.is_some() {
+        cx.update(show);
+      }
+    })
+    .detach();
+  }
+}
+
+/// Brings the window to the front, or opens it again.
+pub fn show(cx: &mut App) {
+  let Some(main) = cx.try_global::<MainWindow>() else {
+    return;
+  };
+  cx.activate(true);
+  match main.state {
+    State::Closed => open(cx),
+    State::Opening => {}
+    State::Open(window) => {
+      let _ = window.update(cx, |_, window, _| window.activate_window());
+    }
+  }
+}
+
+fn open(cx: &mut App) {
+  let main = cx.global_mut::<MainWindow>();
+  main.state = State::Opening;
+  let live = main.live.clone();
+  let options = crate::window_options(window_bounds(ViewState::get(cx).window, cx));
+  let window = cx.open_window(options, move |window, cx| {
+    window.on_window_should_close(cx, |window, cx| {
+      close(window, cx);
+      false
+    });
+    let shell = cx.new(|cx| Shell::new(live, window, cx));
+    cx.new(|cx| Root::new(shell, window, cx))
+  });
+  cx.spawn(async move |cx| {
+    let window = window.await;
+    cx.update(|cx| {
+      let main = cx.global_mut::<MainWindow>();
+      match window {
+        Ok(window) => {
+          main.state = State::Open(window.into());
+          main.was_open = true;
+          cx.set_quit_mode(QuitMode::LastWindowClosed);
+        }
+        // Recording goes on, and the tray icon can try again.
+        Err(error) if main.was_open => {
+          main.state = State::Closed;
+          tracing::error!("could not open the window again: {error:#}");
+        }
+        Err(error) => crate::end_without_window(&error, cx),
+      }
+    });
+  })
+  .detach();
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Closing {
+  Quit,
+  KeepRunning,
+  Ask,
+}
+
+fn closing(is_forced: bool, is_reachable: bool, values: &Values) -> Closing {
+  if is_forced {
+    Closing::KeepRunning
+  } else if !is_reachable {
+    Closing::Quit
+  } else if !values.close_to_tray_choice_made {
+    Closing::Ask
+  } else if values.close_to_tray {
+    Closing::KeepRunning
+  } else {
+    Closing::Quit
+  }
+}
+
+fn is_truthy(value: &str) -> bool {
+  let value = value.trim();
+  ["1", "true", "yes"]
+    .iter()
+    .any(|yes| value.eq_ignore_ascii_case(yes))
+}
+
+fn close(window: &mut Window, cx: &mut App) {
+  let is_reachable = tray::is_reachable(cx);
+  let closing = window.spawn(cx, async move |cx| {
+    let is_reachable = is_reachable.await;
+    let is_forced =
+      std::env::var(CLOSE_TO_BACKGROUND).is_ok_and(|value| is_truthy(&value));
+    let _ = cx.update(|window, cx| {
+      match closing(is_forced, is_reachable, Settings::get(cx).values()) {
+        Closing::Quit => leave(window, cx),
+        Closing::KeepRunning => keep_running(window, cx),
+        Closing::Ask => ask(window, cx),
+      }
+    });
+  });
+  closing.detach();
+}
+
+/// Closing the last window ends the app. The window goes first, because writing
+/// the last history can take a moment.
+fn leave(window: &mut Window, cx: &mut App) {
+  remember_placement(window, cx);
+  window.remove_window();
+}
+
+/// The window goes instead of being hidden, so nothing is read or drawn for it.
+fn keep_running(window: &mut Window, cx: &mut App) {
+  cx.set_quit_mode(QuitMode::Explicit);
+  let main = cx.global_mut::<MainWindow>();
+  main.state = State::Closed;
+  let live = main.live.clone();
+  live.update(cx, |live, cx| live.set_processes_visible(false, cx));
+  leave(window, cx);
+}
+
+fn quit(cx: &mut App) {
+  if let State::Open(window) = cx.global::<MainWindow>().state
+    && window.update(cx, |_, window, cx| leave(window, cx)).is_ok()
+  {
+    return;
+  }
+  cx.quit();
+}
+
+/// Asked once, at the first close. Dismissing the question keeps the window open
+/// and saves nothing.
+fn ask(window: &mut Window, cx: &mut App) {
+  if window.has_active_dialog(cx) {
+    return;
+  }
+  window.open_alert_dialog(cx, |dialog, _, cx| {
+    dialog
+      .title(t(cx, Text::KeepRunningTitle))
+      .description(t(cx, Text::KeepRunningBody))
+      .close_button(true)
+      .on_ok(|_, window, cx| {
+        choose(true, window, cx);
+        true
+      })
+      .footer(
+        DialogFooter::new()
+          .child(
+            Button::new("quit")
+              .outline()
+              .label(t(cx, Text::QuitApp))
+              .on_click(|_, window, cx| choose(false, window, cx)),
+          )
+          .child(
+            Button::new("keep-running")
+              .primary()
+              .label(t(cx, Text::KeepRunning))
+              .on_click(|_, window, cx| choose(true, window, cx)),
+          ),
+      )
+  });
+}
+
+/// Does what was chosen even when it cannot be saved. Then the next close asks
+/// again.
+fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
+  Settings::update(cx, |values| values.set_close_to_tray(keeps_running));
+  if keeps_running {
+    keep_running(window, cx);
+  } else {
+    leave(window, cx);
+  }
+}
+
+fn remember_placement(window: &Window, cx: &mut App) {
+  let bounds = window.window_bounds();
+  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
+  let bounds = bounds.get_bounds();
+  let placement = Placement {
+    x: bounds.origin.x.as_f32(),
+    y: bounds.origin.y.as_f32(),
+    width: bounds.size.width.as_f32(),
+    height: bounds.size.height.as_f32(),
+    maximized,
+  };
+  ViewState::update(cx, |state| state.window = Some(placement));
+}
+
+/// The saved placement, unless its display is no longer connected.
+fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
+  if let Some(saved) = saved {
+    let bounds = Bounds::new(
+      point(px(saved.x), px(saved.y)),
+      size(px(saved.width), px(saved.height)),
+    );
+    if cx.displays().iter().any(|d| d.bounds().intersects(&bounds)) {
+      return if saved.maximized {
+        WindowBounds::Maximized(bounds)
+      } else {
+        WindowBounds::Windowed(bounds)
+      };
+    }
+  }
+  // GPUI adds the title bar and borders on top of this size.
+  let mut size = size(px(1_320.), px(900.));
+  if let Some(display) = cx.primary_display() {
+    let room = display.visible_bounds().size;
+    size.width = size.width.min(room.width - px(16.));
+    size.height = size.height.min(room.height - px(40.));
+  }
+  WindowBounds::Windowed(Bounds::centered(None, size, cx))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_first_close_asks_and_later_ones_do_what_was_chosen() {
+    let mut values = Values::default();
+    assert_eq!(closing(false, true, &values), Closing::Ask);
+    values.set_close_to_tray(true);
+    assert_eq!(closing(false, true, &values), Closing::KeepRunning);
+    values.set_close_to_tray(false);
+    assert_eq!(closing(false, true, &values), Closing::Quit);
+  }
+
+  /// Otherwise the app would run on with no way to reach it.
+  #[test]
+  fn without_a_visible_tray_icon_closing_ends_the_app() {
+    let mut values = Values::default();
+    assert_eq!(closing(false, false, &values), Closing::Quit);
+    values.set_close_to_tray(true);
+    assert_eq!(closing(false, false, &values), Closing::Quit);
+    assert_eq!(closing(true, false, &values), Closing::KeepRunning);
+  }
+
+  #[test]
+  fn the_override_takes_the_same_values_as_in_1_x() {
+    assert!([" 1 ", "TRUE", "yes"].into_iter().all(is_truthy));
+    assert!(!["", "0", "false", "on"].into_iter().any(is_truthy));
+  }
+}

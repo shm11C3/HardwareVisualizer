@@ -2,8 +2,7 @@
 
 use gpui::{
   App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, ParentElement,
-  Render, Role, Styled, Window, WindowBounds, WindowVisibility, actions, div, prelude::*,
-  px,
+  Render, Role, Styled, Window, WindowVisibility, actions, div, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,7 @@ use crate::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
   },
-  view_state::{Placement, ViewState},
+  view_state::ViewState,
 };
 
 actions!(
@@ -79,20 +78,6 @@ pub struct Shell {
   settings: Entity<SettingsView>,
 }
 
-fn remember_placement(window: &Window, cx: &mut App) {
-  let bounds = window.window_bounds();
-  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
-  let bounds = bounds.get_bounds();
-  let placement = Placement {
-    x: bounds.origin.x.as_f32(),
-    y: bounds.origin.y.as_f32(),
-    width: bounds.size.width.as_f32(),
-    height: bounds.size.height.as_f32(),
-    maximized,
-  };
-  ViewState::update(cx, |state| state.window = Some(placement));
-}
-
 pub fn bind_keys(cx: &mut App) {
   cx.bind_keys(key_bindings());
 }
@@ -136,10 +121,6 @@ impl Shell {
     // A focused control that goes away would take the shortcuts with it.
     cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
       .detach();
-    window.on_window_should_close(cx, |window, cx| {
-      remember_placement(window, cx);
-      true
-    });
 
     let shell = Self {
       screen: ViewState::get(cx).screen,

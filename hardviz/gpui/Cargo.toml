@@ -26,6 +26,8 @@ sysinfo = "0.40.5"
 sys-locale = "0.3.2"
 intl_pluralrules = "7.0.2"
 unic-langid = "0.9.6"
+# On Linux with `ksni`, because the other backend needs GTK and its event loop.
+tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 

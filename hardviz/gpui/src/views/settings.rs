@@ -4,13 +4,14 @@ use gpui::{
   App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString,
   Styled, Window, div, px,
 };
-use gpui_component::{scroll::ScrollableElement, switch::Switch};
+use gpui_component::{Disableable, scroll::ScrollableElement, switch::Switch};
 
 use crate::{
   backend::Backend,
   i18n::{Language, Text, message, t},
   settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
   theme::Palette,
+  tray,
   ui::{
     icon::Icon,
     parts::{note, screen_title, segmented},
@@ -20,13 +21,25 @@ use crate::{
 pub struct SettingsView {
   /// Made once, so that the period from 1.x can be chosen again after another.
   retention_choices: Vec<Option<u32>>,
+  /// Whether closing to the tray is possible on this desktop.
+  has_tray: bool,
 }
 
 impl SettingsView {
   pub fn new(cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
+    let is_reachable = tray::is_reachable(cx);
+    cx.spawn(async move |view, cx| {
+      let has_tray = is_reachable.await;
+      let _ = view.update(cx, |view, cx| {
+        view.has_tray = has_tray;
+        cx.notify();
+      });
+    })
+    .detach();
     Self {
       retention_choices: retention_choices(Settings::get(cx).values().retention()),
+      has_tray: true,
     }
   }
 }
@@ -108,6 +121,19 @@ impl Render for SettingsView {
       },
     );
 
+    let close_to_tray = Switch::new("close-to-tray")
+      .checked(self.has_tray && values.close_to_tray)
+      .disabled(!self.has_tray)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.set_close_to_tray(enabled));
+      });
+    let close_to_tray_hint = if self.has_tray {
+      Text::CloseToTrayHint
+    } else {
+      Text::CloseToTrayUnavailable
+    };
+
     let record = Switch::new("record-history")
       .checked(values.core.hardware_archive.enabled)
       .on_click(|enabled, _, cx| {
@@ -158,7 +184,13 @@ impl Render for SettingsView {
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::ColorMode, None, theme, cx))
-          .child(row(Text::TemperatureUnit, None, unit, cx)),
+          .child(row(Text::TemperatureUnit, None, unit, cx))
+          .child(row(
+            Text::CloseToTray,
+            Some(close_to_tray_hint),
+            close_to_tray,
+            cx,
+          )),
       )
       .child(
         section(Text::Insights, cx)

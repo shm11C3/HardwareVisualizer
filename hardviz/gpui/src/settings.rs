@@ -77,12 +77,22 @@ pub struct Values {
   pub theme: ThemeChoice,
   #[serde(deserialize_with = "or_default")]
   pub temperature_unit: TemperatureUnit,
+  #[serde(deserialize_with = "or_default")]
+  pub close_to_tray: bool,
+  /// Until then, closing the window asks.
+  #[serde(deserialize_with = "or_default")]
+  pub close_to_tray_choice_made: bool,
   /// Core reads and writes its own sections.
   #[serde(skip)]
   pub core: CoreSettings,
 }
 
 impl Values {
+  pub fn set_close_to_tray(&mut self, close_to_tray: bool) {
+    self.close_to_tray = close_to_tray;
+    self.close_to_tray_choice_made = true;
+  }
+
   /// How many days of history are kept. `None` keeps everything.
   pub fn retention(&self) -> Option<u32> {
     let archive = &self.core.hardware_archive;
@@ -109,6 +119,8 @@ impl Default for Values {
       language: None,
       theme: ThemeChoice::default(),
       temperature_unit: TemperatureUnit::default(),
+      close_to_tray: false,
+      close_to_tray_choice_made: false,
       core,
     }
   }

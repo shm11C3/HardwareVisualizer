@@ -16,9 +16,11 @@ mod i18n;
 mod instance;
 mod live;
 mod logging;
+mod main_window;
 mod plural;
 mod settings;
 mod theme;
+mod tray;
 mod ui;
 mod view_state;
 mod views;
@@ -31,8 +33,8 @@ use std::{
 };
 
 use gpui::{
-  App, Application, Bounds, Context, Entity, Pixels, QuitMode, Render, TitlebarOptions,
-  Window, WindowBounds, WindowOptions, point, prelude::*, px, size,
+  App, Application, Bounds, Context, Pixels, QuitMode, Render, TitlebarOptions,
+  WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use gpui_component::Root;
 use hardviz_core::models::MetricsSnapshot;
@@ -49,10 +51,10 @@ use crate::{
   live::Live,
   settings::Settings,
   ui::icon::Assets,
-  view_state::{Placement, ViewState},
+  view_state::ViewState,
   views::{
     notice::{Problem, Unconverted},
-    shell::{self, Shell},
+    shell,
   },
 };
 
@@ -200,31 +202,6 @@ fn lock(directory: &Path, wait: Duration) -> Result<File, String> {
   }
 }
 
-/// The saved placement, unless its display is no longer connected.
-fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  if let Some(saved) = saved {
-    let bounds = Bounds::new(
-      point(px(saved.x), px(saved.y)),
-      size(px(saved.width), px(saved.height)),
-    );
-    if cx.displays().iter().any(|d| d.bounds().intersects(&bounds)) {
-      return if saved.maximized {
-        WindowBounds::Maximized(bounds)
-      } else {
-        WindowBounds::Windowed(bounds)
-      };
-    }
-  }
-  // GPUI adds the title bar and borders on top of this size.
-  let mut size = size(px(1_320.), px(900.));
-  if let Some(display) = cx.primary_display() {
-    let room = display.visible_bounds().size;
-    size.width = size.width.min(room.width - px(16.));
-    size.height = size.height.min(room.height - px(40.));
-  }
-  WindowBounds::Windowed(Bounds::centered(None, size, cx))
-}
-
 fn window_options(bounds: WindowBounds) -> WindowOptions {
   WindowOptions {
     window_bounds: Some(bounds),
@@ -297,10 +274,14 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
   } = started;
   let shared = SharedBackend(Arc::clone(&backend));
   let at_quit = Arc::clone(&backend);
-  application().run(move |cx| {
+  let application = application();
+  // The Dock icon, clicked while no window is open.
+  application.on_reopen(main_window::show);
+  application.run(move |cx| {
     // Signing out ends the process without returning from `run`. The work is
     // done in the handler itself, because the future it returns gets 200 ms.
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
+      tray::remove(cx);
       at_quit.shutdown();
       async {}
     })
@@ -311,16 +292,8 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
     shell::bind_keys(cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
-    let bounds = window_bounds(ViewState::get(cx).window, cx);
-    open(
-      window_options(bounds),
-      shown_again,
-      cx,
-      move |window, cx| {
-        let shell = cx.new(|cx| Shell::new(live, window, cx));
-        cx.new(|cx| Root::new(shell, window, cx))
-      },
-    );
+    let requests = tray::create(cx);
+    main_window::start(live, shown_again, requests, cx);
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();
@@ -370,44 +343,36 @@ fn show_notice<V: Render>(
       window_min_size: Some(size),
       ..window_options(WindowBounds::Windowed(bounds))
     };
-    open(options, shown_again, cx, move |window, cx| {
+    let window = cx.open_window(options, move |window, cx| {
       let notice = cx.new(view);
       cx.new(|cx| Root::new(notice, window, cx))
     });
+    cx.spawn(async move |cx| {
+      let window = match window.await {
+        Ok(window) => window,
+        Err(error) => return cx.update(|cx| end_without_window(&error, cx)),
+      };
+      let Some(mut shown_again) = shown_again else {
+        return;
+      };
+      while shown_again.recv().await.is_some() {
+        let _ = window.update(cx, |_, window, cx| {
+          cx.activate(true);
+          window.activate_window();
+        });
+      }
+    })
+    .detach();
+    cx.activate(true);
   });
 }
 
-/// Opens the only window. Without it the app would keep running with nothing to
-/// see or close, so a failure ends it.
-fn open(
-  options: WindowOptions,
-  shown_again: Option<UnboundedReceiver<()>>,
-  cx: &mut App,
-  root: impl FnOnce(&mut Window, &mut App) -> Entity<Root> + 'static,
-) {
-  let window = cx.open_window(options, root);
-  cx.spawn(async move |cx| {
-    let window = match window.await {
-      Ok(window) => window,
-      Err(error) => {
-        tracing::error!("could not open a window: {error:#}");
-        let _ = WINDOW_PROBLEM.set(format!("could not open a window: {error:#}"));
-        cx.update(|cx| cx.quit());
-        return;
-      }
-    };
-    let Some(mut shown_again) = shown_again else {
-      return;
-    };
-    while shown_again.recv().await.is_some() {
-      let _ = window.update(cx, |_, window, cx| {
-        cx.activate(true);
-        window.activate_window();
-      });
-    }
-  })
-  .detach();
-  cx.activate(true);
+/// The app would keep running with nothing to see or close.
+fn end_without_window(error: &dyn std::fmt::Display, cx: &App) {
+  let problem = format!("could not open a window: {error:#}");
+  tracing::error!("{problem}");
+  let _ = WINDOW_PROBLEM.set(problem);
+  cx.quit();
 }
 
 /// Without a display GPUI runs on, with windows that nobody can see.

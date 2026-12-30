@@ -62,15 +62,27 @@ way to start again. The app starts that process with `--crashed <reason>`.
 1.x. The app reads the values it has a use for, and writes only the ones that change. The window's
 position is not taken over from 1.x yet.
 
+## Closing and the tray
+
+The first close asks whether to keep running in the background. After that, "Close to tray instead of
+quitting" in Settings decides. In the background only the window is gone: recording goes on, and the
+icon in the tray or the menu bar opens the window again. Starting the app again does so too, and so
+does the Dock icon on macOS.
+
+On Linux the desktop has to show tray icons, for which GNOME needs an extension. Without one, closing
+the window quits the app.
+
+`HARDVIZ_CLOSE_TO_BACKGROUND=1` closes to the background without asking, whatever is saved.
+
 ## Screens
 
-| Screen                | What it covers                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------- |
-| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                       |
-| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                        |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period            |
-| Insights: Cooling     | The observation sentence and the daily CPU temperature                                               |
-| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, history recording and retention |
+| Screen                | What it covers                                                                                             |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                             |
+| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                              |
+| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                  |
+| Insights: Cooling     | The observation sentence and the daily CPU temperature                                                     |
+| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, tray, history recording and retention |
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. The live charts move at a constant speed, two seconds behind the numbers. With
@@ -83,6 +95,8 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
+- `src/main_window.rs`: opening and closing the window while the app keeps running.
+- `src/tray.rs`: the tray icon and its menu.
 - `src/ui/`: gauge, chart and other drawing parts.
 - `src/views/`: the screens.
 
