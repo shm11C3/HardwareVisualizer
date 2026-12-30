@@ -262,12 +262,42 @@ fn read_device_smart_info(
     return Err(command_error(&output));
   }
 
-  parse_smartctl_json(&stdout).map_err(|parse_err| {
+  let value: Value = serde_json::from_str(&stdout).map_err(|parse_err| {
+    let parse_err = format!("Failed to parse smartctl JSON: {parse_err}");
     if output.status.success() {
       parse_err
     } else {
       format!("{parse_err}; {}", command_error(&output))
     }
+  })?;
+  if let Some(error) = unread_error(&value) {
+    return Err(error);
+  }
+  parse_smartctl_value(&value)
+}
+
+/// Why smartctl did not get to read the device, in its own words. It answers with
+/// JSON then too, but without any fact about the device. The higher bits of the
+/// exit status tell about the health of a device that was read.
+fn unread_error(value: &Value) -> Option<String> {
+  const COMMAND_LINE_NOT_PARSED: u64 = 1 << 0;
+  const DEVICE_NOT_OPENED: u64 = 1 << 1;
+
+  let answer = value.get("smartctl")?;
+  let status = answer.get("exit_status")?.as_u64()?;
+  if status & (COMMAND_LINE_NOT_PARSED | DEVICE_NOT_OPENED) == 0 {
+    return None;
+  }
+  let messages = answer.get("messages").and_then(Value::as_array);
+  let messages = messages
+    .into_iter()
+    .flatten()
+    .filter_map(|message| message.get("string")?.as_str())
+    .collect::<Vec<_>>();
+  Some(if messages.is_empty() {
+    format!("smartctl could not read the device (exit status {status})")
+  } else {
+    messages.join("; ")
   })
 }
 
@@ -664,6 +694,33 @@ mod tests {
 
     assert!(err.contains("Failed to parse smartctl scan JSON"));
     assert!(err.contains("smartctl permission denied"));
+  }
+
+  #[test]
+  fn only_the_two_lowest_exit_bits_mean_that_a_device_was_not_read() {
+    let error =
+      |smartctl: Value| unread_error(&serde_json::json!({ "smartctl": smartctl }));
+    let open_failed = "Smartctl open device: /dev/sda failed: Permission denied";
+
+    assert_eq!(
+      error(serde_json::json!({
+        "exit_status": 2,
+        "messages": [{ "string": open_failed, "severity": "error" }],
+      })),
+      Some(open_failed.to_string())
+    );
+    assert_eq!(
+      error(serde_json::json!({ "exit_status": 1 })),
+      Some("smartctl could not read the device (exit status 1)".to_string())
+    );
+    // A failing disk (bit 3) with old errors in its log (bit 6) was read.
+    assert_eq!(
+      error(serde_json::json!({ "exit_status": 0b100_1000 })),
+      None
+    );
+    assert_eq!(error(serde_json::json!({ "exit_status": 4 })), None);
+    assert_eq!(error(serde_json::json!({ "exit_status": 0 })), None);
+    assert_eq!(error(serde_json::json!({})), None);
   }
 
   #[test]
