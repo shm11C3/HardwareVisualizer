@@ -1,7 +1,7 @@
 //! Searchable, sortable process list, used for both the live list and the one
 //! that belongs to a period of history.
 
-use std::{cmp::Ordering, ops::Range};
+use std::{cmp::Ordering, collections::HashMap, ops::Range};
 
 use gpui::{
   AnyElement, App, Axis, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
@@ -25,6 +25,7 @@ use crate::{
     icon::{Icon, icon},
     parts::{numeric, placeholder},
   },
+  view_state,
 };
 
 const ROW_HEIGHT: f32 = 32.;
@@ -70,7 +71,7 @@ impl From<&ProcessHistoryRow> for Row {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
   Live,
   History,
@@ -217,6 +218,9 @@ fn arrange(rows: &[Row], query: &str, sort: Sort) -> Vec<Row> {
   visible
 }
 
+/// How the user left each table.
+type Arrangements = HashMap<Kind, (Sort, SharedString)>;
+
 pub struct ProcessTable {
   kind: Kind,
   rows: Vec<Row>,
@@ -230,8 +234,18 @@ pub struct ProcessTable {
 
 impl ProcessTable {
   pub fn new(kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    cx.on_release(|this, cx| {
+      let mut all: Arrangements = view_state::left(cx).unwrap_or_default();
+      all.insert(this.kind, (this.sort, this.search.read(cx).value()));
+      view_state::leave(all, cx);
+    })
+    .detach();
+    let (sort, query) = view_state::left::<Arrangements>(cx)
+      .and_then(|mut all| all.remove(&kind))
+      .unwrap_or_else(|| (Sort::first_click(Column::Cpu), SharedString::default()));
     let search = cx.new(|cx| {
       InputState::new(window, cx)
+        .default_value(query)
         .placeholder(t(cx, Text::SearchProcess))
         .clean_on_escape()
     });
@@ -252,7 +266,7 @@ impl ProcessTable {
       kind,
       rows: Vec::new(),
       visible: Vec::new(),
-      sort: Sort::first_click(Column::Cpu),
+      sort,
       search,
       scroll: UniformListScrollHandle::new(),
       width: 0.,

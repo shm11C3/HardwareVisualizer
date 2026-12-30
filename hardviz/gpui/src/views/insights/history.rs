@@ -32,6 +32,7 @@ use crate::{
       skeleton,
     },
   },
+  view_state,
   views::process_table::{Kind, ProcessTable, Row},
 };
 
@@ -48,6 +49,14 @@ struct Drag {
   /// the buckets to other positions.
   from: i64,
   to: i64,
+}
+
+/// What the user chose to see.
+#[derive(Debug, Clone)]
+struct Choice {
+  period: Period,
+  selection: Selection,
+  gpu: Option<String>,
 }
 
 pub struct HistoryView {
@@ -73,17 +82,30 @@ pub struct HistoryView {
 impl HistoryView {
   pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let table = cx.new(|cx| ProcessTable::new(Kind::History, window, cx));
-    let period = Period::Hour;
+    cx.on_release(|this, cx| {
+      let choice = Choice {
+        period: this.period,
+        selection: this.selection,
+        gpu: this.gpu.take(),
+      };
+      view_state::leave(choice, cx);
+    })
+    .detach();
+    let choice = view_state::left(cx).unwrap_or(Choice {
+      period: Period::Hour,
+      selection: Selection::Latest(Period::Hour),
+      gpu: None,
+    });
     Self {
       live,
-      period,
-      selection: Selection::Latest(period),
+      period: choice.period,
+      selection: choice.selection,
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
       drag: None,
       gpus: Vec::new(),
-      gpu: None,
+      gpu: choice.gpu,
       shown_gpu: None,
       table,
       is_visible: false,
