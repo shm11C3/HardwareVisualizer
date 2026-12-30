@@ -25,6 +25,7 @@ use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
+  backend::Cpu,
   format,
   i18n::{Text, message, t},
   live::{
@@ -272,16 +273,6 @@ impl Performance {
     gauge: f32,
     cx: &App,
   ) -> Div {
-    let mut facts = Vec::new();
-    if let Some(cpu) = self.inventory.read(cx).cpu.ready() {
-      if cpu.info.clock > 0 {
-        facts.push(format!("{} {}", cpu.info.clock, cpu.info.clock_unit));
-      }
-      facts.push(format!("{}C/{}T", cpu.info.core_count, cpu.threads));
-    }
-    if let Some(watts) = snapshot.power_draw.cpu_watts {
-      facts.push(format!("{watts:.1} W"));
-    }
     let estimated = snapshot.cpu_temperature.is_some()
       && !snapshot
         .sensor_temperatures
@@ -298,7 +289,7 @@ impl Performance {
         temperature: snapshot.cpu_temperature,
         points: live.cpu.points(),
         span: span(live, cx),
-        facts,
+        facts: cpu_facts(snapshot, self.inventory.read(cx), cx),
         limit: None,
         note: (cfg!(windows) && estimated).then_some(Text::EstimatedTemperature),
       },
@@ -781,6 +772,23 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
   )
 }
 
+fn cpu_facts(snapshot: &MetricsSnapshot, inventory: &Inventory, cx: &App) -> Vec<String> {
+  let mut facts = Vec::new();
+  let cpu = inventory.cpu.ready();
+  if let Some(megahertz) = snapshot.cpu_fastest_core_clock_mhz {
+    facts.push(message::cpu_fastest_core_clock(cx, megahertz));
+  } else if let Some(megahertz) = cpu.and_then(Cpu::base_clock) {
+    facts.push(message::cpu_base_clock(cx, megahertz));
+  }
+  if let Some(cpu) = cpu {
+    facts.push(format!("{}C/{}T", cpu.info.core_count, cpu.threads));
+  }
+  if let Some(watts) = snapshot.power_draw.cpu_watts {
+    facts.push(format!("{watts:.1} W"));
+  }
+  facts
+}
+
 fn facts_line(cx: &App) -> Div {
   div()
     .font_family(numeric_font())
@@ -890,5 +898,37 @@ impl Render for Performance {
       .children(rows)
       .overflow_y_scrollbar()
       .into_any_element()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+  use crate::{main_window::live, views::tests::Interface};
+
+  /// The base clock must not look like a live one.
+  #[gpui::test]
+  fn a_cpu_without_a_live_clock_shows_its_base_clock(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    let inventory = app.window.update(|_, cx| cx.new(Inventory::new));
+    app.settle();
+    let latest = app.window.update(|_, cx| live(cx).read(cx).latest.clone());
+    let mut snapshot = (*latest.unwrap()).clone();
+    let mut facts = |clock| {
+      snapshot.cpu_fastest_core_clock_mhz = clock;
+      snapshot.power_draw.cpu_watts = None;
+      app
+        .window
+        .update(|_, cx| cpu_facts(&snapshot, inventory.read(cx), cx))
+    };
+    assert_eq!(facts(Some(4_860)), ["fastest core 4860 MHz", "8C/16T"]);
+    let without = facts(None);
+    if cfg!(windows) {
+      assert_eq!(without, ["base 3800 MHz", "8C/16T"]);
+    } else {
+      assert_eq!(without, ["8C/16T"]);
+    }
   }
 }

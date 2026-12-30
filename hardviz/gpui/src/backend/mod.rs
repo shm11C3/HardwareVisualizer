@@ -120,6 +120,14 @@ pub struct Cpu {
   pub threads: usize,
 }
 
+impl Cpu {
+  /// The base clock in MHz. Only Windows reports one. Elsewhere the clock that is
+  /// read once is that of one core at the start of the app.
+  pub fn base_clock(&self) -> Option<u32> {
+    (cfg!(windows) && self.info.clock > 0).then_some(self.info.clock)
+  }
+}
+
 /// Both are empty on a CPU that does not report them.
 #[derive(Debug, Clone, Default)]
 pub struct CpuTemperatures {
