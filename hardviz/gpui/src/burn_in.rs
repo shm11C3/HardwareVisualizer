@@ -193,9 +193,106 @@ impl BurnInShift {
 
 #[cfg(test)]
 mod tests {
-  use gpui::size;
+  use gpui::{
+    Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, canvas,
+    prelude::*, size,
+  };
 
   use super::*;
+
+  /// A window with nothing in it.
+  struct Area(Entity<BurnInShift>);
+
+  impl Render for Area {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+      let shift = self.0.clone();
+      canvas(
+        |_, _, _| (),
+        move |_, (), window, _| BurnInShift::watch_pointer(&shift, window),
+      )
+      .size_full()
+    }
+  }
+
+  fn open(
+    idle_only: bool,
+    cx: &mut TestAppContext,
+  ) -> (Entity<BurnInShift>, &mut VisualTestContext) {
+    cx.update(|cx| {
+      cx.set_global(Settings::in_memory());
+      cx.set_reduce_motion(true);
+      Settings::update(cx, |values| {
+        values.burn_in_shift = true;
+        values.burn_in_shift_preset = Strength::Balanced;
+        values.burn_in_shift_idle_only = idle_only;
+      });
+    });
+    let (area, cx) = cx.add_window_view(|_, cx| Area(BurnInShift::new(cx)));
+    (area.read_with(cx, |area, _| area.0.clone()), cx)
+  }
+
+  fn pass(seconds: u64, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_secs(seconds));
+    cx.run_until_parked();
+  }
+
+  #[gpui::test]
+  fn it_moves_after_each_interval_until_it_is_turned_off(cx: &mut TestAppContext) {
+    let (shift, cx) = open(false, cx);
+    let offset = |cx: &mut VisualTestContext| {
+      cx.update(|window, cx| shift.read(cx).offset(48., window, cx))
+    };
+    pass(89, cx);
+    assert_eq!(offset(cx), point(px(0.), px(0.)));
+    pass(1, cx);
+    assert_eq!(offset(cx), point(px(0.), px(-16.)));
+    pass(90, cx);
+    assert_eq!(offset(cx), point(px(-24.), px(16.)));
+
+    // Another setting does not start it over, another strength does.
+    cx.update(|_, cx| Settings::update(cx, |values| values.close_to_tray = true));
+    pass(90, cx);
+    assert_eq!(shift.read_with(cx, |shift, _| shift.step), 3);
+    cx.update(|_, cx| {
+      Settings::update(cx, |values| {
+        values.burn_in_shift_preset = Strength::Aggressive;
+      })
+    });
+    assert_eq!(offset(cx), point(px(0.), px(0.)));
+    pass(45, cx);
+    assert_eq!(shift.read_with(cx, |shift, _| shift.step), 1);
+
+    cx.update(|_, cx| Settings::update(cx, |values| values.burn_in_shift = false));
+    pass(900, cx);
+    assert_eq!(offset(cx), point(px(0.), px(0.)));
+  }
+
+  #[gpui::test]
+  fn it_waits_while_someone_uses_the_window(cx: &mut TestAppContext) {
+    let (shift, cx) = open(true, cx);
+    let long_ago = Instant::now() - 2 * IDLE;
+    let step = |cx: &mut VisualTestContext| shift.read_with(cx, |shift, _| shift.step);
+    let at = point(px(9.), px(9.));
+    let inputs: [&dyn Fn(&mut VisualTestContext); 4] = [
+      &|cx| cx.simulate_keystrokes("a"),
+      &|cx| cx.simulate_mouse_move(at, None, Modifiers::none()),
+      &|cx| cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none()),
+      &|cx| {
+        cx.simulate_event(ScrollEvent {
+          position: at,
+          ..ScrollEvent::default()
+        })
+      },
+    ];
+    for (moves, input) in (0..).zip(inputs) {
+      input(cx);
+      pass(90, cx);
+      assert_eq!(step(cx), moves, "it moved during input");
+      shift.update(cx, |shift, _| shift.last_input = long_ago);
+      pass(IDLE.as_secs(), cx);
+      assert_eq!(step(cx), moves + 1, "it did not move without input");
+    }
+  }
 
   #[test]
   fn it_uses_the_whole_area_and_stays_in_it() {
