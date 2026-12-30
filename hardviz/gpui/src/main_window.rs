@@ -1,6 +1,6 @@
 //! The main window, which comes and goes while the app keeps recording.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
@@ -34,6 +34,7 @@ struct MainWindow {
   state: State,
   /// Whether the app goes on when the window cannot be opened.
   may_stay_closed: bool,
+  normal: NormalPlacement,
 }
 
 enum State {
@@ -62,6 +63,7 @@ pub fn start(
     live,
     state: State::Closed,
     may_stay_closed: false,
+    normal: NormalPlacement::default(),
   });
   if by_system {
     stay_in_tray(cx);
@@ -145,6 +147,7 @@ fn open(cx: &mut App) {
   } else {
     window_bounds(state.window, cx)
   };
+  cx.global_mut::<MainWindow>().normal = NormalPlacement::opened_at(bounds);
   let options = crate::window_options(bounds);
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
@@ -419,8 +422,59 @@ fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
   }
 }
 
+/// Where the window was before it was maximized. GPUI does not tell this on macOS,
+/// where it reports a maximized window as a normal one with the size of the screen.
+#[derive(Default)]
+struct NormalPlacement {
+  latest: Option<(Placement, Instant)>,
+  settled: Option<Placement>,
+}
+
+impl NormalPlacement {
+  /// macOS changes the size in steps when it maximizes a window. A size that stays
+  /// for less than this is one of them.
+  const STEP: Duration = Duration::from_millis(300);
+
+  fn opened_at(bounds: WindowBounds) -> Self {
+    Self {
+      latest: None,
+      // The window opens with the size of its content.
+      settled: Some(placement(bounds, Pixels::ZERO)),
+    }
+  }
+
+  /// Takes the new place of the window, or `None` when it is maximized.
+  fn follow(&mut self, placement: Option<Placement>, now: Instant) {
+    if let Some((latest, since)) = self.latest.take()
+      && now.duration_since(since) >= Self::STEP
+    {
+      self.settled = Some(latest);
+    }
+    self.latest = placement.map(|placement| (placement, now));
+  }
+}
+
+/// Whether the window is maximized and GPUI reports the bounds of a normal one.
+fn hides_normal_placement(window: &Window) -> bool {
+  window.is_maximized() && matches!(window.window_bounds(), WindowBounds::Windowed(_))
+}
+
+/// To be called when the window was moved or changed its size.
+pub fn follow_placement(window: &Window, cx: &mut App) {
+  let placement = (!hides_normal_placement(window))
+    .then(|| placement(window.window_bounds(), title_bar_height()));
+  cx.global_mut::<MainWindow>()
+    .normal
+    .follow(placement, Instant::now());
+}
+
 fn remember_placement(window: &Window, cx: &mut App) {
   let mut placement = placement(window.window_bounds(), title_bar_height());
+  if hides_normal_placement(window) {
+    let normal = cx.global::<MainWindow>().normal.settled;
+    placement = normal.unwrap_or(placement);
+    placement.maximized = true;
+  }
   placement.maximized |= returns_maximized(window);
   ViewState::update(cx, |state| {
     if state.is_mini() {
@@ -521,6 +575,37 @@ mod tests {
     assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
     assert_eq!(saved(WindowBounds::Maximized(frame)), expected(true));
     assert_eq!(saved(WindowBounds::Fullscreen(frame)), expected(true));
+  }
+
+  #[test]
+  fn a_maximized_window_keeps_the_place_it_had_before() {
+    let at = |width| Placement {
+      x: 10.,
+      y: 20.,
+      width,
+      height: 900.,
+      maximized: false,
+    };
+    let start = Instant::now();
+    let after = |millis| start + Duration::from_millis(millis);
+    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(Bounds::new(
+      point(px(10.), px(20.)),
+      size(px(1_320.), px(900.)),
+    )));
+    assert_eq!(normal.settled, Some(at(1_320.)));
+
+    // The steps on the way to the size of the screen do not count.
+    normal.follow(Some(at(1_000.)), after(0));
+    normal.follow(Some(at(1_400.)), after(300));
+    normal.follow(Some(at(1_700.)), after(599));
+    normal.follow(None, after(610));
+    assert_eq!(normal.settled, Some(at(1_000.)));
+
+    // Nor do those on the way back, but the size that it stays at does.
+    normal.follow(Some(at(1_500.)), after(5_000));
+    normal.follow(Some(at(1_100.)), after(5_020));
+    normal.follow(None, after(9_000));
+    assert_eq!(normal.settled, Some(at(1_100.)));
   }
 
   /// The system started the app, and there is no icon to open the window from.
