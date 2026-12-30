@@ -2981,6 +2981,137 @@ mod tests {
     assert!(workers.cooling_rollup.lock().unwrap().is_some());
   }
 
+  async fn source_pool(paths: &AuthorityPaths) -> sqlx::SqlitePool {
+    SqlitePoolOptions::new()
+      .max_connections(1)
+      .connect_with(
+        SqliteConnectOptions::new()
+          .filename(&paths.source_database)
+          .disable_statement_logging(),
+      )
+      .await
+      .unwrap()
+  }
+
+  async fn run_on_source(paths: &AuthorityPaths, statement: &'static str) {
+    let pool = source_pool(paths).await;
+    sqlx::query(statement).execute(&pool).await.unwrap();
+    pool.close().await;
+  }
+
+  async fn record_history(paths: &AuthorityPaths) {
+    run_on_source(
+      paths,
+      "INSERT INTO DATA_ARCHIVE (cpu_avg, timestamp) VALUES (42, '2026-12-01 00:00:00')",
+    )
+    .await;
+  }
+
+  /// Run a conversion that must fail at `expected`, and check that the SQLite
+  /// file still holds the recorded history, byte for byte.
+  async fn assert_failure_keeps_history(
+    target: ConversionTarget,
+    expected: ConversionProgress,
+  ) {
+    let paths = target.paths.clone();
+    let before = std::fs::read(&paths.source_database).unwrap();
+    let owner = NativeLifecycleOwner::new();
+
+    let outcome = run_conversion(
+      target,
+      &owner,
+      &WorkersState::default(),
+      empty_resumers(tokio::runtime::Handle::current()),
+      &ConversionCancellation::new(),
+      SelectionHandoff::OwnerOnly,
+    )
+    .await;
+
+    assert!(outcome.is_err(), "{outcome:?}");
+    match owner.state() {
+      DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionFailed {
+        step,
+        ..
+      }) => assert_eq!(step, expected),
+      other => panic!("expected ConversionFailed, got {other:?}"),
+    }
+    assert!(!paths.marker.exists());
+    assert_history_untouched(&paths, &before).await;
+  }
+
+  async fn assert_history_untouched(paths: &AuthorityPaths, before: &[u8]) {
+    assert!(
+      std::fs::read(&paths.source_database).unwrap() == before,
+      "the conversion changed the SQLite file"
+    );
+    let pool = source_pool(paths).await;
+    let cpu: Vec<i64> = sqlx::query_scalar("SELECT cpu_avg FROM DATA_ARCHIVE")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+    pool.close().await;
+    assert_eq!(cpu, [42]);
+  }
+
+  #[tokio::test]
+  async fn a_failure_while_copying_keeps_the_sqlite_history() {
+    let fixture = Fixture::new().await;
+    record_history(&fixture.paths()).await;
+    // The copy refuses a source with a table it does not know.
+    run_on_source(&fixture.paths(), "CREATE TABLE UNKNOWN_TABLE (id INTEGER)").await;
+
+    assert_failure_keeps_history(fixture.target(), ConversionProgress::BuildingCandidate)
+      .await;
+  }
+
+  #[tokio::test]
+  async fn a_failure_while_finalizing_keeps_the_sqlite_history() {
+    let fixture = Fixture::new().await;
+    record_history(&fixture.paths()).await;
+    // The directory the native file is published into does not exist.
+    let mut target = fixture.target();
+    target.paths.native_database =
+      fixture.directory.path().join("missing").join("hv.duckdb");
+
+    assert_failure_keeps_history(target, ConversionProgress::Finalizing).await;
+  }
+
+  #[tokio::test]
+  async fn a_failure_while_reconciling_keeps_the_sqlite_history() {
+    let fixture = Fixture::new().await;
+    record_history(&fixture.paths()).await;
+    // A finalized file is left by an earlier attempt, so this one starts at
+    // the reconciliation, whose fresh copy refuses the unknown table.
+    reconciled(&fixture).await;
+    run_on_source(&fixture.paths(), "CREATE TABLE UNKNOWN_TABLE (id INTEGER)").await;
+
+    assert_failure_keeps_history(fixture.target(), ConversionProgress::Reconciling).await;
+  }
+
+  /// Even a completed conversion leaves the SQLite file alone: only a later
+  /// start that opened the native database renames it.
+  #[tokio::test]
+  async fn a_successful_conversion_keeps_the_sqlite_history() {
+    let fixture = Fixture::new().await;
+    let paths = fixture.paths();
+    record_history(&paths).await;
+    let before = std::fs::read(&paths.source_database).unwrap();
+
+    let outcome = run_conversion(
+      fixture.target(),
+      &NativeLifecycleOwner::new(),
+      &WorkersState::default(),
+      empty_resumers(tokio::runtime::Handle::current()),
+      &ConversionCancellation::new(),
+      SelectionHandoff::OwnerOnly,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(outcome, ConversionOutcome::Selected { .. }));
+    assert_history_untouched(&paths, &before).await;
+  }
+
   /// Candidate, finalize and reconcile against the fixture, returning the
   /// proof `select_native_database` takes.
   async fn reconciled(
