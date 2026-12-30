@@ -15,7 +15,7 @@ use super::icon::{Icon, icon};
 use crate::{
   backend::Backend,
   i18n::{Text, t},
-  theme::{CARD_RADIUS, Palette},
+  theme::{CARD_RADIUS, Palette, numeric_font},
 };
 
 /// On every side of a card.
@@ -76,7 +76,7 @@ pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
 
 /// Digits that line up from one update to the next.
 pub fn numeric(text: impl Into<SharedString>) -> Div {
-  div().font_family("Consolas").child(text.into())
+  div().font_family(numeric_font()).child(text.into())
 }
 
 pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
