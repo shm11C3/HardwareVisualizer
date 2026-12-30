@@ -49,6 +49,13 @@ this path, even if the app was explicitly launched elevated. Retain bounded
 ecosystem mutex waits because other monitoring programs remain independent
 hardware owners outside this product.
 
+The service creates the shared mutexes at startup when they do not exist yet,
+grants everyone full access to them as the other monitors expect, and keeps
+them open until it stops. Otherwise a monitor that creates one without the right
+to wait on it denies every Super I/O reading while it runs. A mutex that
+another program created is used as it is: the service neither changes its access
+nor keeps it open.
+
 The service owns provider instances and can close/reinitialize them for idle
 release, reprobe after component repair and power-baseline reset. Intel
 temperature and power retain a shared executor; failed initialization is
