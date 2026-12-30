@@ -75,11 +75,14 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
     app.pause(Duration::from_secs(1));
     app.wait(Duration::from_millis(300));
     check(&mut app, tab);
-    if tab == "Compare apps" {
-      app.activate("Button", "PC reading: CPU Temperature");
-      check(&mut app, "the menu of the machine's readings");
-      app.press("escape");
-    }
+    let (opener, place) = match tab {
+      "Cooling" => ("Record hardware change", "the form for a hardware change"),
+      "Compare apps" => ("PC reading: CPU Temperature", "the menu of readings"),
+      _ => continue,
+    };
+    app.activate("Button", opener);
+    check(&mut app, place);
+    app.press("escape");
   }
   app.activate("Button", "Dates and times");
   check(&mut app, "the form for a period");
