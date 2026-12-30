@@ -4,7 +4,8 @@
 
 use gpui::TestAppContext;
 
-use super::*;
+use super::{drawn::recorded, *};
+use crate::{consent, msi_notice, tray};
 
 /// The colour picker of gpui-component answers the keyboard and the mouse only.
 const KEYBOARD_ONLY: [&str; 3] = [
@@ -12,6 +13,10 @@ const KEYBOARD_ONLY: [&str; 3] = [
   "Graph Colors: GPU",
   "Graph Colors: RAM",
 ];
+
+/// Of the license. The list lays it out for its width, and further down also draws it.
+const WIDEST_LINE: &str =
+  "    This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.";
 
 /// Whether assistive technology can use this control. GPUI offers it what an element
 /// handles, and `accesskit_windows` makes a press, a choice or a switch of that,
@@ -57,8 +62,16 @@ fn check(app: &mut Interface, place: &str) {
     .iter()
     .filter(|node| node.role == "Heading" && node.aria["level"] == 1);
   assert_eq!(titles.count(), 1, "{place}");
+  check_texts(app, place);
+}
+
+/// Every text on screen is read, and once.
+fn check_texts(app: &mut Interface, place: &str) {
   let repeated = repeated(&app.tree());
   assert!(repeated.is_empty(), "{place}:\n{}", repeated.join("\n"));
+  let mut unread = app.unread();
+  unread.retain(|text| text != WIDEST_LINE);
+  assert!(unread.is_empty(), "{place}: {unread:#?}");
 }
 
 /// The texts that are read a second time as a part of the name of what holds them.
@@ -98,7 +111,7 @@ fn repeated(tree: &Value) -> Vec<String> {
 
 #[gpui::test]
 fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
-  let mut app = Interface::open(cx);
+  let mut app = Interface::open(&mut recorded(cx));
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-2");
   check(&mut app, "System Specifications");
@@ -114,7 +127,7 @@ fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
 /// They have no control of their own, so only their text can tell them.
 #[gpui::test]
 fn readings_and_hints_can_be_read(cx: &mut TestAppContext) {
-  let mut app = Interface::open(cx);
+  let mut app = Interface::open(&mut recorded(cx));
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-1");
   app.get("Label", "8C/16T");
@@ -133,7 +146,7 @@ fn readings_and_hints_can_be_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn insights_can_be_used(cx: &mut TestAppContext) {
-  let mut app = Interface::open(cx);
+  let mut app = Interface::open(&mut recorded(cx));
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-3");
   for tab in ["Storage", "Cooling", "Activity", "Compare apps", "History"] {
@@ -161,11 +174,58 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_mini_monitor_can_be_read(cx: &mut TestAppContext) {
+  let mut app = Interface::open(&mut recorded(cx));
+  app
+    .window
+    .update(|window, cx| main_window::set_mini(true, window, cx));
+  app.settle();
+  app.follow();
+  check_texts(&mut app, "the mini monitor");
+}
+
+/// What someone agrees to or is told to do must not be on the screen only.
+#[gpui::test]
+fn dialogs_can_be_read(cx: &mut TestAppContext) {
+  let mut app = Interface::open(&mut recorded(cx));
+  app.resize(size(px(1_400.), px(2_000.)));
+  app.window.update(consent::ask);
+  app.settle();
+  app.get("Heading", "What is sent");
+  check_texts(&mut app, "the question about usage statistics");
+  app.press("escape");
+  app.window.update(msi_notice::show);
+  app.settle();
+  app.get("Heading", "How to switch");
+  check_texts(&mut app, "the notice about the MSI");
+  app.press("escape");
+  app.press("secondary-3");
+  for tab in ["Storage", "Cooling", "Activity", "History"] {
+    app.activate("Tab", tab);
+    app.activate("Button", "Help");
+    check_texts(&mut app, &format!("the help of {tab}"));
+    app.press("escape");
+    app.wait(Duration::from_secs(1));
+  }
+  app.window.update(|_, cx| cx.set_global(tray::OnDesktop));
+  assert!(!app.window.simulate_close());
+  app.settle();
+  check_texts(&mut app, "the question when the window closes");
+}
+
+#[gpui::test]
 fn settings_can_be_used(cx: &mut TestAppContext) {
-  let mut app = Interface::open(cx);
+  let mut app = Interface::open(&mut recorded(cx));
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-,");
   check(&mut app, "Settings");
   app.activate("Button", "Color Mode: System Default");
   check(&mut app, "the menu of the color modes");
+  app.press("escape");
+  for page in ["License", "Hardware Compatibility Report"] {
+    app.activate("Button", page);
+    app.wait(Duration::from_millis(300));
+    check(&mut app, page);
+    app.activate("Button", "Back");
+  }
 }

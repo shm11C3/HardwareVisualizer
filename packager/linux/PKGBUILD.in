@@ -1,0 +1,36 @@
+# Maintainer: shm11C3
+pkgname=hardware-visualizer-bin
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Hardware monitor with local history'
+arch=('x86_64')
+url='https://hardviz.com/'
+license=('GPL-3.0-or-later')
+depends=(
+  'dmidecode'
+  'gcc-libs'
+  'glibc'
+  'libglvnd'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'polkit'
+  'vulkan-icd-loader'
+  'wayland'
+)
+optdepends=(
+  'smartmontools: Storage Health'
+  'pciutils: GPU names'
+  'intel-gpu-tools: Intel GPU usage'
+  'vulkan-driver: drawing with the graphics card'
+)
+provides=('hardware-visualizer')
+conflicts=('hardware-visualizer')
+# The executable is already built; makepkg must not strip it.
+options=('!strip' '!debug')
+source=('@SOURCE@')
+sha512sums=('@SHA512@')
+
+package() {
+  cp -a "$srcdir/data/." "$pkgdir/"
+}

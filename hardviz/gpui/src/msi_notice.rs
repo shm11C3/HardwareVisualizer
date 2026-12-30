@@ -140,7 +140,7 @@ fn explanation(cx: &App) -> impl IntoElement + use<> {
     div()
       .flex()
       .gap_2()
-      .child(format!("{number}."))
+      .child(label(format!("{number}.")))
       .child(div().flex_1().min_w_0().child(label(t(cx, step))))
   });
   div()

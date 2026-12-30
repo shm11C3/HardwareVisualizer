@@ -1,0 +1,30 @@
+[package]
+name = "packager"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+env_logger = { version = "0.11", default-features = false }
+log = "0.4"
+plist = "1"
+# What Tauri CLI 2.12.6 is built on. Later versions bring nsis_tauri_utils 0.6,
+# which the signing service refuses (.github/actions/setup-windows-tauri-cli).
+# `hardviz/app/windows/wix/main.wxs` is a copy of this version's template.
+tauri-bundler = "=2.10.6"
+tauri-utils = "2.10.4"
+toml = "1"
+
+[workspace]
+
+# Compressing a package takes minutes without this.
+[profile.dev.package]
+crc32fast.opt-level = 3
+flate2.opt-level = 3
+md5.opt-level = 3
+rpm.opt-level = 3
+sha2.opt-level = 3
+tar.opt-level = 3
+tauri-bundler.opt-level = 3
+zlib-rs.opt-level = 3
