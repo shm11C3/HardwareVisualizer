@@ -178,7 +178,7 @@ mod tests {
   #[test]
   fn a_panel_of_an_update_is_new_and_hidden_until_the_user_has_seen_it() {
     let mut layout = layout(json!({
-      "order": ["power", "sensors", "usage", "processes"],
+      "order": ["power", "sensors", "usage"],
       "hidden": ["usage"],
     }));
     assert_eq!(layout.order().last(), Some(&Panel::Cores));
@@ -188,9 +188,9 @@ mod tests {
 
     // The menu does not list what this computer has no readings for.
     layout.acknowledge(&[Panel::Cores, Panel::Usage]);
-    assert!(layout.is_new(Panel::GpuClocks));
+    assert!(layout.is_new(Panel::Processes));
     layout.set_visible(Panel::Power, true);
-    assert!(layout.is_new(Panel::GpuClocks));
+    assert!(layout.is_new(Panel::Processes));
     assert!(!layout.is_new(Panel::Cores));
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_visible(Panel::Usage));

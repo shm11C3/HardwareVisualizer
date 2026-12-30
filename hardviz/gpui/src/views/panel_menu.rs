@@ -40,6 +40,9 @@ impl PanelMenu {
   pub fn set_available(&mut self, available: Vec<Panel>, cx: &mut Context<Self>) {
     if self.available != available {
       self.available = available;
+      if self.is_open {
+        self.see(cx);
+      }
       cx.notify();
     }
   }
@@ -54,12 +57,19 @@ impl PanelMenu {
   fn open_changed(&mut self, is_open: bool, cx: &mut Context<Self>) {
     self.is_open = is_open;
     if is_open {
-      self.new = self.unseen(cx);
-      if !self.new.is_empty() {
-        ViewState::change_panels(cx, |panels| panels.acknowledge(&self.new));
-      }
+      self.new.clear();
+      self.see(cx);
     }
     cx.notify();
+  }
+
+  /// Marks what the open menu lists for the first time.
+  fn see(&mut self, cx: &mut App) {
+    let unseen = self.unseen(cx);
+    if !unseen.is_empty() {
+      ViewState::change_panels(cx, |panels| panels.acknowledge(&unseen));
+      self.new.extend(unseen);
+    }
   }
 
   fn rows(&self, cx: &App) -> Vec<AnyElement> {
@@ -195,5 +205,44 @@ impl Render for PanelMenu {
               ),
           )
       })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use gpui::{AppContext, TestAppContext};
+
+  use super::*;
+
+  #[gpui::test]
+  fn a_panel_that_comes_while_the_menu_is_open_is_marked_and_can_be_moved(
+    cx: &mut TestAppContext,
+  ) {
+    cx.update(|cx| {
+      ViewState::load(None, cx);
+      ViewState::change_panels(cx, |panels| {
+        let order = serde_json::json!({ "order": ["usage", "processes", "cores"] });
+        *panels = serde_json::from_value(order).unwrap();
+      });
+      let menu = cx.new(|_| PanelMenu::new());
+      menu.update(cx, |menu, cx| {
+        let mut available = Panel::ALL.to_vec();
+        available.retain(|panel| *panel != Panel::Power);
+        menu.set_available(available, cx);
+        assert!(ViewState::get(cx).panels().is_new(Panel::Sensors));
+
+        menu.open_changed(true, cx);
+        assert!(!menu.new.contains(&Panel::Power));
+        let panels = ViewState::get(cx).panels();
+        assert!(!panels.is_new(Panel::Sensors));
+        assert!(panels.is_new(Panel::Power));
+
+        menu.set_available(Panel::ALL.to_vec(), cx);
+        assert!(menu.new.contains(&Panel::Sensors));
+        assert!(menu.new.contains(&Panel::Power));
+        ViewState::change_panels(cx, |panels| panels.move_to(Panel::Power, Panel::Usage));
+        assert_eq!(ViewState::get(cx).panels().order()[0], Panel::Power);
+      });
+    });
   }
 }
