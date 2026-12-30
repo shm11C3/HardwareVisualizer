@@ -22,7 +22,7 @@ use crate::{
   ui::{
     icon::{Icon, icon},
     layout::columns,
-    parts::{card, expander, heading, note, numeric, pill},
+    parts::{card, expander, heading, note, numeric, pill, skeleton},
   },
   view_state::ViewState,
 };
@@ -66,7 +66,8 @@ pub struct Sensors {
   live: Entity<Live>,
   width: f32,
   is_visible: bool,
-  cpu: CpuTemperatures,
+  /// `None` until the first answer.
+  cpu: Option<CpuTemperatures>,
   is_cpu_failed: bool,
   cpu_poll: Option<Task<()>>,
 }
@@ -77,7 +78,7 @@ impl Sensors {
       live,
       width: 0.,
       is_visible: false,
-      cpu: CpuTemperatures::default(),
+      cpu: None,
       is_cpu_failed: false,
       cpu_poll: None,
     }
@@ -98,7 +99,9 @@ impl Sensors {
     if !self.is_visible || Group::Cpu.is_folded(cx) {
       self.cpu_poll = None;
       // The rows stay for the next time, but not readings that will be old by then.
-      self.cpu.forget_readings();
+      if let Some(cpu) = &mut self.cpu {
+        cpu.forget_readings();
+      }
     } else if self.cpu_poll.is_none() {
       self.cpu_poll = Some(cx.spawn(async move |this, cx| {
         loop {
@@ -121,13 +124,13 @@ impl Sensors {
   ) {
     let was_failed = self.is_cpu_failed;
     self.is_cpu_failed = result.is_err();
-    self.cpu = result.unwrap_or_else(|error| {
+    self.cpu = Some(result.unwrap_or_else(|error| {
       // It keeps failing for as long as the sensor service is missing.
       if !was_failed {
         tracing::warn!(%error, "CPU temperatures could not be read");
       }
       CpuTemperatures::default()
-    });
+    }));
     cx.notify();
   }
 
@@ -194,14 +197,18 @@ impl Sensors {
   }
 
   fn cpu(&self, snapshot: &MetricsSnapshot, cx: &Context<Self>) -> Option<Div> {
-    let CpuTemperatures { cores, ccds } = &self.cpu;
+    let is_loading = self.cpu.is_none();
+    let (cores, ccds) = self.cpu.as_ref().map_or((&[][..], &[][..]), |cpu| {
+      (cpu.cores.as_slice(), cpu.ccds.as_slice())
+    });
     let outcome = snapshot.optional_sensor_providers.cpu_package_temperature;
-    let missing = if self.cpu.has_reading() {
+    let missing = if self.cpu.as_ref().is_some_and(CpuTemperatures::has_reading) {
       None
     } else {
       missing_cpu_reason(self.is_cpu_failed, outcome)
     };
-    let is_empty = cores.is_empty() && ccds.is_empty() && missing.is_none();
+    let is_empty =
+      !is_loading && cores.is_empty() && ccds.is_empty() && missing.is_none();
     // Nothing is read while it is folded, so it cannot turn out empty then.
     if is_empty && !Group::Cpu.is_folded(cx) {
       return None;
@@ -210,6 +217,9 @@ impl Sensors {
     let body = || {
       if let Some(reason) = missing {
         return vec![note(t(cx, reason), cx).into_any_element()];
+      }
+      if is_loading {
+        return vec![skeleton(18.)];
       }
       let first_group = cores.first().map(|core| core.processor_group);
       let has_groups = cores
