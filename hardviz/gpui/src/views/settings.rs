@@ -101,7 +101,8 @@ fn tray_widget_rows(widget: &WidgetSettings, cx: &App) -> Div {
     let name = t(cx, metric.label());
     let is_visible = visible.contains(&metric);
     let step = |id, label, icon: Icon, target: Option<usize>| {
-      Button::new((id, index))
+      // The focus stays on the reading when it moves.
+      Button::new((id, metric as usize))
         .ghost()
         .small()
         .icon(gpui_component::Icon::default().path(icon.path()))
@@ -131,7 +132,7 @@ fn tray_widget_rows(widget: &WidgetSettings, cx: &App) -> Div {
         (index < last).then_some(index + 1),
       ))
       .child(
-        Checkbox::new(("tray-metric", index))
+        Checkbox::new(("tray-metric", metric as usize))
           .accessibility_label(name)
           // Its own label cuts off the lower part of a "g".
           .child(div().mt(px(-1.)).line_height(px(20.)).child(name))
@@ -231,6 +232,7 @@ impl Render for SettingsView {
 
     let has_tray_widget = self.has_tray && values.tray_widget.enabled;
     let tray_widget = Switch::new("tray-widget")
+      .accessibility_label(t(cx, Text::TrayWidget))
       .checked(has_tray_widget)
       .disabled(!self.has_tray)
       .on_click(|enabled, _, cx| {
