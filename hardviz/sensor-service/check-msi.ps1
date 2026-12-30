@@ -173,8 +173,9 @@ $processExitTimeoutSeconds = 30
 function Stop-TestService {
   $processId = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").ProcessId
   Stop-Service -Name $serviceName
-  Wait-Process -Id $processId -Timeout $processExitTimeoutSeconds -ErrorAction SilentlyContinue
-  Assert (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "The stopped sensor service process did not exit"
+  # Not Wait-Process: it throws when the process exits just before the wait.
+  $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+  Assert (-not $process -or $process.WaitForExit($processExitTimeoutSeconds * 1000)) "The stopped sensor service process did not exit"
 }
 
 try {
