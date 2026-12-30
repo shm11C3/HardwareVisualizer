@@ -459,12 +459,12 @@ fn protocol_label(protocol: &str) -> Option<&'static str> {
     .map(|(_, label)| *label)
 }
 
-/// The state of a drive and its reasons. When the drive was read just now, its
-/// temperature and SMART status take the place of the recorded ones: a drive that is
+/// The state of a drive and its reasons. What was read just now, its temperature and
+/// SMART status, takes the place of what the record says about them: a drive that is
 /// hot now is not good, and one that has cooled down is no longer warned about.
 fn state_now(
   record: &StorageHealthRecord,
-  live: Option<(f32, &SmartHealthStatus)>,
+  live: Option<&LiveStorageHealth>,
   is_stale: bool,
 ) -> (StorageHealthStatus, Vec<String>) {
   let recorded: &[String] = if is_stale {
@@ -472,29 +472,49 @@ fn state_now(
   } else {
     &record.warning_reasons
   };
-  let reasons: Result<Vec<StorageWarningReason>, _> =
-    recorded.iter().map(|text| text.parse()).collect();
-  match (live, reasons) {
-    (Some((celsius, smart)), Ok(mut reasons)) => {
-      reasons.retain(|reason| !reason.is_temperature());
-      reasons.extend(StorageWarningReason::of_temperature(celsius));
-      let failed = StorageWarningReason::SmartFailed;
-      if *smart == SmartHealthStatus::Failed && !reasons.contains(&failed) {
-        reasons.insert(0, failed);
-      }
-      // The record cannot tell whether SMART was known behind a warning.
-      let base = if is_stale || *smart == SmartHealthStatus::Unknown {
-        StorageWarningLevel::Unknown
-      } else {
-        StorageWarningLevel::None
-      };
-      let level = worst_level(base, reasons.iter().copied());
-      let reasons = reasons.iter().map(ToString::to_string).collect();
-      (level.into(), reasons)
+  let Some(live) = live else {
+    return if is_stale {
+      (StorageHealthStatus::Unknown, Vec::new())
+    } else {
+      (record.health_status.clone(), recorded.to_vec())
+    };
+  };
+
+  let mut reasons = Vec::new();
+  // Of a later version. They cannot be weighed, so the recorded level stays.
+  let mut others = Vec::new();
+  for text in recorded {
+    match text.parse::<StorageWarningReason>() {
+      Ok(reason) => reasons.push(reason),
+      Err(_) => others.push(text.clone()),
     }
-    _ if is_stale => (StorageHealthStatus::Unknown, Vec::new()),
-    _ => (record.health_status.clone(), recorded.to_vec()),
   }
+  if let Some(celsius) = live.temperature_celsius {
+    reasons.retain(|reason| !reason.is_temperature());
+    reasons.extend(StorageWarningReason::of_temperature(celsius));
+  }
+  let smart = &live.smart_health_status;
+  let is_smart_known = *smart != SmartHealthStatus::Unknown;
+  if is_smart_known {
+    reasons.retain(|reason| *reason != StorageWarningReason::SmartFailed);
+  }
+  if *smart == SmartHealthStatus::Failed {
+    reasons.insert(0, StorageWarningReason::SmartFailed);
+  }
+
+  let base = if is_stale {
+    StorageWarningLevel::Unknown
+  } else if !others.is_empty() || record.warning_level == StorageWarningLevel::None {
+    record.warning_level.clone()
+  } else if is_smart_known {
+    StorageWarningLevel::None
+  } else {
+    // The record does not tell an unknown SMART status behind a warning.
+    StorageWarningLevel::Unknown
+  };
+  let level = worst_level(base, reasons.iter().copied());
+  let texts = reasons.iter().map(ToString::to_string).chain(others);
+  (level.into(), texts.collect())
 }
 
 fn drive(
@@ -506,9 +526,9 @@ fn drive(
   let mut facts = Vec::new();
   // A daily value must not pass for a current one.
   let recorded = record.temperature_celsius.filter(|_| !is_stale);
-  let live = live.and_then(|live| Some((live.temperature_celsius?, live)));
   let temperature = live
-    .map(|(celsius, live)| (Text::Temperature, celsius, &live.collected_at))
+    .and_then(|live| Some((live.temperature_celsius?, &live.collected_at)))
+    .map(|(celsius, read)| (Text::Temperature, celsius, read))
     .or(
       recorded.map(|celsius| (Text::RecordedTemperature, celsius, &record.collected_at)),
     );
@@ -539,8 +559,7 @@ fn drive(
       }
     }
   }
-  let now = live.map(|(celsius, live)| (celsius, &live.smart_health_status));
-  let (status, warnings) = state_now(record, now, is_stale);
+  let (status, warnings) = state_now(record, live, is_stale);
   Drive {
     name: record.display_name.clone(),
     protocol: record.protocol.as_deref().and_then(protocol_label),
@@ -1052,46 +1071,104 @@ mod tests {
   }
 
   #[test]
-  fn the_state_of_a_drive_follows_its_current_temperature() {
+  fn the_state_of_a_drive_follows_what_was_read_just_now() {
+    use SmartHealthStatus as Smart;
     use StorageHealthStatus::{Critical, Good, Unknown, Warning};
-    let mut record = record();
-    let state = |record: &StorageHealthRecord, celsius: Option<f32>, is_stale| {
-      let live = celsius.map(|celsius| (celsius, &SmartHealthStatus::Passed));
-      let (status, reasons) = state_now(record, live, is_stale);
-      (status, reasons.join(", "))
-    };
-    let wear = "NVMe percentage used is high (83%)";
-    let hot = "Temperature is critical (72°C)";
-    let warm = "Temperature is elevated (58°C)";
+    use StorageWarningLevel as Level;
+    const WEAR: &str = "NVMe percentage used is high (83%)";
+    const HOT: &str = "Temperature is critical (72°C)";
+    const WARM: &str = "Temperature is elevated (58°C)";
+    const FAILED: &str = "SMART overall health check failed";
+    const NEW: &str = "Something new";
+    let ok = |celsius| Some((Smart::Passed, Some(celsius)));
 
-    record.warning_reasons = vec![warm.into()];
-    assert_eq!(state(&record, None, false), (Warning, warm.into()));
-    assert_eq!(state(&record, Some(41.), false), (Good, String::new()));
-    assert_eq!(state(&record, Some(72.), false), (Critical, hot.into()));
+    // What was recorded, what is read now, and what comes out.
+    for (level, recorded, now, status, reasons) in [
+      (Level::Warning, &[WARM][..], None, Warning, &[WARM][..]),
+      (Level::Warning, &[WARM], ok(41.), Good, &[]),
+      (Level::Warning, &[WARM], ok(72.), Critical, &[HOT]),
+      (Level::Warning, &[WARM, WEAR], ok(41.), Warning, &[WEAR]),
+      (Level::None, &[], ok(72.), Critical, &[HOT]),
+      (Level::Unknown, &[], None, Unknown, &[]),
+      (Level::Unknown, &[], ok(41.), Good, &[]),
+      // An overheated drive also fails SMART until it has cooled down.
+      (Level::Critical, &[FAILED, HOT], ok(41.), Good, &[]),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Failed, None)),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Failed, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      // Without a SMART status now, the record has the last word on it, and a
+      // warning hides whether it knew one.
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Unknown, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, Some(41.))),
+        Unknown,
+        &[],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, None)),
+        Warning,
+        &[WARM],
+      ),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Unknown, Some(41.))),
+        Good,
+        &[],
+      ),
+      (Level::Warning, &[NEW], ok(41.), Warning, &[NEW]),
+      (Level::Warning, &[NEW], ok(72.), Critical, &[HOT, NEW]),
+    ] {
+      let record = StorageHealthRecord {
+        health_status: level.clone().into(),
+        warning_level: level,
+        warning_reasons: recorded.iter().map(ToString::to_string).collect(),
+        ..record()
+      };
+      let live = now.map(|(smart_health_status, temperature_celsius)| {
+        let live = live(0.);
+        LiveStorageHealth {
+          smart_health_status,
+          temperature_celsius,
+          ..live
+        }
+      });
+      let (actual, texts) = state_now(&record, live.as_ref(), false);
+      assert_eq!(actual, status, "{recorded:?}");
+      assert_eq!(texts, reasons, "{recorded:?}");
+    }
+  }
 
-    record.warning_reasons = vec![warm.into(), wear.into()];
-    assert_eq!(state(&record, Some(41.), false), (Warning, wear.into()));
-
-    // A reason of a later version cannot be weighed.
-    record.warning_reasons = vec!["new".into()];
-    assert_eq!(state(&record, Some(72.), false), (Warning, "new".into()));
-
-    // An old record says nothing, but the drive can be hot now.
-    record.warning_reasons = vec![wear.into()];
-    assert_eq!(state(&record, None, true), (Unknown, String::new()));
-    assert_eq!(state(&record, Some(41.), true), (Unknown, String::new()));
-    assert_eq!(state(&record, Some(72.), true), (Critical, hot.into()));
-
-    // Without a SMART status a drive is not good, also when it has cooled down.
-    record.warning_reasons = vec![warm.into()];
-    let unknown = Some((41., &SmartHealthStatus::Unknown));
-    assert_eq!(state_now(&record, unknown, false), (Unknown, Vec::new()));
-    let failed = Some((41., &SmartHealthStatus::Failed));
-    let reason = "SMART overall health check failed";
-    let expected = (Critical, vec![reason.to_owned()]);
-    assert_eq!(state_now(&record, failed, false), expected);
-    record.warning_reasons = vec![reason.into()];
-    assert_eq!(state_now(&record, failed, false), expected);
+  #[test]
+  fn a_drive_with_an_old_record_can_still_be_hot_now() {
+    use StorageHealthStatus::{Critical, Unknown};
+    let state =
+      |celsius: Option<f32>| state_now(&record(), celsius.map(live).as_ref(), true);
+    assert_eq!(state(None), (Unknown, Vec::new()));
+    assert_eq!(state(Some(41.)), (Unknown, Vec::new()));
+    let hot = "Temperature is critical (72°C)".to_owned();
+    assert_eq!(state(Some(72.)), (Critical, vec![hot]));
   }
 
   #[test]
