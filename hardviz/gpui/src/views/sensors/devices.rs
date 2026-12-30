@@ -221,7 +221,10 @@ fn value(quantity: &Quantity, unit: TemperatureUnit, cx: &App) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
+
   use super::*;
+  use crate::{backend::demo, views::tests::launch};
   use hardviz_core::models::{
     ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
   };
@@ -242,5 +245,59 @@ mod tests {
     });
     let titles = [0, 1, 2].map(|index| title(&devices, index));
     assert_eq!(titles, ["Kraken", "HX750i #1", "HX750i #2"]);
+  }
+
+  /// "No device" must not be said when some could not be asked.
+  #[gpui::test]
+  fn an_empty_list_says_why_it_is_empty(cx: &mut TestAppContext) {
+    use ExternalSensorDeviceEnumeration::{Complete, Failed, Partial};
+
+    launch(Settings::in_memory(), None, false, cx);
+    let parts = |support, enumeration, devices: &[ExternalSensorDevice]| {
+      let collection = ExternalSensorDeviceCollection {
+        platform_support: support,
+        enumeration,
+        devices: devices.to_vec(),
+      };
+      cx.read(|cx| body(&collection, 1_000., cx).len())
+    };
+    let two = demo::cooling_devices().devices;
+    let supported = SensorSupport::Supported;
+    assert_eq!(parts(SensorSupport::Unsupported, Complete, &two), 1);
+    assert_eq!(parts(supported, Failed, &two), 1);
+    assert_eq!(parts(supported, Partial, &two), 3);
+    assert_eq!(parts(supported, Complete, &two), 2);
+    assert_eq!(parts(supported, Complete, &[]), 1);
+  }
+
+  #[gpui::test]
+  fn only_a_power_supply_has_rails(cx: &mut TestAppContext) {
+    launch(Settings::in_memory(), None, false, cx);
+    let devices = demo::cooling_devices().devices;
+    let has_rails =
+      |device| cx.read(|cx| rails(device, TemperatureUnit::Celsius, cx).is_some());
+    let has_rails: Vec<_> = devices.iter().map(has_rails).collect();
+    assert_eq!(has_rails, [false, true]);
+  }
+
+  #[gpui::test]
+  fn a_missing_value_is_not_a_zero(cx: &mut TestAppContext) {
+    use ExternalSensorValue::{Reading, Unavailable};
+
+    launch(Settings::in_memory(), None, false, cx);
+    let shown = |quantity| cx.read(|cx| value(&quantity, TemperatureUnit::Celsius, cx));
+    assert_eq!(shown(Quantity::Voltage(Reading(12.044))), "12.04 V");
+    assert_eq!(shown(Quantity::Current(Reading(1.5))), "1.50 A");
+    assert_eq!(shown(Quantity::Power(Reading(41.25))), "41.2 W");
+    assert_eq!(shown(Quantity::RotationalSpeed(Reading(900))), "900 RPM");
+    assert_eq!(shown(Quantity::RotationalSpeed(Reading(0))), "Stopped");
+    for missing in [
+      Quantity::Temperature(Unavailable),
+      Quantity::Voltage(Unavailable),
+      Quantity::Current(Unavailable),
+      Quantity::RotationalSpeed(Unavailable),
+    ] {
+      assert_eq!(shown(missing), format::MISSING);
+    }
   }
 }
