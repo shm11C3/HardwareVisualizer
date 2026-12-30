@@ -142,7 +142,7 @@ impl Performance {
     let cores = cx.new(|_| PerCore::new(live.clone()));
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
-    let sensors = cx.new(|_| Sensors::new(live.clone()));
+    let sensors = cx.new(|cx| Sensors::new(live.clone(), cx));
     let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
     let menu = cx.new(|_| PanelMenu::new());
     let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));

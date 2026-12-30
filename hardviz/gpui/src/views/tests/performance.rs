@@ -341,7 +341,7 @@ fn the_app_that_blocks_the_motherboard_sensors_is_named(cx: &mut TestAppContext)
         );
       });
     });
-    app.pause(Duration::from_secs(10));
+    app.settle();
     app
       .window
       .debug_bounds("motherboard-sensors-blocked")

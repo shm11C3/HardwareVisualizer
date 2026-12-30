@@ -95,7 +95,8 @@ pub struct Sensors {
 }
 
 impl Sensors {
-  pub fn new(live: Entity<Live>) -> Self {
+  pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
+    cx.observe(&live, |this, _, cx| this.sync(cx)).detach();
     Self {
       live,
       width: 0.,
@@ -147,7 +148,9 @@ impl Sensors {
         cx,
       ));
     }
-    if !self.is_visible || Group::Motherboard.is_folded(cx) {
+    let snapshot = self.live.read(cx).latest.as_deref();
+    let is_access_failed = snapshot.is_some_and(is_motherboard_access_failed);
+    if !self.is_visible || Group::Motherboard.is_folded(cx) || !is_access_failed {
       self.blocker_poll = None;
       self.blocker = None;
     } else if self.blocker_poll.is_none() {
@@ -187,9 +190,6 @@ impl Sensors {
       tracing::warn!(%error, "the blocker of the motherboard sensors is unknown");
       None
     });
-    // It may also deny only this app the lock, and not the sensor service.
-    let snapshot = self.live.read(cx).latest.as_deref();
-    let blocker = blocker.filter(|_| snapshot.is_some_and(is_motherboard_access_failed));
     if self.blocker == blocker {
       return;
     }
@@ -376,10 +376,7 @@ impl Sensors {
             .map(|fan| (fan.name.clone().into(), fan_speed(fan, cx))),
         )
         .collect();
-      let blocked = is_motherboard_access_failed(snapshot)
-        .then_some(self.blocker.as_ref())
-        .flatten();
-      if let Some(blocker) = blocked {
+      if let Some(blocker) = &self.blocker {
         let blocked = note(blocked_note(blocker, cx), cx);
         return vec![
           blocked
