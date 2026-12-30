@@ -30,6 +30,7 @@
   "noMotherboardSensors": "Датчики материнской платы не обнаружены в этой системе.",
   "sensorServiceMissing": "Для датчиков материнской платы нужна служба датчиков HardwareVisualizer.",
   "pawnIoMissing": "Для датчиков материнской платы нужен PawnIO.",
+  "openSensorSettings": "Открыть настройки датчиков",
   "coolingDevices": "Устройства охлаждения и питания",
   "devicesUnsupported": "Не поддерживается на этой платформе.",
   "devicesFailed": "Не удалось прочитать устройства охлаждения и питания.",

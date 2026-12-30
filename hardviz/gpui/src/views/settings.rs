@@ -15,11 +15,12 @@ mod transparency;
 
 use gpui::{
   Anchor, AnyView, App, ClickEvent, Context, DismissEvent, Div, DragMoveEvent, Entity,
-  EventEmitter, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
-  Window, div, prelude::*, px,
+  EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement, Render, Role,
+  ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
+use gpui_base::ScrollBounce;
 use gpui_component::{
-  Disableable, Sizable,
+  Disableable, InteractiveElementExt, Sizable,
   button::{Button, ButtonVariants},
   checkbox::Checkbox,
   menu::{DropdownMenu, PopupMenuItem},
@@ -83,6 +84,11 @@ pub struct SettingsView {
   graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
   page: Option<AnyView>,
+  scroll: ScrollHandle,
+  /// On the section about sensors when another screen leads there.
+  sensors_focus: FocusHandle,
+  /// Until the next drawing, which knows where the section is.
+  scrolls_to_sensors: bool,
   live: Entity<Live>,
   inventory: Entity<Inventory>,
   is_visible: bool,
@@ -128,6 +134,9 @@ impl SettingsView {
       transparency: cx.new(TransparencySettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       page: None,
+      scroll: ScrollHandle::new(),
+      sensors_focus: cx.focus_handle(),
+      scrolls_to_sensors: false,
       live,
       inventory,
       is_visible: false,
@@ -159,6 +168,14 @@ impl SettingsView {
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
     self.page = None;
+  }
+
+  /// Goes to where the sensor service and PawnIO are set up.
+  pub fn show_sensors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.page = None;
+    self.scrolls_to_sensors = true;
+    self.sensors_focus.focus(window, cx);
+    cx.notify();
   }
 
   fn show_license(&mut self, cx: &mut Context<Self>) {
@@ -617,12 +634,21 @@ impl Render for SettingsView {
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
 
-    div()
+    if std::mem::take(&mut self.scrolls_to_sensors) {
+      // Below the title, General, Appearance and History.
+      let index = 4 + usize::from(problem.is_some());
+      self.scroll.scroll_to_top_of_item(index);
+    }
+    let settings = div()
+      .id("settings")
       .flex()
       .flex_col()
       .size_full()
       .px_8()
       .py_6()
+      .track_scroll(&self.scroll)
+      .overflow_y_scroll()
+      .lock_scroll_axis()
       .child(screen_title(Icon::Gear, Text::Settings, cx).flex_none())
       .children(problem.map(|problem| {
         note(t(cx, problem), cx)
@@ -674,6 +700,11 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::Sensors, cx)
+          .id("sensor-settings")
+          .debug_selector(|| "sensor-settings".to_owned())
+          .role(Role::Group)
+          .aria_label(t(cx, Text::Sensors))
+          .track_focus(&self.sensors_focus)
           .child(self.sensors.clone())
           .children(self.room_sensor.clone())
           .child(row(
@@ -692,8 +723,15 @@ impl Render for SettingsView {
             cx.listener(|view, _, _, cx| view.show_report(cx)),
             cx,
           )),
-      )
-      .overflow_y_scrollbar()
+      );
+    div()
+      .relative()
+      .flex()
+      .flex_col()
+      .size_full()
+      .overflow_hidden()
+      .child(ScrollBounce::new("settings-bounce", &self.scroll, settings))
+      .vertical_scrollbar(&self.scroll)
       .into_any_element()
   }
 }

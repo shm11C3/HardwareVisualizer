@@ -1,4 +1,5 @@
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px};
+use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -112,6 +113,37 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   app.wait(Duration::from_secs(3));
   app.get("Button", "Restart the app");
   assert_eq!(app.find("Button", "Install PawnIO"), None);
+}
+
+#[gpui::test]
+fn a_missing_sensor_service_leads_to_its_settings(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  assert_eq!(app.find("Button", "Open sensor settings"), None);
+  app.window.update(|_, cx| {
+    main_window::live(cx).update(cx, |live, cx| {
+      let missing = MotherboardNotAnswered::ServiceUnavailable;
+      live.stay_at(
+        |snapshot| {
+          snapshot.optional_sensor_providers.motherboard_sensors =
+            Some(ProviderAttemptOutcome::NotAnswered(missing));
+        },
+        cx,
+      );
+    });
+  });
+
+  app.activate("Button", "Open sensor settings");
+  assert!(app.get("Tab", "Settings").is("selected"));
+  let section = app.focused().unwrap();
+  assert_eq!(
+    (section.role.as_str(), section.name.as_str()),
+    ("Group", "Sensors")
+  );
+  let (section, window) = (
+    app.window.debug_bounds("sensor-settings").unwrap(),
+    app.window.update(|window, _| window.viewport_size()),
+  );
+  assert!(section.top() >= px(0.) && section.top() < window.height / 2.);
 }
 
 #[gpui::test]

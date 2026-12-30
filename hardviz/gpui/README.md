@@ -118,7 +118,8 @@ with an exit code.
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
-installed under Program Files.
+installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
+PawnIO, a button leads there.
 
 ## Screens
 

@@ -3818,6 +3818,7 @@ dependencies = [
  "auto-launch",
  "chrono",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",

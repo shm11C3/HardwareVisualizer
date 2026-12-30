@@ -44,6 +44,11 @@ enum State {
 
 impl Global for MainWindow {}
 
+#[cfg(test)]
+pub fn live(cx: &App) -> Entity<Live> {
+  cx.global::<MainWindow>().live.clone()
+}
+
 /// Opens the window, unless the system started the app, and follows the tray and
 /// later launches of the app.
 pub fn start(
