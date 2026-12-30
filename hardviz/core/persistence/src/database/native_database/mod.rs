@@ -33,6 +33,7 @@ mod preflight;
 pub mod process_executables;
 pub mod process_gpu_stats;
 pub mod process_stats;
+pub mod process_usage;
 pub(crate) mod publish;
 mod reconcile;
 mod runtime;

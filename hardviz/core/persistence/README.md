@@ -55,6 +55,7 @@ hardviz/core/persistence/src/
 ├── archive_export.rs      ← Archive Export: a period of the archive as CSV
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── preflight.rs           ← SQLite schema-version compatibility check
+├── process_usage.rs       ← use of each app and its processes over a period
 ├── storage_health.rs      ← daily Storage Health Record worker
 └── database/              ← dispatch boundary, SQLite and native DuckDB access
     ├── dispatch.rs          selection-record routing for every consumer

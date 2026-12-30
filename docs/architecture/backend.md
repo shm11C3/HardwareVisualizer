@@ -563,6 +563,19 @@ running time could not be read; a view shows that as unknown. Minutes archived
 before this change were ranked per process, also by running time, and leave out
 processes that ran for more than 30 days.
 
+The `process_usage` module of `hardviz-persistence` answers which app used the PC
+over a period (#3312): one record per name, and on request one per PID of a name.
+It adds up each minute first and then the minutes. An app is ordered by its CPU
+use added up over the period, given in minutes of the whole CPU, so three hours
+at 40% come before one minute at 60%. Averages cover only the minutes in which the
+app was recorded, and the record says how many those are. An app's memory in a
+minute is the sum of the stored processes that had run for at least a minute,
+because those were there together, or the largest single process if that is more.
+GPU use counts as 0 only in a minute with a `PROCESS_GPU_COVERAGE` row and is
+otherwise left out. It reads one day at a time, as an Archive Export does, because
+the grouping of a year does not fit into the memory limit of the native
+connection. The read is native-only.
+
 Per-process GPU usage is the first native-only family (ADR 0030, #2720),
 added by native schema version 2. `PROCESS_GPU_STATS` holds one row per
 archived process that had GPU readings in an archive minute, written in the
