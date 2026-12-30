@@ -1,0 +1,15 @@
+{
+  "driveSmartFailed": "ドライブが故障の兆候を報告しています（SMART）",
+  "driveTemperatureCritical": "温度が危険な高さです（{{temperature}}）",
+  "driveTemperatureElevated": "温度が高くなっています（{{temperature}}）",
+  "driveWearCritical": "消耗率が限界に達しています（{{percent}}%）",
+  "driveWearHigh": "消耗率が高くなっています（{{percent}}%）",
+  "driveSpareCritical": "予備領域がほとんど残っていません（{{percent}}%）",
+  "driveSpareLow": "予備領域が少なくなっています（{{percent}}%）",
+  "driveReallocatedSectors": "代替処理済みセクタがあります",
+  "drivePendingSectors": "代替保留中セクタがあります",
+  "driveUncorrectableSectors": "回復不能セクタがあります",
+  "driveMediaErrors": "メディアエラーがあります",
+  "driveReadLive": "現在の値: {{time}}",
+  "driveReadRecorded": "記録値: {{time}}"
+}

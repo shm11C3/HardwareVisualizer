@@ -18,17 +18,12 @@ use hardviz_core::models::{
 };
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::{
-  attr_value_f32, attr_value_u64, storage_device_id, storage_serial_hash,
+  StorageWarningReason, attr_value_f32, attr_value_u64, storage_device_id,
+  storage_serial_hash, worst_level,
 };
 use hardviz_core::{log_error, log_info};
 
 const STORAGE_HEALTH_CHECK_INTERVAL_SECONDS: u64 = 60;
-const TEMPERATURE_WARNING_CELSIUS: f32 = 55.0;
-const TEMPERATURE_CRITICAL_CELSIUS: f32 = 70.0;
-const PERCENTAGE_USED_WARNING: f32 = 80.0;
-const PERCENTAGE_USED_CRITICAL: f32 = 100.0;
-const AVAILABLE_SPARE_WARNING_PERCENT: f32 = 20.0;
-const AVAILABLE_SPARE_CRITICAL_PERCENT: f32 = 10.0;
 /// NVMe reports Data Units Written in thousands of 512-byte units.
 const NVME_DATA_UNIT_BYTES: u64 = 512_000;
 
@@ -392,89 +387,38 @@ struct RecordSignals<'a> {
 fn classify_record_warnings(
   signals: RecordSignals<'_>,
 ) -> (StorageHealthStatus, StorageWarningLevel, Vec<String>) {
-  let mut level = match signals.smart_health_status {
-    SmartHealthStatus::Passed => StorageWarningLevel::None,
-    SmartHealthStatus::Failed => StorageWarningLevel::Critical,
+  let base = match signals.smart_health_status {
     SmartHealthStatus::Unknown => StorageWarningLevel::Unknown,
+    SmartHealthStatus::Passed | SmartHealthStatus::Failed => StorageWarningLevel::None,
   };
-  let mut reasons = Vec::new();
+  let is_counted = |count: Option<u64>| count.unwrap_or(0) > 0;
+  let has_failed = matches!(signals.smart_health_status, SmartHealthStatus::Failed);
+  let reasons: Vec<_> = [
+    has_failed.then_some(StorageWarningReason::SmartFailed),
+    signals
+      .temperature_celsius
+      .and_then(StorageWarningReason::of_temperature),
+    signals
+      .percentage_used
+      .and_then(StorageWarningReason::of_percentage_used),
+    signals
+      .available_spare_percent
+      .and_then(StorageWarningReason::of_available_spare),
+    is_counted(signals.reallocated_sector_count)
+      .then_some(StorageWarningReason::ReallocatedSectors),
+    is_counted(signals.current_pending_sector_count)
+      .then_some(StorageWarningReason::PendingSectors),
+    is_counted(signals.offline_uncorrectable_count)
+      .then_some(StorageWarningReason::UncorrectableSectors),
+    is_counted(signals.media_errors).then_some(StorageWarningReason::MediaErrors),
+  ]
+  .into_iter()
+  .flatten()
+  .collect();
 
-  if matches!(signals.smart_health_status, SmartHealthStatus::Failed) {
-    reasons.push("SMART overall health check failed".to_string());
-  }
-
-  if let Some(temp) = signals.temperature_celsius {
-    if temp >= TEMPERATURE_CRITICAL_CELSIUS {
-      promote_level(&mut level, StorageWarningLevel::Critical);
-      reasons.push(format!("Temperature is critical ({temp:.0}°C)"));
-    } else if temp >= TEMPERATURE_WARNING_CELSIUS {
-      promote_level(&mut level, StorageWarningLevel::Warning);
-      reasons.push(format!("Temperature is elevated ({temp:.0}°C)"));
-    }
-  }
-
-  if let Some(used) = signals.percentage_used {
-    if used >= PERCENTAGE_USED_CRITICAL {
-      promote_level(&mut level, StorageWarningLevel::Critical);
-      reasons.push(format!("NVMe percentage used is critical ({used:.0}%)"));
-    } else if used >= PERCENTAGE_USED_WARNING {
-      promote_level(&mut level, StorageWarningLevel::Warning);
-      reasons.push(format!("NVMe percentage used is high ({used:.0}%)"));
-    }
-  }
-
-  if let Some(spare) = signals.available_spare_percent {
-    if spare <= AVAILABLE_SPARE_CRITICAL_PERCENT {
-      promote_level(&mut level, StorageWarningLevel::Critical);
-      reasons.push(format!("Available spare is critical ({spare:.0}%)"));
-    } else if spare <= AVAILABLE_SPARE_WARNING_PERCENT {
-      promote_level(&mut level, StorageWarningLevel::Warning);
-      reasons.push(format!("Available spare is low ({spare:.0}%)"));
-    }
-  }
-
-  if signals.reallocated_sector_count.unwrap_or(0) > 0 {
-    promote_level(&mut level, StorageWarningLevel::Warning);
-    reasons.push("Reallocated sectors are present".to_string());
-  }
-  if signals.current_pending_sector_count.unwrap_or(0) > 0 {
-    promote_level(&mut level, StorageWarningLevel::Critical);
-    reasons.push("Current pending sectors are present".to_string());
-  }
-  if signals.offline_uncorrectable_count.unwrap_or(0) > 0 {
-    promote_level(&mut level, StorageWarningLevel::Critical);
-    reasons.push("Offline uncorrectable sectors are present".to_string());
-  }
-  if signals.media_errors.unwrap_or(0) > 0 {
-    promote_level(&mut level, StorageWarningLevel::Critical);
-    reasons.push("NVMe media errors are present".to_string());
-  }
-
-  let health_status = match level {
-    StorageWarningLevel::None => StorageHealthStatus::Good,
-    StorageWarningLevel::Warning => StorageHealthStatus::Warning,
-    StorageWarningLevel::Critical => StorageHealthStatus::Critical,
-    StorageWarningLevel::Unknown => StorageHealthStatus::Unknown,
-  };
-
-  (health_status, level, reasons)
-}
-
-fn promote_level(current: &mut StorageWarningLevel, next: StorageWarningLevel) {
-  let current_rank = warning_rank(current);
-  let next_rank = warning_rank(&next);
-  if next_rank > current_rank {
-    *current = next;
-  }
-}
-
-fn warning_rank(level: &StorageWarningLevel) -> u8 {
-  match level {
-    StorageWarningLevel::None => 0,
-    StorageWarningLevel::Unknown => 1,
-    StorageWarningLevel::Warning => 2,
-    StorageWarningLevel::Critical => 3,
-  }
+  let level = worst_level(base, reasons.iter().copied());
+  let texts = reasons.iter().map(ToString::to_string).collect();
+  (level.clone().into(), level, texts)
 }
 
 fn local_date_string() -> String {
@@ -681,6 +625,13 @@ mod tests {
     assert_eq!(record.percentage_used, Some(101.0));
     assert_eq!(record.available_spare_percent, Some(5.0));
     assert_eq!(record.media_errors, Some(1));
-    assert!(!record.warning_reasons.is_empty());
+    assert_eq!(
+      record.warning_reasons,
+      [
+        "NVMe percentage used is critical (101%)",
+        "Available spare is critical (5%)",
+        "NVMe media errors are present",
+      ]
+    );
   }
 }
