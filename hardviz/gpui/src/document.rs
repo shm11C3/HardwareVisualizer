@@ -84,3 +84,19 @@ fn fields(values: &impl Serialize) -> Result<Map<String, Value>, String> {
     Err(error) => Err(error.to_string()),
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Such as a file on a share that is away. Taken for empty, it would lose
+  /// everything on the next change.
+  #[test]
+  fn only_a_missing_file_is_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    let missing = folder.path().join("settings.json");
+    assert_eq!(read(&missing), Ok(Map::new()));
+    // A folder exists and cannot be read as a file.
+    assert!(read::<Map<String, Value>>(folder.path()).is_err());
+  }
+}
