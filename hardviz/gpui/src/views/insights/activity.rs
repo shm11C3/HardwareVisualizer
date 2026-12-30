@@ -66,6 +66,7 @@ impl Activity {
 /// The graphs of the machine during one activity, below its card.
 struct Graphs {
   of: Key,
+  gpu: Option<String>,
   history: Loadable<History>,
   reading: Option<Task<()>>,
   hover: Option<usize>,
@@ -108,6 +109,7 @@ impl ActivityView {
     if self.graphs.take_if(|graphs| graphs.of == of).is_none() {
       self.graphs = Some(Graphs {
         of,
+        gpu: None,
         history: Loadable::Loading,
         reading: None,
         hover: None,
@@ -117,7 +119,8 @@ impl ActivityView {
     cx.notify();
   }
 
-  /// What was read before stays on screen until the new values are there.
+  /// What was read before stays on screen until the new values are there, but never
+  /// under the name of another GPU.
   fn read_graphs(&mut self, cx: &mut Context<Self>) {
     let (Some(graphs), Some(activity)) = (&mut self.graphs, self.activity.ready()) else {
       return;
@@ -126,7 +129,12 @@ impl ActivityView {
       return;
     };
     let range = activity::graph_range(period, Utc::now());
-    let fetch = Backend::get(cx).history(range, activity.gpu(cx));
+    let gpu = activity.gpu(cx);
+    if graphs.gpu != gpu {
+      graphs.gpu = gpu.clone();
+      graphs.history = Loadable::Loading;
+    }
+    let fetch = Backend::get(cx).history(range, gpu);
     graphs.reading = Some(cx.spawn(async move |this, cx| {
       let result = fetch.settle().await;
       let _ = this.update(cx, |this, cx| {
@@ -711,6 +719,12 @@ fn usage(name: Text, hue: u32, usage: MetricSummary, cx: &App) -> Div {
 
 impl Render for ActivityView {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // Windows does not report the pointer leaving the window as a move.
+    if let Some(graphs) = &mut self.graphs
+      && !window.is_window_hovered()
+    {
+      graphs.hover = None;
+    }
     let width = content_width(window, cx);
     column(self.parts(width, cx))
   }
