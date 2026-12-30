@@ -11,7 +11,7 @@ mod shell;
 mod specifications;
 mod window;
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::{
   KeyDownEvent, KeyUpEvent, Keystroke, Pixels, Size, TestAppContext, VisualTestContext,
@@ -22,6 +22,7 @@ use tokio::{
   runtime::{Builder, Runtime},
   sync::mpsc::unbounded_channel,
   task::yield_now,
+  time::sleep,
 };
 
 use crate::{
@@ -147,6 +148,12 @@ impl Interface {
 
   pub fn settle(&mut self) {
     settle(&self.runtime, &self.window);
+  }
+
+  /// Lets work that takes a while go on, such as one that the demo imitates.
+  fn wait(&mut self, time: Duration) {
+    self.runtime.block_on(async { sleep(time).await });
+    self.settle();
   }
 
   pub fn is_open(&self) -> bool {

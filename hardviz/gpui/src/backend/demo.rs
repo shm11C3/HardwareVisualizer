@@ -10,8 +10,12 @@ use chrono::{Local, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
+  external_component_setup::{
+    ExternalComponentSetupStatus, ExternalComponentSetupSupport, ModuleFileCondition,
+    RuntimeInstallState, setup_plan,
+  },
   models::{
-    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorChannel,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalComponent, ExternalSensorChannel,
     ExternalSensorChannelRole, ExternalSensorDevice, ExternalSensorDeviceAvailability,
     ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration,
     ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
@@ -25,6 +29,7 @@ use hardviz_core::{
       StorageWarningLevel,
     },
   },
+  platform::traits::ElevationAvailability,
   providers::switchbot_meter::DiscoveredSensor,
   utils::formatter::SizeUnit,
 };
@@ -35,7 +40,7 @@ use hardviz_persistence::{
 };
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors, StorageHealth,
 };
 use crate::{
   hardware_changes::HardwareChanges,
@@ -49,6 +54,32 @@ const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";
 const INTEGRATED_GPU_NAME: &str = "AMD Radeon Graphics";
 const GPU_MEMORY_GIB: f32 = 12.;
 const GIB: u64 = 1024 * 1024 * 1024;
+
+/// PawnIO is missing at first, so that its setup can be seen.
+pub fn sensors(is_installed: bool) -> Sensors {
+  let plan = setup_plan(ExternalComponent::Pawnio).expect("PawnIO has a setup");
+  let mut pawnio = ExternalComponentSetupStatus::unsupported_platform(plan);
+  pawnio.support = ExternalComponentSetupSupport::Supported;
+  if is_installed {
+    pawnio.runtime = RuntimeInstallState::Installed {
+      version: Some(pawnio.pinned_runtime_version.clone()),
+      install_location: None,
+    };
+    for file in &mut pawnio.module_files {
+      file.condition = ModuleFileCondition::Current;
+    }
+  }
+  Sensors {
+    has_service: true,
+    pawnio,
+    elevation: ElevationAvailability::Available,
+  }
+}
+
+/// As long as it takes to see that something happens.
+pub async fn set_up_pawnio() {
+  tokio::time::sleep(Duration::from_secs(3)).await;
+}
 
 pub fn room_sensors() -> Vec<DiscoveredSensor> {
   [("a4c138d1f27e", 23.8, 46.), ("d051fa0f2cd0", 25.2, 41.)]

@@ -102,6 +102,19 @@ fn history_is_kept_for_a_chosen_period_or_for_ever(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.get("Button", "Check again");
+  app.activate("Button", "Install PawnIO");
+  assert_eq!(app.find("Button", "Install PawnIO"), None);
+  assert_eq!(app.find("Button", "Restart the app"), None);
+  app.wait(Duration::from_secs(3));
+  app.get("Button", "Restart the app");
+  assert_eq!(app.find("Button", "Install PawnIO"), None);
+}
+
+#[gpui::test]
 fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   let chosen =

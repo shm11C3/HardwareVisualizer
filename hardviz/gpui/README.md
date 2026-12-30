@@ -107,6 +107,9 @@ with an exit code.
 | `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
 
+"Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
+installed under Program Files.
+
 ## Screens
 
 | Screen                | What it covers                                                                                                                         |
