@@ -22,12 +22,17 @@ use crate::{
   },
 };
 
-const FAN_COLORS: [u32; 5] = [
+/// One for each fan of a well-equipped computer. A tenth fan starts over.
+const FAN_COLORS: [u32; 9] = [
   metric::NETWORK,
   metric::MOTHERBOARD,
   metric::ANE,
   metric::PACKAGE,
   metric::MEMORY,
+  0x5b5fe0ff, // Indigo
+  0xa3b818ff, // Lime
+  0x7c8aa0ff, // Gray
+  0x9a5b3cff, // Brown
 ];
 
 /// One chart, above the others on the same times.
@@ -509,6 +514,14 @@ mod tests {
     let changed = timeline.position(last).unwrap();
     assert!(!has_value(&baselines[..=changed]));
     assert!(baselines[changed + 1..].iter().all(|b| *b == Some(40.2)));
+  }
+
+  #[test]
+  fn no_two_of_nine_fans_share_a_color() {
+    let mut colors = FAN_COLORS.to_vec();
+    colors.sort_unstable();
+    colors.dedup();
+    assert_eq!(colors.len(), 9);
   }
 
   #[test]
