@@ -459,7 +459,7 @@ fn the_compatibility_report_opens_and_a_demo_cannot_post_it(cx: &mut TestAppCont
   assert!(app.get("Button", "Save Markdown…").is_enabled());
 
   let folder = tempdir().unwrap();
-  let mut save = |app: &mut Interface, file: &str| {
+  let save = |app: &mut Interface, file: &str| {
     app.activate("Button", "Save Markdown…");
     let file = folder.path().join(file);
     let choose = |_: &Path| Some(file);
