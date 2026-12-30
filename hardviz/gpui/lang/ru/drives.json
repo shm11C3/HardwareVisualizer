@@ -1,0 +1,15 @@
+{
+  "driveSmartFailed": "Накопитель сообщает о неисправности (SMART)",
+  "driveTemperatureCritical": "Критическая температура ({{temperature}})",
+  "driveTemperatureElevated": "Высокая температура ({{temperature}})",
+  "driveWearCritical": "Критический износ накопителя ({{percent}}%)",
+  "driveWearHigh": "Высокий износ накопителя ({{percent}}%)",
+  "driveSpareCritical": "Критически мало резерва ({{percent}}%)",
+  "driveSpareLow": "Мало резерва ({{percent}}%)",
+  "driveReallocatedSectors": "Есть переназначенные секторы",
+  "drivePendingSectors": "Есть нестабильные секторы",
+  "driveUncorrectableSectors": "Есть неисправимые секторы",
+  "driveMediaErrors": "Есть ошибки носителя",
+  "driveReadLive": "Текущее значение: {{time}}",
+  "driveReadRecorded": "Запись: {{time}}"
+}

@@ -9,7 +9,7 @@ use gpui::{
   Anchor, AnyElement, App, Context, Div, FontWeight, ParentElement, Role, SharedString,
   Stateful, Styled, div, prelude::*, px,
 };
-use gpui_component::{button::Button, scroll::ScrollableElement};
+use gpui_component::button::Button;
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 
 use super::{Activity, ActivityView, clock_span, notes};
@@ -21,7 +21,9 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{card, choice_menu, expander, note, numeric, reading_cell, sorted_header},
+    parts::{
+      card, choice_menu, expander, note, numeric, reading_cell, sideways, sorted_header,
+    },
   },
 };
 
@@ -534,20 +536,9 @@ impl ActivityView {
     }
     // Below the width of the table the rest is reached sideways, so that no name and
     // no reading is cut off.
-    card(cx).text_size(px(13.)).child(
-      // The scrollbar is outside of what scrolls, or it would move along.
-      div()
-        .relative()
-        .child(
-          div()
-            .id("comparison")
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&self.table_scroll)
-            .child(table),
-        )
-        .horizontal_scrollbar(&self.table_scroll),
-    )
+    card(cx)
+      .text_size(px(13.))
+      .child(sideways("comparison", &self.table_scroll, table))
   }
 
   fn comparison_header(&self, columns: &[Column], cx: &mut Context<Self>) -> Div {

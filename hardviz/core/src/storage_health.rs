@@ -1,14 +1,224 @@
-//! Storage Health device and volume identity, and SMART attribute values.
+//! Storage Health device and volume identity, SMART attribute values, and the
+//! reasons a drive is not in a good state.
 //!
 //! Shared by Live Storage Health collection and the daily Storage Health
 //! Record worker, so both key a device by the same identity and read a
 //! SMART signal the same way.
 
+use std::{fmt, str::FromStr};
+
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::models::hardware::{SmartAttribute, SmartDiskInfo, VolumeCapacity};
+use crate::models::hardware::{
+  SmartAttribute, SmartDiskInfo, StorageHealthStatus, StorageWarningLevel, VolumeCapacity,
+};
 use crate::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
+
+const TEMPERATURE_WARNING_CELSIUS: f32 = 55.0;
+const TEMPERATURE_CRITICAL_CELSIUS: f32 = 70.0;
+const PERCENTAGE_USED_WARNING: f32 = 80.0;
+const PERCENTAGE_USED_CRITICAL: f32 = 100.0;
+const AVAILABLE_SPARE_WARNING_PERCENT: f32 = 20.0;
+const AVAILABLE_SPARE_CRITICAL_PERCENT: f32 = 10.0;
+
+/// Why a drive is not in a good state.
+///
+/// A Storage Health Record stores its reasons as the text of [`fmt::Display`],
+/// and [`FromStr`] reads that text back, so that a display can say a reason in
+/// the user's language and temperature unit. The texts are a storage format:
+/// changing one makes the records written before unreadable, and 1.x shows them
+/// as they are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StorageWarningReason {
+  SmartFailed,
+  /// In degrees Celsius.
+  TemperatureCritical(f32),
+  TemperatureElevated(f32),
+  /// In percent, as the ones below.
+  WearCritical(f32),
+  WearHigh(f32),
+  SpareCritical(f32),
+  SpareLow(f32),
+  ReallocatedSectors,
+  PendingSectors,
+  UncorrectableSectors,
+  MediaErrors,
+}
+
+type WithValue = fn(f32) -> StorageWarningReason;
+
+impl StorageWarningReason {
+  const PLAIN: [(&str, Self); 5] = [
+    ("SMART overall health check failed", Self::SmartFailed),
+    ("Reallocated sectors are present", Self::ReallocatedSectors),
+    ("Current pending sectors are present", Self::PendingSectors),
+    (
+      "Offline uncorrectable sectors are present",
+      Self::UncorrectableSectors,
+    ),
+    ("NVMe media errors are present", Self::MediaErrors),
+  ];
+  /// What is before the value and after it.
+  const WITH_VALUE: [(&str, &str, WithValue); 6] = [
+    (
+      "Temperature is critical (",
+      "°C)",
+      Self::TemperatureCritical,
+    ),
+    (
+      "Temperature is elevated (",
+      "°C)",
+      Self::TemperatureElevated,
+    ),
+    (
+      "NVMe percentage used is critical (",
+      "%)",
+      Self::WearCritical,
+    ),
+    ("NVMe percentage used is high (", "%)", Self::WearHigh),
+    ("Available spare is critical (", "%)", Self::SpareCritical),
+    ("Available spare is low (", "%)", Self::SpareLow),
+  ];
+
+  pub fn of_temperature(celsius: f32) -> Option<Self> {
+    if celsius >= TEMPERATURE_CRITICAL_CELSIUS {
+      Some(Self::TemperatureCritical(celsius))
+    } else if celsius >= TEMPERATURE_WARNING_CELSIUS {
+      Some(Self::TemperatureElevated(celsius))
+    } else {
+      None
+    }
+  }
+
+  pub fn of_percentage_used(percent: f32) -> Option<Self> {
+    if percent >= PERCENTAGE_USED_CRITICAL {
+      Some(Self::WearCritical(percent))
+    } else if percent >= PERCENTAGE_USED_WARNING {
+      Some(Self::WearHigh(percent))
+    } else {
+      None
+    }
+  }
+
+  pub fn of_available_spare(percent: f32) -> Option<Self> {
+    if percent <= AVAILABLE_SPARE_CRITICAL_PERCENT {
+      Some(Self::SpareCritical(percent))
+    } else if percent <= AVAILABLE_SPARE_WARNING_PERCENT {
+      Some(Self::SpareLow(percent))
+    } else {
+      None
+    }
+  }
+
+  pub fn is_temperature(self) -> bool {
+    matches!(
+      self,
+      Self::TemperatureCritical(_) | Self::TemperatureElevated(_)
+    )
+  }
+
+  pub fn level(self) -> StorageWarningLevel {
+    match self {
+      Self::SmartFailed
+      | Self::TemperatureCritical(_)
+      | Self::WearCritical(_)
+      | Self::SpareCritical(_)
+      | Self::PendingSectors
+      | Self::UncorrectableSectors
+      | Self::MediaErrors => StorageWarningLevel::Critical,
+      Self::TemperatureElevated(_)
+      | Self::WearHigh(_)
+      | Self::SpareLow(_)
+      | Self::ReallocatedSectors => StorageWarningLevel::Warning,
+    }
+  }
+
+  fn value(self) -> Option<f32> {
+    match self {
+      Self::TemperatureCritical(value)
+      | Self::TemperatureElevated(value)
+      | Self::WearCritical(value)
+      | Self::WearHigh(value)
+      | Self::SpareCritical(value)
+      | Self::SpareLow(value) => Some(value),
+      Self::SmartFailed
+      | Self::ReallocatedSectors
+      | Self::PendingSectors
+      | Self::UncorrectableSectors
+      | Self::MediaErrors => None,
+    }
+  }
+}
+
+impl fmt::Display for StorageWarningReason {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if let Some((text, _)) = Self::PLAIN.iter().find(|(_, reason)| reason == self) {
+      return f.write_str(text);
+    }
+    let value = self.value().unwrap_or_default();
+    let mut texts = Self::WITH_VALUE.iter();
+    match texts.find(|(_, _, reason)| reason(value) == *self) {
+      Some((before, after, _)) => write!(f, "{before}{value:.0}{after}"),
+      None => Err(fmt::Error),
+    }
+  }
+}
+
+/// The text is not one that [`StorageWarningReason`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownStorageWarning;
+
+impl FromStr for StorageWarningReason {
+  type Err = UnknownStorageWarning;
+
+  fn from_str(text: &str) -> Result<Self, Self::Err> {
+    let plain = Self::PLAIN.iter().find(|(known, _)| *known == text);
+    plain
+      .map(|(_, reason)| *reason)
+      .or_else(|| {
+        Self::WITH_VALUE.iter().find_map(|(before, after, reason)| {
+          let value = text.strip_prefix(before)?.strip_suffix(after)?;
+          value.parse().ok().map(*reason)
+        })
+      })
+      .ok_or(UnknownStorageWarning)
+  }
+}
+
+/// The worst of `base` and the levels of `reasons`.
+pub fn worst_level(
+  base: StorageWarningLevel,
+  reasons: impl IntoIterator<Item = StorageWarningReason>,
+) -> StorageWarningLevel {
+  let rank = |level: &StorageWarningLevel| match level {
+    StorageWarningLevel::None => 0,
+    StorageWarningLevel::Unknown => 1,
+    StorageWarningLevel::Warning => 2,
+    StorageWarningLevel::Critical => 3,
+  };
+  reasons
+    .into_iter()
+    .map(StorageWarningReason::level)
+    .fold(base, |worst, level| {
+      if rank(&level) > rank(&worst) {
+        level
+      } else {
+        worst
+      }
+    })
+}
+
+impl From<StorageWarningLevel> for StorageHealthStatus {
+  fn from(level: StorageWarningLevel) -> Self {
+    match level {
+      StorageWarningLevel::None => Self::Good,
+      StorageWarningLevel::Warning => Self::Warning,
+      StorageWarningLevel::Critical => Self::Critical,
+      StorageWarningLevel::Unknown => Self::Unknown,
+    }
+  }
+}
 
 /// The Storage Health device identity: `storage:hmac-sha256:v1:<64 hex>`,
 /// keyed by the user's own identity hash key so a serial number never reaches
@@ -196,6 +406,91 @@ mod tests {
       total_bytes,
       used_bytes: 1_000,
     }
+  }
+
+  /// Records written since 1.x hold these texts, so they must not change.
+  #[test]
+  fn stored_warning_texts_are_read_back() {
+    use StorageWarningReason as Reason;
+    let stored = [
+      ("SMART overall health check failed", Reason::SmartFailed),
+      (
+        "Temperature is critical (72°C)",
+        Reason::TemperatureCritical(72.),
+      ),
+      (
+        "Temperature is elevated (58°C)",
+        Reason::TemperatureElevated(58.),
+      ),
+      (
+        "NVMe percentage used is critical (101%)",
+        Reason::WearCritical(101.),
+      ),
+      ("NVMe percentage used is high (83%)", Reason::WearHigh(83.)),
+      (
+        "Available spare is critical (5%)",
+        Reason::SpareCritical(5.),
+      ),
+      ("Available spare is low (20%)", Reason::SpareLow(20.)),
+      (
+        "Reallocated sectors are present",
+        Reason::ReallocatedSectors,
+      ),
+      (
+        "Current pending sectors are present",
+        Reason::PendingSectors,
+      ),
+      (
+        "Offline uncorrectable sectors are present",
+        Reason::UncorrectableSectors,
+      ),
+      ("NVMe media errors are present", Reason::MediaErrors),
+    ];
+    for (text, reason) in stored {
+      assert_eq!(text.parse(), Ok(reason));
+      assert_eq!(reason.to_string(), text);
+    }
+    for unknown in ["", "Temperature is critical (hot°C)", "Something new"] {
+      assert_eq!(unknown.parse::<Reason>(), Err(UnknownStorageWarning));
+    }
+  }
+
+  #[test]
+  fn warnings_start_at_their_thresholds() {
+    use StorageWarningReason as Reason;
+    assert_eq!(Reason::of_temperature(54.), None);
+    assert_eq!(
+      Reason::of_temperature(55.),
+      Some(Reason::TemperatureElevated(55.))
+    );
+    assert_eq!(
+      Reason::of_temperature(70.),
+      Some(Reason::TemperatureCritical(70.))
+    );
+    assert_eq!(Reason::of_percentage_used(79.), None);
+    assert_eq!(Reason::of_percentage_used(80.), Some(Reason::WearHigh(80.)));
+    assert_eq!(
+      Reason::of_percentage_used(100.),
+      Some(Reason::WearCritical(100.))
+    );
+    assert_eq!(Reason::of_available_spare(21.), None);
+    assert_eq!(Reason::of_available_spare(20.), Some(Reason::SpareLow(20.)));
+    assert_eq!(
+      Reason::of_available_spare(10.),
+      Some(Reason::SpareCritical(10.))
+    );
+  }
+
+  #[test]
+  fn the_worst_level_wins_and_an_unknown_state_is_not_good() {
+    use StorageWarningLevel as Level;
+    let high = StorageWarningReason::WearHigh(83.);
+    let failed = StorageWarningReason::SmartFailed;
+    assert_eq!(worst_level(Level::None, []), Level::None);
+    assert_eq!(worst_level(Level::Unknown, []), Level::Unknown);
+    assert_eq!(worst_level(Level::Unknown, [high]), Level::Warning);
+    assert_eq!(worst_level(Level::None, [failed, high]), Level::Critical);
+    assert_eq!(worst_level(Level::Critical, [high]), Level::Critical);
   }
 
   #[test]

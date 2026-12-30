@@ -1,5 +1,6 @@
 //! The screens.
 
+mod drive_warning;
 mod gpu_clocks;
 pub mod insights;
 mod live_graph;

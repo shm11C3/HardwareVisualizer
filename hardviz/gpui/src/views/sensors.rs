@@ -15,7 +15,8 @@ use gpui_component::{
 use hardviz_core::models::{
   CpuTemperatureNotAnswered, ExternalSensorDeviceCollection,
   ExternalSensorDeviceEnumeration, FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed,
-  MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
+  MotherboardNotAnswered, MotherboardSensorBlocker, ProviderAttemptOutcome,
+  SensorSupport,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +40,7 @@ use crate::{
 
 const CPU_INTERVAL: Duration = Duration::from_secs(3);
 const DEVICE_INTERVAL: Duration = Duration::from_secs(2);
+const BLOCKER_INTERVAL: Duration = Duration::from_secs(10);
 const ROW_WIDTH: f32 = 250.;
 /// Core and CCD names are short and there are many of them.
 const CORE_WIDTH: f32 = 170.;
@@ -87,10 +89,14 @@ pub struct Sensors {
   /// `None` until the first answer.
   devices: Option<ExternalSensorDeviceCollection>,
   device_poll: Option<Task<()>>,
+  /// The program that keeps the motherboard sensors locked, if any.
+  blocker: Option<MotherboardSensorBlocker>,
+  blocker_poll: Option<Task<()>>,
 }
 
 impl Sensors {
-  pub fn new(live: Entity<Live>) -> Self {
+  pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
+    cx.observe(&live, |this, _, cx| this.sync(cx)).detach();
     Self {
       live,
       width: 0.,
@@ -100,6 +106,8 @@ impl Sensors {
       cpu_poll: None,
       devices: None,
       device_poll: None,
+      blocker: None,
+      blocker_poll: None,
     }
   }
 
@@ -140,6 +148,19 @@ impl Sensors {
         cx,
       ));
     }
+    let snapshot = self.live.read(cx).latest.as_deref();
+    let is_access_failed = snapshot.is_some_and(is_motherboard_access_failed);
+    if !self.is_visible || Group::Motherboard.is_folded(cx) || !is_access_failed {
+      self.blocker_poll = None;
+      self.blocker = None;
+    } else if self.blocker_poll.is_none() {
+      self.blocker_poll = Some(Self::poll(
+        BLOCKER_INTERVAL,
+        Backend::motherboard_sensor_blocker,
+        Self::apply_blocker,
+        cx,
+      ));
+    }
   }
 
   fn poll<T: 'static>(
@@ -158,6 +179,26 @@ impl Sensors {
         cx.background_executor().timer(interval).await;
       }
     })
+  }
+
+  fn apply_blocker(
+    &mut self,
+    result: Result<Option<MotherboardSensorBlocker>, String>,
+    cx: &mut Context<Self>,
+  ) {
+    let blocker = result.unwrap_or_else(|error| {
+      tracing::warn!(%error, "the blocker of the motherboard sensors is unknown");
+      None
+    });
+    if self.blocker == blocker {
+      return;
+    }
+    if let Some(blocker) = &blocker {
+      let program = blocker.program.as_deref().unwrap_or("unknown");
+      tracing::warn!(program, "another program blocks the motherboard sensors");
+    }
+    self.blocker = blocker;
+    cx.notify();
   }
 
   fn apply_devices(
@@ -335,6 +376,14 @@ impl Sensors {
             .map(|fan| (fan.name.clone().into(), fan_speed(fan, cx))),
         )
         .collect();
+      if let Some(blocker) = &self.blocker {
+        let blocked = note(blocked_note(blocker, cx), cx);
+        return vec![
+          blocked
+            .debug_selector(|| "motherboard-sensors-blocked".into())
+            .into_any_element(),
+        ];
+      }
       let missing = missing_motherboard_reason(snapshot)
         .or_else(|| readings.is_empty().then_some(Text::NoMotherboardSensors))
         .map(|reason| missing_note("set-up-motherboard-sensors", reason, cx));
@@ -448,6 +497,23 @@ fn missing_motherboard_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
   }
 }
 
+/// Only then can a program that holds the lock be the reason.
+fn is_motherboard_access_failed(snapshot: &MetricsSnapshot) -> bool {
+  matches!(
+    snapshot.optional_sensor_providers.motherboard_sensors,
+    Some(ProviderAttemptOutcome::NotAnswered(
+      MotherboardNotAnswered::AccessFailed
+    ))
+  )
+}
+
+fn blocked_note(blocker: &MotherboardSensorBlocker, cx: &App) -> SharedString {
+  match &blocker.program {
+    Some(program) => message::motherboard_sensors_blocked_by(cx, program).into(),
+    None => t(cx, Text::MotherboardSensorsBlocked).into(),
+  }
+}
+
 impl Render for Sensors {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let panel = card(cx)
@@ -484,7 +550,7 @@ mod tests {
   fn sensors(cx: &mut TestAppContext) -> Entity<Sensors> {
     launch(Settings::in_memory(), None, false, cx);
     let live = cx.new(|cx| Live::new(EventBus::new().subscribe(), cx));
-    cx.new(|_| Sensors::new(live))
+    cx.new(|cx| Sensors::new(live, cx))
   }
 
   /// A machine without such sensors gets no empty group, but a reason why there is
