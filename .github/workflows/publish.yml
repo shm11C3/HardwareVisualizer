@@ -38,6 +38,12 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Refuse to sign what is not on main
+        if: inputs.sign && github.ref != 'refs/heads/main'
+        run: |
+          echo "Only main is signed by hand. Start it there, or without sign." >&2
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
