@@ -31,8 +31,8 @@ Memory Count: 2/4
 Memory Clock: 6000 MHz
 
 Storage
-C:\\ (564 / 953 GB), NTFS, SSD
-D:\\ (1648 / 1863 GB), NTFS, SSD
+C:\\ (564 / 953 GB, 388 GB free), NTFS, SSD
+D:\\ (1648 / 1863 GB, 215 GB free), NTFS, SSD
 
 Storage Health
 Example SSD 2TB (NVMe): Warning, Recorded TODAY, Temp (recorded): 41°C, Wear: 83%, Spare: 100%, \
@@ -42,7 +42,6 @@ Motherboard
 Manufacturer: Example Boards
 Product: B850 DEMO
 Version: 1.0
-Serial Number: DEMO-0000
 BIOS Vendor: Example BIOS
 BIOS Version: 2.10
 BIOS Release Date: 2026-09-01
@@ -52,13 +51,78 @@ Operating system: Windows 11 Pro
 Version: 11 (26200)
 Architecture: x86_64
 
-Network: 2.5GbE Controller 192.0.2.10
-Link speed: 2.5 Gb/s
-MAC Address: 02:00:00:00:00:01
-Subnet Mask: 255.255.255.0
-Gateway: 192.0.2.1
-IPv6: 2001:db8::10
-fe80::10";
+Network: 2.5GbE Controller
+Link speed: 2.5 Gb/s";
+
+/// What is copied only when the user asks for it.
+const IDENTIFIERS: [&str; 8] = [
+  "Serial Number: DEMO-0000",
+  "Network: 2.5GbE Controller 192.0.2.10",
+  "MAC Address: 02:00:00:00:00:01",
+  "Subnet Mask: 255.255.255.0",
+  "Gateway: 192.0.2.1",
+  "IPv6: 2001:db8::10",
+  "fe80::10",
+  "IPv6 Gateway: 2001:db8::1",
+];
+
+fn copied(app: &mut Interface) -> String {
+  app.activate("Button", "Copy specs");
+  let item = app.window.read_from_clipboard();
+  let text = item.and_then(|item| item.text());
+  app.window.executor().advance_clock(Duration::from_secs(3));
+  app.settle();
+  text.unwrap()
+}
+
+#[gpui::test]
+fn identifiers_are_copied_only_when_asked_for(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  let text = copied(&mut app);
+  for identifier in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
+    assert!(!text.contains(identifier), "{identifier}");
+  }
+  app.activate("CheckBox", "Include serial number and addresses");
+  let text = copied(&mut app);
+  for line in IDENTIFIERS {
+    assert!(text.lines().any(|copied| copied == line), "{line}");
+  }
+}
+
+#[gpui::test]
+fn the_memory_modules_are_read_when_asked_for(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  let button = app.find("Button", "Refresh memory details");
+  // Only Linux reads the temperature of a module.
+  assert_eq!(button.is_some(), cfg!(target_os = "linux"));
+  if button.is_none() {
+    return;
+  }
+  app.activate("Button", "Refresh memory details");
+  let text = copied(&mut app);
+  let line = "DIMM temperature at last read: 41°C (DIMM_A2)";
+  assert!(text.lines().any(|copied| copied == line));
+}
+
+#[gpui::test]
+fn drives_are_looked_for_again_and_their_health_is_read(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  let backend = app.window.read(Backend::get);
+  let reads = |read: &str| {
+    let reads = backend.reads.lock().unwrap();
+    reads.iter().filter(|name| name.contains(read)).count()
+  };
+  let (health, volumes) = (reads("storage_health"), reads("machine::storage()"));
+  assert_eq!(reads("refresh_drives"), 0);
+  app.activate("Button", "Re-detect storage devices");
+  assert_eq!(reads("refresh_drives"), 1);
+  assert_eq!(reads("storage_health"), health + 1);
+  assert_eq!(reads("machine::storage()"), volumes + 1);
+  assert!(app.get("Button", "Re-detect storage devices").is_enabled());
+}
 
 #[gpui::test]
 fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppContext) {
@@ -78,7 +142,13 @@ fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppCont
   // Only Windows reports a base clock.
   let is_expected =
     |line: &&str| cfg!(windows) || !line.starts_with("Default Clock Speed");
-  let expected: Vec<_> = SPECS.lines().filter(is_expected).collect();
+  // Only there is the first size a part of the system memory.
+  let specs = if cfg!(windows) {
+    SPECS.to_owned()
+  } else {
+    SPECS.replace("Memory Size (Shared)", "Memory Size")
+  };
+  let expected: Vec<_> = specs.lines().filter(is_expected).collect();
   assert_eq!(lines, expected);
   app.get("Button", "Copied");
   app.window.executor().advance_clock(Duration::from_secs(3));

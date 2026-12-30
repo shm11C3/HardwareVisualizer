@@ -26,9 +26,10 @@ use hardviz_core::{
     MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
     SensorSupport, SensorTemperature,
     hardware::{
-      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, SmartHealthStatus, StorageHealthDeviceHistory, StorageHealthRecord,
-      StorageHealthStatus, StorageInfo, StorageWarningLevel,
+      CpuInfo, DimmTemperature, GraphicInfo, LiveStorageHealth, MemoryDetails,
+      MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, SmartHealthStatus,
+      StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+      StorageWarningLevel,
     },
   },
   platform::traits::ElevationAvailability,
@@ -68,7 +69,7 @@ use hardviz_persistence::{
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
-  StorageHealth,
+  StorageCheck, StorageHealth,
 };
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
@@ -471,6 +472,16 @@ pub fn memory() -> MemoryInfo {
   }
 }
 
+pub fn memory_details() -> MemoryDetails {
+  MemoryDetails {
+    memory: memory(),
+    dimm_temperature: DimmTemperature::Available {
+      locator: "DIMM_A2".into(),
+      temperature_celsius: 41.,
+    },
+  }
+}
+
 pub fn gpus() -> Vec<GraphicInfo> {
   let gpu = |name: &str, vendor: &str, dedicated: u32| GraphicInfo {
     id: name.into(),
@@ -602,9 +613,15 @@ pub fn storage_health() -> StorageHealth {
     power_cycle_count: Some(820),
     collected_at,
   };
+  let read = [&worn, &good].map(|record| record.device_id.clone());
   StorageHealth {
     records: vec![worn, good],
     live: vec![live],
+    check: StorageCheck::Done {
+      smartctl: None,
+      read: read.into(),
+      unread: Vec::new(),
+    },
   }
 }
 

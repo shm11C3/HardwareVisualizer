@@ -20,8 +20,7 @@ use crate::live::Inventory;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Evidence {
   pub has_thermal_zones: bool,
-  /// Why smartctl last failed to answer since the app started. A later check that
-  /// works does not clear it.
+  /// Why smartctl did not answer in the last check of the drives.
   pub smartctl: Option<ExternalComponentReasonKind>,
   pub has_room_sensor: bool,
   pub devices: DeviceEvidence,

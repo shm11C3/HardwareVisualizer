@@ -564,11 +564,11 @@ pub fn build_producer_resumers(
           );
           let runtime = runtime.clone();
           Some(Box::new(move || {
-            let sink: hardviz_persistence::ExternalComponentGuidanceSink =
-              std::sync::Arc::new(move |candidates| {
-                guidance_state.record_candidates(candidates);
+            let sink: hardviz_persistence::StorageHealthCheckSink =
+              std::sync::Arc::new(move |check| {
+                guidance_state.record_candidates(check.guidance_candidates.clone());
               });
-            StorageHealthController::setup_with_guidance_sink(
+            StorageHealthController::setup_with_check_sink(
               runtime,
               retention_days,
               identity_hash_key,
