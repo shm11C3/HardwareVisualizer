@@ -152,6 +152,26 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
   create().await.unwrap();
   assert_eq!(state(&paths), AuthorityState::NativeSelected);
 
+  // --- When the last file cannot move, the others are put back. ---
+  let stuck = tempfile::tempdir().unwrap();
+  let mut blocked = AuthorityPaths::in_directory(stuck.path(), "hv.db", "hv-data.duckdb");
+  // A folder cannot take the place of the file with its name that moved before it.
+  blocked.marker = stuck.path().join("marker").join("hv.db");
+  std::fs::create_dir_all(&blocked.marker).unwrap();
+  std::fs::write(&blocked.source_database, "source").unwrap();
+  std::fs::write(&blocked.native_database, "damaged").unwrap();
+  std::fs::create_dir(stuck.path().join(".hardwarevisualizer-duckdb-fresh-1")).unwrap();
+  let before = names(stuck.path());
+  for refused in [
+    set_history_aside(&blocked, time).await.map(drop),
+    restore_unopenable(&blocked, &backup, time).await.map(drop),
+  ] {
+    assert!(matches!(refused, Err(BackupError::File(_))), "{refused:?}");
+    assert_eq!(names(stuck.path()), before);
+    assert_eq!(std::fs::read(&blocked.source_database).unwrap(), b"source");
+    assert_eq!(std::fs::read(&blocked.native_database).unwrap(), b"damaged");
+  }
+
   // --- A backup takes the place of a damaged history. ---
   std::fs::write(&paths.native_database, "damaged again").unwrap();
   let broken = names(data.path());

@@ -143,6 +143,7 @@ pub async fn restore_backup(
 /// Move the files of a history that cannot be opened into a folder beside them and
 /// return it, so that the app can start with an empty history. Nothing is deleted:
 /// the files keep their names and work again when they are moved back.
+/// When one of them cannot be moved, the others are put back.
 ///
 /// Call it only after opening has failed and the user has confirmed, and before
 /// anything opens the database. A history that is open or can be opened is refused,

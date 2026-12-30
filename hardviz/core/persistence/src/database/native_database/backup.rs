@@ -518,26 +518,104 @@ pub(crate) fn set_aside(
   if can_be_opened(paths) {
     return Err(BackupError::HistoryUsable);
   }
-  move_aside(paths, at)
+  Ok(move_aside(paths, at)?.folder)
 }
 
-fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<PathBuf, BackupError> {
+/// The files that have moved into `folder`, each with the path it came from.
+struct Aside {
+  folder: PathBuf,
+  moved: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Aside {
+  fn take(&mut self, file: &Path) -> io::Result<()> {
+    let Some(name) = file.file_name() else {
+      return Ok(());
+    };
+    let to = self.folder.join(name);
+    match fs::rename(file, &to) {
+      Ok(()) => self.moved.push((file.to_owned(), to)),
+      Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+      Err(error) => return Err(error),
+    }
+    Ok(())
+  }
+
+  /// Makes the moves so far survive a power loss.
+  fn sync(&self) -> Result<(), BackupError> {
+    for folder in self.folder.ancestors().take(2) {
+      sync_directory(folder).map_err(|error| BackupError::Database(error.into()))?;
+    }
+    Ok(())
+  }
+
+  /// Puts everything back, the marker first, so that an error means that nothing
+  /// has changed and a retry finds the whole history.
+  fn undo(self) {
+    let mut failed = None;
+    for (from, to) in self.moved.iter().rev() {
+      if let Err(error) = fs::rename(to, from) {
+        failed.get_or_insert(error.to_string());
+      }
+    }
+    if let Err(error) = self.sync() {
+      failed.get_or_insert(error.to_string());
+    }
+    // Only succeeds once the folder is empty.
+    if let Err(error) = fs::remove_dir(&self.folder) {
+      failed.get_or_insert(error.to_string());
+    }
+    if let Some(error) = failed {
+      log_warn!(
+        "could not put back every file of a history that was being set aside",
+        "native_database::backup::undo",
+        Some(format!("{}: {error}", self.folder.display()))
+      );
+    }
+  }
+}
+
+fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, BackupError> {
   let live = &paths.native_database;
   let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
 
   let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
   fs::create_dir(&folder)?;
-  // The SQLite source goes first: alone, it would look like a history that was
-  // never converted. The marker goes last, so that until everything has moved the
-  // next start reports a problem instead of creating an empty history.
-  let move_file = |file: &Path| match file.file_name() {
-    Some(name) => fs::rename(file, folder.join(name)),
-    None => Ok(()),
+  let mut aside = Aside {
+    folder,
+    moved: Vec::new(),
   };
-  let move_if_present = |file: &Path| match move_file(file) {
-    Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-    _ => Ok(()),
-  };
+  if let Err(error) = move_files(paths, &mut aside) {
+    aside.undo();
+    return Err(error);
+  }
+  if let Err(error) = aside.sync() {
+    // Everything has moved, and the caller has to learn where it is.
+    log_warn!(
+      "could not sync the folders after setting a history aside",
+      "native_database::backup::move_aside",
+      Some(error.to_string())
+    );
+  }
+  Ok(aside)
+}
+
+/// In an order that never lets the next start create an empty history while a file
+/// of the old one is still in its place.
+fn move_files(paths: &AuthorityPaths, aside: &mut Aside) -> Result<(), BackupError> {
+  let live = &paths.native_database;
+  // What an interrupted conversion or creation left goes first: with nothing else
+  // in place, a start would delete it.
+  if let Some(data) = live.parent() {
+    while let Some(work) =
+      conversion_work_directory(data).map_err(BackupError::Unreadable)?
+    {
+      aside.take(&work)?;
+    }
+    aside.sync()?;
+  }
+  // Then the SQLite source: alone, it would look like a history that was never
+  // converted.
   for file in [
     &paths.source_database,
     &sidecar_path(&paths.source_database, "-wal"),
@@ -545,22 +623,13 @@ fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<PathBuf, Back
     live,
     &sidecar_path(live, ".wal"),
   ] {
-    move_if_present(file)?;
+    aside.take(file)?;
   }
-  if let Some(data) = live.parent() {
-    // An empty history is not created beside what an interrupted conversion left.
-    while let Some(work) =
-      conversion_work_directory(data).map_err(BackupError::Unreadable)?
-    {
-      move_file(&work)?;
-    }
-    // Without this a power loss could undo a move above and keep the marker's.
-    for folder in [&folder, data] {
-      sync_directory(folder).map_err(|error| BackupError::Database(error.into()))?;
-    }
-  }
-  move_if_present(&paths.marker)?;
-  Ok(folder)
+  // Without this a power loss could undo a move above and keep the marker's.
+  aside.sync()?;
+  // The marker goes last: until then the next start reports a problem.
+  aside.take(&paths.marker)?;
+  Ok(())
 }
 
 /// An interruption after the old files have moved leaves an empty history, and one
@@ -581,8 +650,11 @@ pub(crate) fn restore_unopenable(
     source_rows: 0,
   };
   let staged = stage(backup, live, &origin)?;
-  let previous = move_aside(paths, at)?;
-  fs::rename(&staged.path, live)?;
+  let aside = move_aside(paths, at)?;
+  if let Err(error) = fs::rename(&staged.path, live) {
+    aside.undo();
+    return Err(error.into());
+  }
   // The marker's own sync does not run when writing it fails.
   sync_restored(live);
   if let Err(error) = repair_authority_marker(paths) {
@@ -595,7 +667,7 @@ pub(crate) fn restore_unopenable(
   }
   Ok(Restored {
     contents: staged.contents,
-    previous,
+    previous: aside.folder,
   })
 }
 
