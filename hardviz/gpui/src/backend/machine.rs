@@ -31,12 +31,13 @@ use hardviz_persistence::{
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
+  process_usage::AppProcessUsage,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
-  database,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
+  StorageHealth, database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -358,6 +359,29 @@ impl Machine {
     async move {
       archive?;
       Ok(database::history(range, gpu).await)
+    }
+  }
+
+  pub fn apps(
+    &self,
+    range: Range,
+  ) -> impl Future<Output = Result<AppHistory, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::apps(range).await
+    }
+  }
+
+  pub fn app_processes(
+    &self,
+    name: String,
+    range: Range,
+  ) -> impl Future<Output = Result<Vec<AppProcessUsage>, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::app_processes(&name, range).await
     }
   }
 

@@ -8,7 +8,6 @@
   "avgCpuUsage": "Avg CPU Usage",
   "avgGpuUsage": "Avg GPU Usage",
   "avgMemory": "Avg Memory Usage",
-  "executionTime": "Total Execution Time",
   "searchProcess": "Search by name or PID",
   "noMatchingProcess": "No matching process.",
   "processesFailed": "Could not load the process list. Retrying automatically.",

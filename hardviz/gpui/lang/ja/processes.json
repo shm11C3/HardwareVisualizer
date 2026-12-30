@@ -8,7 +8,6 @@
   "avgCpuUsage": "平均 CPU 使用率",
   "avgGpuUsage": "平均 GPU 使用率",
   "avgMemory": "平均メモリ使用量",
-  "executionTime": "合計実行時間",
   "searchProcess": "名前または PID で検索",
   "noMatchingProcess": "一致するプロセスはありません。",
   "processesFailed": "プロセス一覧を読み込めませんでした。自動的に再試行します。",

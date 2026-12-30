@@ -17,7 +17,7 @@ use hardviz_core::models::{
 use super::live_graph::{LiveGraph, Shown};
 use super::panel_menu::PanelMenu;
 use super::per_core::PerCore;
-use super::process_table::{Kind, ProcessTable, Row};
+use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
   format,
@@ -86,7 +86,7 @@ impl Performance {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let table = cx.new(|cx| ProcessTable::new(Kind::Live, window, cx));
+    let table = cx.new(|cx| ProcessTable::new(window, cx));
     let cores = cx.new(|_| PerCore::new(live.clone()));
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));

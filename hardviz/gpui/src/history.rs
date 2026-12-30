@@ -255,7 +255,7 @@ impl Band {
     ends.chain(self.average.iter().flatten().copied())
   }
 
-  pub fn summary(&self, range: Range, now: DateTime<Utc>) -> Option<Summary> {
+  pub fn summary(&self, range: Range, read_at: DateTime<Utc>) -> Option<Summary> {
     let known = || self.average.iter().zip(&self.minutes);
     let minutes: i64 = known()
       .filter(|(value, _)| value.is_some())
@@ -264,9 +264,8 @@ impl Band {
     let total: f64 = known()
       .filter_map(|(value, minutes)| Some(f64::from((*value)?) * *minutes as f64))
       .sum();
-    // The row of the minute that is still running is not written yet. The range
-    // was read up to a refresh ago.
-    let running = i64::from(now - range.end < Duration::minutes(2));
+    // The row of the minute that was still running was not written yet.
+    let running = i64::from(read_at - range.end < Duration::minutes(2));
     let period = ((range.end - range.start).num_minutes() - running).max(1);
     (minutes > 0).then_some(Summary {
       average: (total / minutes as f64) as f32,
@@ -302,26 +301,15 @@ pub struct PowerHistory {
 pub type Read<T> = Result<T, String>;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProcessHistoryRow {
-  pub pid: i64,
-  pub name: String,
-  pub cpu: f32,
-  /// `None` when no GPU usage was recorded for the process.
-  pub gpu: Option<f32>,
-  pub memory_mib: f32,
-  pub seconds: i64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct History {
   pub range: Range,
+  pub read_at: DateTime<Utc>,
   pub buckets: Vec<i64>,
   pub cpu: Read<Band>,
   pub memory: Read<Band>,
   pub cpu_temperature: Read<Band>,
   pub power: PowerHistory,
   pub gpu: Option<GpuHistory>,
-  pub processes: Read<Vec<ProcessHistoryRow>>,
 }
 
 impl History {
@@ -334,8 +322,7 @@ impl History {
       bands.extend([&gpu.usage, &gpu.temperature, &gpu.memory]);
       bands.extend([&gpu.core_clock, &gpu.memory_clock]);
     }
-    let bands = bands.into_iter().filter_map(|band| band.as_ref().err());
-    bands.chain(self.processes.as_ref().err())
+    bands.into_iter().filter_map(|band| band.as_ref().err())
   }
 }
 
