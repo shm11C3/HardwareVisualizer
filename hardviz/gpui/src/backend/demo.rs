@@ -54,17 +54,17 @@ use hardviz_persistence::{
     ChangeFanComparison, ChangeFans, ChangePower, ChangeWindow, HardwareChangeComparison,
     MetricWindowSummary,
   },
+  process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
 };
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors, StorageHealth,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
+  StorageHealth,
 };
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
-  history::{
-    Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
-  },
+  history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
 };
 
 const THREADS: usize = 16;
@@ -658,9 +658,9 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       }
     }
   });
-  let minutes = (range.end - range.start).num_minutes();
   History {
     range,
+    read_at: Utc::now(),
     cpu: Ok(band(9., 100., |m| m.cpu)),
     memory: Ok(band(2., 100., |m| m.memory)),
     cpu_temperature: Ok(band(4., 95., |m| m.cpu_temperature)),
@@ -671,21 +671,78 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       package: Ok(band(7., 162., |m| 28. + m.cpu * 1.2)),
     },
     gpu,
-    processes: Ok(
-      PROCESSES
-        .iter()
-        .enumerate()
-        .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
-          pid: 1_204 + index as i64 * 772,
-          name: (*name).into(),
-          cpu: cpu * 48.,
-          gpu: gpu.map(|gpu| gpu * 61.),
-          memory_mib: *memory,
-          seconds: minutes * 60 * (14 - index as i64) / 20,
-        })
-        .collect(),
-    ),
     buckets,
+  }
+}
+
+pub fn apps(range: Range) -> AppHistory {
+  let recorded = (range.end - range.start).num_minutes() as f64 * 0.84;
+  let apps = PROCESSES
+    .iter()
+    .enumerate()
+    .map(|(index, (name, cpu, gpu, memory))| {
+      let minutes = recorded * (14 - index) as f64 / 14.;
+      let (cpu, memory) = (f64::from(cpu * 48.), f64::from(*memory));
+      AppUsage {
+        process_name: (*name).into(),
+        usage: usage(
+          range,
+          minutes,
+          cpu,
+          gpu.map(|gpu| f64::from(gpu * 61.)),
+          memory,
+        ),
+      }
+    })
+    .collect();
+  AppHistory {
+    apps,
+    gpu_since: Some(Utc::now() - chrono::Duration::days(120)),
+  }
+}
+
+pub fn app_processes(name: &str, range: Range) -> Vec<AppProcessUsage> {
+  let app = apps(range)
+    .apps
+    .into_iter()
+    .find(|app| app.process_name == name);
+  let Some(AppUsage { usage: app, .. }) = app else {
+    return Vec::new();
+  };
+  [0.6, 0.3, 0.1]
+    .into_iter()
+    .enumerate()
+    .map(|(index, share)| AppProcessUsage {
+      pid: 1_204 + index as i64 * 772,
+      usage: usage(
+        range,
+        f64::from(app.recorded_minutes),
+        app.avg_cpu_usage * share,
+        app.gpu.map(|gpu| gpu.avg_usage * share),
+        app.avg_memory_kib / 1024. * share,
+      ),
+    })
+    .collect()
+}
+
+fn usage(
+  range: Range,
+  minutes: f64,
+  cpu: f64,
+  gpu: Option<f64>,
+  memory_mib: f64,
+) -> PeriodUsage {
+  PeriodUsage {
+    cpu_minutes: minutes * cpu / 100.,
+    avg_cpu_usage: cpu,
+    recorded_minutes: minutes as u32,
+    avg_memory_kib: memory_mib * 1024.,
+    gpu: gpu.map(|gpu| PeriodGpuUsage {
+      gpu_minutes: minutes * gpu / 100.,
+      avg_usage: gpu,
+      known_minutes: minutes as u32,
+    }),
+    last_seen: range.end - chrono::Duration::minutes(minutes as i64 % 50),
   }
 }
 

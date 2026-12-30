@@ -24,6 +24,23 @@ fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Row", "browser.exe");
+  assert!(app.get("Row", "browser.exe").is("expanded"));
+  let is_process = |name: &String| name.contains("PID");
+  assert!(
+    app.names("Row").iter().any(is_process),
+    "{:?}",
+    app.names("Row")
+  );
+
+  app.activate("ColumnHeader", "Last seen");
+  assert!(app.get("ColumnHeader", "Last seen").is("selected"));
+}
+
+#[gpui::test]
 fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

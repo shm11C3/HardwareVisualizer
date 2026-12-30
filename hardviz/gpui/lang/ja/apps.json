@@ -1,0 +1,16 @@
+{
+  "appCpuUse": "CPU の使用量",
+  "appGpuUse": "GPU の使用量",
+  "appCpuUseHint": "期間中の CPU 使用の合計です。使用率 50% が 30 分続くと 15 分と数えます。",
+  "appGpuUseHint": "すべての GPU とエンジンの合計です。100% を超えることがあり、タスクマネージャーの表示とは異なる場合があります",
+  "recordedTime": "記録時間",
+  "appLastSeen": "最後の記録",
+  "searchApp": "名前で検索",
+  "noMatchingApp": "一致するアプリはありません。",
+  "processId": "PID {{pid}}",
+  "appGpuNotRecorded": "この期間、このアプリの GPU 使用率は記録されていません",
+  "appGpuNotRecordedYet": "GPU 使用率はまだ記録されていません。",
+  "appGpuRecordedSince": "GPU 使用率は {{date}} から記録されているため、この期間のそれより前の部分には GPU の値がありません。",
+  "appFootnote": "同じ名前のプロセスを 1 つのアプリとしてまとめています。毎分、使用量の多いアプリだけを記録するため、実際より低く出ることがあります。",
+  "appCount_other": "{{count}} 個のアプリ"
+}

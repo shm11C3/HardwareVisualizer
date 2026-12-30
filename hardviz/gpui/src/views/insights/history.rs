@@ -14,7 +14,7 @@ use gpui_component::{
   button::{Button, ButtonVariants as _},
 };
 
-use super::{column, moment, stretch, temperature_axis};
+use super::{apps::AppsView, column, moment, stretch, temperature_axis};
 use crate::{
   backend::Backend,
   format,
@@ -28,12 +28,10 @@ use crate::{
     icon::Icon,
     layout::content_width,
     parts::{
-      CARD_PADDING, card, heading, load_failure, note, numeric, placeholder, segmented,
-      skeleton,
+      card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
     },
   },
   view_state::{self, ViewState},
-  views::process_table::{Kind, ProcessTable, Row},
 };
 
 const CHART_HEIGHT: f32 = 228.;
@@ -76,7 +74,7 @@ pub struct HistoryView {
   gpu: Option<String>,
   /// The GPU the charts describe.
   shown_gpu: Option<String>,
-  table: Entity<ProcessTable>,
+  apps: Entity<AppsView>,
   is_visible: bool,
   reading: Option<Task<()>>,
 }
@@ -88,7 +86,7 @@ impl HistoryView {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let table = cx.new(|cx| ProcessTable::new(Kind::History, window, cx));
+    let apps = cx.new(|cx| AppsView::new(window, cx));
     cx.on_release(|this, cx| {
       let choice = Choice {
         period: this.period,
@@ -119,7 +117,7 @@ impl HistoryView {
       are_gpus_unknown: false,
       gpu: choice.gpu,
       shown_gpu: None,
-      table,
+      apps,
       is_visible: false,
       reading: None,
     }
@@ -136,6 +134,7 @@ impl HistoryView {
     } else {
       self.reading = None;
       self.is_refreshing = false;
+      self.apps.update(cx, |apps, _| apps.stop());
     }
   }
 
@@ -164,16 +163,25 @@ impl HistoryView {
     });
     self.reading = Some(cx.spawn(async move |this, cx| {
       cx.background_executor().timer(delay).await;
+      let mut is_new = true;
       loop {
+        let range = selection.resolve(Utc::now());
+        let started = this.update(cx, |this, cx| {
+          this
+            .apps
+            .update(cx, |apps, cx| apps.read(range, is_new, cx));
+        });
+        if started.is_err() {
+          break;
+        }
+        is_new = false;
         let names = cx.update(|cx| Backend::get(cx).gpu_names()).settle().await;
         let gpu = names.as_ref().ok().and_then(|names| {
           let preferred = names.iter().find(|name| Some(*name) == preferred.as_ref());
           preferred.or(names.first()).cloned()
         });
         let result = cx
-          .update(|cx| {
-            Backend::get(cx).history(selection.resolve(Utc::now()), gpu.clone())
-          })
+          .update(|cx| Backend::get(cx).history(range, gpu.clone()))
           .settle()
           .await;
         let applied = this.update(cx, |this, cx| {
@@ -206,8 +214,6 @@ impl HistoryView {
         for error in history.errors() {
           tracing::warn!(%error, "part of the history could not be read");
         }
-        let rows = history.processes.iter().flatten().map(Row::from).collect();
-        self.table.update(cx, |table, cx| table.set_rows(rows, cx));
         Loadable::Ready(history)
       }
       Err(error) => {
@@ -550,7 +556,7 @@ impl HistoryView {
       );
     }
     parts.push(grid.into_any_element());
-    parts.push(self.processes(history, cx).into_any_element());
+    parts.push(self.apps.clone().into_any_element());
     parts
   }
 
@@ -569,7 +575,7 @@ impl HistoryView {
       .band
       .as_ref()
       .ok()
-      .and_then(|band| band.summary(range, Utc::now()));
+      .and_then(|band| band.summary(range, history.read_at));
     let summary = summary.map(|summary| {
       let value = |name, value| format!("{} {}", t(cx, name), (metric.format)(value));
       format!(
@@ -704,47 +710,6 @@ impl HistoryView {
       ))
       .into_any_element()
   }
-
-  fn processes(&self, history: &History, cx: &mut Context<Self>) -> Div {
-    let body = match &history.processes {
-      Err(_) => load_failure(
-        "retry-processes",
-        Text::LoadFailed,
-        cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
-        cx,
-      )
-      .into_any_element(),
-      Ok(rows) if rows.is_empty() => {
-        placeholder(t(cx, Text::NoProcessData), cx).into_any_element()
-      }
-      Ok(_) => self.table.clone().into_any_element(),
-    };
-    card(cx)
-      .flex_none()
-      .h(px(440.))
-      .child(
-        div()
-          .flex()
-          .justify_between()
-          .items_center()
-          .child(heading(
-            Icon::List,
-            Palette::get(cx).process,
-            t(cx, Text::ProcessHistory),
-            cx,
-          ))
-          .child(self.table.read(cx).search_field()),
-      )
-      .child(
-        div()
-          .flex()
-          .flex_col()
-          .flex_1()
-          .min_h_0()
-          .mt_2()
-          .child(body),
-      )
-  }
 }
 
 /// One history chart, ready to draw.
@@ -826,9 +791,7 @@ impl Render for HistoryView {
     // Windows does not report the pointer leaving the window as a move.
     let is_pointed_at = window.is_window_hovered();
     let hover = self.hover.filter(|_| is_pointed_at || self.drag.is_some());
-    self.table.update(cx, |table, _| {
-      table.set_width(width - 2. * CARD_PADDING);
-    });
+    self.apps.update(cx, |apps, _| apps.set_width(width));
     column(self.parts(width, hover, cx))
   }
 }

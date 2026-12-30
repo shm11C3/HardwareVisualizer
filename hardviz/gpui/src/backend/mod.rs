@@ -26,6 +26,7 @@ use std::{
   },
 };
 
+use chrono::{DateTime, Utc};
 use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
@@ -42,8 +43,10 @@ use hardviz_core::{
 use hardviz_persistence::{
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
-  cooling_verdict::CoolingVerdict, hardware_change::HardwareChangeRejection,
+  cooling_verdict::CoolingVerdict,
+  hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
+  process_usage::{AppProcessUsage, AppUsage},
 };
 use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision};
 use tokio::{
@@ -61,14 +64,38 @@ use crate::{
 };
 
 /// A read running on the runtime.
-pub struct Fetch<T>(JoinHandle<Result<T, String>>);
+pub struct Fetch<T> {
+  task: JoinHandle<Result<T, String>>,
+  stops_when_dropped: bool,
+}
 
 impl<T> Fetch<T> {
-  pub async fn settle(self) -> Result<T, String> {
+  fn new(task: JoinHandle<Result<T, String>>) -> Self {
+    Self {
+      task,
+      stops_when_dropped: false,
+    }
+  }
+
+  /// For a long read of the database, which would keep later reads waiting. Never
+  /// for a write.
+  fn stop_when_dropped(mut self) -> Self {
+    self.stops_when_dropped = true;
     self
-      .0
+  }
+
+  pub async fn settle(mut self) -> Result<T, String> {
+    (&mut self.task)
       .await
       .unwrap_or_else(|error: JoinError| Err(error.to_string()))
+  }
+}
+
+impl<T> Drop for Fetch<T> {
+  fn drop(&mut self) {
+    if self.stops_when_dropped {
+      self.task.abort();
+    }
   }
 }
 
@@ -126,6 +153,13 @@ pub struct Platform {
 }
 
 #[derive(Debug, Clone)]
+pub struct AppHistory {
+  pub apps: Vec<AppUsage>,
+  /// `None` when no GPU use has been recorded yet.
+  pub gpu_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Cooling {
   pub verdict: CoolingVerdict,
   /// Days were recorded, but none with a CPU temperature.
@@ -166,8 +200,8 @@ impl Global for SharedBackend {}
 macro_rules! fetch {
   ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {
     match &$self.source {
-      Source::Machine($machine) => Fetch($self.runtime.spawn($read)),
-      Source::Demo(_) => Fetch($self.runtime.spawn(async move { Ok($demo) })),
+      Source::Machine($machine) => Fetch::new($self.runtime.spawn($read)),
+      Source::Demo(_) => Fetch::new($self.runtime.spawn(async move { Ok($demo) })),
     }
   };
 }
@@ -241,7 +275,7 @@ impl Backend {
   }
 
   pub fn decide_on_analytics(&self, decision: ProductAnalyticsDecision) -> Fetch<()> {
-    Fetch(self.analytics.decide(decision, &self.runtime))
+    Fetch::new(self.analytics.decide(decision, &self.runtime))
   }
 
   /// Counts one use, if the user agreed to that.
@@ -394,6 +428,21 @@ impl Backend {
       |machine| machine.history(range, gpu),
       demo::history(range, gpu.as_deref())
     )
+    .stop_when_dropped()
+  }
+
+  pub fn apps(&self, range: Range) -> Fetch<AppHistory> {
+    fetch!(self, |machine| machine.apps(range), demo::apps(range)).stop_when_dropped()
+  }
+
+  /// The processes of one app, the largest use first.
+  pub fn app_processes(&self, name: String, range: Range) -> Fetch<Vec<AppProcessUsage>> {
+    fetch!(
+      self,
+      |machine| machine.app_processes(name, range),
+      demo::app_processes(&name, range)
+    )
+    .stop_when_dropped()
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
@@ -412,6 +461,7 @@ impl Backend {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tokio::{sync::oneshot, task::yield_now};
 
   #[test]
   fn forgotten_temperatures_are_still_listed_but_no_reading() {
@@ -442,5 +492,25 @@ mod tests {
       assert!(!temperatures.has_reading());
       assert_eq!([temperatures.cores.len(), temperatures.ccds.len()], [2, 1]);
     }
+  }
+
+  /// Whether a read that waits is still there after its `Fetch` was dropped.
+  async fn survives(prepare: fn(Fetch<()>) -> Fetch<()>) -> bool {
+    let (sender, receiver) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+      let _ = receiver.await;
+      Ok(())
+    });
+    drop(prepare(Fetch::new(task)));
+    for _ in 0..8 {
+      yield_now().await;
+    }
+    !sender.is_closed()
+  }
+
+  #[tokio::test]
+  async fn only_a_read_that_may_stop_ends_with_its_fetch() {
+    assert!(survives(|fetch| fetch).await);
+    assert!(!survives(Fetch::stop_when_dropped).await);
   }
 }

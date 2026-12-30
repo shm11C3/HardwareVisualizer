@@ -1,6 +1,7 @@
 //! What the recorded history says. Each tab is a view of its own that reads only
 //! while it is on screen.
 
+mod apps;
 mod cooling;
 mod hardware_change;
 mod history;

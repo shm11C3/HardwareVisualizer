@@ -8,7 +8,6 @@
   "avgCpuUsage": "Средняя загрузка ЦП",
   "avgGpuUsage": "Средняя загрузка GPU",
   "avgMemory": "Память в среднем",
-  "executionTime": "Время работы",
   "searchProcess": "Поиск по имени или PID",
   "noMatchingProcess": "Подходящих процессов нет.",
   "processesFailed": "Не удалось загрузить список процессов. Повторяем попытку автоматически.",
