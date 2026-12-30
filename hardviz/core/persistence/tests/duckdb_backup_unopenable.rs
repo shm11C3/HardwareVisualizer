@@ -119,12 +119,28 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
   std::fs::remove_dir_all(folder).unwrap();
   create().await.unwrap();
 
+  // --- Nor is one that can only be read. Root can write to it all the same. ---
+  let readable = tempfile::tempdir().unwrap();
+  let locked = AuthorityPaths::in_directory(readable.path(), "hv.db", "hv-data.duckdb");
+  create_empty_native_database(locked.clone(), get_native_schema())
+    .await
+    .unwrap();
+  let file = &locked.native_database;
+  let mut permissions = std::fs::metadata(file).unwrap().permissions();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(file, permissions).unwrap();
+  if std::fs::OpenOptions::new().write(true).open(file).is_err() {
+    set_history_aside(&locked, time).await.unwrap();
+  }
+
   // --- Every file moves, under its own name, and the app can start empty. ---
   std::fs::write(&paths.native_database, "damaged").unwrap();
   let files = ["hv-data.duckdb.wal", "hv.db", "hv.db-shm", "hv.db-wal"];
   for file in files {
     std::fs::write(data.path().join(file), file).unwrap();
   }
+  // What an interrupted conversion leaves, which keeps an empty one from being created.
+  std::fs::create_dir(data.path().join(".hardwarevisualizer-duckdb-work")).unwrap();
   let all = names(data.path());
   let folder = set_history_aside(&paths, time).await.unwrap();
   assert_eq!(names(&folder), all);

@@ -23,11 +23,14 @@ use super::finalize::{
   require_no_wal,
 };
 use super::publish::publish_without_replacing;
-use super::runtime::{NativeCancellation, NativeDatabase, OpenClaim, runtime_work};
+use super::runtime::{
+  NativeCancellation, NativeDatabase, OpenClaim, opens, runtime_work,
+};
 use super::selection::{
   AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
-  NativeState, inspect_authority, observe_authority, read_metadata_row,
-  repair_authority_marker, selection_spill, sidecar_path, sync_directory, sync_file,
+  NativeState, conversion_work_directory, inspect_authority, observe_authority,
+  read_metadata_row, repair_authority_marker, selection_spill, sidecar_path,
+  sync_directory, sync_file,
 };
 use super::stored_text::datetime;
 use super::upgrade::{
@@ -474,8 +477,9 @@ fn can_be_opened(paths: &AuthorityPaths) -> bool {
     return true;
   }
   let facts = observe_authority(paths, NATIVE_SCHEMA_VERSION);
+  let opens = || opens(&paths.native_database, NATIVE_SCHEMA_VERSION);
   match inspect_authority(&facts) {
-    AuthorityState::NativeSelected => true,
+    AuthorityState::NativeSelected => opens(),
     AuthorityState::Inconsistent {
       recovery: AuthorityRecovery::RepairSelectionMarkerFromNativeMetadata,
       ..
@@ -484,6 +488,7 @@ fn can_be_opened(paths: &AuthorityPaths) -> bool {
       repair_authority_marker(paths).is_ok()
         && inspect_authority(&observe_authority(paths, NATIVE_SCHEMA_VERSION))
           == AuthorityState::NativeSelected
+        && opens()
     }
     // Without a selection the SQLite history is still the one that counts, and only
     // 1.x can open or convert it.
@@ -508,6 +513,10 @@ pub(crate) fn set_aside(
   if can_be_opened(paths) {
     return Err(BackupError::HistoryUsable);
   }
+  move_aside(paths, at)
+}
+
+fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<PathBuf, BackupError> {
   let live = &paths.native_database;
   let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
 
@@ -516,22 +525,36 @@ pub(crate) fn set_aside(
   // The SQLite source goes first: alone, it would look like a history that was
   // never converted. The marker goes last, so that until everything has moved the
   // next start reports a problem instead of creating an empty history.
+  let move_file = |file: &Path| match file.file_name() {
+    Some(name) => fs::rename(file, folder.join(name)),
+    None => Ok(()),
+  };
+  let move_if_present = |file: &Path| match move_file(file) {
+    Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+    _ => Ok(()),
+  };
   for file in [
-    paths.source_database.clone(),
-    sidecar_path(&paths.source_database, "-wal"),
-    sidecar_path(&paths.source_database, "-shm"),
-    live.clone(),
-    sidecar_path(live, ".wal"),
-    paths.marker.clone(),
+    &paths.source_database,
+    &sidecar_path(&paths.source_database, "-wal"),
+    &sidecar_path(&paths.source_database, "-shm"),
+    live,
+    &sidecar_path(live, ".wal"),
   ] {
-    let Some(name) = file.file_name() else {
-      continue;
-    };
-    match fs::rename(&file, folder.join(name)) {
-      Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-      _ => {}
+    move_if_present(file)?;
+  }
+  if let Some(data) = live.parent() {
+    // An empty history is not created beside what an interrupted conversion left.
+    while let Some(work) =
+      conversion_work_directory(data).map_err(BackupError::Unreadable)?
+    {
+      move_file(&work)?;
+    }
+    // Without this a power loss could undo a move above and keep the marker's.
+    for folder in [&folder, data] {
+      sync_directory(folder).map_err(|error| BackupError::Database(error.into()))?;
     }
   }
+  move_if_present(&paths.marker)?;
   Ok(folder)
 }
 
@@ -542,6 +565,10 @@ pub(crate) fn restore_unopenable(
   backup: &Path,
   at: DateTime<Utc>,
 ) -> Result<Restored, BackupError> {
+  // Before the copy is staged, because opening the database clears its spill scope.
+  if can_be_opened(paths) {
+    return Err(BackupError::HistoryUsable);
+  }
   let live = &paths.native_database;
   // What a history without a SQLite source records.
   let origin = Origin {
@@ -549,9 +576,16 @@ pub(crate) fn restore_unopenable(
     source_rows: 0,
   };
   let staged = stage(backup, live, &origin)?;
-  let previous = set_aside(paths, at)?;
+  let previous = move_aside(paths, at)?;
   fs::rename(&staged.path, live)?;
-  repair_authority_marker(paths).map_err(|error| BackupError::Database(error.into()))?;
+  if let Err(error) = repair_authority_marker(paths) {
+    // The restore is done, and the caller has to learn where the old files are.
+    log_warn!(
+      "could not write the authority marker after a restore; the next start does",
+      "native_database::backup::restore_unopenable",
+      Some(error.to_string())
+    );
+  }
   Ok(Restored {
     contents: staged.contents,
     previous,
