@@ -518,6 +518,8 @@ fn component_theme(tokens: &Tokens) -> serde_json::Value {
         "tab.active.foreground": hex(tokens.foreground),
         "tab.foreground": hex(tokens.muted_foreground),
         "switch.background": hex(tokens.muted_foreground & 0xffffff00 | switch_off),
+        // What is behind the window's content goes on under it.
+        "scrollbar.background": "#00000000",
       }
     }]
   })

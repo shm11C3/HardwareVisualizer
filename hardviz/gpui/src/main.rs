@@ -24,6 +24,7 @@ mod instance;
 mod live;
 mod logging;
 mod main_window;
+mod pictures;
 mod plural;
 mod settings;
 mod theme;
@@ -114,6 +115,8 @@ struct Started {
   settings: Settings,
   /// `None` in demo mode, which saves nothing.
   view_state_file: Option<PathBuf>,
+  /// The same.
+  data_folder: Option<PathBuf>,
   receiver: Receiver<Arc<MetricsSnapshot>>,
   /// Held until the database is closed.
   _lock: Option<File>,
@@ -146,6 +149,7 @@ fn start(
       backend: Arc::new(backend),
       settings: Settings::in_memory(),
       view_state_file: None,
+      data_folder: None,
       receiver,
       _lock: None,
     }));
@@ -187,6 +191,7 @@ fn start(
     backend: Arc::new(backend),
     settings,
     view_state_file: Some(folders.view_state.join("store.json")),
+    data_folder: Some(folders.data),
     receiver,
     _lock: Some(lock),
   }))
@@ -305,6 +310,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     backend,
     settings,
     view_state_file,
+    data_folder,
     receiver,
     _lock,
   } = started;
@@ -325,6 +331,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    pictures::start(data_folder, cx);
     cx.observe_global::<Settings>(follow_settings).detach();
     #[cfg(windows)]
     elevation::check(cx);
