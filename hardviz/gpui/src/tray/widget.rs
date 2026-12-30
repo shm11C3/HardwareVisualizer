@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gpui::App;
+use hardviz_core::models::MetricsSnapshot;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -124,24 +125,22 @@ impl WidgetSettings {
 /// The chosen readings, or `None` when they are turned off or none has arrived.
 pub fn readings(live: &Live, cx: &App) -> Option<Vec<(Metric, String)>> {
   let values = Settings::get(cx).values();
-  live
-    .latest
-    .as_ref()
-    .filter(|_| values.tray_widget.enabled)?;
+  let latest = live.latest.as_ref();
+  let latest = latest.filter(|_| values.tray_widget.enabled)?;
   let unit = values.temperature_unit;
   let readings = values.tray_widget.visible().into_iter();
   Some(
     readings
-      .map(|metric| (metric, text(metric, value(metric, live), unit)))
+      .map(|metric| (metric, text(metric, value(metric, latest), unit)))
       .collect(),
   )
 }
 
-/// Of several GPUs, the highest reading.
-fn value(metric: Metric, live: &Live) -> Option<f32> {
-  let gpus = live.gpus.iter().map(|gpu| &gpu.latest);
+/// Of several GPUs, the highest reading. One that did not report now is left out.
+fn value(metric: Metric, latest: &MetricsSnapshot) -> Option<f32> {
+  let gpus = latest.gpus.iter();
   match metric {
-    Metric::Cpu => live.latest.as_ref().map(|latest| latest.cpu_usage),
+    Metric::Cpu => Some(latest.cpu_usage),
     Metric::Gpu => gpus.filter_map(|gpu| gpu.gpu_usage).max_by(f32::total_cmp),
     Metric::GpuTemp => gpus
       .filter_map(|gpu| gpu.gpu_temperature)

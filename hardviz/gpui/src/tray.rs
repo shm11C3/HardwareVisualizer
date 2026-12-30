@@ -129,9 +129,14 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
   if shown.is_some_and(|(text, _)| *text == tooltip) {
     return;
   }
-  if let Err(error) = tray.icon.set_tooltip(Some(&tooltip)) {
-    tracing::debug!(%error, "the tray icon did not take its tooltip");
-  }
+  let tooltip = match tray.icon.set_tooltip(Some(&tooltip)) {
+    Ok(()) => tooltip,
+    Err(error) => {
+      tracing::debug!(%error, "the tray icon did not take its tooltip");
+      // Never the same as the next one, so that is tried in any case.
+      String::new()
+    }
+  };
   #[cfg(target_os = "macos")]
   tray.icon.set_title(readings.as_deref().map(widget::title));
   #[cfg(target_os = "linux")]
