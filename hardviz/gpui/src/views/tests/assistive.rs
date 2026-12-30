@@ -48,6 +48,10 @@ fn check(app: &mut Interface, place: &str) {
     .map(|node| node.aria.to_string())
     .collect();
   assert!(unusable.is_empty(), "{place}:\n{}", unusable.join("\n"));
+  for role in ["Row", "Cell"] {
+    let names = app.names(role);
+    assert!(!names.contains(&String::new()), "{place}: {role} {names:?}");
+  }
 }
 
 #[gpui::test]
