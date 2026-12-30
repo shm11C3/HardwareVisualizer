@@ -86,6 +86,7 @@ mod tests {
     std::fs::create_dir(folder.path().join("hv-database.db.retired")).unwrap();
     std::fs::write(folder.path().join("hv-database.db.retired-wal"), "wal").unwrap();
     assert!(remove(folder.path()).is_err());
+    assert!(find(folder.path()).unwrap().is_some());
     assert!(folder.path().join("hv-database.db.retired-wal").exists());
   }
 }
