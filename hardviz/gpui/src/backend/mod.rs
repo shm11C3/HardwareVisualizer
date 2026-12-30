@@ -457,6 +457,7 @@ impl Backend {
       |machine| machine.workload_periods(start, end),
       demo::workload_periods(start, end)
     )
+    .stop_when_dropped()
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
