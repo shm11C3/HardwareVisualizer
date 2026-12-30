@@ -3814,6 +3814,7 @@ dependencies = [
 name = "hardviz-gpui"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "auto-launch",
  "chrono",
  "gpui",
@@ -3823,6 +3824,7 @@ dependencies = [
  "hardviz-component-setup",
  "hardviz-core",
  "hardviz-persistence",
+ "hardviz-product-analytics",
  "image",
  "intl_pluralrules",
  "jiff 1.1.1",

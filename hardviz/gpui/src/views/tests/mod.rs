@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod consent;
 mod insights;
 mod performance;
 mod settings;
@@ -210,7 +211,7 @@ impl Interface {
       .collect()
   }
 
-  fn find(&mut self, role: &str, name: &str) -> Option<Node> {
+  pub fn find(&mut self, role: &str, name: &str) -> Option<Node> {
     let mut nodes = self.nodes().into_iter();
     nodes.find(|node| node.role == role && node.name == name)
   }

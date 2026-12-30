@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 hardviz-core = { path = "../core" }
 hardviz-persistence = { path = "../core/persistence" }
+hardviz-product-analytics = { path = "../core/product-analytics" }
 # GPUI and its component library move only as planned work.
 gpui = "=0.3.0"
 # Without these macOS draws no text and Linux has no window backend.
@@ -18,6 +19,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 gpui-component = "=1.1.0"
 # The default icon bundle; gpui-component itself does not request it.
 gpui-kit-assets = "=1.1.0"
+async-trait = "0.1"
 # The version of GPUI, whose pictures are made of its frames.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 uuid = { version = "1.23.2", features = ["v7"] }

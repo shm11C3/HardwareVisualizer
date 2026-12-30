@@ -1,6 +1,7 @@
 //! The settings that change something the app shows or records.
 
 mod about;
+mod analytics;
 mod background;
 mod graphs;
 mod license;
@@ -596,6 +597,7 @@ impl Render for SettingsView {
           .child(self.old_copy.clone()),
       )
       .child(section(Text::Sensors, cx).child(self.sensors.clone()))
+      .child(section(Text::Privacy, cx).child(analytics::rows(cx)))
       .child(
         section(Text::About, cx)
           .child(about::facts(cx))

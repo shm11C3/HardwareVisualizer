@@ -71,6 +71,16 @@ way to start again. The app starts that process with `--crashed <reason>`.
 the format of 1.x. The app reads the values it has a use for, and writes only the ones that change. The
 window's position is not taken over from 1.x yet.
 
+## Usage statistics
+
+Off until the user agrees ([ADR 0028](../../docs/adr/0028-opt-in-product-analytics.md)). The first start asks once, after the window has
+opened, and "Product analytics" in Settings changes the answer later. Escape and quitting count as a no.
+The answer is under `productAnalytics` in `settings.json`, where 1.x keeps it too, so nobody who has
+answered in 1.x is asked again about the same contract.
+
+Versions before 2.0.0 save the answer and send nothing. They share the settings of 1.x, which would
+otherwise skip the days they had reported. `--demo` does not ask, and forgets the answer.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of

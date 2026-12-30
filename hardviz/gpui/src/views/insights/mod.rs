@@ -8,14 +8,16 @@ mod history;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
-  AnyElement, Context, Div, Entity, IntoElement, ParentElement, Render, SharedString,
-  Styled, Window, div, prelude::*,
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render,
+  SharedString, Styled, Window, div, prelude::*,
 };
 use gpui_component::scroll::ScrollableElement;
+use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  backend::Backend,
   history::Range,
   i18n::{Language, Text, t},
   live::{Inventory, Live},
@@ -39,6 +41,17 @@ pub enum Tab {
 }
 
 impl Tab {
+  /// Counts that it was shown. History has what 1.x shows as Hardware, GPU, Process
+  /// and Snapshot, and is counted as the first.
+  pub fn record(self, cx: &App) {
+    let insight = match self {
+      Self::History => Insight::Hardware,
+      Self::Cooling => Insight::Cooling,
+    };
+    let opened = Capability::InsightOpened(insight);
+    Backend::get(cx).record(ProductEvent::Capability(opened));
+  }
+
   const ALL: [Self; 2] = [Self::History, Self::Cooling];
 
   fn label(self) -> Text {
@@ -82,6 +95,7 @@ impl Insights {
     if self.tab != tab {
       self.tab = tab;
       ViewState::update(cx, |state| state.insights_tab = tab);
+      tab.record(cx);
       self.sync_visibility(cx);
       cx.notify();
     }

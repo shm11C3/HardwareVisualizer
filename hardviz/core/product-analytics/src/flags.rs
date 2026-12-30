@@ -42,7 +42,7 @@ impl PerformanceView {
 }
 
 /// Every source a flag set needs. `None` means not determined yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FlagSources {
   /// `None` when a preference source, such as the UI store, could not be
   /// read. A read failure never stands in for a default value.

@@ -8,6 +8,7 @@ use gpui_component::{button::Button, scroll::ScrollableElement};
 use hardviz_core::models::hardware::{
   NetworkInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
 };
+use hardviz_product_analytics::{Capability, ProductEvent};
 
 use crate::{
   backend::{Backend, StorageHealth},
@@ -46,6 +47,8 @@ impl Specifications {
   }
 
   fn copy(&mut self, cx: &mut Context<Self>) {
+    let copied = Capability::HardwareReportExported;
+    Backend::get(cx).record(ProductEvent::Capability(copied));
     let text = report(self.inventory.read(cx), cx);
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     self.copied = Some(cx.spawn(async move |this, cx| {

@@ -10,6 +10,7 @@ use gpui_component::{
   Root, Sizable,
   button::{Button, ButtonVariants},
 };
+use hardviz_product_analytics::{Capability, ProductEvent};
 use tray_icon::Rect;
 use windows::Win32::{
   Foundation::POINT,
@@ -19,6 +20,7 @@ use windows::Win32::{
 
 use super::widget::Metric;
 use crate::{
+  backend::Backend,
   folders::IDENTIFIER,
   i18n::{Text, t},
   main_window,
@@ -77,6 +79,8 @@ fn open(icon: Rect, cx: &mut App) {
     tracing::warn!("no display for the tray flyout");
     return main_window::show(cx);
   };
+  let opened = Capability::TrayWidgetOpened;
+  Backend::get(cx).record(ProductEvent::Capability(opened));
   cx.set_global(State::Opening);
   let options = WindowOptions {
     window_bounds: Some(WindowBounds::Windowed(bounds)),
