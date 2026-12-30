@@ -244,6 +244,11 @@ impl Shell {
 
   fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.show(Screen::Settings, window, cx);
+    // The mini monitor gives way to another window, which has settings of its own.
+    if self.is_mini {
+      main_window::then(ShowAbout, cx);
+      return;
+    }
     self
       .settings
       .update(cx, |view, cx| view.show_about(window, cx));

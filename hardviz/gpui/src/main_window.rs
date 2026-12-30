@@ -178,8 +178,13 @@ pub fn show_with(action: impl Action, cx: &mut App) {
   if let Some(window) = open {
     pass_on(Box::new(action), window, cx);
   } else {
-    cx.global_mut::<MainWindow>().then = Some(Box::new(action));
+    then(action, cx);
   }
+}
+
+/// Gives an action to the window that is about to open.
+pub fn then(action: impl Action, cx: &mut App) {
+  cx.global_mut::<MainWindow>().then = Some(Box::new(action));
 }
 
 fn pass_on(action: Box<dyn Action>, window: AnyWindowHandle, cx: &mut App) {

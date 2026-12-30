@@ -119,6 +119,16 @@ fn the_menu_bar_shows_screens(cx: &mut TestAppContext) {
   app.choose(ShowAbout);
   app.follow();
   app.is_at_about();
+
+  // The mini monitor is a window of its own.
+  app
+    .window
+    .update(|window, cx| main_window::set_mini(true, window, cx));
+  app.settle();
+  app.follow();
+  app.choose(ShowAbout);
+  app.follow();
+  app.is_at_about();
 }
 
 impl Interface {
