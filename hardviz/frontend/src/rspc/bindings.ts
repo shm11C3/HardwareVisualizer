@@ -16,6 +16,8 @@ export const commands = {
 	 * Install the pending update
 	 */
 	installUpdate: (onEvent: Channel<DownloadEvent_Serialize>, options?: InvokeOptions) => typedError<null, UpdaterError>(__TAURI_INVOKE("install_update", { onEvent }, options)),
+	/** Whether 2.x runs on this system. Where it does not, 1.x is the last version. */
+	isV2Supported: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_v2_supported", undefined, options),
 	/**
 	 * 
 	 * ## Get process list

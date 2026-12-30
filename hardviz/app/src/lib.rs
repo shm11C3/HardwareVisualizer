@@ -411,6 +411,7 @@ fn build_specta_builder() -> Builder<Wry> {
     .commands(collect_commands![
       app_updates::fetch_update,
       app_updates::install_update,
+      app_updates::is_v2_supported,
       hardware::get_process_list,
       hardware::get_cpu_usage,
       hardware::get_cpu_detail_temperatures,

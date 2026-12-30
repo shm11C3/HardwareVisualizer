@@ -1323,6 +1323,7 @@
       "about": {
         "name": "О программе",
         "version": "Версия: {{version}}",
+        "lastVersion": "HardwareVisualizer 1 — последняя версия для этой системы. Для HardwareVisualizer 2 требуется Windows 10 версии 1903 или новее либо macOS 12 или новее на Apple Silicon.",
         "license": "Лицензия",
         "checkGitHub": "Посмотреть на GitHub",
         "checkLatestVersion": "Проверить последнюю версию",

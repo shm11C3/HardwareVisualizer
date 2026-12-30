@@ -7,11 +7,15 @@ import { AboutSection } from "./AboutSection";
 const mocks = vi.hoisted(() => ({
   getVersion: vi.fn(),
   openURL: vi.fn(),
+  isV2Supported: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: mocks.getVersion }));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
 vi.mock("@/lib/openUrl", () => ({ openURL: mocks.openURL }));
+vi.mock("@/rspc/bindings", () => ({
+  commands: { isV2Supported: mocks.isV2Supported },
+}));
 vi.mock("@/components/HardwareCompatibilityReport", () => ({
   HardwareCompatibilityReport: () => null,
 }));
@@ -19,17 +23,36 @@ vi.mock("@/components/HardwareCompatibilityReport", () => ({
 const surveyButton = () =>
   screen.getByRole("button", { name: /Answer the Survey/ });
 
+afterEach(() => {
+  cleanup();
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.getVersion.mockResolvedValue("1.12.1");
+  mocks.openURL.mockResolvedValue(undefined);
+  mocks.isV2Supported.mockResolvedValue(true);
+});
+
+describe("AboutSection last version notice", () => {
+  it("tells a system that 2.x does not support that this is the last version", async () => {
+    mocks.isV2Supported.mockResolvedValue(false);
+    render(<AboutSection onShowLicense={() => {}} />);
+
+    expect(
+      await screen.findByText(/is the last version for this system/),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing on a supported system", async () => {
+    render(<AboutSection onShowLicense={() => {}} />);
+
+    await screen.findByText("Version: 1.12.1");
+    expect(screen.queryByText(/is the last version/)).toBeNull();
+  });
+});
+
 describe("AboutSection survey button", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.getVersion.mockResolvedValue("1.12.1");
-    mocks.openURL.mockResolvedValue(undefined);
-  });
-
   it("opens the survey with the app version even before the label loads", async () => {
     let resolveFirst: (v: string) => void = () => {};
     mocks.getVersion

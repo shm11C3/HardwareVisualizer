@@ -810,6 +810,7 @@ const buildInvokeHandlers = (
   get_network_info: () => [],
   // No pending update — keeps the updater UI out of captures.
   fetch_update: () => null,
+  is_v2_supported: () => true,
   // true keeps the settings capture free of the tray-unavailable warning,
   // matching a typical desktop session.
   is_close_to_tray_available: () => true,
