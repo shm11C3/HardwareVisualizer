@@ -17,7 +17,7 @@ use crate::{
   format,
   i18n::{Text, t},
   settings::Settings,
-  ui::parts::note,
+  ui::{label::label, parts::note},
 };
 
 const REFRESH: Duration = Duration::from_secs(1);
@@ -122,7 +122,7 @@ impl Render for RoomSensor {
         .child(
           div()
             .text_size(px(14.))
-            .child(t(cx, Text::RoomSensorDevice)),
+            .child(label(t(cx, Text::RoomSensorDevice))),
         )
         .child(
           RadioGroup::vertical("room-sensor-device")

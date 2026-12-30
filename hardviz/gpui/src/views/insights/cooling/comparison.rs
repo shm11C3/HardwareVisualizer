@@ -23,6 +23,7 @@ use crate::{
   theme::{Palette, color, metric},
   ui::{
     icon::Icon,
+    label::named,
     parts::{card, heading, note, numeric, segmented},
   },
 };
@@ -265,13 +266,13 @@ impl Table {
     div()
       .id(name)
       .role(Role::Row)
-      .aria_label(format!("{name}: {spoken}"))
+      .aria_label(format!("{name} ({load}): {spoken}"))
       .flex()
       .flex_col()
       .py_2()
       .border_t_1()
       .border_color(palette.muted)
-      .child(line)
+      .child(named(line))
       .child(note(self.recorded(row, cx), cx))
   }
 

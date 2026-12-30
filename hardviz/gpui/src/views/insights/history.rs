@@ -4,7 +4,7 @@
 
 use std::{mem, time::Duration};
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
   MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
@@ -25,7 +25,8 @@ use crate::{
   backend::Backend,
   format,
   history::{Band, History, Period, Range, Selection},
-  i18n::{Text, message, t},
+  history_problem,
+  i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable},
   settings::{Load, Settings},
   theme::{Palette, color, metric},
@@ -599,12 +600,8 @@ impl HistoryView {
     hover: Option<usize>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let mut parts = vec![self.controls(cx).into_any_element()];
     if let Some((form, _)) = &self.form {
@@ -613,12 +610,13 @@ impl HistoryView {
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
-    let now = Utc::now();
-    let oldest = now - self.selection.resolve(now).start;
-    if let Some(retention) = Settings::get(cx).values().retention()
-      && oldest > chrono::Duration::days(retention.into())
+    let start = self.selection.resolve(Utc::now()).start;
+    if let Some(since) = Settings::get(cx).history_kept_since()
+      && start < since
     {
-      parts.push(note(message::history_deleted(cx, retention), cx).into_any_element());
+      let pattern = language(cx).date_pattern();
+      let since = since.with_timezone(&Local).format(pattern);
+      parts.push(note(message::history_kept_since(cx, since), cx).into_any_element());
     }
     let history = match &self.history {
       Loadable::Ready(history) => history,

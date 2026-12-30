@@ -7,6 +7,7 @@
 mod app_menu;
 mod assistive;
 mod consent;
+mod drawn;
 mod insights;
 mod notices;
 mod performance;

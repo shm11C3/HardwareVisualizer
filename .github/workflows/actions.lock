@@ -83,6 +83,14 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'google/osv-scanner-action@v2.8.1'
+    '.github/workflows/package.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'ilammy/msvc-dev-cmd@v1.13.0'
+        - 'mozilla-actions/sccache-action@v0.0.11'
+        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/perf-test.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'

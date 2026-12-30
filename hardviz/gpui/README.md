@@ -35,12 +35,13 @@ fail when a screen reader or the keyboard can no longer reach it. A test cannot 
 positions. When a control cannot be found, the test lists what there is.
 
 Neither a test nor a screen reader can see a plain string. Text that stands on its own is a `label` or
-`heading_label` (`src/ui/label.rs`). Text inside a control that has a name stays a plain string, or it
-is read twice.
+`heading_label` (`src/ui/label.rs`), as `note`, `numeric` and `pill` already are. When the name of a
+row or a control repeats the text inside it, wrap that in `named`, or it is read twice.
 
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
-forms to it.
+forms to it. It also compares the texts that the app draws with those in the accessibility tree, and
+fails when one is missing. It finds only what a test opens, so add new dialogs and pages too.
 
 A test must not press the switches that change the system, such as "Start when you sign in": generated
 data keeps them harmless, but [mutation testing](../../docs/development/mutation-testing.md) can turn
@@ -95,6 +96,11 @@ otherwise skip the days they had reported. `--demo` does not ask, and forgets th
 After the window has opened the app shows at most one of them at a time, before the question about usage
 statistics:
 
+- When the history could not be opened, nothing is recorded, and the app says so (`history_problem.rs`).
+  Try again restarts the app. Starting with an empty history asks once more and moves the old files to
+  `hv-database-unopened-<time>` in the data folder. For a history of a newer version it leads to the
+  download page instead of trying again. A start at sign-in opens the window for this instead of staying
+  in the tray. Insights leads back to it.
 - An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
   again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next

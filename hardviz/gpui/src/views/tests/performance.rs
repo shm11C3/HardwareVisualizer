@@ -200,7 +200,7 @@ fn the_clocks_are_those_of_the_chosen_gpu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_network_adapter_is_listed_with_its_address_and_speed(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  let name = "2.5GbE Controller, 192.0.2.10, 2.5 Gb/s";
+  let name = "2.5GbE Controller, 192.0.2.10, Link speed: 2.5 Gb/s";
   assert!(app.find("ListItem", name).is_some());
 }
 

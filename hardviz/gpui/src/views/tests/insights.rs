@@ -361,10 +361,17 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
       .description()
       .contains("activities")
   );
+  app.get("Label", "Generic runtime: may combine several programs");
+  // Whichever app was used last, this one ran together with another this week.
+  let shared = "video-editor.exe";
   let rows = app.names("Row").len();
-  app.activate("Row", &latest[0]);
+  app.activate("Row", shared);
   assert!(app.names("Row").len() > rows);
-  app.activate("Row", &latest[0]);
+  let texts = app.names("Label");
+  let has = |start: &str| texts.iter().any(|text| text.starts_with(start));
+  assert!(has("Active at the same time: "), "{texts:?}");
+  assert!(has("GPU usage was not recorded"), "{texts:?}");
+  app.activate("Row", shared);
   assert_eq!(
     app.get("ColumnHeader", "Last active").description(),
     "Sorted, highest first"
@@ -397,9 +404,9 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.get("Image", "Room temperature");
 
-  app.get("Row", "Idle: +17.6°C, +18.7°C, +1.1°C");
+  app.get("Row", "Idle (< 10%): +17.6°C, +18.7°C, +1.1°C");
   app.activate("Tab", "CPU Temperature");
-  app.get("Row", "Idle: 40.2 °C, 41.7 °C, +1.5°C");
+  app.get("Row", "Idle (< 10%): 40.2 °C, 41.7 °C, +1.5°C");
   assert_eq!(
     app.find(
       "Image",
@@ -511,6 +518,36 @@ fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
   app.activate("Button", "Delete this record");
   app.activate("Button", "Delete");
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn every_configuration_shows_its_usual_temperature(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.get("Table", "Typical temperature at each load");
+  let starts = |app: &mut Interface| -> Vec<String> {
+    let rows = app.names("Row").into_iter();
+    let rows = rows.filter(|name| name.contains(" recorded day"));
+    rows
+      .map(|name| name.split(',').next().unwrap().to_owned())
+      .collect()
+  };
+  let names = ["CPU cooler", "Fans", "Before the first change"];
+  assert_eq!(starts(&mut app), names);
+  let has = |app: &mut Interface, text: &str| {
+    let rows = app.names("Row").into_iter();
+    rows.filter(|name| name.contains(text)).count()
+  };
+  assert_eq!(has(&mut app, "Thermal paste, Now, since "), 1);
+  assert_eq!(has(&mut app, "Idle 40.7 °C (412h 00m)"), 1);
+  assert_eq!(has(&mut app, "High — (22m recorded)"), 2);
+
+  // The loads above have tabs of the same names.
+  app.focus("Button", "Record hardware change");
+  app.press("tab right enter");
+  assert_eq!(has(&mut app, "Idle 17.8 °C (412h 00m)"), 1);
+  assert_eq!(has(&mut app, "No readings from this room sensor"), 1);
 }
 
 #[gpui::test]

@@ -12,7 +12,7 @@ mod old_copy;
 mod sensors;
 
 pub use analytics::Analytics;
-pub use database::is_unconverted;
+pub use database::{HistoryProblem, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
@@ -48,6 +48,7 @@ use hardviz_persistence::{
   cooling_verdict::CoolingVerdict,
   hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
+  period_temperature::PeriodTemperatures,
   process_usage::{AppProcessUsage, AppUsage},
   workload_period::WorkloadPeriods,
 };
@@ -182,6 +183,8 @@ pub struct Cooling {
   pub covariates: CoolingCovariateComparison,
   /// What each of the changes did.
   pub comparisons: Vec<HardwareChangeComparison>,
+  /// How hot the CPU normally is with each configuration.
+  pub temperatures: PeriodTemperatures,
   pub changes: HardwareChanges,
 }
 
@@ -241,7 +244,7 @@ impl StorageCheck {
 }
 
 pub enum Source {
-  Machine(machine::Machine),
+  Machine(Box<machine::Machine>),
   /// With whether PawnIO was "installed" since the start.
   Demo(Arc<AtomicBool>),
 }
@@ -309,7 +312,7 @@ impl Backend {
     );
     let backend = Self {
       runtime,
-      source: Source::Machine(machine),
+      source: Source::Machine(Box::new(machine)),
       analytics,
       #[cfg(test)]
       reads: Default::default(),
@@ -331,6 +334,20 @@ impl Backend {
       Source::Machine(machine) => machine.has_archive(),
       Source::Demo(_) => true,
     }
+  }
+
+  /// `None` when there is a history.
+  pub fn history_problem(&self) -> Option<HistoryProblem> {
+    match &self.source {
+      Source::Machine(machine) => machine.history_problem().cloned(),
+      Source::Demo(_) => None,
+    }
+  }
+
+  /// Makes room for an empty history. Only while there is a problem with it, and
+  /// after the user agreed.
+  pub fn set_history_aside(&self) -> Fetch<SetAside> {
+    fetch!(self, |machine| machine.set_history_aside(), SetAside::Moved)
   }
 
   /// Record what the settings ask for, from now on.

@@ -49,7 +49,8 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageCheck, StorageHealth, Unread, database,
+  StorageCheck, StorageHealth, Unread,
+  database::{self, HistoryProblem, SetAside},
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -143,7 +144,8 @@ pub struct Machine {
   room_sensor: Arc<SwitchBotMeterProvider>,
   drive_check: Arc<Mutex<StorageCheck>>,
   seen_devices: Arc<Mutex<DeviceEvidence>>,
-  has_archive: bool,
+  /// Why the history could not be opened.
+  history_problem: Option<HistoryProblem>,
   workers: Mutex<Workers>,
 }
 
@@ -159,13 +161,12 @@ impl Machine {
     let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
     let mut workers = Workers::default();
 
-    let has_archive = match runtime.block_on(database::open(directory)) {
-      Ok(()) => true,
-      Err(error) => {
-        tracing::error!(%error, "history is unavailable");
-        false
-      }
-    };
+    let opened = runtime.block_on(database::open(directory));
+    let history_problem = opened.err().map(|error| {
+      tracing::error!(%error, "history is unavailable");
+      database::explain(directory, error)
+    });
+    let has_archive = history_problem.is_none();
     let storage_key = settings.storage_identity_key();
     let core = &settings.values().core;
     let storage_key = storage_key.filter(|_| core.storage_health.enabled);
@@ -245,7 +246,7 @@ impl Machine {
       room_sensor,
       drive_check,
       seen_devices: Arc::default(),
-      has_archive,
+      history_problem,
       workers: Mutex::new(workers),
     };
     machine.follow(core);
@@ -253,7 +254,18 @@ impl Machine {
   }
 
   pub fn has_archive(&self) -> bool {
-    self.has_archive
+    self.history_problem.is_none()
+  }
+
+  pub fn history_problem(&self) -> Option<&HistoryProblem> {
+    self.history_problem.as_ref()
+  }
+
+  pub fn set_history_aside(
+    &self,
+  ) -> impl Future<Output = Result<SetAside, String>> + use<> {
+    let directory = self.directory.clone();
+    async move { database::set_aside(&directory).await }
   }
 
   pub fn follow(&self, settings: &CoreSettings) {
@@ -305,7 +317,7 @@ impl Machine {
   /// database last.
   pub fn shutdown(&self, runtime: &Handle) {
     let workers = std::mem::take(&mut *lock_unpoisoned(&self.workers));
-    let has_archive = self.has_archive;
+    let has_archive = self.has_archive();
     runtime.block_on(async move {
       if let Some(monitor) = workers.monitor {
         let _ = tokio::time::timeout(MONITOR_STOP_TIMEOUT, monitor.terminate()).await;
@@ -595,7 +607,7 @@ impl Machine {
 
   /// Reads against a database that was never opened would panic in Core.
   fn require_archive(&self) -> Result<(), String> {
-    if self.has_archive {
+    if self.has_archive() {
       Ok(())
     } else {
       Err("the history database is not open".into())

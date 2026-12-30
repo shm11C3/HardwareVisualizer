@@ -20,6 +20,13 @@ jobs:
     outputs:
       release-id: ${{ steps.release.outputs.release_id }}
     steps:
+      # 1.x is released from the v1.x branch with the workflow there. The scripts
+      # here already list the licenses and the version of the GPUI app.
+      - name: Refuse to release the Tauri app from this branch
+        run: |
+          echo "This branch cannot make a release yet. Tag v1.x for a 1.x release." >&2
+          exit 1
+
       - name: Create or find draft release
         id: release
         env:

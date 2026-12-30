@@ -57,6 +57,7 @@ use hardviz_persistence::{
     ChangeFanComparison, ChangeFans, ChangePower, ChangeWindow, HardwareChangeComparison,
     MetricWindowSummary,
   },
+  period_temperature::{PeriodTemperature, PeriodTemperatures},
   process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
   volume_capacity::{
     SAMPLE_RETENTION_DAYS, TREND_RECORD_DAYS, VolumeCapacityHistory,
@@ -1427,6 +1428,63 @@ pub fn collecting_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
   }
 }
 
+/// Before the fans, with them, and with the cooler. The room sensor came with the
+/// fans, and high load was too rare before.
+fn period_temperatures(day: impl Fn(u64) -> chrono::NaiveDate) -> PeriodTemperatures {
+  let period = |period, (first, last), recorded_days, bands: [(f32, u32); 4], room| {
+    PeriodTemperature {
+      period,
+      dates: Some((day(first), day(last))),
+      recorded_days,
+      has_expired_days: false,
+      bands: bands.map(|(average, sample_minutes)| BandWindowSummary {
+        temperature_avg: Some(average),
+        sample_minutes,
+      }),
+      above_ambient: bands_above(bands, room),
+    }
+  };
+  PeriodTemperatures {
+    ambient_source: Some("Desk".into()),
+    periods: vec![
+      period(
+        BaselinePeriod::FromHistoryStart,
+        (118, 69),
+        47,
+        [(43.6, 22_290), (53.4, 8_340), (65.1, 3_120), (80.2, 22)],
+        None,
+      ),
+      period(
+        BaselinePeriod::AfterChange(day(68)),
+        (67, 61),
+        7,
+        [(42.8, 3_410), (51.9, 1_290), (62.7, 410), (77.6, 22)],
+        Some(22.4),
+      ),
+      period(
+        BaselinePeriod::AfterChange(day(60)),
+        (59, 1),
+        56,
+        [(40.7, 24_720), (48.3, 11_160), (57.9, 3_660), (71.8, 1_140)],
+        Some(22.9),
+      ),
+    ],
+  }
+}
+
+fn bands_above(
+  bands: [(f32, u32); 4],
+  room: Option<f32>,
+) -> Option<[BandDeltaWindowSummary; 4]> {
+  let room = room?;
+  Some(
+    bands.map(|(average, sample_minutes)| BandDeltaWindowSummary {
+      delta_avg: Some(average - room),
+      sample_minutes,
+    }),
+  )
+}
+
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
@@ -1457,6 +1515,7 @@ pub fn cooling() -> Cooling {
     bands: cooling_bands(),
     covariates: cooling_covariates(),
     comparisons: vec![fan_change(day(68)), cooler_change(day(60))],
+    temperatures: period_temperatures(day),
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),
       periods: periods

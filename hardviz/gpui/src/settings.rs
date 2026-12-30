@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Days, Utc};
 use gpui::{App, Global};
 use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings, RetentionDays};
 use serde::{Deserialize, Serialize};
@@ -408,6 +409,9 @@ pub struct Settings {
   /// file that exists but could not be read and must not be overwritten.
   path: Option<PathBuf>,
   os_language: Language,
+  /// From when on this start of the app has kept the history. `None` when it
+  /// deleted nothing.
+  history_kept_since: Option<DateTime<Utc>>,
   pub problem: Option<Text>,
 }
 
@@ -425,6 +429,7 @@ impl Settings {
       values: Values::default(),
       path: None,
       os_language: Language::from_os(),
+      history_kept_since: None,
       problem: None,
     }
   }
@@ -435,6 +440,9 @@ impl Settings {
       Ok(values) => {
         settings.values = values;
         settings.path = Some(path);
+        settings.history_kept_since = settings
+          .delete_after()
+          .and_then(|days| Utc::now().checked_sub_days(Days::new(days.into())));
       }
       Err(error) => {
         tracing::error!(%error, "settings file is unreadable; leaving it untouched");
@@ -471,6 +479,12 @@ impl Settings {
   /// asked to keep.
   pub fn delete_after(&self) -> Option<u32> {
     self.path.as_ref().and_then(|_| self.values.retention())
+  }
+
+  /// A change of the retention period deletes nothing before the next start, and it
+  /// brings nothing back.
+  pub fn history_kept_since(&self) -> Option<DateTime<Utc>> {
+    self.history_kept_since
   }
 
   /// `None` when changes are not saved.
@@ -543,6 +557,7 @@ fn save(path: &Path, saved: &Values, next: &Values) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
   use serde_json::Value;
   use tempfile::TempDir;
 
@@ -704,6 +719,25 @@ mod tests {
     archive["scheduledDataDeletion"] = true.into();
     assert_eq!(document(&path), expected);
     assert_eq!(Settings::load(path).delete_after(), Some(30));
+  }
+
+  #[gpui::test]
+  fn a_new_retention_period_counts_from_the_next_start(cx: &mut TestAppContext) {
+    let (_folder, path) = settings_file();
+    let kept_days = |settings: &Settings| {
+      let since = settings.history_kept_since()?;
+      Some((Utc::now() - since).num_days())
+    };
+    cx.update(|cx| {
+      cx.set_global(Settings::load(path.clone()));
+      Settings::update(cx, |values| values.set_retention(Some(30)));
+      assert_eq!(kept_days(Settings::get(cx)), Some(365));
+
+      cx.set_global(Settings::load(path.clone()));
+      Settings::update(cx, |values| values.set_retention(None));
+      assert_eq!(kept_days(Settings::get(cx)), Some(30));
+    });
+    assert_eq!(kept_days(&Settings::load(path)), None);
   }
 
   #[test]

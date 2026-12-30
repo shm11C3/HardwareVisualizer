@@ -1,9 +1,7 @@
 #!/usr/bin/env pwsh
-# Assert that main.wxs is still the installed Tauri CLI's own MSI template minus
-# the Start menu shortcut icon, and that a built MSI carries the result. Run it
-# from the repository root with the CLI that built the MSI: the Windows
-# installers use a different version than package.json
-# (.github/actions/setup-windows-tauri-cli).
+# Assert that main.wxs is still tauri-bundler's own MSI template minus the Start
+# menu shortcut icon, and that a built MSI carries the result. The version of
+# tauri-bundler is the one that packager/Cargo.toml pins.
 #
 # Taskbar pins copy the shortcut's icon path. Upstream points it at
 # Installer\{ProductCode}\ProductIcon, which every upgrade deletes, so existing
@@ -18,10 +16,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# npx wrappers may print lines of their own.
-$cliVersion = npx --no-install tauri --version | ForEach-Object { if ($_ -cmatch "^tauri-cli (\d+\.\d+\.\d+\S*)$") { $Matches[1] } }
-if (@($cliVersion).Count -ne 1) { throw "Cannot read the installed Tauri CLI version" }
-$upstreamUrl = "https://raw.githubusercontent.com/tauri-apps/tauri/tauri-cli-v$cliVersion/crates/tauri-bundler/src/bundle/windows/msi/main.wxs"
+$manifest = Join-Path $PSScriptRoot "../../../../packager/Cargo.toml"
+$bundlerVersion = (Select-String -LiteralPath $manifest -Pattern '^tauri-bundler = .*"=(\d+\.\d+\.\d+)"').Matches | ForEach-Object { $_.Groups[1].Value }
+if (@($bundlerVersion).Count -ne 1) { throw "Cannot read the pinned version of tauri-bundler" }
+$upstreamUrl = "https://raw.githubusercontent.com/tauri-apps/tauri/tauri-bundler-v$bundlerVersion/crates/tauri-bundler/src/bundle/windows/msi/main.wxs"
 $upstream = (Invoke-WebRequest -Uri $upstreamUrl -MaximumRetryCount 3 -RetryIntervalSec 5).Content.TrimEnd() -split "\r?\n"
 $expected = @($upstream | Where-Object { $_ -cnotmatch '^\s*Icon="ProductIcon"\s*$' })
 $actual = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "main.wxs") | Where-Object { $_ -cnotmatch '^\s*<!-- HardwareVisualizer: ' })
@@ -29,7 +27,7 @@ $actual = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "main.wxs") | Wher
 # Order matters too: the last matching RegistrySearch wins.
 if (($expected -join "`n") -cne ($actual -join "`n")) {
   Compare-Object $expected $actual -CaseSensitive -SyncWindow 5 | Format-Table -AutoSize -Wrap | Out-String | Write-Host
-  throw "main.wxs differs from the Tauri CLI $cliVersion template; port the upstream changes from $upstreamUrl"
+  throw "main.wxs differs from the template of tauri-bundler $bundlerVersion; port the upstream changes from $upstreamUrl"
 }
 
 $installer = New-Object -ComObject WindowsInstaller.Installer

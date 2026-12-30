@@ -1,0 +1,18 @@
+{
+  "now": "Сейчас",
+  "configuration": "Конфигурация",
+  "configurationsTitle": "Обычная температура при каждой нагрузке",
+  "configurationsAverage": "Среднее по всем записанным минутам при этой нагрузке. В более тёплом помещении оно выше.",
+  "configurationsAboveRoom": "Средняя разница с помещением ({{source}}) по всем минутам, когда записаны обе температуры.",
+  "configurationThisPc": "Этот ПК",
+  "configurationBeforeChanges": "До первой замены",
+  "configurationSince": "с {{date}}",
+  "recordedDays_one": "{{count}} записанный день",
+  "recordedDays_few": "{{count}} записанных дня",
+  "recordedDays_many": "{{count}} записанных дней",
+  "recordedDays_other": "{{count}} записанного дня",
+  "configurationRecorded": "записано {{duration}}",
+  "configurationExpired": "Более старые дни уже не хранятся",
+  "configurationNoRoom": "Нет показаний этого датчика помещения",
+  "configurationNewCpu": "Процессор заменён. На другом процессоре та же нагрузка — это другой объём работы, поэтому строки выше и ниже не сравнивают охлаждение."
+}

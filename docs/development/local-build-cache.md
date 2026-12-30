@@ -126,11 +126,11 @@ never save to.
 A key also has to stay with one Cargo profile, because each profile compiles
 into its own `target/` subdirectory. `test-build` used to share `tauri-build`
 between pull requests (`ci` profile) and `main` pushes (`release` profile),
-and `test-windows-installer` (`ci` profile) used it too. Whichever finished
+and a Windows installer job (`ci` profile) used it too. Whichever finished
 first decided the profile the entry held; later runs got an exact hit and never
 saved again. In CI run 48710403452 `main`'s Windows release build restored
 an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s. Pull
-requests and `test-windows-installer` now use `tauri-build-ci` and `main`
+requests now use `tauri-build-ci` and `main`
 pushes use `tauri-build-release`. Because only `main` saves, the
 `warm-tauri-build-ci-cache` job repeats the pull-request build there on every
 push so that `tauri-build-ci` has an entry to restore.
@@ -161,7 +161,7 @@ units, about 9 minutes of the 13 to 14 minute cold build in run
 three `duckdb-archive` jobs. Non-incremental Rust dependency crates are
 cached the same way in every job that wires this action in, DuckDB feature
 or not; workspace crates are passed through. The exception is the Windows
-legs of `test-tauri`, `test-build` and `test-windows-installer`, which set
+legs of `test-tauri`, `test-build`, `test-gpui` and `package.yml`, which set
 the action's `wrap-rustc: false`: the App library's rustc command line
 carries one `-L dependency=` per dependency, exceeds Windows' 32,767-character
 limit, and sccache fails to spawn rustc from the argfile Cargo hands it
