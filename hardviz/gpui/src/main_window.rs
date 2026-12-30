@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(windows)]
 use crate::elevation;
 use crate::{
-  autostart, consent,
+  autostart, consent, history_problem,
   i18n::{Text, t},
   live::Live,
   msi_notice,
@@ -72,7 +72,12 @@ pub fn start(
     then: None,
     is_passing_on: false,
   });
-  if by_system {
+  let has_problem = history_problem::exists(cx);
+  if has_problem {
+    ViewState::update(cx, |state| state.set_mini(false));
+  }
+  // Nothing is recorded with a problem, which the tray would hide.
+  if by_system && !has_problem {
     stay_in_tray(cx);
   } else {
     show(cx);
@@ -161,6 +166,21 @@ pub fn show(cx: &mut App) {
   }
 }
 
+/// Does something in the window. Returns whether there is one.
+pub fn update(cx: &mut App, change: impl FnOnce(&mut Window, &mut App)) -> bool {
+  let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
+  else {
+    return false;
+  };
+  let window = *window;
+  window
+    .update(cx, |_, window, cx| change(window, cx))
+    .is_ok()
+}
+
 /// Brings the window to the front, or opens it, and gives it an action. For one that
 /// did not reach the shell because the window is closed or minimized. A dialog keeps it
 /// from the shell as well, and then it comes here again.
@@ -244,9 +264,9 @@ fn open(cx: &mut App) {
           if let Some(action) = cx.global_mut::<MainWindow>().then.take() {
             pass_on(action, window, cx);
           }
-          // One at a time. The notice makes the offer itself when it closes.
+          // One at a time. Each offers the next one itself when it closes.
           let _ = window.update(cx, |_, window, cx| {
-            if !msi_notice::offer(window, cx) {
+            if !history_problem::offer(window, cx) && !msi_notice::offer(window, cx) {
               consent::offer(window, cx);
             }
           });
@@ -374,6 +394,7 @@ pub fn quit(cx: &mut App) {
 fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
+  history_problem::dismiss(window, cx);
   msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
   if window.has_active_dialog(cx) {
@@ -447,6 +468,25 @@ fn returns_maximized(_: &Window) -> bool {
 /// Ends this process and starts the app again with the window open.
 pub fn restart(window: &Window, cx: &mut App) {
   remember_placement(window, cx);
+  restart_without_window(cx);
+}
+
+/// [`restart`], also when the window was closed to the tray in the meantime.
+pub fn restart_app(cx: &mut App) {
+  if let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
+    && window
+      .update(cx, |_, window, cx| restart(window, cx))
+      .is_ok()
+  {
+    return;
+  }
+  restart_without_window(cx);
+}
+
+fn restart_without_window(cx: &mut App) {
   #[cfg_attr(not(windows), expect(unused_mut))]
   let mut arguments: Vec<String> = std::env::args_os()
     .skip(1)
@@ -463,8 +503,9 @@ pub fn restart(window: &Window, cx: &mut App) {
 /// Ends this process and starts the app with `arguments`.
 pub fn start_again(arguments: Vec<String>, cx: &mut App) -> std::io::Result<()> {
   // GPUI restarts with `open` on macOS, which loses the arguments of an
-  // executable outside of a bundle, and with them the folder to use.
-  if cfg!(target_os = "macos") && !arguments.is_empty() {
+  // executable outside of a bundle, and with them the folder to use. Not in a
+  // test: its executable and arguments would run the same test without end.
+  if cfg!(all(target_os = "macos", not(test))) && !arguments.is_empty() {
     let app = std::env::current_exe()?;
     std::process::Command::new(app).args(&arguments).spawn()?;
     cx.quit();

@@ -1,6 +1,6 @@
 //! The history database and the reads the Insights screen needs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 use hardviz_persistence::database::{
@@ -19,6 +19,7 @@ use hardviz_persistence::database::{
 };
 use hardviz_persistence::{
   archive_data::ProcessExecutable,
+  backup::{self, BackupError},
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
@@ -100,6 +101,55 @@ pub async fn open(directory: &Path) -> Result<(), String> {
   dispatch::adopt_startup_native_selected()
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Why there is no history, for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryProblem {
+  /// Not translated.
+  pub error: String,
+  /// Written by a newer version of the app, so trying again cannot help this one.
+  pub is_newer: bool,
+}
+
+/// What `error` of [`open`] means. Writes nothing.
+pub fn explain(directory: &Path, error: String) -> HistoryProblem {
+  let facts = observe_authority(&paths(directory), NATIVE_SCHEMA_VERSION);
+  let is_newer = matches!(
+    facts.native_metadata,
+    NativeMetadataFacts::Present { schema_version, .. }
+      | NativeMetadataFacts::Legacy { schema_version, .. }
+      if schema_version > NATIVE_SCHEMA_VERSION
+  );
+  HistoryProblem { error, is_newer }
+}
+
+/// How the wish for an empty history ended. An error means that nothing has changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetAside {
+  /// The next start of the app makes an empty one.
+  Moved,
+  /// It can be opened by now.
+  NotNeeded,
+  /// Some of the files are left in `folder`. A start before the user has moved them
+  /// back could take the rest for an empty history.
+  Split { folder: PathBuf, reason: String },
+}
+
+/// Moves the history that [`open`] failed for out of the way. Deletes nothing. Only
+/// after the user agreed.
+pub async fn set_aside(directory: &Path) -> Result<SetAside, String> {
+  match backup::set_history_aside(&paths(directory), Utc::now()).await {
+    Ok(folder) => {
+      tracing::info!(folder = %folder.display(), "the history was set aside");
+      Ok(SetAside::Moved)
+    }
+    Err(BackupError::HistoryUsable) => Ok(SetAside::NotNeeded),
+    Err(BackupError::HistorySplit { folder, reason }) => {
+      Ok(SetAside::Split { folder, reason })
+    }
+    Err(error) => Err(error.to_string()),
+  }
 }
 
 fn prepare_existing(paths: &AuthorityPaths) -> Result<(), String> {
@@ -567,6 +617,7 @@ mod tests {
     archive_data::{
       GpuData, HardwareArchiveRow, HardwareData, ProcessGpuStatData, ProcessStatData,
     },
+    database::native_database::NativeSchemaDefinition,
     hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
   };
 
@@ -735,8 +786,45 @@ mod tests {
     prepare_existing(&paths).unwrap();
     std::fs::write(&paths.native_database, "damaged").unwrap();
     let before = contents(folder.path());
-    assert!(open(folder.path()).await.is_err());
+    let error = open(folder.path()).await.unwrap_err();
+    assert!(!explain(folder.path(), error).is_newer);
     assert_eq!(contents(folder.path()), before);
+  }
+
+  #[tokio::test]
+  async fn a_history_set_aside_is_kept_and_makes_room_for_an_empty_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = paths(folder.path());
+    create_empty_native_database(paths.clone(), get_native_schema())
+      .await
+      .unwrap();
+    assert_eq!(set_aside(folder.path()).await, Ok(SetAside::NotNeeded));
+    std::fs::write(&paths.native_database, "damaged").unwrap();
+    assert!(open(folder.path()).await.is_err());
+
+    assert_eq!(set_aside(folder.path()).await, Ok(SetAside::Moved));
+    let kept: Vec<_> = std::fs::read_dir(folder.path())
+      .unwrap()
+      .map(|entry| entry.unwrap().path().join("hv-database.duckdb"))
+      .filter_map(|file| std::fs::read(file).ok())
+      .collect();
+    assert_eq!(kept, [b"damaged"]);
+    open(folder.path()).await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_history_of_a_newer_version_is_recognized() {
+    let folder = tempfile::tempdir().unwrap();
+    let newer = NativeSchemaDefinition {
+      version: NATIVE_SCHEMA_VERSION + 1,
+      upgrades: &[],
+      ..get_native_schema()
+    };
+    create_empty_native_database(paths(folder.path()), newer)
+      .await
+      .unwrap();
+    let error = open(folder.path()).await.unwrap_err();
+    assert!(explain(folder.path(), error).is_newer);
   }
 
   /// Every file with its content.
