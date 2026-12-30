@@ -99,8 +99,7 @@ function AppUpdateModal({
           style={{ wordBreak: "auto-phrase" }}
         >
           {t("pages.updater.releaseNotesDescription", {
-            releaseNotesUrl:
-              "https://github.com/shm11C3/HardwareVisualizer/releases/latest",
+            releaseNotesUrl: `https://github.com/shm11C3/HardwareVisualizer/releases/tag/v${meta?.version}`,
           })}
         </p>
         <div>

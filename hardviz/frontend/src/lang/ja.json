@@ -1431,6 +1431,7 @@
       "about": {
         "name": "本ソフトウェアについて",
         "version": "バージョン：{{version}}",
+        "lastVersion": "このシステムで使えるのは、HardwareVisualizer 1 が最後です。HardwareVisualizer 2 には、Windows 10 バージョン 1903 以降、または Apple シリコン搭載の macOS 12 以降が必要です。",
         "license": "ライセンス",
         "checkGitHub": "GitHub",
         "checkLatestVersion": "最新バージョンを確認する",

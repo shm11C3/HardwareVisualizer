@@ -1431,6 +1431,7 @@
       "about": {
         "name": "About",
         "version": "Version: {{version}}",
+        "lastVersion": "HardwareVisualizer 1 is the last version for this system. HardwareVisualizer 2 needs Windows 10 version 1903 or later, or macOS 12 or later on Apple Silicon.",
         "license": "License",
         "checkGitHub": "Check GitHub",
         "checkLatestVersion": "Check Latest Version",

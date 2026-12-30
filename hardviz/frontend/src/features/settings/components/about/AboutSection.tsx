@@ -12,6 +12,7 @@ import { HardwareCompatibilityReport } from "@/components/HardwareCompatibilityR
 import { Button } from "@/components/ui/button";
 import { surveyUrl } from "@/features/settings/model/survey";
 import { openURL } from "@/lib/openUrl";
+import { commands } from "@/rspc/bindings";
 
 export const AboutSection = ({
   onShowLicense,
@@ -20,10 +21,14 @@ export const AboutSection = ({
 }) => {
   const { t, i18n } = useTranslation();
   const [version, setVersion] = useState("");
+  const [isLastVersion, setIsLastVersion] = useState(false);
   const [surveyFailed, setSurveyFailed] = useState(false);
 
   useEffect(() => {
     void getVersion().then((v) => setVersion(v));
+    void commands
+      .isV2Supported()
+      .then((supported) => setIsLastVersion(!supported));
   }, []);
 
   // Read the version at click time so an early click still carries it.
@@ -47,6 +52,9 @@ export const AboutSection = ({
       <p className="text-sm text-gray-500">
         {t("pages.settings.about.version", { version })}
       </p>
+      {isLastVersion && (
+        <p className="py-2 text-sm">{t("pages.settings.about.lastVersion")}</p>
+      )}
       <p className="text-sm text-gray-500">
         {t("pages.settings.about.author", { author: "shm11C3" })}
       </p>

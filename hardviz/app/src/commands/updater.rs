@@ -10,6 +10,7 @@ Licensed under the MIT License. See THIRD_PARTY_NOTICES.md for the full text.
 */
 
 pub mod app_updates {
+  use crate::services::update_service;
   use crate::{log_debug, log_error, log_info};
   use hardviz_core::utils::sync::lock_unpoisoned;
   use serde::Serialize;
@@ -97,7 +98,12 @@ pub mod app_updates {
       return Ok(None);
     }
 
-    let update = app.updater()?.check().await?;
+    let update = app
+      .updater_builder()
+      .endpoints(update_service::update_endpoints(&app))?
+      .build()?
+      .check()
+      .await?;
 
     let meta = update.as_ref().map(|u| UpdateMetadata {
       version: u.version.clone(),
@@ -114,6 +120,12 @@ pub mod app_updates {
 
     *lock_unpoisoned(&pending.0) = update;
     Ok(meta)
+  }
+
+  /// Whether 2.x runs on this system. Where it does not, 1.x is the last version.
+  #[tauri::command]
+  pub fn is_v2_supported() -> bool {
+    update_service::system_supports_v2()
   }
 
   ///
@@ -172,7 +184,7 @@ pub mod app_updates {
     };
     install_after_shutdown(
       shutdown,
-      || update.install(bytes).map_err(UpdaterError::from),
+      || update_service::install_update(&update, &bytes).map_err(UpdaterError::Updater),
       cfg!(target_os = "windows"),
     )
     .await?;
