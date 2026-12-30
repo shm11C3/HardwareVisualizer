@@ -149,6 +149,10 @@ own size and place and is open again after a restart. Escape brings the usual wi
 window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
 animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
+`F11` and a button in the side menu turn full screen on and off, on macOS also `⌃⌘F`. The app opens in full
+screen again after a restart. A closed side menu is hidden there: a button to open it shows when the pointer is
+at the left edge, and one to leave full screen at the top.
+
 ## Layout
 
 - `src/autostart.rs`: starting with the system.
