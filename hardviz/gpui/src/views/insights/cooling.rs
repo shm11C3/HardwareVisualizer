@@ -28,13 +28,14 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Timeline},
   format,
   hardware_changes::HardwareChanges,
+  history_problem,
   i18n::{Text, language, message, t},
   live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
     label::heading_label,
-    parts::{card, load_failure, note, placeholder, segmented, skeleton},
+    parts::{card, load_failure, note, segmented, skeleton},
   },
   view_state::ViewState,
 };
@@ -130,12 +131,8 @@ impl CoolingView {
   }
 
   fn parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let failure = |id, cx: &mut Context<Self>| {
       let retry = cx.listener(|this, _, _, cx| this.read(cx));

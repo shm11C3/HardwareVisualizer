@@ -130,8 +130,10 @@ Tauri supplies more than the window. These parts need an owner before v2.0.0:
 - GPUI raises the minimum systems to about Windows 10 1903 (Zed's stated minimum)
   and macOS 12 (the version its shaders are built for). Neither has been tested.
 - With GPUI 0.3.0 the window stays black on Linux with X11, no GPU driver and a
-  Mesa older than 24.0.2, such as Ubuntu 22.04. We have a fix in a fork; v2.0.0
-  needs it from there or from a GPUI release.
+  Mesa older than 24.0.2, such as Ubuntu 22.04 on WSL. GPUI has merged our fix but
+  not released it. The maintainer decided on 2026-12-30 that v2.0.0 ships with this
+  as a known limitation instead of using a fork, because few systems are affected.
+  The next GPUI release that the app takes up ends it.
 - GPUI 0.3.0 wakes on every screen refresh on Windows, even with the window
   hidden. The unreleased fixes made no measurable difference on the test PC, so
   v2.0.0 does not wait for them. The release gate still measures this.
