@@ -580,7 +580,7 @@ impl Machine {
     &self,
   ) -> impl Future<Output = Result<Option<OldCopy>, String>> + use<> {
     let directory = self.directory.clone();
-    let is_open = self.has_archive;
+    let is_open = self.has_archive();
     blocking(move || old_copy::find(&directory, is_open).map_err(|e| e.to_string()))
   }
 
