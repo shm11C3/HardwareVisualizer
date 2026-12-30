@@ -44,7 +44,7 @@ use crate::{
   burn_in::Strength,
   i18n::{Language, Text, message, t},
   live::{Inventory, Live},
-  settings::{Settings, TemperatureUnit, ThemeChoice, Values},
+  settings::{Settings, TemperatureUnit, ThemeChoice, Values, shows_screen_titles},
   theme::Palette,
   tray::{
     self,
@@ -626,6 +626,14 @@ impl Render for SettingsView {
         Settings::update(cx, |values| values.tray_widget.enabled = enabled);
       });
 
+    let titles = Switch::new("screen-titles")
+      .accessibility_label(t(cx, Text::ShowScreenTitles))
+      .checked(shows_screen_titles(cx))
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.show_screen_titles = Some(enabled));
+      });
+
     let burn_in = Switch::new("burn-in")
       .accessibility_label(t(cx, Text::BurnIn))
       .checked(values.burn_in_shift)
@@ -686,6 +694,7 @@ impl Render for SettingsView {
       .child(
         section(Text::Appearance, cx)
           .child(row(Text::ColorMode, None, theme, cx))
+          .child(row(Text::ShowScreenTitles, None, titles, cx))
           .child(self.background.clone())
           .child(self.transparency.clone())
           .child(self.graphs.clone())
