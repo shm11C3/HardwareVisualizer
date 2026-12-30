@@ -11,7 +11,8 @@
 //! - A rise is counted in recorded days. A day without a record, or one that is
 //!   not summarized yet, neither ends nor extends it.
 //! - With a year of records the same weeks a year ago are compared as well. A
-//!   rise that was there a year ago too comes with the season.
+//!   rise that was there a year ago too, and went away in between, comes with the
+//!   season.
 
 use chrono::{Duration, NaiveDate};
 
@@ -124,6 +125,27 @@ impl History {
       back(recent.start, YEAR_MARGIN_DAYS),
       back(recent.end, -YEAR_MARGIN_DAYS),
     )
+  }
+
+  /// Whether the days after `after` and before `before` were ever less than the
+  /// mild threshold above the baseline.
+  fn was_cool_between(
+    &self,
+    recorded: &[NaiveDate],
+    baseline: f32,
+    after: NaiveDate,
+    before: NaiveDate,
+  ) -> bool {
+    let between = recorded
+      .iter()
+      .filter(|date| **date > after && **date < before);
+    between.into_iter().any(|date| {
+      let start = recent_window_start(recorded.iter().copied(), *date);
+      let window = self.window(start, *date);
+      window.is_some_and(|window| {
+        window.average - baseline < COOLING_DELTA_MILD_RISE_THRESHOLD
+      })
+    })
   }
 
   /// How many recorded days in a row, up to `end`, were at least `threshold`
@@ -286,6 +308,13 @@ fn judge(
   let large = rise(COOLING_DELTA_LARGE_RISE_THRESHOLD);
   let is_seasonal = year_ago.is_some_and(|year_ago| {
     recent.average - year_ago.average < COOLING_DELTA_MILD_RISE_THRESHOLD
+      // Dust that stayed for a year is as warm as a year ago as well.
+      && history.was_cool_between(
+        recorded,
+        baseline.average,
+        year_ago.end,
+        recent.start,
+      )
   });
   let (level, days) = match reading {
     _ if mild < COOLING_DELTA_SUSTAIN_DAYS => (Level::Steady, 0),
@@ -488,15 +517,19 @@ mod tests {
 
   #[test]
   fn a_rise_that_comes_every_year_is_the_season() {
-    let year = |last_year| {
+    let year = |last_year, winter| {
       let mut days: Vec<_> = (-364..-355).map(|day| idle(day, last_year)).collect();
+      days.extend((-200..-190).map(|day| idle(day, winter)));
       days.extend((0..9).map(|day| idle(day, BASELINE + 7.)));
       without_room(&days, 8)
     };
-    let same = year(BASELINE + 6.);
+    let same = year(BASELINE + 6., BASELINE);
     assert_eq!((same.level, same.days), (Level::Seasonal, 9));
     assert_eq!(same.difference_to_year_ago(), Some(1.));
-    assert_eq!(year(BASELINE).level, Level::Rise);
+    assert_eq!(year(BASELINE, BASELINE).level, Level::Rise);
+    // It never went away, so it is not the season.
+    let stayed = year(BASELINE + 6., BASELINE + 6.);
+    assert_eq!(stayed.level, Level::Rise);
   }
 
   #[test]

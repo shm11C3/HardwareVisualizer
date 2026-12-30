@@ -846,8 +846,9 @@ stays for the 1.x app, and it changes how a rise is judged:
 - A rise is counted in recorded days. A day the PC was off neither adds to it
   nor ends it.
 - Without a room sensor, a rise that is less than 5 °C above the same weeks a
-  year ago (364 days back, 7 days to each side) is `Seasonal`. The year-ago days
-  must be in the current Baseline Period.
+  year ago (364 days back, 7 days to each side) is `Seasonal`, if the temperature
+  came back down in between. The year-ago days must be in the current Baseline
+  Period.
 - The recent window ends at the last recorded day, so a PC that was off
   yesterday still gets an answer.
 
