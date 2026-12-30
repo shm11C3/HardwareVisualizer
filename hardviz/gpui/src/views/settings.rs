@@ -1,8 +1,8 @@
 //! The settings that change something the app shows or records.
 
 use gpui::{
-  App, Context, Div, FontWeight, IntoElement, ParentElement, Render, SharedString,
-  Styled, Window, div, px,
+  App, Context, Div, DragMoveEvent, FontWeight, IntoElement, ParentElement, Render,
+  SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -17,9 +17,12 @@ use crate::{
   i18n::{Language, Text, message, t},
   settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
   theme::Palette,
-  tray::{self, widget::WidgetSettings},
+  tray::{
+    self,
+    widget::{Metric, WidgetSettings},
+  },
   ui::{
-    icon::Icon,
+    icon::{Icon, icon},
     parts::{note, screen_title, segmented},
   },
 };
@@ -29,6 +32,8 @@ pub struct SettingsView {
   retention_choices: Vec<Option<u32>>,
   /// Whether closing to the tray is possible on this desktop.
   has_tray: bool,
+  /// Where a dragged reading would land. Saved only when it is dropped.
+  landing: Option<(Metric, usize)>,
 }
 
 impl SettingsView {
@@ -45,7 +50,132 @@ impl SettingsView {
     Self {
       retention_choices: retention_choices(Settings::get(cx).values().retention()),
       has_tray: true,
+      landing: None,
     }
+  }
+
+  /// Which readings the tray shows, their order and how often they change.
+  fn tray_widget_rows(&mut self, widget: &WidgetSettings, cx: &mut Context<Self>) -> Div {
+    // A drag that ended elsewhere changes nothing.
+    self.landing = self.landing.filter(|_| cx.has_active_drag());
+    let landing = self.landing;
+    let mut shown = widget.clone();
+    if let Some((metric, place)) = landing {
+      shown.move_to(metric, place);
+    }
+    let order = shown.order();
+    let visible = shown.visible();
+    let count = order.len();
+    let palette = Palette::get(cx);
+    let metrics = order.into_iter().enumerate().map(|(index, metric)| {
+      let name = t(cx, metric.label());
+      let is_visible = visible.contains(&metric);
+      let step = |id, label, icon: Icon, target: Option<usize>| {
+        // The focus stays on the reading when it moves.
+        Button::new((id, metric as usize))
+          .ghost()
+          .small()
+          .icon(gpui_component::Icon::default().path(icon.path()))
+          .tooltip(t(cx, label))
+          .accessibility_label(format!("{}: {name}", t(cx, label)))
+          .disabled(target.is_none())
+          .on_click(move |_, _, cx| {
+            if let Some(target) = target {
+              Settings::update(cx, |values| values.tray_widget.move_to(metric, target));
+            }
+          })
+      };
+      div()
+        .flex()
+        .items_center()
+        .gap_2()
+        // Not a gap between the rows, where a drop would be lost.
+        .py(px(2.))
+        .when(
+          landing.is_some_and(|(dragged, _)| dragged == metric),
+          |row| row.opacity(0.4),
+        )
+        // A quick drag can end before `on_drag_move` has run.
+        .on_drop(cx.listener(move |this, dragged: &Metric, _, cx| {
+          this.landing = None;
+          Settings::update(cx, |values| values.tray_widget.move_to(*dragged, index));
+        }))
+        // The buttons beside it do the same with the keyboard.
+        .child(
+          div()
+            .id(("grip", metric as usize))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(8.))
+            .cursor_grab()
+            .hover(|style| style.bg(palette.muted))
+            .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
+            .on_drag(metric, |metric, _, _, cx| cx.new(|_| Dragged(*metric))),
+        )
+        .child(step(
+          "up",
+          Text::MoveUp,
+          Icon::CaretUp,
+          index.checked_sub(1),
+        ))
+        .child(step(
+          "down",
+          Text::MoveDown,
+          Icon::CaretDown,
+          (index + 1 < count).then_some(index + 1),
+        ))
+        .child(
+          Checkbox::new(("tray-metric", metric as usize))
+            .accessibility_label(name)
+            // Its own label cuts off the lower part of a "g".
+            .child(div().mt(px(-1.)).line_height(px(20.)).child(name))
+            .checked(is_visible)
+            .disabled(is_visible && visible.len() == 1)
+            .on_click(move |checked, _, cx| {
+              let checked = *checked;
+              Settings::update(cx, |values| {
+                values.tray_widget.set_visible(metric, checked);
+              });
+            }),
+        )
+    });
+    let list = div()
+      .flex()
+      .flex_col()
+      .children(metrics)
+      .on_drag_move(
+        cx.listener(move |this, event: &DragMoveEvent<Metric>, _, cx| {
+          let bounds = event.bounds;
+          let position = event.event.position;
+          let landing = bounds.contains(&position).then(|| {
+            let part = (position.y - bounds.top()) / bounds.size.height;
+            (*event.drag(cx), (part * count as f32) as usize)
+          });
+          if this.landing != landing {
+            this.landing = landing;
+            cx.notify();
+          }
+        }),
+      );
+    let interval = segmented(
+      "tray-interval",
+      WidgetSettings::INTERVALS.map(|seconds| message::seconds(cx, seconds).into()),
+      position(&WidgetSettings::INTERVALS, &widget.interval()),
+      |index, _, cx| {
+        if let Some(seconds) = WidgetSettings::INTERVALS.get(*index) {
+          Settings::update(cx, |values| {
+            values.tray_widget.update_interval_secs = *seconds;
+          });
+        }
+      },
+    );
+    div()
+      .flex()
+      .flex_col()
+      .child(row(Text::TrayMetrics, None, list, cx))
+      .child(row(Text::UpdateInterval, None, interval, cx))
   }
 
   fn check_tray(cx: &mut Context<Self>) {
@@ -92,82 +222,27 @@ fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> 
     .child(control)
 }
 
-/// Which readings the tray shows, their order and how often they change.
-fn tray_widget_rows(widget: &WidgetSettings, cx: &App) -> Div {
-  let order = widget.order();
-  let visible = widget.visible();
-  let last = order.len() - 1;
-  let metrics = order.into_iter().enumerate().map(|(index, metric)| {
-    let name = t(cx, metric.label());
-    let is_visible = visible.contains(&metric);
-    let step = |id, label, icon: Icon, target: Option<usize>| {
-      // The focus stays on the reading when it moves.
-      Button::new((id, metric as usize))
-        .ghost()
-        .small()
-        .icon(gpui_component::Icon::default().path(icon.path()))
-        .tooltip(t(cx, label))
-        .accessibility_label(format!("{}: {name}", t(cx, label)))
-        .disabled(target.is_none())
-        .on_click(move |_, _, cx| {
-          if let Some(target) = target {
-            Settings::update(cx, |values| values.tray_widget.swap(index, target));
-          }
-        })
-    };
+/// The reading under the pointer while it is dragged.
+struct Dragged(Metric);
+
+impl Render for Dragged {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let palette = Palette::get(cx);
     div()
       .flex()
       .items_center()
       .gap_2()
-      .child(step(
-        "up",
-        Text::MoveUp,
-        Icon::CaretUp,
-        index.checked_sub(1),
-      ))
-      .child(step(
-        "down",
-        Text::MoveDown,
-        Icon::CaretDown,
-        (index < last).then_some(index + 1),
-      ))
-      .child(
-        Checkbox::new(("tray-metric", metric as usize))
-          .accessibility_label(name)
-          // Its own label cuts off the lower part of a "g".
-          .child(div().mt(px(-1.)).line_height(px(20.)).child(name))
-          .checked(is_visible)
-          .disabled(is_visible && visible.len() == 1)
-          .on_click(move |checked, _, cx| {
-            let checked = *checked;
-            Settings::update(cx, |values| {
-              values.tray_widget.set_visible(metric, checked);
-            });
-          }),
-      )
-  });
-  let interval = segmented(
-    "tray-interval",
-    WidgetSettings::INTERVALS.map(|seconds| message::seconds(cx, seconds).into()),
-    position(&WidgetSettings::INTERVALS, &widget.interval()),
-    |index, _, cx| {
-      if let Some(seconds) = WidgetSettings::INTERVALS.get(*index) {
-        Settings::update(cx, |values| {
-          values.tray_widget.update_interval_secs = *seconds;
-        });
-      }
-    },
-  );
-  div()
-    .flex()
-    .flex_col()
-    .child(row(
-      Text::TrayMetrics,
-      None,
-      div().flex().flex_col().gap_1().children(metrics),
-      cx,
-    ))
-    .child(row(Text::UpdateInterval, None, interval, cx))
+      .h(px(28.))
+      .pl(px(6.))
+      .pr_3()
+      .rounded(px(8.))
+      .bg(palette.accent)
+      .text_color(palette.foreground)
+      .text_size(px(14.))
+      .shadow_md()
+      .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
+      .child(t(cx, self.0.label()))
+  }
 }
 
 impl Render for SettingsView {
@@ -274,6 +349,9 @@ impl Render for SettingsView {
       },
     );
 
+    let tray_widget_rows =
+      has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
+
     div()
       .flex()
       .flex_col()
@@ -304,7 +382,7 @@ impl Render for SettingsView {
             tray_widget,
             cx,
           ))
-          .children(has_tray_widget.then(|| tray_widget_rows(&values.tray_widget, cx))),
+          .children(tray_widget_rows),
       )
       .child(
         section(Text::Insights, cx)

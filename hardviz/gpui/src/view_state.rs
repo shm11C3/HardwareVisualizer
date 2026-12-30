@@ -35,6 +35,20 @@ pub struct Placement {
   pub maximized: bool,
 }
 
+/// What a view showed when the window was closed to the tray, for the next
+/// window. It is not saved: the app starts with the usual view.
+struct Left<T>(T);
+
+impl<T: 'static> Global for Left<T> {}
+
+pub fn leave<T: 'static>(view: T, cx: &mut App) {
+  cx.set_global(Left(view));
+}
+
+pub fn left<T: Clone + 'static>(cx: &App) -> Option<T> {
+  cx.try_global::<Left<T>>().map(|left| left.0.clone())
+}
+
 struct Saved {
   state: ViewState,
   /// `None` in demo mode, which saves nothing.

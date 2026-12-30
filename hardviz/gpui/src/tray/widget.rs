@@ -101,10 +101,11 @@ impl WidgetSettings {
     }
   }
 
-  /// Swaps the readings at two places of [`Self::order`].
-  pub fn swap(&mut self, a: usize, b: usize) {
+  /// Moves a reading to a place of [`Self::order`]. The others close the gap.
+  pub fn move_to(&mut self, metric: Metric, place: usize) {
     let mut order = self.order();
-    order.swap(a, b);
+    order.retain(|other| *other != metric);
+    order.insert(place.min(order.len()), metric);
     self.metric_order = order;
   }
 
@@ -217,8 +218,10 @@ mod tests {
       r#"{"enabled":true,"metricOrder":["gpu","gpu"],"visibleMetrics":["cpu","gpu"]}"#,
     );
     assert_eq!(settings.visible(), [Metric::Gpu, Metric::Cpu]);
-    settings.swap(0, 1);
+    settings.move_to(Metric::Cpu, 0);
     assert_eq!(settings.visible(), [Metric::Cpu, Metric::Gpu]);
+    settings.move_to(Metric::Cpu, Metric::ALL.len() - 1);
+    assert_eq!(settings.order().last(), Some(&Metric::Cpu));
     assert_eq!(settings.order().len(), Metric::ALL.len());
   }
 

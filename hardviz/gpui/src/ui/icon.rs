@@ -55,6 +55,7 @@ icons! {
   List => "list-bullets";
   Monitor => "monitor";
   Grid => "grid-nine";
+  Grip => "dots-six-vertical";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {

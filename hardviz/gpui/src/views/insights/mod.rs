@@ -23,6 +23,7 @@ use crate::{
     icon::Icon,
     parts::{screen_title, segmented},
   },
+  view_state,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +52,10 @@ pub struct Insights {
 
 impl Insights {
   pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    cx.on_release(|this, cx| view_state::leave(this.tab, cx))
+      .detach();
     Self {
-      tab: Tab::History,
+      tab: view_state::left(cx).unwrap_or(Tab::History),
       is_visible: false,
       history: cx.new(|cx| HistoryView::new(live, window, cx)),
       cooling: cx.new(CoolingView::new),
