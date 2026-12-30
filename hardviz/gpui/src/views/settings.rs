@@ -1,5 +1,6 @@
 //! The settings that change something the app shows or records.
 
+mod old_copy;
 mod retention;
 mod room_sensor;
 
@@ -15,6 +16,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
 
@@ -52,6 +54,8 @@ pub struct SettingsView {
   offers_elevation: bool,
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
+  old_copy: Entity<OldCopySetting>,
+  is_visible: bool,
 }
 
 impl SettingsView {
@@ -78,12 +82,21 @@ impl SettingsView {
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
+      old_copy: cx.new(|_| OldCopySetting::new()),
+      is_visible: false,
     };
     view.read_autostart(cx);
     view
   }
 
   pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.is_visible == visible {
+      return;
+    }
+    self.is_visible = visible;
+    if visible {
+      self.old_copy.update(cx, |view, cx| view.read(cx));
+    }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
     }
@@ -502,7 +515,8 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
-          .children(self.room_sensor.clone()),
+          .children(self.room_sensor.clone())
+          .child(self.old_copy.clone()),
       )
       .child(
         section(Text::About, cx)
