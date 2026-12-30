@@ -203,13 +203,8 @@ impl CoolingView {
       });
 
     let mut labels = Vec::new();
-    let body = if timeline.is_empty() {
-      let text = if timeline.is_daily() {
-        Text::CoolingNoDays
-      } else {
-        Text::NothingRecorded
-      };
-      placeholder(t(cx, text), cx).into_any_element()
+    let body = if timeline.is_daily() && timeline.is_empty() {
+      placeholder(t(cx, Text::CoolingNoDays), cx).into_any_element()
     } else if timeline.temperature.is_empty() {
       placeholder(t(cx, Text::NoTemperatureInPeriod), cx).into_any_element()
     } else {
@@ -311,7 +306,8 @@ fn moment(time: NaiveDateTime, timeline: &Timeline, cx: &App) -> String {
 /// Labels under the chart.
 fn labels_below(timeline: &Timeline, cx: &App) -> Vec<(usize, SharedString)> {
   let last = timeline.times.len() - 1;
-  let is_one_day = timeline.times[last] - timeline.times[0] <= chrono::Duration::days(1);
+  // The clock shows 25 hours for a day in which it was set forward.
+  let is_one_day = timeline.times[last] - timeline.times[0] < chrono::Duration::days(2);
   let pattern = if is_one_day {
     "%H:%M"
   } else {

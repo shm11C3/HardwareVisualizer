@@ -466,8 +466,179 @@ fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::Period;
-  use chrono::TimeZone;
+  use crate::history::{Period, Read, Selection};
+  use chrono::{Duration, TimeZone};
+  use hardviz_persistence::{
+    archive_data::{
+      GpuData, HardwareArchiveRow, HardwareData, ProcessGpuStatData, ProcessStatData,
+    },
+    hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
+  };
+
+  fn reading(average: f32) -> HardwareData {
+    HardwareData {
+      avg: Some(average),
+      max: Some(average + 1.),
+      min: Some(average - 1.),
+    }
+  }
+
+  fn gpu(name: &str) -> GpuData {
+    const MIB: i32 = 1024;
+    GpuData {
+      gpu_id: Some(name.to_owned()),
+      gpu_name: name.to_owned(),
+      usage_avg: Some(40.),
+      usage_max: Some(90.),
+      usage_min: Some(5.),
+      temperature_avg: Some(55.),
+      temperature_max: Some(60),
+      temperature_min: Some(50),
+      dedicated_memory_avg: Some(2_048 * MIB),
+      dedicated_memory_max: Some(3_072 * MIB),
+      dedicated_memory_min: Some(1_024 * MIB),
+      core_clock_avg: Some(1_800),
+      core_clock_max: Some(2_500),
+      core_clock_min: Some(210),
+      memory_clock_avg: Some(6_500),
+      memory_clock_max: Some(7_000),
+      memory_clock_min: Some(405),
+    }
+  }
+
+  fn process(pid: i32, name: &str, execution_sec: i32) -> ProcessStatData {
+    ProcessStatData {
+      pid,
+      process_name: name.to_owned(),
+      cpu_usage: 12.5,
+      memory_usage: 3_072,
+      execution_sec,
+    }
+  }
+
+  #[tokio::test]
+  async fn what_was_recorded_is_read_back() {
+    let folder = tempfile::tempdir().unwrap();
+    open(folder.path()).await.unwrap();
+    let now = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+    let range = Selection::Latest(Period::Hour).resolve(now);
+    let recorded = now - Duration::minutes(30);
+    let row = HardwareArchiveRow {
+      cpu: reading(10.),
+      memory: reading(50.),
+      cpu_temperature: reading(60.),
+      cpu_power: reading(1.),
+      gpu_power: reading(20.),
+      ane_power: reading(3.),
+      package_power: reading(24.),
+    };
+    dispatch::data_archive::insert(row, recorded).await.unwrap();
+    for name in ["card", "other card"] {
+      let data = gpu(name);
+      dispatch::gpu_archive::insert(data, recorded).await.unwrap();
+    }
+    let processes = vec![
+      process(7, "game", 90),
+      process(8, "idle", 30),
+      // How long it ran is not known.
+      process(9, "unknown", 0),
+    ];
+    dispatch::process_stats::insert(processes, recorded)
+      .await
+      .unwrap();
+    // The PID of the second one belonged to another program.
+    let usage = [(7, "game"), (8, "former")].map(|(pid, name)| ProcessGpuStatData {
+      pid,
+      process_name: name.to_owned(),
+      gpu_usage: 75.,
+      covered_seconds: 60.,
+    });
+    dispatch::process_gpu_stats::insert(usage.into(), 60., recorded)
+      .await
+      .unwrap();
+
+    let read = history(range, Some("card".to_owned())).await;
+    let place = range.position(recorded.timestamp_millis());
+    assert_eq!(read.buckets, range.buckets());
+    let check = |band: &Read<Band>, average, range| {
+      let band = band.as_ref().unwrap();
+      assert_eq!(band.average.iter().flatten().count(), 1);
+      assert_eq!(band.average[place], Some(average));
+      assert_eq!(band.range[place], Some(range));
+    };
+    check(&read.cpu, 10., (9., 11.));
+    check(&read.memory, 50., (49., 51.));
+    check(&read.cpu_temperature, 60., (59., 61.));
+    check(&read.power.cpu, 1., (0., 2.));
+    check(&read.power.gpu, 20., (19., 21.));
+    check(&read.power.ane, 3., (2., 4.));
+    check(&read.power.package, 24., (23., 25.));
+    let card = read.gpu.unwrap();
+    check(&card.usage, 40., (5., 90.));
+    check(&card.temperature, 55., (50., 60.));
+    check(&card.memory, 2., (1., 3.));
+    check(&card.core_clock, 1_800., (210., 2_500.));
+    check(&card.memory_clock, 6_500., (405., 7_000.));
+
+    let mut processes = read.processes.unwrap();
+    processes.sort_by_key(|process| process.pid);
+    let expected = |pid, name: &str, gpu, seconds| ProcessHistoryRow {
+      pid,
+      name: name.to_owned(),
+      cpu: 12.5,
+      gpu,
+      memory_mib: 3.,
+      seconds,
+    };
+    assert_eq!(
+      processes,
+      [
+        expected(7, "game", Some(75.), 90),
+        expected(8, "idle", None, 30)
+      ]
+    );
+    assert_eq!(history(range, None).await.gpu, None);
+    dispatch::shutdown().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_hardware_change_is_recorded_moved_and_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    open(folder.path()).await.unwrap();
+    let today = chrono::Local::now().date_naive();
+    let change = |days_ago| {
+      let parts = HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap();
+      HardwareChange::new(today - Duration::days(days_ago), parts, None)
+    };
+    let edit = |edit| async { edit_hardware_changes(edit).await.unwrap() };
+    let list = || async { cooling().await.unwrap().changes.list };
+
+    edit(Edit::Record(change(3))).await.unwrap();
+    assert_eq!(list().await, [change(3)]);
+    edit(Edit::Replace(change(3).date, change(2)))
+      .await
+      .unwrap();
+    assert_eq!(list().await, [change(2)]);
+    // Refusing tomorrow is an answer, not a failure of the database.
+    assert!(edit(Edit::Record(change(-2))).await.is_err());
+    edit(Edit::Delete(change(2).date)).await.unwrap();
+    assert_eq!(list().await, []);
+    dispatch::shutdown().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn a_history_that_is_not_usable_is_reported_and_left_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = paths(folder.path());
+    create_empty_native_database(paths.clone(), get_native_schema())
+      .await
+      .unwrap();
+    prepare_existing(&paths).unwrap();
+    std::fs::write(&paths.native_database, "damaged").unwrap();
+    let before = contents(folder.path());
+    assert!(open(folder.path()).await.is_err());
+    assert_eq!(contents(folder.path()), before);
+  }
 
   /// Every file with its content.
   fn contents(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {

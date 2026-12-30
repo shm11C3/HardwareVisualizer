@@ -189,7 +189,8 @@ mod tests {
     assert_eq!(timeline.position(date("2026-12-28")), Some(1));
     assert_eq!(timeline.position(date("2026-12-30")), None);
     assert!(!timeline.is_empty());
-    assert!(Timeline::daily(&[], 3, date("2026-12-29")).is_empty());
+    let empty = Timeline::daily(&[], 3, date("2026-12-29"));
+    assert!(empty.is_empty() && empty.is_daily());
   }
 
   #[test]

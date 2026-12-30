@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use tempfile::tempdir;
 
 use super::*;
 
@@ -87,4 +88,21 @@ fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
   app.activate("Button", "Delete this record");
   app.activate("Button", "Delete");
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn the_next_start_opens_the_same_tab_and_period(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-3");
+  app.activate("Tab", "7d");
+  app.activate("Tab", "Cooling");
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Cooling").is("selected"));
+  app.activate("Tab", "History");
+  assert!(app.get("Tab", "7d").is("selected"));
 }

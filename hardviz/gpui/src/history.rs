@@ -356,6 +356,24 @@ mod tests {
   }
 
   #[test]
+  fn a_fixed_period_has_about_as_many_buckets_whatever_its_length() {
+    let width = |minutes: i64| {
+      let (start, end) = (at(-minutes), at(0));
+      Selection::Fixed { start, end }.resolve(at(0)).bucket_ms / MINUTE_MS
+    };
+    assert_eq!([width(30), width(120), width(121)], [1, 1, 2]);
+    assert_eq!(width(14_400), 120);
+  }
+
+  #[test]
+  fn a_period_is_read_again_as_often_as_a_bucket_ends_within_limits() {
+    let refresh = |period: Period| period.refresh().as_secs();
+    assert_eq!(refresh(Period::Hour), 60);
+    assert_eq!(refresh(Period::SixHours), 120);
+    assert_eq!(refresh(Period::Year), 300);
+  }
+
+  #[test]
   fn a_click_does_not_zoom_and_a_drag_works_in_both_directions() {
     let range = Selection::Latest(Period::Day).resolve(at(0));
     let (from, to) = (range.bucket_start(5), range.bucket_start(20));

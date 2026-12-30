@@ -83,6 +83,5 @@
   "checkAirflow": "Case airflow",
   "checkFanCurve": "Recent fan or fan-curve changes",
   "checkThermalPaste": "Thermal paste and cooler condition (after extended use)",
-  "nothingRecorded": "Nothing was recorded in this period.",
   "noTemperatureInPeriod": "No CPU temperature was recorded in this period."
 }

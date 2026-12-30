@@ -558,8 +558,92 @@ fn gibibytes(size: &str) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
+  use gpui::{TestAppContext, prelude::*};
   use hardviz_core::models::{GpuClocks, OptionalSensorProviderOutcomes, SensorSupport};
+  use tokio::runtime::Builder;
+
+  use super::*;
+  use crate::{backend::SharedBackend, views::tests::settle};
+
+  #[gpui::test]
+  fn only_what_failed_or_can_change_is_read_again(cx: &mut TestAppContext) {
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    let (backend, _) = Backend::demo(runtime.handle().clone());
+    cx.update(|cx| cx.set_global(SharedBackend(Arc::new(backend))));
+    let inventory = cx.new(Inventory::new);
+    let refresh = |cx: &mut TestAppContext| {
+      inventory.update(cx, |inventory, cx| {
+        inventory.refresh(cx);
+        let mut pending = inventory.pending.iter().copied().collect::<Vec<_>>();
+        pending.sort_unstable();
+        pending
+      })
+    };
+    settle(&runtime, cx);
+    let changing = ["network", "storage", "storage health"];
+    assert_eq!(refresh(cx), changing);
+
+    settle(&runtime, cx);
+    inventory.update(cx, |inventory, _| {
+      inventory.cpu = Loadable::Failed;
+      inventory.memory = Loadable::Failed;
+      inventory.gpus = Loadable::Failed;
+      inventory.motherboard = Loadable::Failed;
+      inventory.platform = Loadable::Failed;
+    });
+    let failed = ["cpu", "gpus", "memory", "motherboard", "platform"];
+    let mut expected = [&failed[..], &changing].concat();
+    expected.sort_unstable();
+    assert_eq!(refresh(cx), expected);
+    settle(&runtime, cx);
+    inventory.read_with(cx, |inventory, _| {
+      assert!(inventory.pending.is_empty());
+      assert!(inventory.cpu.ready().is_some() && inventory.platform.ready().is_some());
+    });
+  }
+
+  #[gpui::test]
+  fn the_memory_of_a_gpu_is_known_only_by_a_unique_name(cx: &mut TestAppContext) {
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    let (backend, _) = Backend::demo(runtime.handle().clone());
+    cx.update(|cx| cx.set_global(SharedBackend(Arc::new(backend))));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    inventory.update(cx, |inventory, _| {
+      let mut gpus = inventory.gpus.ready().unwrap()[..1].to_vec();
+      gpus[0].name = "card".into();
+      gpus[0].memory_size_dedicated = "8 GB".into();
+      inventory.gpus = Loadable::Ready(gpus.clone());
+      assert_eq!(inventory.gpu_memory_gib("card"), Some(8.));
+      assert_eq!(inventory.gpu_memory_gib("other"), None);
+      gpus.push(gpus[0].clone());
+      inventory.gpus = Loadable::Ready(gpus);
+      assert_eq!(inventory.gpu_memory_gib("card"), None);
+    });
+  }
+
+  #[gpui::test]
+  fn drives_are_read_again_only_while_someone_can_see_them(cx: &mut TestAppContext) {
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    let (backend, _) = Backend::demo(runtime.handle().clone());
+    cx.update(|cx| cx.set_global(SharedBackend(Arc::new(backend))));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let reads_after = |interval, cx: &mut TestAppContext| {
+      settle(&runtime, cx);
+      cx.executor().advance_clock(interval);
+      cx.run_until_parked();
+      inventory.read_with(cx, |inventory, _| {
+        inventory.pending.contains("storage health")
+      })
+    };
+    assert!(!reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    inventory.update(cx, |inventory, cx| inventory.set_visible(true, cx));
+    assert!(reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    assert!(reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    inventory.update(cx, |inventory, cx| inventory.set_visible(false, cx));
+    assert!(!reads_after(STORAGE_HEALTH_INTERVAL, cx));
+  }
 
   #[test]
   fn an_unknown_memory_type_is_not_a_fact() {
@@ -620,6 +704,7 @@ mod tests {
   fn a_memory_size_is_read_in_either_unit() {
     assert_eq!(gibibytes("8192 MB"), Some(8.));
     assert_eq!(gibibytes("8.0 GB"), Some(8.));
+    assert_eq!(gibibytes("0 MB"), None);
     assert_eq!(gibibytes("0 bytes"), None);
     assert_eq!(gibibytes("N/A"), None);
   }
@@ -636,8 +721,10 @@ mod tests {
     }
     assert_eq!(ring.points()[0], Some(100. - KEPT as f32));
     assert_eq!(ring.points()[KEPT - 1], Some(99.));
+    assert_eq!(ring.latest(), Some(99.));
     ring.push(None);
     assert_eq!(ring.points()[KEPT - 1], None);
+    assert_eq!(ring.latest(), None);
   }
 
   #[test]
@@ -646,6 +733,7 @@ mod tests {
     let after =
       |seconds| missing_samples(start, start + Duration::from_secs_f32(seconds), 0);
     assert_eq!([after(0.), after(1.), after(2.9)], [0, 0, 0]);
+    assert_eq!(after(3.), 2);
     assert_eq!(after(5.2), 4);
     assert_eq!(after(36_000.), KEPT);
     // The clock was set back.
@@ -684,6 +772,20 @@ mod tests {
     let points = power.cpu.as_ref().unwrap().points();
     assert_eq!(points[KEPT - 2..], [Some(40.), None]);
     assert!(power.gpu.is_none());
+
+    let draws: [fn(&mut PowerDraw); 4] = [
+      |draw| draw.cpu_watts = Some(0.),
+      |draw| draw.gpu_watts = Some(0.),
+      |draw| draw.ane_watts = Some(0.),
+      |draw| draw.package_watts = Some(0.),
+    ];
+    for (index, set) in draws.iter().enumerate() {
+      let mut draw = PowerDraw::default();
+      set(&mut draw);
+      let mut power = Power::default();
+      power.push(&draw);
+      assert!(power.is_known(), "part {index}");
+    }
   }
 
   #[test]
@@ -720,6 +822,7 @@ mod tests {
   fn a_silent_adapter_leaves_a_gap_and_is_dropped_after_three_samples() {
     let mut live = Live::empty();
     live.apply(snapshot(vec![gpu("a", Some(50.))]));
+    assert!(live.gpu().unwrap().is_live());
     live.apply(snapshot(Vec::new()));
     let silent = live.gpu().unwrap();
     assert!(!silent.is_live());
@@ -751,6 +854,19 @@ mod tests {
     assert!(!has_reading(&metric));
     metric.gpu_clock_limits = GpuClockLimits::Reported(Vec::new());
     assert!(has_reading(&metric));
+    let set: [fn(&mut GpuMetric); 6] = [
+      |gpu| gpu.gpu_usage = Some(0.),
+      |gpu| gpu.gpu_temperature = Some(0.),
+      |gpu| gpu.gpu_cooler_level = Some(0),
+      |gpu| gpu.gpu_dedicated_memory_usage_kb = Some(0.),
+      |gpu| gpu.gpu_clocks.core_mhz = Some(0),
+      |gpu| gpu.gpu_clocks.memory_mhz = Some(0),
+    ];
+    for (index, set) in set.iter().enumerate() {
+      let mut metric = gpu("a", None);
+      set(&mut metric);
+      assert!(has_reading(&metric), "reading {index}");
+    }
   }
 
   #[test]
