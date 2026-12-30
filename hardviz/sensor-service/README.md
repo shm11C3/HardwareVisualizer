@@ -7,7 +7,7 @@ history. The service has no archive database, WebView or runtime downloads.
 
 ## Build and Packaging
 
-The Windows Tauri build hook runs `build-bundle.ps1` before the frontend build.
+`package.yml` runs `build-bundle.ps1` before it makes the Windows installers.
 Use PowerShell for this Windows-only packaging work: it shares the environment
 and exit-code conventions of the existing signing and MSI tools. Node remains
 the frontend toolchain; this native packaging step does not need a JS wrapper
@@ -15,11 +15,11 @@ or an additional Go toolchain. A shared Unix build step may use `sh` separately.
 
 ```powershell
 ./hardviz/sensor-service/build-bundle.ps1 -BuildProfile dev
-./hardviz/sensor-service/check-msi.ps1 target/debug/bundle/msi/HardwareVisualizer_0.0.0_x64_en-US.msi
+./hardviz/sensor-service/check-msi.ps1 target/debug/bundle/msi/HardwareVisualizer_0.1.0_x64_en-US.msi
 ```
 
-Release is the default profile; CI sets `HARDVIZ_SENSOR_SERVICE_PROFILE=ci`.
-The hook resolves Cargo's actual target directory, passes the Tauri version
+Release is the default profile; CI passes `-BuildProfile ci`.
+The script resolves Cargo's actual target directory, passes the version of the app
 into the executable's version resource, stages the executable under the WiX
 owner's ignored `generated/` directory and signs it when
 `ENABLE_WINDOWS_SIGNING=true`. Both the MSI File and embedded directory

@@ -19,7 +19,10 @@ use crate::{
   i18n::{Text, t},
   settings::{Settings, TemperatureUnit},
   theme::Palette,
-  ui::parts::{note, numeric, pill},
+  ui::{
+    label::{heading_label, label},
+    parts::{note, numeric, pill},
+  },
 };
 
 /// Everything but the rails, in the order it is shown.
@@ -122,7 +125,11 @@ fn device(device: &ExternalSensorDevice, title: String, width: f32, cx: &App) ->
         .items_center()
         .gap_2()
         .text_size(px(13.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(
+          div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(heading_label(title, 3)),
+        )
         .child(pill(device.source.clone(), cx).text_size(px(10.))),
     )
     .children(reason.map(|reason| note(t(cx, reason), cx).pt_1()))
@@ -147,7 +154,7 @@ fn rails(device: &ExternalSensorDevice, unit: TemperatureUnit, cx: &App) -> Opti
           .min_w_0()
           .truncate()
           .text_color(palette.muted_foreground)
-          .child(name),
+          .child(label(name)),
       )
   };
   let lines: Vec<_> = RAILS
@@ -179,7 +186,7 @@ fn rails(device: &ExternalSensorDevice, unit: TemperatureUnit, cx: &App) -> Opti
       .truncate()
       .text_right()
       .text_color(palette.muted_foreground)
-      .child(t(cx, name))
+      .child(label(t(cx, name)))
   });
   Some(
     div()

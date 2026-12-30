@@ -16,6 +16,7 @@ use crate::{
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
+    label::label,
     layout::columns,
     panel::panel_heading,
     parts::{card, note, numeric},
@@ -98,7 +99,7 @@ impl GpuClocks {
               .rounded_full()
               .bg(hue),
           )
-          .child(t(cx, name))
+          .child(label(t(cx, name)))
           .child(numeric(format::megahertz(value))),
       )
       .child(

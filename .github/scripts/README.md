@@ -68,7 +68,7 @@ Tests for composite actions live next to the action
 | `release/generate-release-checksums.sh`             | `publish.yml`                                      |
 | `release/update-tauri-config.ts`                    | `publish.yml`                                      |
 | `release/sign-codesigntool.ps1`                     | `publish.yml` (Tauri `signCommand`)                |
-| `release/test-sign-codesigntool.ps1`                | `ci.yml` Windows installer validation              |
+| `release/test-sign-codesigntool.ps1`                | `package.yml`                                      |
 | `release/update-winget-license.mjs`                 | `winget.yml`                                       |
 | `release/test-update-winget-license.mjs`            | `ci.yml`                                           |
 | `release/evaluate-release-vulnerabilities.mjs`      | `ci.yml`, `osv-scan.yml`                           |

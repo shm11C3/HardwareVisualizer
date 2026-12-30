@@ -2,6 +2,7 @@
 
 mod changes;
 mod comparison;
+mod configurations;
 mod covariates;
 mod timeline;
 
@@ -13,6 +14,7 @@ use gpui::{
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
+  cooling_rollup::CpuLoadBand,
   cooling_verdict::{Level, Reading},
   hardware_change::HardwareChange,
 };
@@ -28,13 +30,25 @@ use crate::{
   cooling_timeline::{CoolingPeriod, Timeline},
   format,
   hardware_changes::HardwareChanges,
+  history_problem,
   i18n::{Text, language, message, t},
   live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
-  ui::parts::{card, load_failure, note, placeholder, segmented, skeleton},
+  ui::{
+    label::heading_label,
+    parts::{card, load_failure, note, segmented, skeleton},
+  },
   view_state::ViewState,
 };
+
+/// In the order the Core lists them.
+const LOADS: [CpuLoadBand; 4] = [
+  CpuLoadBand::Idle,
+  CpuLoadBand::Low,
+  CpuLoadBand::Mid,
+  CpuLoadBand::High,
+];
 
 pub struct CoolingView {
   live: Entity<Live>,
@@ -45,6 +59,10 @@ pub struct CoolingView {
   above_room: Option<bool>,
   open_change: OpenChange,
   change_scroll: ScrollHandle,
+  /// Compares the configurations by the difference to the room.
+  configurations_above_room: bool,
+  configurations_scroll: ScrollHandle,
+  factors_scroll: ScrollHandle,
   hover: Option<usize>,
   reading: Option<Task<()>>,
 }
@@ -59,6 +77,9 @@ impl CoolingView {
       above_room: None,
       open_change: OpenChange::default(),
       change_scroll: ScrollHandle::new(),
+      configurations_above_room: false,
+      configurations_scroll: ScrollHandle::new(),
+      factors_scroll: ScrollHandle::new(),
       hover: None,
       reading: None,
     }
@@ -127,12 +148,8 @@ impl CoolingView {
   }
 
   fn parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let failure = |id, cx: &mut Context<Self>| {
       let retry = cx.listener(|this, _, _, cx| this.read(cx));
@@ -359,7 +376,7 @@ fn observation(cooling: &Cooling, cx: &App) -> impl IntoElement {
           div()
             .mt_1()
             .text_size(px(14.))
-            .child(t(cx, Text::CoolingChecks)),
+            .child(heading_label(t(cx, Text::CoolingChecks), 3)),
         )
         .children(checks.map(|check| note(format!("• {}", t(cx, check)), cx)))
         .child(note(t(cx, Text::CoolingDisclaimer), cx).max_w(relative(1.)))

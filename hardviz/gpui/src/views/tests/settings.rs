@@ -457,5 +457,18 @@ fn the_compatibility_report_opens_and_a_demo_cannot_post_it(cx: &mut TestAppCont
   app.activate("Button", "Hardware Compatibility Report");
   assert!(!app.get("Button", "Copy and open GitHub form").is_enabled());
   assert!(app.get("Button", "Save Markdown…").is_enabled());
+
+  let folder = tempdir().unwrap();
+  let save = |app: &mut Interface, file: &str| {
+    app.activate("Button", "Save Markdown…");
+    let file = folder.path().join(file);
+    let choose = |_: &Path| Some(file);
+    app.window.simulate_new_path_selection(choose);
+    app.settle();
+  };
+  save(&mut app, "missing/report.md");
+  app.get("Status", "Could not save the report.");
+  save(&mut app, "report.md");
+  app.get("Status", "The report was saved.");
   assert_eq!(app.find("Switch", "Record history"), None);
 }

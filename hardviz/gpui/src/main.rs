@@ -21,6 +21,7 @@ mod folders;
 mod format;
 mod hardware_changes;
 mod history;
+mod history_problem;
 mod i18n;
 #[cfg(windows)]
 mod installer;
@@ -378,6 +379,7 @@ fn run(
     .detach();
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
+    history_problem::start(shared.0.history_problem(), cx);
     cx.set_global(shared);
     if let Some(folder) = &data_folder {
       placement::take_over(folder, cx);

@@ -1,0 +1,135 @@
+name: "Package"
+
+# Builds the packages of the GPUI app on each system, checks them and keeps them
+# as artifacts. It does not sign or publish anything.
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: "The Cargo profile to build with"
+        type: string
+        default: "ci"
+
+permissions:
+  contents: read
+
+# The caller's `env` does not reach a called workflow. See ci.yml.
+env:
+  R2_CACHE_ALLOWED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository) }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu that the packages run on: they need its glibc or a
+        # newer one.
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    env:
+      PROFILE: ${{ inputs.profile }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Test the wrapper of the signing tool
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/release/test-sign-codesigntool.ps1
+
+      - name: Setup Linux dependencies
+        if: runner.os == 'Linux'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
+
+      - name: Cache WiX binary
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~\AppData\Local\tauri\WixTools
+          key: tauri-wix-314
+
+      - name: Setup Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          install-deps: "false"
+          setup-safe-chain: "false"
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: gpui-package-${{ inputs.profile }}
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          # As in test-gpui, the rustc command line is too long for sccache on
+          # Windows.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      # The Windows steps use PowerShell. cache-sccache sets up the MSVC
+      # environment, after which rustc takes `link.exe` from PATH, and Git Bash
+      # puts its own /usr/bin/link.exe (GNU coreutils) first.
+      - name: Build the app
+        shell: pwsh
+        run: cargo build --locked -p hardviz-gpui --profile $env:PROFILE
+
+      - name: Build the sensor service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./hardviz/sensor-service/build-bundle.ps1 -BuildProfile $env:PROFILE
+
+      - name: List the licenses
+        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp
+
+      - name: Make the packages
+        shell: pwsh
+        run: cargo run --locked --manifest-path packager/Cargo.toml -- target/$env:PROFILE
+
+      - name: Make the AppImage and the package for pacman
+        if: runner.os == 'Linux'
+        run: >-
+          packager/linux/from-deb.sh "target/$PROFILE"/bundle/deb/*.deb
+          "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+
+      - name: Check the Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem target/$env:PROFILE/bundle/nsis/*-setup.exe)) { throw "No NSIS installer was produced" }
+          $msi = Get-ChildItem target/$env:PROFILE/bundle/msi/*.msi | Select-Object -First 1
+          if (-not $msi) { throw "No MSI was produced" }
+          ./hardviz/app/windows/wix/check-main-template.ps1 $msi.FullName
+          ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
+          ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
+
+      - name: Check the macOS app
+        if: runner.os == 'macOS'
+        run: packager/macos/check-app.sh "target/$PROFILE/bundle/macos/HardwareVisualizer.app"
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: packages-${{ runner.os }}
+          path: |
+            target/${{ inputs.profile }}/bundle/msi/*.msi
+            target/${{ inputs.profile }}/bundle/nsis/*-setup.exe
+            target/${{ inputs.profile }}/bundle/dmg/*.dmg
+            target/${{ inputs.profile }}/bundle/deb/*.deb
+            target/${{ inputs.profile }}/bundle/rpm/*.rpm
+            target/${{ inputs.profile }}/bundle/appimage/*.AppImage
+            target/${{ inputs.profile }}/bundle/pacman/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

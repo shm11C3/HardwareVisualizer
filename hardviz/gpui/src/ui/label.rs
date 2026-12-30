@@ -1,7 +1,11 @@
 //! Text that assistive technology can read. GPUI reports only text with an id that
 //! no other text of the frame has, and leaves out the rest without a word.
 
-use std::{cell::RefCell, collections::HashMap, panic::Location};
+use std::{
+  cell::{Cell, RefCell},
+  collections::HashMap,
+  panic::Location,
+};
 
 use gpui::{
   AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, GlobalElementId,
@@ -14,10 +18,10 @@ type Place = (AnyWindowHandle, GlobalElementId);
 thread_local! {
   /// How many texts each place in the code has added to an element of this frame.
   static ADDED: RefCell<HashMap<Place, u64>> = RefCell::default();
+  static IN_NAMED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Text on its own. What is inside of a control that has a name stays a plain
-/// string, or it would be read twice.
+/// Text on its own. Inside of something whose name repeats it, wrap that in [`named`].
 #[track_caller]
 pub fn label(text: impl Into<SharedString>) -> Label {
   Label {
@@ -64,7 +68,7 @@ impl Label {
 
   fn element(&self, window: &mut Window, cx: &mut App) -> AnyElement {
     let text = self.text.clone();
-    if !window.is_a11y_active() {
+    if !window.is_a11y_active() || IN_NAMED.get() || text.is_empty() {
       return text.into_any_element();
     }
     let id = self.id(window, cx);
@@ -127,6 +131,64 @@ impl Element for Label {
     cx: &mut App,
   ) {
     element.paint(window, cx);
+  }
+}
+
+/// A control or a row whose name says every text in it, so that none is read twice.
+pub fn named(element: impl IntoElement) -> Named {
+  Named(element.into_any_element())
+}
+
+pub struct Named(AnyElement);
+
+impl Element for Named {
+  type RequestLayoutState = ();
+  type PrepaintState = ();
+
+  fn id(&self) -> Option<ElementId> {
+    None
+  }
+
+  fn source_location(&self) -> Option<&'static Location<'static>> {
+    None
+  }
+
+  fn request_layout(
+    &mut self,
+    _: Option<&GlobalElementId>,
+    _: Option<&InspectorElementId>,
+    window: &mut Window,
+    cx: &mut App,
+  ) -> (LayoutId, ()) {
+    let was_in_named = IN_NAMED.replace(true);
+    let layout = self.0.request_layout(window, cx);
+    IN_NAMED.set(was_in_named);
+    (layout, ())
+  }
+
+  fn prepaint(
+    &mut self,
+    _: Option<&GlobalElementId>,
+    _: Option<&InspectorElementId>,
+    _: Bounds<Pixels>,
+    (): &mut (),
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    self.0.prepaint(window, cx);
+  }
+
+  fn paint(
+    &mut self,
+    _: Option<&GlobalElementId>,
+    _: Option<&InspectorElementId>,
+    _: Bounds<Pixels>,
+    (): &mut (),
+    (): &mut (),
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    self.0.paint(window, cx);
   }
 }
 
