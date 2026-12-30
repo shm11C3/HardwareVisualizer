@@ -114,6 +114,11 @@ pub fn elevation(_: &App) -> Option<AnyElement> {
   None
 }
 
+fn hide(cx: &mut App) {
+  cx.default_global::<SensorNotice>().is_dismissed = true;
+  cx.refresh_windows();
+}
+
 fn needs_pawnio(candidate: &ExternalComponentGuidanceCandidate) -> bool {
   candidate.component == ExternalComponent::Pawnio
 }
@@ -169,16 +174,15 @@ pub fn sensors(live: &Live, cx: &App) -> Option<AnyElement> {
         let guidance = &mut values.external_component_guidance;
         guidance.acknowledged_keys.extend(keys.iter().cloned());
       });
+      // Showing more readings would bring it back at once.
+      hide(cx);
     });
   let banner = banner(
     "sensor-notice",
     Text::SensorsMissing,
     message::sensors_missing_detail(cx, names.join(" / ")).into(),
     [open, never],
-    Button::new("dismiss-sensor-notice").on_click(|_, _, cx| {
-      cx.default_global::<SensorNotice>().is_dismissed = true;
-      cx.refresh_windows();
-    }),
+    Button::new("dismiss-sensor-notice").on_click(|_, _, cx| hide(cx)),
     cx,
   );
   Some(banner.into_any_element())

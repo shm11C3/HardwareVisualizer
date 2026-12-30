@@ -112,10 +112,13 @@ fn the_notice_about_sensors_can_be_hidden_for_now_and_for_good(
 
   let mut app = Interface::open_in(folder.path(), next);
   without_sensors(&mut app);
+  app.activate("Button", "Motherboard sensors");
   app.activate("Button", "Never show again");
+  app.activate("Button", "Motherboard sensors");
   assert_eq!(app.find("Status", SENSORS), None);
 
   let mut app = Interface::open_in(folder.path(), last);
   without_sensors(&mut app);
-  assert_eq!(app.find("Status", SENSORS), None);
+  let missing = app.get("Status", SENSORS).description().to_owned();
+  assert!(!missing.contains("CPU"), "{missing}");
 }
