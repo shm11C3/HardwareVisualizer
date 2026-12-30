@@ -1,0 +1,5 @@
+{
+  "changeBeforeOnly": "Until then, the table shows only the values from before the change.",
+  "changeBeforeWithheld": "“—”: less than {{minutes}} min were recorded at that load before the change.",
+  "changeFansBeforeNewBoard": "The motherboard changed, so the same fan name can be another connector, and fan speeds are not compared. Before: {{fans}}."
+}

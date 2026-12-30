@@ -26,9 +26,10 @@ use hardviz_core::{
     MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
     SensorSupport, SensorTemperature,
     hardware::{
-      CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus,
-      StorageInfo, StorageWarningLevel,
+      CpuInfo, DimmTemperature, GraphicInfo, LiveStorageHealth, MemoryDetails,
+      MemoryInfo, MotherboardInfo, NetworkInfo, ProcessInfo, SmartHealthStatus,
+      StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+      StorageWarningLevel,
     },
   },
   platform::traits::ElevationAvailability,
@@ -68,7 +69,7 @@ use hardviz_persistence::{
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
-  StorageHealth,
+  StorageCheck, StorageHealth,
 };
 use crate::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
@@ -471,6 +472,16 @@ pub fn memory() -> MemoryInfo {
   }
 }
 
+pub fn memory_details() -> MemoryDetails {
+  MemoryDetails {
+    memory: memory(),
+    dimm_temperature: DimmTemperature::Available {
+      locator: "DIMM_A2".into(),
+      temperature_celsius: 41.,
+    },
+  }
+}
+
 pub fn gpus() -> Vec<GraphicInfo> {
   let gpu = |name: &str, vendor: &str, dedicated: u32| GraphicInfo {
     id: name.into(),
@@ -501,6 +512,14 @@ pub fn storage() -> Vec<StorageInfo> {
     volume("C:\\", 952.87, 388.4),
     volume("D:\\", 1_863.01, 214.6),
   ]
+}
+
+/// Not shown while the motherboard sensors answer, as they do here.
+pub fn motherboard_sensor_blocker()
+-> Option<hardviz_core::models::MotherboardSensorBlocker> {
+  Some(hardviz_core::models::MotherboardSensorBlocker {
+    program: Some("Other Monitor".to_owned()),
+  })
 }
 
 pub fn motherboard() -> MotherboardInfo {
@@ -582,6 +601,7 @@ pub fn storage_health() -> StorageHealth {
   let live = LiveStorageHealth {
     device_id: "demo:a".into(),
     display_name: "Example SSD 1TB".into(),
+    smart_health_status: SmartHealthStatus::Passed,
     temperature_celsius: Some(
       44. + 4. * wave((Utc::now().timestamp() % 86_400) as f32, 7.),
     ),
@@ -593,9 +613,15 @@ pub fn storage_health() -> StorageHealth {
     power_cycle_count: Some(820),
     collected_at,
   };
+  let read = [&worn, &good].map(|record| record.device_id.clone());
   StorageHealth {
     records: vec![worn, good],
     live: vec![live],
+    check: StorageCheck::Done {
+      smartctl: None,
+      read: read.into(),
+      unread: Vec::new(),
+    },
   }
 }
 
@@ -1349,6 +1375,54 @@ fn cooler_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
         before_only: Vec::new(),
         after_only: Vec::new(),
       },
+    },
+  }
+}
+
+/// The state of the cooler change three days after it. No change of the demo is that
+/// recent, because its verdict needs an established baseline.
+#[cfg(test)]
+pub fn collecting_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  use hardviz_persistence::hardware_change_comparison::{
+    ChangeBeforeAmbient, ChangeBeforeFan, ChangeBeforeFans, ChangeBeforeReadings,
+  };
+
+  let ChangeComparisonState::Compared {
+    before,
+    bands,
+    ambient: ChangeAmbientReading::SameSource {
+      source,
+      bands: above,
+    },
+    power: ChangePower::Compared(power),
+    fans: ChangeFans::Paired { fans, .. },
+    ..
+  } = cooler_change(date).state
+  else {
+    unreachable!("the cooler change is complete");
+  };
+  let measured = fans.into_iter().map(|fan| ChangeBeforeFan {
+    fan_source: fan.fan_source,
+    bands: fan.bands.map(|band| band.before),
+  });
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Collecting {
+      before,
+      after: ChangeWindow {
+        dates: Some((date + chrono::Days::new(1), date + chrono::Days::new(3))),
+        recorded_days: 3,
+        cut_by: None,
+      },
+      before_readings: Box::new(ChangeBeforeReadings {
+        bands: bands.map(|band| band.before),
+        ambient: Some(ChangeBeforeAmbient {
+          source,
+          bands: above.map(|band| band.before),
+        }),
+        power: Some(power.map(|band| band.before)),
+        fans: ChangeBeforeFans::Measured(measured.collect()),
+      }),
     },
   }
 }

@@ -12,6 +12,7 @@ const GENERATED_HARDWARE_MODELS: &[&str] = &[
   "GpuUsageResult",
   "NameValue",
   "StorageInfo",
+  "SmartHealthStatus",
   "StorageHealthStatus",
   "StorageWarningLevel",
   "StorageHealthRecord",

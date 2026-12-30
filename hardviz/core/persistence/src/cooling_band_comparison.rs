@@ -152,7 +152,8 @@ pub struct BandWindowSummary {
 }
 
 impl BandWindowSummary {
-  pub(crate) fn is_comparable(&self) -> bool {
+  /// Whether the window holds enough sample minutes to show its mean.
+  pub fn is_comparable(&self) -> bool {
     self.sample_minutes >= COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES
   }
 }
@@ -170,7 +171,8 @@ pub struct BandDeltaWindowSummary {
 }
 
 impl BandDeltaWindowSummary {
-  pub(crate) fn is_comparable(&self) -> bool {
+  /// Whether the window holds enough sample minutes to show its mean.
+  pub fn is_comparable(&self) -> bool {
     self.sample_minutes >= COOLING_AMBIENT_ADJUSTED_MINIMUM_SAMPLE_MINUTES
   }
 }

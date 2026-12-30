@@ -100,6 +100,11 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   app.press("secondary-3");
   app.activate("Row", "browser.exe");
   assert!(app.get("Row", "browser.exe").is("expanded"));
+  let cells = app.names("Cell");
+  assert!(
+    cells.iter().any(|cell| cell.starts_with("CPU use: ")),
+    "{cells:?}"
+  );
   let is_process = |name: &String| name.contains("PID");
   assert!(
     app.names("Row").iter().any(is_process),
@@ -149,6 +154,29 @@ fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   assert!(!app.get("Tab", "24h").is("selected"));
   app.activate("Button", "Back");
   assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn the_wheel_zooms_and_moves_every_chart_with_a_key(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  let zoom = app.window.update(|_, cx| Modifiers::secondary_key(cx));
+  for keys in [Modifiers::shift(), zoom] {
+    // Back in time or closer. The page is taller than the window, and scrolls down.
+    app.turn_wheel_with(keys, "cpu", 5.);
+    app.pause(pause);
+    assert!(!app.get("Tab", "24h").is("selected"), "{keys:?}");
+    // The way the page could scroll.
+    let place = app.place("cpu");
+    app.turn_wheel_with(keys, "cpu", -1.);
+    assert_eq!(app.place("cpu"), place, "{keys:?}");
+    app.activate("Tab", "24h");
+    app.pause(pause);
+    assert!(app.get("Tab", "24h").is("selected"));
+  }
 }
 
 #[gpui::test]
@@ -318,13 +346,25 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
   app.activate("Tab", "7d");
   app.activate("Tab", "Compare apps");
   let apps = |app: &mut Interface| {
-    let names = app.names("Button").into_iter();
+    let names = app.names("Row").into_iter();
     names
       .filter(|name| name.ends_with(".exe"))
       .collect::<Vec<_>>()
   };
   let latest = apps(&mut app);
   assert!(latest.len() > 1);
+  // An app without GPU use says so instead of reading out a dash.
+  app.get("Cell", "App GPU usage Avg: Not recorded");
+  assert!(
+    app
+      .get("Row", &latest[0])
+      .description()
+      .contains("activities")
+  );
+  let rows = app.names("Row").len();
+  app.activate("Row", &latest[0]);
+  assert!(app.names("Row").len() > rows);
+  app.activate("Row", &latest[0]);
   assert_eq!(
     app.get("ColumnHeader", "Last active").description(),
     "Sorted, highest first"

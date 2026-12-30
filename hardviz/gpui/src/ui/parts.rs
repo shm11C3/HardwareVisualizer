@@ -2,25 +2,32 @@
 
 use gpui::{
   Anchor, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-  ParentElement, SharedString, Stateful, Styled, Window, accesskit::Action, div,
-  prelude::*, px,
+  ParentElement, ScrollHandle, SharedString, Stateful, Styled, Window, accesskit::Action,
+  div, prelude::*, px,
 };
 use gpui_component::{
   button::Button,
   menu::DropdownMenu,
+  scroll::{Scrollbar, ScrollbarMode},
   skeleton::Skeleton,
   tab::{Tab, TabBar},
 };
 
-use super::icon::{Icon, icon};
+use super::{
+  icon::{Icon, icon},
+  label::{heading_label, label},
+};
 use crate::{
   backend::Backend,
   i18n::{Text, t},
+  settings::shows_screen_titles,
   theme::{CARD_RADIUS, Palette, numeric_font},
 };
 
 /// On every side of a card.
 pub const CARD_PADDING: f32 = 16.;
+/// Below content that scrolls sideways.
+const SCROLLBAR_ROOM: f32 = 12.;
 
 pub fn card(cx: &App) -> Div {
   div()
@@ -31,7 +38,31 @@ pub fn card(cx: &App) -> Div {
     .p(px(CARD_PADDING))
 }
 
+/// Content that can be wider than its place. The scrollbar stays visible while a
+/// part is out of sight, because nothing else tells that there is more.
+pub fn sideways(
+  id: &'static str,
+  scroll: &ScrollHandle,
+  content: impl IntoElement,
+) -> Div {
+  let bar = Scrollbar::horizontal(scroll).mode(ScrollbarMode::Always);
+  // The scrollbar is outside of what scrolls, or it would move along.
+  div()
+    .relative()
+    .child(
+      div()
+        .id(id)
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(scroll)
+        .pb(px(SCROLLBAR_ROOM))
+        .child(content),
+    )
+    .child(div().absolute().inset_0().child(bar))
+}
+
 /// Icon and small heading at the top of a card.
+#[track_caller]
 pub fn heading(
   symbol: Icon,
   color: Hsla,
@@ -51,25 +82,30 @@ pub fn heading(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(Palette::get(cx).muted_foreground)
         .whitespace_nowrap()
-        .child(text.into()),
+        .child(heading_label(text, 2)),
     )
 }
 
-/// Large title with its icon at the top of a screen.
+/// Large title with its icon at the top of a screen. Empty when the user hides the
+/// titles, so that what is beside it stays in its place.
+#[track_caller]
 pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
   let palette = Palette::get(cx);
   div()
     .flex()
     .items_center()
     .gap_3()
-    .child(icon(symbol, px(28.), palette.foreground))
-    .child(
-      div()
-        .text_size(px(26.))
-        .line_height(px(34.))
-        .font_weight(FontWeight::BOLD)
-        .child(t(cx, text)),
-    )
+    .when(shows_screen_titles(cx), |title| {
+      title
+        .child(icon(symbol, px(28.), palette.foreground))
+        .child(
+          div()
+            .text_size(px(26.))
+            .line_height(px(34.))
+            .font_weight(FontWeight::BOLD)
+            .child(heading_label(t(cx, text), 1)),
+        )
+    })
     .when(Backend::get(cx).is_demo(), |title| {
       title.child(pill(t(cx, Text::Demo), cx))
     })
@@ -100,6 +136,7 @@ pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// Centered message where content would be.
+#[track_caller]
 pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
   div()
     .flex()
@@ -112,10 +149,11 @@ pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
     .text_size(px(14.))
     .text_color(Palette::get(cx).muted_foreground)
     .text_center()
-    .child(text.into())
+    .child(label(text))
 }
 
 /// A failed read, with a way to try again.
+#[track_caller]
 pub fn load_failure(
   id: impl Into<ElementId>,
   text: Text,
@@ -177,6 +215,15 @@ pub fn choice_menu(
   div()
     .on_action(move |choice: &Choose, window, cx| on_choose(choice.0, window, cx))
     .child(menu)
+}
+
+/// A reading in the row of a table. It names its column, because Windows does not
+/// tell which header a cell belongs to. The name of the row stays free of readings:
+/// a screen reader would say it again each time one changes.
+pub fn reading_cell(cell: Stateful<Div>, column: &str, reading: &str) -> Stateful<Div> {
+  cell
+    .role(gpui::Role::Cell)
+    .aria_label(format!("{column}: {reading}"))
 }
 
 /// Says how a table is sorted by a column, if it is. As the selected state, it would

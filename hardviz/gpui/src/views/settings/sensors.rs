@@ -58,10 +58,11 @@ fn is_offered(cx: &App) -> bool {
 }
 
 #[derive(Clone, Copy)]
-enum Guide {
+pub enum Guide {
   Components,
   Service,
   Pawnio,
+  Smartctl,
 }
 
 /// The guide is written in English and Japanese.
@@ -77,13 +78,14 @@ fn guide(part: Guide, language: Language) -> String {
     Guide::Service if is_japanese => "#windowsセンサーサービス",
     Guide::Service => "#windows-sensor-service",
     Guide::Pawnio => "#pawnio",
+    Guide::Smartctl => "#smartctl",
   };
   format!(
     "https://github.com/shm11C3/HardwareVisualizer/blob/main/docs/user/{file}{heading}"
   )
 }
 
-fn guide_button(id: &'static str, label: Text, part: Guide, cx: &App) -> Button {
+pub fn guide_button(id: &'static str, label: Text, part: Guide, cx: &App) -> Button {
   let url = guide(part, language(cx));
   Button::new(id)
     .secondary()
@@ -370,7 +372,12 @@ mod tests {
   fn the_guide_opens_at_headings_it_has() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/user/");
     for language in Language::ALL {
-      for part in [Guide::Components, Guide::Service, Guide::Pawnio] {
+      for part in [
+        Guide::Components,
+        Guide::Service,
+        Guide::Pawnio,
+        Guide::Smartctl,
+      ] {
         let url = guide(part, *language);
         let (_, page) = url.rsplit_once('/').unwrap();
         let (file, heading) = page.split_once('#').unwrap_or((page, ""));

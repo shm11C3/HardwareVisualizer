@@ -12,6 +12,7 @@ use crate::{
   i18n::{Language, Text},
   transparency::{GlassBlur, WindowOpacity},
   tray::widget::WidgetSettings,
+  view_state::ViewState,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +290,9 @@ pub struct Values {
   pub selected_background_img: Option<String>,
   #[serde(deserialize_with = "or_default")]
   pub background_img_opacity: ImageOpacity,
+  /// `None` until the user changes it here. See [`shows_screen_titles`].
+  #[serde(deserialize_with = "or_default")]
+  pub show_screen_titles: Option<bool>,
   #[serde(deserialize_with = "or_default")]
   pub burn_in_shift: bool,
   #[serde(deserialize_with = "or_default")]
@@ -367,6 +371,7 @@ impl Default for Values {
       glass_blur: GlassBlur::default(),
       selected_background_img: None,
       background_img_opacity: ImageOpacity::default(),
+      show_screen_titles: None,
       burn_in_shift: false,
       burn_in_shift_preset: Strength::default(),
       burn_in_shift_idle_only: true,
@@ -393,6 +398,12 @@ pub struct Settings {
 }
 
 impl Global for Settings {}
+
+/// Until the user changes it here, as it was in 1.x, which keeps it with the view.
+pub fn shows_screen_titles(cx: &App) -> bool {
+  let chosen = Settings::get(cx).values().show_screen_titles;
+  chosen.unwrap_or_else(|| !ViewState::get(cx).hid_titles_in_1_x())
+}
 
 impl Settings {
   pub fn in_memory() -> Self {

@@ -837,11 +837,36 @@ fn covariate_rollup_is_behind(progress: RollupProgress) -> bool {
   }
 }
 
+/// The local day of the latest archived minute that a projection could be
+/// missing. The minutes of a change day are kept for good
+/// ([`crate::change_day`]), but its daily rows expire as those of any other day,
+/// so an archived day the rollup no longer keeps is not evidence of a gap.
+fn latest_archived_day(
+  latest: Option<DateTime<Utc>>,
+  oldest_kept_date: NaiveDate,
+) -> Option<NaiveDate> {
+  latest
+    .map(utc_to_local_date)
+    .filter(|date| *date >= oldest_kept_date)
+}
+
+/// The local day a rollup of the whole archive starts from: the earliest
+/// archived one that the rollup keeps (see [`latest_archived_day`]).
+fn earliest_archived_day(
+  earliest: Option<DateTime<Utc>>,
+  oldest_kept_date: NaiveDate,
+) -> Option<NaiveDate> {
+  earliest.map(|earliest| utc_to_local_date(earliest).max(oldest_kept_date))
+}
+
 async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::DispatchError>
 {
   use crate::database::dispatch;
 
-  let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
+  let today = chrono::Local::now().date_naive();
+  let yesterday = today - Duration::days(1);
+  let oldest_kept_date = oldest_kept_date(today);
+  let latest_archived_day = |latest| latest_archived_day(latest, oldest_kept_date);
   // The end of yesterday is the start of today, which is exactly the
   // "completed days only" bound the power backfill check needs.
   let (_, today_start) = local_day_utc_bounds(yesterday);
@@ -852,45 +877,45 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
     last_hourly_date: dispatch::cooling_hourly_summary::max_summarized_date().await?,
     last_powered_daily_date:
       dispatch::cooling_daily_summary::max_powered_summarized_date().await?,
-    last_powered_archive_date:
+    last_powered_archive_date: latest_archived_day(
       dispatch::cooling_daily_summary::max_powered_archive_timestamp_before(&today_start)
-        .await?
-        .map(utc_to_local_date),
+        .await?,
+    ),
     last_fanned_daily_date: dispatch::cooling_fan_daily_summary::max_summarized_date()
       .await?,
-    last_fanned_archive_date: dispatch::fan_archive::max_fan_archive_timestamp_before(
-      &today_start,
-    )
-    .await?
-    .map(utc_to_local_date),
+    last_fanned_archive_date: latest_archived_day(
+      dispatch::fan_archive::max_fan_archive_timestamp_before(&today_start).await?,
+    ),
     last_ambient_daily_date:
       dispatch::cooling_thermal_delta_daily_summary::max_summarized_date().await?,
-    last_ambient_archive_date:
+    last_ambient_archive_date: latest_archived_day(
       dispatch::cooling_thermal_delta_daily_summary::max_pairable_ambient_archive_timestamp_before(
         &today_start,
       )
-      .await?
-      .map(utc_to_local_date),
+      .await?,
+    ),
     last_covariate_daily_date:
       dispatch::cooling_covariate_daily_summary::max_summarized_date().await?,
-    last_covariate_archive_date:
+    last_covariate_archive_date: latest_archived_day(
       dispatch::cooling_covariate_daily_summary::max_classifiable_pairable_ambient_archive_timestamp_before(
         &today_start,
       )
-      .await?
-      .map(utc_to_local_date),
+      .await?,
+    ),
   });
   // Decided before the shared pass runs: a day that pass rolls up writes
   // this projection too, and would hide the gap behind it.
-  let band_backfill = band_power_fan_backfill_plan(&today_start).await?;
+  let band_backfill =
+    band_power_fan_backfill_plan(&today_start, oldest_kept_date).await?;
   let earliest_archived_local_date = match last_summarized_date {
     Some(_) => None,
-    None => dispatch::cooling_daily_summary::earliest_archived_timestamp()
-      .await?
-      .map(utc_to_local_date),
+    None => earliest_archived_day(
+      dispatch::cooling_daily_summary::earliest_archived_timestamp().await?,
+      oldest_kept_date,
+    ),
   };
 
-  backfill_band_power_fan(band_backfill, last_summarized_date).await?;
+  backfill_band_power_fan(band_backfill, last_summarized_date, oldest_kept_date).await?;
   for date in days_to_roll_up(
     last_summarized_date,
     earliest_archived_local_date,
@@ -917,6 +942,7 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
 /// answers (the projection has no table there).
 async fn band_power_fan_backfill_plan(
   today_start: &DateTime<Utc>,
+  oldest_kept_date: NaiveDate,
 ) -> Result<ProjectionBackfill, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch::{self, NativeOnly};
 
@@ -931,7 +957,7 @@ async fn band_power_fan_backfill_plan(
     )
     .await?
     {
-      NativeOnly::Available(latest) => latest.map(utc_to_local_date),
+      NativeOnly::Available(latest) => latest_archived_day(latest, oldest_kept_date),
       NativeOnly::NeedsNativeDatabase => None,
     };
   Ok(band_power_fan_backfill(recorded, archived))
@@ -965,15 +991,15 @@ pub fn band_power_fan_backfill_days(
 async fn backfill_band_power_fan(
   plan: ProjectionBackfill,
   shared_cursor: Option<NaiveDate>,
+  oldest_kept_date: NaiveDate,
 ) -> Result<(), crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
   let earliest_archived = match (plan, shared_cursor) {
-    (ProjectionBackfill::FromEarliestArchivedDay, Some(_)) => {
-      dispatch::cooling_daily_summary::earliest_archived_timestamp()
-        .await?
-        .map(utc_to_local_date)
-    }
+    (ProjectionBackfill::FromEarliestArchivedDay, Some(_)) => earliest_archived_day(
+      dispatch::cooling_daily_summary::earliest_archived_timestamp().await?,
+      oldest_kept_date,
+    ),
     _ => None,
   };
   for date in band_power_fan_backfill_days(plan, shared_cursor, earliest_archived) {
@@ -2029,6 +2055,27 @@ mod tests {
       }),
       None
     );
+  }
+
+  #[test]
+  fn a_kept_change_day_is_read_only_while_the_rollup_keeps_its_day() {
+    let oldest = date(2026, 1, 10);
+    let noon = |day: NaiveDate| {
+      local_naive_to_utc(day.and_hms_opt(12, 0, 0).unwrap(), &chrono::Local)
+    };
+    let expired = Some(noon(date(2026, 1, 9)));
+    assert_eq!(latest_archived_day(expired, oldest), None);
+    assert_eq!(
+      latest_archived_day(Some(noon(oldest)), oldest),
+      Some(oldest)
+    );
+    assert_eq!(earliest_archived_day(expired, oldest), Some(oldest));
+    let later = date(2026, 3, 1);
+    assert_eq!(
+      earliest_archived_day(Some(noon(later)), oldest),
+      Some(later)
+    );
+    assert_eq!(earliest_archived_day(None, oldest), None);
   }
 
   #[test]

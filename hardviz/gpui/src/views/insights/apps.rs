@@ -29,7 +29,7 @@ use crate::{
     icon::{Icon, icon},
     parts::{
       CARD_PADDING, card, expander, heading, load_failure, note, numeric, placeholder,
-      sorted_header,
+      reading_cell, sorted_header,
     },
   },
   view_state,
@@ -585,6 +585,7 @@ impl AppsView {
           (Text::Loading, palette.muted_foreground)
         };
         row
+          .aria_label(t(cx, text))
           .bg(palette.muted.opacity(0.3))
           .pl(px(24.))
           .text_color(hue)
@@ -635,14 +636,20 @@ impl AppsView {
             .bg(palette.muted)
             .child(div().h_full().w(relative(share)).bg(palette.load(load)))
         });
-        cell
+        let reading = column.cell(usage, cx);
+        let spoken = if is_missing {
+          t(cx, Text::AppGpuNotRecorded)
+        } else {
+          &reading
+        };
+        reading_cell(cell, t(cx, column.title()), spoken)
           .flex()
           .items_center()
           .justify_end()
           .gap_2()
           .children(bar)
           .child(
-            numeric(column.cell(usage, cx))
+            numeric(reading)
               .truncate()
               .when(column.hint().is_some(), |text| text.min_w(px(56.)))
               .text_right(),

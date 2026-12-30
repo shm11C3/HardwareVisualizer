@@ -1,6 +1,7 @@
 use super::device_io;
 use super::wmi_provider::wmi_query_in_namespace;
 use crate::log_warn;
+use crate::models::UnreadDrive;
 use crate::models::external_component_guidance::{
   SIGNAL_AVAILABLE_SPARE, SIGNAL_CURRENT_PENDING_SECTORS, SIGNAL_MEDIA_ERRORS,
   SIGNAL_OFFLINE_UNCORRECTABLE_SECTORS, SIGNAL_PERCENTAGE_USED,
@@ -84,6 +85,7 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
       let descriptor = device_io::device_descriptor(&device.device_path);
       DetectedDrive {
         device_path: device.device_path.clone(),
+        model: device.model.clone(),
         serial_number: device.serial_number.clone(),
         bus_name: descriptor
           .and_then(|descriptor| u16::try_from(descriptor.BusType.0).ok())
@@ -106,12 +108,29 @@ pub fn get_smart_info_with_guidance() -> SmartInfoCollectionOutcome {
 /// A drive Windows listed before the sources were asked.
 struct DetectedDrive {
   device_path: String,
+  model: Option<String>,
   serial_number: Option<String>,
   /// `None` when the drive did not answer the bus query.
   bus_name: Option<&'static str>,
   /// False for drives such as USB sticks and virtual disks. Leaving one unread
   /// does not run the slower sources.
   can_report_health: bool,
+}
+
+impl DetectedDrive {
+  fn name(&self) -> String {
+    let model = self.model.as_deref().map(str::trim);
+    let model = model.filter(|model| !model.is_empty());
+    model.unwrap_or(&self.device_path).to_string()
+  }
+
+  fn as_unread(&self) -> UnreadDrive {
+    UnreadDrive {
+      name: self.name(),
+      protocol: self.bus_name.map(ToOwned::to_owned),
+      serial_number: self.serial_number.clone(),
+    }
+  }
 }
 
 struct DriveCollection<'a> {
@@ -174,14 +193,16 @@ impl DriveCollection<'_> {
     !self.disks.is_empty() && self.unread().is_empty()
   }
 
-  /// Empty when a listed disk matches no detected drive: it may be the one that
-  /// looks unread.
+  /// Whether a disk that was read matches no detected drive. It may then be any of
+  /// those that look unread.
+  fn has_unmatched_disk(&self) -> bool {
+    let mut disks = self.disks.iter();
+    disks.any(|disk| self.find_detected(disk).is_none())
+  }
+
+  /// Empty when it cannot be told which drives are unread.
   fn unread(&self) -> Vec<&DetectedDrive> {
-    if self
-      .disks
-      .iter()
-      .any(|disk| self.find_detected(disk).is_none())
-    {
+    if self.has_unmatched_disk() {
       return Vec::new();
     }
     self
@@ -281,11 +302,18 @@ where
         })
         .into_iter()
         .collect(),
+      unread_drives: collection
+        .unread()
+        .into_iter()
+        .map(DetectedDrive::as_unread)
+        .collect(),
+      is_partial: true,
     };
   }
 
-  let unread = collection
-    .unread()
+  let unread = collection.unread();
+  let unread_drives = unread.iter().map(|drive| drive.as_unread()).collect();
+  let unread = unread
     .into_iter()
     .map(|drive| drive.device_path.as_str())
     .collect::<Vec<_>>();
@@ -319,9 +347,12 @@ where
     .into_iter()
     .collect();
 
+  let is_partial = collection.has_unmatched_disk();
   SmartInfoCollectionOutcome {
     disks: Ok(collection.disks),
     guidance_candidates,
+    unread_drives,
+    is_partial,
   }
 }
 
@@ -972,6 +1003,7 @@ mod tests {
   fn detected(path: &str, serial: &str) -> DetectedDrive {
     DetectedDrive {
       device_path: path.to_string(),
+      model: Some(format!("Drive {serial} ")),
       serial_number: Some(serial.to_string()),
       bus_name: None,
       can_report_health: true,
@@ -1252,6 +1284,32 @@ mod tests {
       candidate.missing_signals,
       [SIGNAL_SMART_OVERALL_HEALTH, SIGNAL_TEMPERATURE]
     );
+    assert_eq!(
+      outcome.unread_drives,
+      [UnreadDrive {
+        name: "Drive SATASERIAL".to_string(),
+        protocol: Some("SATA".to_string()),
+        serial_number: Some("SATASERIAL".to_string()),
+      }]
+    );
+    assert!(!outcome.is_partial);
+  }
+
+  #[test]
+  fn every_drive_with_health_is_named_when_all_sources_fail() {
+    let mut nameless = sata_drive();
+    nameless.model = Some(" ".to_string());
+    let (_, outcome) = collect_answers(
+      &[nvme_drive(), nameless, usb_drive()],
+      [unavailable(), unavailable(), unavailable(), unavailable()],
+    );
+
+    assert!(outcome.disks.is_err());
+    let unread = outcome.unread_drives.iter();
+    assert_eq!(
+      unread.map(|drive| drive.name.as_str()).collect::<Vec<_>>(),
+      ["Drive 0000_0000_0000_0001.", r"\\.\PHYSICALDRIVE1"]
+    );
   }
 
   #[test]
@@ -1266,6 +1324,9 @@ mod tests {
 
     assert_eq!(device_names(&outcome), ["Example SATA"]);
     assert!(outcome.guidance_candidates.is_empty());
+    assert!(outcome.unread_drives.is_empty());
+    // Another drive could be unread without being named.
+    assert!(outcome.is_partial);
   }
 
   #[test]

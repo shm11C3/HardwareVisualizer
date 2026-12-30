@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
-  point, prelude::*, px, size,
+  Action, AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window,
+  WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_component::{
   Root, WindowExt,
@@ -19,6 +19,7 @@ use crate::{
   autostart, consent,
   i18n::{Text, t},
   live::Live,
+  placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
   view_state::{Placement, ViewState},
@@ -34,7 +35,10 @@ struct MainWindow {
   state: State,
   /// Whether the app goes on when the window cannot be opened.
   may_stay_closed: bool,
-  normal: NormalPlacement,
+  normal: Normal,
+  /// For the window that is about to open.
+  then: Option<Box<dyn Action>>,
+  is_passing_on: bool,
 }
 
 enum State {
@@ -63,7 +67,9 @@ pub fn start(
     live,
     state: State::Closed,
     may_stay_closed: false,
-    normal: NormalPlacement::default(),
+    normal: Normal::default(),
+    then: None,
+    is_passing_on: false,
   });
   if by_system {
     stay_in_tray(cx);
@@ -93,6 +99,23 @@ pub fn start(
     })
     .detach();
   }
+}
+
+/// Keeps the place of a window that is still open when the app ends, such as when the
+/// user signs out. It has to be the first to hear of it: the system may not wait for
+/// the others.
+pub fn save_at_quit(cx: &App) {
+  cx.on_app_quit(|cx| {
+    if let Some(MainWindow {
+      state: State::Open(window),
+      ..
+    }) = cx.try_global()
+    {
+      let _ = window.update(cx, |_, window, cx| remember_placement(window, cx));
+    }
+    async {}
+  })
+  .detach();
 }
 
 /// Leaves the window closed, unless there is no icon to open it from. The desktop
@@ -137,23 +160,72 @@ pub fn show(cx: &mut App) {
   }
 }
 
+/// Brings the window to the front, or opens it, and gives it an action. For one that
+/// did not reach the shell because the window is closed or minimized. A dialog keeps it
+/// from the shell as well, and then it comes here again.
+pub fn show_with(action: impl Action, cx: &mut App) {
+  let Some(main) = cx.try_global::<MainWindow>() else {
+    return;
+  };
+  if main.is_passing_on {
+    return;
+  }
+  let open = match main.state {
+    State::Open(window) => Some(window),
+    State::Closed | State::Opening => None,
+  };
+  show(cx);
+  if let Some(window) = open {
+    pass_on(Box::new(action), window, cx);
+  } else {
+    then(action, cx);
+  }
+}
+
+/// Gives an action to the window that is about to open.
+pub fn then(action: impl Action, cx: &mut App) {
+  cx.global_mut::<MainWindow>().then = Some(Box::new(action));
+}
+
+fn pass_on(action: Box<dyn Action>, window: AnyWindowHandle, cx: &mut App) {
+  cx.global_mut::<MainWindow>().is_passing_on = true;
+  // The window takes it later as well, but before the end of this.
+  let _ = window.update(cx, |_, window, cx| window.dispatch_action(action, cx));
+  cx.defer(|cx| cx.global_mut::<MainWindow>().is_passing_on = false);
+}
+
 fn open(cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Opening;
   let live = main.live.clone();
   let state = ViewState::get(cx);
-  let bounds = if state.is_mini() {
-    mini_bounds(state.mini_window, cx)
+  let is_full_screen = !state.is_mini() && state.is_full_screen();
+  let place = if state.is_mini() {
+    mini_place(state.mini_window, cx)
   } else {
-    window_bounds(state.window, cx)
+    window_place(state.window, cx)
   };
-  cx.global_mut::<MainWindow>().normal = NormalPlacement::opened_at(bounds);
-  let options = crate::window_options(bounds);
+  cx.global_mut::<MainWindow>().normal = Normal::opened_at(place.bounds);
+  let options = WindowOptions {
+    display_id: place.display,
+    ..crate::window_options(place.bounds)
+  };
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
       close(window, cx);
       false
     });
+    // Before full screen, which remembers this place.
+    placement::insist(place.bounds.get_bounds(), window, cx);
+    // With X11 GPUI asks to maximize the window before there is one.
+    let is_maximized = matches!(place.bounds, WindowBounds::Maximized(_));
+    if is_maximized && cx.compositor_name() == "X11" {
+      window.zoom_window();
+    }
+    // Not with the bounds, which cannot say that it is maximized as well.
+    if is_full_screen {
+      window.toggle_fullscreen();
+    }
     let shell = cx.new(|cx| Shell::new(live, window, cx));
     // The shell has a background of its own, which can be transparent.
     cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
@@ -168,6 +240,9 @@ fn open(cx: &mut App) {
           main.may_stay_closed = true;
           cx.set_quit_mode(QuitMode::LastWindowClosed);
           let window = AnyWindowHandle::from(window);
+          if let Some(action) = cx.global_mut::<MainWindow>().then.take() {
+            pass_on(action, window, cx);
+          }
           let _ = window.update(cx, |_, window, cx| consent::offer(window, cx));
         }
         // Recording goes on, and the tray icon can try again.
@@ -210,7 +285,7 @@ fn is_truthy(value: &str) -> bool {
     .any(|yes| value.eq_ignore_ascii_case(yes))
 }
 
-fn close(window: &mut Window, cx: &mut App) {
+pub fn close(window: &mut Window, cx: &mut App) {
   let is_reachable = tray::is_reachable(cx);
   let closing = window.spawn(cx, async move |cx| {
     let is_reachable = is_reachable.await;
@@ -256,6 +331,16 @@ pub fn reopen(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut ViewSt
   open(cx);
 }
 
+/// Works while a dialog is open, unlike an action of the shell.
+pub fn toggle_full_screen(cx: &mut App) {
+  if let State::Open(window) = cx.global::<MainWindow>().state {
+    // The window is still busy with the key.
+    cx.defer(move |cx| {
+      let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
+    });
+  }
+}
+
 /// The window goes instead of being hidden, so nothing is read or drawn for it.
 pub fn keep_running(window: &mut Window, cx: &mut App) {
   cx.set_quit_mode(QuitMode::Explicit);
@@ -266,8 +351,11 @@ pub fn keep_running(window: &mut Window, cx: &mut App) {
   leave(window, cx);
 }
 
-fn quit(cx: &mut App) {
-  if let State::Open(window) = cx.global::<MainWindow>().state
+pub fn quit(cx: &mut App) {
+  if let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
     && window.update(cx, |_, window, cx| end(window, cx)).is_ok()
   {
     return;
@@ -326,16 +414,11 @@ fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
 /// tell from a normal one.
 #[cfg(windows)]
 fn returns_maximized(window: &Window) -> bool {
-  use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-  use windows::Win32::{
-    Foundation::HWND,
-    UI::WindowsAndMessaging::{
-      GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
-    },
+  use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
   };
 
-  let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
-  let Ok(RawWindowHandle::Win32(handle)) = handle else {
+  let Some(handle) = placement::handle(window) else {
     return false;
   };
   let mut placement = WINDOWPLACEMENT {
@@ -343,7 +426,7 @@ fn returns_maximized(window: &Window) -> bool {
     ..Default::default()
   };
   // SAFETY: only reads the state of a window of this app.
-  let read = unsafe { GetWindowPlacement(HWND(handle.hwnd.get() as _), &mut placement) };
+  let read = unsafe { GetWindowPlacement(handle, &mut placement) };
   read.is_ok()
     && placement.showCmd == SW_SHOWMINIMIZED.0 as u32
     && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
@@ -419,130 +502,141 @@ fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
     width: bounds.size.width.as_f32(),
     height: (bounds.size.height - title_bar).as_f32(),
     maximized,
+    display: None,
   }
 }
 
-/// Where the window was before it was maximized. GPUI does not tell this on macOS,
-/// where it reports a maximized window as a normal one with the size of the screen.
-#[derive(Default)]
-struct NormalPlacement {
-  latest: Option<(Placement, Instant)>,
-  settled: Option<Placement>,
+/// What a window looks like at one moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+  Normal(Placement),
+  Maximized,
+  FullScreen,
 }
 
-impl NormalPlacement {
+fn shape(window: &Window) -> Shape {
+  if window.is_fullscreen() {
+    Shape::FullScreen
+  } else if window.is_maximized() {
+    Shape::Maximized
+  } else {
+    Shape::Normal(placement(window.window_bounds(), title_bar_height()))
+  }
+}
+
+/// What the window returns to from full screen and from being maximized. Only on
+/// Windows does GPUI always tell the normal place, and nowhere whether the window was
+/// maximized before full screen.
+#[derive(Default)]
+struct Normal {
+  latest: Option<(Shape, Instant)>,
+  placement: Option<Placement>,
+  is_maximized: bool,
+}
+
+impl Normal {
   /// macOS changes the size in steps when it maximizes a window. A size that stays
   /// for less than this is one of them.
   const STEP: Duration = Duration::from_millis(300);
 
   fn opened_at(bounds: WindowBounds) -> Self {
+    // The window opens with the size of its content.
+    let placement = placement(bounds, Pixels::ZERO);
     Self {
       latest: None,
-      // The window opens with the size of its content.
-      settled: Some(placement(bounds, Pixels::ZERO)),
+      placement: Some(placement),
+      is_maximized: placement.maximized,
     }
   }
 
-  /// Takes the new place of the window, or `None` when it is maximized or in full
-  /// screen.
-  fn follow(&mut self, placement: Option<Placement>, now: Instant) {
-    if let Some((latest, since)) = self.latest.take()
+  fn follow(&mut self, shape: Shape, now: Instant) {
+    if let Some((latest, since)) = self.latest.replace((shape, now))
       && now.duration_since(since) >= Self::STEP
     {
-      self.settled = Some(latest);
+      match latest {
+        Shape::Normal(placement) => {
+          self.placement = Some(placement);
+          self.is_maximized = false;
+        }
+        Shape::Maximized => self.is_maximized = true,
+        Shape::FullScreen => {}
+      }
     }
-    self.latest = placement.map(|placement| (placement, now));
   }
-}
 
-/// Whether GPUI may report the size of the screen as that of the normal window.
-fn hides_normal_placement(
-  bounds: WindowBounds,
-  is_maximized: bool,
-  is_macos: bool,
-) -> bool {
-  match bounds {
-    WindowBounds::Windowed(_) => is_maximized,
-    WindowBounds::Maximized(_) => false,
-    // These are the bounds before full screen, when the window may have been maximized.
-    WindowBounds::Fullscreen(_) => is_macos,
+  /// The place to open the window at again. `reported` is what GPUI says.
+  fn place(&self, shape: Shape, reported: Placement) -> Placement {
+    let mut place = match shape {
+      Shape::Normal(placement) => placement,
+      _ if cfg!(windows) => reported,
+      _ => self.placement.unwrap_or(reported),
+    };
+    place.maximized = match shape {
+      Shape::Normal(_) => false,
+      Shape::Maximized => true,
+      Shape::FullScreen => self.is_maximized,
+    };
+    place
   }
-}
-
-fn hides_normal_placement_of(window: &Window) -> bool {
-  hides_normal_placement(
-    window.window_bounds(),
-    window.is_maximized(),
-    cfg!(target_os = "macos"),
-  )
 }
 
 /// To be called when the window was moved or changed its size.
 pub fn follow_placement(window: &Window, cx: &mut App) {
-  let placement = (!hides_normal_placement_of(window))
-    .then(|| placement(window.window_bounds(), title_bar_height()));
+  placement::measure_frame(window);
+  let shape = shape(window);
   cx.global_mut::<MainWindow>()
     .normal
-    .follow(placement, Instant::now());
+    .follow(shape, Instant::now());
 }
 
 fn remember_placement(window: &Window, cx: &mut App) {
-  let mut placement = placement(window.window_bounds(), title_bar_height());
-  if hides_normal_placement_of(window) {
-    let normal = cx.global::<MainWindow>().normal.settled;
-    placement = normal.unwrap_or(placement);
-    placement.maximized = true;
-  }
+  placement::measure_frame(window);
+  let reported = placement(window.window_bounds(), title_bar_height());
+  let normal = &cx.global::<MainWindow>().normal;
+  let mut placement = normal.place(shape(window), reported);
   placement.maximized |= returns_maximized(window);
+  placement.display = window.display(cx).and_then(|display| display.uuid().ok());
+  let is_full_screen = window.is_fullscreen();
   ViewState::update(cx, |state| {
     if state.is_mini() {
       state.mini_window = Some(placement);
     } else {
       state.window = Some(placement);
+      state.set_full_screen(is_full_screen);
     }
   });
 }
 
-/// The saved placement, unless its display is no longer connected.
-fn saved_bounds(saved: Option<Placement>, cx: &App) -> Option<WindowBounds> {
-  let saved = saved?;
-  let bounds = Bounds::new(
-    point(px(saved.x), px(saved.y)),
-    size(px(saved.width), px(saved.height)),
-  );
-  let is_connected = cx.displays().iter().any(|d| d.bounds().intersects(&bounds));
-  is_connected.then_some(if saved.maximized {
-    WindowBounds::Maximized(bounds)
-  } else {
-    WindowBounds::Windowed(bounds)
-  })
-}
-
 /// In the lower right corner until the user moves it.
-fn mini_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  saved_bounds(saved, cx).unwrap_or_else(|| {
-    let size = size(px(420.), px(220.));
-    let mut bounds = Bounds::centered(None, size, cx);
-    if let Some(display) = cx.primary_display() {
-      let corner = display.visible_bounds().bottom_right();
-      bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
-    }
-    WindowBounds::Windowed(bounds)
-  })
+fn mini_place(saved: Option<Placement>, cx: &App) -> Place {
+  if let Some(saved) = saved {
+    return placement::place(saved, cx);
+  }
+  let size = size(px(420.), px(220.));
+  let mut bounds = Bounds::centered(None, size, cx);
+  if let Some(display) = cx.primary_display() {
+    let corner = display.visible_bounds().bottom_right();
+    bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
+  }
+  Place {
+    bounds: WindowBounds::Windowed(bounds),
+    display: None,
+  }
 }
 
-fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  if let Some(bounds) = saved_bounds(saved, cx) {
-    return bounds;
+fn window_place(saved: Option<Placement>, cx: &App) -> Place {
+  if let Some(saved) = saved {
+    return placement::place(saved, cx);
   }
-  // GPUI adds the title bar and borders on top of this size.
-  let mut size = size(px(1_320.), px(900.));
-  if let Some(display) = cx.primary_display() {
-    let room = display.visible_bounds().size;
-    size.width = size.width.min(room.width - px(16.));
-    size.height = size.height.min(room.height - px(40.));
+  let size = size(px(1_320.), px(900.));
+  let bounds = cx.primary_display().map_or_else(
+    || Bounds::centered(None, size, cx),
+    |display| placement::centered(size, display.visible_bounds()),
+  );
+  Place {
+    bounds: WindowBounds::Windowed(bounds),
+    display: None,
   }
-  WindowBounds::Windowed(Bounds::centered(None, size, cx))
 }
 
 #[cfg(test)]
@@ -588,6 +682,7 @@ mod tests {
       width: 1_320.,
       height: 900.,
       maximized,
+      display: None,
     };
     let saved = |bounds| placement(bounds, px(32.));
     assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
@@ -595,63 +690,70 @@ mod tests {
     assert_eq!(saved(WindowBounds::Fullscreen(frame)), expected(true));
   }
 
-  #[test]
-  fn a_maximized_window_keeps_the_place_it_had_before() {
-    let at = |width| Placement {
+  fn at(width: f32, maximized: bool) -> Placement {
+    Placement {
       x: 10.,
       y: 20.,
       width,
       height: 900.,
-      maximized: false,
-    };
-    let start = Instant::now();
-    let after = |millis| start + Duration::from_millis(millis);
-    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(Bounds::new(
-      point(px(10.), px(20.)),
-      size(px(1_320.), px(900.)),
-    )));
-    assert_eq!(normal.settled, Some(at(1_320.)));
-
-    // The steps on the way to the size of the screen do not count.
-    normal.follow(Some(at(1_000.)), after(0));
-    normal.follow(Some(at(1_400.)), after(300));
-    normal.follow(Some(at(1_700.)), after(599));
-    normal.follow(None, after(610));
-    assert_eq!(normal.settled, Some(at(1_000.)));
-
-    // Nor do those on the way back, but the size that it stays at does.
-    normal.follow(Some(at(1_500.)), after(5_000));
-    normal.follow(Some(at(1_100.)), after(5_020));
-    normal.follow(None, after(9_000));
-    assert_eq!(normal.settled, Some(at(1_100.)));
+      maximized,
+      display: None,
+    }
   }
 
-  /// Full screen reports the bounds from just before, here those of the screen.
+  fn opened(width: f32) -> Normal {
+    let bounds = Bounds::new(point(px(10.), px(20.)), size(px(width), px(900.)));
+    Normal::opened_at(WindowBounds::Windowed(bounds))
+  }
+
   #[test]
-  fn full_screen_from_a_maximized_window_keeps_the_place_before_both() {
-    let bounds = |width| Bounds::new(point(px(0.), px(0.)), size(px(width), px(900.)));
+  fn a_maximized_window_keeps_the_place_it_had_before() {
     let start = Instant::now();
-    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(bounds(1_320.)));
-    let before = normal.settled;
+    let after = |millis| start + Duration::from_millis(millis);
+    let normal_at = |width| Shape::Normal(at(width, false));
+    let mut normal = opened(1_320.);
+    assert_eq!(normal.placement, Some(at(1_320., false)));
 
-    let screen = bounds(1_920.);
-    for (seconds, reported, is_maximized) in [
-      (1, WindowBounds::Windowed(screen), true),
-      (2, WindowBounds::Fullscreen(screen), false),
-      (3, WindowBounds::Windowed(screen), true),
-      (4, WindowBounds::Windowed(screen), true),
-    ] {
-      let is_hidden = hides_normal_placement(reported, is_maximized, true);
-      let placement = (!is_hidden).then(|| placement(reported, Pixels::ZERO));
-      normal.follow(placement, start + Duration::from_secs(seconds));
-    }
-    assert_eq!(normal.settled, before);
+    // The steps on the way to the size of the screen do not count.
+    normal.follow(normal_at(1_000.), after(0));
+    normal.follow(normal_at(1_400.), after(300));
+    normal.follow(normal_at(1_700.), after(599));
+    normal.follow(Shape::Maximized, after(610));
+    assert_eq!(normal.placement, Some(at(1_000., false)));
 
-    // Windows and Linux name the normal bounds themselves.
-    let reported = WindowBounds::Fullscreen(bounds(1_320.));
-    assert!(!hides_normal_placement(reported, false, false));
-    let reported = WindowBounds::Maximized(bounds(1_320.));
-    assert!(!hides_normal_placement(reported, true, false));
+    // Nor do those on the way back, but the size that it stays at does.
+    normal.follow(normal_at(1_500.), after(5_000));
+    normal.follow(normal_at(1_100.), after(5_020));
+    normal.follow(Shape::Maximized, after(9_000));
+    assert_eq!(normal.placement, Some(at(1_100., false)));
+  }
+
+  /// GPUI can report the size of the screen for both.
+  #[test]
+  fn full_screen_keeps_the_place_and_whether_the_window_was_maximized() {
+    let start = Instant::now();
+    let mut now = start;
+    let mut follow = |normal: &mut Normal, shape| {
+      now += Duration::from_secs(1);
+      normal.follow(shape, now);
+    };
+    let screen = at(1_920., true);
+    // Windows names the normal place itself.
+    let width = if cfg!(windows) { 1_920. } else { 1_320. };
+
+    let mut normal = opened(1_320.);
+    follow(&mut normal, Shape::Normal(at(1_320., false)));
+    follow(&mut normal, Shape::FullScreen);
+    let place = normal.place(Shape::FullScreen, screen);
+    assert_eq!(place, at(width, false));
+
+    follow(&mut normal, Shape::Maximized);
+    assert_eq!(normal.place(Shape::Maximized, screen), at(width, true));
+    follow(&mut normal, Shape::FullScreen);
+    assert_eq!(normal.place(Shape::FullScreen, screen), at(width, true));
+
+    let shape = Shape::Normal(at(1_000., false));
+    assert_eq!(normal.place(shape, screen), at(1_000., false));
   }
 
   /// The system started the app, and there is no icon to open the window from.
