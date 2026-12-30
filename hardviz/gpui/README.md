@@ -73,7 +73,8 @@ way to start again. The app starts that process with `--crashed <reason>`.
 
 `settings.json` and `store.json` (the open screen, the Insights tab, the side menu, the chosen GPU) have
 the format of 1.x. The app reads the values it has a use for, and writes only the ones that change. The
-window's position is not taken over from 1.x yet.
+first window opens where 1.x left its own, which is in `.window-state.json`. After that the app keeps
+the place in `store.json`. On Linux the size of 1.x is wrong when the desktop is scaled.
 
 ## Usage statistics
 
@@ -159,6 +160,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
+- `src/placement.rs`: on which display a window opens, and where on it.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.

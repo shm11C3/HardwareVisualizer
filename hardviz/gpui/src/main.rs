@@ -29,6 +29,7 @@ mod logging;
 mod main_window;
 mod panels;
 mod pictures;
+mod placement;
 mod plural;
 mod report;
 mod sensor_setup;
@@ -335,6 +336,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
   // The Dock icon, clicked while no window is open.
   application.on_reopen(main_window::show);
   application.run(move |cx| {
+    main_window::save_at_quit(cx);
     // Signing out ends the process without returning from `run`. The work is
     // done in the handler itself, because the future it returns gets 200 ms.
     cx.on_app_quit(move |cx| {
@@ -346,6 +348,9 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    if let Some(folder) = &data_folder {
+      placement::take_over(folder, cx);
+    }
     pictures::start(data_folder, cx);
     cx.observe_global::<Settings>(follow_settings).detach();
     ViewState::follow(cx, follow_view_state);
