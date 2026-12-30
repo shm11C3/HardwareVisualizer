@@ -27,5 +27,5 @@ pub use metrics::{
 };
 pub use provider_outcome::{
   AttemptResult, ConfigurationSequence, CpuTemperatureNotAnswered,
-  MotherboardNotAnswered, ProviderAttemptOutcome,
+  MotherboardNotAnswered, MotherboardSensorBlocker, ProviderAttemptOutcome,
 };

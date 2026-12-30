@@ -364,3 +364,32 @@ fn a_click_on_its_name_hides_a_line_and_it_stays_hidden(
   app.activate("Button", "RAM");
   assert!(app.get("Button", "RAM").is("toggled"));
 }
+
+#[gpui::test]
+fn the_app_that_blocks_the_motherboard_sensors_is_named(cx: &mut TestAppContext) {
+  use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
+
+  let mut app = Interface::open(cx);
+  let mut names_it = |reason: MotherboardNotAnswered| {
+    app.window.update(|_, cx| {
+      main_window::live(cx).update(cx, |live, cx| {
+        live.stay_at(
+          |snapshot| {
+            snapshot.optional_sensor_providers.motherboard_sensors =
+              Some(ProviderAttemptOutcome::NotAnswered(reason));
+          },
+          cx,
+        );
+      });
+    });
+    app.settle();
+    app
+      .window
+      .debug_bounds("motherboard-sensors-blocked")
+      .is_some()
+  };
+
+  assert!(!names_it(MotherboardNotAnswered::NoChip));
+  assert!(names_it(MotherboardNotAnswered::AccessFailed));
+  assert!(!names_it(MotherboardNotAnswered::NoChip));
+}

@@ -71,6 +71,14 @@ pub enum MotherboardNotAnswered {
   AccessFailed,
 }
 
+/// Another program holds the lock the motherboard sensors need in a way that
+/// lets nobody else wait on it. The readings return after it exits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MotherboardSensorBlocker {
+  /// `None` when the program runs with more rights than this one.
+  pub program: Option<String>,
+}
+
 /// Why the PawnIO CPU package temperature attempt did not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CpuTemperatureNotAnswered {

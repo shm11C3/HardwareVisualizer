@@ -33,7 +33,7 @@ use hardviz_core::{
   event_bus::EventBus,
   models::{
     CpuCcdTemperature, CpuCoreTemperature, ExternalSensorDeviceCollection,
-    MetricsSnapshot,
+    MetricsSnapshot, MotherboardSensorBlocker,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageInfo,
@@ -405,6 +405,14 @@ impl Backend {
       self,
       |machine| machine.cooling_devices(),
       demo::cooling_devices()
+    )
+  }
+
+  pub fn motherboard_sensor_blocker(&self) -> Fetch<Option<MotherboardSensorBlocker>> {
+    fetch!(
+      self,
+      |_machine| machine::motherboard_sensor_blocker(),
+      demo::motherboard_sensor_blocker()
     )
   }
 

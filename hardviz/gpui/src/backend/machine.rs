@@ -16,6 +16,7 @@ use hardviz_core::{
   event_bus::EventBus,
   models::{
     ExternalComponentReasonKind, ExternalSensorDeviceCollection,
+    MotherboardSensorBlocker,
     hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
   platform::{
@@ -596,6 +597,12 @@ pub async fn motherboard() -> Result<MotherboardInfo, String> {
     .get_motherboard_info()
     .await
     .map_err(|e| e.to_string())
+}
+
+pub async fn motherboard_sensor_blocker()
+-> Result<Option<MotherboardSensorBlocker>, String> {
+  let platform = core_platform()?;
+  blocking(move || Ok(platform.motherboard_sensor_blocker())).await
 }
 
 pub async fn network() -> Result<Vec<NetworkInfo>, String> {
