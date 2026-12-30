@@ -94,7 +94,10 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
   );
 
   app.activate("ColumnHeader", "Last seen");
-  assert!(app.get("ColumnHeader", "Last seen").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "Last seen").description(),
+    "Sorted, highest first"
+  );
 }
 
 #[gpui::test]
@@ -192,13 +195,19 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
   };
   let latest = apps(&mut app);
   assert!(latest.len() > 1);
-  assert!(app.get("ColumnHeader", "Last active").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "Last active").description(),
+    "Sorted, highest first"
+  );
   app.activate("ColumnHeader", "App CPU usage Max");
   assert_ne!(apps(&mut app), latest);
   app.activate("ColumnHeader", "Last active");
   assert_eq!(apps(&mut app), latest);
   app.activate("ColumnHeader", "Time under load");
-  assert!(app.get("ColumnHeader", "Time under load").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "Time under load").description(),
+    "Sorted, highest first"
+  );
   assert_ne!(apps(&mut app), latest);
 }
 

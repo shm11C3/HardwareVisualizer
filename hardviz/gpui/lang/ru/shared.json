@@ -5,6 +5,8 @@
   "maximum": "Макс.",
   "memory": "Память",
   "retry": "Повторить",
+  "sortedAscending": "Отсортировано по возрастанию",
+  "sortedDescending": "Отсортировано по убыванию",
   "loading": "Загрузка...",
   "average": "Сред.",
   "minimum": "Мин.",

@@ -1,0 +1,99 @@
+//! What Windows and macOS let assistive technology do with the controls. It asks for
+//! a press or a choice instead of moving the focus, so a control that works with the
+//! keyboard can still be out of its reach.
+
+use gpui::TestAppContext;
+
+use super::*;
+
+/// The colour picker of gpui-component answers the keyboard and the mouse only.
+const KEYBOARD_ONLY: [&str; 3] = [
+  "Graph Colors: CPU",
+  "Graph Colors: GPU",
+  "Graph Colors: RAM",
+];
+
+/// Whether assistive technology can use this control. GPUI offers it what an element
+/// handles, and `accesskit_windows` makes a press, a choice or a switch of that,
+/// depending on the role and the states.
+fn is_usable(node: &Node) -> bool {
+  let has = |state: &str| !node.aria[state].is_null();
+  let offers = |name: &str| node.actions().any(|action| action == name);
+  if offers("SetValue") {
+    return true;
+  }
+  if has("expanded") {
+    return offers("Expand") && offers("Collapse");
+  }
+  let has_its_state = match node.role.as_str() {
+    "RadioButton" | "MenuItemRadio" => has("toggled"),
+    "ListBoxOption" | "ListItem" | "MenuListOption" | "Tab" | "TreeItem" => {
+      has("selected")
+    }
+    _ => has("toggled") || !has("selected"),
+  };
+  // Choosing again what is chosen does nothing.
+  let is_chosen = node.role == "RadioButton" && node.is("toggled");
+  has_its_state && (offers("Click") || is_chosen)
+}
+
+fn check(app: &mut Interface, place: &str) {
+  let nodes = app.nodes().into_iter();
+  let unusable: Vec<_> = nodes
+    // A disabled control offers nothing at all.
+    .filter(|node| node.actions().next().is_some())
+    // These only take the focus for what is in them.
+    .filter(|node| !["Dialog", "Group", "Menu"].contains(&node.role.as_str()))
+    .filter(|node| !is_usable(node) && !KEYBOARD_ONLY.contains(&node.name.as_str()))
+    .map(|node| node.aria.to_string())
+    .collect();
+  assert!(unusable.is_empty(), "{place}:\n{}", unusable.join("\n"));
+}
+
+#[gpui::test]
+fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_000.)));
+  app.press("secondary-2");
+  check(&mut app, "System Specifications");
+  app.press("secondary-1");
+  for tab in ["Apps", "Graphs", "Monitor", "Panels"] {
+    app.activate("Tab", tab);
+    check(&mut app, tab);
+  }
+  app.activate("Button", "Panels");
+  check(&mut app, "the menu of the panels");
+}
+
+#[gpui::test]
+fn insights_can_be_used(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_000.)));
+  app.press("secondary-3");
+  for tab in ["Storage", "Cooling", "Activity", "Compare apps", "History"] {
+    app.activate("Tab", tab);
+    app.pause(Duration::from_secs(1));
+    app.wait(Duration::from_millis(300));
+    check(&mut app, tab);
+    let (opener, place) = match tab {
+      "Cooling" => ("Record hardware change", "the form for a hardware change"),
+      "Compare apps" => ("PC reading: CPU Temperature", "the menu of readings"),
+      _ => continue,
+    };
+    app.activate("Button", opener);
+    check(&mut app, place);
+    app.press("escape");
+  }
+  app.activate("Button", "Dates and times");
+  check(&mut app, "the form for a period");
+}
+
+#[gpui::test]
+fn settings_can_be_used(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_000.)));
+  app.press("secondary-,");
+  check(&mut app, "Settings");
+  app.activate("Button", "Color Mode: System Default");
+  check(&mut app, "the menu of the color modes");
+}

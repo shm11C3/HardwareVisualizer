@@ -26,7 +26,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{expander, numeric, placeholder},
+    parts::{expander, numeric, placeholder, sorted_header},
   },
   view_state::{self, ViewState},
 };
@@ -380,11 +380,11 @@ impl ProcessTable {
         } else {
           Icon::CaretUp
         };
-        sized(column)
+        let header = sized(column)
           .id(title)
           .role(Role::ColumnHeader)
-          .aria_label(title)
-          .aria_selected(sorted)
+          .aria_label(title);
+        sorted_header(header, sorted.then_some(self.sort.descending), cx)
           .tab_index(0)
           .flex()
           .items_center()

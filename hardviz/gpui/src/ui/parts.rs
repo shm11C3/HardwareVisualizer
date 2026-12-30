@@ -1,12 +1,13 @@
 //! Cards, headings and the messages every screen shares.
 
 use gpui::{
-  AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
+  Anchor, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
   ParentElement, SharedString, Stateful, Styled, Window, accesskit::Action, div,
   prelude::*, px,
 };
 use gpui_component::{
   button::Button,
+  menu::DropdownMenu,
   skeleton::Skeleton,
   tab::{Tab, TabBar},
 };
@@ -144,6 +145,57 @@ pub fn expander(
     .on_click(move |_, window, cx| toggle(window, cx))
     .on_a11y_action(Action::Expand, move |_, window, cx| expand(window, cx))
     .on_a11y_action(Action::Collapse, move |_, window, cx| collapse(window, cx))
+}
+
+/// Lets assistive technology press a button that opens a popover. GPUI offers it only
+/// what handles clicks, and carries out its request with a press of the mouse, to
+/// which the popover reacts by itself.
+pub fn opener(button: Button) -> Button {
+  button.on_click(|_, _, _| {})
+}
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = hardviz, no_json)]
+struct Choose(usize);
+
+/// A button with a menu of choices, of which one is active. The menu reports a choice
+/// that is not active as such only when it stands for an action.
+pub fn choice_menu(
+  button: Button,
+  anchor: Anchor,
+  choices: Vec<(SharedString, bool)>,
+  on_choose: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+  let menu = opener(button)
+    .dropdown_caret(true)
+    .dropdown_menu_with_anchor(anchor, move |menu, _, _| {
+      let choices = choices.iter().enumerate();
+      choices.fold(menu, |menu, (index, (label, is_active))| {
+        menu.menu_with_check(label.clone(), *is_active, Box::new(Choose(index)))
+      })
+    });
+  div()
+    .on_action(move |choice: &Choose, window, cx| on_choose(choice.0, window, cx))
+    .child(menu)
+}
+
+/// Says how a table is sorted by a column, if it is. As the selected state, it would
+/// keep Windows from offering a press of the header.
+pub fn sorted_header(
+  header: Stateful<Div>,
+  descending: Option<bool>,
+  cx: &App,
+) -> Stateful<Div> {
+  header.when_some(descending, |header, descending| {
+    header.aria_description(t(
+      cx,
+      if descending {
+        Text::SortedDescending
+      } else {
+        Text::SortedAscending
+      },
+    ))
+  })
 }
 
 pub fn skeleton(height: f32) -> AnyElement {

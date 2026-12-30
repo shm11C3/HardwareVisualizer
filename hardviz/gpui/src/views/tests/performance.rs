@@ -56,10 +56,16 @@ fn temperatures_have_the_chosen_unit(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_column_sorts_and_a_search_leaves_only_what_matches(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  assert!(app.get("ColumnHeader", "CPU Usage").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "CPU Usage").description(),
+    "Sorted, highest first"
+  );
   app.activate("ColumnHeader", "Memory");
-  assert!(app.get("ColumnHeader", "Memory").is("selected"));
-  assert!(!app.get("ColumnHeader", "CPU Usage").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "Memory").description(),
+    "Sorted, highest first"
+  );
+  assert_eq!(app.get("ColumnHeader", "CPU Usage").description(), "");
 
   assert!(app.names("Row").len() > 1);
   app.focus("TextInput", "Search by name or PID");
@@ -220,7 +226,10 @@ fn the_order_of_the_processes_is_remembered(
   let mut app = Interface::open_in(folder.path(), cx);
   app.activate("ColumnHeader", "Memory");
   let mut app = Interface::open_in(folder.path(), next);
-  assert!(app.get("ColumnHeader", "Memory").is("selected"));
+  assert_eq!(
+    app.get("ColumnHeader", "Memory").description(),
+    "Sorted, highest first"
+  );
 }
 
 #[gpui::test]

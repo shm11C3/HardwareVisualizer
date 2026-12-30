@@ -29,7 +29,7 @@ use crate::{
   hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
   i18n::{Text, language, message, t},
   theme::Palette,
-  ui::parts::note,
+  ui::parts::{note, opener},
 };
 
 pub fn part_name(part: HardwareChangePart) -> Text {
@@ -361,15 +361,12 @@ impl ChangeForm {
           cx.notify();
         });
       })
-      .trigger(
+      .trigger(opener(
         Button::new("open-calendar")
           .outline()
           .icon(IconName::Calendar)
-          .accessibility_label(t(cx, Text::ChangeOpenCalendar))
-          // The popover opens by itself. This only tells assistive technology
-          // that the button can be pressed.
-          .on_click(|_, _, _| {}),
-      )
+          .accessibility_label(t(cx, Text::ChangeOpenCalendar)),
+      ))
       .content(move |_, _, _| Calendar::new(&calendar).border_0().p_0());
     part(Text::ChangeDate, cx)
       .child(

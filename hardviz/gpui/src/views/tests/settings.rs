@@ -274,7 +274,7 @@ fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   assert_eq!(app.find("Slider", "Opacity"), None);
   app.activate("RadioButton", "Image 1");
   assert!(chosen(&mut app));
-  assert!(app.get("RadioButton", "Image 1").is("selected"));
+  assert!(app.get("RadioButton", "Image 1").is("toggled"));
   app.get("Slider", "Opacity");
 
   app.activate("RadioButton", "None");

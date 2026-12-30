@@ -706,6 +706,9 @@ mod tests {
     });
     app.settle();
     let mut app = app.reopened();
-    assert!(app.get("ColumnHeader", "Memory").is("selected"));
+    assert_eq!(
+      app.get("ColumnHeader", "Memory").description(),
+      "Sorted, highest first"
+    );
   }
 }

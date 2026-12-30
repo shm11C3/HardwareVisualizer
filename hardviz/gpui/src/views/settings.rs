@@ -23,7 +23,6 @@ use gpui_component::{
   Disableable, InteractiveElementExt, Sizable,
   button::{Button, ButtonVariants},
   checkbox::Checkbox,
-  menu::{DropdownMenu, PopupMenuItem},
   scroll::ScrollableElement,
   switch::Switch,
 };
@@ -54,7 +53,7 @@ use crate::{
   ui::{
     icon::{Icon, icon},
     panel::Dragged,
-    parts::{note, screen_title, segmented},
+    parts::{choice_menu, note, screen_title, segmented},
   },
   view_state::ViewState,
 };
@@ -535,20 +534,15 @@ impl Render for SettingsView {
         "{}: {}",
         t(cx, Text::ColorMode),
         t(cx, values.theme.label())
-      ))
-      .dropdown_caret(true)
-      .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, cx| {
-        let current = Settings::get(cx).values().theme;
-        ThemeChoice::ALL.into_iter().fold(menu, |menu, choice| {
-          menu.item(
-            PopupMenuItem::new(t(cx, choice.label()))
-              .checked(choice == current)
-              .on_click(move |_, _, cx| {
-                Settings::update(cx, |values| values.theme = choice);
-              }),
-          )
-        })
-      });
+      ));
+    let themes = ThemeChoice::ALL
+      .map(|choice| (t(cx, choice.label()).into(), choice == values.theme))
+      .to_vec();
+    let theme = choice_menu(theme, Anchor::TopRight, themes, |index, _, cx| {
+      if let Some(choice) = ThemeChoice::ALL.get(index) {
+        Settings::update(cx, |values| values.theme = *choice);
+      }
+    });
 
     let unit = segmented(
       "temperature-unit",

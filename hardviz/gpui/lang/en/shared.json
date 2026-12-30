@@ -5,6 +5,8 @@
   "maximum": "Max",
   "memory": "Memory",
   "retry": "Try again",
+  "sortedAscending": "Sorted, lowest first",
+  "sortedDescending": "Sorted, highest first",
   "loading": "Loading...",
   "average": "Avg",
   "minimum": "Min",
