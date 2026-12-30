@@ -94,7 +94,7 @@ impl CoolingView {
 
     let unit = Settings::get(cx).values().temperature_unit;
     let (load, usage) = load_name(comparison.band);
-    let time = |minutes: u32| format::duration(i64::from(minutes) * 60);
+    let time = |minutes: u32| format::duration(i64::from(minutes) * 60, cx);
     let window = |name, start, end, minutes| {
       let text = format!("{}: {} ({minutes})", t(cx, name), dates(start, end, cx));
       note(text, cx)

@@ -140,14 +140,14 @@ impl Column {
     }
   }
 
-  fn cell(self, row: &Row) -> SharedString {
+  fn cell(self, row: &Row, cx: &App) -> SharedString {
     match self {
       Self::Name => row.name.clone(),
       Self::Pid => row.pid.to_string().into(),
       Self::Cpu => format::percent(Some(row.cpu)).into(),
       Self::Gpu => format::percent(row.gpu).into(),
       Self::Memory => format::mebibytes(row.memory_mib).into(),
-      Self::Time => format::duration(row.seconds).into(),
+      Self::Time => format::duration(row.seconds, cx).into(),
     }
   }
 }
@@ -376,7 +376,7 @@ impl ProcessTable {
           .text_size(px(13.))
           .hover(|style| style.bg(palette.muted.opacity(0.5)))
           .children(Column::shown(kind, width).map(|column| {
-            let text = column.cell(row);
+            let text = column.cell(row, cx);
             let missing = column == Column::Gpu && row.gpu.is_none();
             let is_name = column == Column::Name;
             let cell = if is_name {

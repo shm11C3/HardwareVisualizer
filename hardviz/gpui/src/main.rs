@@ -60,7 +60,7 @@ use tokio::{
 use crate::{
   backend::{Backend, SharedBackend},
   folders::{Folders, IDENTIFIER},
-  i18n::{Language, Text},
+  i18n::Text,
   instance::Launch,
   live::Live,
   settings::Settings,
@@ -221,8 +221,13 @@ fn lock(directory: &Path, wait: Duration) -> Result<File, String> {
         std::thread::sleep(Duration::from_millis(100));
       }
       Err(TryLockError::WouldBlock) => {
-        let text = Text::AlreadyRunning.in_language(Language::from_os());
-        return Err(text.to_owned());
+        // Also in the language of the window that shows it.
+        let settings = Settings::load(directory.join("settings.json"));
+        return Err(
+          Text::AlreadyRunning
+            .in_language(settings.language())
+            .to_owned(),
+        );
       }
       Err(TryLockError::Error(error)) => return Err(at(&path, &error)),
     }
@@ -496,6 +501,7 @@ fn prepare(settings: Settings, cx: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::i18n::Language;
 
   fn arguments(list: &[&str]) -> Result<Options, String> {
     parse(list.iter().map(|argument| (*argument).to_owned()))
@@ -517,7 +523,12 @@ mod tests {
       std::env::temp_dir().join(format!("hardviz-gpui-lock-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let first = lock(&directory, Duration::ZERO).unwrap();
-    assert!(lock(&directory, Duration::ZERO).is_err());
+    for language in Language::ALL {
+      let settings = format!(r#"{{ "language": "{}" }}"#, language.code());
+      std::fs::write(directory.join("settings.json"), settings).unwrap();
+      let refused = lock(&directory, Duration::ZERO).unwrap_err();
+      assert_eq!(refused, Text::AlreadyRunning.in_language(*language));
+    }
     drop(first);
     assert!(lock(&directory, Duration::ZERO).is_ok());
   }

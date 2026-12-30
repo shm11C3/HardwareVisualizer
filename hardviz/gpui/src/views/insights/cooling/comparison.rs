@@ -329,7 +329,7 @@ impl Table {
   }
 
   fn recorded(&self, row: &Row, cx: &App) -> String {
-    let time = |minutes: u32| format::duration(i64::from(minutes) * 60);
+    let time = |minutes: u32| format::duration(i64::from(minutes) * 60, cx);
     let (baseline, recent) = row.minutes;
     let mut baseline = time(baseline);
     if let Some((start, end)) = row.window.filter(|window| *window != self.baseline) {

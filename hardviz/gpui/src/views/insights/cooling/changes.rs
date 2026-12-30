@@ -465,7 +465,7 @@ fn table(readings: &[Reading], cx: &App) -> Div {
       }));
   let rows = readings.iter().map(|reading| {
     let spoken = reading.cells.iter().zip(loads).map(|(cell, (load, _))| {
-      let (difference, detail) = cell_texts(cell);
+      let (difference, detail) = cell_texts(cell, cx);
       let detail = detail.map_or_else(String::new, |detail| format!(" ({detail})"));
       format!("{} {difference}{detail}", t(cx, load))
     });
@@ -504,8 +504,8 @@ fn table(readings: &[Reading], cx: &App) -> Div {
 }
 
 /// The difference and what it is made of, or the recorded time where that is too short.
-fn cell_texts(cell: &Cell) -> (String, Option<String>) {
-  let time = |minutes: u32| format::duration(i64::from(minutes) * 60);
+fn cell_texts(cell: &Cell, cx: &App) -> (String, Option<String>) {
+  let time = |minutes: u32| format::duration(i64::from(minutes) * 60, cx);
   match cell {
     Cell::Compared([before, after, difference]) => {
       (difference.clone(), Some(format!("{before} → {after}")))
@@ -521,7 +521,7 @@ fn cell_texts(cell: &Cell) -> (String, Option<String>) {
 fn cell_text(cell: &Cell, cx: &App) -> AnyElement {
   let small = |text: String| numeric(text).text_size(px(11.));
   let muted = Palette::get(cx).muted_foreground;
-  let (difference, detail) = cell_texts(cell);
+  let (difference, detail) = cell_texts(cell, cx);
   div()
     .flex()
     .flex_col()
@@ -563,7 +563,7 @@ mod tests {
       assert_eq!(readings[2].name, "Above the room per watt (°F/W)");
       assert_eq!(readings[2].cells[0], Cell::Withheld(None));
       assert_eq!(readings[1].cells[3], Cell::Withheld(Some((22, 74))));
-      let (difference, detail) = cell_texts(&readings[1].cells[3]);
+      let (difference, detail) = cell_texts(&readings[1].cells[3], cx);
       assert_eq!(difference, format::MISSING);
       assert_eq!(detail.as_deref(), Some("22m → 1h 14m"));
     });
