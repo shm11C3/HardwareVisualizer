@@ -71,6 +71,20 @@ pub fn mebibytes(value: f32) -> String {
   }
 }
 
+/// A file, in the unit that keeps the number short.
+pub fn file_size(bytes: u64) -> String {
+  let mut size = bytes as f64;
+  let mut unit = "B";
+  for larger in ["KB", "MB", "GB"] {
+    if size < 1024. {
+      break;
+    }
+    size /= 1024.;
+    unit = larger;
+  }
+  format!("{} {unit}", tenths(size as f32))
+}
+
 pub fn gibibytes(bytes: u64) -> f32 {
   bytes as f32 / (1024. * 1024. * 1024.)
 }

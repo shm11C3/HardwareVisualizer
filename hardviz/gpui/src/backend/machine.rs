@@ -1,7 +1,7 @@
 //! This machine: Core's collector, the archive workers, and one-off reads.
 
 use std::{
-  path::Path,
+  path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Duration,
 };
@@ -32,7 +32,10 @@ use hardviz_persistence::{
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
-use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth, database};
+use super::{
+  Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth, database,
+  old_copy::{self, OldCopy},
+};
 use crate::{
   history::{History, Range},
   settings::Settings,
@@ -83,6 +86,7 @@ impl Switched {
 }
 
 pub struct Machine {
+  directory: PathBuf,
   history: Arc<HistoryStore>,
   process_gpu: Arc<ProcessGpuCollector>,
   live_storage: Option<Arc<LiveStorageHealthCollector>>,
@@ -168,6 +172,7 @@ impl Machine {
     ));
 
     let machine = Self {
+      directory: directory.to_owned(),
       history,
       process_gpu,
       live_storage,
@@ -313,6 +318,24 @@ impl Machine {
     async move {
       archive?;
       database::cooling().await
+    }
+  }
+
+  pub fn old_copy(
+    &self,
+  ) -> impl Future<Output = Result<Option<OldCopy>, String>> + use<> {
+    let directory = self.directory.clone();
+    blocking(move || old_copy::find(&directory).map_err(|e| e.to_string()))
+  }
+
+  pub fn remove_old_copy(&self) -> impl Future<Output = Result<(), String>> + use<> {
+    let archive = self.require_archive();
+    let directory = self.directory.clone();
+    async move {
+      archive?;
+      // Fails when the history that the copy backs up cannot be reached.
+      dispatch::checkpoint().await.map_err(|e| e.to_string())?;
+      blocking(move || old_copy::remove(&directory).map_err(|e| e.to_string())).await
     }
   }
 

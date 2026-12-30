@@ -7,8 +7,10 @@
 mod database;
 mod demo;
 mod machine;
+mod old_copy;
 
 pub use database::is_unconverted;
+pub use old_copy::OldCopy;
 
 use std::{path::Path, sync::Arc};
 
@@ -170,6 +172,16 @@ impl Backend {
       Source::Machine(machine) => machine.room_sensors(),
       Source::Demo => demo::room_sensors(),
     }
+  }
+
+  /// The database that 1.x set aside when it converted the history.
+  pub fn old_copy(&self) -> Fetch<Option<OldCopy>> {
+    fetch!(self, |machine| machine.old_copy(), None)
+  }
+
+  /// Deletes it for good, so only after the user agreed.
+  pub fn remove_old_copy(&self) -> Fetch<()> {
+    fetch!(self, |machine| machine.remove_old_copy(), ())
   }
 
   /// Stop the workers in order and close the database. Blocks, so call it after
