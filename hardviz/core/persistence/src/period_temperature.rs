@@ -138,8 +138,9 @@ fn period_temperature(
     ),
     dates,
     recorded_days: kept.len() as u32,
-    // The start of history is not known, but the first qualifying days of a
-    // period are exempt from the cleanup and tell that there was something.
+    // The start of history is not known. The days of a pinned baseline are
+    // exempt from the cleanup and tell that there was something. Without one,
+    // expired days of the first period leave no trace, and this is false.
     has_expired_days: starts_before_kept || !expired.is_empty(),
     bands: BANDS.map(|band| {
       dates.map_or_else(BandWindowSummary::default, |(start, end)| {

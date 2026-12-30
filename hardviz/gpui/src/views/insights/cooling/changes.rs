@@ -11,7 +11,6 @@ use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
   cooling_band_comparison::COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
   cooling_covariate_comparison::COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES,
-  cooling_rollup::CpuLoadBand,
   hardware_change::{HardwareChange, HardwareChangePart},
   hardware_change_comparison::{
     ChangeAmbientReading, ChangeBandDeltaComparison, ChangeBandMetricComparison,
@@ -22,7 +21,8 @@ use hardviz_persistence::{
 };
 
 use super::{
-  CoolingView, Subject, comparison::load_name, dates, day, open_change, part_names, when,
+  CoolingView, LOADS, Subject, comparison::load_name, dates, day, open_change,
+  part_names, when,
 };
 use crate::{
   backend::Cooling,
@@ -32,6 +32,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::{card, expander, heading, note, numeric, sideways},
   },
 };
@@ -119,6 +120,7 @@ impl CoolingView {
               .on_click(open_change(changes, Subject::New, cx)),
           ),
       )
+      .children(self.configurations(cooling, cx))
       .when(rows.is_empty(), |card| {
         card.child(note(t(cx, Text::HardwareChangesNone), cx))
       })
@@ -174,7 +176,7 @@ impl CoolingView {
       .hover(|style| style.bg(palette.muted.opacity(0.5)))
       .focus_visible(|style| style.bg(palette.muted))
       .child(icon(caret, px(12.), palette.muted_foreground))
-      .child(numeric(date).flex_none())
+      .child(named(numeric(date).flex_none()))
       .child(
         div()
           .flex_1()
@@ -561,21 +563,16 @@ fn cell(
 
 fn table(readings: &[Reading], cx: &App) -> Div {
   let palette = Palette::get(cx);
-  let loads = [
-    CpuLoadBand::Idle,
-    CpuLoadBand::Low,
-    CpuLoadBand::Mid,
-    CpuLoadBand::High,
-  ];
-  let loads = loads.map(load_name);
+  let loads = LOADS.map(load_name);
   let column = || div().flex_1().min_w(px(CELL_WIDTH)).text_right();
   let header =
     div()
       .flex()
+      .items_end()
       .py_1()
       .child(note(t(cx, Text::CpuLoad), cx).flex_none().w(px(NAME_WIDTH)))
       .children(loads.map(|(name, usage)| {
-        column().child(note(format!("{} {usage}", t(cx, name)), cx))
+        column().child(note(t(cx, name), cx)).child(note(usage, cx))
       }));
   let rows = readings.iter().map(|reading| {
     let spoken = reading.cells.iter().zip(loads).map(|(cell, (load, _))| {
@@ -584,10 +581,12 @@ fn table(readings: &[Reading], cx: &App) -> Div {
       format!("{} {difference}{detail}", t(cx, load))
     });
     let spoken = spoken.collect::<Vec<_>>().join(", ");
+    let source = reading.source.as_ref();
+    let source = source.map_or_else(String::new, |source| format!(" ({source})"));
     div()
       .id(SharedString::from(reading.name.clone()))
       .role(Role::Row)
-      .aria_label(format!("{}: {spoken}", reading.name))
+      .aria_label(format!("{}{source}: {spoken}", reading.name))
       .flex()
       .items_center()
       .py(px(6.))
@@ -614,7 +613,7 @@ fn table(readings: &[Reading], cx: &App) -> Div {
     .flex_col()
     .min_w(px(NAME_WIDTH + 4. * CELL_WIDTH))
     .child(header)
-    .children(rows)
+    .children(rows.map(named))
 }
 
 /// The main text and the one below it: a difference and what it is made of, a value

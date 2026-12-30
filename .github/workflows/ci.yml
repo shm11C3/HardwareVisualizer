@@ -40,7 +40,7 @@ jobs:
       backend-deps-changed: ${{ steps.changes.outputs.backend-deps }}
       cargo-license-config-changed: ${{ steps.changes.outputs.cargo-license-config }}
       tauri-deps-changed: ${{ steps.tauri-deps.outputs.changed }}
-      windows-installer-changed: ${{ steps.changes.outputs.windows-installer }}
+      packages-changed: ${{ steps.changes.outputs.packages }}
       actions-changed: ${{ steps.changes.outputs.actions }}
       unclassified-changed: ${{ steps.unclassified.outputs.unclassified }}
     steps:
@@ -195,15 +195,20 @@ jobs:
               - 'scripts/licenses/check-duckdb-license-version.ts'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
-            windows-installer:
+            packages:
+              - 'packager/**'
               - 'hardviz/sensor-service/**'
               - 'hardviz/app/windows/**'
-              - 'hardviz/app/tauri.conf.json'
-              - '.github/actions/setup-windows-tauri-cli/**'
+              - 'hardviz/app/icons/**'
+              - 'hardviz/app/assets/linux/**'
+              - 'hardviz/gpui/Cargo.toml'
+              - 'hardviz/gpui/build.rs'
+              - 'scripts/licenses/**'
+              - 'docs/licenses/manual/**'
               - '.github/scripts/release/sign-codesigntool.ps1'
               - '.github/scripts/release/test-sign-codesigntool.ps1'
+              - '.github/workflows/package.yml'
               - '.github/workflows/ci.yml'
-              - '!**/*.md'
             actions:
               - '.github/workflows/**'
               - '.github/actions/**'
@@ -249,6 +254,7 @@ jobs:
               - '!hardviz/mcp/**'
               - '!hardviz/app/**'
               - '!hardviz/gpui/**'
+              - '!packager/**'
               - '!Cargo.*'
               - '!.cargo/**'
               - '!rust-toolchain*'
@@ -999,7 +1005,7 @@ jobs:
           # key, whichever job saved first decided which profile the entry held
           # for every later run, so the other kind rebuilt everything: main's
           # Windows release build recompiled 324 crates on every push against an
-          # entry test-windows-installer had saved with the `ci` profile only.
+          # entry another job had saved with the `ci` profile only.
           # tauri-build-ci is saved by warm-tauri-build-ci-cache below.
           cache-key: ${{ github.event_name == 'pull_request' && 'tauri-build-ci' || 'tauri-build-release' }}
 
@@ -1049,91 +1055,18 @@ jobs:
         with:
           args: --no-bundle
 
-  # test-build never bundles, so installer fragments and hooks are only
-  # exercised here: when they change, and when a Tauri update may have
-  # changed the bundler templates they hook into (#2118).
-  test-windows-installer:
+  # test-gpui does not make packages, so installer fragments, hooks and the
+  # license list are only exercised here, when they change.
+  package:
     needs: change-detection
-    if: needs.change-detection.outputs.windows-installer-changed == 'true' || needs.change-detection.outputs.tauri-deps-changed == 'true'
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Start CI telemetry
-        uses: $/.github/actions/ci-telemetry
-
-      - name: Test CodeSignTool wrapper
-        shell: pwsh
-        run: ./.github/scripts/release/test-sign-codesigntool.ps1
-
-      - name: Cache WiX binary
-        background: true
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~\AppData\Local\tauri\WixTools
-          key: tauri-wix-314
-
-      - name: Setup Node.js
-        background: true
-        uses: $/.github/actions/setup-node
-
-      - name: Setup Rust
-        background: true
-        uses: $/.github/actions/setup-rust
-        with:
-          components: ""
-          # Builds the `ci` profile like test-build does on pull requests.
-          cache-key: tauri-build-ci
-
-      - name: Wait for toolchain setup
-        wait-all: true
-
-      # Build with the CLI the release uses for these installers.
-      - name: Setup the Windows Tauri CLI
-        uses: $/.github/actions/setup-windows-tauri-cli
-
-      - name: Cache sccache (R2)
-        if: env.R2_CACHE_ALLOWED == 'true'
-        uses: $/.github/actions/cache-sccache
-        with:
-          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
-          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          # duckdb-archive is a default feature, so tauri build now compiles
-          # bundled DuckDB; route the MSVC C/C++ invocations through sccache
-          # like the other feature jobs.
-          expect-cpp: "true"
-          # The App library's rustc command line is too long for sccache on
-          # Windows; see the wrap-rustc input of cache-sccache.
-          wrap-rustc: "false"
-
-      # pwsh, not bash: cache-sccache's expect-cpp initialises the MSVC
-      # environment (VCINSTALLDIR), after which rustc takes `link.exe` from PATH,
-      # and Git Bash puts its own /usr/bin/link.exe (GNU coreutils) first.
-      - name: Build MSI and NSIS installers
-        shell: pwsh
-        env:
-          CARGO_INCREMENTAL: "0"
-          HARDVIZ_SENSOR_SERVICE_PROFILE: ci
-        run: npx tauri build --bundles msi,nsis -- --profile ci
-
-      - name: Check installer outputs
-        shell: pwsh
-        run: |
-          if (-not (Get-ChildItem target/ci/bundle/nsis/*-setup.exe)) { throw "No NSIS installer was produced" }
-          $msi = Get-ChildItem target/ci/bundle/msi/*.msi | Select-Object -First 1
-          if (-not $msi) { throw "No MSI was produced" }
-          ./hardviz/app/windows/wix/check-main-template.ps1 $msi.FullName
-          ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
-          ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
+    if: needs.change-detection.outputs.packages-changed == 'true'
+    uses: ./.github/workflows/package.yml
+    secrets: inherit
 
   # Only main saves rust-cache entries, and main's test-build builds the
   # `release` profile, so without this job nothing would save the `ci` profile
-  # that test-build and test-windows-installer compile on pull requests.
-  # test-windows-installer runs on main only for some changes; this job runs
-  # on every push and repeats test-build's pull-request build. It is not a gate:
+  # that test-build compiles on pull requests. This job runs on every push and
+  # repeats test-build's pull-request build. It is not a gate:
   # a failure here also fails test-build on the pull request that caused it.
   warm-tauri-build-ci-cache:
     needs: change-detection
@@ -1523,7 +1456,7 @@ jobs:
       - check-core-tauri-integration
       - check-tauri-bindings
       - test-build
-      - test-windows-installer
+      - package
       - lint-frontend
       - check-frontend
       - test-e2e-web

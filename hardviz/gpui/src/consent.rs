@@ -16,6 +16,7 @@ use crate::{
   backend::Backend,
   i18n::{Language, Text, language, t},
   theme::Palette,
+  ui::label::{heading_label, label},
   view_state::ViewState,
   views::shell::Screen,
 };
@@ -175,7 +176,7 @@ fn explanation(cx: &App) -> impl IntoElement + use<> {
       .flex()
       .gap_2()
       .child("•")
-      .child(div().flex_1().min_w_0().child(t(cx, kind)))
+      .child(div().flex_1().min_w_0().child(label(t(cx, kind))))
   });
   div()
     .flex()
@@ -183,7 +184,7 @@ fn explanation(cx: &App) -> impl IntoElement + use<> {
     .gap_3()
     .text_size(px(14.))
     .text_color(palette.muted_foreground)
-    .child(t(cx, Text::ShareUsageIntro))
+    .child(label(t(cx, Text::ShareUsageIntro)))
     .child(
       div()
         .flex()
@@ -192,12 +193,12 @@ fn explanation(cx: &App) -> impl IntoElement + use<> {
         .child(
           div()
             .text_color(palette.foreground)
-            .child(t(cx, Text::SharedTitle)),
+            .child(heading_label(t(cx, Text::SharedTitle), 2)),
         )
         .children(list),
     )
-    .child(t(cx, Text::ShareUsageScope))
-    .child(t(cx, Text::NeverShared))
+    .child(label(t(cx, Text::ShareUsageScope)))
+    .child(label(t(cx, Text::NeverShared)))
     .child(links(cx))
 }
 

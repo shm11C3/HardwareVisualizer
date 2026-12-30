@@ -19,13 +19,14 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     icon::Icon,
-    parts::{card, heading, note, numeric},
+    label::{heading_label, label, named},
+    parts::{card, heading, note, numeric, sideways},
   },
 };
 
 const VALUE_WIDTH: f32 = 84.;
 const TAG_WIDTH: f32 = 130.;
-/// Below this width the chart goes under the table.
+/// Below this width the chart goes under the table, which then scrolls sideways.
 const TABLE_WIDTH: f32 = 520.;
 const CHART_WIDTH: f32 = 340.;
 /// Points of a fitted line, which is enough to mark a power on it.
@@ -130,7 +131,7 @@ impl CoolingView {
       .flex_col()
       .gap_1()
       .text_size(px(14.))
-      .children(summary);
+      .children(summary.into_iter().map(|line| label(line)));
     let table = div()
       .flex()
       .flex_col()
@@ -138,7 +139,11 @@ impl CoolingView {
       .flex_basis(px(TABLE_WIDTH))
       .min_w_0()
       .gap_2()
-      .child(table(&factors, cx))
+      .child(sideways(
+        "cooling-factors-scroll",
+        &self.factors_scroll,
+        table(&factors, cx),
+      ))
       .child(note(t(cx, Text::FactorNote), cx));
     // Lines are only drawn against each other when the days can be compared.
     let lines = comparison
@@ -299,6 +304,7 @@ fn table(factors: &[Factor], cx: &App) -> impl IntoElement + use<> {
     .id("cooling-factors")
     .role(Role::Table)
     .aria_label(t(cx, Text::MovedWithIt))
+    .min_w(px(TABLE_WIDTH))
     .flex()
     .flex_col()
     .child(
@@ -310,7 +316,7 @@ fn table(factors: &[Factor], cx: &App) -> impl IntoElement + use<> {
         .children(names)
         .child(div().flex_none().w(px(TAG_WIDTH))),
     )
-    .children(rows)
+    .children(rows.map(named))
 }
 
 /// The difference to the room at each power, as a line through the records.
@@ -417,7 +423,11 @@ impl Lines {
       .flex_basis(px(CHART_WIDTH))
       .min_w_0()
       .gap_2()
-      .child(div().text_size(px(14.)).child(title.clone()))
+      .child(
+        div()
+          .text_size(px(14.))
+          .child(heading_label(title.clone(), 3)),
+      )
       .child(div().flex().flex_wrap().gap_x_5().children(legend))
       .child(
         div()

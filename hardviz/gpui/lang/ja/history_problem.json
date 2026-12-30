@@ -1,0 +1,17 @@
+{
+  "historyProblemTitle": "履歴を開けませんでした",
+  "historyProblemEffect": "現在の値はいつもどおり表示しますが、記録はしていません。データは削除していません。",
+  "historyMayBeInUse": "他のアプリが履歴のファイルを使っている可能性があります。そのアプリを閉じてから、もう一度試してください。HardwareVisualizer を再起動して試します。それでも開けないときは、空の履歴で始められます。古い履歴は残ります。",
+  "historyIsNewer": "この履歴は、新しいバージョンの HardwareVisualizer で使われています。開くには、最新のバージョンをインストールしてください。",
+  "goOnWithoutHistory": "履歴なしで続ける",
+  "startEmpty": "空の履歴で始める…",
+  "setAsideFailed": "ファイルを移動できませんでした。履歴は元のままです。",
+  "startEmptyTitle": "空の履歴で始めますか？",
+  "startEmptyEffect": "HardwareVisualizer を再起動し、新しい空の履歴に記録します。これまでの記録は表示されなくなります。",
+  "startEmptyKeeps": "古い履歴は削除しません。データフォルダー内の新しいフォルダー（hv-database-unopened に日付を付けた名前）にファイルを移動します。",
+  "startEmptyNow": "空の履歴で始める",
+  "historySplitTitle": "履歴の一部だけが移動しました",
+  "historySplitSteps": "一部のファイルが下の 1 つ目のフォルダーに残り、元に戻せませんでした。HardwareVisualizer を終了し、もう一度起動する前に、2 つ目のフォルダーへ移動してください。移動しないと、空の履歴で始まることがあります。",
+  "openSplitFolder": "フォルダーを開く",
+  "showHistoryProblem": "対処方法を見る"
+}

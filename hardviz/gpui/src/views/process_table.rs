@@ -26,6 +26,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::{expander, numeric, placeholder, reading_cell, sorted_header},
   },
   view_state::{self, ViewState},
@@ -536,7 +537,7 @@ impl ProcessTable {
         } else {
           &reading
         };
-        reading_cell(cell, t(cx, column.title()), spoken)
+        let cell = reading_cell(cell, t(cx, column.title()), spoken)
           .child(numeric(reading.clone()).truncate().text_right())
           .when(missing || column == Column::Pid, |cell| {
             cell.text_color(muted)
@@ -545,8 +546,8 @@ impl ProcessTable {
             cell.tooltip(|window, cx| {
               Tooltip::new(t(cx, Text::GpuUnavailableHint)).build(window, cx)
             })
-          })
-          .into_any_element()
+          });
+        named(cell).into_any_element()
       })
       .collect()
   }

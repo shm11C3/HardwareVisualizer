@@ -30,7 +30,10 @@ use crate::{
   hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
   i18n::{Text, language, message, t},
   theme::Palette,
-  ui::parts::{note, opener},
+  ui::{
+    label::label,
+    parts::{note, opener},
+  },
 };
 
 const TIME_PATTERN: &str = "%H:%M";
@@ -619,7 +622,10 @@ impl ChangeForm {
       .child(
         div()
           .text_size(px(14.))
-          .child(message::change_delete_confirm(cx, date.format(pattern))),
+          .child(label(message::change_delete_confirm(
+            cx,
+            date.format(pattern),
+          ))),
       )
       .child(note(consequence, cx))
       .child(
@@ -695,12 +701,12 @@ impl Render for ChangeForm {
   }
 }
 
-fn part(label: Text, cx: &App) -> Div {
+fn part(name: Text, cx: &App) -> Div {
   div().flex().flex_col().gap_2().child(
     div()
       .text_size(px(14.))
       .font_weight(FontWeight::MEDIUM)
-      .child(t(cx, label)),
+      .child(label(t(cx, name))),
   )
 }
 

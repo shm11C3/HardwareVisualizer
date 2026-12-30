@@ -105,9 +105,8 @@ When renaming one of these paths, update all references in the same change:
 fragments. This is documentation/legal output, so it belongs under `docs/`.
 
 The notices bundled into the app are not stored in the repository:
-`publish.yml` generates `tmp/THIRD_PARTY_NOTICES.md` (ignored scratch output)
-and `.github/scripts/release/update-tauri-config.ts` adds it to the release
-build's `bundle.resources`.
+the workflows generate `tmp/THIRD_PARTY_NOTICES.md` (ignored scratch output) and
+`packager/` refuses to make a package without it.
 
 ## Adding New Docs
 

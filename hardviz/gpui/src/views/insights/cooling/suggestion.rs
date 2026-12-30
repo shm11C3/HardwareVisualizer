@@ -24,6 +24,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::Icon,
+    label::label,
     parts::{card, heading, note},
   },
 };
@@ -53,7 +54,7 @@ impl CoolingView {
       let name = t(cx, part_name(part.part));
       div()
         .text_size(px(14.))
-        .child(format!("{name}: {} → {}", part.before, part.after))
+        .child(label(format!("{name}: {} → {}", part.before, part.after)))
     });
     let parts: Vec<_> = parts.collect();
     let hue = Palette::get(cx).primary;

@@ -10,7 +10,7 @@ members = [
     "hardviz/gpui",
     "hardviz/sensor-service",
 ]
-exclude = ["perf-monitor"]
+exclude = ["packager", "perf-monitor"]
 
 # Unused regular dependencies are enforced at each library/service crate root
 # via `#![cfg_attr(not(test), deny(unused_crate_dependencies))]` (and

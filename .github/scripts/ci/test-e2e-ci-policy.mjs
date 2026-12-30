@@ -302,9 +302,7 @@ test("native acceleration keeps the existing driver cache and credential trust g
 test("sensor-service is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
   assert.ok(filterMatches("core", "hardviz/sensor-service/src/main.rs"));
   assert.ok(filterMatches("tauri", "hardviz/sensor-service/src/main.rs"));
-  assert.ok(
-    filterMatches("windows-installer", "hardviz/sensor-service/src/main.rs"),
-  );
+  assert.ok(filterMatches("packages", "hardviz/sensor-service/src/main.rs"));
   assert.equal(
     filterMatches("unclassified", "hardviz/sensor-service/src/main.rs"),
     false,
@@ -343,6 +341,22 @@ test("the GPUI interface is linted, tested and started, and excluded from unclas
     assert.match(block("merge-gate"), new RegExp(`^ {6}- ${name}$`, "m"));
   }
   assert.match(block("test-gpui"), /--test start --run-ignored only/);
+});
+
+test("changes to the packages build them, and the gate waits for it", () => {
+  for (const file of [
+    "packager/src/main.rs",
+    "packager/linux/from-deb.sh",
+    "hardviz/app/windows/wix/main.wxs",
+    "scripts/licenses/generate-licenses.ts",
+    "docs/licenses/manual/phosphor-icons.md",
+    ".github/workflows/package.yml",
+  ]) {
+    assert.ok(filterMatches("packages", file), file);
+    assert.equal(filterMatches("unclassified", file), false, file);
+  }
+  assert.ok(runs("package", ["packages-changed"]));
+  assert.match(block("merge-gate"), /^ {6}- package$/m);
 });
 
 test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {

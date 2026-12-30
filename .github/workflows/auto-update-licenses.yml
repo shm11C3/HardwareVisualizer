@@ -31,6 +31,9 @@ jobs:
 
       - name: Setup Node.js
         uses: $/.github/actions/setup-node
+        with:
+          install-deps: "false"
+          setup-safe-chain: "false"
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -39,14 +42,8 @@ jobs:
           cache-key: cargo-license
           cache-targets: "false"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install cargo-license
-        run: cargo install cargo-license
-
       - name: Generate licenses
-        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts ${{ matrix.platform }} duckdb-archive
+        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts ${{ matrix.platform }}
 
       - name: Upload license artifacts
         uses: actions/upload-artifact@v7.0.2

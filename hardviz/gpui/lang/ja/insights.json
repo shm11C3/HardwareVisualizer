@@ -42,7 +42,7 @@
   "coolingNoDays": "日ごとの集計は、記録を始めて丸 1 日が過ぎると表示されます。",
   "idle": "アイドル",
   "baseline": "ベースライン",
-  "historyDeleted_other": "{{count}} 日より古い履歴は削除されるため、この期間のうち古い部分は空になります。",
+  "historyKeptSince": "保存されている履歴は {{date}} 以降のため、この期間のうち古い部分は空になります。",
   "coolingEstablishing": "ベースライン確立中 (アイドル時間が十分な日: {{qualifying}} / {{required}} 日)",
   "coolingWithinRange": "ベースラインからの持続的な上昇はありません ({{difference}})",
   "coolingMildRise_other": "アイドル時温度がベースラインより {{difference}} 高い状態が、記録のある {{count}} 日間続いています。室温が上がったためかもしれません。",

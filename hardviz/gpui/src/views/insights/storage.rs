@@ -9,7 +9,7 @@ use gpui::{
 use super::{column, drives::DrivesView};
 use crate::{
   backend::Backend,
-  format,
+  format, history_problem,
   i18n::{Language, Text, message, t},
   live::Loadable,
   settings::Settings,
@@ -315,12 +315,8 @@ impl StorageView {
     hover: Option<usize>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
-    if !Backend::get(cx).has_archive() {
-      return vec![
-        placeholder(t(cx, Text::ArchiveUnavailable), cx)
-          .text_color(Palette::get(cx).danger)
-          .into_any_element(),
-      ];
+    if let Some(notice) = history_problem::notice(cx) {
+      return vec![notice];
     }
     let body = match &self.capacity {
       Loadable::Ready(capacity) if capacity.volumes.is_empty() => {
