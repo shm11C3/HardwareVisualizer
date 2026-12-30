@@ -103,7 +103,7 @@ impl Shell {
       cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
     let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
     let insights = cx.new(|cx| Insights::new(live.clone(), window, cx));
-    let settings = cx.new(|cx| SettingsView::new(window, cx));
+    let settings = cx.new(|cx| SettingsView::new(live.clone(), window, cx));
     let focus = cx.focus_handle();
     focus.focus(window, cx);
 

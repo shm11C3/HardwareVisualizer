@@ -13,7 +13,10 @@ use gpui_component::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
+#[cfg(windows)]
+use crate::elevation;
 use crate::{
+  autostart,
   i18n::{Text, t},
   live::Live,
   settings::{Settings, Values},
@@ -315,6 +318,20 @@ fn returns_maximized(window: &Window) -> bool {
 #[cfg(not(windows))]
 fn returns_maximized(_: &Window) -> bool {
   false
+}
+
+/// Ends this process and starts the app again with the window open.
+pub fn restart(window: &Window, cx: &mut App) {
+  remember_placement(window, cx);
+  let mut arguments: Vec<String> = std::env::args_os()
+    .skip(1)
+    .map(|argument| argument.to_string_lossy().into_owned())
+    .filter(|argument| argument != autostart::FLAG)
+    .collect();
+  #[cfg(windows)]
+  let _ = elevation::take_parent(&mut arguments);
+  cx.set_restart_arguments(arguments.drain(..).map(Into::into).collect());
+  cx.restart();
 }
 
 fn remember_placement(window: &Window, cx: &mut App) {

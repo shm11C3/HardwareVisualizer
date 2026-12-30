@@ -381,7 +381,7 @@ fn room_scan(_: &Handle, _: &Arc<SwitchBotMeterProvider>) -> Option<Switched> {
   None
 }
 
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
   read: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
   tokio::task::spawn_blocking(read)

@@ -3,6 +3,7 @@
 mod old_copy;
 mod retention;
 mod room_sensor;
+mod sensors;
 
 use gpui::{
   App, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement, ParentElement,
@@ -19,11 +20,13 @@ use gpui_component::{
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
+use sensors::SensorSettings;
 
 use crate::{
   autostart,
   backend::Backend,
   i18n::{Language, Text, message, t},
+  live::Live,
   settings::{Settings, TemperatureUnit, ThemeChoice},
   theme::Palette,
   tray::{
@@ -55,11 +58,12 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  sensors: Entity<SensorSettings>,
   is_visible: bool,
 }
 
 impl SettingsView {
-  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     Self::check_tray(cx);
     // Both can be changed in the system in the meantime.
@@ -83,6 +87,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      sensors: cx.new(|cx| SensorSettings::new(live, cx)),
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -96,6 +101,7 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
+      self.sensors.update(cx, |view, cx| view.check(cx));
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
@@ -514,6 +520,7 @@ impl Render for SettingsView {
           .children(self.room_sensor.clone())
           .child(self.old_copy.clone()),
       )
+      .child(section(Text::Sensors, cx).child(self.sensors.clone()))
       .child(
         section(Text::About, cx)
           .child(note(t(cx, Text::AboutUnfinished), cx).py_2())

@@ -120,7 +120,9 @@ fn has_reading(gpu: &GpuMetric) -> bool {
 
 /// A one-off read: running, done, or failed. Failure is a state of its own so
 /// it never looks like an endless load or an empty answer.
+#[derive(Default)]
 pub enum Loadable<T> {
+  #[default]
   Loading,
   Ready(T),
   Failed,
@@ -138,7 +140,7 @@ impl<T> Loadable<T> {
     matches!(self, Self::Failed)
   }
 
-  fn settle(&mut self, result: Result<T, String>, what: &str) {
+  pub fn settle(&mut self, result: Result<T, String>, what: &str) {
     *self = match result {
       Ok(value) => Self::Ready(value),
       Err(error) => {

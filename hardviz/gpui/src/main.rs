@@ -24,6 +24,7 @@ mod live;
 mod logging;
 mod main_window;
 mod plural;
+mod sensor_setup;
 mod settings;
 mod theme;
 mod tray;

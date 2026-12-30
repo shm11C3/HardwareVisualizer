@@ -8,11 +8,21 @@ mod database;
 mod demo;
 mod machine;
 mod old_copy;
+mod sensors;
 
 pub use database::is_unconverted;
+#[cfg(test)]
+pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
+pub use sensors::{Sensors, SetupEnd};
 
-use std::{path::Path, sync::Arc};
+use std::{
+  path::Path,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
 use gpui::{App, Global};
 use hardviz_core::{
@@ -94,7 +104,8 @@ pub struct StorageHealth {
 
 pub enum Source {
   Machine(machine::Machine),
-  Demo,
+  /// With whether PawnIO was "installed" since the start.
+  Demo(Arc<AtomicBool>),
 }
 
 pub struct Backend {
@@ -113,7 +124,7 @@ macro_rules! fetch {
   ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {
     match &$self.source {
       Source::Machine($machine) => Fetch($self.runtime.spawn($read)),
-      Source::Demo => Fetch($self.runtime.spawn(async move { Ok($demo) })),
+      Source::Demo(_) => Fetch($self.runtime.spawn(async move { Ok($demo) })),
     }
   };
 }
@@ -126,7 +137,7 @@ impl Backend {
     runtime.spawn(demo::publish(bus));
     let backend = Self {
       runtime,
-      source: Source::Demo,
+      source: Source::Demo(Arc::default()),
     };
     (backend, receiver)
   }
@@ -152,14 +163,14 @@ impl Backend {
   }
 
   pub fn is_demo(&self) -> bool {
-    matches!(self.source, Source::Demo)
+    matches!(self.source, Source::Demo(_))
   }
 
   /// `false` when the history database could not be opened.
   pub fn has_archive(&self) -> bool {
     match &self.source {
       Source::Machine(machine) => machine.has_archive(),
-      Source::Demo => true,
+      Source::Demo(_) => true,
     }
   }
 
@@ -174,7 +185,7 @@ impl Backend {
   pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
     match &self.source {
       Source::Machine(machine) => machine.room_sensors(),
-      Source::Demo => demo::room_sensors(),
+      Source::Demo(_) => demo::room_sensors(),
     }
   }
 
@@ -194,6 +205,33 @@ impl Backend {
   /// Deletes it for good, so only after the user agreed.
   pub fn remove_old_copy(&self) -> Fetch<()> {
     fetch!(self, |machine| machine.remove_old_copy(), ())
+  }
+
+  /// The sensor service and PawnIO.
+  pub fn sensors(&self) -> Fetch<Sensors> {
+    let is_installed = self.is_demo_installed();
+    fetch!(
+      self,
+      |_machine| sensors::read(),
+      demo::sensors(is_installed)
+    )
+  }
+
+  fn is_demo_installed(&self) -> bool {
+    matches!(&self.source, Source::Demo(done) if done.load(Ordering::Relaxed))
+  }
+
+  /// Windows asks the user first. Only after the user agreed to an installation.
+  pub fn set_up_pawnio(&self) -> Fetch<SetupEnd> {
+    let done = match &self.source {
+      Source::Machine(_) => Arc::default(),
+      Source::Demo(done) => Arc::clone(done),
+    };
+    fetch!(self, |_machine| sensors::set_up(), {
+      demo::set_up_pawnio().await;
+      done.store(true, Ordering::Relaxed);
+      SetupEnd::Installed
+    })
   }
 
   /// Stop the workers in order and close the database. Blocks, so call it after
