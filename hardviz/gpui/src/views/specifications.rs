@@ -114,7 +114,7 @@ fn cpu_facts(inventory: &Inventory) -> Vec<Fact> {
     (Text::CoreCount, cpu.info.core_count.to_string()),
     (Text::ThreadCount, cpu.threads.to_string()),
   ];
-  if cpu.info.clock > 0 {
+  if cpu.base_clock().is_some() {
     facts.push((
       Text::ClockSpeed,
       format!("{} {}", cpu.info.clock, cpu.info.clock_unit),
