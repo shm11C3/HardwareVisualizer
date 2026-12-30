@@ -78,6 +78,9 @@ mod tests {
     assert!(fits_only_readings(700., 300.));
     assert!(fits_only_readings(1_320., 300.));
     assert!(fits_only_readings(400., 900.));
+    // The sizes themselves are still large enough.
+    assert!(!fits_only_readings(COMPACT_WIDTH, NARROW_HEIGHT));
+    assert!(!fits_only_readings(NARROW, COMPACT_HEIGHT));
   }
 
   #[test]

@@ -30,12 +30,7 @@ use hardviz_core::{
 };
 use hardviz_persistence::{
   baseline_period::{BaselinePeriod, PeriodBaseline},
-  cooling_band_comparison::BandDeltaWindowSummary,
-  cooling_baseline::{BaselineState, RecentIdleSummary},
-  cooling_baseline_delta::{
-    AmbientAdjustedBaselineDelta, CoolingBaselineDelta, CoolingDeltaObservation,
-  },
-  cooling_delta_baseline::DeltaBaselineState,
+  cooling_verdict::{CoolingVerdict, Level, Reading, Window},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
 
@@ -689,35 +684,21 @@ pub fn cooling() -> Cooling {
         })
         .to_vec(),
     },
-    delta: CoolingBaselineDelta {
-      baseline_state: BaselineState::Established {
-        idle_temperature_avg: 40.2,
-        window_start_date: day(59),
-        window_end_date: day(53),
-        sample_minutes: 1_260,
-      },
-      recent: RecentIdleSummary {
-        window_start_date: day(7),
-        window_end_date: day(1),
-        idle_temperature_avg: Some(41.7),
-        sample_minutes: 1_104,
-      },
-      delta: Some(1.5),
-      observation: CoolingDeltaObservation::WithinRange,
-      daily_deltas: Vec::new(),
-      sustained_days: 0,
-      ambient_adjusted: AmbientAdjustedBaselineDelta {
-        baseline_state: DeltaBaselineState::Establishing {
-          qualifying_days: 0,
-          required_days: 7,
-        },
-        recent: BandDeltaWindowSummary {
-          delta_avg: None,
-          sample_minutes: 0,
-        },
-        delta: None,
-        comparable: false,
-      },
+    verdict: CoolingVerdict {
+      level: Level::Steady,
+      reading: Reading::Idle,
+      baseline: Some(Window {
+        start: day(59),
+        end: day(53),
+        average: 40.2,
+      }),
+      recent: Some(Window {
+        start: day(7),
+        end: day(1),
+        average: 41.7,
+      }),
+      year_ago: None,
+      days: 0,
     },
   }
 }

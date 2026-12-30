@@ -5,7 +5,7 @@
 //! touches tokio or blocks the UI thread.
 
 mod database;
-mod demo;
+pub mod demo;
 mod machine;
 mod old_copy;
 
@@ -29,7 +29,7 @@ use hardviz_core::{
   settings::CoreSettings,
 };
 use hardviz_persistence::{
-  cooling_baseline_delta::CoolingBaselineDelta, hardware_change::HardwareChangeRejection,
+  cooling_verdict::CoolingVerdict, hardware_change::HardwareChangeRejection,
 };
 use tokio::{
   runtime::Handle,
@@ -110,7 +110,7 @@ pub struct Platform {
 
 #[derive(Debug, Clone)]
 pub struct Cooling {
-  pub delta: CoolingBaselineDelta,
+  pub verdict: CoolingVerdict,
   pub days: Vec<CoolingDay>,
   pub changes: HardwareChanges,
 }
@@ -308,5 +308,41 @@ impl Backend {
 
   pub fn cooling(&self) -> Fetch<Cooling> {
     fetch!(self, |machine| machine.cooling(), demo::cooling())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn forgotten_temperatures_are_still_listed_but_no_reading() {
+    let core = |temperature_celsius| CpuCoreTemperature {
+      processor_group: 0,
+      logical_processor: 0,
+      temperature_celsius,
+    };
+    let ccd = |temperature_celsius| CpuCcdTemperature {
+      package_index: 0,
+      ccd_slot: 1,
+      temperature_celsius,
+    };
+    assert!(!CpuTemperatures::default().has_reading());
+    // Some CPUs report only one of the two.
+    for mut temperatures in [
+      CpuTemperatures {
+        cores: vec![core(None), core(Some(50.))],
+        ccds: vec![ccd(None)],
+      },
+      CpuTemperatures {
+        cores: vec![core(None), core(None)],
+        ccds: vec![ccd(Some(50.))],
+      },
+    ] {
+      assert!(temperatures.has_reading());
+      temperatures.forget_readings();
+      assert!(!temperatures.has_reading());
+      assert_eq!([temperatures.cores.len(), temperatures.ccds.len()], [2, 1]);
+    }
   }
 }
