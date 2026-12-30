@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AppContext, Context, Entity, Pixels, Point, ScrollEvent, Subscription, Task, Window,
-  point, px,
+  AppContext, Context, Entity, Pixels, Point, ScrollEvent, Size, Subscription, Task,
+  Window, point, px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,13 +58,13 @@ impl Strength {
 }
 
 /// The room to move in on each side, which a small window has less of.
-pub fn margin(values: &Values, window_width: f32) -> f32 {
+pub fn margin(values: &Values, window: Size<Pixels>) -> f32 {
   if !values.burn_in_shift {
     return 0.;
   }
-  let room = match window_width {
-    ..640. => 8.,
-    ..1024. => 32.,
+  let room = match (window.width.as_f32(), window.height.as_f32()) {
+    (..640., _) | (_, ..360.) => 8.,
+    (..1024., _) | (_, ..640.) => 32.,
     _ => f32::INFINITY,
   };
   values.burn_in_shift_preset.distance().min(room)
@@ -163,6 +163,12 @@ impl BurnInShift {
         moved.update(cx, |shift, _| shift.touch());
       }
     });
+    let pressed = shift.clone();
+    window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+      if phase.capture() {
+        pressed.update(cx, |shift, _| shift.touch());
+      }
+    });
     let scrolled = shift.clone();
     window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
       if phase.capture() {
@@ -187,6 +193,8 @@ impl BurnInShift {
 
 #[cfg(test)]
 mod tests {
+  use gpui::size;
+
   use super::*;
 
   #[test]
@@ -214,12 +222,15 @@ mod tests {
       burn_in_shift_preset: Strength::Aggressive,
       ..Values::default()
     };
-    assert_eq!(margin(&values, 1_920.), 0.);
+    let margin =
+      |values: &Values, width, height| margin(values, size(px(width), px(height)));
+    assert_eq!(margin(&values, 1_920., 1_080.), 0.);
     values.burn_in_shift = true;
-    assert_eq!(margin(&values, 1_920.), 48.);
-    assert_eq!(margin(&values, 800.), 32.);
-    assert_eq!(margin(&values, 320.), 8.);
+    assert_eq!(margin(&values, 1_920., 1_080.), 48.);
+    assert_eq!(margin(&values, 800., 1_080.), 32.);
+    assert_eq!(margin(&values, 1_920., 170.), 8.);
+    assert_eq!(margin(&values, 320., 1_080.), 8.);
     values.burn_in_shift_preset = Strength::Gentle;
-    assert_eq!(margin(&values, 320.), 2.);
+    assert_eq!(margin(&values, 320., 1_080.), 2.);
   }
 }

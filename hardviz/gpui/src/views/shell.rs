@@ -375,8 +375,7 @@ impl Render for Shell {
       Screen::Insights => self.insights.clone().into_any_element(),
       Screen::Settings => self.settings.clone().into_any_element(),
     };
-    let width = window.viewport_size().width.as_f32();
-    let margin = burn_in::margin(Settings::get(cx).values(), width);
+    let margin = burn_in::margin(Settings::get(cx).values(), window.viewport_size());
     let shift = self.burn_in.read(cx).offset(margin, window, cx);
     let margin = px(margin);
     let burn_in = self.burn_in.clone();

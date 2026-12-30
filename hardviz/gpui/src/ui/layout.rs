@@ -54,9 +54,9 @@ pub fn menu_width(window: &Window, cx: &App) -> Pixels {
 
 /// Width between the paddings of a screen.
 pub fn content_width(window: &Window, cx: &App) -> f32 {
-  let width = window.viewport_size().width.as_f32();
-  let margin = burn_in::margin(Settings::get(cx).values(), width);
-  width - 2. * margin - menu_width(window, cx).as_f32() - PADDING
+  let window_size = window.viewport_size();
+  let margin = burn_in::margin(Settings::get(cx).values(), window_size);
+  window_size.width.as_f32() - 2. * margin - menu_width(window, cx).as_f32() - PADDING
 }
 
 /// How many equal columns of at least `minimum` fit.
