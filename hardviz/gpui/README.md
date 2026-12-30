@@ -72,17 +72,21 @@ does the Dock icon on macOS.
 On Linux the desktop has to show tray icons, for which GNOME needs an extension. Without one, closing
 the window quits the app.
 
+"Tray widget" in Settings puts live readings at the icon: in its tooltip, beside it in the macOS menu
+bar, and at the top of its menu on Linux, where GNOME shows no tooltip. Of several GPUs it shows the
+highest reading.
+
 `HARDVIZ_CLOSE_TO_BACKGROUND=1` closes to the background without asking, whatever is saved.
 
 ## Screens
 
-| Screen                | What it covers                                                                                             |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                             |
-| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                              |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                  |
-| Insights: Cooling     | The observation sentence and the daily CPU temperature                                                     |
-| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, tray, history recording and retention |
+| Screen                | What it covers                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                             |
+| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                              |
+| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                  |
+| Insights: Cooling     | The observation sentence and the daily CPU temperature                                                                     |
+| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, tray and tray widget, history recording and retention |
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. The live charts move at a constant speed, two seconds behind the numbers. With
@@ -97,6 +101,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/tray.rs`: the tray icon and its menu.
+- `src/tray/widget.rs`: the live readings at the icon.
 - `src/ui/`: gauge, chart and other drawing parts.
 - `src/views/`: the screens.
 

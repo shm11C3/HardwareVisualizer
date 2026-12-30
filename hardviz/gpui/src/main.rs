@@ -294,7 +294,7 @@ fn run(started: Started, shown_again: Option<UnboundedReceiver<()>>) {
     shell::bind_keys(cx);
 
     let live = cx.new(|cx| Live::new(receiver, cx));
-    let requests = tray::create(cx);
+    let requests = tray::create(&live, cx);
     main_window::start(live, shown_again, requests, cx);
   });
   // Does nothing when the quit handler already ran.

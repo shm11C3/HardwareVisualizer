@@ -7,5 +7,12 @@
   "quitApp": "Quit app",
   "closeToTray": "Close to tray instead of quitting",
   "closeToTrayHint": "Monitoring continues when the window is closed.",
-  "closeToTrayUnavailable": "This desktop does not show tray icons, so closing the window quits the app."
+  "closeToTrayUnavailable": "This desktop does not show tray icons, so closing the window quits the app.",
+  "trayWidget": "Tray widget",
+  "trayWidgetHint": "Shows live readings at the icon in the system tray or menu bar.",
+  "trayMetrics": "Readings",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "updateInterval": "Update interval",
+  "seconds": "{{seconds}} s"
 }
