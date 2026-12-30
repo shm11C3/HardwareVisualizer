@@ -1,0 +1,17 @@
+{
+  "msiTitle": "MSI インストーラーへの移行のおすすめ",
+  "msiReason": "このアプリは .exe インストーラーでユーザーフォルダーにインストールされています。この場所は、同じアカウントで動く他のプログラムがファイルを書き換えられるため、PawnIO のインストールなど、管理者としての実行を安全に行えません。MSI インストーラーは Program Files にインストールし、インストール時に PawnIO のセットアップも選べます。",
+  "msiSteps": "移行の手順",
+  "msiStep1": "HardwareVisualizer を終了します。",
+  "msiStep2": "Windows の設定 > アプリ > インストールされているアプリから HardwareVisualizer をアンインストールします。「Delete the application data」のチェックは外したままにしてください。",
+  "msiStep3": "ダウンロードページから MSI インストーラーをダウンロードしてインストールします（winget install shm11C3.HardwareVisualizer でも構いません）。",
+  "msiStep4": "「サインイン時に自動で起動」を使っていた場合は、設定でもう一度オンにします。",
+  "msiDataStays": "設定、履歴、背景画像はそのまま残ります。これらはインストールフォルダーの外に保存されており、「Delete the application data」にチェックを入れない限りアンインストーラーは削除しません。",
+  "openDownloadPage": "ダウンロードページを開く",
+  "remindNextTime": "次回また表示",
+  "neverShowAgain": "今後表示しない",
+  "sensorsMissing": "一部のセンサー情報を取得できません",
+  "sensorsMissingDetail": "表示できない項目: {{readings}}。足りないものはセンサーの設定で確認できます。",
+  "missingCpuTemperature": "CPU パッケージ温度",
+  "missingMotherboardSensors": "マザーボードの温度とファン回転数"
+}

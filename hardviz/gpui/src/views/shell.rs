@@ -1,9 +1,9 @@
 //! Window frame: the side menu and the screen it selects.
 
 use gpui::{
-  App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-  KeyDownEvent, MouseButton, ParentElement, Render, Role, Stateful, Styled, Window,
-  WindowVisibility, actions, canvas, div, prelude::*, px, relative,
+  AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement,
+  KeyBinding, KeyDownEvent, MouseButton, ParentElement, Render, Role, Stateful, Styled,
+  Window, WindowVisibility, actions, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::{
   Sizable,
@@ -14,7 +14,7 @@ use hardviz_product_analytics::{self as product, ProductEvent};
 use serde::{Deserialize, Serialize};
 
 use super::{
-  insights::Insights, performance::Performance, settings::SettingsView,
+  banners, insights::Insights, performance::Performance, settings::SettingsView,
   specifications::Specifications,
 };
 use crate::{
@@ -105,6 +105,7 @@ struct Counted;
 impl Global for Counted {}
 
 pub struct Shell {
+  live: Entity<Live>,
   /// Whether this is the window of the mini monitor.
   is_mini: bool,
   screen: Screen,
@@ -198,6 +199,7 @@ impl Shell {
       .detach();
 
     let shell = Self {
+      live,
       is_mini,
       screen: ViewState::get(cx).screen,
       focus,
@@ -299,6 +301,15 @@ impl Shell {
     .role(Role::Tab)
     .aria_selected(is_active)
     .on_click(cx.listener(move |this, _, window, cx| this.show(screen, window, cx)))
+  }
+
+  /// One at a time, so that the screen keeps its place.
+  fn banner(&self, cx: &App) -> Option<AnyElement> {
+    banners::elevation(cx).or_else(|| {
+      (self.screen == Screen::Performance)
+        .then(|| banners::sensors(self.live.read(cx), cx))
+        .flatten()
+    })
   }
 
   fn menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -487,68 +498,6 @@ fn full_screen_controls(cx: &App) -> [Stateful<Div>; 2] {
   ]
 }
 
-/// Says that the app does not run as administrator although the user wants it to.
-#[cfg(windows)]
-fn elevation_notice(cx: &App) -> Option<impl IntoElement> {
-  use crate::elevation;
-
-  if !elevation::has_notice(cx) {
-    return None;
-  }
-  let palette = Palette::get(cx);
-  let title = t(cx, Text::ElevationNotApplied);
-  let notice = div()
-    .id("elevation-notice")
-    .role(Role::Status)
-    .aria_label(title)
-    .aria_description(t(cx, Text::ElevatedStartupRefused))
-    .flex()
-    .flex_none()
-    .items_start()
-    .gap_3()
-    .px_6()
-    .py_3()
-    .bg(palette.muted)
-    .child(icon(Icon::Warning, px(20.), palette.foreground))
-    .child(
-      div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .text_size(px(14.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(t(cx, Text::ElevatedStartupRefused))
-        .child(
-          div().flex().pt_1().child(
-            Button::new("elevation-off")
-              .outline()
-              .small()
-              .label(t(cx, Text::TurnOffSetting))
-              .on_click(|_, _, cx| {
-                Settings::update(cx, |values| values.elevated_startup_mode = false);
-              }),
-          ),
-        ),
-    )
-    .child(
-      Button::new("dismiss-elevation")
-        .ghost()
-        .small()
-        .icon(gpui_component::Icon::default().path("icons/close.svg"))
-        .tooltip(t(cx, Text::Close))
-        .accessibility_label(t(cx, Text::Close))
-        .on_click(|_, _, cx| elevation::dismiss_notice(cx)),
-    );
-  Some(notice)
-}
-
-#[cfg(not(windows))]
-fn elevation_notice(_: &App) -> Option<gpui::Empty> {
-  None
-}
-
 /// Settings can change on every screen, and what could not be read concerns them all.
 fn settings_notice(cx: &App) -> Option<impl IntoElement> {
   let problem = t(cx, Settings::get(cx).problem?);
@@ -612,7 +561,7 @@ impl Render for Shell {
           .flex_1()
           .min_w_0()
           .h_full()
-          .children((!is_bare).then(|| elevation_notice(cx)).flatten())
+          .children(if is_bare { None } else { self.banner(cx) })
           .children((!is_bare).then(|| settings_notice(cx)).flatten())
           .child(div().flex_1().min_h_0().child(screen)),
       )

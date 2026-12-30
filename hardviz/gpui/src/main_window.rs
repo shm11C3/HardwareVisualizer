@@ -19,6 +19,7 @@ use crate::{
   autostart, consent,
   i18n::{Text, t},
   live::Live,
+  msi_notice,
   placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
@@ -243,7 +244,12 @@ fn open(cx: &mut App) {
           if let Some(action) = cx.global_mut::<MainWindow>().then.take() {
             pass_on(action, window, cx);
           }
-          let _ = window.update(cx, |_, window, cx| consent::offer(window, cx));
+          // One at a time. The notice makes the offer itself when it closes.
+          let _ = window.update(cx, |_, window, cx| {
+            if !msi_notice::offer(window, cx) {
+              consent::offer(window, cx);
+            }
+          });
         }
         // Recording goes on, and the tray icon can try again.
         Err(error) if main.may_stay_closed => {
@@ -368,6 +374,7 @@ pub fn quit(cx: &mut App) {
 fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
+  msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
