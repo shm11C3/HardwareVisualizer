@@ -31,14 +31,15 @@ impl SmartctlDevice {
 }
 
 pub fn scan_devices() -> Result<Vec<SmartctlDevice>, String> {
-  scan_devices_with(&run_smartctl)
+  scan_devices_with(&run_smartctl).map(|(devices, _)| devices)
 }
 
+/// With whether smartctl reported an error beside the devices it found.
 fn scan_devices_with(
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
-) -> Result<Vec<SmartctlDevice>, String> {
+) -> Result<(Vec<SmartctlDevice>, bool), String> {
   let output = run_smartctl(&["--scan-open", "-j"])?;
-  parse_scan_output(&output)
+  Ok((parse_scan_output(&output)?, !output.status.success()))
 }
 
 /// What smartctl answered.
@@ -50,6 +51,9 @@ pub(crate) struct SmartctlReading {
   /// itself which drives are unread.
   #[cfg_attr(target_os = "windows", allow(dead_code))]
   pub(crate) failures: Vec<(String, String)>,
+  /// The scan reported an error, so a disk may be in neither list.
+  #[cfg_attr(target_os = "windows", allow(dead_code))]
+  pub(crate) is_partial: bool,
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -70,6 +74,7 @@ impl SmartctlReading {
         .into_iter()
         .map(|(name, _)| UnreadDrive::named(name))
         .collect(),
+      is_partial: self.is_partial,
     }
   }
 }
@@ -93,6 +98,7 @@ pub(crate) fn failed_outcome(
       .into_iter()
       .map(|device| UnreadDrive::named(device.name))
       .collect(),
+    is_partial: true,
   }
 }
 
@@ -106,8 +112,12 @@ pub fn collect_smart_info_from_scan() -> Result<Vec<SmartDiskInfo>, String> {
 pub(crate) fn collect_smart_info_from_scan_with(
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
 ) -> Result<SmartctlReading, String> {
-  let devices = scan_devices_with(run_smartctl)?;
-  collect_smart_info_from_devices_with(&devices, run_smartctl)
+  let (devices, is_partial) = scan_devices_with(run_smartctl)?;
+  let reading = collect_smart_info_from_devices_with(&devices, run_smartctl)?;
+  Ok(SmartctlReading {
+    is_partial,
+    ..reading
+  })
 }
 
 /// The same for the disks in `devices`.
@@ -140,7 +150,11 @@ pub(crate) fn collect_smart_info_from_devices_with(
       Some(joined(&failures))
     );
   }
-  Ok(SmartctlReading { disks, failures })
+  Ok(SmartctlReading {
+    disks,
+    failures,
+    is_partial: false,
+  })
 }
 
 fn joined(failures: &[(String, String)]) -> String {

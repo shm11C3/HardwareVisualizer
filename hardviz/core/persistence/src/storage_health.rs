@@ -260,7 +260,8 @@ async fn collect_storage_health_for_date(
 }
 
 /// Every drive that a check found, whether it could read it or not. Empty when it
-/// read none, or when it cannot tell which drive an unread one is.
+/// read none, when it may have missed one, or when it cannot tell which drive an
+/// unread one is.
 fn found_device_ids(
   outcome: &SmartInfoCollectionOutcome,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
@@ -268,6 +269,9 @@ fn found_device_ids(
   let Ok(disks) = &outcome.disks else {
     return Vec::new();
   };
+  if outcome.is_partial {
+    return Vec::new();
+  }
   let read = disks
     .iter()
     .map(|disk| storage_device_id(disk, identity_hash_key));
@@ -581,7 +585,10 @@ mod tests {
       disks: Ok(vec![disk(Vec::new())]),
       guidance_candidates: Vec::new(),
       unread_drives: Vec::new(),
+      is_partial: true,
     };
+    assert!(ids(&outcome).is_empty());
+    outcome.is_partial = false;
     assert_eq!(ids(&outcome), vec![read.clone()]);
 
     let of_unread = unread_drive_ids(&unread, &TEST_IDENTITY_HASH_KEY);
