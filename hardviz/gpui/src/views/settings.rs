@@ -1,5 +1,6 @@
 //! The settings that change something the app shows or records.
 
+mod retention;
 mod room_sensor;
 
 use gpui::{
@@ -14,13 +15,14 @@ use gpui_component::{
   switch::Switch,
 };
 
+use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
 
 use crate::{
   autostart,
   backend::Backend,
   i18n::{Language, Text, message, t},
-  settings::{Settings, TemperatureUnit, ThemeChoice, retention_choices},
+  settings::{Settings, TemperatureUnit, ThemeChoice},
   theme::Palette,
   tray::{
     self,
@@ -34,7 +36,8 @@ use crate::{
 
 pub struct SettingsView {
   /// Made once, so that the period from 1.x can be chosen again after another.
-  retention_choices: Vec<Option<u32>>,
+  retention: Entity<Retention>,
+  storage_health_retention: Entity<Retention>,
   /// Whether closing to the tray is possible on this desktop.
   has_tray: bool,
   /// Where a dragged reading would land. Saved only when it is dropped.
@@ -65,7 +68,9 @@ impl SettingsView {
     })
     .detach();
     let mut view = Self {
-      retention_choices: retention_choices(Settings::get(cx).values().retention()),
+      retention: cx.new(|cx| Retention::new(Kept::History, window, cx)),
+      storage_health_retention: cx
+        .new(|cx| Retention::new(Kept::StorageHealth, window, cx)),
       has_tray: true,
       landing: None,
       autostart: Some(false),
@@ -297,6 +302,15 @@ fn section(title: Text, cx: &App) -> Div {
 }
 
 fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> Div {
+  explained_row(label, hint.map(|hint| t(cx, hint).into()), control, cx)
+}
+
+fn explained_row(
+  label: Text,
+  hint: Option<SharedString>,
+  control: impl IntoElement,
+  cx: &App,
+) -> Div {
   div()
     .flex()
     .flex_wrap()
@@ -313,7 +327,7 @@ fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> 
         .flex_1()
         .min_w(px(240.))
         .child(div().text_size(px(15.)).child(t(cx, label)))
-        .children(hint.map(|hint| note(t(cx, hint), cx))),
+        .children(hint.map(|hint| note(hint, cx))),
     )
     .child(div().flex_none().child(control))
 }
@@ -441,27 +455,6 @@ impl Render for SettingsView {
         Backend::get(cx).follow(&Settings::get(cx).values().core);
       });
 
-    let choices = self.retention_choices.clone();
-    let labels = choices
-      .iter()
-      .map(|choice| {
-        choice.map_or_else(
-          || t(cx, Text::Forever).into(),
-          |days| message::days(cx, days).into(),
-        )
-      })
-      .collect::<Vec<SharedString>>();
-    let retention = segmented(
-      "retention",
-      labels,
-      position(&choices, &values.retention()),
-      move |index, _, cx| {
-        if let Some(choice) = choices.get(*index) {
-          Settings::update(cx, |values| values.set_retention(*choice));
-        }
-      },
-    );
-
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
 
@@ -508,12 +501,8 @@ impl Render for SettingsView {
             record,
             cx,
           ))
-          .child(row(
-            Text::Retention,
-            Some(Text::RetentionHint),
-            retention,
-            cx,
-          ))
+          .child(self.retention.clone())
+          .child(self.storage_health_retention.clone())
           .children(self.room_sensor.clone()),
       )
       .child(
