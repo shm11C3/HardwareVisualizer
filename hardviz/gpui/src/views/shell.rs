@@ -153,6 +153,7 @@ impl Shell {
     cx.observe_window_appearance(window, |_, _, cx| crate::theme::apply(cx))
       .detach();
     cx.observe_window_bounds(window, |this, window, cx| {
+      main_window::follow_placement(window, cx);
       this.sync_visibility(window, cx);
     })
     .detach();
