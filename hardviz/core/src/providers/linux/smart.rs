@@ -133,6 +133,7 @@ fn is_nvme_namespace(device_name: &str) -> bool {
 mod tests {
   use super::*;
   use crate::models::ExternalComponentReasonKind;
+  use crate::settings::StorageHealthIdentitySettings;
   use crate::storage_health::{storage_device_id, unread_drive_ids};
   use std::cell::RefCell;
   use std::os::unix::process::ExitStatusExt;
@@ -354,7 +355,9 @@ mod tests {
       fs::create_dir_all(path.parent().unwrap()).unwrap();
       fs::write(path, content).unwrap();
     }
-    let key = [7; 32];
+    let mut identity = StorageHealthIdentitySettings::default();
+    identity.ensure_hash_key().unwrap();
+    let key = identity.hash_key_bytes().unwrap();
     let ids = |name: &str| {
       let mut drive = UnreadDrive::named(name);
       identify(&mut drive, sys.path());
