@@ -1,5 +1,5 @@
 <!-- HardwareVisualizer: copy of tauri-bundler's MSI template (Apache-2.0 OR MIT, Copyright 2016-2019 Cargo-Bundle developers, 2019-present Tauri Programme within The Commons Conservancy). -->
-<!-- HardwareVisualizer: taken from the CLI that builds the Windows installers (.github/actions/setup-windows-tauri-cli), not the one in package.json. -->
+<!-- HardwareVisualizer: taken from the tauri-bundler that packager/Cargo.toml pins. -->
 <!-- HardwareVisualizer: only lines starting with this prefix and the removed Start menu Icon may differ from upstream; check-main-template.ps1 enforces that. -->
 <?if $(sys.BUILDARCH)="x86"?>
     <?define Win64 = "no" ?>

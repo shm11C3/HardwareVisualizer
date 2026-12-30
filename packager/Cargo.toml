@@ -6,11 +6,14 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 env_logger = { version = "0.11", default-features = false }
 log = "0.4"
+# What the Tauri CLI signs updates with.
+minisign = "0.10"
 plist = "1"
 # What Tauri CLI 2.12.6 is built on. Later versions bring nsis_tauri_utils 0.6,
-# which the signing service refuses (.github/actions/setup-windows-tauri-cli).
+# which the signing service refuses (`code object is a malware`).
 # `hardviz/app/windows/wix/main.wxs` is a copy of this version's template.
 tauri-bundler = "=2.10.6"
 tauri-utils = "2.10.4"

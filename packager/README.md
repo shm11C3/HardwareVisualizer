@@ -33,6 +33,21 @@ The packages are in `target/release/bundle/`. Installing one replaces the instal
 HardwareVisualizer. Their version is that of `hardviz/gpui/Cargo.toml`, and
 `set-version.ts` changes it before the app is built.
 
+## Release
+
+`.github/workflows/publish.yml` runs `package.yml` with the release profile and with
+signatures, collects the files and puts them in a draft release when a tag is pushed.
+Started by hand it keeps the files as an artifact and makes no release.
+
+- `release/version.ts` turns the tag into a version that an MSI can have.
+- `packager sign <file>...` signs what an installed version downloads as an update. It
+  checks each signature with the key that 1.x has built in.
+- `release/files.ts` names the files, stops when one is missing and writes the
+  `latest.json` in which installed versions look for an update.
+
+On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNING` or
+`APPLE_SIGNING_IDENTITY` is set.
+
 ## Checks
 
 `package.yml` also installs the packages over v1.14.0, starts the app and removes it.
