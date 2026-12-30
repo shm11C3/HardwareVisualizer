@@ -15,8 +15,9 @@ mod window;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::{
-  KeyDownEvent, KeyUpEvent, Keystroke, Pixels, Size, TestAppContext, VisualTestContext,
-  prelude::*, px, size,
+  KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
+  ScrollDelta, ScrollEvent, Size, TestAppContext, VisualTestContext, point, prelude::*,
+  px, size,
 };
 use serde_json::Value;
 use tokio::{
@@ -191,6 +192,43 @@ impl Interface {
       // Controls react to the release.
       self.window.simulate_event(KeyUpEvent { keystroke });
     }
+    self.settle();
+  }
+
+  /// Where something is that only the pointer can use, by its debug selector.
+  fn place(&mut self, selector: &'static str) -> Point<Pixels> {
+    self.tree();
+    let bounds = self.window.debug_bounds(selector);
+    bounds.expect(selector).center()
+  }
+
+  /// Turns the wheel, away from the user when `delta` is positive.
+  fn turn_wheel(&mut self, selector: &'static str, delta: f32) {
+    let position = self.place(selector);
+    let none = Modifiers::default();
+    self.window.simulate_mouse_move(position, None, none);
+    self.window.simulate_event(ScrollEvent {
+      position,
+      delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+      ..ScrollEvent::default()
+    });
+    self.settle();
+  }
+
+  /// Holds the mouse button down on something for `time`.
+  fn hold(&mut self, selector: &'static str, time: Duration) {
+    let (position, none) = (self.place(selector), Modifiers::default());
+    self.window.simulate_mouse_move(position, None, none);
+    self
+      .window
+      .simulate_mouse_down(position, MouseButton::Left, none);
+    let step = Duration::from_millis(50);
+    for _ in 0..time.as_millis() / step.as_millis() {
+      self.pause(step);
+    }
+    self
+      .window
+      .simulate_mouse_up(position, MouseButton::Left, none);
     self.settle();
   }
 

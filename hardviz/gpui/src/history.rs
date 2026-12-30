@@ -228,6 +228,21 @@ impl Selection {
     Self::ending_by(now, start + step, length).unwrap_or(self)
   }
 
+  /// Moved like [`Self::moved`], but reaching now returns to the moving period when
+  /// this one is as long.
+  pub fn glided(self, now: DateTime<Utc>, share: f64, latest: Period) -> Self {
+    let moved = self.moved(now, share);
+    match moved {
+      Self::Fixed { start, end }
+        if end.timestamp_millis() == now.timestamp_millis()
+          && end - start == latest.length() =>
+      {
+        Self::Latest(latest)
+      }
+      _ => moved,
+    }
+  }
+
   fn ending_by(now: DateTime<Utc>, start: i64, length: i64) -> Option<Self> {
     let end = (start + length).min(now.timestamp_millis());
     Some(Self::Fixed {
@@ -445,6 +460,23 @@ mod tests {
     };
     assert_eq!([width(30), width(120), width(121)], [1, 1, 2]);
     assert_eq!(width(14_400), 120);
+  }
+
+  #[test]
+  fn gliding_to_now_returns_to_the_moving_period_of_the_same_length() {
+    let now = at(0) + Duration::nanoseconds(1_500);
+    let hour = Period::Hour;
+    let fixed = |minutes: i64, ago: i64| Selection::Fixed {
+      start: at(-ago - minutes),
+      end: at(-ago),
+    };
+    assert_eq!(
+      fixed(60, 1).glided(now, 0.05, hour),
+      Selection::Latest(hour)
+    );
+    assert_eq!(fixed(60, 4).glided(now, 0.05, hour), fixed(60, 1));
+    // A period that the user zoomed to keeps its length.
+    assert_eq!(fixed(20, 1).glided(now, 0.05, hour), fixed(20, 0));
   }
 
   #[test]

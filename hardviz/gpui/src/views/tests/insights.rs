@@ -98,6 +98,63 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_chart_is_enlarged_and_left_with_escape(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let all = app.names("Image");
+  assert!(all.len() > 2, "{all:?}");
+
+  app.activate("Button", "Enlarge CPU Usage");
+  assert_eq!(app.names("Image"), ["CPU Usage"]);
+  app.press("escape");
+  assert_eq!(app.names("Image"), all);
+
+  app.activate("Button", "Enlarge Memory Usage");
+  assert_eq!(app.names("Image"), ["Memory Usage"]);
+  app.activate("Button", "All charts");
+  assert_eq!(app.names("Image"), all);
+}
+
+#[gpui::test]
+fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.turn_wheel("cpu", 100.);
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.activate("Button", "Enlarge CPU Usage");
+  app.turn_wheel("cpu", 100.);
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+
+  app.hold("older", Duration::from_secs(1));
+  assert!(!app.get("Tab", "24h").is("selected"));
+  // Several moves of 5% are fewer than half a period, which a click would add.
+  app.hold("newer", Duration::from_secs(3));
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.hold("older", Duration::from_secs(1));
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
 fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

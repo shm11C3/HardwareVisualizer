@@ -1,8 +1,8 @@
 //! A card with one chart of the history, for every tab that shows some.
 
 use gpui::{
-  App, ClickEvent, Div, Hsla, IntoElement, ParentElement, Role, SharedString, Styled,
-  Window, div, prelude::*, px,
+  AnyElement, App, ClickEvent, Div, Hsla, IntoElement, ParentElement, Role, SharedString,
+  Styled, Window, div, prelude::*, px,
 };
 
 use super::{moment, stretch, temperature_axis};
@@ -13,7 +13,7 @@ use crate::{
   settings::{Settings, TemperatureUnit},
   theme::Palette,
   ui::{
-    chart::{Axis, Chart, ChartEvent, Series},
+    chart::{Axis, Chart, ChartEvent, Series, Wheel},
     icon::Icon,
     parts::{card, heading, load_failure, numeric, placeholder},
   },
@@ -27,18 +27,20 @@ pub struct Pointer {
   pub hover: Option<usize>,
   /// What is being dragged over.
   pub selection: Option<(usize, usize)>,
-  pub takes_wheel: bool,
+  pub wheel: Wheel,
 }
 
 /// One history chart, ready to draw.
 pub struct Metric {
   pub id: &'static str,
-  title: Text,
+  pub title: Text,
   symbol: Icon,
   color: Hsla,
   band: Read<Band>,
   axis: Axis,
   format: fn(f32) -> String,
+  /// At the end of the heading.
+  action: Option<AnyElement>,
 }
 
 impl Metric {
@@ -57,6 +59,7 @@ impl Metric {
       band: band.clone(),
       axis: Axis::percent(),
       format: |value| value.to_string(),
+      action: None,
     }
   }
 
@@ -64,6 +67,13 @@ impl Metric {
     Self {
       axis,
       format,
+      ..self
+    }
+  }
+
+  pub fn action(self, action: impl IntoElement) -> Self {
+    Self {
+      action: Some(action.into_any_element()),
       ..self
     }
   }
@@ -174,13 +184,9 @@ impl Metric {
           .times(times)
           .hover(pointer.hover)
           .selection(pointer.selection)
+          .wheel(pointer.wheel)
           .on_event(on_event);
-        if pointer.takes_wheel {
-          chart.takes_wheel()
-        } else {
-          chart
-        }
-        .into_any_element()
+        chart.into_any_element()
       }
     };
 
@@ -196,11 +202,14 @@ impl Metric {
           .child(heading(metric.symbol, metric.color, title, cx))
           .child(
             numeric(readout)
+              .flex_1()
+              .text_right()
               .truncate()
               .text_size(px(12.))
               .line_height(px(18.))
               .text_color(palette.foreground),
-          ),
+          )
+          .children(metric.action),
       )
       .children(summary.map(|summary| {
         numeric(summary)
@@ -213,6 +222,7 @@ impl Metric {
       .child(
         div()
           .id(metric.id)
+          .debug_selector(|| metric.id.to_owned())
           .role(Role::Image)
           .aria_label(title)
           .flex()

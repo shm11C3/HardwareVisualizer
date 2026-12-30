@@ -117,14 +117,26 @@ pub enum ChartEvent {
   /// Moved with the button held.
   Drag(usize),
   Release,
-  /// The wheel with Ctrl, or Cmd on macOS. `at` is the share of the width where
+  /// The wheel, see [`Wheel`]. `at` is the share of the width where
   /// the pointer is, and `factor` how many times as long the period becomes.
   Zoom {
     at: f32,
     factor: f32,
   },
-  /// The wheel with Shift, as a share of the width. Later times are positive.
+  /// The wheel with Shift or sideways, as a share of the width. Later times are
+  /// positive.
   Pan(f32),
+}
+
+/// What a chart does with the wheel. What it does not take scrolls the page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Wheel {
+  #[default]
+  Scrolls,
+  /// Zooms with Ctrl, or Cmd on macOS, and moves with Shift.
+  WithKeys,
+  /// Zooms without a key too, and moves when it is turned sideways.
+  Always,
 }
 
 pub type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
@@ -243,7 +255,7 @@ pub struct Chart {
   marks: Vec<usize>,
   plain: bool,
   on_event: Option<Handler>,
-  takes_wheel: bool,
+  wheel: Wheel,
 }
 
 impl Chart {
@@ -258,7 +270,7 @@ impl Chart {
       marks: Vec::new(),
       plain: false,
       on_event: None,
-      takes_wheel: false,
+      wheel: Wheel::Scrolls,
     }
   }
 
@@ -306,9 +318,8 @@ impl Chart {
     self
   }
 
-  /// Reports the wheel with Ctrl or Shift. Without them it still scrolls.
-  pub fn takes_wheel(mut self) -> Self {
-    self.takes_wheel = true;
+  pub fn wheel(mut self, wheel: Wheel) -> Self {
+    self.wheel = wheel;
     self
   }
 
@@ -434,8 +445,14 @@ impl Chart {
     let count = self.count();
     let span = self.span.unwrap_or(Span::all(count));
     if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
-      if self.takes_wheel {
-        listen_to_wheel(plot, hitbox.clone(), Rc::clone(&handler), window);
+      if self.wheel != Wheel::Scrolls {
+        listen_to_wheel(
+          self.wheel,
+          plot,
+          hitbox.clone(),
+          Rc::clone(&handler),
+          window,
+        );
       }
       window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
       listen(plot, span, count, hitbox, handler, window);
@@ -562,6 +579,7 @@ fn listen(
 }
 
 fn listen_to_wheel(
+  wheel: Wheel,
   plot: Bounds<Pixels>,
   hitbox: Hitbox,
   handler: Handler,
@@ -573,19 +591,17 @@ fn listen_to_wheel(
     }
     let delta = event.delta.pixel_delta(px(WHEEL_LINE));
     // Some systems turn the wheel sideways while Shift is held.
-    let turned = if delta.x.abs() > delta.y.abs() {
-      delta.x
-    } else {
-      delta.y
-    };
-    let action = if event.modifiers.secondary(cx) {
+    let is_sideways = delta.x.abs() > delta.y.abs();
+    let turned = if is_sideways { delta.x } else { delta.y };
+    let is_free = wheel == Wheel::Always;
+    let action = if event.modifiers.shift || is_free && is_sideways {
+      ChartEvent::Pan(-(turned / plot.size.width))
+    } else if event.modifiers.secondary(cx) || is_free {
       let at = (event.position.x - plot.left()) / plot.size.width;
       ChartEvent::Zoom {
         at: at.clamp(0., 1.),
         factor: (-turned.as_f32() / WHEEL_ZOOM).exp(),
       }
-    } else if event.modifiers.shift {
-      ChartEvent::Pan(-(turned / plot.size.width))
     } else {
       return;
     };
