@@ -286,7 +286,11 @@ impl Interface {
       .map(|(key, node)| Node {
         key: key.clone(),
         role: text(&node["aria"]["role"]),
-        name: text(&node["aria"]["label"]),
+        // The name of a text is what it says.
+        name: text(match node["aria"]["role"].as_str() {
+          Some("Label") => &node["aria"]["value"],
+          _ => &node["aria"]["label"],
+        }),
         aria: node["aria"].clone(),
       })
       .collect()

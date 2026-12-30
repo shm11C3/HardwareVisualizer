@@ -12,7 +12,10 @@ use gpui_component::{
   tab::{Tab, TabBar},
 };
 
-use super::icon::{Icon, icon};
+use super::{
+  icon::{Icon, icon},
+  label::{heading_label, label},
+};
 use crate::{
   backend::Backend,
   i18n::{Text, t},
@@ -32,6 +35,7 @@ pub fn card(cx: &App) -> Div {
 }
 
 /// Icon and small heading at the top of a card.
+#[track_caller]
 pub fn heading(
   symbol: Icon,
   color: Hsla,
@@ -51,11 +55,12 @@ pub fn heading(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(Palette::get(cx).muted_foreground)
         .whitespace_nowrap()
-        .child(text.into()),
+        .child(heading_label(text, 2)),
     )
 }
 
 /// Large title with its icon at the top of a screen.
+#[track_caller]
 pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
   let palette = Palette::get(cx);
   div()
@@ -68,7 +73,7 @@ pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
         .text_size(px(26.))
         .line_height(px(34.))
         .font_weight(FontWeight::BOLD)
-        .child(t(cx, text)),
+        .child(heading_label(t(cx, text), 1)),
     )
     .when(Backend::get(cx).is_demo(), |title| {
       title.child(pill(t(cx, Text::Demo), cx))
@@ -100,6 +105,7 @@ pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// Centered message where content would be.
+#[track_caller]
 pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
   div()
     .flex()
@@ -112,10 +118,11 @@ pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
     .text_size(px(14.))
     .text_color(Palette::get(cx).muted_foreground)
     .text_center()
-    .child(text.into())
+    .child(label(text))
 }
 
 /// A failed read, with a way to try again.
+#[track_caller]
 pub fn load_failure(
   id: impl Into<ElementId>,
   text: Text,
