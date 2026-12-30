@@ -391,10 +391,7 @@ fn compute_power_from_delta(delta: CFDictionaryRef, elapsed_seconds: f64) -> Pow
   let Some(arr) = dict_get_array(delta, "IOReportChannels") else {
     return PowerDraw::default();
   };
-  let mut power = PowerDraw::default();
-  let mut gpu_energy = None;
-  let mut gpu_fallback = None;
-  let mut ane_total = None;
+  let mut channels = Vec::new();
   for i in 0..unsafe { CFArrayGetCount(arr) } {
     let Some(item) = array_get_dict(arr, i) else {
       continue;
@@ -402,19 +399,55 @@ fn compute_power_from_delta(delta: CFDictionaryRef, elapsed_seconds: f64) -> Pow
     if get_group(item) != "Energy Model" {
       continue;
     }
-    let channel = get_channel(item);
-    let is_ane = channel.starts_with("ANE") && !channel.contains("SRAM");
-    if channel != "CPU Energy" && channel != "GPU Energy" && channel != "GPU" && !is_ane {
+    let name = get_channel(item);
+    if name != "CPU Energy" && name != "GPU Energy" && name != "GPU" && !is_ane(&name) {
       continue;
     }
-    let unit = cfstr_to_string(unsafe { IOReportChannelGetUnitLabel(item) });
-    let value = unsafe { IOReportSimpleGetIntegerValue(item, 0) };
-    let watts = power_from_delta(value, &unit, elapsed_seconds);
-    match channel.as_str() {
+    channels.push(EnergyChannel {
+      name,
+      delta: unsafe { IOReportSimpleGetIntegerValue(item, 0) },
+      unit: cfstr_to_string(unsafe { IOReportChannelGetUnitLabel(item) }),
+    });
+  }
+  power_from_channels(&channels, elapsed_seconds)
+}
+
+/// One "Energy Model" channel and how far its counter moved.
+struct EnergyChannel {
+  name: String,
+  delta: i64,
+  unit: String,
+}
+
+fn is_ane(channel: &str) -> bool {
+  channel.starts_with("ANE") && !channel.contains("SRAM")
+}
+
+/// Convert the energy counters to watts.
+///
+/// macOS 27 can list these counters without updating them (#3323). A running
+/// CPU always uses energy, so a CPU counter that did not move shows this
+/// state. No counter that stood still in the same sample is then a reading,
+/// while one that moved, as `GPU Energy` does on an M4, still is.
+fn power_from_channels(channels: &[EnergyChannel], elapsed_seconds: f64) -> PowerDraw {
+  let stalled = channels
+    .iter()
+    .any(|channel| channel.name == "CPU Energy" && channel.delta == 0);
+  let mut power = PowerDraw::default();
+  let mut gpu_energy = None;
+  let mut gpu_fallback = None;
+  let mut ane_total = None;
+  for channel in channels {
+    let watts = if stalled && channel.delta == 0 {
+      None
+    } else {
+      power_from_delta(channel.delta, &channel.unit, elapsed_seconds)
+    };
+    match channel.name.as_str() {
       "CPU Energy" => power.cpu_watts = watts,
       "GPU Energy" => gpu_energy = Some(watts),
       "GPU" => gpu_fallback = watts,
-      _ if is_ane => {
+      name if is_ane(name) => {
         if let Some(watts) = watts {
           ane_total = Some(ane_total.unwrap_or(0.0) + watts);
         }
@@ -688,6 +721,50 @@ mod tests {
       Some(12.3)
     );
     assert_eq!(derive_package_power(Some(10.0), Some(2.0), None), None);
+  }
+
+  fn energy(name: &str, delta: i64, unit: &str) -> EnergyChannel {
+    EnergyChannel {
+      name: name.to_owned(),
+      delta,
+      unit: unit.to_owned(),
+    }
+  }
+
+  /// Deltas over about 2 s with all cores busy on an M4 with macOS 27.3.
+  #[test]
+  fn energy_counters_that_stand_still_are_no_reading() {
+    let channels = [
+      energy("CPU Energy", 0, "mJ"),
+      energy("ANE", 0, "mJ"),
+      energy("GPU", 0, "mJ"),
+      energy("GPU Energy", 1_223_595_415, "nJ"),
+    ];
+    assert_eq!(
+      power_from_channels(&channels, 2.0),
+      PowerDraw {
+        gpu_watts: Some(0.6),
+        ..PowerDraw::default()
+      }
+    );
+  }
+
+  #[test]
+  fn an_idle_gpu_and_ane_use_no_power_while_the_cpu_counter_moves() {
+    let channels = [
+      energy("CPU Energy", 1_500, "mJ"),
+      energy("ANE", 0, "mJ"),
+      energy("GPU Energy", 0, "nJ"),
+    ];
+    assert_eq!(
+      power_from_channels(&channels, 1.0),
+      PowerDraw {
+        cpu_watts: Some(1.5),
+        gpu_watts: Some(0.0),
+        ane_watts: Some(0.0),
+        package_watts: Some(1.5),
+      }
+    );
   }
 
   // ── is_idle_state ──
