@@ -272,6 +272,15 @@ fn monitor_stays_in_a_small_window(cx: &mut TestAppContext) {
   app.resize(size(px(400.), px(300.)));
   assert_eq!(panels(&mut app), ["usage"]);
   assert!(app.find("Tab", "Separate").is_none());
+
+  // Its number of bytes in use goes on as well.
+  let live = app.window.update(|_, cx| main_window::live(cx));
+  app
+    .window
+    .update(|_, cx| live.update(cx, |live, _| live.memory_bytes = None));
+  app.pause(Duration::from_secs(4));
+  let bytes = app.window.update(|_, cx| live.read(cx).memory_bytes);
+  assert!(bytes.is_some());
 }
 
 #[gpui::test]

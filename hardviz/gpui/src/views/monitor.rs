@@ -66,6 +66,15 @@ impl Scale {
 const USAGE_SHARE: f32 = 2.5;
 /// Around the graphs in a window that has no room for the chosen margin.
 const COMPACT_MARGIN: f32 = 8.;
+/// What the margin leaves for the readings, the options and the graphs.
+const LEAST_WIDTH: f32 = 440.;
+const LEAST_HEIGHT: f32 = 360.;
+
+/// The chosen margin, or as much of it as the room has.
+fn fitting_margin(chosen: f32, width: f32, height: f32) -> f32 {
+  let spare = (width - LEAST_WIDTH).min(height - LEAST_HEIGHT) / 2.;
+  chosen.min(spare.max(COMPACT_MARGIN))
+}
 
 /// Whether the graph of the power draw is below the other. 1.x showed the current
 /// watts otherwise, which are always beside the load here.
@@ -287,12 +296,13 @@ impl Render for Monitor {
       ViewState::get(cx).monitor_power == PowerMode::Graph && live.power.is_known();
     let is_silent = live.gpu().is_some_and(|gpu| !gpu.is_live());
     let chosen = Settings::get(cx).values().graph_margin_px.pixels() as f32;
+    let room = content_width(window, cx) + 2. * SCREEN_PADDING;
     let margin = if is_small {
       chosen.min(COMPACT_MARGIN)
     } else {
-      chosen
+      fitting_margin(chosen, room, window.viewport_size().height.as_f32())
     };
-    let width = content_width(window, cx) + 2. * (SCREEN_PADDING - margin);
+    let width = room - 2. * margin;
     let scale = Scale::of(if is_small { 0. } else { width });
     let readouts = Load::ALL
       .into_iter()
@@ -343,11 +353,22 @@ impl Render for Monitor {
 
 #[cfg(test)]
 mod tests {
-  use super::Scale;
+  use super::{Scale, fitting_margin};
 
   #[test]
   fn the_numbers_shrink_so_that_they_stay_in_one_row() {
     let sizes = [1_200., 632., 400., -10.].map(|width| Scale::of(width).number);
     assert_eq!(sizes, [44., 36., 24., 24.]);
+  }
+
+  /// A margin can be chosen in a large window that is made smaller later.
+  #[test]
+  fn the_margin_leaves_room_for_the_graphs() {
+    let margins = |chosen| {
+      [(1_300., 900.), (1_300., 420.), (640., 900.), (400., 300.)]
+        .map(|(width, height)| fitting_margin(chosen, width, height))
+    };
+    assert_eq!(margins(200.), [200., 30., 100., 8.]);
+    assert_eq!(margins(0.), [0.; 4]);
   }
 }

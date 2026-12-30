@@ -225,12 +225,13 @@ impl Performance {
     self.inventory.update(cx, |inventory, cx| {
       inventory.set_network_visible(network, cx);
     });
-    let reads = is_full.then_some(if processes {
-      Reads::Processes
+    let is_monitor = self.is_visible && view == View::Monitor;
+    let reads = if processes {
+      Some(Reads::Processes)
     } else {
-      // The RAM card says how many bytes are in use.
-      Reads::Memory
-    });
+      // The RAM card and Monitor say how many bytes are in use.
+      (is_full || is_monitor).then_some(Reads::Memory)
+    };
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
     let has_charts = self.is_visible && !(has_panels && self.is_enlarged);
     self.move_charts(has_charts && !cx.reduce_motion(), cx);
