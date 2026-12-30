@@ -131,5 +131,19 @@
   "changeFansBeforeOnly": "Fans recorded only before the change: {{fans}}.",
   "changeFansAfterOnly": "Fans recorded only after the change: {{fans}}.",
   "changeWithheld": "“—”: less than {{minutes}} min were recorded at that load on one side. The difference per watt needs {{paired}} min, and a power that varies.",
-  "cpuAboveRoomPerWatt": "Above the room per watt"
+  "cpuAboveRoomPerWatt": "Above the room per watt",
+  "movedWithIt": "What moved with it",
+  "factorMoved": "moved",
+  "factorWithinRange": "within range",
+  "factorNotComparable": "not comparable",
+  "factorRemoved": "already taken out",
+  "factorSamePower": "at the same power",
+  "factorNote": "“Within range” means as on the days of the baseline. What moved was seen at the same time; it is not necessarily the cause.",
+  "factorLoadShare": "Time at CPU load “{{load}}”",
+  "factorPoints": "{{difference}} pt",
+  "aboveRoomAtSamePower": "At the same package power, the difference between the CPU and the room changed by {{difference}} from the baseline.",
+  "factorsMoved": "Moved with it: {{factors}}.",
+  "factorsWithinRange": "Within the range of the baseline: {{factors}}.",
+  "aboveRoomByPower": "CPU above the room at each package power",
+  "aboveRoomLinesNote": "Each line is fitted to the recorded minutes, which are not drawn. The mark is the usual power in the baseline ({{power}}). A steeper line means more heat above the room for the same power."
 }

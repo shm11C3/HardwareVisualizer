@@ -130,6 +130,17 @@ fn a_hardware_change_shows_what_it_did(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cooling_names_what_moved_with_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  let row = "CPU Fan: 702 RPM, 731 RPM, +29 RPM, moved";
+  assert!(app.names("Row").iter().any(|name| name == row));
+  let lines = "Baseline: 0.62 °C/W, Recently: 0.66 °C/W";
+  assert!(app.names("Image").iter().any(|name| name.ends_with(lines)));
+}
+
+#[gpui::test]
 fn the_next_start_opens_the_same_tab_and_period(
   cx: &mut TestAppContext,
   next: &mut TestAppContext,

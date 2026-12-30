@@ -2,12 +2,14 @@
 
 mod changes;
 mod comparison;
+mod covariates;
 mod timeline;
 
 use chrono::NaiveDate;
 use gpui::{
-  AnyElement, App, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Render,
-  Role, ScrollHandle, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
+  AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, IntoElement, ParentElement,
+  Render, Role, ScrollHandle, SharedString, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
@@ -156,6 +158,7 @@ impl CoolingView {
     ];
     if !cooling.has_no_temperature {
       parts.push(self.comparison(cooling, cx).into_any_element());
+      parts.extend(self.covariates(cooling, cx).map(Div::into_any_element));
     }
     parts.push(self.changes(cooling, cx).into_any_element());
     parts

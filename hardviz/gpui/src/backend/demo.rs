@@ -40,7 +40,10 @@ use hardviz_persistence::{
     BandDeltaWindowSummary, BandWindowSummary, CoolingBandComparison,
   },
   cooling_baseline::EstablishedBaseline,
-  cooling_covariate_comparison::LeastSquaresFit,
+  cooling_covariate_comparison::{
+    CoolingCovariateComparison, CovariateComparability, EstablishedCovariateComparison,
+    FactorComparison, FactorJudgement, FanCovariateComparison, LeastSquaresFit,
+  },
   cooling_delta_baseline::DeltaBaselineState,
   cooling_rollup::CpuLoadBand,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
@@ -808,6 +811,55 @@ fn cooling_bands() -> CoolingBandComparison {
   }
 }
 
+/// The PC cools as before; the fan runs a little faster.
+fn cooling_covariates() -> CoolingCovariateComparison {
+  let today = Local::now().date_naive();
+  let day = |back: u64| today - chrono::Days::new(back);
+  let factor = |baseline, recent, judgement| FactorComparison {
+    baseline: Some(baseline),
+    recent: Some(recent),
+    change: Some(recent - baseline),
+    judgement,
+  };
+  let fit = |slope, intercept, paired_minutes| LeastSquaresFit {
+    slope,
+    intercept,
+    pearson_r: 0.91,
+    paired_minutes,
+  };
+  let fan = |name: &str, baseline, recent, judgement| FanCovariateComparison {
+    fan_source: name.into(),
+    speed: factor(baseline, recent, judgement),
+    baseline_fit: None,
+    recent_fit: None,
+  };
+  let within = FactorJudgement::WithinRange;
+  let (power, baseline, recent) = (21.4, fit(0.62, 4.33, 1_260), fit(0.66, 4.25, 1_845));
+  CoolingCovariateComparison::Established(Box::new(EstablishedCovariateComparison {
+    band: CpuLoadBand::Idle,
+    baseline_source: "Desk".into(),
+    baseline_window_start_date: day(59),
+    baseline_window_end_date: day(53),
+    recent_source: Some("Desk".into()),
+    recent_window_start_date: day(7),
+    recent_window_end_date: day(1),
+    baseline_paired_minutes: baseline.paired_minutes,
+    recent_paired_minutes: recent.paired_minutes,
+    package_power: factor(power, 21.9, within),
+    ambient_temperature: factor(22.6, 23., FactorJudgement::Moved),
+    load_band_share: factor(0.595, 0.583, within),
+    fans: vec![
+      fan("CPU Fan", 702., 731., FactorJudgement::Moved),
+      fan("Chassis Fan 1", 648., 652., within),
+    ],
+    baseline_fit: Some(baseline),
+    recent_fit: Some(recent),
+    delta_at_baseline_median_power: Some(recent.at(power) - baseline.at(power)),
+    comparable: true,
+    comparability: CovariateComparability::Comparable,
+  }))
+}
+
 fn change_window(change: chrono::NaiveDate, is_after: bool) -> ChangeWindow {
   let days = if is_after { 1..=7 } else { -7..=-1 };
   let day = |days| change + chrono::Duration::days(days);
@@ -979,6 +1031,7 @@ pub fn cooling() -> Cooling {
   Cooling {
     has_no_temperature: false,
     bands: cooling_bands(),
+    covariates: cooling_covariates(),
     comparisons: vec![fan_change(day(68)), cooler_change(day(60))],
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),

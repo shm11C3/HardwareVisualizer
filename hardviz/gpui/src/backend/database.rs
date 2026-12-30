@@ -19,7 +19,8 @@ use hardviz_persistence::database::{
 };
 use hardviz_persistence::{
   baseline_period::load_period_baselines,
-  cooling_rollup::DailyCoolingSummary,
+  cooling_covariate_comparison::load_cooling_covariate_comparison,
+  cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
 };
@@ -399,6 +400,8 @@ pub async fn cooling() -> Result<Cooling, String> {
     let bands = [&day.idle, &day.low, &day.mid, &day.high];
     bands.iter().any(|band| band.avg.is_some())
   };
+  let covariates = load_cooling_covariate_comparison(CpuLoadBand::Idle);
+  let covariates = covariates.await.map_err(|e| e.to_string())?;
   let comparisons = load_hardware_change_comparisons().await;
   let comparisons = native(comparisons.map_err(|e| e.to_string())?)?;
   let changes = HardwareChanges {
@@ -408,6 +411,7 @@ pub async fn cooling() -> Result<Cooling, String> {
   Ok(Cooling {
     verdict,
     bands,
+    covariates,
     comparisons,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
