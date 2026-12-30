@@ -61,7 +61,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Refuse a stable release before the bridge release
-        if: ${{ !contains(env.TAG, '-') }}
+        if: ${{ !contains(env.TAG, '-') && (github.event_name == 'push' || inputs.sign) }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

@@ -50,9 +50,13 @@ Started by hand it keeps the files as an artifact and makes no release.
   release therefore carries the `latest.json` of the bridge release, named by
   `BRIDGE_TAG` in `publish.yml`, and is not built before that one is published.
 
-The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update from
-it with a prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits
-the MSI to WinGet, but not for a prerelease.
+The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update to a
+prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits the MSI
+to WinGet, but not for a prerelease.
+
+GitHub never calls a prerelease the latest one, so the published bridge release does not
+find it. The trial needs a build of the bridge release with `HARDVIZ_V2_UPDATE_ENDPOINT`
+set to the `latest-v2.json` of the prerelease, by its tag, when it is compiled.
 
 A published release cannot be changed here (immutable releases), so both update files
 have to be in the draft. The bridge release must never be deleted: its `latest.json` names
