@@ -1,12 +1,14 @@
 //! The settings that change something the app shows or records.
 
+mod about;
+mod license;
 mod old_copy;
 mod retention;
 mod room_sensor;
 
 use gpui::{
-  Anchor, App, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
-  ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
+  IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -17,6 +19,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use license::LicensePage;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
@@ -56,6 +59,8 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  /// Shown in place of the settings.
+  license: Option<Entity<LicensePage>>,
   is_visible: bool,
 }
 
@@ -84,6 +89,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      license: None,
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -101,6 +107,23 @@ impl SettingsView {
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
     }
+  }
+
+  /// Settings opens on its own page again, but only after another screen was
+  /// shown. A window that was hidden comes back as it was.
+  pub fn leave(&mut self) {
+    self.license = None;
+  }
+
+  fn show_license(&mut self, cx: &mut Context<Self>) {
+    let page = cx.new(LicensePage::new);
+    cx.subscribe(&page, |view, _, _: &DismissEvent, cx| {
+      view.license = None;
+      cx.notify();
+    })
+    .detach();
+    self.license = Some(page);
+    cx.notify();
   }
 
   /// A demo leaves the system alone.
@@ -370,6 +393,9 @@ impl Render for Dragged {
 
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if let Some(license) = &self.license {
+      return license.clone().into_any_element();
+    }
     let settings = Settings::get(cx);
     let values = settings.values().clone();
     let problem = settings.problem;
@@ -527,17 +553,14 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::About, cx)
-          .child(note(t(cx, Text::AboutUnfinished), cx).py_2())
-          .child(note(
-            format!(
-              "{}: {}  ·  GPL-3.0-or-later",
-              t(cx, Text::Version),
-              env!("CARGO_PKG_VERSION")
-            ),
+          .child(about::facts(cx))
+          .child(about::links(
+            cx.listener(|view, _, _, cx| view.show_license(cx)),
             cx,
           )),
       )
       .overflow_y_scrollbar()
+      .into_any_element()
   }
 }
 
