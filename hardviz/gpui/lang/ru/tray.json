@@ -14,5 +14,7 @@
   "moveUp": "Выше",
   "moveDown": "Ниже",
   "updateInterval": "Интервал обновления",
-  "seconds": "{{seconds}} с"
+  "seconds": "{{seconds}} с",
+  "openMainWindow": "Открыть главное окно",
+  "close": "Закрыть"
 }

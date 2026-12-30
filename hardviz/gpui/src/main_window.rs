@@ -54,6 +54,12 @@ pub fn start(
   cx.spawn(async move |cx| {
     while let Some(request) = requests.recv().await {
       cx.update(|cx| match request {
+        #[cfg(windows)]
+        Request::Icon(icon) if !tray::shown_readings(cx).is_empty() => {
+          tray::flyout::toggle(icon, cx);
+        }
+        #[cfg(windows)]
+        Request::Icon(_) => show(cx),
         Request::Open => show(cx),
         Request::Quit => quit(cx),
       });
@@ -156,7 +162,7 @@ fn close(window: &mut Window, cx: &mut App) {
       std::env::var(CLOSE_TO_BACKGROUND).is_ok_and(|value| is_truthy(&value));
     let _ = cx.update(|window, cx| {
       match closing(is_forced, is_reachable, Settings::get(cx).values()) {
-        Closing::Quit => leave(window, cx),
+        Closing::Quit => end(window, cx),
         Closing::KeepRunning => keep_running(window, cx),
         Closing::Ask => ask(window, cx),
       }
@@ -167,6 +173,12 @@ fn close(window: &mut Window, cx: &mut App) {
 
 /// Closing the last window ends the app. The window goes first, because writing
 /// the last history can take a moment.
+fn end(window: &mut Window, cx: &mut App) {
+  #[cfg(windows)]
+  tray::flyout::close(cx);
+  leave(window, cx);
+}
+
 fn leave(window: &mut Window, cx: &mut App) {
   remember_placement(window, cx);
   window.remove_window();
@@ -184,7 +196,7 @@ fn keep_running(window: &mut Window, cx: &mut App) {
 
 fn quit(cx: &mut App) {
   if let State::Open(window) = cx.global::<MainWindow>().state
-    && window.update(cx, |_, window, cx| leave(window, cx)).is_ok()
+    && window.update(cx, |_, window, cx| end(window, cx)).is_ok()
   {
     return;
   }
@@ -233,7 +245,7 @@ fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
   if keeps_running {
     keep_running(window, cx);
   } else {
-    leave(window, cx);
+    end(window, cx);
   }
 }
 

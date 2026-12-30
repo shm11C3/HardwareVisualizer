@@ -74,7 +74,8 @@ the window quits the app.
 
 "Tray widget" in Settings puts live readings at the icon: in its tooltip, beside it in the macOS menu
 bar, and at the top of its menu on Linux, where GNOME shows no tooltip. Of several GPUs it shows the
-highest reading.
+highest reading. On Windows a click on the icon then opens a small window with the readings instead of
+the app.
 
 `HARDVIZ_CLOSE_TO_BACKGROUND=1` closes to the background without asking, whatever is saved.
 
@@ -102,6 +103,7 @@ animations turned off in Windows they step once per second instead. `Ctrl+1`, `C
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.
+- `src/tray/flyout.rs`: the small window with the readings on Windows.
 - `src/ui/`: gauge, chart and other drawing parts.
 - `src/views/`: the screens.
 
