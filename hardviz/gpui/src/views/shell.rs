@@ -419,7 +419,13 @@ fn full_screen_controls(cx: &App) -> [Stateful<Div>; 2] {
       .bg(palette.menu)
       .opacity(0.)
       .group_hover(name, |style| style.opacity(1.))
-      .focus_visible(|style| style.opacity(1.));
+      // This replaces the style that `icon_button` has set.
+      .focus_visible(|style| {
+        style
+          .opacity(1.)
+          .border_1()
+          .border_color(palette.foreground)
+      });
     zone.absolute().top_0().group(name).child(button)
   };
   let (symbol, label) = (Icon::LeaveFullScreen, Text::LeaveFullScreen);
