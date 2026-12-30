@@ -14,5 +14,7 @@
   "moveUp": "Move up",
   "moveDown": "Move down",
   "updateInterval": "Update interval",
-  "seconds": "{{seconds}} s"
+  "seconds": "{{seconds}} s",
+  "openMainWindow": "Open main window",
+  "close": "Close"
 }

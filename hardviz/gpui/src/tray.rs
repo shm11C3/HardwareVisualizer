@@ -1,5 +1,7 @@
 //! The icon beside the clock, which keeps the app within reach without a window.
 
+#[cfg(windows)]
+pub mod flyout;
 pub mod widget;
 
 use std::{sync::Arc, time::Instant};
@@ -7,7 +9,7 @@ use std::{sync::Arc, time::Instant};
 use gpui::{App, Entity, Global, Task};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tray_icon::{
-  Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+  Icon, MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent,
   menu::{Menu, MenuEvent, MenuItem},
 };
 
@@ -22,8 +24,11 @@ const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
 /// What the user asked for at the icon or in its menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Request {
+  /// A click on the icon, which is at this place.
+  #[cfg(windows)]
+  Icon(Rect),
   Open,
   Quit,
 }
@@ -36,10 +41,28 @@ struct Tray {
   /// tooltip.
   #[cfg(target_os = "linux")]
   readings: (Menu, MenuItem),
-  shown: Option<(String, Instant)>,
+  shown: Option<Shown>,
+}
+
+/// What the icon shows now.
+struct Shown {
+  #[cfg(windows)]
+  readings: Vec<(widget::Metric, String)>,
+  tooltip: String,
+  at: Instant,
 }
 
 impl Global for Tray {}
+
+#[cfg(windows)]
+fn on_click(icon: Rect) -> Request {
+  Request::Icon(icon)
+}
+
+#[cfg(not(windows))]
+fn on_click(_: Rect) -> Request {
+  Request::Open
+}
 
 /// Without a tray the app still works, but closing its window ends it.
 pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
@@ -51,10 +74,11 @@ pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
     if let TrayIconEvent::Click {
       button: MouseButton::Left,
       button_state: MouseButtonState::Up,
+      rect,
       ..
     } = event
     {
-      let _ = clicked.send(Request::Open);
+      let _ = clicked.send(on_click(rect));
     }
   }));
   MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
@@ -118,7 +142,7 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
   };
   let widget = &Settings::get(cx).values().tray_widget;
   let shown = tray.shown.as_ref();
-  if !now && shown.is_some_and(|(_, at)| !widget.is_due(at.elapsed())) {
+  if !now && shown.is_some_and(|shown| !widget.is_due(shown.at.elapsed())) {
     return;
   }
   let readings = widget::readings(live.read(cx), cx);
@@ -126,7 +150,7 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
     || IDENTIFIER.to_owned(),
     |readings| widget::labelled(readings, "\n", cx),
   );
-  if shown.is_some_and(|(text, _)| *text == tooltip) {
+  if shown.is_some_and(|shown| shown.tooltip == tooltip) {
     return;
   }
   let tooltip = match tray.icon.set_tooltip(Some(&tooltip)) {
@@ -154,7 +178,27 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
       }
     }
   }
-  cx.global_mut::<Tray>().shown = Some((tooltip, Instant::now()));
+  #[cfg(windows)]
+  let readings = readings.unwrap_or_default();
+  #[cfg(windows)]
+  if readings.is_empty() {
+    flyout::close(cx);
+  } else {
+    flyout::refresh(cx);
+  }
+  cx.global_mut::<Tray>().shown = Some(Shown {
+    #[cfg(windows)]
+    readings,
+    tooltip,
+    at: Instant::now(),
+  });
+}
+
+/// Empty when the user wants none or none has arrived.
+#[cfg(windows)]
+pub fn shown_readings(cx: &App) -> &[(widget::Metric, String)] {
+  let shown = cx.try_global::<Tray>().and_then(|tray| tray.shown.as_ref());
+  shown.map_or(&[], |shown| &shown.readings)
 }
 
 fn translate(cx: &mut App) {

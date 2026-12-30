@@ -14,5 +14,7 @@
   "moveUp": "上へ移動",
   "moveDown": "下へ移動",
   "updateInterval": "更新間隔",
-  "seconds": "{{seconds}} 秒"
+  "seconds": "{{seconds}} 秒",
+  "openMainWindow": "メインウィンドウを開く",
+  "close": "閉じる"
 }
