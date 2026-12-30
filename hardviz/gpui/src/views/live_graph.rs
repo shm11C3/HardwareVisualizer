@@ -8,7 +8,7 @@ use gpui::{
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Live, Slide, WINDOW},
+  live::Live,
   panels::Panel,
   settings::{Load, PowerPart, Settings, Values},
   theme::{Palette, color, metric},
@@ -19,7 +19,7 @@ use crate::{
   },
 };
 
-use super::performance::span;
+use super::performance::{seconds, span};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
@@ -226,15 +226,7 @@ impl Render for LiveGraph {
     if !is_split || series.is_empty() {
       series = vec![series.into_iter().flatten().collect()];
     }
-    let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
-    let times: Vec<_> = [60, 45, 30, 15, 0]
-      .into_iter()
-      .filter(|ago| (edge..edge + WINDOW).contains(ago))
-      .map(|ago| {
-        let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
-        (fraction, format!("{} s", -(ago as i32)).into())
-      })
-      .collect();
+    let times = seconds(cx);
     let span = span(self.live.read(cx), cx);
     let this = cx.weak_entity();
     let charts = series.into_iter().map(|series| {

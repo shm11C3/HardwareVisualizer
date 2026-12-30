@@ -14,7 +14,9 @@ use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
 };
 
+use super::gpu_clocks::GpuClocks;
 use super::live_graph::{LiveGraph, Shown};
+use super::network;
 use super::panel_menu::PanelMenu;
 use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
@@ -22,7 +24,9 @@ use super::sensors::Sensors;
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, WINDOW, memory_type},
+  live::{
+    Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, Slide, WINDOW, memory_type,
+  },
   panels::Panel,
   settings::{Load, Settings},
   theme::{CARD_RADIUS, Palette, numeric_font},
@@ -61,6 +65,7 @@ pub struct Performance {
   usage: Entity<LiveGraph>,
   power: Entity<LiveGraph>,
   sensors: Entity<Sensors>,
+  gpu_clocks: Entity<GpuClocks>,
   menu: Entity<PanelMenu>,
   /// Whether the panels are on screen.
   is_visible: bool,
@@ -79,6 +84,19 @@ pub fn span(live: &Live, cx: &App) -> Span {
   Span::moving(WINDOW, ahead)
 }
 
+/// The labels below a live chart, which stay while its lines move.
+pub fn seconds(cx: &App) -> Vec<(f32, SharedString)> {
+  let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
+  [60, 45, 30, 15, 0]
+    .into_iter()
+    .filter(|ago| (edge..edge + WINDOW).contains(ago))
+    .map(|ago| {
+      let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
+      (fraction, format!("{} s", -(ago as i32)).into())
+    })
+    .collect()
+}
+
 impl Performance {
   pub fn new(
     live: Entity<Live>,
@@ -91,6 +109,7 @@ impl Performance {
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
     let sensors = cx.new(|_| Sensors::new(live.clone()));
+    let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
     let menu = cx.new(|_| PanelMenu::new());
     ViewState::observe(cx, Self::sync);
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
@@ -110,6 +129,7 @@ impl Performance {
       usage,
       power,
       sensors,
+      gpu_clocks,
       menu,
       is_visible: false,
       motion: None,
@@ -141,6 +161,10 @@ impl Performance {
     self
       .sensors
       .update(cx, |view, cx| view.set_visible(sensors, cx));
+    let network = shows(Panel::Network);
+    self.inventory.update(cx, |inventory, cx| {
+      inventory.set_network_visible(network, cx);
+    });
     let reads = self.is_visible.then_some(if processes {
       Reads::Processes
     } else {
@@ -426,6 +450,13 @@ impl Performance {
           .update(cx, |sensors, _| sensors.set_width(width));
         div().child(self.sensors.clone())
       }
+      Panel::GpuClocks => {
+        self
+          .gpu_clocks
+          .update(cx, |clocks, _| clocks.set_width(width));
+        div().child(self.gpu_clocks.clone())
+      }
+      Panel::Network => div().child(network::panel(&self.inventory, width, cx)),
     };
     let highlight = Palette::get(cx).primary;
     let landing = div()
@@ -744,7 +775,11 @@ impl Render for Performance {
     let width = content_width(window, cx);
     let is_wide = width >= WIDE;
     let mut available = Panel::ALL.to_vec();
-    available.retain(|panel| *panel != Panel::Power || live.power.is_known());
+    available.retain(|panel| match panel {
+      Panel::Power => live.power.is_known(),
+      Panel::GpuClocks => live.gpu().is_some(),
+      _ => true,
+    });
     let panels = ViewState::get(cx).panels();
     let mut shown = panels.order();
     shown.retain(|panel| panels.is_visible(*panel) && available.contains(panel));

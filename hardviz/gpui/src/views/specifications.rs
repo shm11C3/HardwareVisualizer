@@ -10,6 +10,7 @@ use hardviz_core::models::hardware::{
 };
 use hardviz_product_analytics::{Capability, ProductEvent};
 
+use super::network::link_speed;
 use crate::{
   backend::{Backend, StorageHealth},
   format,
@@ -232,20 +233,7 @@ fn platform_facts(inventory: &Inventory) -> Vec<Fact> {
   ]
 }
 
-fn network_facts(adapter: &NetworkInfo, cx: &App) -> Vec<Fact> {
-  let link = match (
-    adapter.receive_link_speed_bps,
-    adapter.transmit_link_speed_bps,
-  ) {
-    (Some(receive), Some(transmit)) if receive == transmit => format::link_speed(receive),
-    (None, None) => t(cx, Text::NotReported).into(),
-    (receive, transmit) => {
-      let speed = |value: Option<u64>| {
-        value.map_or_else(|| format::MISSING.into(), format::link_speed)
-      };
-      format!("↓ {} / ↑ {}", speed(receive), speed(transmit))
-    }
-  };
+fn network_facts(adapter: &NetworkInfo) -> Vec<Fact> {
   let ipv6: Vec<String> = adapter
     .ipv6
     .iter()
@@ -253,7 +241,6 @@ fn network_facts(adapter: &NetworkInfo, cx: &App) -> Vec<Fact> {
     .cloned()
     .collect();
   [
-    (Text::LinkSpeed, link),
     (
       Text::MacAddress,
       adapter.mac_address.clone().unwrap_or_default(),
@@ -330,7 +317,9 @@ fn report(
       adapter.description.clone().unwrap_or_default(),
       adapter.ipv4.join(", ")
     );
-    blocks.push(block(&title, &network_facts(adapter, cx)));
+    let mut facts = vec![(Text::LinkSpeed, link_speed(adapter, cx))];
+    facts.extend(network_facts(adapter));
+    blocks.push(block(&title, &facts));
   }
   // A section whose read failed or has not finished has only its title.
   blocks.retain(|block| block.lines().nth(1).is_some());
@@ -682,7 +671,7 @@ fn adapters(adapters: &[NetworkInfo], columns: u16, cx: &App) -> AnyElement {
             .child(adapter.description.clone().unwrap_or_default())
             .children(adapter.ipv4.iter().map(|address| pill(address.clone(), cx))),
         )
-        .child(facts(network_facts(adapter, cx), columns, cx))
+        .child(facts(network_facts(adapter), columns, cx))
     }))
     .into_any_element()
 }

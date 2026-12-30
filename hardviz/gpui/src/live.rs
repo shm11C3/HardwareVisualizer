@@ -31,7 +31,8 @@ const GAP: Duration = Duration::from_secs(3);
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
 const READ_INTERVAL: Duration = Duration::from_secs(3);
-const STORAGE_HEALTH_INTERVAL: Duration = Duration::from_secs(10);
+/// For what changes seldom: the temperature of a drive, the speed of a link.
+const SLOW_READ_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The last [`KEPT`] samples of one reading, newest last. `None` marks a
 /// second without a reading.
@@ -44,6 +45,10 @@ impl Ring {
       self.0.pop_front();
     }
     self.0.push_back(value);
+  }
+
+  pub fn has_reading(&self) -> bool {
+    self.0.iter().any(Option::is_some)
   }
 
   pub fn latest(&self) -> Option<f32> {
@@ -117,10 +122,50 @@ impl Slide {
 pub struct Gpu {
   pub latest: GpuMetric,
   pub usage: Ring,
+  /// In MHz, as the memory clock.
+  pub core_clock: Ring,
+  pub memory_clock: Ring,
   missed: u8,
 }
 
 impl Gpu {
+  fn new(metric: &GpuMetric) -> Self {
+    let mut gpu = Self {
+      latest: metric.clone(),
+      usage: Ring::default(),
+      core_clock: Ring::default(),
+      memory_clock: Ring::default(),
+      missed: 0,
+    };
+    gpu.push(Some(metric));
+    gpu
+  }
+
+  fn rings(&mut self) -> [&mut Ring; 3] {
+    [
+      &mut self.usage,
+      &mut self.core_clock,
+      &mut self.memory_clock,
+    ]
+  }
+
+  /// `None` when the sample says nothing about this adapter.
+  fn push(&mut self, metric: Option<&GpuMetric>) {
+    let Some(metric) = metric else {
+      self.missed += 1;
+      self.rings().into_iter().for_each(|ring| ring.push(None));
+      return;
+    };
+    let megahertz = |clock: Option<u32>| clock.map(|clock| clock as f32);
+    self.usage.push(metric.gpu_usage);
+    self.core_clock.push(megahertz(metric.gpu_clocks.core_mhz));
+    self
+      .memory_clock
+      .push(megahertz(metric.gpu_clocks.memory_mhz));
+    self.latest = metric.clone();
+    self.missed = 0;
+  }
+
   /// `true` while the adapter reports something. Until it is dropped, an adapter
   /// that went silent keeps its last values and says so.
   pub fn is_live(&self) -> bool {
@@ -306,7 +351,7 @@ impl Live {
       .into_iter()
       .chain(&mut self.cores)
       .chain(self.power.rings().into_iter().flatten())
-      .chain(self.gpus.iter_mut().map(|gpu| &mut gpu.usage));
+      .chain(self.gpus.iter_mut().flat_map(Gpu::rings));
     for ring in rings {
       (0..samples).for_each(|_| ring.push(None));
     }
@@ -322,28 +367,13 @@ impl Live {
     }
     self.power.push(&snapshot.power_draw);
     for gpu in &mut self.gpus {
-      match snapshot.gpus.iter().find(|m| m.gpu_id == gpu.latest.gpu_id) {
-        Some(metric) => {
-          gpu.latest = metric.clone();
-          gpu.usage.push(metric.gpu_usage);
-          gpu.missed = 0;
-        }
-        None => {
-          gpu.usage.push(None);
-          gpu.missed += 1;
-        }
-      }
+      let mut metrics = snapshot.gpus.iter();
+      gpu.push(metrics.find(|metric| metric.gpu_id == gpu.latest.gpu_id));
     }
     self.gpus.retain(|gpu| gpu.missed < GPU_MISSED_LIMIT);
     for metric in &snapshot.gpus {
       if self.gpus.iter().all(|g| g.latest.gpu_id != metric.gpu_id) {
-        let mut usage = Ring::default();
-        usage.push(metric.gpu_usage);
-        self.gpus.push(Gpu {
-          latest: metric.clone(),
-          usage,
-          missed: 0,
-        });
+        self.gpus.push(Gpu::new(metric));
       }
     }
     self.latest = Some(snapshot);
@@ -478,6 +508,7 @@ pub struct Inventory {
   pub platform: Loadable<Platform>,
   pub network: Loadable<Vec<NetworkInfo>>,
   storage_health_poll: Option<Task<()>>,
+  network_poll: Option<Task<()>>,
   /// Parts being read. A part is never read twice at once, so an older answer
   /// cannot replace a newer one.
   pending: HashSet<&'static str>,
@@ -501,6 +532,7 @@ impl Inventory {
       platform: Loadable::Loading,
       network: Loadable::Loading,
       storage_health_poll: None,
+      network_poll: None,
       pending: HashSet::new(),
     }
   }
@@ -529,17 +561,18 @@ impl Inventory {
       return;
     }
     self.refresh(cx);
-    self.storage_health_poll = Some(cx.spawn(async move |this, cx| {
-      loop {
-        cx.background_executor()
-          .timer(STORAGE_HEALTH_INTERVAL)
-          .await;
-        let started = this.update(cx, |inventory, cx| inventory.read_storage_health(cx));
-        if started.is_err() {
-          break;
-        }
-      }
-    }));
+    self.storage_health_poll = Some(repeat(Self::read_storage_health, cx));
+  }
+
+  /// The same for the network adapters.
+  pub fn set_network_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    if self.network_poll.is_some() == visible {
+      return;
+    }
+    if visible {
+      self.read_network(cx);
+    }
+    self.network_poll = visible.then(|| repeat(Self::read_network, cx));
   }
 
   /// Read again whatever can change or has failed.
@@ -567,6 +600,10 @@ impl Inventory {
   fn read_changing(&mut self, cx: &mut Context<Self>) {
     self.read(cx, Backend::storage, "storage", |i| &mut i.storage);
     self.read_storage_health(cx);
+    self.read_network(cx);
+  }
+
+  pub fn read_network(&mut self, cx: &mut Context<Self>) {
     self.read(cx, Backend::network, "network", |i| &mut i.network);
   }
 
@@ -608,6 +645,20 @@ impl Inventory {
     }
     gibibytes(&gpu.memory_size_dedicated)
   }
+}
+
+fn repeat(
+  read: fn(&mut Inventory, &mut Context<Inventory>),
+  cx: &Context<Inventory>,
+) -> Task<()> {
+  cx.spawn(async move |this, cx| {
+    loop {
+      cx.background_executor().timer(SLOW_READ_INTERVAL).await;
+      if this.update(cx, read).is_err() {
+        break;
+      }
+    }
+  })
 }
 
 /// Core reports the size as text, in MB or GB depending on the OS, or as "N/A".
@@ -703,12 +754,12 @@ mod tests {
         inventory.pending.contains("storage health")
       })
     };
-    assert!(!reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    assert!(!reads_after(SLOW_READ_INTERVAL, cx));
     inventory.update(cx, |inventory, cx| inventory.set_visible(true, cx));
-    assert!(reads_after(STORAGE_HEALTH_INTERVAL, cx));
-    assert!(reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    assert!(reads_after(SLOW_READ_INTERVAL, cx));
+    assert!(reads_after(SLOW_READ_INTERVAL, cx));
     inventory.update(cx, |inventory, cx| inventory.set_visible(false, cx));
-    assert!(!reads_after(STORAGE_HEALTH_INTERVAL, cx));
+    assert!(!reads_after(SLOW_READ_INTERVAL, cx));
   }
 
   #[test]
@@ -818,6 +869,7 @@ mod tests {
     live.apply(snapshot(vec![gpu("a", Some(50.))]));
     live.skip(4);
     live.apply(snapshot(vec![gpu("a", Some(60.))]));
+    assert_eq!(live.gpus[0].core_clock.points().len(), KEPT);
     for ring in [&live.cpu, &live.memory, &live.gpus[0].usage] {
       let points = ring.points();
       assert!(points[KEPT - 1].is_some() && points[KEPT - 6].is_some());
@@ -896,6 +948,29 @@ mod tests {
     live.apply(snapshot(Vec::new()));
     live.apply(snapshot(Vec::new()));
     assert!(live.gpu().is_none());
+  }
+
+  #[test]
+  fn each_clock_is_kept_and_a_missing_one_is_a_gap() {
+    let clocks = |core_mhz, memory_mhz| {
+      let mut metric = gpu("a", None);
+      metric.gpu_clocks = GpuClocks {
+        support: SensorSupport::Supported,
+        core_mhz,
+        memory_mhz,
+      };
+      snapshot(vec![metric])
+    };
+    let mut live = Live::empty();
+    live.apply(clocks(Some(2_400), None));
+    live.apply(clocks(None, None));
+    live.apply(snapshot(Vec::new()));
+    live.apply(clocks(Some(600), None));
+    let gpu = live.gpu().unwrap();
+    let core = gpu.core_clock.points();
+    assert_eq!(core[KEPT - 4..], [Some(2_400.), None, None, Some(600.)]);
+    assert!(gpu.core_clock.has_reading());
+    assert!(!gpu.memory_clock.has_reading());
   }
 
   #[test]

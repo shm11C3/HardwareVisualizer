@@ -14,7 +14,12 @@ fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppCont
     .read_from_clipboard()
     .and_then(|item| item.text());
   let copied = copied.unwrap();
-  for fact in ["AMD Ryzen 7 9700X", "NVIDIA GeForce RTX 5070", "32.0 GB"] {
+  for fact in [
+    "AMD Ryzen 7 9700X",
+    "NVIDIA GeForce RTX 5070",
+    "32.0 GB",
+    "2.5 Gb/s",
+  ] {
     assert!(copied.contains(fact), "no {fact} in:\n{copied}");
   }
   app.get("Button", "Copied");

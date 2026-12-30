@@ -120,6 +120,10 @@ pub fn duration(seconds: i64, cx: &App) -> String {
   }
 }
 
+pub fn megahertz(value: Option<f32>) -> String {
+  value.map_or_else(|| MISSING.to_owned(), |clock| format!("{clock:.0} MHz"))
+}
+
 pub fn watts(value: Option<f32>) -> String {
   value.map_or_else(|| MISSING.to_owned(), |watts| format!("{watts:.1} W"))
 }
