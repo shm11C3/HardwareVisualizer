@@ -35,8 +35,8 @@ C:\\ (564 / 953 GB), NTFS, SSD
 D:\\ (1648 / 1863 GB), NTFS, SSD
 
 Storage Health
-Example SSD 2TB: Warning, Recorded TODAY, Temp (recorded): 41°C, Wear: 83%, Spare: 100%, \
-Power-on: 6312 h, Unsafe shutdowns: 14, NVMe percentage used is high (83%)
+Example SSD 2TB (NVMe): Warning, Recorded TODAY, Temp (recorded): 41°C, Wear: 83%, Spare: 100%, \
+Power-on: 6312 h, Unsafe shutdowns: 14, Storage Wear is high (83%)
 
 Motherboard
 Manufacturer: Example Boards
