@@ -550,7 +550,7 @@ mod tests {
   fn sensors(cx: &mut TestAppContext) -> Entity<Sensors> {
     launch(Settings::in_memory(), None, false, cx);
     let live = cx.new(|cx| Live::new(EventBus::new().subscribe(), cx));
-    cx.new(|_| Sensors::new(live))
+    cx.new(|cx| Sensors::new(live, cx))
   }
 
   /// A machine without such sensors gets no empty group, but a reason why there is
