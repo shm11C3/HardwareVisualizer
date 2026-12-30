@@ -1,6 +1,6 @@
 //! The screens.
 
-mod insights;
+pub mod insights;
 mod live_graph;
 pub mod notice;
 mod per_core;
@@ -10,3 +10,6 @@ pub mod sensors;
 mod settings;
 pub mod shell;
 mod specifications;
+
+#[cfg(test)]
+pub mod tests;

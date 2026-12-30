@@ -76,6 +76,10 @@ or implemented at the boundary; follow ADR 0009.
   tests call that production function on a fixture directory or a fake
   runner. A wrapper that passes the real `/sys` or the real command holds no
   logic of its own.
+- A GPUI screen gets a test in `hardviz/gpui/src/views/tests/` for what the user
+  does with it and what is saved. Rules that need no window stay in pure
+  functions with a test beside them. See
+  [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md#test).
 - Never re-implement the code under test inside a test module. A test that
   calls its own copy of a parser passes whatever the production parser does.
 - A fixture that stands for kernel, firmware or tool output is copied from a

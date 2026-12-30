@@ -393,7 +393,10 @@ fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
+
   use super::*;
+  use crate::views::tests::Interface;
 
   #[test]
   fn the_first_close_asks_and_later_ones_do_what_was_chosen() {
@@ -419,5 +422,31 @@ mod tests {
   fn the_override_takes_the_same_values_as_in_1_x() {
     assert!([" 1 ", "TRUE", "yes"].into_iter().all(is_truthy));
     assert!(!["", "0", "false", "on"].into_iter().any(is_truthy));
+  }
+
+  #[gpui::test]
+  fn a_dismissed_question_keeps_the_window_and_saves_nothing(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.window.update(ask);
+    app.get("Button", "Quit app");
+    app.press("escape");
+    assert!(app.is_open());
+    assert!(!app.settings(|s| s.values().close_to_tray_choice_made));
+  }
+
+  #[gpui::test]
+  fn the_answer_is_saved_and_the_window_opens_again(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.press("secondary-2");
+    app.window.update(ask);
+    app.activate("Button", "Continue in background");
+    assert!(!app.is_open());
+    TestAppContext::update(&app.window, |cx| {
+      let values = Settings::get(cx).values();
+      assert!(values.close_to_tray && values.close_to_tray_choice_made);
+      show(cx);
+    });
+    app.settle();
+    assert!(app.is_open());
   }
 }

@@ -13,22 +13,27 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement;
 use history::HistoryView;
+use serde::{Deserialize, Serialize};
 
 use crate::{
   history::Range,
   i18n::{Language, Text, t},
-  live::Live,
+  live::{Inventory, Live},
   settings::TemperatureUnit,
   ui::{
     chart::Axis,
     icon::Icon,
     parts::{screen_title, segmented},
   },
-  view_state,
+  view_state::ViewState,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+/// Saved under the names 1.x uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tab {
+  #[default]
+  #[serde(rename = "main")]
   History,
   Cooling,
 }
@@ -52,13 +57,16 @@ pub struct Insights {
 }
 
 impl Insights {
-  pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-    cx.on_release(|this, cx| view_state::leave(this.tab, cx))
-      .detach();
+  pub fn new(
+    live: Entity<Live>,
+    inventory: Entity<Inventory>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
     Self {
-      tab: view_state::left(cx).unwrap_or(Tab::History),
+      tab: ViewState::get(cx).insights_tab,
       is_visible: false,
-      history: cx.new(|cx| HistoryView::new(live, window, cx)),
+      history: cx.new(|cx| HistoryView::new(live, inventory, window, cx)),
       cooling: cx.new(CoolingView::new),
     }
   }
@@ -73,6 +81,7 @@ impl Insights {
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tab != tab {
       self.tab = tab;
+      ViewState::update(cx, |state| state.insights_tab = tab);
       self.sync_visibility(cx);
       cx.notify();
     }
@@ -111,7 +120,7 @@ fn moment(milliseconds: i64, range: Range, language: Language) -> String {
   let days = (range.end - range.start).num_days();
   let pattern = match days {
     0 if range.start.with_timezone(&Local).date_naive() == time.date_naive() => "%H:%M",
-    0..14 => {
+    0..=14 => {
       return time
         .format(&format!("{} %H:%M", language.short_date_pattern()))
         .to_string();
@@ -119,6 +128,22 @@ fn moment(milliseconds: i64, range: Range, language: Language) -> String {
     _ => language.date_pattern(),
   };
   time.format(pattern).to_string()
+}
+
+/// The time a bucket covers. A bucket of one minute is a moment.
+fn stretch(start: i64, range: Range, language: Language) -> String {
+  let local = |milliseconds| {
+    let time = Utc.timestamp_millis_opt(milliseconds).single()?;
+    Some(time.with_timezone(&Local))
+  };
+  let ends = local(start).zip(local(start + range.bucket_ms));
+  let Some((from, to)) = ends.filter(|_| range.bucket_ms > 60_000) else {
+    return moment(start, range, language);
+  };
+  let dated = format!("{} %H:%M", language.short_date_pattern());
+  let is_one_day = from.date_naive() == to.date_naive();
+  let until = if is_one_day { "%H:%M" } else { &dated };
+  format!("{} – {}", from.format(&dated), to.format(until))
 }
 
 impl Render for Insights {
@@ -161,5 +186,32 @@ impl Render for Insights {
       )
       .child(tab)
       .overflow_y_scrollbar()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_bucket_names_the_time_it_covers() {
+    let at = |hour, minute| {
+      let time = Local.with_ymd_and_hms(2026, 6, 10, hour, minute, 0);
+      time.unwrap().with_timezone(&Utc)
+    };
+    let named = |start: DateTime<Utc>, minutes: i64| {
+      let range = Range {
+        start: at(0, 0),
+        end: at(23, 0),
+        bucket_ms: minutes * 60_000,
+      };
+      stretch(start.timestamp_millis(), range, Language::En)
+    };
+    assert_eq!(named(at(13, 0), 1), "13:00");
+    let day = Language::En.short_date_pattern();
+    let expected = at(13, 0).with_timezone(&Local).format(day).to_string();
+    assert_eq!(named(at(13, 0), 180), format!("{expected} 13:00 – 16:00"));
+    assert!(named(at(22, 0), 180).ends_with("01:00"));
+    assert_ne!(named(at(22, 0), 180), format!("{expected} 22:00 – 01:00"));
   }
 }

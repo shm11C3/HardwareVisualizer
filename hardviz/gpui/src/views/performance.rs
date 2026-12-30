@@ -23,7 +23,7 @@ use crate::{
   i18n::{Text, message, t},
   live::{Gpu, Inventory, Live, Loadable, ProcessesRead, WINDOW, memory_type},
   settings::Settings,
-  theme::{Palette, color, metric},
+  theme::{Palette, color, metric, numeric_font},
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
@@ -493,7 +493,7 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
 
 fn facts_line(cx: &App) -> Div {
   div()
-    .font_family("Consolas")
+    .font_family(numeric_font())
     .flex()
     .flex_wrap()
     .gap_x_3()

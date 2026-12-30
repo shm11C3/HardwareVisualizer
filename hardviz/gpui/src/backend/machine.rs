@@ -327,7 +327,7 @@ impl Machine {
     let archive = self.require_archive();
     async move {
       archive?;
-      database::history(range, gpu).await
+      Ok(database::history(range, gpu).await)
     }
   }
 
