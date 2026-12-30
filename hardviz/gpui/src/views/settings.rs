@@ -94,7 +94,7 @@ impl SettingsView {
         tracing::error!(%error, "could not change whether the system starts the app");
       }
       self.read_autostart(cx);
-      self.autostart_failed = changed.is_err();
+      self.autostart_failed = changed.is_err() || self.autostart.is_none();
     }
     cx.notify();
   }

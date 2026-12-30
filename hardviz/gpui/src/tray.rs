@@ -302,25 +302,32 @@ fn picture(cx: &App) -> Result<Icon, String> {
 /// without one, so ask the desktop.
 #[cfg(target_os = "linux")]
 mod host {
-  use zbus::{Connection, Proxy};
+  use std::time::Duration;
+
+  use zbus::{Proxy, connection::Builder, proxy};
 
   pub fn is_there() -> zbus::Result<bool> {
     zbus::block_on(async {
-      let session = Connection::session().await?;
-      let watcher = Proxy::new(
-        &session,
-        "org.kde.StatusNotifierWatcher",
-        "/StatusNotifierWatcher",
-        "org.kde.StatusNotifierWatcher",
-      )
-      .await?;
+      // A desktop that is still starting may own the name and not answer yet.
+      let session = Builder::session()
+        .method_timeout(Duration::from_secs(2))
+        .build()
+        .await?;
+      // Filling the cache would wait without a limit.
+      let watcher = proxy::Builder::<Proxy>::new(&session)
+        .destination("org.kde.StatusNotifierWatcher")
+        .path("/StatusNotifierWatcher")
+        .interface("org.kde.StatusNotifierWatcher")
+        .cache_properties(proxy::CacheProperties::No)
+        .build()
+        .await?;
       watcher.get_property("IsStatusNotifierHostRegistered").await
     })
   }
 
   #[cfg(test)]
   mod tests {
-    use zbus::{connection::Builder, interface};
+    use zbus::interface;
 
     use super::*;
 

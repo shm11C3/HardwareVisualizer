@@ -1,6 +1,6 @@
 //! The main window, which comes and goes while the app keeps recording.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
@@ -89,8 +89,9 @@ pub fn start(
 /// may still be starting, so the icon gets a few seconds.
 fn stay_in_tray(cx: &mut App) {
   cx.set_quit_mode(QuitMode::Explicit);
+  let given_up = Instant::now() + Duration::from_secs(10);
   cx.spawn(async move |cx| {
-    for _ in 0..20 {
+    while Instant::now() < given_up {
       let is_reachable = cx.update(|cx| tray::is_reachable(cx)).await;
       #[cfg(windows)]
       let is_reachable = is_reachable && cx.update(tray::insist);

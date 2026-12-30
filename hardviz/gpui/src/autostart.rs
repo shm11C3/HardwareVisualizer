@@ -10,8 +10,7 @@ use crate::folders::IDENTIFIER;
 pub const FLAG: &str = "--autostart";
 
 pub fn is_enabled() -> Result<bool, String> {
-  let is_there = entry()?.is_enabled().map_err(|e| e.to_string())?;
-  Ok(is_there && !platform::is_turned_off())
+  platform::is_enabled(&entry()?)
 }
 
 /// Whether changing the entry takes administrator rights.
@@ -41,7 +40,7 @@ pub fn take_over() {
   let taken = (|| {
     let app = executable()?;
     let is_older = platform::command()
-      .is_some_and(|command| command.contains(&app) && !command.contains(FLAG));
+      .is_some_and(|command| starts(&command, &app) && !command.contains(FLAG));
     if is_older && is_enabled()? {
       set(true)?;
       tracing::info!("the app now starts in the tray with the system");
@@ -51,6 +50,19 @@ pub fn take_over() {
   if let Err(error) = taken {
     tracing::warn!(%error, "could not renew the entry for starting with the system");
   }
+}
+
+/// Whether the entry names this executable, and not one whose path only begins or
+/// ends with the same text.
+fn starts(entry: &str, app: &str) -> bool {
+  let is_edge = |next: Option<char>| {
+    next.is_none_or(|next| next.is_whitespace() || "\"=<>".contains(next))
+  };
+  let around: Vec<&str> = entry.split(app).collect();
+  around.windows(2).any(|parts| {
+    let [before, after] = parts else { return false };
+    is_edge(before.chars().next_back()) && is_edge(after.chars().next())
+  })
 }
 
 fn entry() -> Result<AutoLaunch, String> {
@@ -79,12 +91,16 @@ fn executable() -> Result<String, String> {
 
 #[cfg(windows)]
 mod platform {
-  use auto_launch::{AutoLaunchBuilder, WindowsEnableMode};
-  use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
+  use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
+  use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE, Value};
 
   use super::IDENTIFIER;
 
   const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+  /// What the user did in Task Manager.
+  const APPROVED: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+  const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
   fn command_in(root: &Key) -> Option<String> {
     let key = root.open(RUN);
@@ -95,9 +111,32 @@ mod platform {
     command_in(LOCAL_MACHINE).or_else(|| command_in(CURRENT_USER))
   }
 
-  /// `auto-launch` knows what the user did in Task Manager.
-  pub fn is_turned_off() -> bool {
-    false
+  fn read(root: &Key, path: &str) -> Result<Option<Value>, String> {
+    match root.open(path).and_then(|key| key.get_value(IDENTIFIER)) {
+      Ok(value) => Ok(Some(value)),
+      Err(error) if error.code().0 == NOT_FOUND => Ok(None),
+      Err(error) => Err(error.to_string()),
+    }
+  }
+
+  /// Not with `auto-launch`: it also counts what Task Manager has left behind for
+  /// an entry that is gone, so the switch could never be turned on.
+  pub fn is_enabled(_: &AutoLaunch) -> Result<bool, String> {
+    for root in [LOCAL_MACHINE, CURRENT_USER] {
+      if read(root, RUN)?.is_some()
+        && read(root, APPROVED)?.is_none_or(|mark| is_approved(&mark))
+      {
+        return Ok(true);
+      }
+    }
+    Ok(false)
+  }
+
+  /// The mark ends with the time when the user turned the entry off.
+  fn is_approved(mark: &[u8]) -> bool {
+    mark
+      .last_chunk::<8>()
+      .is_none_or(|time| time.iter().all(|byte| *byte == 0))
   }
 
   pub fn is_locked() -> bool {
@@ -115,11 +154,17 @@ mod platform {
       WindowsEnableMode::CurrentUser
     });
   }
+
+  #[test]
+  fn task_manager_marks_what_is_turned_off() {
+    assert!(is_approved(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert!(!is_approved(&[3, 0, 0, 0, 9, 8, 7, 6, 5, 4, 3, 1]));
+  }
 }
 
 #[cfg(not(windows))]
 mod platform {
-  use auto_launch::AutoLaunchBuilder;
+  use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
   use super::IDENTIFIER;
 
@@ -140,11 +185,13 @@ mod platform {
   }
 
   /// The startup settings of Linux desktops keep the file and mark it.
-  pub fn is_turned_off() -> bool {
-    command().is_some_and(|entry| {
+  pub fn is_enabled(entry: &AutoLaunch) -> Result<bool, String> {
+    let is_there = entry.is_enabled().map_err(|e| e.to_string())?;
+    let is_turned_off = command().is_some_and(|entry| {
       let marks = ["Hidden=true", "X-GNOME-Autostart-enabled=false"];
       entry.lines().any(|line| marks.contains(&line.trim()))
-    })
+    });
+    Ok(is_there && !is_turned_off)
   }
 
   pub fn is_locked() -> bool {
@@ -156,5 +203,20 @@ mod platform {
     entry.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
     #[cfg(target_os = "linux")]
     entry.set_linux_launch_mode(auto_launch::LinuxLaunchMode::XdgAutostart);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_entry_for_another_executable_is_not_taken_over() {
+    assert!(starts(r#""C:\HV\hv.exe""#, r"C:\HV\hv.exe"));
+    assert!(starts(r"C:\HV\hv.exe --flag", r"C:\HV\hv.exe"));
+    assert!(starts("Exec=/opt/hv \nTerminal=false", "/opt/hv"));
+    assert!(starts("<string>/opt/hv</string>", "/opt/hv"));
+    assert!(!starts("Exec=/opt/hv-old", "/opt/hv"));
+    assert!(!starts("Exec=/old/opt/hv", "/opt/hv"));
   }
 }
