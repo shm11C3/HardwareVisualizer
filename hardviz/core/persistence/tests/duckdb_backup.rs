@@ -44,6 +44,7 @@ fn label(created_at: &str) -> BackupLabel {
     app_version: "2.0.0".to_owned(),
     created_at: at(created_at),
     settings,
+    panels: Some(json!({ "order": ["power"] })),
   }
 }
 
@@ -349,6 +350,14 @@ async fn a_backup_brings_the_history_back() {
     label("2026-12-08T00:00:00Z")
   );
   restore(&backup, "2026-12-09T00:00:00Z").await;
+
+  // --- A restore is done also when the history cannot be opened again. ---
+  let marker = std::fs::read(&paths.marker).unwrap();
+  std::fs::remove_file(&paths.marker).unwrap();
+  let restored = restore(&backup, "2026-12-10T00:00:00Z").await;
+  assert!(restored.previous.exists());
+  assert!(create_backup(now(), &given_up).await.is_err());
+  std::fs::write(&paths.marker, marker).unwrap();
 
   // --- The next start finds a healthy database with the usual schema. ---
   dispatch::shutdown().await.unwrap();
