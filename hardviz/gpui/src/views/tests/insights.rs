@@ -285,3 +285,18 @@ fn the_next_start_opens_the_same_tab_and_period(
   app.activate("Tab", "History");
   assert!(app.get("Tab", "7d").is("selected"));
 }
+
+#[gpui::test]
+fn every_tab_has_its_own_help(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  for tab in ["History", "Cooling", "Activity"] {
+    app.activate("Tab", tab);
+    app.activate("Button", "Help");
+    app.get("Dialog", &format!("Help: {tab}"));
+    app.get("Heading", "How to use it");
+    app.press("escape");
+    app.wait(Duration::from_secs(1));
+    assert_eq!(app.names("Dialog"), Vec::<String>::new());
+  }
+}
