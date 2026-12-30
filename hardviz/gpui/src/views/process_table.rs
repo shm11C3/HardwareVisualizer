@@ -719,6 +719,32 @@ mod tests {
   }
 
   #[test]
+  fn each_column_shows_and_sorts_by_its_own_value() {
+    let one = Row {
+      pid: 7,
+      name: "Browser".into(),
+      cpu: 1.5,
+      gpu: Some(9.),
+      memory_mib: 2_048.,
+    };
+    let other = Row {
+      pid: 8,
+      name: "archiver".into(),
+      cpu: 2.,
+      gpu: None,
+      memory_mib: 512.,
+    };
+    let cells = |row: &Row| Column::ALL.iter().map(|c| c.cell(row)).collect::<Vec<_>>();
+    assert_eq!(cells(&one), ["Browser", "7", "1.5%", "9%", "2.0 GB"]);
+    let expected = ["archiver", "8", "2%", format::MISSING, "512 MB"];
+    assert_eq!(cells(&other), expected);
+
+    let rows = [one, other];
+    let first = |column| arrange(&rows, "", Sort::first_click(column))[0].row.pid;
+    assert_eq!(Column::ALL.map(first), [8, 8, 8, 7, 7]);
+  }
+
+  #[test]
   fn a_missing_gpu_reading_is_last_in_both_directions() {
     let rows = [
       row(1, "a", 0., None),

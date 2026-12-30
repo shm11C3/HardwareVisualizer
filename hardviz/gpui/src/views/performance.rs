@@ -903,10 +903,18 @@ impl Render for Performance {
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
+
   use gpui::TestAppContext;
+  use hardviz_core::event_bus::EventBus;
 
   use super::*;
-  use crate::{main_window::live, views::tests::Interface};
+  use crate::{
+    live::tests::{gpu, snapshot},
+    main_window::live,
+    settings::Settings,
+    views::tests::{Interface, launch, settle},
+  };
 
   /// The base clock must not look like a live one.
   #[gpui::test]
@@ -930,5 +938,79 @@ mod tests {
     } else {
       assert_eq!(without, ["8C/16T"]);
     }
+  }
+
+  /// Leaving one out is better than showing a zero.
+  #[gpui::test]
+  fn a_gpu_shows_only_what_it_reports(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let bus = EventBus::new();
+    let live = cx.new(|cx| Live::new(bus.subscribe(), cx));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let window = cx.windows()[0];
+    let performance = cx.update_window(window, |_, window, cx| {
+      cx.new(|cx| Performance::new(live.clone(), inventory, false, window, cx))
+    });
+    let performance = performance.unwrap();
+    let facts = |metric: GpuMetric, cx: &mut TestAppContext| {
+      bus.publish(Arc::unwrap_or_clone(snapshot(vec![metric])));
+      cx.run_until_parked();
+      performance.read_with(cx, |view, cx| {
+        view.gpu_facts(view.live.read(cx).gpu().unwrap(), cx)
+      })
+    };
+    let silent = gpu("a", None);
+    assert_eq!(facts(silent.clone(), cx), Vec::<String>::new());
+
+    let mut full = silent.clone();
+    full.gpu_clocks.support = SensorSupport::Supported;
+    full.gpu_clocks.core_mhz = Some(2_500);
+    full.gpu_clocks.memory_mhz = Some(7_000);
+    full.gpu_dedicated_memory_usage_kb = Some(1.5 * 1024. * 1024.);
+    full.gpu_cooler_level = Some(40);
+    let clocks = ["core 2500 MHz", "memory 7000 MHz"];
+    let expected = [clocks[0], clocks[1], "VRAM 1.5 GB", "fan 40%"];
+    assert_eq!(facts(full.clone(), cx), expected);
+    // The name of a card whose size the inventory knows.
+    full.gpu_name = "NVIDIA GeForce RTX 5070".into();
+    let expected = [clocks[0], clocks[1], "VRAM 1.5/12 GB", "fan 40%"];
+    assert_eq!(facts(full, cx), expected);
+
+    let mut unsupported = silent;
+    unsupported.gpu_clocks.support = SensorSupport::Unsupported;
+    assert_eq!(facts(unsupported, cx), ["clocks not supported"]);
+  }
+
+  #[gpui::test]
+  fn a_clock_limit_names_only_reasons_that_are_a_problem(cx: &mut TestAppContext) {
+    use GpuClockLimitReason as Reason;
+
+    let _runtime = launch(Settings::in_memory(), None, false, cx);
+    let limit = |limits| {
+      let mut gpu = gpu("a", None);
+      gpu.gpu_clock_limits = limits;
+      cx.read(|cx| clock_limit(&gpu, cx))
+    };
+    let reported =
+      |reasons: &[Reason]| limit(GpuClockLimits::Reported(reasons.to_vec())).unwrap();
+    assert_eq!(limit(GpuClockLimits::Unsupported), None);
+    assert_eq!(reported(&[]), "");
+    assert_eq!(reported(&[Reason::Idle, Reason::VoltageReliability]), "");
+    assert_eq!(
+      reported(&[Reason::PowerLimit, Reason::Idle, Reason::Thermal]),
+      "clock limit: power limit, temperature limit"
+    );
+    assert_eq!(
+      reported(&[Reason::HardwareSlowdown]),
+      "clock limit: hardware slowdown"
+    );
+  }
+
+  #[test]
+  fn a_gauge_shrinks_with_its_card() {
+    assert_eq!(gauge_diameter(5_000.), GAUGE);
+    let narrow = 3. * (2. * 80. + GAUGE_MARGINS) + CARD_GAPS;
+    assert_eq!(gauge_diameter(narrow), 80.);
   }
 }

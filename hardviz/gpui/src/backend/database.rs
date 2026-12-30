@@ -809,10 +809,11 @@ mod tests {
       value: Some(value),
       value_count: 1,
     };
+    let after = range.buckets().len() as i64;
     let result = band(
       range,
       (
-        vec![point(1, 20.), point(9_999, 1.), point(-1, 1.)],
+        vec![point(1, 20.), point(after, 1.), point(-1, 1.)],
         vec![point(1, 10.)],
         vec![point(1, 30.), point(2, 5.)],
       ),

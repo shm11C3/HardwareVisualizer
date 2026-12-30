@@ -674,7 +674,7 @@ fn gibibytes(size: &str) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
   use gpui::{TestAppContext, prelude::*};
   use hardviz_core::models::{GpuClocks, OptionalSensorProviderOutcomes, SensorSupport};
   use tokio::runtime::Builder;
@@ -780,7 +780,7 @@ mod tests {
     assert_eq!(kind("DDR5").as_deref(), Some("DDR5"));
   }
 
-  fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
+  pub fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
     GpuMetric {
       gpu_id: id.into(),
       gpu_name: id.into(),
@@ -794,7 +794,7 @@ mod tests {
     }
   }
 
-  fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
+  pub fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
     Arc::new(MetricsSnapshot {
       cpu_usage: 10.,
       memory_usage: 20.,

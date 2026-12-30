@@ -201,6 +201,9 @@ pub struct Backend {
   runtime: Handle,
   source: Source,
   analytics: Analytics,
+  /// What was read, for tests of when it is.
+  #[cfg(test)]
+  pub reads: std::sync::Mutex<Vec<&'static str>>,
 }
 
 #[derive(Clone)]
@@ -211,12 +214,14 @@ impl Global for SharedBackend {}
 /// Run `read` on the runtime against this machine, or `demo` when the app was
 /// started with generated data.
 macro_rules! fetch {
-  ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {
+  ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {{
+    #[cfg(test)]
+    $self.reads.lock().unwrap().push(stringify!($read));
     match &$self.source {
       Source::Machine($machine) => Fetch::new($self.runtime.spawn($read)),
       Source::Demo(_) => Fetch::new($self.runtime.spawn(async move { Ok($demo) })),
     }
-  };
+  }};
 }
 
 impl Backend {
@@ -229,6 +234,8 @@ impl Backend {
       runtime,
       source: Source::Demo(Arc::default()),
       analytics: Analytics::demo(),
+      #[cfg(test)]
+      reads: Default::default(),
     };
     (backend, receiver)
   }
@@ -255,6 +262,8 @@ impl Backend {
       runtime,
       source: Source::Machine(machine),
       analytics,
+      #[cfg(test)]
+      reads: Default::default(),
     };
     (backend, receiver)
   }

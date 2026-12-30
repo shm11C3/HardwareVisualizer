@@ -183,7 +183,67 @@ pub fn title(readings: &[(Metric, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
+  use gpui::{TestAppContext, prelude::*};
+  use hardviz_core::event_bus::EventBus;
+
   use super::*;
+  use crate::live::tests::{gpu, snapshot};
+
+  #[gpui::test]
+  fn nothing_is_shown_until_it_is_wanted_and_known(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_global(Settings::in_memory()));
+    cx.update(|cx| crate::view_state::ViewState::load(None, cx));
+    let live = cx.new(|cx| Live::new(EventBus::new().subscribe(), cx));
+    let shown = |cx: &mut TestAppContext| {
+      cx.update(|cx| {
+        let readings = readings(live.read(cx), cx)?;
+        Some(labelled(&readings, " | ", cx))
+      })
+    };
+    let enable = |values: &mut crate::settings::Values| {
+      values.language = Some(crate::i18n::Language::En);
+      values.tray_widget.enabled = true;
+      values.tray_widget.visible_metrics = vec![Metric::Gpu, Metric::Cpu];
+      values.tray_widget.metric_order = vec![Metric::Gpu, Metric::Cpu];
+    };
+    let latest = snapshot(vec![gpu("a", Some(20.)), gpu("b", Some(70.4))]);
+
+    live.update(cx, |live, _| live.latest = Some(latest.clone()));
+    assert_eq!(shown(cx), None);
+    cx.update(|cx| Settings::update(cx, enable));
+    let (gpu, cpu) = (Text::GpuUsage, Text::CpuUsage);
+    let [gpu, cpu] = [gpu, cpu].map(|text| text.in_language(crate::i18n::Language::En));
+    let expected = format!("{gpu}: 70% | {cpu}: 10%");
+    assert_eq!(shown(cx).as_deref(), Some(&*expected));
+    live.update(cx, |live, _| live.latest = None);
+    assert_eq!(shown(cx), None);
+  }
+
+  #[test]
+  fn the_hottest_gpu_is_shown() {
+    let with = |celsius| {
+      let mut gpu = gpu("a", None);
+      gpu.gpu_temperature = celsius;
+      gpu
+    };
+    let hottest = |gpus| value(Metric::GpuTemp, &snapshot(gpus));
+    assert_eq!(
+      hottest(vec![with(Some(61.)), with(Some(72.)), with(None)]),
+      Some(72.)
+    );
+    assert_eq!(hottest(vec![with(None)]), None);
+    assert_eq!(value(Metric::Gpu, &snapshot(Vec::new())), None);
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn the_menu_bar_names_each_reading() {
+    let readings = [
+      (Metric::Cpu, "10%".to_owned()),
+      (Metric::Gpu, "70%".to_owned()),
+    ];
+    assert_eq!(title(&readings), "CPU 10%  GPU 70%");
+  }
 
   fn saved(json: &str) -> WidgetSettings {
     serde_json::from_str(json).unwrap()

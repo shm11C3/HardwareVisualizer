@@ -245,6 +245,34 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_time_has_as_much_of_its_date_as_the_period_needs() {
+    let at = |day, hour| Local.with_ymd_and_hms(2026, 6, day, hour, 0, 0).unwrap();
+    let named = |start: DateTime<Local>, time: DateTime<Local>, end: DateTime<Local>| {
+      let range = Range {
+        start: start.with_timezone(&Utc),
+        end: end.with_timezone(&Utc),
+        bucket_ms: 60_000,
+      };
+      moment(time.timestamp_millis(), range, Language::En)
+    };
+    let short = at(10, 0)
+      .format(Language::En.short_date_pattern())
+      .to_string();
+    let long = at(10, 0).format(Language::En.date_pattern()).to_string();
+    assert_eq!(named(at(10, 1), at(10, 9), at(10, 20)), "09:00");
+    // Across midnight, and over some days.
+    assert_eq!(
+      named(at(9, 20), at(10, 9), at(10, 12)),
+      format!("{short} 09:00")
+    );
+    assert_eq!(
+      named(at(5, 0), at(10, 9), at(12, 0)),
+      format!("{short} 09:00")
+    );
+    assert_eq!(named(at(1, 0), at(10, 9), at(20, 0)), long);
+  }
+
+  #[test]
   fn a_bucket_names_the_time_it_covers() {
     let at = |hour, minute| {
       let time = Local.with_ymd_and_hms(2026, 6, 10, hour, minute, 0);
