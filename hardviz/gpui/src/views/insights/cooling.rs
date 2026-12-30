@@ -4,8 +4,8 @@ mod timeline;
 
 use chrono::NaiveDate;
 use gpui::{
-  AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Render,
-  Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
+  AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, IntoElement, ParentElement,
+  Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
@@ -23,7 +23,7 @@ use crate::{
   format,
   hardware_changes::HardwareChanges,
   i18n::{Text, language, message, t},
-  live::Loadable,
+  live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
   ui::{
@@ -36,6 +36,7 @@ use crate::{
 };
 
 pub struct CoolingView {
+  live: Entity<Live>,
   period: CoolingPeriod,
   cooling: Loadable<Cooling>,
   timeline: Loadable<Timeline>,
@@ -44,8 +45,9 @@ pub struct CoolingView {
 }
 
 impl CoolingView {
-  pub fn new(cx: &mut Context<Self>) -> Self {
+  pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
     Self {
+      live,
       period: ViewState::get(cx).cooling_period,
       cooling: Loadable::Loading,
       timeline: Loadable::Loading,

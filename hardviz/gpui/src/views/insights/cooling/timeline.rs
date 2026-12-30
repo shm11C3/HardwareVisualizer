@@ -1,14 +1,15 @@
-//! The temperature over the period.
+//! The temperature over the period, above what moves it.
 
 use chrono::NaiveDateTime;
 use gpui::{
   AnyElement, App, Context, Div, Hsla, IntoElement, ParentElement, Role, SharedString,
   Styled, div, prelude::*, px,
 };
+use hardviz_core::models::SensorSupport;
 
 use super::{CoolingView, mark_label, part_names};
 use crate::{
-  cooling_timeline::{Timeline, has_value},
+  cooling_timeline::{Load, Timeline, has_value},
   format,
   hardware_changes::HardwareChanges,
   i18n::{Text, language, t},
@@ -20,6 +21,14 @@ use crate::{
     parts::{card, heading, note, numeric, placeholder},
   },
 };
+
+const FAN_COLORS: [u32; 5] = [
+  metric::NETWORK,
+  metric::MOTHERBOARD,
+  metric::ANE,
+  metric::PACKAGE,
+  metric::MEMORY,
+];
 
 /// One chart, above the others on the same times.
 struct Row {
@@ -72,7 +81,7 @@ impl CoolingView {
       let text = if timeline.is_daily() {
         Text::CoolingNoDays
       } else {
-        Text::NoTemperatureInPeriod
+        Text::NothingRecorded
       };
       return card.child(div().h(px(120.)).child(placeholder(t(cx, text), cx)));
     }
@@ -97,6 +106,7 @@ impl CoolingView {
         self.chart(row, times, lines.clone(), hover, cx)
       })
       .collect();
+    let missing = missing(timeline, self.support(cx));
     card
       .when(timeline.temperature.is_empty(), |card| {
         card.child(note(t(cx, Text::NoTemperatureInPeriod), cx))
@@ -117,6 +127,7 @@ impl CoolingView {
           }))
           .children(charts),
       )
+      .children(missing.map(|text| note(t(cx, text), cx)))
   }
 
   fn chart(
@@ -182,6 +193,14 @@ impl CoolingView {
           .child(chart),
       )
       .into_any_element()
+  }
+
+  /// Whether this PC can read the power of the CPU and the fans.
+  fn support(&self, cx: &App) -> [SensorSupport; 2] {
+    let latest = self.live.read(cx).latest.as_ref();
+    latest.map_or([SensorSupport::Unknown; 2], |snapshot| {
+      [snapshot.cpu_power_support, snapshot.motherboard_fan_support]
+    })
   }
 }
 
@@ -253,6 +272,122 @@ fn rows(
   }
 
   let percent = |value: f32| format::percent(Some(value));
+  match &timeline.load {
+    Load::Usage(usage) if has_value(usage) => rows.push(Row {
+      id: "cooling-load",
+      title: Text::CpuLoad,
+      height: 100.,
+      axis: Axis::percent(),
+      series: vec![Series::line(color(metric::CPU), usage.clone()).area()],
+      legend: vec![entry(
+        Text::Average,
+        color(metric::CPU),
+        at(usage, &percent),
+      )],
+    }),
+    Load::Shares(shares) if shares.iter().any(Option::is_some) => {
+      let bands = [
+        (Text::Idle, metric::MOTHERBOARD),
+        (Text::LoadLow, metric::CPU),
+        (Text::LoadMiddle, metric::PACKAGE),
+        (Text::LoadHigh, metric::CRITICAL),
+      ];
+      let (series, legend) = bands
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, hue))| {
+          let hue = color(hue);
+          let share: Vec<_> = shares.iter().map(|day| Some((*day)?[index])).collect();
+          let edges = shares.iter().map(|day| {
+            let below: f32 = (*day)?[..index].iter().sum();
+            Some((below, below + (*day)?[index]))
+          });
+          let edges: Vec<_> = edges.collect();
+          let top = edges.iter().map(|edges| Some((*edges)?.1)).collect();
+          (
+            Series::line(hue, top).band(edges),
+            entry(name, hue, at(&share, &percent)),
+          )
+        })
+        .unzip();
+      rows.push(Row {
+        id: "cooling-load",
+        title: Text::CpuLoadShares,
+        height: 100.,
+        axis: Axis::percent(),
+        series,
+        legend,
+      });
+    }
+    Load::Usage(_) | Load::Shares(_) => {}
+  }
+
+  if !timeline.power.is_empty() {
+    let hue = color(metric::PACKAGE);
+    let power = &timeline.power;
+    let watts = |value: f32| format::watts(Some(value));
+    let maximum = round_up(power.maximum().unwrap_or_default(), 20.);
+    rows.push(Row {
+      id: "cooling-power",
+      title: Text::CpuPackagePower,
+      height: 100.,
+      axis: Axis::from_zero(maximum, |value| format!("{value:.0} W")),
+      series: vec![Series::line(hue, power.average.clone()).band(power.range.clone())],
+      legend: vec![
+        entry(Text::Average, hue, at(&power.average, &watts)),
+        entry(
+          Text::MinimumToMaximum,
+          hue.opacity(0.4),
+          between(&power.range, &watts),
+        ),
+      ],
+    });
+  }
+
+  if timeline.fans.iter().any(|fan| has_value(&fan.rpm)) {
+    let hues = FAN_COLORS.into_iter().cycle().map(color);
+    let fans = || timeline.fans.iter().zip(hues.clone());
+    let speeds = timeline.fans.iter().flat_map(|fan| &fan.rpm).flatten();
+    let maximum = speeds.copied().reduce(f32::max).unwrap_or_default();
+    rows.push(Row {
+      id: "cooling-fans",
+      title: Text::FanSpeeds,
+      height: 100.,
+      axis: Axis::from_zero(round_up(maximum, 1_000.), |value| format!("{value:.0}")),
+      series: fans()
+        .map(|(fan, hue)| Series::line(hue, fan.rpm.clone()))
+        .collect(),
+      legend: fans()
+        .map(|(fan, hue)| Entry {
+          name: fan.name.clone().into(),
+          hue,
+          value: at(&fan.rpm, &|rpm| format!("{rpm:.0} RPM")),
+        })
+        .collect(),
+    });
+  }
+
+  if has_value(&timeline.room) {
+    let hue = color(metric::GPU_MEMORY);
+    let room = convert(&timeline.room, unit);
+    let above = at(&timeline.above_room, &|value| {
+      format::temperature_difference(value, unit)
+    });
+    rows.push(Row {
+      id: "cooling-room",
+      title: Text::RoomTemperature,
+      height: 100.,
+      axis: Axis::around(room.iter().flatten().copied(), |value| {
+        format!("{value:.0}°")
+      }),
+      series: vec![Series::line(hue, room)],
+      legend: vec![
+        entry(Text::RoomTemperature, hue, at(&timeline.room, &degrees)),
+        entry(Text::CpuAboveRoom, color(metric::TEMPERATURE), above),
+      ],
+    });
+  }
+
   if timeline.is_daily() {
     let hue = Palette::get(cx).muted_foreground;
     rows.push(Row {
@@ -282,6 +417,38 @@ fn baselines(timeline: &Timeline, changes: &HardwareChanges) -> Vec<Option<f32>>
   timeline.times.iter().map(baseline).collect()
 }
 
+/// Why the power or the fans have no row.
+fn missing(timeline: &Timeline, [power, fans]: [SensorSupport; 2]) -> Option<Text> {
+  let state = |is_missing: bool, support| {
+    is_missing.then_some(support).filter(|support| {
+      // Without an answer from the hardware nothing is claimed.
+      *support != SensorSupport::Unknown
+    })
+  };
+  let has_fans = timeline.fans.iter().any(|fan| has_value(&fan.rpm));
+  let power = state(timeline.power.is_empty(), power);
+  let fans = state(!has_fans, fans);
+  match (power, fans) {
+    (Some(SensorSupport::Unsupported), Some(SensorSupport::Unsupported)) => {
+      Some(Text::PowerAndFansUnsupported)
+    }
+    (Some(SensorSupport::Supported), Some(SensorSupport::Supported)) => {
+      Some(Text::PowerAndFansNotRecorded)
+    }
+    (Some(SensorSupport::Unsupported), Some(_)) => {
+      Some(Text::PowerUnsupportedFansNotRecorded)
+    }
+    (Some(_), Some(SensorSupport::Unsupported)) => {
+      Some(Text::FansUnsupportedPowerNotRecorded)
+    }
+    (Some(SensorSupport::Unsupported), None) => Some(Text::PowerUnsupported),
+    (Some(_), None) => Some(Text::PowerNotRecorded),
+    (None, Some(SensorSupport::Unsupported)) => Some(Text::FansUnsupported),
+    (None, Some(_)) => Some(Text::FansNotRecorded),
+    (Some(_), Some(_)) | (None, None) => None,
+  }
+}
+
 fn converted(celsius: f32, unit: TemperatureUnit) -> f32 {
   format::temperature_value(celsius, unit)
 }
@@ -291,6 +458,11 @@ fn convert(values: &[Option<f32>], unit: TemperatureUnit) -> Vec<Option<f32>> {
   values
     .map(|value| value.map(|value| converted(value, unit)))
     .collect()
+}
+
+/// The next multiple of `step`, and at least one.
+fn round_up(value: f32, step: f32) -> f32 {
+  (value / step).ceil().max(1.) * step
 }
 
 fn moment(time: NaiveDateTime, timeline: &Timeline, cx: &App) -> String {
@@ -338,5 +510,28 @@ mod tests {
     let changed = timeline.position(last).unwrap();
     assert!(!has_value(&baselines[..=changed]));
     assert!(baselines[changed + 1..].iter().all(|b| *b == Some(40.2)));
+  }
+
+  #[test]
+  fn a_missing_sensor_is_explained_only_as_far_as_the_hardware_answers() {
+    use SensorSupport::{Supported, Unknown, Unsupported};
+
+    let mut timeline = demo::cooling_timeline(CoolingPeriod::default());
+    assert!(missing(&timeline, [Unsupported, Unsupported]).is_none());
+    timeline.power = Default::default();
+    let text = missing(&timeline, [Supported, Unsupported]);
+    assert!(matches!(text, Some(Text::PowerNotRecorded)));
+    timeline.fans.clear();
+    assert!(missing(&timeline, [Unknown, Unknown]).is_none());
+    let text = missing(&timeline, [Unknown, Unsupported]);
+    assert!(matches!(text, Some(Text::FansUnsupported)));
+    let text = missing(&timeline, [Unsupported, Unsupported]);
+    assert!(matches!(text, Some(Text::PowerAndFansUnsupported)));
+  }
+
+  #[test]
+  fn an_axis_ends_above_the_values() {
+    assert_eq!(round_up(0., 20.), 20.);
+    assert_eq!(round_up(61., 20.), 80.);
   }
 }

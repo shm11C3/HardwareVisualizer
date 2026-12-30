@@ -5,7 +5,8 @@ use std::path::Path;
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
-    ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn, GpuArchiveColumn,
+    AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
+    GpuArchiveColumn,
   },
   dispatch::{self, NativeOnly},
   native_database::{
@@ -24,7 +25,7 @@ use hardviz_persistence::{
 
 use super::Cooling;
 use crate::{
-  cooling_timeline::{CoolingPeriod, Timeline, local_time},
+  cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{
     Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
@@ -297,28 +298,11 @@ fn band(
   (average, minimum, maximum): (Series, Series, Series),
   divisor: f32,
 ) -> Band {
-  let buckets = range.buckets();
-  let index = |point: &ArchiveSeriesPoint| {
-    let index = (point.timestamp - buckets[0]) / range.bucket_ms;
-    usize::try_from(index)
-      .ok()
-      .filter(|index| *index < buckets.len())
-  };
-  let mut minutes = vec![0; buckets.len()];
-  for point in &average {
-    if let Some(index) = index(point) {
-      minutes[index] = point.value_count;
-    }
-  }
-  let place = |series: Series| {
-    let mut values = vec![None; buckets.len()];
-    for point in series {
-      if let Some(index) = index(&point) {
-        values[index] = point.value.map(|value| value as f32 / divisor);
-      }
-    }
-    values
-  };
+  let minutes = average
+    .iter()
+    .map(|point| (point.timestamp, point.value_count));
+  let minutes = on_grid(range, 0, minutes);
+  let place = |series| place(range, series, divisor);
   Band {
     average: place(average),
     range: place(minimum)
@@ -328,6 +312,30 @@ fn band(
       .collect(),
     minutes,
   }
+}
+
+/// Puts what was recorded on the bucket grid.
+fn on_grid<T: Clone>(
+  range: Range,
+  empty: T,
+  points: impl Iterator<Item = (i64, T)>,
+) -> Vec<T> {
+  let mut values = vec![empty; range.buckets().len()];
+  for (timestamp, value) in points {
+    let index = (timestamp - range.bucket_start(0)) / range.bucket_ms;
+    if let Some(slot) = usize::try_from(index).ok().and_then(|i| values.get_mut(i)) {
+      *slot = value;
+    }
+  }
+  values
+}
+
+fn place(range: Range, series: Series, divisor: f32) -> Vec<Option<f32>> {
+  let points = series.into_iter().map(|point| {
+    let value = point.value.map(|value| value as f32 / divisor);
+    (point.timestamp, value)
+  });
+  on_grid(range, None, points)
 }
 
 async fn processes(range: Range) -> Result<Vec<ProcessHistoryRow>, String> {
@@ -405,12 +413,16 @@ pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String>
 }
 
 async fn daily_timeline(days: u32) -> Result<Timeline, String> {
-  use hardviz_persistence::cooling_trend;
+  use hardviz_persistence::{cooling_fan_trend, cooling_trend};
 
-  let (summaries, changes) = tokio::try_join!(
+  let (summaries, fans, changes) = tokio::try_join!(
     async {
       let days = cooling_trend::load_cooling_trend(days).await;
       days.map_err(|e| e.to_string())
+    },
+    async {
+      let fans = cooling_fan_trend::load_cooling_fan_trend(days).await;
+      fans.map_err(|e| e.to_string())
     },
     async { hardware_change::list().await.map_err(|e| e.to_string()) },
   )?;
@@ -422,20 +434,65 @@ async fn daily_timeline(days: u32) -> Result<Timeline, String> {
   } else {
     today.pred_opt().unwrap_or(today)
   };
-  Ok(Timeline::daily(&summaries, days, last))
+  Ok(Timeline::daily(&summaries, &fans.series, days, last))
 }
 
 async fn recent_timeline(range: Range) -> Result<Timeline, String> {
   use DataArchiveColumn as Column;
 
-  let columns = [
-    Column::CpuTemperatureAvg,
-    Column::CpuTemperatureMin,
-    Column::CpuTemperatureMax,
-  ];
+  let (start, end, width) = (&range.start, &range.end, range.bucket_ms);
+  let grid = ArchiveBucketTimestamp::Start;
+  let (temperature, usage, power, fans, room) = tokio::try_join!(
+    data_band(
+      range,
+      [
+        Column::CpuTemperatureAvg,
+        Column::CpuTemperatureMin,
+        Column::CpuTemperatureMax
+      ]
+    ),
+    data_band(range, [Column::CpuAvg, Column::CpuMin, Column::CpuMax]),
+    data_band(
+      range,
+      [
+        Column::CpuPowerAvg,
+        Column::CpuPowerMin,
+        Column::CpuPowerMax
+      ]
+    ),
+    async {
+      dispatch::fan_archive::select_fan_archive_series(start, end, width, grid)
+        .await
+        .map_err(|e| e.to_string())
+    },
+    async {
+      dispatch::ambient_archive::select_ambient_archive_series(start, end, width, grid)
+        .await
+        .map_err(|e| e.to_string())
+    },
+  )?;
+  let read_room = |value: fn(&AmbientArchiveBucket) -> Option<f64>| {
+    let points = room.buckets.iter();
+    let points = points.map(|bucket| {
+      let value = value(bucket).map(|value| value as f32);
+      (bucket.timestamp, value)
+    });
+    on_grid(range, None, points)
+  };
   Ok(Timeline {
     times: range.buckets().into_iter().map(local_time).collect(),
-    temperature: data_band(range, columns).await?,
+    temperature,
+    load: Load::Usage(usage.average),
+    power,
+    fans: fans
+      .into_iter()
+      .map(|fan| Fan {
+        name: fan.source,
+        rpm: place(range, fan.points, 1.),
+      })
+      .collect(),
+    room: read_room(|bucket| bucket.ambient_avg),
+    above_room: read_room(|bucket| bucket.delta_avg),
     ..Timeline::default()
   })
 }

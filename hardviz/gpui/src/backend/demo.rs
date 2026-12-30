@@ -44,7 +44,7 @@ use super::{
   Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors, StorageHealth,
 };
 use crate::{
-  cooling_timeline::{CoolingPeriod, Timeline, local_time},
+  cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
   history::{
     Band, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range, Selection,
@@ -707,8 +707,32 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
     ..Band::default()
   };
   let daily = |values: Vec<Option<f32>>| if is_daily { values } else { Vec::new() };
+  let recent = |values: Vec<Option<f32>>| if is_daily { Vec::new() } else { values };
+  let shares = |age: f32| {
+    let high = 8. + wave(age * 3., 1.) * 6.;
+    let middle = 17. + wave(age * 5., 3.) * 8.;
+    [100. - high - middle - 22., 22., middle, high]
+  };
   Timeline {
     temperature: band(&|age| 40. + load(age) * 0.24 + warm(age), 10., 24.),
+    load: if is_daily {
+      Load::Shares(recorded.iter().map(|age| age.map(shares)).collect())
+    } else {
+      Load::Usage(read(&load))
+    },
+    power: band(&|age| 28. + load(age) * 0.9, 14., 45.),
+    fans: vec![
+      Fan {
+        name: "CPU Fan".into(),
+        rpm: read(&|age| 700. + load(age) * 9.),
+      },
+      Fan {
+        name: "Chassis Fan 1".into(),
+        rpm: read(&|age| 620. + load(age) * 3.),
+      },
+    ],
+    room: recent(read(&|age| 22.5 + wave(age * 24., 4.) * 1.8)),
+    above_room: recent(read(&|age| 17.5 + load(age) * 0.24 + warm(age))),
     idle: daily(read(&|age| 39.5 + warm(age))),
     coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
     times,
