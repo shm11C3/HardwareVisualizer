@@ -133,6 +133,20 @@ async fn an_upgrade_keeps_the_history_from_before_it() {
   let result = upgrade_with_backup(&paths, &label("2026-12-04T00:00:00Z"));
   assert_eq!(result.unwrap(), upgraded);
   assert!(data.path().join(kept("20261203T180000")).is_file());
+
+  // --- An upgrade that fails after its commit leaves the way back. ---
+  make_older(5);
+  let without_marker = AuthorityPaths {
+    marker: data.path().join("missing").join("marker.json"),
+    ..paths.clone()
+  };
+  assert!(upgrade_with_backup(&without_marker, &label("2026-12-05T00:00:00Z")).is_err());
+  let versions = [
+    paths.native_database,
+    data.path().join(kept("20261205T000000")),
+  ]
+  .map(|file| version_and_rows(&file).0);
+  assert_eq!(versions, [NATIVE_SCHEMA_VERSION, step.from]);
 }
 
 #[tokio::test]

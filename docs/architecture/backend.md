@@ -666,7 +666,8 @@ Before a schema upgrade at startup, `upgrade_with_backup` keeps the database as 
 Backup beside it (`*-before-upgrade-*.duckdb`), because an older version cannot open
 the upgraded one. Nothing has the database open then, so this is a file copy. The
 newest one replaces the one before. When it cannot be made, the upgrade goes on, and
-after an upgrade that fails the new one is removed again.
+after an upgrade that leaves the history as it was the new one is removed again. An
+upgrade that fails after its commit keeps both.
 
 A restore first copies the backup, brings the copy to the current schema and
 reads every value in it, so a damaged, foreign or newer file changes nothing. Then

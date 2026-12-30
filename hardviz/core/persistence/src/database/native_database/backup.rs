@@ -34,7 +34,7 @@ use super::selection::{
 };
 use super::stored_text::datetime;
 use super::upgrade::{
-  NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, apply_upgrade,
+  NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, apply_upgrade, needs_upgrade,
   upgrade_selected_native_database, upgrade_selected_native_database_after,
 };
 use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
@@ -306,10 +306,13 @@ pub(crate) fn upgrade_with_backup(
   if let Some(kept) = kept {
     let removed = if upgraded.is_ok() {
       remove_others(live, &kept)
-    } else {
+    } else if needs_upgrade(paths, &get_native_schema()) {
       // The history is as it was, and each start tries again. The older backup may be
       // the one that is not damaged.
       fs::remove_file(&kept)
+    } else {
+      // The failure came after the commit, or the version is unknown.
+      Ok(())
     };
     if let Err(error) = removed {
       log_warn!(

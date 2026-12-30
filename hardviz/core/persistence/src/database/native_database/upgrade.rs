@@ -66,8 +66,8 @@ use super::schema::{
 use super::selection::{
   AuthorityFacts, AuthorityMarker, AuthorityPaths, AuthorityRecovery, AuthorityState,
   MARKER_VERSION, NativeMetadataFacts, NativeState, file_name_of, inspect_authority,
-  observe_authority_under, read_metadata_row, selection_spill, sync_file,
-  write_marker_atomically,
+  observe_authority, observe_authority_under, read_metadata_row, selection_spill,
+  sync_file, write_marker_atomically,
 };
 
 /// What [`upgrade_selected_native_database`] did.
@@ -130,6 +130,15 @@ pub(super) fn upgrade_selected_native_database_after(
   before: impl FnOnce(&OpenClaim),
 ) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
   upgrade(paths, schema, before).0
+}
+
+/// Whether the history is still at an older version, for after an upgrade that
+/// failed: it can also fail once its commit is done. `false` when it cannot be told.
+pub(super) fn needs_upgrade(
+  paths: &AuthorityPaths,
+  schema: &NativeSchemaDefinition,
+) -> bool {
+  plan_upgrade(&observe_authority(paths, schema.version), schema).is_some()
 }
 
 /// [`upgrade_selected_native_database`] paired with the [`AuthorityFacts`]
