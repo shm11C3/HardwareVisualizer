@@ -630,6 +630,15 @@ fn injected_checkpoint_error() -> duckdb::Error {
   )
 }
 
+/// Whether [`NativeDatabase::open`] would work, or is refused only because the file
+/// is open in this process already.
+pub(super) fn opens(path: &Path, expected_version: u32) -> bool {
+  match OpenClaim::acquire(path) {
+    Ok(claim) => open_connections(&claim, path, expected_version).is_ok(),
+    Err(_) => true,
+  }
+}
+
 fn open_connections(
   claim: &OpenClaim,
   path: &Path,
