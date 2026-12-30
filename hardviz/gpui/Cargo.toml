@@ -58,6 +58,8 @@ windows-registry = "0.6.1"
 zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
+# Windows without a display, for the tests that use the screens.
+gpui = { version = "=0.3.0", features = ["test-support"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3.27.0"
 
