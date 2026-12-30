@@ -361,9 +361,14 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
       .description()
       .contains("activities")
   );
+  app.get("Label", "Generic runtime: may combine several programs");
   let rows = app.names("Row").len();
   app.activate("Row", &latest[0]);
   assert!(app.names("Row").len() > rows);
+  let texts = app.names("Label");
+  let has = |start: &str| texts.iter().any(|text| text.starts_with(start));
+  assert!(has("Active at the same time: "), "{texts:?}");
+  assert!(has("GPU usage was not recorded"), "{texts:?}");
   app.activate("Row", &latest[0]);
   assert_eq!(
     app.get("ColumnHeader", "Last active").description(),
@@ -397,9 +402,9 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.get("Image", "Room temperature");
 
-  app.get("Row", "Idle: +17.6°C, +18.7°C, +1.1°C");
+  app.get("Row", "Idle (< 10%): +17.6°C, +18.7°C, +1.1°C");
   app.activate("Tab", "CPU Temperature");
-  app.get("Row", "Idle: 40.2 °C, 41.7 °C, +1.5°C");
+  app.get("Row", "Idle (< 10%): 40.2 °C, 41.7 °C, +1.5°C");
   assert_eq!(
     app.find(
       "Image",
