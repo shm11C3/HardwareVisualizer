@@ -118,6 +118,10 @@ pub fn duration(seconds: i64) -> String {
   }
 }
 
+pub fn watts(value: Option<f32>) -> String {
+  value.map_or_else(|| MISSING.to_owned(), |watts| format!("{watts:.1} W"))
+}
+
 /// Drop the vendor words from an adapter name, as the existing GPU pills do.
 pub fn short_gpu_name(name: &str) -> &str {
   [
