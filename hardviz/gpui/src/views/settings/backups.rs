@@ -1,0 +1,346 @@
+//! Saving the history and the settings to a file, and going back to one.
+
+use std::path::PathBuf;
+
+use chrono::{DateTime, Days, Local, Utc};
+use gpui::{
+  App, Context, IntoElement, ParentElement, PathPromptOptions, Render, SharedString,
+  Styled, WeakEntity, Window, div, px,
+};
+use gpui_component::{
+  Disableable, WindowExt,
+  button::{Button, ButtonVariants},
+  dialog::DialogFooter,
+};
+use hardviz_persistence::backup::BackupContents;
+
+use super::row;
+use crate::{
+  backend::{Backend, UnusableBackup},
+  backup::{self, RestoreFailure},
+  format,
+  i18n::{Text, language, message, t},
+  settings::Settings,
+  theme::Palette,
+  ui::label::label,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+  BackingUp,
+  Reading,
+  Restoring,
+}
+
+impl Work {
+  fn label(self) -> Text {
+    match self {
+      Self::BackingUp => Text::BackingUp,
+      Self::Reading => Text::ReadingBackup,
+      Self::Restoring => Text::Restoring,
+    }
+  }
+}
+
+enum Outcome {
+  Saved(PathBuf),
+  Failed(SharedString),
+}
+
+#[derive(Default)]
+pub struct BackupSettings {
+  /// One at a time, because each needs the whole history.
+  work: Option<Work>,
+  outcome: Option<Outcome>,
+}
+
+impl BackupSettings {
+  fn begin(&mut self, work: Work, cx: &mut Context<Self>) {
+    self.work = Some(work);
+    self.outcome = None;
+    cx.notify();
+  }
+
+  fn end(&mut self, outcome: Option<Outcome>, cx: &mut Context<Self>) {
+    self.work = None;
+    self.outcome = outcome;
+    cx.notify();
+  }
+
+  fn fail(&mut self, text: Text, cx: &mut Context<Self>) {
+    self.end(Some(Outcome::Failed(t(cx, text).into())), cx);
+  }
+
+  fn back_up(&mut self, cx: &mut Context<Self>) {
+    let folder = std::env::home_dir().unwrap_or_default();
+    let name = format!(
+      "HardwareVisualizer-{}.hvbackup",
+      Local::now().format("%Y-%m-%d")
+    );
+    let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+    // Goes on when the window is closed to the tray.
+    cx.spawn(async move |view, cx| {
+      let file = match chosen.await {
+        Ok(Ok(Some(file))) => file,
+        Ok(Err(error)) => {
+          tracing::error!(%error, "could not ask for a file");
+          let _ = view.update(cx, |view, cx| view.fail(Text::BackupFailed, cx));
+          return;
+        }
+        // Cancelled.
+        Ok(Ok(None)) | Err(_) => return,
+      };
+      let making = cx.update(|cx| {
+        let _ = view.update(cx, |view, cx| view.begin(Work::BackingUp, cx));
+        Backend::get(cx).back_up(backup::current_label(cx), file.clone())
+      });
+      let made = making.settle().await;
+      let _ = view.update(cx, |view, cx| match made {
+        Ok(()) => view.end(Some(Outcome::Saved(file)), cx),
+        Err(error) => {
+          tracing::error!(%error, "could not make a backup");
+          view.fail(Text::BackupFailed, cx);
+        }
+      });
+    })
+    .detach();
+  }
+
+  fn choose(&mut self, window: &Window, cx: &mut Context<Self>) {
+    let chosen = cx.prompt_for_paths(PathPromptOptions {
+      files: true,
+      directories: false,
+      multiple: false,
+      prompt: Some(t(cx, Text::Restore).into()),
+    });
+    cx.spawn_in(window, async move |view, cx| {
+      let file = match chosen.await {
+        Ok(Ok(Some(files))) => files.into_iter().next(),
+        Ok(Err(error)) => {
+          tracing::error!(%error, "could not ask for a file");
+          let _ = view.update(cx, |view, cx| view.fail(Text::RestoreFailed, cx));
+          return;
+        }
+        // Cancelled.
+        Ok(Ok(None)) | Err(_) => None,
+      };
+      if let Some(file) = file {
+        let _ = view.update_in(cx, |view, window, cx| view.open(file, window, cx));
+      }
+    })
+    .detach();
+  }
+
+  /// Shows what is in `file` before anything is replaced.
+  fn open(&mut self, file: PathBuf, window: &Window, cx: &mut Context<Self>) {
+    self.begin(Work::Reading, cx);
+    let reading = Backend::get(cx).read_backup(file.clone());
+    cx.spawn_in(window, async move |view, cx| {
+      let read = reading.settle().await.unwrap_or_else(|error| {
+        tracing::error!(%error, "could not read a backup");
+        Err(UnusableBackup::Unreadable)
+      });
+      let _ = view.update_in(cx, |view, window, cx| match read {
+        Ok(contents) => {
+          view.end(None, cx);
+          confirm(cx.weak_entity(), file, &contents, window, cx);
+        }
+        Err(UnusableBackup::Newer(version)) => {
+          let text = message::backup_newer(cx, version);
+          view.end(Some(Outcome::Failed(text.into())), cx);
+        }
+        Err(UnusableBackup::Unreadable) => view.fail(Text::BackupUnusable, cx),
+      });
+    })
+    .detach();
+  }
+
+  fn restore(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+    self.begin(Work::Restoring, cx);
+    // Has to reach the restart without this view.
+    cx.spawn(async move |view, cx| {
+      let failure = match backup::restore(file, cx).await {
+        Ok(()) => return,
+        Err(RestoreFailure::History) => Text::RestoreFailed,
+        Err(RestoreFailure::Settings) => Text::RestoredWithoutSettings,
+      };
+      let _ = view.update(cx, |view, cx| view.fail(failure, cx));
+    })
+    .detach();
+  }
+}
+
+/// What a restore of this backup does, in the words of the dialog.
+fn consequences(contents: &BackupContents, now: DateTime<Utc>, cx: &App) -> String {
+  let date = |at: DateTime<Utc>| {
+    let at = at.with_timezone(&Local);
+    at.format(language(cx).date_pattern()).to_string()
+  };
+  let made = &contents.label;
+  let size = format::file_size(contents.bytes);
+  let mut parts = vec![message::restore_made_by(
+    cx,
+    date(made.created_at),
+    &made.app_version,
+    size,
+  )];
+  parts.push(match &contents.recorded {
+    Some(period) => message::restore_recorded(cx, date(period.first), date(period.last)),
+    None => t(cx, Text::RestoreEmpty).to_owned(),
+  });
+  parts.push(t(cx, Text::RestoreConsequence).to_owned());
+  let days = if made.settings.is_empty() {
+    // The current settings stay.
+    backup::retention(&backup::current_label(cx).settings)
+  } else {
+    backup::retention(&made.settings)
+  };
+  // The first thing the app does after the restart.
+  let deletes_before = days
+    .and_then(|days| now.checked_sub_days(Days::new(days.into())))
+    .filter(|kept| contents.recorded.is_some_and(|period| period.first < *kept));
+  if let Some(kept) = deletes_before {
+    parts.push(message::restore_deletes(cx, date(kept)));
+  }
+  parts.join("\n\n")
+}
+
+fn confirm(
+  view: WeakEntity<BackupSettings>,
+  file: PathBuf,
+  contents: &BackupContents,
+  window: &mut Window,
+  cx: &mut App,
+) {
+  let consequences = consequences(contents, Utc::now(), cx);
+  window.open_alert_dialog(cx, move |dialog, _, cx| {
+    let (view, file) = (view.clone(), file.clone());
+    dialog
+      .title(t(cx, Text::RestoreConfirm))
+      .description(consequences.clone())
+      .footer(
+        DialogFooter::new()
+          .child(
+            Button::new("keep-history")
+              .outline()
+              .label(t(cx, Text::Cancel))
+              .on_click(|_, window, cx| window.close_dialog(cx)),
+          )
+          .child(
+            Button::new("restore-now")
+              .danger()
+              .label(t(cx, Text::RestoreAndRestart))
+              .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                let file = file.clone();
+                let _ = view.update(cx, |view, cx| view.restore(file, cx));
+              }),
+          ),
+      )
+  });
+}
+
+impl Render for BackupSettings {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let backend = Backend::get(cx);
+    let has_archive = backend.has_archive();
+    // A settings file that cannot be read is never written, so its values would not
+    // fit the restored history.
+    let has_settings = backend.is_demo() || Settings::get(cx).file().is_some();
+    let is_busy = self.work.is_some();
+    let buttons = div()
+      .flex()
+      .flex_wrap()
+      .gap_3()
+      .child(
+        Button::new("restore-backup")
+          .outline()
+          .label(t(cx, Text::Restore))
+          .disabled(is_busy || !has_archive || !has_settings)
+          .on_click(cx.listener(|view, _, window, cx| view.choose(window, cx))),
+      )
+      .child(
+        Button::new("back-up-now")
+          .outline()
+          .label(t(cx, Text::BackUpNow))
+          .disabled(is_busy || !has_archive)
+          .on_click(cx.listener(|view, _, _, cx| view.back_up(cx))),
+      );
+    let (text, has_failed) = match (&self.work, &self.outcome) {
+      (Some(work), _) => (Some(t(cx, work.label()).into()), false),
+      (None, Some(Outcome::Saved(file))) => {
+        let text = message::backed_up(cx, file.display());
+        (Some(SharedString::from(text)), false)
+      }
+      (None, Some(Outcome::Failed(text))) => (Some(text.clone()), true),
+      (None, None) if !has_archive => {
+        (Some(t(cx, Text::ArchiveUnavailable).into()), true)
+      }
+      (None, None) => (None, false),
+    };
+    let palette = Palette::get(cx);
+    let color = if has_failed {
+      palette.danger
+    } else {
+      palette.muted_foreground
+    };
+    row(Text::Backup, Some(Text::BackupHint), buttons, cx).children(text.map(|text| {
+      div()
+        .w_full()
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(color)
+        .child(label(text))
+    }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use chrono::TimeDelta;
+  use gpui::TestAppContext;
+  use hardviz_persistence::backup::{BackupLabel, RecordedPeriod};
+  use serde_json::json;
+
+  use super::*;
+  use crate::view_state::ViewState;
+
+  #[gpui::test]
+  fn a_restore_warns_of_the_records_that_the_retention_deletes(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    let days = |days: u32| json!({ "hardwareArchive": { "retentionDays": days } });
+    std::fs::write(&file, days(30).to_string()).unwrap();
+    let now = Utc::now();
+    let contents = |days_recorded, settings| BackupContents {
+      label: BackupLabel {
+        app_version: "2.0.0".into(),
+        created_at: now,
+        settings: serde_json::from_value(settings).unwrap(),
+        panels: None,
+      },
+      bytes: 1,
+      recorded: Some(RecordedPeriod {
+        first: now - TimeDelta::days(days_recorded),
+        last: now,
+      }),
+    };
+    cx.update(|cx| {
+      cx.set_global(Settings::load(file));
+      ViewState::load(None, cx);
+      let warns =
+        |contents| consequences(&contents, now, cx).contains("retention period in this");
+      assert!(warns(contents(91, days(90))));
+      assert!(!warns(contents(89, days(90))));
+      // Without settings in the backup, the 30 days of the current ones go on.
+      assert!(warns(contents(31, json!({}))));
+      assert!(!warns(contents(29, json!({}))));
+      let empty = BackupContents {
+        recorded: None,
+        ..contents(91, days(90))
+      };
+      let text = consequences(&empty, now, cx);
+      assert!(text.contains("no recorded history") && !text.contains("deleted"));
+    });
+  }
+}

@@ -58,6 +58,11 @@ history, and the installed app can no longer open it. The history from before st
 `hv-database-before-upgrade-<time>.duckdb`, a backup that a restore can read. Only the newest one is kept.
 Without enough free space the history is upgraded without that backup, so copy it yourself first.
 
+Settings > History makes a backup and restores one. A restore replaces the history and most of the
+settings, starts the app again, and keeps the history from before as
+`hv-database-before-restore-<time>.duckdb`. With `--demo` nothing is written or read, but the app does
+start again.
+
 `--data-dir <path>` uses another folder and starts beside the installed app. To try a build on a copy
 of real history, close the installed app and copy `hv-database.duckdb`, `hv-database.duckdb.wal` if
 there is one, `hv-database.authority.json` and `settings.json` into a new folder. Without

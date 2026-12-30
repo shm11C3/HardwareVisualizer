@@ -37,9 +37,12 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
-  backup::BackupLabel,
+  backup::{self, BackupContents, BackupError, BackupLabel},
   cleanup_old_data,
-  database::{db, dispatch},
+  database::{
+    db,
+    dispatch::{self, NativeOnly},
+  },
   hardware_change::HardwareChangeRejection,
   local_storage_health_date_string,
   process_usage::AppProcessUsage,
@@ -50,7 +53,7 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageCheck, StorageHealth, Unread,
+  StorageCheck, StorageHealth, Unread, UnusableBackup,
   database::{self, HistoryProblem, SetAside},
   old_copy::{self, OldCopy},
 };
@@ -578,6 +581,50 @@ impl Machine {
     }
   }
 
+  pub fn back_up(
+    &self,
+    label: BackupLabel,
+    destination: PathBuf,
+  ) -> impl Future<Output = Result<(), String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let made = backup::create_backup(label, &destination).await;
+      native(made.map_err(|e| e.to_string())?)
+    }
+  }
+
+  pub fn read_backup(
+    &self,
+    file: PathBuf,
+  ) -> impl Future<Output = Result<Result<BackupContents, UnusableBackup>, String>> + use<>
+  {
+    async move {
+      Ok(backup::read_backup(&file).await.map_err(|error| {
+        tracing::warn!(%error, "a file that cannot be restored");
+        match error {
+          BackupError::NewerVersion { app_version } => UnusableBackup::Newer(app_version),
+          _ => UnusableBackup::Unreadable,
+        }
+      }))
+    }
+  }
+
+  pub fn restore_backup(
+    &self,
+    file: PathBuf,
+    current: BackupLabel,
+  ) -> impl Future<Output = Result<BackupLabel, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let restored = backup::restore_backup(&file, current).await;
+      let restored = native(restored.map_err(|e| e.to_string())?)?;
+      tracing::info!(previous = %restored.previous.display(), "restored a backup");
+      Ok(restored.contents.label)
+    }
+  }
+
   pub fn old_copy(
     &self,
   ) -> impl Future<Output = Result<Option<OldCopy>, String>> + use<> {
@@ -603,6 +650,14 @@ impl Machine {
     } else {
       Err("the history database is not open".into())
     }
+  }
+}
+
+/// This app opens nothing but a native database.
+fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
+  match answer {
+    NativeOnly::Available(answer) => Ok(answer),
+    NativeOnly::NeedsNativeDatabase => Err("the history is not a native one".into()),
   }
 }
 
