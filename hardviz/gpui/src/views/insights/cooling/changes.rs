@@ -11,7 +11,6 @@ use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
   cooling_band_comparison::COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
   cooling_covariate_comparison::COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES,
-  cooling_rollup::CpuLoadBand,
   hardware_change::{HardwareChange, HardwareChangePart},
   hardware_change_comparison::{
     ChangeAmbientReading, ChangeBandDeltaComparison, ChangeBandMetricComparison,
@@ -21,7 +20,9 @@ use hardviz_persistence::{
   },
 };
 
-use super::{CoolingView, comparison::load_name, dates, day, open_change, part_names};
+use super::{
+  CoolingView, LOADS, comparison::load_name, dates, day, open_change, part_names,
+};
 use crate::{
   backend::Cooling,
   format,
@@ -118,6 +119,7 @@ impl CoolingView {
               .on_click(open_change(changes, None, cx)),
           ),
       )
+      .children(self.configurations(cooling, cx))
       .when(rows.is_empty(), |card| {
         card.child(note(t(cx, Text::HardwareChangesNone), cx))
       })
@@ -556,21 +558,16 @@ fn cell(
 
 fn table(readings: &[Reading], cx: &App) -> Div {
   let palette = Palette::get(cx);
-  let loads = [
-    CpuLoadBand::Idle,
-    CpuLoadBand::Low,
-    CpuLoadBand::Mid,
-    CpuLoadBand::High,
-  ];
-  let loads = loads.map(load_name);
+  let loads = LOADS.map(load_name);
   let column = || div().flex_1().min_w(px(CELL_WIDTH)).text_right();
   let header =
     div()
       .flex()
+      .items_end()
       .py_1()
       .child(note(t(cx, Text::CpuLoad), cx).flex_none().w(px(NAME_WIDTH)))
       .children(loads.map(|(name, usage)| {
-        column().child(note(format!("{} {usage}", t(cx, name)), cx))
+        column().child(note(t(cx, name), cx)).child(note(usage, cx))
       }));
   let rows = readings.iter().map(|reading| {
     let spoken = reading.cells.iter().zip(loads).map(|(cell, (load, _))| {

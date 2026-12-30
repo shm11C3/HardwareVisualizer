@@ -2,6 +2,7 @@
 
 mod changes;
 mod comparison;
+mod configurations;
 mod covariates;
 mod timeline;
 
@@ -13,6 +14,7 @@ use gpui::{
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
+  cooling_rollup::CpuLoadBand,
   cooling_verdict::{Level, Reading},
   hardware_change::HardwareChange,
 };
@@ -40,6 +42,14 @@ use crate::{
   view_state::ViewState,
 };
 
+/// In the order the Core lists them.
+const LOADS: [CpuLoadBand; 4] = [
+  CpuLoadBand::Idle,
+  CpuLoadBand::Low,
+  CpuLoadBand::Mid,
+  CpuLoadBand::High,
+];
+
 pub struct CoolingView {
   live: Entity<Live>,
   period: CoolingPeriod,
@@ -49,6 +59,10 @@ pub struct CoolingView {
   above_room: Option<bool>,
   open_change: OpenChange,
   change_scroll: ScrollHandle,
+  /// Compares the configurations by the difference to the room.
+  configurations_above_room: bool,
+  configurations_scroll: ScrollHandle,
+  factors_scroll: ScrollHandle,
   hover: Option<usize>,
   reading: Option<Task<()>>,
 }
@@ -63,6 +77,9 @@ impl CoolingView {
       above_room: None,
       open_change: OpenChange::default(),
       change_scroll: ScrollHandle::new(),
+      configurations_above_room: false,
+      configurations_scroll: ScrollHandle::new(),
+      factors_scroll: ScrollHandle::new(),
       hover: None,
       reading: None,
     }

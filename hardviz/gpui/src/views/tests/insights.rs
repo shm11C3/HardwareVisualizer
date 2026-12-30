@@ -473,6 +473,36 @@ fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn every_configuration_shows_its_usual_temperature(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.get("Table", "Typical temperature at each load");
+  let starts = |app: &mut Interface| -> Vec<String> {
+    let rows = app.names("Row").into_iter();
+    let rows = rows.filter(|name| name.contains(" recorded day"));
+    rows
+      .map(|name| name.split(',').next().unwrap().to_owned())
+      .collect()
+  };
+  let names = ["CPU cooler", "Fans", "Before the first change"];
+  assert_eq!(starts(&mut app), names);
+  let has = |app: &mut Interface, text: &str| {
+    let rows = app.names("Row").into_iter();
+    rows.filter(|name| name.contains(text)).count()
+  };
+  assert_eq!(has(&mut app, "Thermal paste, Now, since "), 1);
+  assert_eq!(has(&mut app, "Idle 40.7 °C (412h 00m)"), 1);
+  assert_eq!(has(&mut app, "High — (22m recorded)"), 2);
+
+  // The loads above have tabs of the same names.
+  app.focus("Button", "Record hardware change");
+  app.press("tab right enter");
+  assert_eq!(has(&mut app, "Idle 17.8 °C (412h 00m)"), 1);
+  assert_eq!(has(&mut app, "No readings from this room sensor"), 1);
+}
+
+#[gpui::test]
 fn a_hardware_change_shows_what_it_did(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
