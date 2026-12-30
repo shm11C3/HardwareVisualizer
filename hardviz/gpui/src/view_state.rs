@@ -26,6 +26,9 @@ use crate::{
 pub struct ViewState {
   #[serde(rename = "display", deserialize_with = "or_default")]
   pub screen: Screen,
+  /// The cards of the Dashboard of 1.x, and `title` unless the titles are hidden.
+  #[serde(rename = "dashboardVisibleItems", deserialize_with = "or_default")]
+  dashboard_items: Option<Vec<String>>,
   #[serde(rename = "sideMenuOpen", deserialize_with = "or_default")]
   pub menu_open: bool,
   /// Core's id of the GPU the live screen shows.
@@ -189,6 +192,13 @@ impl ViewState {
     }
   }
 
+  /// 1.x has the switch on its Dashboard. It also hides the titles of Performance and
+  /// System Specifications.
+  pub fn hid_titles_in_1_x(&self) -> bool {
+    let items = self.dashboard_items.as_ref();
+    items.is_some_and(|items| !items.iter().any(|item| item == "title"))
+  }
+
   pub fn set_mini(&mut self, is_mini: bool) {
     self.is_mini = is_mini;
     if is_mini {
@@ -312,6 +322,20 @@ mod tests {
     state.folded_sensors = Some(Vec::new());
     assert!(state.panels().is_visible(Panel::Usage));
     assert_eq!(state.folded_sensors(), []);
+  }
+
+  #[test]
+  fn the_titles_are_hidden_when_they_were_in_1_x() {
+    let hid_titles = |saved| {
+      let state: ViewState = serde_json::from_value(saved).unwrap();
+      state.hid_titles_in_1_x()
+    };
+    assert!(!hid_titles(json!({})));
+    let shown = json!({ "dashboardVisibleItems": ["cpu", "title"] });
+    assert!(!hid_titles(shown));
+    assert!(hid_titles(
+      json!({ "dashboardVisibleItems": ["cpu", "gpu"] })
+    ));
   }
 
   /// 1.x starts with `dashboard`, a screen this app does not have.

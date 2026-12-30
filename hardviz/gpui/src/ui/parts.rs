@@ -17,6 +17,7 @@ use super::icon::{Icon, icon};
 use crate::{
   backend::Backend,
   i18n::{Text, t},
+  settings::shows_screen_titles,
   theme::{CARD_RADIUS, Palette, numeric_font},
 };
 
@@ -81,21 +82,25 @@ pub fn heading(
     )
 }
 
-/// Large title with its icon at the top of a screen.
+/// Large title with its icon at the top of a screen. Empty when the user hides the
+/// titles, so that what is beside it stays in its place.
 pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
   let palette = Palette::get(cx);
   div()
     .flex()
     .items_center()
     .gap_3()
-    .child(icon(symbol, px(28.), palette.foreground))
-    .child(
-      div()
-        .text_size(px(26.))
-        .line_height(px(34.))
-        .font_weight(FontWeight::BOLD)
-        .child(t(cx, text)),
-    )
+    .when(shows_screen_titles(cx), |title| {
+      title
+        .child(icon(symbol, px(28.), palette.foreground))
+        .child(
+          div()
+            .text_size(px(26.))
+            .line_height(px(34.))
+            .font_weight(FontWeight::BOLD)
+            .child(t(cx, text)),
+        )
+    })
     .when(Backend::get(cx).is_demo(), |title| {
       title.child(pill(t(cx, Text::Demo), cx))
     })
