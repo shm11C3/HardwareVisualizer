@@ -4,7 +4,7 @@
 use gpui::{
   App, Div, Entity, FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
-use gpui_component::{Disableable, button::Button};
+use gpui_component::{Disableable, button::Button, live_region::LiveRegion};
 use hardviz_core::models::{ExternalComponentReasonKind, hardware::StorageHealthStatus};
 
 use super::{
@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
   backend::{Backend, StorageCheck, StorageHealth},
-  i18n::{Text, t},
-  live::{Inventory, Loadable},
+  i18n::{Text, message, t},
+  live::{DrivesFound, Inventory, Loadable},
   theme::{Palette, color},
   ui::{icon::icon, parts::note},
 };
@@ -26,34 +26,55 @@ pub fn heading(inventory: &Entity<Inventory>, cx: &App) -> Div {
     || health.is_some_and(|health| health.check == StorageCheck::Off);
   let refresh = &state.drive_refresh;
   let inventory = inventory.clone();
-  div()
-    .mt_2()
-    .child(
-      div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(note(t(cx, Text::StorageHealth), cx))
-        .when(!is_off, |row| {
-          let is_running = matches!(refresh, Loadable::Loading);
-          row.child(
-            Button::new("redetect-drives")
-              .outline()
-              .label(t(cx, Text::RedetectDrives))
-              .disabled(is_running)
-              .loading(is_running)
-              .on_click(move |_, _, cx| {
-                inventory.update(cx, |inventory, cx| inventory.refresh_drives(cx));
-              }),
-          )
-        }),
-    )
-    .when(refresh.is_failed(), |part| {
-      let failed = t(cx, Text::RedetectDrivesFailed);
-      part.child(note(failed, cx).text_color(Palette::get(cx).danger))
-    })
+  div().mt_2().child(
+    div()
+      .flex()
+      .flex_wrap()
+      .items_center()
+      .justify_between()
+      .gap_2()
+      .child(note(t(cx, Text::StorageHealth), cx))
+      .when(!is_off, |row| {
+        let is_running = matches!(refresh, Loadable::Loading);
+        let button = Button::new("redetect-drives")
+          .outline()
+          .label(t(cx, Text::RedetectDrives))
+          .disabled(is_running)
+          .loading(is_running)
+          .on_click(move |_, _, cx| {
+            inventory.update(cx, |inventory, cx| inventory.refresh_drives(cx));
+          });
+        row.child(
+          div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_3()
+            .child(outcome(refresh, cx))
+            .child(button),
+        )
+      }),
+  )
+}
+
+/// How the search ended. A search can end before anyone sees that it began, and
+/// find what it found before, so the time tells one from the next.
+fn outcome(refresh: &Loadable<Option<DrivesFound>>, cx: &App) -> LiveRegion {
+  let palette = Palette::get(cx);
+  let (text, hue) = match refresh {
+    Loadable::Ready(Some(found)) => {
+      let time = found.at.format("%H:%M:%S").to_string();
+      let text = message::drives_found(cx, found.count as i64, time);
+      (text, palette.muted_foreground)
+    }
+    Loadable::Failed => (t(cx, Text::RedetectDrivesFailed).to_owned(), palette.danger),
+    Loadable::Loading | Loadable::Ready(None) => (String::new(), palette.danger),
+  };
+  LiveRegion::new("redetect-outcome", text)
+    .text_size(px(12.))
+    .line_height(px(18.))
+    .text_color(hue)
 }
 
 /// What stands in for the drives when none has a record. `None` when the unread
@@ -239,6 +260,17 @@ mod tests {
       unread: vec![drive("Example HDD", &[])],
     };
     assert!(!read.explains_nothing_read());
+  }
+
+  #[test]
+  fn a_drive_that_could_not_be_read_was_found_too() {
+    let mut check = demo::storage_health().check;
+    assert_eq!(check.drives_found(), 2);
+    if let StorageCheck::Done { unread, .. } = &mut check {
+      unread.push(drive("Example HDD", &[]));
+    }
+    assert_eq!(check.drives_found(), 3);
+    assert_eq!(StorageCheck::Running.drives_found(), 0);
   }
 
   #[test]
