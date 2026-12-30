@@ -44,6 +44,7 @@ actions!(
     ShowSpecifications,
     ShowInsights,
     ShowSettings,
+    ShowHistorySettings,
     ShowSensorSettings,
     ShowAbout,
     ToggleFullScreen
@@ -241,6 +242,13 @@ impl Shell {
     screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
+  }
+
+  fn show_history_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.show(Screen::Settings, window, cx);
+    self
+      .settings
+      .update(cx, |view, cx| view.show_history(window, cx));
   }
 
   fn show_sensor_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -582,6 +590,9 @@ impl Render for Shell {
       }))
       .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
         this.show(Screen::Settings, window, cx)
+      }))
+      .on_action(cx.listener(|this, _: &ShowHistorySettings, window, cx| {
+        this.show_history_settings(window, cx)
       }))
       .on_action(cx.listener(|this, _: &ShowSensorSettings, window, cx| {
         this.show_sensor_settings(window, cx)

@@ -51,7 +51,7 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
   StorageCheck, StorageHealth, Unread, UnusableBackup,
-  database::{self, HistoryProblem, SetAside},
+  database::{self, HistoryProblem, RestoreEnd, SetAside},
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -611,14 +611,17 @@ impl Machine {
     &self,
     file: PathBuf,
     current: BackupLabel,
-  ) -> impl Future<Output = Result<BackupLabel, String>> + use<> {
-    let archive = self.require_archive();
+  ) -> impl Future<Output = Result<RestoreEnd, String>> + use<> {
+    let has_archive = self.has_archive();
+    let directory = self.directory.clone();
     async move {
-      archive?;
+      if !has_archive {
+        return database::restore_unopenable(&directory, &file).await;
+      }
       let restored = backup::restore_backup(&file, current).await;
       let restored = database::native(restored.map_err(|e| e.to_string())?)?;
       tracing::info!(previous = %restored.previous.display(), "restored a backup");
-      Ok(restored.contents.label)
+      Ok(RestoreEnd::Restored(restored.contents.label))
     }
   }
 

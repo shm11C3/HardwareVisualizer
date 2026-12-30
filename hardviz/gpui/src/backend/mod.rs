@@ -12,7 +12,7 @@ mod old_copy;
 mod sensors;
 
 pub use analytics::Analytics;
-pub use database::{HistoryProblem, SetAside, is_unconverted};
+pub use database::{HistoryProblem, RestoreEnd, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
@@ -423,16 +423,16 @@ impl Backend {
     })
   }
 
-  /// Replaces the history, so only after the user agreed. `current` labels the
-  /// history that is kept. Returns what the backup holds beside its history.
+  /// Replaces the history, also one that could not be opened, so only after the user
+  /// agreed. `current` labels the history that is kept, if it can be labelled.
   pub fn restore_backup(
     &self,
     backup: PathBuf,
     current: BackupLabel,
-  ) -> Fetch<BackupLabel> {
+  ) -> Fetch<RestoreEnd> {
     fetch!(self, |machine| machine.restore_backup(backup, current), {
       let _ = backup;
-      current
+      RestoreEnd::Restored(current)
     })
   }
 

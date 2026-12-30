@@ -8,7 +8,10 @@ use hardviz_core::settings::{HardwareArchiveSettings, RetentionDays};
 use hardviz_persistence::backup::{BackupLabel, SettingsDocument};
 
 use crate::{
-  backend::Backend, document, main_window, panels::Layout, settings::Settings,
+  backend::{Backend, RestoreEnd},
+  document, history_problem, main_window,
+  panels::Layout,
+  settings::Settings,
   view_state::ViewState,
 };
 
@@ -48,6 +51,11 @@ pub fn retention(settings: &SettingsDocument) -> Option<u32> {
 pub enum RestoreFailure {
   /// Nothing has changed.
   History,
+  /// Nothing has changed: the history could not be opened at the start, but can be
+  /// by now.
+  HistoryUsable,
+  /// The dialog about the history says what to do.
+  Split,
   /// The history is the one of the backup, with the settings from before.
   Settings,
 }
@@ -63,11 +71,19 @@ pub async fn restore(
     let label = current_label(cx);
     Backend::get(cx).restore_backup(backup, label)
   });
-  let label = restoring.settle().await.map_err(|error| {
+  let end = restoring.settle().await.map_err(|error| {
     tracing::error!(%error, "could not restore a backup");
     RestoreFailure::History
   })?;
   cx.update(|cx| {
+    let label = match end {
+      RestoreEnd::Restored(label) => label,
+      RestoreEnd::HistoryUsable => return Err(RestoreFailure::HistoryUsable),
+      RestoreEnd::Split { folder, reason } => {
+        history_problem::tell_split(folder, reason, cx);
+        return Err(RestoreFailure::Split);
+      }
+    };
     apply(label, cx).map_err(|error| {
       tracing::error!(%error, "could not save the settings of a backup");
       RestoreFailure::Settings

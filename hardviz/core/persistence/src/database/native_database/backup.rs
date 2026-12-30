@@ -679,7 +679,7 @@ impl Aside {
       if let Err(stuck) = fs::rename(to, from) {
         return BackupError::HistorySplit {
           folder: self.folder,
-          reason: format!("{error}; {stuck}"),
+          reason: format!("{}; {stuck}", cause(&error)),
         };
       }
       if let Err(error) = self.sync() {
@@ -693,6 +693,15 @@ impl Aside {
     // An empty folder that stays does no harm.
     let _ = fs::remove_dir(&self.folder);
     error
+  }
+}
+
+/// What went wrong, without the words of [`BackupError`] about a backup file: the one
+/// that could not be moved is the history.
+fn cause(error: &BackupError) -> String {
+  match error {
+    BackupError::File(error) => error.to_string(),
+    error => error.to_string(),
   }
 }
 
@@ -805,9 +814,10 @@ mod tests {
     }
     fs::remove_file(folder.join("native")).unwrap();
 
-    let error = aside.undo(BackupError::HistoryUsable);
+    let error = aside.undo(io::Error::other("in use").into());
     assert!(
-      matches!(&error, BackupError::HistorySplit { folder: at, .. } if *at == folder),
+      matches!(&error, BackupError::HistorySplit { folder: at, reason }
+        if *at == folder && reason.starts_with("in use; ")),
       "{error:?}"
     );
     assert!(data.path().join("marker").exists());
