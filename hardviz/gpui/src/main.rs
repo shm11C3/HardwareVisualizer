@@ -91,6 +91,10 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
       "--demo" => options.demo = true,
       "--data-dir" => {
         let path = arguments.next().ok_or("--data-dir needs a path")?;
+        // Where `main` replaced something, this would be another folder.
+        if path.contains(char::REPLACEMENT_CHARACTER) {
+          return Err("--data-dir needs a path in Unicode".to_owned());
+        }
         options.data_directory = Some(path.into());
       }
       other => return Err(format!("unknown argument: {other}")),
@@ -448,6 +452,7 @@ mod tests {
     assert!(options.demo);
     assert_eq!(options.data_directory, Some("somewhere".into()));
     assert!(arguments(&["--data-dir"]).is_err());
+    assert!(arguments(&["--data-dir", "some\u{fffd}where"]).is_err());
     assert!(arguments(&["--dmo"]).is_err());
   }
 
