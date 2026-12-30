@@ -161,13 +161,21 @@ fn convert(old: &Old, screens: &[Screen]) -> Option<Placement> {
       px(placement.x + placement.width / 2.),
       px(placement.y + placement.height / 2.),
     );
-    (placement, screen.display.bounds.contains(&center))
+    let bounds = screen.display.bounds;
+    let fits = placement.width <= bounds.size.width.as_f32()
+      && placement.height <= bounds.size.height.as_f32();
+    (placement, bounds.contains(&center), fits)
   };
   let placements: Vec<_> = screens.iter().map(on).collect();
-  let holding = placements.iter().find(|(_, holds)| *holds);
+  // On macOS the same numbers can be on two displays with different scales. Then the
+  // larger window is taken if it fits, because the other one could be too small to use.
+  // On other systems the displays do not overlap in real pixels.
+  let holding = placements.iter().filter(|(_, holds, _)| *holds).max_by(
+    |(a, _, a_fits), (b, _, b_fits)| a_fits.cmp(b_fits).then(a.width.total_cmp(&b.width)),
+  );
   holding
     .or(placements.first())
-    .map(|(placement, _)| *placement)
+    .map(|(placement, ..)| *placement)
 }
 
 fn screens(cx: &App) -> Vec<Screen> {
@@ -349,6 +357,31 @@ mod tests {
     let screens = [screen(first, 0., 2.), screen(second, 3_840., 2.)];
     let placed = convert(&old(3_920., 200.), &screens).unwrap();
     assert_eq!(placed, saved(40., Some(SECOND)));
+
+    // A Retina display, and to the right of it one with a scale of 1. The numbers are
+    // on both, and the first would open the window at half its size.
+    let screens = [
+      screen(display(7, FIRST, 0., 1_440., 900.), 0., 2.),
+      screen(display(8, SECOND, 0., 1_920., 1_080.), 1_440., 1.),
+    ];
+    let external = Old {
+      width: 1_100.,
+      height: 750.,
+      ..old(1_540., 100.)
+    };
+    let placed = convert(&external, &screens).unwrap();
+    assert_eq!((placed.x, placed.width), (100., 1_100.));
+    assert_eq!(placed.display, Some(SECOND));
+    // On both again, but too large for the second.
+    let large = Old {
+      width: 2_000.,
+      height: 1_400.,
+      ..old(1_800., 200.)
+    };
+    let placed = convert(&large, &screens).unwrap();
+    assert_eq!((placed.width, placed.display), (1_000., Some(FIRST)));
+    // Only on the first.
+    assert_eq!(convert(&old(200., 100.), &screens).unwrap().width, 800.);
 
     // On no display: `place_on` keeps the size.
     let placed = convert(&old(90_000., 200.), &screens).unwrap();
