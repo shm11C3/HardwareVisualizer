@@ -15,8 +15,9 @@ use hardviz_persistence::{
   hardware_change::{HardwareChange, HardwareChangePart},
   hardware_change_comparison::{
     ChangeAmbientReading, ChangeBandDeltaComparison, ChangeBandMetricComparison,
-    ChangeComparisonState, ChangeFans, ChangePower, ChangeWindow,
-    HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+    ChangeBeforeFans, ChangeBeforeReadings, ChangeComparisonState, ChangeFans,
+    ChangePower, ChangeWindow, HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS,
+    MetricWindowSummary,
   },
 };
 
@@ -59,6 +60,10 @@ enum Cell {
   Compared([String; 3]),
   /// The minutes recorded on each side, if that is what is missing.
   Withheld(Option<(u32, u32)>),
+  /// The value before the change, while the days after it are collected.
+  Before(String),
+  /// The minutes recorded before the change, too few to show a value.
+  TooFewBefore(u32),
 }
 
 impl CoolingView {
@@ -200,7 +205,7 @@ impl CoolingView {
       ChangeComparisonState::EvidenceExpired => {
         return Some(body.child(note(t(cx, Text::ChangeExpired), cx)));
       }
-      ChangeComparisonState::Collecting { before, after }
+      ChangeComparisonState::Collecting { before, after, .. }
       | ChangeComparisonState::Compared { before, after, .. } => (before, after),
     };
     let line = |name, side| format!("{}: {}", t(cx, name), window(side, cx));
@@ -212,21 +217,42 @@ impl CoolingView {
         .child(note(line(Text::ChangeBefore, before), cx))
         .child(note(line(Text::ChangeAfter, after), cx)),
     );
-    if !matches!(comparison.state, ChangeComparisonState::Compared { .. }) {
-      let required = HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS;
-      let text = message::change_collecting(cx, after.recorded_days, required);
-      return Some(body.child(note(text, cx)));
-    }
     let has_new_cpu = change
       .parts
       .iter()
       .any(|part| part == HardwareChangePart::Cpu);
     let unit = Settings::get(cx).values().temperature_unit;
-    let readings = readings(&comparison.state, has_new_cpu, unit, cx);
-    let mut notes = remarks(&comparison.state, has_new_cpu, cx);
-    let mut cells = readings.iter().flat_map(|reading| &reading.cells);
-    if cells.any(|cell| matches!(cell, Cell::Withheld(_))) {
-      let minutes = COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES;
+    let (body, readings, mut notes) = match &comparison.state {
+      ChangeComparisonState::Collecting {
+        before_readings, ..
+      } => {
+        let required = HARDWARE_CHANGE_COMPARISON_WINDOW_DAYS;
+        let progress = message::change_collecting(cx, after.recorded_days, required);
+        let body = body.child(note(progress, cx));
+        if before.dates.is_none() {
+          return Some(body);
+        }
+        (
+          body.child(note(t(cx, Text::ChangeBeforeOnly), cx)),
+          readings_before(before_readings, has_new_cpu, unit, cx),
+          remarks_before(before_readings, has_new_cpu, cx),
+        )
+      }
+      state => (
+        body,
+        readings(state, has_new_cpu, unit, cx),
+        remarks(state, has_new_cpu, cx),
+      ),
+    };
+    let has = |test: fn(&Cell) -> bool| {
+      let mut cells = readings.iter().flat_map(|reading| &reading.cells);
+      cells.any(test)
+    };
+    let minutes = COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES;
+    if has(|cell| matches!(cell, Cell::TooFewBefore(_))) {
+      notes.push(message::change_before_withheld(cx, minutes));
+    }
+    if has(|cell| matches!(cell, Cell::Withheld(_))) {
       let paired = COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES;
       notes.push(message::change_withheld(cx, minutes, paired));
     }
@@ -280,13 +306,7 @@ fn remarks(state: &ChangeComparisonState, has_new_cpu: bool, cx: &App) -> Vec<St
   else {
     return Vec::new();
   };
-  let list = |names: &[String]| {
-    if names.is_empty() {
-      t(cx, Text::ChangeNone).to_owned()
-    } else {
-      names.join(", ")
-    }
-  };
+  let list = |names: &[String]| list(names, cx);
   let mut remarks = Vec::new();
   if has_new_cpu {
     remarks.push(t(cx, Text::ChangeNewCpu).to_owned());
@@ -329,6 +349,109 @@ fn remarks(state: &ChangeComparisonState, has_new_cpu: bool, cx: &App) -> Vec<St
   remarks
 }
 
+fn list(names: &[String], cx: &App) -> String {
+  if names.is_empty() {
+    t(cx, Text::ChangeNone).to_owned()
+  } else {
+    names.join(", ")
+  }
+}
+
+/// [`remarks`], as far as the days before the change tell.
+fn remarks_before(
+  readings: &ChangeBeforeReadings,
+  has_new_cpu: bool,
+  cx: &App,
+) -> Vec<String> {
+  let mut remarks = Vec::new();
+  if has_new_cpu {
+    remarks.push(t(cx, Text::ChangeNewCpu).to_owned());
+  }
+  if readings.power.is_none() {
+    remarks.push(t(cx, Text::ChangeNoPower).to_owned());
+  }
+  match &readings.fans {
+    ChangeBeforeFans::NotArchived => {
+      remarks.push(t(cx, Text::ChangeNoFans).to_owned());
+    }
+    ChangeBeforeFans::NotPaired(fans) => {
+      remarks.push(message::change_fans_before_new_board(cx, list(fans, cx)));
+    }
+    ChangeBeforeFans::Measured(_) => {}
+  }
+  remarks
+}
+
+/// The rows of [`readings`], in the same order, with only the values before the
+/// change.
+fn readings_before(
+  before: &ChangeBeforeReadings,
+  has_new_cpu: bool,
+  unit: TemperatureUnit,
+  cx: &App,
+) -> Vec<Reading> {
+  let symbol = format::unit_symbol(unit);
+  let named = |text, unit: &str| format!("{} ({unit})", t(cx, text));
+  let mut readings = Vec::new();
+  if let Some(room) = &before.ambient {
+    readings.push(Reading {
+      name: named(Text::CpuAboveRoom, symbol),
+      source: Some(room.source.clone()),
+      cells: room.bands.map(|band| {
+        let value = band.delta_avg.map(|delta| delta * scale(unit));
+        let value = value.filter(|_| band.is_comparable());
+        cell_before(value, band.sample_minutes, 1)
+      }),
+    });
+  }
+  readings.push(Reading {
+    name: named(Text::CpuTemperature, symbol),
+    source: None,
+    cells: before.bands.map(|band| {
+      let value = band.temperature_avg.filter(|_| band.is_comparable());
+      let value = value.map(|celsius| format::temperature_value(celsius, unit));
+      cell_before(value, band.sample_minutes, 1)
+    }),
+  });
+  let metric = |bands: &[MetricWindowSummary; 4], decimals| {
+    bands.map(|band| {
+      let value = band.avg.filter(|_| band.is_comparable());
+      cell_before(value, band.sample_minutes, decimals)
+    })
+  };
+  if let Some(bands) = &before.power {
+    let reading = Reading {
+      name: named(Text::CpuPackagePower, "W"),
+      source: None,
+      cells: metric(bands, 1),
+    };
+    let index = if has_new_cpu { 0 } else { readings.len() };
+    readings.insert(index, reading);
+  }
+  if let ChangeBeforeFans::Measured(fans) = &before.fans {
+    readings.extend(fans.iter().map(|fan| Reading {
+      name: format!("{} (RPM)", fan.fan_source),
+      source: None,
+      cells: metric(&fan.bands, 0),
+    }));
+  }
+  readings
+}
+
+fn cell_before(value: Option<f32>, minutes: u32, decimals: usize) -> Cell {
+  value.map_or(Cell::TooFewBefore(minutes), |value| {
+    Cell::Before(format!("{value:.decimals$}"))
+  })
+}
+
+/// A difference scales with the unit, but has no zero point to shift.
+fn scale(unit: TemperatureUnit) -> f32 {
+  match unit {
+    TemperatureUnit::Celsius => 1.,
+    TemperatureUnit::Fahrenheit => 9. / 5.,
+  }
+}
+
 fn readings(
   state: &ChangeComparisonState,
   has_new_cpu: bool,
@@ -347,11 +470,7 @@ fn readings(
   };
   let symbol = format::unit_symbol(unit);
   let named = |text, unit: &str| format!("{} ({unit})", t(cx, text));
-  // A difference scales with the unit, but has no zero point to shift.
-  let scale = match unit {
-    TemperatureUnit::Celsius => 1.,
-    TemperatureUnit::Fahrenheit => 9. / 5.,
-  };
+  let scale = scale(unit);
   let mut readings = Vec::new();
   if let ChangeAmbientReading::SameSource { source, bands } = ambient {
     let above = |band: &ChangeBandDeltaComparison| {
@@ -503,7 +622,8 @@ fn table(readings: &[Reading], cx: &App) -> Div {
     .children(rows)
 }
 
-/// The difference and what it is made of, or the recorded time where that is too short.
+/// The main text and the one below it: a difference and what it is made of, a value
+/// from before the change, or the recorded time where that is too short.
 fn cell_texts(cell: &Cell, cx: &App) -> (String, Option<String>) {
   let time = |minutes: u32| format::duration(i64::from(minutes) * 60, cx);
   match cell {
@@ -514,6 +634,11 @@ fn cell_texts(cell: &Cell, cx: &App) -> (String, Option<String>) {
       let recorded = |(before, after)| format!("{} → {}", time(before), time(after));
       (format::MISSING.to_owned(), minutes.map(recorded))
     }
+    Cell::Before(value) => {
+      let side = t(cx, Text::ChangeBefore).to_lowercase();
+      (value.clone(), Some(side))
+    }
+    Cell::TooFewBefore(minutes) => (format::MISSING.to_owned(), Some(time(*minutes))),
   }
 }
 
@@ -556,7 +681,7 @@ mod tests {
       let readings = readings(&state(), false, TemperatureUnit::Fahrenheit, cx);
       let idle = |index: usize| match &readings[index].cells[0] {
         Cell::Compared(texts) => texts.each_ref().map(String::as_str),
-        Cell::Withheld(_) => panic!("{} is withheld", readings[index].name),
+        _ => panic!("{} is withheld", readings[index].name),
       };
       assert_eq!(idle(0), ["36.7", "32.0", "-4.7"]);
       assert_eq!(idle(1), ["109.0", "104.4", "-4.7"]);
@@ -580,6 +705,72 @@ mod tests {
       assert_eq!(name(false), "CPU above the room (°C)");
       assert_eq!(remarks(&state(), true, cx).len(), 1);
       assert!(remarks(&state(), false, cx).is_empty());
+    });
+  }
+
+  fn before() -> ChangeBeforeReadings {
+    match demo::collecting_change(chrono::Local::now().date_naive()).state {
+      ChangeComparisonState::Collecting {
+        before_readings, ..
+      } => *before_readings,
+      _ => panic!("the demo change is not collecting"),
+    }
+  }
+
+  #[gpui::test]
+  fn only_values_before_the_change_show_while_it_collects(cx: &mut TestAppContext) {
+    with_app(cx, |cx| {
+      let celsius = readings_before(&before(), false, TemperatureUnit::Celsius, cx);
+      let names: Vec<_> = celsius.iter().map(|row| row.name.as_str()).collect();
+      let expected = [
+        "CPU above the room (°C)",
+        "CPU Temperature (°C)",
+        "CPU package power (W)",
+        "CPU Fan (RPM)",
+        "Chassis Fan 1 (RPM)",
+      ];
+      assert_eq!(names, expected);
+      assert_eq!(celsius[0].source.as_deref(), Some("Desk"));
+      let idle = |index: usize| cell_texts(&celsius[index].cells[0], cx);
+      let shown = |value: &str| (value.to_owned(), Some("before".to_owned()));
+      let values = ["20.4", "42.8", "21.5", "815", "655"];
+      for (index, value) in values.into_iter().enumerate() {
+        assert_eq!(idle(index), shown(value));
+        // Recorded for too short a time.
+        let high = &celsius[index].cells[3];
+        assert_eq!(*high, Cell::TooFewBefore(22));
+      }
+      let high = cell_texts(&celsius[1].cells[3], cx);
+      assert_eq!(high, (format::MISSING.to_owned(), Some("22m".to_owned())));
+
+      let unit = TemperatureUnit::Fahrenheit;
+      let fahrenheit = readings_before(&before(), false, unit, cx);
+      assert_eq!(fahrenheit[0].cells[0], Cell::Before("36.7".into()));
+      assert_eq!(fahrenheit[1].cells[0], Cell::Before("109.0".into()));
+      let new_cpu = readings_before(&before(), true, unit, cx);
+      assert_eq!(new_cpu[0].name, expected[2]);
+      // The finished comparison starts with the same rows.
+      let finished = readings(&state(), true, TemperatureUnit::Celsius, cx);
+      assert_eq!(finished[0].name, expected[2]);
+    });
+  }
+
+  #[gpui::test]
+  fn what_was_not_recorded_before_the_change_is_said(cx: &mut TestAppContext) {
+    with_app(cx, |cx| {
+      let mut before = before();
+      assert!(remarks_before(&before, false, cx).is_empty());
+      before.power = None;
+      before.fans = ChangeBeforeFans::NotPaired(vec!["CPU Fan".into()]);
+      let remarks = remarks_before(&before, true, cx);
+      assert_eq!(remarks[0], t(cx, Text::ChangeNewCpu));
+      assert_eq!(remarks[1], t(cx, Text::ChangeNoPower));
+      assert!(remarks[2].ends_with("Before: CPU Fan."), "{}", remarks[2]);
+      let unit = TemperatureUnit::Celsius;
+      assert_eq!(readings_before(&before, false, unit, cx).len(), 2);
+      before.fans = ChangeBeforeFans::NotArchived;
+      let remarks = remarks_before(&before, false, cx);
+      assert_eq!(remarks[1], t(cx, Text::ChangeNoFans));
     });
   }
 

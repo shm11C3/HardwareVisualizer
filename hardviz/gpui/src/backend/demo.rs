@@ -1334,6 +1334,54 @@ fn cooler_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
   }
 }
 
+/// The state of the cooler change three days after it. No change of the demo is that
+/// recent, because its verdict needs an established baseline.
+#[cfg(test)]
+pub fn collecting_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  use hardviz_persistence::hardware_change_comparison::{
+    ChangeBeforeAmbient, ChangeBeforeFan, ChangeBeforeFans, ChangeBeforeReadings,
+  };
+
+  let ChangeComparisonState::Compared {
+    before,
+    bands,
+    ambient: ChangeAmbientReading::SameSource {
+      source,
+      bands: above,
+    },
+    power: ChangePower::Compared(power),
+    fans: ChangeFans::Paired { fans, .. },
+    ..
+  } = cooler_change(date).state
+  else {
+    unreachable!("the cooler change is complete");
+  };
+  let measured = fans.into_iter().map(|fan| ChangeBeforeFan {
+    fan_source: fan.fan_source,
+    bands: fan.bands.map(|band| band.before),
+  });
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Collecting {
+      before,
+      after: ChangeWindow {
+        dates: Some((date + chrono::Days::new(1), date + chrono::Days::new(3))),
+        recorded_days: 3,
+        cut_by: None,
+      },
+      before_readings: Box::new(ChangeBeforeReadings {
+        bands: bands.map(|band| band.before),
+        ambient: Some(ChangeBeforeAmbient {
+          source,
+          bands: above.map(|band| band.before),
+        }),
+        power: Some(power.map(|band| band.before)),
+        fans: ChangeBeforeFans::Measured(measured.collect()),
+      }),
+    },
+  }
+}
+
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
