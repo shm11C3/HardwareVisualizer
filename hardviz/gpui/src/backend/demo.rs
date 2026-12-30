@@ -11,9 +11,14 @@ use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
   models::{
-    FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuClocks, GpuMetric,
-    MetricsSnapshot, MotherboardFanSpeed, MotherboardTemperature,
-    OptionalSensorProviderOutcomes, PowerDraw, SensorSupport, SensorTemperature,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorChannel,
+    ExternalSensorChannelRole, ExternalSensorDevice, ExternalSensorDeviceAvailability,
+    ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration,
+    ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
+    ExternalSensorQuantity, ExternalSensorValue, FanSpeedStatus, GpuClockLimitReason,
+    GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
+    MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
+    SensorSupport, SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
@@ -34,7 +39,9 @@ use hardviz_persistence::{
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
 
-use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth};
+use super::{
+  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+};
 use crate::{
   hardware_changes::HardwareChanges,
   history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
@@ -178,6 +185,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     ],
     power_draw: PowerDraw {
       cpu_watts: Some(18. + now.cpu * 1.1),
+      gpu_watts: Some(22. + now.gpu * 1.8),
       ..PowerDraw::default()
     },
     cpu_power_support: supported,
@@ -186,10 +194,16 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     process_gpu_collected_seconds: 0.,
     cpu_temperature: Some(now.cpu_temperature.round()),
     cpu_package_thermal_status: None,
-    sensor_temperatures: vec![SensorTemperature {
-      name: "CPU Package (PawnIO AMD SMN)".into(),
-      temperature: now.cpu_temperature.round(),
-    }],
+    sensor_temperatures: vec![
+      SensorTemperature {
+        name: "CPU Package (PawnIO AMD SMN)".into(),
+        temperature: now.cpu_temperature.round(),
+      },
+      SensorTemperature {
+        name: "TZ00".into(),
+        temperature: 28.,
+      },
+    ],
     motherboard_temperatures: vec![
       temperature("System", 33. + wave(seconds / 9., 1.)),
       temperature("VRM", 41. + now.cpu * 0.2),
@@ -212,6 +226,107 @@ fn snapshot(time: i64) -> MetricsSnapshot {
     super_io_identification: None,
     external_component_guidance_candidates: Vec::new(),
     optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
+  }
+}
+
+pub fn cpu_temperatures() -> CpuTemperatures {
+  let time = Utc::now().timestamp();
+  let now = moment(time);
+  let near = |seed: u8| {
+    let offset = 2. * wave((time % 86_400) as f32 / 4., f32::from(seed));
+    Some(now.cpu_temperature - 3. + offset)
+  };
+  CpuTemperatures {
+    cores: (0..THREADS as u8)
+      .step_by(2)
+      .map(|logical_processor| CpuCoreTemperature {
+        processor_group: 0,
+        logical_processor,
+        temperature_celsius: near(logical_processor),
+      })
+      .collect(),
+    ccds: vec![CpuCcdTemperature {
+      package_index: 0,
+      ccd_slot: 1,
+      temperature_celsius: near(1),
+    }],
+  }
+}
+
+pub fn cooling_devices() -> ExternalSensorDeviceCollection {
+  use ExternalSensorChannelRole as Role;
+  use ExternalSensorQuantity as Quantity;
+  use ExternalSensorValue::Reading;
+
+  let now = moment(Utc::now().timestamp());
+  let output = 60. + now.cpu * 1.1 + now.gpu * 1.8;
+  let device = |provider, kind, name: &str, channels: Vec<(Role, Quantity)>| {
+    ExternalSensorDevice::new(
+      ExternalSensorDeviceKey::new(name),
+      provider,
+      kind,
+      name,
+      "Demo",
+      ExternalSensorDeviceAvailability::Available,
+      channels
+        .into_iter()
+        .map(|(role, quantity)| ExternalSensorChannel { role, quantity }),
+    )
+    .ok()
+  };
+  let rail = |rail, volts: f32, watts: f32| {
+    [
+      Quantity::Voltage(Reading(volts)),
+      Quantity::Current(Reading(watts / volts)),
+      Quantity::Power(Reading(watts)),
+    ]
+    .map(|quantity| (Role::RailOutput(rail), quantity))
+  };
+  let cooler = device(
+    ExternalSensorDeviceProviderKind::WindowsNzxtKrakenEliteHid,
+    ExternalSensorDeviceKind::Cooler,
+    "NZXT Kraken 2023 Elite",
+    vec![
+      (
+        Role::Coolant,
+        Quantity::Temperature(Reading(29. + now.cpu * 0.08)),
+      ),
+      (
+        Role::Fan,
+        Quantity::RotationalSpeed(Reading(640 + (now.cpu * 8.) as u32)),
+      ),
+      (
+        Role::Pump,
+        Quantity::RotationalSpeed(Reading(1_900 + (now.cpu * 6.) as u32)),
+      ),
+    ],
+  );
+  let mut channels = vec![
+    (
+      Role::PsuVrm,
+      Quantity::Temperature(Reading(38. + output * 0.02)),
+    ),
+    (
+      Role::PsuCase,
+      Quantity::Temperature(Reading(33. + output * 0.01)),
+    ),
+    (Role::Fan, Quantity::RotationalSpeed(Reading(0))),
+    (Role::AcInput, Quantity::Voltage(Reading(101.2))),
+    (Role::TotalOutput, Quantity::Power(Reading(output))),
+  ];
+  channels.extend(rail(Rail::Plus12V, 12.04, output - 18.));
+  channels.extend(rail(Rail::Plus5V, 5.02, 12.));
+  channels.extend(rail(Rail::Plus3V3, 3.31, 6.));
+  let power_supply = device(
+    ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
+    ExternalSensorDeviceKind::PowerSupply,
+    "Corsair HX750i",
+    channels,
+  );
+  ExternalSensorDeviceCollection {
+    platform_support: SensorSupport::Supported,
+    enumeration: ExternalSensorDeviceEnumeration::Complete,
+    devices: cooler.into_iter().chain(power_supply).collect(),
   }
 }
 

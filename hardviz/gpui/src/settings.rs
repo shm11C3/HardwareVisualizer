@@ -7,6 +7,7 @@ use hardviz_core::settings::{CoreSettings, HardwareArchiveSettings, RetentionDay
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  burn_in::Strength,
   document::{self, or_default},
   i18n::{Language, Text},
   tray::widget::WidgetSettings,
@@ -117,6 +118,13 @@ pub struct Values {
   #[serde(deserialize_with = "or_default")]
   pub background_img_opacity: ImageOpacity,
   #[serde(deserialize_with = "or_default")]
+  pub burn_in_shift: bool,
+  #[serde(deserialize_with = "or_default")]
+  pub burn_in_shift_preset: Strength,
+  /// Moves only while nobody uses the window.
+  #[serde(deserialize_with = "or_default")]
+  pub burn_in_shift_idle_only: bool,
+  #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
   /// Core reads and writes its own sections.
   #[serde(skip)]
@@ -169,6 +177,9 @@ impl Default for Values {
       elevated_startup_mode: false,
       selected_background_img: None,
       background_img_opacity: ImageOpacity::default(),
+      burn_in_shift: false,
+      burn_in_shift_preset: Strength::default(),
+      burn_in_shift_idle_only: true,
       tray_widget: WidgetSettings::default(),
       core,
     }
@@ -347,6 +358,10 @@ mod tests {
     "theme": "nebula",
     "temperatureUnit": "F",
     "closeToTray": true,
+    "burnInShift": true,
+    "burnInShiftMode": "drift",
+    "burnInShiftPreset": "balanced",
+    "burnInShiftOptions": { "intervalMs": 5000 },
     "trayWidget": {
       "enabled": true,
       "metricOrder": ["gpu", "cpu", "gpu-temp"],
@@ -391,6 +406,8 @@ mod tests {
     assert_eq!(settings.language().code(), "ja");
     assert_eq!(values.theme, ThemeChoice::Nebula);
     assert_eq!(values.temperature_unit, TemperatureUnit::Fahrenheit);
+    assert!(values.burn_in_shift && values.burn_in_shift_idle_only);
+    assert_eq!(values.burn_in_shift_preset, Strength::Balanced);
     assert!(!values.core.hardware_archive.enabled);
     assert_eq!(settings.delete_after(), None);
   }

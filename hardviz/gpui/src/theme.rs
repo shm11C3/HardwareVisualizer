@@ -287,6 +287,10 @@ pub mod metric {
   pub const GPU: u32 = 0xffce56ff;
   pub const TEMPERATURE: u32 = 0xfec039ff;
   pub const GPU_MEMORY: u32 = 0x5797ffff;
+  /// The neural engine of Apple Silicon.
+  pub const ANE: u32 = 0xa855f7ff;
+  /// Everything on the CPU package together.
+  pub const PACKAGE: u32 = 0xf59e0bff;
   pub const MOTHERBOARD: u32 = 0x54b66eff;
   pub const PLATFORM: u32 = 0x9aaedcff;
   pub const NETWORK: u32 = 0x00bcffff;

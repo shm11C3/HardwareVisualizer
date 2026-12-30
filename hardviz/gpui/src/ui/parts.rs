@@ -2,7 +2,8 @@
 
 use gpui::{
   AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-  ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+  ParentElement, SharedString, Stateful, Styled, Window, accesskit::Action, div,
+  prelude::*, px,
 };
 use gpui_component::{
   button::Button,
@@ -128,6 +129,21 @@ pub fn load_failure(
         .label(t(cx, Text::Retry))
         .on_click(retry),
     )
+}
+
+/// Makes `button` open and close something. A screen reader asks for that by name
+/// instead of clicking, which GPUI does not turn into a click.
+pub fn expander(
+  button: Stateful<Div>,
+  is_open: bool,
+  toggle: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+  let (expand, collapse) = (toggle.clone(), toggle.clone());
+  button
+    .aria_expanded(is_open)
+    .on_click(move |_, window, cx| toggle(window, cx))
+    .on_a11y_action(Action::Expand, move |_, window, cx| expand(window, cx))
+    .on_a11y_action(Action::Collapse, move |_, window, cx| collapse(window, cx))
 }
 
 pub fn skeleton(height: f32) -> AnyElement {
