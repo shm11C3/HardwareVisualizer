@@ -99,5 +99,10 @@
   "days_one": "{{count}} день",
   "days_few": "{{count}} дня",
   "days_many": "{{count}} дней",
-  "days_other": "{{count}} дня"
+  "days_other": "{{count}} дня",
+  "lineColor": "Цвет линий",
+  "lineColorHint": "Пока вы не выбрали цвет, он подбирается под цветовой режим.",
+  "reset": "Сбросить",
+  "graphFill": "Заливка под линиями",
+  "graphPreview": "Предпросмотр"
 }

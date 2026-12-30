@@ -165,3 +165,28 @@ fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
   assert!(app.settings(|settings| settings.problem.is_some()));
   assert_eq!(app.get("Slider", "Opacity"), changed);
 }
+
+#[gpui::test]
+fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let file = json!({ "lineGraphColor": { "cpu": [1, 2, 3] } });
+  std::fs::write(folder.path().join("settings.json"), file.to_string()).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  assert!(app.get("Button", "Line Color: Reset").is_enabled());
+  app.activate("Button", "Line Color: Reset");
+  assert!(!app.get("Button", "Line Color: Reset").is_enabled());
+  assert_ne!(
+    saved(folder.path())["lineGraphColor"]["cpu"],
+    json!([1, 2, 3])
+  );
+}
+
+#[gpui::test]
+fn the_fill_under_the_lines_can_be_turned_off(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Fill Under the Lines");
+  assert!(!app.get("Switch", "Fill Under the Lines").is("toggled"));
+  assert!(!app.settings(|s| s.values().line_graph_fill));
+}

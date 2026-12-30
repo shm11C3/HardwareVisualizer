@@ -16,7 +16,7 @@ use gpui_component::{ActiveTheme, Theme, ThemeMode, ThemeSet};
 use serde_json::json;
 
 use self::backdrop::{Gradient, Layer};
-use crate::settings::{Settings, ThemeChoice};
+use crate::settings::{GraphColors, Load, Settings, ThemeChoice};
 
 /// Card radius of the existing UI (`rounded-2xl` under `--radius: 1rem`).
 pub const CARD_RADIUS: f32 = 16.;
@@ -285,9 +285,14 @@ const ESPRESSO: Tokens = Tokens {
 /// Colors that do not depend on the theme: the user-facing defaults of
 /// `line_graph_color` and the archive chart colors.
 pub mod metric {
+  // Insights does not follow the chosen colors yet.
   pub const CPU: u32 = 0x4bc0c0ff;
   pub const MEMORY: u32 = 0xff6384ff;
   pub const GPU: u32 = 0xffce56ff;
+  /// The same three, dark enough to stand out from every light card.
+  pub const CPU_ON_LIGHT: u32 = 0x0f766eff;
+  pub const MEMORY_ON_LIGHT: u32 = 0xbe123cff;
+  pub const GPU_ON_LIGHT: u32 = 0xa16207ff;
   pub const TEMPERATURE: u32 = 0xfec039ff;
   pub const GPU_MEMORY: u32 = 0x5797ffff;
   /// The neural engine of Apple Silicon.
@@ -307,6 +312,13 @@ pub fn color(value: u32) -> Hsla {
   rgba(value).into()
 }
 
+/// Red, green and blue without the transparency.
+pub fn opaque(color: Hsla) -> [u8; 3] {
+  let color = color.to_rgb();
+  // The conversion of GPUI cuts the rest off, and the color would drift.
+  [color.r, color.g, color.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8)
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
   pub background: Hsla,
@@ -324,6 +336,9 @@ pub struct Palette {
   pub temperature: Hsla,
   pub storage: Hsla,
   pub process: Hsla,
+  cpu: Hsla,
+  memory: Hsla,
+  gpu: Hsla,
 }
 
 impl Global for Palette {}
@@ -348,8 +363,16 @@ pub fn backdrop(cx: &App) -> Option<impl IntoElement + use<>> {
   )
 }
 
-impl From<&Tokens> for Palette {
-  fn from(tokens: &Tokens) -> Self {
+impl Palette {
+  fn new(tokens: &Tokens, chosen: &GraphColors) -> Self {
+    let line = |load, on_dark, on_light| {
+      let default = if tokens.dark { on_dark } else { on_light };
+      chosen
+        .chosen(load)
+        .map_or(color(default), |[red, green, blue]| {
+          color(u32::from_be_bytes([red, green, blue, 0xff]))
+        })
+    };
     Self {
       background: color(tokens.background),
       foreground: color(tokens.foreground),
@@ -366,11 +389,21 @@ impl From<&Tokens> for Palette {
       temperature: color(tokens.temperature),
       storage: color(tokens.storage),
       process: color(tokens.process),
+      cpu: line(Load::Cpu, metric::CPU, metric::CPU_ON_LIGHT),
+      memory: line(Load::Memory, metric::MEMORY, metric::MEMORY_ON_LIGHT),
+      gpu: line(Load::Gpu, metric::GPU, metric::GPU_ON_LIGHT),
     }
   }
-}
 
-impl Palette {
+  /// The color of everything that shows this load.
+  pub fn load(&self, load: Load) -> Hsla {
+    match load {
+      Load::Cpu => self.cpu,
+      Load::Memory => self.memory,
+      Load::Gpu => self.gpu,
+    }
+  }
+
   pub fn get(cx: &App) -> Self {
     *cx.global::<Self>()
   }
@@ -407,8 +440,9 @@ pub fn numeric_font() -> SharedString {
 
 /// Apply the chosen theme to the app's own palette and to gpui-component.
 pub fn apply(cx: &mut App) {
-  let tokens = resolve(Settings::get(cx).values().theme, cx.window_appearance());
-  cx.set_global(Palette::from(tokens));
+  let values = Settings::get(cx).values();
+  let tokens = resolve(values.theme, cx.window_appearance());
+  cx.set_global(Palette::new(tokens, &values.line_graph_color));
   paint_backdrop(tokens.backdrop, cx);
 
   let mode = if tokens.dark {
@@ -494,6 +528,44 @@ fn component_theme(tokens: &Tokens) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_color_is_the_same_after_it_was_shown() {
+    for value in [0x336699ff, 0x010203ff, 0xfefdfcff, 0x4bc0c0ff] {
+      let [red, green, blue, _] = u32::to_be_bytes(value);
+      assert_eq!(opaque(color(value)), [red, green, blue]);
+    }
+  }
+
+  /// Contrast as WCAG defines it, of a color over the card and the page.
+  fn contrast_on_card(line: Hsla, palette: &Palette) -> f32 {
+    let luminance = |color: Hsla| {
+      let [red, green, blue] = opaque(color).map(|part| {
+        let part = f32::from(part) / 255.;
+        if part <= 0.04045 {
+          part / 12.92
+        } else {
+          ((part + 0.055) / 1.055).powf(2.4)
+        }
+      });
+      0.2126 * red + 0.7152 * green + 0.0722 * blue
+    };
+    let line = luminance(line);
+    let card = luminance(palette.background.blend(palette.card));
+    (line.max(card) + 0.05) / (line.min(card) + 0.05)
+  }
+
+  #[test]
+  fn the_lines_stand_out_in_every_theme() {
+    for choice in ThemeChoice::ALL {
+      let tokens = resolve(choice, WindowAppearance::Light);
+      let palette = Palette::new(tokens, &GraphColors::default());
+      for load in Load::ALL {
+        let contrast = contrast_on_card(palette.load(load), &palette);
+        assert!(contrast >= 3., "{choice:?} {load:?}: {contrast}");
+      }
+    }
+  }
 
   #[test]
   fn every_component_theme_parses() {

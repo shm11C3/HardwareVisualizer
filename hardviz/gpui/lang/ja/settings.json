@@ -90,5 +90,10 @@
   "thirdPartyLicenses": "サードパーティライセンス",
   "licenseLoadFailed": "ライセンス文書を読み込めませんでした。",
   "openFolder": "フォルダーを開く",
-  "days_other": "{{count}} 日"
+  "days_other": "{{count}} 日",
+  "lineColor": "グラフの色",
+  "lineColorHint": "選ぶまでは、カラーモードに合わせた色になります。",
+  "reset": "リセット",
+  "graphFill": "グラフ下部の塗りつぶし",
+  "graphPreview": "プレビュー"
 }

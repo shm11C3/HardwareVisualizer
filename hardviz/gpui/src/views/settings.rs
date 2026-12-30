@@ -2,6 +2,7 @@
 
 mod about;
 mod background;
+mod graphs;
 mod license;
 mod old_copy;
 mod retention;
@@ -21,6 +22,7 @@ use gpui_component::{
 };
 
 use background::BackgroundSettings;
+use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
@@ -63,6 +65,7 @@ pub struct SettingsView {
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
   background: Entity<BackgroundSettings>,
+  graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
   license: Option<Entity<LicensePage>>,
   is_visible: bool,
@@ -94,6 +97,7 @@ impl SettingsView {
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
       background: cx.new(BackgroundSettings::new),
+      graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       license: None,
       is_visible: false,
     };
@@ -593,6 +597,7 @@ impl Render for SettingsView {
           ))
           .children(tray_widget_rows),
       )
+      .child(section(Text::Graphs, cx).child(self.graphs.clone()))
       .child(
         section(Text::Insights, cx)
           .child(row(
