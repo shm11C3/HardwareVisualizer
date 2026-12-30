@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{
-  AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
-  prelude::*, px, size,
+  AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
+  point, prelude::*, px, size,
 };
 use gpui_component::{
   Root, WindowExt,
@@ -382,18 +382,46 @@ pub fn start_again(arguments: Vec<String>, cx: &mut App) -> std::io::Result<()> 
   Ok(())
 }
 
-fn remember_placement(window: &Window, cx: &mut App) {
-  let bounds = window.window_bounds();
-  let maximized =
-    !matches!(bounds, WindowBounds::Windowed(_)) || returns_maximized(window);
+/// What GPUI adds to the height of a window that it opens and leaves in the bounds
+/// that it reports. On other systems both are the size of the content.
+#[cfg(target_os = "macos")]
+fn title_bar_height() -> Pixels {
+  use objc2::MainThreadMarker;
+  use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+
+  let Some(main_thread) = MainThreadMarker::new() else {
+    return Pixels::ZERO;
+  };
+  // The style of GPUI's windows. The window itself has another one in full screen.
+  let style = NSWindowStyleMask::Titled
+    | NSWindowStyleMask::Closable
+    | NSWindowStyleMask::Miniaturizable
+    | NSWindowStyleMask::Resizable;
+  let frame =
+    NSWindow::frameRectForContentRect_styleMask(Default::default(), style, main_thread);
+  px(frame.size.height as f32)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn title_bar_height() -> Pixels {
+  Pixels::ZERO
+}
+
+fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
+  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
   let bounds = bounds.get_bounds();
-  let placement = Placement {
+  Placement {
     x: bounds.origin.x.as_f32(),
     y: bounds.origin.y.as_f32(),
     width: bounds.size.width.as_f32(),
-    height: bounds.size.height.as_f32(),
+    height: (bounds.size.height - title_bar).as_f32(),
     maximized,
-  };
+  }
+}
+
+fn remember_placement(window: &Window, cx: &mut App) {
+  let mut placement = placement(window.window_bounds(), title_bar_height());
+  placement.maximized |= returns_maximized(window);
   ViewState::update(cx, |state| {
     if state.is_mini() {
       state.mini_window = Some(placement);
@@ -476,6 +504,23 @@ mod tests {
   fn the_override_takes_the_same_values_as_in_1_x() {
     assert!([" 1 ", "TRUE", "yes"].into_iter().all(is_truthy));
     assert!(!["", "0", "false", "on"].into_iter().any(is_truthy));
+  }
+
+  /// Otherwise the window would be higher each time it opens.
+  #[test]
+  fn the_title_bar_is_not_part_of_the_saved_height() {
+    let frame = Bounds::new(point(px(10.), px(20.)), size(px(1_320.), px(932.)));
+    let expected = |maximized| Placement {
+      x: 10.,
+      y: 20.,
+      width: 1_320.,
+      height: 900.,
+      maximized,
+    };
+    let saved = |bounds| placement(bounds, px(32.));
+    assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
+    assert_eq!(saved(WindowBounds::Maximized(frame)), expected(true));
+    assert_eq!(saved(WindowBounds::Fullscreen(frame)), expected(true));
   }
 
   /// The system started the app, and there is no icon to open the window from.
