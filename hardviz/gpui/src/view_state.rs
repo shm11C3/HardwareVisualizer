@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, Context, Global};
+use hardviz_product_analytics::PerformanceView;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -126,6 +127,12 @@ impl ViewState {
     cx.set_global(Saved { state, path });
   }
 
+  /// Calls `follow` now and after every change.
+  pub fn follow(cx: &mut App, follow: fn(&mut App)) {
+    follow(cx);
+    cx.observe_global::<Saved>(follow).detach();
+  }
+
   /// Calls `changed` after every change.
   pub fn observe<T: 'static>(
     cx: &mut Context<T>,
@@ -142,6 +149,17 @@ impl ViewState {
   /// 1.x opens it only on its Performance screen.
   pub fn is_mini(&self) -> bool {
     self.is_mini && self.screen == Screen::Performance
+  }
+
+  /// The mini monitor counts as the compact view of 1.x, which it replaces.
+  pub fn reported_view(&self) -> PerformanceView {
+    if self.is_mini() {
+      return PerformanceView::Compact;
+    }
+    match self.performance_view {
+      View::Panels => PerformanceView::Panels,
+      View::Monitor => PerformanceView::Monitor,
+    }
   }
 
   pub fn set_mini(&mut self, is_mini: bool) {

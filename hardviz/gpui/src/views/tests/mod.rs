@@ -66,6 +66,7 @@ pub fn launch(
     cx.set_global(SharedBackend(Arc::new(backend)));
     cx.observe_global::<Settings>(crate::follow_settings)
       .detach();
+    ViewState::follow(cx, crate::follow_view_state);
     crate::pictures::start(folder.map(Into::into), cx);
     super::shell::bind_keys(cx);
     // Whatever the system of this machine speaks.

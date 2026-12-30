@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use hardviz_product_analytics::PerformanceView;
 use tempfile::tempdir;
 
 use super::*;
@@ -77,6 +78,37 @@ fn the_mini_monitor_does_not_read_the_memory(cx: &mut TestAppContext) {
   app.pause(Duration::from_secs(4));
   let bytes = app.window.update(|_, cx| live.read(cx).memory_bytes);
   assert!(bytes.is_none());
+}
+
+#[gpui::test]
+fn analytics_follow_the_view_of_performance(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  let view = |app: &mut Interface| {
+    let view = |cx: &mut gpui::App| Backend::get(cx).analytics().performance_view();
+    app.window.update(|_, cx| view(cx))
+  };
+  assert_eq!(view(&mut app), PerformanceView::Panels);
+  app.activate("Tab", "Monitor");
+  assert_eq!(view(&mut app), PerformanceView::Monitor);
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  assert_eq!(view(&mut app), PerformanceView::Compact);
+  app.press("escape");
+  app.follow();
+  assert_eq!(view(&mut app), PerformanceView::Monitor);
+
+  // Saved, and not lost when a setting changes.
+  let mut app = Interface::open_in(folder.path(), next);
+  assert_eq!(view(&mut app), PerformanceView::Monitor);
+  app
+    .window
+    .update(|_, cx| Settings::update(cx, |values| values.burn_in_shift = true));
+  app.settle();
+  assert_eq!(view(&mut app), PerformanceView::Monitor);
 }
 
 #[gpui::test]
