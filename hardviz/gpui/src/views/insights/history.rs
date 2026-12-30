@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, Hsla, IntoElement, ParentElement, Render, Role,
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render,
   SharedString, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
@@ -16,30 +16,27 @@ use gpui_component::{
 
 use super::{
   apps::AppsView,
+  chart_card::{CHART_HEIGHT, Metric, Pointer},
   column, moment,
   range_form::{Applied, RangeForm},
-  stretch, temperature_axis,
 };
 use crate::{
   backend::Backend,
   format,
-  history::{Band, History, Period, Range, Read, Selection},
+  history::{Band, History, Period, Range, Selection},
   i18n::{Text, message, t},
   live::{Inventory, Live, Loadable},
-  settings::{Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  settings::Settings,
+  theme::{Palette, metric},
   ui::{
-    chart::{Axis, Chart, ChartEvent, Series},
+    chart::{Axis, ChartEvent},
     icon::Icon,
     layout::content_width,
-    parts::{
-      card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
-    },
+    parts::{load_failure, note, numeric, placeholder, segmented, skeleton},
   },
   view_state::{self, ViewState},
 };
 
-const CHART_HEIGHT: f32 = 228.;
 /// From this width the charts are in two columns.
 const TWO_COLUMNS: f32 = 860.;
 /// How many periods the way back remembers.
@@ -658,6 +655,14 @@ impl HistoryView {
           cx.notify();
         }
       }));
+    let range = history.range;
+    let pointer = Pointer {
+      hover,
+      selection: self
+        .drag
+        .map(|drag| (range.position(drag.from), range.position(drag.to))),
+      takes_wheel: true,
+    };
     let mut charts = charts.into_iter().peekable();
     while charts.peek().is_some() {
       grid = grid.child(
@@ -665,7 +670,18 @@ impl HistoryView {
           charts
             .by_ref()
             .take(columns)
-            .map(|metric| self.metric(metric, history, hover, cx))
+            .map(|metric| {
+              let (view, id) = (cx.weak_entity(), metric.id);
+              metric.card(
+                history,
+                pointer,
+                move |event, _, cx| {
+                  let _ = view.update(cx, |this, cx| this.on_chart(id, event, range, cx));
+                },
+                cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+                cx,
+              )
+            })
             .collect::<Vec<_>>(),
         ),
       );
@@ -673,132 +689,6 @@ impl HistoryView {
     parts.push(grid.into_any_element());
     parts.push(self.apps.clone().into_any_element());
     parts
-  }
-
-  fn metric(
-    &self,
-    metric: Metric,
-    history: &History,
-    hover: Option<usize>,
-    cx: &mut Context<Self>,
-  ) -> Div {
-    let palette = Palette::get(cx);
-    let title = t(cx, metric.title);
-    let range = history.range;
-    let language = Settings::get(cx).language();
-    let summary = metric
-      .band
-      .as_ref()
-      .ok()
-      .and_then(|band| band.summary(range, history.read_at));
-    let summary = summary.map(|summary| {
-      let value = |name, value| format!("{} {}", t(cx, name), (metric.format)(value));
-      format!(
-        "{}   {}   {}   {}",
-        value(Text::Average, summary.average),
-        value(Text::Minimum, summary.minimum),
-        value(Text::Maximum, summary.maximum),
-        message::recorded_share(cx, format::share(summary.recorded))
-      )
-    });
-
-    let hovered = hover.filter(|index| *index < history.buckets.len());
-    let readout = hovered
-      .zip(metric.band.as_ref().ok())
-      .map(|(index, band)| {
-        let time = stretch(history.buckets[index], range, language);
-        match (band.average[index], band.range[index]) {
-          (Some(average), Some((minimum, maximum))) => format!(
-            "{time}   {}  ({} – {})",
-            (metric.format)(average),
-            (metric.format)(minimum),
-            (metric.format)(maximum)
-          ),
-          (Some(average), None) => format!("{time}   {}", (metric.format)(average)),
-          (None, _) => format!("{time}   {}", format::MISSING),
-        }
-      })
-      .unwrap_or_default();
-
-    let body = match metric.band {
-      Err(_) => load_failure(
-        SharedString::from(format!("retry-{}", metric.id)),
-        Text::LoadFailed,
-        cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
-        cx,
-      )
-      .into_any_element(),
-      Ok(band) if band.is_empty() => {
-        placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element()
-      }
-      Ok(band) => {
-        let last = history.buckets.len().saturating_sub(1);
-        let times = [0, last / 4, last / 2, last * 3 / 4, last]
-          .map(|index| {
-            let label = moment(history.buckets[index], range, language);
-            (index, SharedString::from(label))
-          })
-          .to_vec();
-        Chart::new(
-          vec![Series::line(metric.color, band.average).band(band.range)],
-          metric.axis,
-        )
-        .times(times)
-        .hover(hover)
-        .selection(
-          self
-            .drag
-            .map(|drag| (range.position(drag.from), range.position(drag.to))),
-        )
-        .takes_wheel()
-        .on_event({
-          let (this, id) = (cx.weak_entity(), metric.id);
-          move |event, _, cx| {
-            let _ = this.update(cx, |this, cx| this.on_chart(id, event, range, cx));
-          }
-        })
-        .into_any_element()
-      }
-    };
-
-    card(cx)
-      .flex_1()
-      .min_w_0()
-      .h(px(CHART_HEIGHT))
-      .child(
-        div()
-          .flex()
-          .justify_between()
-          .gap_2()
-          .child(heading(metric.symbol, metric.color, title, cx))
-          .child(
-            numeric(readout)
-              .truncate()
-              .text_size(px(12.))
-              .line_height(px(18.))
-              .text_color(palette.foreground),
-          ),
-      )
-      .children(summary.map(|summary| {
-        numeric(summary)
-          .truncate()
-          .mt_1()
-          .text_size(px(12.))
-          .line_height(px(16.))
-          .text_color(palette.muted_foreground)
-      }))
-      .child(
-        div()
-          .id(metric.id)
-          .role(Role::Image)
-          .aria_label(title)
-          .flex()
-          .flex_col()
-          .flex_1()
-          .min_h_0()
-          .mt_2()
-          .child(body),
-      )
   }
 
   fn gpu_choice(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -834,79 +724,6 @@ fn zoom_key(cx: &App) -> &'static str {
     "⌘"
   } else {
     "Ctrl"
-  }
-}
-
-/// One history chart, ready to draw.
-struct Metric {
-  id: &'static str,
-  title: Text,
-  symbol: Icon,
-  color: Hsla,
-  band: Read<Band>,
-  axis: Axis,
-  format: fn(f32) -> String,
-}
-
-impl Metric {
-  fn new(
-    id: &'static str,
-    title: Text,
-    symbol: Icon,
-    hue: u32,
-    band: &Read<Band>,
-  ) -> Self {
-    Self {
-      id,
-      title,
-      symbol,
-      color: color(hue),
-      band: band.clone(),
-      axis: Axis::percent(),
-      format: |value| value.to_string(),
-    }
-  }
-
-  fn show(self, axis: Axis, format: fn(f32) -> String) -> Self {
-    Self {
-      axis,
-      format,
-      ..self
-    }
-  }
-
-  /// For readings many PCs do not have: no chart when nothing was recorded. The
-  /// scale ends at a multiple of `step` above the highest value.
-  fn if_reported(
-    self,
-    step: f32,
-    tick: fn(f32) -> String,
-    format: fn(f32) -> String,
-  ) -> Option<Self> {
-    let maximum = match &self.band {
-      Ok(band) => band.maximum()?,
-      Err(_) => 0.,
-    };
-    let top = (maximum / step).ceil().max(1.) * step;
-    Some(self.show(Axis::from_zero(top, tick), format))
-  }
-
-  /// Convert the recorded Celsius values and use the matching scale.
-  fn temperature(mut self, unit: TemperatureUnit) -> Self {
-    let convert = |value: f32| format::temperature_value(value, unit);
-    if let Ok(band) = &mut self.band {
-      for value in band.average.iter_mut().flatten() {
-        *value = convert(*value);
-      }
-      for (minimum, maximum) in band.range.iter_mut().flatten() {
-        (*minimum, *maximum) = (convert(*minimum), convert(*maximum));
-      }
-    }
-    let label = match unit {
-      TemperatureUnit::Celsius => |value: f32| format!("{value:.0}°C"),
-      TemperatureUnit::Fahrenheit => |value: f32| format!("{value:.0}°F"),
-    };
-    self.show(temperature_axis(unit), label)
   }
 }
 

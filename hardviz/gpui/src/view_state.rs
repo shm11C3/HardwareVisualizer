@@ -35,6 +35,9 @@ pub struct ViewState {
   pub history_period: Period,
   #[serde(rename = "periodWorkload", deserialize_with = "or_default")]
   pub activity_reach: Reach,
+  /// Whose readings Activity shows, by name because the history has no other id.
+  #[serde(rename = "workloadGpuName", deserialize_with = "or_default")]
+  pub activity_gpu: Option<String>,
   #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
   pub cooling_period: CoolingPeriod,
   /// Shows the load of each logical processor over the last minute.

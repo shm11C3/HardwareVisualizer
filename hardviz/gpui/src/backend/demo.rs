@@ -816,6 +816,16 @@ pub fn workload_periods(start: DateTime<Utc>, end: DateTime<Utc>) -> WorkloadPer
       });
     }
   }
+  let spans: Vec<_> = periods
+    .iter()
+    .map(|period| (period.process_name.clone(), period.start, period.end))
+    .collect();
+  for period in &mut periods {
+    let others = spans.iter().filter(|(name, start, end)| {
+      *name != period.process_name && *start < period.end && period.start < *end
+    });
+    period.overlapping_process_names = others.map(|(name, ..)| name.clone()).collect();
+  }
   WorkloadPeriods {
     logical_processors: THREADS,
     periods,

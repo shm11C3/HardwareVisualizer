@@ -13,5 +13,8 @@
   "activityGpuNotRecorded": "GPU usage was not recorded for all of this time",
   "activityOverlaps": "Active at the same time: {{names}}",
   "genericRuntime": "Generic runtime: may combine several programs",
-  "weekdays": "Mon Tue Wed Thu Fri Sat Sun"
+  "activityFootnote": "Usage sums the processes with the same name. It counts only the processes recorded each minute, so it can read lower than the real use. GPU usage sums every GPU and engine, so it can exceed 100%, and averages only the time a GPU reading was recorded. Times are accurate to the minute.",
+  "weekdays": "Mon Tue Wed Thu Fri Sat Sun",
+  "activityShowGraphs": "Show graphs for this time",
+  "activityHideGraphs": "Hide graphs"
 }

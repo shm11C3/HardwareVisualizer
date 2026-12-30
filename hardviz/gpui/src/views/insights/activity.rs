@@ -1,4 +1,5 @@
-//! Which apps kept the CPU or GPU busy, day by day.
+//! Which apps kept the CPU or GPU busy, day by day, and what the machine did
+//! meanwhile.
 
 use std::collections::BTreeMap;
 
@@ -7,18 +8,27 @@ use gpui::{
   AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement, Render, Role,
   SharedString, Stateful, Styled, Task, Window, div, prelude::*, px, relative,
 };
+use gpui_component::{
+  Sizable,
+  button::{Button, ButtonVariants},
+};
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 
-use super::column;
+use super::{
+  chart_card::{CHART_HEIGHT, Metric, Pointer},
+  column,
+};
 use crate::{
-  activity::{self, Day, Driver, Reach, Rule},
+  activity::{self, Day, Driver, Key, Reach, Rule},
   backend::Backend,
   format,
+  history::History,
   i18n::{Language, Text, language, message, t},
   live::Loadable,
   settings::{Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
+    chart::{Axis, ChartEvent},
     icon::{Icon, icon},
     layout::content_width,
     parts::{
@@ -34,7 +44,31 @@ const TWO_COLUMNS: f32 = 860.;
 struct Activity {
   rule: Rule,
   days: Vec<Day>,
+  gpus: Vec<String>,
   busiest_gpu: Option<String>,
+}
+
+impl Activity {
+  fn find(&self, key: &Key) -> Option<&WorkloadPeriod> {
+    let mut periods = self.days.iter().flat_map(|day| &day.periods);
+    periods.find(|period| activity::key(period) == *key)
+  }
+
+  /// The GPU the user chose, or the one that did the most work.
+  fn gpu(&self, cx: &App) -> Option<String> {
+    let chosen = ViewState::get(cx).activity_gpu.clone();
+    chosen
+      .filter(|name| self.gpus.contains(name))
+      .or_else(|| self.busiest_gpu.clone())
+  }
+}
+
+/// The graphs of the machine during one activity, below its card.
+struct Graphs {
+  of: Key,
+  history: Loadable<History>,
+  reading: Option<Task<()>>,
+  hover: Option<usize>,
 }
 
 pub struct ActivityView {
@@ -44,6 +78,7 @@ pub struct ActivityView {
   /// Whether a day is open, for the days the user opened or closed. Without that
   /// only the latest one is.
   toggled: BTreeMap<NaiveDate, bool>,
+  graphs: Option<Graphs>,
 }
 
 impl ActivityView {
@@ -53,6 +88,7 @@ impl ActivityView {
       reading: None,
       is_visible: false,
       toggled: BTreeMap::new(),
+      graphs: None,
     }
   }
 
@@ -66,6 +102,46 @@ impl ActivityView {
     } else {
       self.reading = None;
     }
+  }
+
+  fn toggle_graphs(&mut self, of: Key, cx: &mut Context<Self>) {
+    if self.graphs.take_if(|graphs| graphs.of == of).is_none() {
+      self.graphs = Some(Graphs {
+        of,
+        history: Loadable::Loading,
+        reading: None,
+        hover: None,
+      });
+      self.read_graphs(cx);
+    }
+    cx.notify();
+  }
+
+  /// What was read before stays on screen until the new values are there.
+  fn read_graphs(&mut self, cx: &mut Context<Self>) {
+    let (Some(graphs), Some(activity)) = (&mut self.graphs, self.activity.ready()) else {
+      return;
+    };
+    let Some(period) = activity.find(&graphs.of) else {
+      return;
+    };
+    let range = activity::graph_range(period, Utc::now());
+    let fetch = Backend::get(cx).history(range, activity.gpu(cx));
+    graphs.reading = Some(cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |this, cx| {
+        if let Some(graphs) = &mut this.graphs {
+          graphs.history = match result {
+            Ok(history) => Loadable::Ready(history),
+            Err(error) => {
+              tracing::warn!(%error, "activity graphs read failed");
+              Loadable::Failed
+            }
+          };
+          cx.notify();
+        }
+      });
+    }));
   }
 
   fn read(&mut self, cx: &mut Context<Self>) {
@@ -83,6 +159,7 @@ impl ActivityView {
         this.activity = match result {
           Ok(found) => Loadable::Ready(Activity {
             rule: Rule::new(found.logical_processors),
+            gpus: activity::gpu_names(&found.periods),
             busiest_gpu: activity::busiest_gpu(&found.periods),
             days: activity::by_day(found.periods),
           }),
@@ -91,6 +168,9 @@ impl ActivityView {
             Loadable::Failed
           }
         };
+        // An activity that goes on has a later end now, and another GPU may be the
+        // busiest one.
+        this.read_graphs(cx);
         cx.notify();
       });
     }));
@@ -110,6 +190,25 @@ impl ActivityView {
           ViewState::update(cx, |state| state.activity_reach = *reach);
           this.read(cx);
         }
+      }),
+    ))
+  }
+
+  fn gpu_choice(gpus: &[String], shown: Option<&str>, cx: &mut Context<Self>) -> Div {
+    let selected = gpus.iter().position(|name| Some(name.as_str()) == shown);
+    let labels = gpus
+      .iter()
+      .map(|name| SharedString::from(format::short_gpu_name(name).to_owned()));
+    let gpus = gpus.to_vec();
+    div().flex().flex_none().child(segmented(
+      "activity-gpu",
+      labels.collect::<Vec<_>>(),
+      selected.unwrap_or(0),
+      cx.listener(move |this, index: &usize, _, cx| {
+        let name = gpus.get(*index).cloned();
+        ViewState::update(cx, |state| state.activity_gpu = name);
+        this.read_graphs(cx);
+        cx.notify();
       }),
     ))
   }
@@ -169,7 +268,11 @@ impl ActivityView {
       parts.push(placeholder(t(cx, Text::ActivityNone), cx).into_any_element());
       return parts;
     }
-    let gpu = activity.busiest_gpu.as_deref();
+    let gpu = activity.gpu(cx);
+    if activity.gpus.len() > 1 {
+      let choice = Self::gpu_choice(&activity.gpus, gpu.as_deref(), cx);
+      parts.push(choice.into_any_element());
+    }
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
     let is_refreshing = self.reading.is_some();
     let days = activity.days.iter().enumerate().map(|(index, day)| {
@@ -182,11 +285,16 @@ impl ActivityView {
         .when(is_refreshing, |day| day.opacity(0.75))
         .child(self.day_title(day, is_open, cx))
         .when(is_open, |part| {
-          part.child(cards(day, rule, gpu, columns, cx))
+          part.child(self.cards(day, rule, gpu.as_deref(), columns, cx))
         })
         .into_any_element()
     });
     parts.extend(days.collect::<Vec<_>>());
+    parts.push(
+      note(t(cx, Text::ActivityFootnote), cx)
+        .flex_none()
+        .into_any_element(),
+    );
     parts
   }
 
@@ -238,6 +346,180 @@ impl ActivityView {
       });
     })
   }
+
+  fn cards(
+    &self,
+    day: &Day,
+    rule: Rule,
+    gpu: Option<&str>,
+    columns: usize,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let mut rows = div().flex().flex_col().gap_3();
+    for periods in day.periods.chunks(columns) {
+      let mut row = div().flex().gap_3();
+      let mut graphs = None;
+      for period in periods {
+        let key = activity::key(period);
+        let opened = self.graphs.as_ref().filter(|graphs| graphs.of == key);
+        let is_open = opened.is_some();
+        let time = clock_span(period.start, period.end, language(cx));
+        let label = t(
+          cx,
+          if is_open {
+            Text::ActivityHideGraphs
+          } else {
+            Text::ActivityShowGraphs
+          },
+        );
+        let button =
+          Button::new(SharedString::from(format!("graphs-{}-{}", key.0, key.1)))
+            .link()
+            .small()
+            .label(label)
+            // Every card has one.
+            .accessibility_label(format!("{label}: {}, {time}", key.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+              this.toggle_graphs(key.clone(), cx);
+            }));
+        row = row.child(
+          activity_card(period, rule, gpu, cx)
+            .flex_1()
+            .min_w_0()
+            // There for every card, so that none moves when its graphs open.
+            .border_1()
+            .border_color(if is_open {
+              Palette::get(cx).primary
+            } else {
+              gpui::transparent_black()
+            })
+            // At the bottom, also when the other card of the row is higher.
+            .child(
+              div()
+                .flex()
+                .flex_1()
+                .items_end()
+                .justify_end()
+                .child(button),
+            ),
+        );
+        graphs = graphs.or(opened);
+      }
+      if periods.len() < columns {
+        // The last card is as wide as the ones above it.
+        row = row.child(div().flex_1().px(px(CARD_PADDING + 1.)));
+      }
+      rows = rows.child(row);
+      if let Some(graphs) = graphs {
+        rows = rows.child(self.charts(graphs, columns, cx));
+      }
+    }
+    rows
+  }
+
+  fn charts(
+    &self,
+    graphs: &Graphs,
+    columns: usize,
+    cx: &mut Context<Self>,
+  ) -> AnyElement {
+    let history = match &graphs.history {
+      Loadable::Ready(history) => history,
+      Loadable::Loading => return skeleton(CHART_HEIGHT),
+      Loadable::Failed => {
+        let retry = cx.listener(|this, _, _, cx| this.read_graphs(cx));
+        return load_failure("retry-graphs", Text::LoadFailed, retry, cx)
+          .into_any_element();
+      }
+    };
+    let pointer = Pointer {
+      hover: graphs.hover,
+      ..Pointer::default()
+    };
+    let unit = Settings::get(cx).values().temperature_unit;
+    let mut charts = metrics(history, unit).into_iter().peekable();
+    let mut grid = div()
+      .id("activity-graphs")
+      .flex()
+      .flex_col()
+      .gap_3()
+      .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+        if let Some(graphs) = this.graphs.as_mut().filter(|_| !inside) {
+          graphs.hover = None;
+          cx.notify();
+        }
+      }));
+    while charts.peek().is_some() {
+      let row = charts.by_ref().take(columns).map(|metric| {
+        let on_event = cx.listener(|this, event: &ChartEvent, _, cx| {
+          if let (ChartEvent::Hover(index), Some(graphs)) = (event, &mut this.graphs)
+            && graphs.hover != Some(*index)
+          {
+            graphs.hover = Some(*index);
+            cx.notify();
+          }
+        });
+        let on_retry = cx.listener(|this, _, _, cx| this.read_graphs(cx));
+        metric.card(
+          history,
+          pointer,
+          move |event, window, cx| on_event(&event, window, cx),
+          on_retry,
+          cx,
+        )
+      });
+      grid = grid.child(div().flex().gap_3().children(row.collect::<Vec<_>>()));
+    }
+    grid.into_any_element()
+  }
+}
+
+/// Load, temperature and power, so that a cause is next to its effect.
+fn metrics(history: &History, unit: TemperatureUnit) -> Vec<Metric> {
+  let percent = |value: f32| format!("{value:.0}%");
+  let usage = |id, title, symbol, hue, band| {
+    Metric::new(id, title, symbol, hue, band).show(Axis::percent(), percent)
+  };
+  let temperature = |id, title, band| {
+    let symbol = Icon::ThermometerLine;
+    Metric::new(id, title, symbol, metric::TEMPERATURE, band).temperature(unit)
+  };
+  let power = |id, title, symbol, hue, band| {
+    Metric::new(id, title, symbol, hue, band).if_reported(
+      10.,
+      |value| format!("{value:.0} W"),
+      |value| format!("{value:.1} W"),
+    )
+  };
+  let (cpu, card) = (Icon::Cpu, Icon::GraphicsCard);
+  let gpu = history.gpu.as_ref();
+  let mut metrics = vec![usage("cpu", Text::CpuUsage, cpu, metric::CPU, &history.cpu)];
+  metrics
+    .extend(gpu.map(|gpu| usage("gpu", Text::GpuUsage, card, metric::GPU, &gpu.usage)));
+  metrics.push(temperature(
+    "cpu-temperature",
+    Text::CpuTemperature,
+    &history.cpu_temperature,
+  ));
+  metrics.extend(
+    gpu.map(|gpu| temperature("gpu-temperature", Text::GpuTemperature, &gpu.temperature)),
+  );
+  let watts = &history.power;
+  metrics.extend(power(
+    "cpu-power",
+    Text::CpuPowerHistory,
+    cpu,
+    metric::CPU,
+    &watts.cpu,
+  ));
+  metrics.extend(power(
+    "gpu-power",
+    Text::GpuPowerHistory,
+    card,
+    metric::GPU,
+    &watts.gpu,
+  ));
+  metrics
 }
 
 fn day_name(date: NaiveDate, cx: &App) -> String {
@@ -255,25 +537,6 @@ fn clock_span(start: DateTime<Utc>, end: DateTime<Utc>, language: Language) -> S
   let is_one_day = start.date_naive() == end.date_naive();
   let until = if is_one_day { "%H:%M" } else { &dated };
   format!("{} – {}", start.format("%H:%M"), end.format(until))
-}
-
-fn cards(day: &Day, rule: Rule, gpu: Option<&str>, columns: usize, cx: &App) -> Div {
-  let rows = day.periods.chunks(columns).map(|periods| {
-    let cards = periods
-      .iter()
-      .map(|period| activity_card(period, rule, gpu, cx).flex_1().min_w_0());
-    let mut row = div().flex().gap_3().children(cards.collect::<Vec<_>>());
-    if periods.len() < columns {
-      // The last card is as wide as the ones above it.
-      row = row.child(div().flex_1().px(px(CARD_PADDING)));
-    }
-    row
-  });
-  div()
-    .flex()
-    .flex_col()
-    .gap_3()
-    .children(rows.collect::<Vec<_>>())
 }
 
 fn activity_card(
