@@ -100,10 +100,7 @@ impl StorageView {
 
   fn header(&self, cx: &mut Context<Self>) -> Div {
     let period = ViewState::get(cx).capacity_period;
-    let labels = CapacityPeriod::ALL.map(|period| {
-      let label = period.label().unwrap_or_else(|| t(cx, Text::AllRecords));
-      SharedString::from(label)
-    });
+    let labels = CapacityPeriod::ALL.map(|period| SharedString::from(period.name(cx)));
     div()
       .flex()
       .flex_wrap()

@@ -4,6 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
+use crate::i18n::Text;
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -59,6 +60,19 @@ fn the_storage_period_is_kept_for_the_next_start(
 }
 
 #[gpui::test]
+fn the_storage_periods_are_named_in_the_chosen_language(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.window.update(|_, cx| {
+    Settings::update(cx, |values| values.language = Some(Language::Ja));
+  });
+  app.press("secondary-3");
+  app.activate("Tab", Text::Storage.in_language(Language::Ja));
+  // Only the volumes have this one, the drives share the other names.
+  app.get("Tab", "7日");
+  app.get("Tab", "1年");
+}
+
+#[gpui::test]
 fn one_drive_is_open_at_a_time(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
@@ -98,6 +112,122 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
     app.get("ColumnHeader", "Last seen").description(),
     "Sorted, highest first"
   );
+}
+
+#[gpui::test]
+fn one_chart_is_enlarged_and_left_with_escape(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let all = app.names("Image");
+  assert!(all.len() > 2, "{all:?}");
+
+  app.activate("Button", "Enlarge CPU Usage");
+  assert_eq!(app.names("Image"), ["CPU Usage"]);
+  app.press("escape");
+  assert_eq!(app.names("Image"), all);
+
+  app.activate("Button", "Enlarge Memory Usage");
+  assert_eq!(app.names("Image"), ["Memory Usage"]);
+  app.activate("Button", "All charts");
+  assert_eq!(app.names("Image"), all);
+}
+
+#[gpui::test]
+fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.turn_wheel("cpu", 5.);
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.activate("Button", "Enlarge CPU Usage");
+  app.turn_wheel("cpu", 5.);
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+
+  app.hold("older", Duration::from_secs(1), false);
+  assert!(!app.get("Tab", "24h").is("selected"));
+  // Several moves of 5% are fewer than half a period, which a click would add.
+  app.hold("newer", Duration::from_secs(3), false);
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.hold("older", Duration::from_secs(1), false);
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_hold_that_slips_off_the_button_does_not_end_in_a_click(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+
+  app.hold("older", Duration::from_secs(1), true);
+  app.pause(pause);
+  app.activate("Button", "Back");
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  // The keyboard still works after it.
+  app.activate("Button", "Older");
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn escape_leaves_a_chart_that_came_back_enlarged(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let all = app.names("Image");
+  app.activate("Button", "Enlarge CPU Usage");
+  app.press("secondary-1");
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  app.press("escape");
+  app.follow();
+  app.press("secondary-3");
+  assert_eq!(app.names("Image"), ["CPU Usage"]);
+  app.press("escape");
+  assert_eq!(app.names("Image"), all);
+}
+
+#[gpui::test]
+fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
+  cx: &mut TestAppContext,
+) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  let top = app.place("cpu");
+  app.turn_wheel("cpu", -25.);
+  let scrolled = app.place("gpu");
+  assert!(app.place("cpu").y < px(0.));
+
+  // With the pointer, because the keyboard scrolls to what it reaches.
+  app.hold("enlarge-gpu", Duration::ZERO, false);
+  assert_eq!(app.names("Image"), ["GPU Usage"]);
+  let enlarged = app.place("gpu");
+  assert!(enlarged.y >= top.y, "{enlarged:?} {top:?}");
+  app.press("escape");
+  assert_eq!(app.place("gpu"), scrolled);
 }
 
 #[gpui::test]

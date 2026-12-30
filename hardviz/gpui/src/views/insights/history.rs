@@ -2,15 +2,16 @@
 //! dragging across any chart narrows it. That covers what the existing app
 //! spreads over its Main, GPU, Process and Snapshot tabs.
 
-use std::time::Duration;
+use std::{mem, time::Duration};
 
 use chrono::Utc;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render,
+  AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
+  MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
   SharedString, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
-  Disableable, Selectable, Sizable,
+  Disableable, IconName, Selectable, Sizable,
   button::{Button, ButtonVariants as _},
 };
 
@@ -29,7 +30,7 @@ use crate::{
   settings::{Load, Settings},
   theme::{Palette, color, metric},
   ui::{
-    chart::{Axis, ChartEvent},
+    chart::{Axis, ChartEvent, Wheel},
     icon::Icon,
     layout::content_width,
     parts::{load_failure, note, numeric, placeholder, segmented, skeleton},
@@ -41,8 +42,19 @@ use crate::{
 const TWO_COLUMNS: f32 = 860.;
 /// How many periods the way back remembers.
 const EARLIER: usize = 50;
+/// The first of [`Period::ALL`] that is counted in days.
+const DAYS_FROM: usize = 7;
 /// Stepping quickly through periods reads only the one the user stops at.
 const DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// A button that is held this long moves on until it is released.
+const HOLD: Duration = Duration::from_millis(300);
+/// The pause between two moves, as in 1.x.
+const GLIDE: Duration = Duration::from_millis(100);
+/// How much of the period one of them passes.
+const GLIDE_SHARE: f64 = 0.05;
+/// What is above and below an enlarged chart.
+const AROUND_ENLARGED: f32 = 250.;
 
 #[derive(Debug, Clone, Copy)]
 struct Drag {
@@ -59,6 +71,7 @@ struct Choice {
   period: Period,
   selection: Selection,
   gpu: Option<String>,
+  enlarged: Option<&'static str>,
 }
 
 pub struct HistoryView {
@@ -85,6 +98,18 @@ pub struct HistoryView {
   /// The GPU the charts describe.
   shown_gpu: Option<String>,
   apps: Entity<AppsView>,
+  /// The one chart that is shown large, in place of all of them.
+  enlarged: Option<&'static str>,
+  /// How far the screen around this is scrolled.
+  scroll: ScrollHandle,
+  /// Where it was among all charts.
+  place: Point<Pixels>,
+  /// Moves while a button for older or newer times is held down.
+  hold: Option<Task<()>>,
+  /// The last press of such a button moved already, so its release is not a click,
+  /// even when the pointer left the button in between.
+  has_glided: bool,
+  focus: FocusHandle,
   is_visible: bool,
   reading: Option<Task<()>>,
 }
@@ -93,6 +118,7 @@ impl HistoryView {
   pub fn new(
     live: Entity<Live>,
     inventory: Entity<Inventory>,
+    scroll: ScrollHandle,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -102,6 +128,7 @@ impl HistoryView {
         period: this.period,
         selection: this.selection,
         gpu: this.gpu.take(),
+        enlarged: this.enlarged,
       };
       view_state::leave(choice, cx);
     })
@@ -112,6 +139,7 @@ impl HistoryView {
         period,
         selection: Selection::Latest(period),
         gpu: None,
+        enlarged: None,
       }
     });
     Self {
@@ -131,6 +159,12 @@ impl HistoryView {
       gpu: choice.gpu,
       shown_gpu: None,
       apps,
+      enlarged: choice.enlarged,
+      scroll,
+      place: Point::default(),
+      hold: None,
+      has_glided: false,
+      focus: cx.focus_handle(),
       is_visible: false,
       reading: None,
     }
@@ -146,6 +180,7 @@ impl HistoryView {
       self.read(Duration::ZERO, cx);
     } else {
       self.reading = None;
+      self.hold = None;
       self.is_refreshing = false;
       self.apps.update(cx, |apps, _| apps.stop());
     }
@@ -158,6 +193,72 @@ impl HistoryView {
     self.selection = selection;
     self.hover = None;
     self.read(DEBOUNCE, cx);
+  }
+
+  /// The chart on its own, or all of them again.
+  fn enlarge(
+    &mut self,
+    chart: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if chart.is_some() {
+      self.place = self.scroll.offset();
+      self.scroll.set_offset(Point::default());
+    } else {
+      self.scroll.set_offset(self.place);
+    }
+    self.enlarged = chart;
+    self.hover = None;
+    self.drag = None;
+    // The button that was pressed is gone.
+    window.focus(&self.focus, cx);
+    cx.notify();
+  }
+
+  /// The Escape key. The window hears it, because the focus can be anywhere when
+  /// an enlarged chart comes back with a new window.
+  pub fn leave_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.enlarged.is_some() && self.is_visible {
+      self.enlarge(None, window, cx);
+    }
+  }
+
+  /// Starts to move while a button is held. The next move waits for the charts, so
+  /// a long period moves more slowly instead of not being drawn at all.
+  fn hold(&mut self, share: f64, cx: &mut Context<Self>) {
+    self.has_glided = false;
+    self.hold = Some(cx.spawn(async move |this, cx| {
+      cx.background_executor().timer(HOLD).await;
+      while this.update(cx, |this, cx| this.glide(share, cx)).is_ok() {
+        cx.background_executor().timer(GLIDE).await;
+      }
+    }));
+  }
+
+  fn glide(&mut self, share: f64, cx: &mut Context<Self>) {
+    if self.hold.is_none() || self.is_refreshing {
+      return;
+    }
+    let selection = self.selection.glided(Utc::now(), share, self.period);
+    if selection == self.selection {
+      return;
+    }
+    // The way back leads to where the button was pressed, not to every step.
+    if !mem::replace(&mut self.has_glided, true) {
+      self.earlier.extend(self.shown);
+    }
+    self.shown = Some(selection);
+    self.selection = selection;
+    self.hover = None;
+    self.read(Duration::ZERO, cx);
+  }
+
+  fn release(&mut self, cx: &mut Context<Self>) {
+    if self.hold.take().is_some() && self.has_glided {
+      // The apps were left out on the way.
+      self.read(Duration::ZERO, cx);
+    }
   }
 
   /// The period before this one, or the one on screen while another is only
@@ -204,6 +305,7 @@ impl HistoryView {
     }
     self.is_refreshing = true;
     let selection = self.selection;
+    let is_passing = self.hold.is_some() && self.has_glided;
     // Until the user picks one here, show the GPU the live screen shows.
     let preferred = self.gpu.clone().or_else(|| {
       let live = self.live.read(cx);
@@ -215,9 +317,11 @@ impl HistoryView {
       loop {
         let range = selection.resolve(Utc::now());
         let started = this.update(cx, |this, cx| {
-          this
-            .apps
-            .update(cx, |apps, cx| apps.read(range, is_new, cx));
+          if !is_passing {
+            this
+              .apps
+              .update(cx, |apps, cx| apps.read(range, is_new, cx));
+          }
         });
         if started.is_err() {
           break;
@@ -335,6 +439,50 @@ impl HistoryView {
     cx.notify();
   }
 
+  /// Moves by half a period when it is pressed, and on and on while it is held.
+  fn mover(
+    &self,
+    id: &'static str,
+    name: Text,
+    is_disabled: bool,
+    share: f64,
+    cx: &mut Context<Self>,
+  ) -> impl IntoElement {
+    let button = Button::new(id)
+      .outline()
+      .small()
+      .disabled(is_disabled)
+      .label(t(cx, name))
+      .tooltip(t(cx, Text::HoldToMove))
+      .on_click(cx.listener(move |this, event, _, cx| {
+        if this.has_glided && matches!(event, ClickEvent::Mouse(_)) {
+          return;
+        }
+        let now = Utc::now();
+        let selection = if share < 0. {
+          this.selection.older(now)
+        } else {
+          this.selection.newer(now, this.period)
+        };
+        this.select(selection, cx);
+      }));
+    div()
+      .id(SharedString::from(format!("hold-{id}")))
+      .debug_selector(|| id.to_owned())
+      .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+        if event.button == MouseButton::Left && !is_disabled {
+          this.hold(share, cx);
+        }
+      }))
+      .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.release(cx)))
+      .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+        if !inside {
+          this.release(cx);
+        }
+      }))
+      .child(button)
+  }
+
   /// Zooms around the middle of the period.
   fn zoom(
     &self,
@@ -361,11 +509,28 @@ impl HistoryView {
 
   fn controls(&self, cx: &mut Context<Self>) -> Div {
     let is_latest = matches!(self.selection, Selection::Latest(_));
-    let selected = Period::ALL
-      .iter()
-      .position(|period| is_latest && *period == self.period)
-      // No tab is active while a period the user picked is on screen.
-      .unwrap_or(usize::MAX);
+    // In two parts, so that a narrow window shows them on two lines.
+    let (hours, days) = Period::ALL.split_at(DAYS_FROM);
+    let presets = [("period-hours", hours), ("period-days", days)];
+    let presets = presets.map(|(id, periods)| {
+      let selected = periods
+        .iter()
+        .position(|period| is_latest && *period == self.period)
+        // No tab is active while a period the user picked is on screen.
+        .unwrap_or(usize::MAX);
+      segmented(
+        id,
+        periods.iter().map(|period| period.name(cx).into()),
+        selected,
+        cx.listener(|this, index: &usize, _, cx| {
+          if let Some(period) = periods.get(*index) {
+            this.period = *period;
+            ViewState::update(cx, |state| state.history_period = *period);
+            this.select(Selection::Latest(*period), cx);
+          }
+        }),
+      )
+    });
     let range = self.selection.resolve(Utc::now());
     let language = Settings::get(cx).language();
     div()
@@ -374,41 +539,13 @@ impl HistoryView {
       .flex_none()
       .items_center()
       .gap_3()
-      .child(segmented(
-        "period",
-        Period::ALL.map(|period| period.name(cx).into()),
-        selected,
-        cx.listener(|this, index: &usize, _, cx| {
-          if let Some(period) = Period::ALL.get(*index) {
-            this.period = *period;
-            ViewState::update(cx, |state| state.history_period = *period);
-            this.select(Selection::Latest(*period), cx);
-          }
-        }),
-      ))
+      .children(presets)
       .child(
         div()
           .flex()
           .gap_1()
-          .child(
-            Button::new("older")
-              .outline()
-              .small()
-              .label(t(cx, Text::Older))
-              .on_click(cx.listener(|this, _, _, cx| {
-                this.select(this.selection.older(Utc::now()), cx);
-              })),
-          )
-          .child(
-            Button::new("newer")
-              .outline()
-              .small()
-              .disabled(is_latest)
-              .label(t(cx, Text::Newer))
-              .on_click(cx.listener(|this, _, _, cx| {
-                this.select(this.selection.newer(Utc::now(), this.period), cx);
-              })),
-          )
+          .child(self.mover("older", Text::Older, false, -GLIDE_SHARE, cx))
+          .child(self.mover("newer", Text::Newer, is_latest, GLIDE_SHARE, cx))
           .child(self.zoom("zoom-out", "−", Text::ZoomOut, 2., cx))
           .child(self.zoom("zoom-in", "+", Text::ZoomIn, 0.5, cx))
           .child(
@@ -453,6 +590,7 @@ impl HistoryView {
   fn parts(
     &self,
     width: f32,
+    height: f32,
     hover: Option<usize>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
@@ -498,11 +636,12 @@ impl HistoryView {
       }
     };
 
-    parts.push(
-      note(message::drag_to_zoom(cx, zoom_key(cx)), cx)
-        .flex_none()
-        .into_any_element(),
-    );
+    let hint = if self.enlarged.is_some() {
+      t(cx, Text::EnlargedHint).into()
+    } else {
+      message::drag_to_zoom(cx, zoom_key(cx))
+    };
+    parts.push(note(hint, cx).flex_none().into_any_element());
     if self.gpus.len() > 1 {
       parts.push(self.gpu_choice(cx));
     }
@@ -674,7 +813,22 @@ impl HistoryView {
       selection: self
         .drag
         .map(|drag| (range.position(drag.from), range.position(drag.to))),
-      takes_wheel: true,
+      wheel: if self.enlarged.is_some() {
+        Wheel::Always
+      } else {
+        Wheel::WithKeys
+      },
+    };
+    let (columns, card_height) = if let Some(enlarged) = self.enlarged {
+      charts.retain(|metric| metric.id == enlarged);
+      if charts.is_empty() {
+        // Not every reading was recorded in every period.
+        parts.push(self.all_charts(cx).into_any_element());
+        parts.push(placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element());
+      }
+      (1, (height - AROUND_ENLARGED).max(CHART_HEIGHT))
+    } else {
+      (columns, CHART_HEIGHT)
     };
     let mut charts = charts.into_iter().peekable();
     while charts.peek().is_some() {
@@ -685,7 +839,12 @@ impl HistoryView {
             .take(columns)
             .map(|metric| {
               let (view, id) = (cx.weak_entity(), metric.id);
-              metric.card(
+              let action = if self.enlarged.is_some() {
+                self.all_charts(cx)
+              } else {
+                enlarge_button(id, metric.title, cx)
+              };
+              let card = metric.action(action).card(
                 history,
                 pointer,
                 move |event, _, cx| {
@@ -693,7 +852,8 @@ impl HistoryView {
                 },
                 cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
                 cx,
-              )
+              );
+              card.h(px(card_height))
             })
             .collect::<Vec<_>>(),
         ),
@@ -702,6 +862,15 @@ impl HistoryView {
     parts.push(grid.into_any_element());
     parts.push(self.apps.clone().into_any_element());
     parts
+  }
+
+  fn all_charts(&self, cx: &mut Context<Self>) -> Button {
+    Button::new("all-charts")
+      .outline()
+      .small()
+      .icon(IconName::Minimize)
+      .label(t(cx, Text::AllCharts))
+      .on_click(cx.listener(|this, _, window, cx| this.enlarge(None, window, cx)))
   }
 
   fn gpu_choice(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -731,6 +900,24 @@ impl HistoryView {
   }
 }
 
+fn enlarge_button(
+  chart: &'static str,
+  title: Text,
+  cx: &mut Context<HistoryView>,
+) -> Button {
+  let name = message::enlarge_chart(cx, t(cx, title));
+  Button::new(SharedString::from(format!("enlarge-{chart}")))
+    .ghost()
+    .xsmall()
+    .icon(IconName::Maximize)
+    .accessibility_label(name.clone())
+    .tooltip(name)
+    .debug_selector(move || format!("enlarge-{chart}"))
+    .on_click(cx.listener(move |this, _, window, cx| {
+      this.enlarge(Some(chart), window, cx);
+    }))
+}
+
 /// The key that makes the wheel zoom.
 fn zoom_key(cx: &App) -> &'static str {
   if cx.platform_info().is_mac() {
@@ -747,6 +934,7 @@ impl Render for HistoryView {
     let is_pointed_at = window.is_window_hovered();
     let hover = self.hover.filter(|_| is_pointed_at || self.drag.is_some());
     self.apps.update(cx, |apps, _| apps.set_width(width));
-    column(self.parts(width, hover, cx))
+    let height = window.viewport_size().height.as_f32();
+    column(self.parts(width, height, hover, cx)).track_focus(&self.focus)
   }
 }

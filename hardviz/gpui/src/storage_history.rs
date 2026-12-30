@@ -3,13 +3,18 @@
 use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::{DateTime, Days, Local, NaiveDate};
+use gpui::App;
 use hardviz_core::models::hardware::{
   StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus,
   StorageWarningLevel,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{i18n::Text, trend};
+use crate::{
+  history::Period,
+  i18n::{Text, t},
+  trend,
+};
 
 /// How many of the newest days a projection follows.
 const TREND_DAYS: usize = 30;
@@ -46,13 +51,13 @@ impl HealthPeriod {
     }
   }
 
-  /// `None` for the one that needs words.
-  pub fn label(self) -> Option<&'static str> {
+  /// How it is called on the screen.
+  pub fn name(self, cx: &App) -> String {
     match self {
-      Self::Month => Some("30d"),
-      Self::Quarter => Some("90d"),
-      Self::Year => Some("1y"),
-      Self::All => None,
+      Self::Month => Period::Month.name(cx),
+      Self::Quarter => Period::Quarter.name(cx),
+      Self::Year => Period::Year.name(cx),
+      Self::All => t(cx, Text::AllRecords).into(),
     }
   }
 }

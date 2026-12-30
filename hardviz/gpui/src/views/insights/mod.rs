@@ -17,10 +17,11 @@ use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render,
-  SharedString, Styled, Window, div, prelude::*,
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Point, Render,
+  ScrollHandle, SharedString, Styled, Window, div, prelude::*,
 };
-use gpui_component::scroll::ScrollableElement;
+use gpui_base::ScrollBounce;
+use gpui_component::{InteractiveElementExt, scroll::ScrollableElement};
 use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
@@ -82,6 +83,7 @@ impl Tab {
 pub struct Insights {
   tab: Tab,
   is_visible: bool,
+  scroll: ScrollHandle,
   history: Entity<HistoryView>,
   cooling: Entity<CoolingView>,
   activity: Entity<ActivityView>,
@@ -95,10 +97,14 @@ impl Insights {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
+    let scroll = ScrollHandle::new();
+    let history =
+      cx.new(|cx| HistoryView::new(live.clone(), inventory, scroll.clone(), window, cx));
     Self {
       tab: ViewState::get(cx).insights_tab,
       is_visible: false,
-      history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
+      scroll,
+      history,
       cooling: cx.new(|cx| CoolingView::new(live, cx)),
       activity: cx.new(|_| ActivityView::new()),
       storage: cx.new(StorageView::new),
@@ -112,9 +118,18 @@ impl Insights {
     }
   }
 
+  /// The Escape key, which the window hears.
+  pub fn leave_enlarged(&self, window: &mut Window, cx: &mut Context<Self>) {
+    self
+      .history
+      .update(cx, |view, cx| view.leave_enlarged(window, cx));
+  }
+
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tab != tab {
       self.tab = tab;
+      // The tabs share it, and how far one was read says nothing about another.
+      self.scroll.set_offset(Point::default());
       ViewState::update(cx, |state| state.insights_tab = tab);
       tab.record(cx);
       self.sync_visibility(cx);
@@ -200,10 +215,11 @@ impl Render for Insights {
       Tab::Activity => self.activity.clone().into_any_element(),
       Tab::Storage => self.storage.clone().into_any_element(),
     };
-    div()
+    let content = div()
       .flex()
       .flex_col()
-      .size_full()
+      .flex_none()
+      .min_h_full()
       .gap_3()
       .px_8()
       .py_6()
@@ -235,8 +251,24 @@ impl Render for Insights {
               .child(help::button(self.tab, cx)),
           ),
       )
-      .child(tab)
-      .overflow_y_scrollbar()
+      .child(tab);
+    let area = div()
+      .id("insights")
+      .flex()
+      .flex_col()
+      .size_full()
+      .track_scroll(&self.scroll)
+      .overflow_y_scroll()
+      .lock_scroll_axis()
+      .child(content);
+    div()
+      .relative()
+      .flex()
+      .flex_col()
+      .size_full()
+      .overflow_hidden()
+      .child(ScrollBounce::new("insights-bounce", &self.scroll, area))
+      .vertical_scrollbar(&self.scroll)
   }
 }
 

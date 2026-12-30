@@ -137,10 +137,7 @@ impl DrivesView {
 
   fn header(&self, cx: &mut Context<Self>) -> Div {
     let period = ViewState::get(cx).health_period;
-    let labels = HealthPeriod::ALL.map(|period| {
-      let label = period.label().unwrap_or_else(|| t(cx, Text::AllRecords));
-      SharedString::from(label)
-    });
+    let labels = HealthPeriod::ALL.map(|period| SharedString::from(period.name(cx)));
     let selected = HealthPeriod::ALL.iter().position(|other| *other == period);
     div()
       .flex()
