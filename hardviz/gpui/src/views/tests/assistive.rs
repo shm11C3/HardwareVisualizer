@@ -58,26 +58,42 @@ fn check(app: &mut Interface, place: &str) {
     .filter(|node| node.role == "Heading" && node.aria["level"] == 1);
   assert_eq!(titles.count(), 1, "{place}");
   let repeated = repeated(&app.tree());
-  assert!(repeated.is_empty(), "{place}: {repeated:?}");
+  assert!(repeated.is_empty(), "{place}:\n{}", repeated.join("\n"));
 }
 
 /// The texts that are read a second time as a part of the name of what holds them.
 fn repeated(tree: &Value) -> Vec<String> {
   let nodes = tree["nodes"].as_object().unwrap();
-  let holders = nodes.values().flat_map(|holder| {
-    let name = holder["aria"]["label"].as_str().unwrap_or_default();
-    let held = holder["children"].as_array().into_iter().flatten();
-    held.map(move |held| (name, &nodes[held.as_str().unwrap()]["aria"]))
-  });
-  let texts = holders.filter_map(|(name, held)| {
-    let text = match held["role"].as_str()? {
-      "Label" => held["value"].as_str()?,
-      "Heading" => held["label"].as_str()?,
-      _ => return None,
-    };
-    name.contains(text).then(|| format!("{text} in {name}"))
-  });
-  texts.collect()
+  let mut repeated = Vec::new();
+  let mut open: Vec<_> = nodes
+    .values()
+    // A part of the screen has the name of its own heading.
+    .filter(|node| node["aria"]["role"] != "Window" && node["aria"]["role"] != "Group")
+    .map(|node| {
+      let said = ["label", "description"].map(|said| node["aria"][said].as_str());
+      (
+        said.into_iter().flatten().collect::<Vec<_>>().join("\n"),
+        node,
+      )
+    })
+    .filter(|(name, _)| !name.is_empty())
+    .collect();
+  while let Some((name, node)) = open.pop() {
+    for child in node["children"].as_array().into_iter().flatten() {
+      let child = &nodes[child.as_str().unwrap()];
+      let aria = &child["aria"];
+      let text = match aria["role"].as_str() {
+        Some("Label") => aria["value"].as_str(),
+        Some("Heading") => aria["label"].as_str(),
+        _ => None,
+      };
+      if let Some(text) = text.filter(|text| name.contains(text)) {
+        repeated.push(format!("{text} in {name}"));
+      }
+      open.push((name.clone(), child));
+    }
+  }
+  repeated
 }
 
 #[gpui::test]

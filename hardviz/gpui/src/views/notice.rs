@@ -16,6 +16,7 @@ use crate::{
   i18n::{Text, message, t},
   main_window,
   theme::Palette,
+  ui::label::{heading_label, label},
 };
 
 pub struct Problem {
@@ -87,9 +88,9 @@ impl Render for Problem {
         div()
           .text_size(px(18.))
           .font_weight(FontWeight::SEMIBOLD)
-          .child(t(cx, title)),
+          .child(heading_label(t(cx, title), 1)),
       )
-      .child(t(cx, Text::ProblemBody))
+      .child(label(t(cx, Text::ProblemBody)))
       .child(
         div()
           .flex_1()
@@ -100,7 +101,7 @@ impl Render for Problem {
             div()
               .size_full()
               .p_3()
-              .child(self.details.clone())
+              .child(label(self.details.clone()))
               .overflow_y_scrollbar(),
           ),
       )
@@ -206,9 +207,9 @@ impl Render for Unconverted {
         div()
           .text_size(px(18.))
           .font_weight(FontWeight::SEMIBOLD)
-          .child(t(cx, Text::UnconvertedTitle)),
+          .child(heading_label(t(cx, Text::UnconvertedTitle), 1)),
       )
-      .child(message::unconverted_body(cx, CONVERTING_VERSION))
+      .child(label(message::unconverted_body(cx, CONVERTING_VERSION)))
       .child(
         step("1.").child(
           div()
@@ -231,7 +232,7 @@ impl Render for Unconverted {
                       .rounded_md()
                       .bg(palette.muted)
                       .font_weight(FontWeight::SEMIBOLD)
-                      .child(file),
+                      .child(label(file)),
                   )
                 })
                 .child(download),
@@ -243,10 +244,10 @@ impl Render for Unconverted {
           div()
             .flex_1()
             .min_w_0()
-            .child(message::convert_in_app(cx, CONVERTING_VERSION)),
+            .child(label(message::convert_in_app(cx, CONVERTING_VERSION))),
         ),
       )
-      .child(step("3.").child(t(cx, Text::ConvertReturn)))
+      .child(step("3.").child(label(t(cx, Text::ConvertReturn))))
       .when(direct, |notice| {
         notice.child(
           div().flex().child(

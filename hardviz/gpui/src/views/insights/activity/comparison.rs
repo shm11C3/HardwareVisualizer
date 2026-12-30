@@ -21,6 +21,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::{
       card, choice_menu, expander, note, numeric, reading_cell, sideways, sorted_header,
     },
@@ -415,9 +416,10 @@ impl ActivityView {
           .map(|column| match column {
             // The name of an activity is its time.
             Column::Latest if !is_app => column.sized().into_any_element(),
-            _ => choice
-              .cell(*column, periods, gpu, unit, &date_time, cx)
-              .into_any_element(),
+            _ => {
+              let cell = choice.cell(*column, periods, gpu, unit, &date_time, cx);
+              named(cell).into_any_element()
+            }
           })
           .collect()
       };
@@ -447,7 +449,7 @@ impl ActivityView {
             .font_weight(FontWeight::MEDIUM)
             .child(name.to_owned()),
         )
-        .child(note(about.clone(), cx))
+        .child(named(note(about.clone(), cx)))
         .when(
           periods.iter().any(|period| period.generic_runtime),
           |title| title.child(note(t(cx, Text::GenericRuntime), cx)),

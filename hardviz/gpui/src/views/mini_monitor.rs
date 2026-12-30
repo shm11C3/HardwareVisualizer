@@ -23,6 +23,7 @@ use crate::{
   ui::{
     chart::Sparkline,
     icon::Icon,
+    label::label,
     parts::{note, numeric},
   },
 };
@@ -127,7 +128,7 @@ pub fn readings(
           .text_size(px(sizes.name.1))
           .font_weight(FontWeight::SEMIBOLD)
           .text_color(palette.muted_foreground)
-          .child(name),
+          .child(label(name)),
       )
       .child(div().flex().min_w(px(48.)).w(px(96.)).child(bar(
         usage.unwrap_or_default(),

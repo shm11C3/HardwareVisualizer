@@ -30,6 +30,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::{card, expander, heading, note, numeric, sideways},
   },
 };
@@ -168,7 +169,7 @@ impl CoolingView {
       .hover(|style| style.bg(palette.muted.opacity(0.5)))
       .focus_visible(|style| style.bg(palette.muted))
       .child(icon(caret, px(12.), palette.muted_foreground))
-      .child(numeric(date).flex_none())
+      .child(named(numeric(date).flex_none()))
       .child(
         div()
           .flex_1()
@@ -608,7 +609,7 @@ fn table(readings: &[Reading], cx: &App) -> Div {
     .flex_col()
     .min_w(px(NAME_WIDTH + 4. * CELL_WIDTH))
     .child(header)
-    .children(rows)
+    .children(rows.map(named))
 }
 
 /// The main text and the one below it: a difference and what it is made of, a value

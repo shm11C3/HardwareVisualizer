@@ -15,6 +15,7 @@ use crate::{
   panels::Panel,
   theme::Palette,
   ui::{
+    label::named,
     layout::columns,
     panel::panel_heading,
     parts::{card, load_failure, note, numeric, skeleton},
@@ -67,7 +68,7 @@ pub fn panel(inventory: &Entity<Inventory>, width: f32, cx: &App) -> Div {
           adapters
             .iter()
             .enumerate()
-            .map(|(index, adapter)| row(index, adapter, cx)),
+            .map(|(index, adapter)| named(row(index, adapter, cx))),
         )
         .map(|list| div().child(list))
     }

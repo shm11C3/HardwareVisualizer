@@ -23,6 +23,7 @@ use crate::{
   theme::{Palette, color, metric},
   ui::{
     icon::Icon,
+    label::named,
     parts::{card, heading, note, numeric, segmented},
   },
 };
@@ -271,7 +272,7 @@ impl Table {
       .py_2()
       .border_t_1()
       .border_color(palette.muted)
-      .child(line)
+      .child(named(line))
       .child(note(self.recorded(row, cx), cx))
   }
 

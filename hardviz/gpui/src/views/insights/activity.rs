@@ -35,6 +35,7 @@ use crate::{
   ui::{
     chart::{Axis, ChartEvent},
     icon::{Icon, icon},
+    label::{heading_label, label},
     layout::content_width,
     parts::{
       CARD_PADDING, card, expander, load_failure, note, numeric, placeholder, segmented,
@@ -781,7 +782,7 @@ fn activity_card(
           div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .child(period.process_name.clone()),
+            .child(heading_label(period.process_name.clone(), 3)),
         )
         .child(note(clock_span(period.start, period.end, language(cx)), cx)),
     )
@@ -910,7 +911,7 @@ fn usage(name: Text, color: Hsla, usage: MetricSummary, cx: &App) -> Div {
         .justify_between()
         .gap_3()
         .text_size(px(13.))
-        .child(t(cx, name))
+        .child(label(t(cx, name)))
         .child(numeric(format!(
           "{} {}   {} {}",
           t(cx, Text::Average),

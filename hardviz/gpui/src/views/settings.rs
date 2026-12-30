@@ -52,6 +52,7 @@ use crate::{
   },
   ui::{
     icon::{Icon, icon},
+    label::{heading_label, label},
     panel::Dragged,
     parts::{choice_menu, note, screen_title, segmented},
   },
@@ -408,7 +409,7 @@ fn section(title: Text, cx: &App) -> Div {
       .pb_1()
       .text_size(px(20.))
       .font_weight(FontWeight::BOLD)
-      .child(t(cx, title)),
+      .child(heading_label(t(cx, title), 2)),
   )
 }
 
@@ -435,7 +436,7 @@ fn page_title(
         .text_size(px(26.))
         .line_height(px(34.))
         .font_weight(FontWeight::BOLD)
-        .child(t(cx, title)),
+        .child(heading_label(t(cx, title), 1)),
     )
 }
 
@@ -478,7 +479,7 @@ fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> 
 }
 
 fn explained_row(
-  label: Text,
+  name: Text,
   hint: Option<SharedString>,
   control: impl IntoElement,
   cx: &App,
@@ -498,7 +499,7 @@ fn explained_row(
         .flex_col()
         .flex_1()
         .min_w(px(240.))
-        .child(div().text_size(px(15.)).child(t(cx, label)))
+        .child(div().text_size(px(15.)).child(label(t(cx, name))))
         .children(hint.map(|hint| note(hint, cx))),
     )
     .child(div().flex_none().child(control))

@@ -17,7 +17,10 @@ use crate::{
   live::{Inventory, Live},
   report,
   theme::Palette,
-  ui::parts::{card, note},
+  ui::{
+    label::label,
+    parts::{card, note},
+  },
 };
 
 const FILE_NAME: &str = "hardware-compatibility-report.md";
@@ -120,11 +123,10 @@ impl Render for ReportPage {
       }
     });
     // An empty line has no height of its own.
-    let lines = self.report.lines().map(|line| {
-      div()
-        .min_h(px(20.))
-        .child(SharedString::from(line.to_owned()))
-    });
+    let lines = self
+      .report
+      .lines()
+      .map(|line| div().min_h(px(20.)).child(label(line.to_owned())));
     div()
       .flex()
       .flex_col()

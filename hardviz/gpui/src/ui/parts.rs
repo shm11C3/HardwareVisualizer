@@ -107,10 +107,12 @@ pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
 }
 
 /// Digits that line up from one update to the next.
+#[track_caller]
 pub fn numeric(text: impl Into<SharedString>) -> Div {
-  div().font_family(numeric_font()).child(text.into())
+  div().font_family(numeric_font()).child(label(text))
 }
 
+#[track_caller]
 pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
   numeric(text)
     .px_2()
@@ -122,12 +124,13 @@ pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
     .whitespace_nowrap()
 }
 
+#[track_caller]
 pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
   div()
     .text_size(px(12.))
     .line_height(px(18.))
     .text_color(Palette::get(cx).muted_foreground)
-    .child(text.into())
+    .child(label(text))
 }
 
 /// Centered message where content would be.
