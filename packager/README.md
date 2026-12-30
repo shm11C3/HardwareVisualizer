@@ -29,8 +29,23 @@ installs the sensor service. On Linux continue with:
 packager/linux/from-deb.sh target/release/bundle/deb/*.deb <URL of the release's files>
 ```
 
-The packages are in `target/release/bundle/`. Their version is that of
-`hardviz/gpui/Cargo.toml`. Installing one replaces the installed HardwareVisualizer.
+The packages are in `target/release/bundle/`. Installing one replaces the installed
+HardwareVisualizer. Their version is that of `hardviz/gpui/Cargo.toml`, and
+`set-version.ts` changes it before the app is built.
+
+## Checks
+
+`package.yml` also installs the packages over v1.14.0, starts the app and removes it.
+Both scripts change the system they run on, so they refuse to run outside a container
+or a GitHub runner.
+
+- `linux/check-package.sh`: Ubuntu, Fedora and Arch Linux in containers. Every library
+  has to come with the package, and the app and the AppImage have to keep running.
+- `windows/check-upgrade.ps1`: MSI, the MSI as the updater of 1.x starts it, and
+  `setup.exe`. Settings and history have to survive the upgrade and the uninstall. It
+  also covers the PawnIO option of the MSI and the replacement of outdated PawnIO files.
+
+Installing on macOS is not checked.
 
 ## Why not the Tauri CLI
 
