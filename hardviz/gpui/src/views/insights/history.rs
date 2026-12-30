@@ -177,6 +177,7 @@ impl HistoryView {
     self.shown = Some(earlier);
     if let Selection::Latest(period) = earlier {
       self.period = period;
+      ViewState::update(cx, |state| state.history_period = period);
     }
     self.select(earlier, cx);
   }

@@ -193,7 +193,12 @@ fn the_next_start_opens_the_same_tab_and_period(
   let folder = tempdir().unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-3");
+  let pause = Duration::from_secs(1);
   app.activate("Tab", "7d");
+  app.pause(pause);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  app.activate("Button", "Back");
   app.activate("Tab", "Cooling");
 
   let mut app = Interface::open_in(folder.path(), next);

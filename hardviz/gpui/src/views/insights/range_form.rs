@@ -89,19 +89,15 @@ impl RangeForm {
       }
       calendar
     });
-    let typed =
-      cx.subscribe_in(
-        &text,
-        window,
-        |this, _, event: &InputEvent, _, cx| match event {
-          InputEvent::Change => {
-            this.failure = None;
-            cx.notify();
-          }
-          InputEvent::PressEnter { .. } => this.apply(cx),
-          _ => {}
-        },
-      );
+    let typed = cx.subscribe_in(
+      &text,
+      window,
+      move |this, _, event: &InputEvent, window, cx| match event {
+        InputEvent::Change => this.typed(end, window, cx),
+        InputEvent::PressEnter { .. } => this.apply(cx),
+        _ => {}
+      },
+    );
     let picked = cx.subscribe_in(
       &calendar,
       window,
@@ -126,6 +122,18 @@ impl RangeForm {
       End::Start => &mut self.start,
       End::End => &mut self.end,
     }
+  }
+
+  /// The calendar opens on the date that was typed.
+  fn typed(&mut self, end: End, window: &mut Window, cx: &mut Context<Self>) {
+    self.failure = None;
+    let field = self.at(end);
+    let time = parse(&field.text.read(cx).value(), language(cx));
+    if let Some(date) = time.and_then(|time| to_calendar(time.date())) {
+      let calendar = field.calendar.clone();
+      calendar.update(cx, |calendar, cx| calendar.set_date(date, window, cx));
+    }
+    cx.notify();
   }
 
   /// The calendar changes the date and keeps the time.
