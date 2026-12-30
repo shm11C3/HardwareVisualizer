@@ -10,3 +10,6 @@ pub mod sensors;
 mod settings;
 pub mod shell;
 mod specifications;
+
+#[cfg(test)]
+pub mod tests;
