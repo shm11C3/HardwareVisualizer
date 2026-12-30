@@ -89,10 +89,17 @@ impl SettingsView {
         .flex()
         .items_center()
         .gap_2()
+        // Not a gap between the rows, where a drop would be lost.
+        .py(px(2.))
         .when(
           landing.is_some_and(|(dragged, _)| dragged == metric),
           |row| row.opacity(0.4),
         )
+        // A quick drag can end before `on_drag_move` has run.
+        .on_drop(cx.listener(move |this, dragged: &Metric, _, cx| {
+          this.landing = None;
+          Settings::update(cx, |values| values.tray_widget.move_to(*dragged, index));
+        }))
         // The buttons beside it do the same with the keyboard.
         .child(
           div()
@@ -137,7 +144,6 @@ impl SettingsView {
     let list = div()
       .flex()
       .flex_col()
-      .gap_1()
       .children(metrics)
       .on_drag_move(
         cx.listener(move |this, event: &DragMoveEvent<Metric>, _, cx| {
@@ -152,12 +158,7 @@ impl SettingsView {
             cx.notify();
           }
         }),
-      )
-      .on_drop(cx.listener(|this, _: &Metric, _, cx| {
-        if let Some((metric, place)) = this.landing.take() {
-          Settings::update(cx, |values| values.tray_widget.move_to(metric, place));
-        }
-      }));
+      );
     let interval = segmented(
       "tray-interval",
       WidgetSettings::INTERVALS.map(|seconds| message::seconds(cx, seconds).into()),
