@@ -1,7 +1,7 @@
 //! Which apps kept the CPU or GPU busy, day by day, and what the machine did
 //! meanwhile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use gpui::{
@@ -17,12 +17,13 @@ use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 use super::{
   chart_card::{CHART_HEIGHT, Metric, Pointer},
   column,
+  timeline::{AppIcons, driver_color, timeline},
 };
 use crate::{
-  activity::{self, Day, Driver, Key, Reach, Rule},
+  activity::{self, Day, Driver, Hours, Key, Reach, Rule},
   backend::Backend,
   format,
-  history::History,
+  history::{Band, History, Range, Read},
   i18n::{Language, Text, language, message, t},
   live::Loadable,
   settings::{Settings, TemperatureUnit},
@@ -72,6 +73,52 @@ struct Graphs {
   hover: Option<usize>,
 }
 
+/// The load of the machine on one day, for its timeline.
+struct Load {
+  range: Range,
+  gpu: Option<String>,
+  /// `None` when it could not be read.
+  read_at: Option<DateTime<Utc>>,
+  history: Option<History>,
+  _reading: Task<()>,
+}
+
+impl Load {
+  /// What could not be read is read again the next time, and what was known of it
+  /// stays. The timeline says when each app was busy without it.
+  fn apply(&mut self, result: Result<History, String>) {
+    let is_complete = match result {
+      Ok(mut history) => {
+        let known = self.history.take();
+        let is_read = |band: &mut Read<Band>, known: Option<Read<Band>>| {
+          let Err(error) = band else { return true };
+          tracing::warn!(%error, "part of the activity load could not be read");
+          if let Some(known) = known.filter(Result::is_ok) {
+            *band = known;
+          }
+          false
+        };
+        let (cpu, gpu) = known.map(|known| (known.cpu, known.gpu)).unzip();
+        let has_cpu = is_read(&mut history.cpu, cpu);
+        let gpu = gpu.flatten().map(|gpu| gpu.usage);
+        let has_gpu = match &mut history.gpu {
+          Some(new) => is_read(&mut new.usage, gpu),
+          None => true,
+        };
+        self.history = Some(history);
+        has_cpu && has_gpu
+      }
+      Err(error) => {
+        tracing::warn!(%error, "activity load read failed");
+        false
+      }
+    };
+    if !is_complete {
+      self.read_at = None;
+    }
+  }
+}
+
 pub struct ActivityView {
   activity: Loadable<Activity>,
   reading: Option<Task<()>>,
@@ -80,6 +127,11 @@ pub struct ActivityView {
   /// only the latest one is.
   toggled: BTreeMap<NaiveDate, bool>,
   graphs: Option<Graphs>,
+  loads: BTreeMap<NaiveDate, Load>,
+  icons: AppIcons,
+  /// The apps `icons` was read for.
+  known: BTreeSet<String>,
+  reading_icons: Option<Task<()>>,
 }
 
 impl ActivityView {
@@ -90,6 +142,10 @@ impl ActivityView {
       is_visible: false,
       toggled: BTreeMap::new(),
       graphs: None,
+      loads: BTreeMap::new(),
+      icons: AppIcons::default(),
+      known: BTreeSet::new(),
+      reading_icons: None,
     }
   }
 
@@ -103,6 +159,77 @@ impl ActivityView {
     } else {
       self.reading = None;
     }
+  }
+
+  /// The load of every open day that is not known yet, or not to its end.
+  fn read_loads(&mut self, cx: &mut Context<Self>) {
+    let Some(activity) = self.activity.ready() else {
+      return;
+    };
+    let gpu = activity.gpu(cx);
+    let open = activity.days.iter().enumerate();
+    let open = open.filter(|(index, day)| self.is_open(*index, day.date));
+    let missing: Vec<_> = open
+      .map(|(_, day)| (day.date, Hours::around(&day.periods).range()))
+      .filter(|(date, range)| {
+        let load = self.loads.get(date);
+        load.is_none_or(|load| {
+          let is_complete = load.read_at.is_some_and(|time| time > range.end);
+          !is_complete || load.range != *range || load.gpu != gpu
+        })
+      })
+      .collect();
+    for (date, range) in missing {
+      let fetch = Backend::get(cx).history(range, gpu.clone());
+      let reading = cx.spawn(async move |this, cx| {
+        let result = fetch.settle().await;
+        let _ = this.update(cx, |this, cx| {
+          if let Some(load) = this.loads.get_mut(&date) {
+            load.apply(result);
+          }
+          cx.notify();
+        });
+      });
+      // What was read of the same hours stays on screen meanwhile.
+      let known = self.loads.remove(&date);
+      let known = known.filter(|load| load.range == range && load.gpu == gpu);
+      let load = Load {
+        range,
+        gpu: gpu.clone(),
+        read_at: Some(Utc::now()),
+        history: known.and_then(|load| load.history),
+        _reading: reading,
+      };
+      self.loads.insert(date, load);
+    }
+  }
+
+  fn read_icons(&mut self, cx: &mut Context<Self>) {
+    let Some(activity) = self.activity.ready() else {
+      return;
+    };
+    let names = activity.days.iter().flat_map(|day| day.names());
+    let names: BTreeSet<String> = names.map(str::to_owned).collect();
+    if names.is_subset(&self.known) {
+      return;
+    }
+    let fetch = Backend::get(cx).app_icons(names.iter().cloned().collect());
+    self.reading_icons = Some(cx.spawn(async move |this, cx| {
+      let result = fetch.settle().await;
+      let _ = this.update(cx, |this, cx| match result {
+        Ok(icons) => {
+          this.icons = AppIcons::new(icons);
+          this.known = names;
+          cx.notify();
+        }
+        // Every app has the general icon then.
+        Err(error) => tracing::warn!(%error, "app icons read failed"),
+      });
+    }));
+  }
+
+  fn is_open(&self, index: usize, date: NaiveDate) -> bool {
+    self.toggled.get(&date).copied().unwrap_or(index == 0)
   }
 
   fn toggle_graphs(&mut self, of: Key, cx: &mut Context<Self>) {
@@ -179,6 +306,8 @@ impl ActivityView {
         // An activity that goes on has a later end now, and another GPU may be the
         // busiest one.
         this.read_graphs(cx);
+        this.read_loads(cx);
+        this.read_icons(cx);
         cx.notify();
       });
     }));
@@ -216,6 +345,7 @@ impl ActivityView {
         let name = gpus.get(*index).cloned();
         ViewState::update(cx, |state| state.activity_gpu = name);
         this.read_graphs(cx);
+        this.read_loads(cx);
         cx.notify();
       }),
     ))
@@ -284,7 +414,7 @@ impl ActivityView {
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
     let is_refreshing = self.reading.is_some();
     let days = activity.days.iter().enumerate().map(|(index, day)| {
-      let is_open = self.toggled.get(&day.date).copied().unwrap_or(index == 0);
+      let is_open = self.is_open(index, day.date);
       div()
         .flex()
         .flex_col()
@@ -293,7 +423,11 @@ impl ActivityView {
         .when(is_refreshing, |day| day.opacity(0.75))
         .child(self.day_title(day, is_open, cx))
         .when(is_open, |part| {
-          part.child(self.cards(day, rule, gpu.as_deref(), columns, cx))
+          let load = self.loads.get(&day.date);
+          let load = load.and_then(|load| load.history.as_ref());
+          part
+            .child(timeline(day, rule, load, &self.icons, cx))
+            .child(self.cards(day, rule, gpu.as_deref(), columns, cx))
         })
         .into_any_element()
     });
@@ -350,6 +484,7 @@ impl ActivityView {
     expander(button, is_open, move |_, cx| {
       let _ = view.update(cx, |this, cx| {
         this.toggled.insert(date, !is_open);
+        this.read_loads(cx);
         cx.notify();
       });
     })
@@ -391,7 +526,7 @@ impl ActivityView {
               this.toggle_graphs(key.clone(), cx);
             }));
         row = row.child(
-          activity_card(period, rule, gpu, cx)
+          activity_card(period, rule, gpu, &self.icons, cx)
             .flex_1()
             .min_w_0()
             // There for every card, so that none moves when its graphs open.
@@ -539,7 +674,11 @@ fn day_name(date: NaiveDate, cx: &App) -> String {
 }
 
 /// The time below a title that names the day it started on.
-fn clock_span(start: DateTime<Utc>, end: DateTime<Utc>, language: Language) -> String {
+pub fn clock_span(
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+  language: Language,
+) -> String {
   let (start, end) = (start.with_timezone(&Local), end.with_timezone(&Local));
   let dated = format!("{} %H:%M", language.short_date_pattern());
   let is_one_day = start.date_naive() == end.date_naive();
@@ -551,21 +690,24 @@ fn activity_card(
   period: &WorkloadPeriod,
   rule: Rule,
   gpu: Option<&str>,
+  icons: &AppIcons,
   cx: &App,
 ) -> Div {
   let palette = Palette::get(cx);
   let driver = Driver::of(period, rule);
-  let (symbol, hue, mainly) = match driver {
-    Driver::Cpu => (Icon::Cpu, metric::CPU, Text::MainlyCpu),
-    Driver::Gpu => (Icon::GraphicsCard, metric::GPU, Text::MainlyGpu),
+  let (symbol, mainly) = match driver {
+    Driver::Cpu => (Icon::Cpu, Text::MainlyCpu),
+    Driver::Gpu => (Icon::GraphicsCard, Text::MainlyGpu),
   };
   let duration = format::duration(i64::from(period.high_load_minutes) * 60);
   let title = div()
     .flex()
     .justify_between()
     .gap_3()
+    .child(icons.show(&period.process_name, 24., cx))
     .child(
       div()
+        .flex_1()
         .min_w_0()
         .child(
           div()
@@ -587,7 +729,7 @@ fn activity_card(
             .flex()
             .items_center()
             .gap_1()
-            .child(icon(symbol, px(14.), color(hue)))
+            .child(icon(symbol, px(14.), driver_color(driver)))
             .child(note(t(cx, mainly), cx)),
         ),
     );
@@ -735,6 +877,7 @@ mod tests {
   use chrono::TimeZone;
 
   use super::*;
+  use crate::{backend::demo, history::Selection};
 
   #[test]
   fn an_activity_past_midnight_names_the_day_it_ended() {
@@ -745,5 +888,34 @@ mod tests {
     let span = |start, end| clock_span(start, end, Language::En);
     assert_eq!(span(at(1, 13), at(1, 15)), "13:05 – 15:05");
     assert_eq!(span(at(1, 23), at(2, 1)), "23:05 – 06/02 01:05");
+  }
+
+  #[test]
+  fn a_load_that_could_not_be_read_keeps_what_was_known() {
+    let end = Utc::now();
+    let start = end - chrono::Duration::hours(3);
+    let range = Selection::Fixed { start, end }.resolve(end);
+    let gpu = demo::gpu_names().into_iter().next();
+    let known = demo::history(range, gpu.as_deref());
+    let mut load = Load {
+      range,
+      gpu,
+      read_at: Some(end),
+      history: None,
+      _reading: Task::ready(()),
+    };
+    load.apply(Ok(known.clone()));
+    assert_eq!(load.read_at, Some(end));
+
+    let mut partly = known.clone();
+    partly.gpu.as_mut().unwrap().usage = Err("locked".into());
+    load.apply(Ok(partly));
+    assert_eq!(load.read_at, None);
+    assert_eq!(load.history, Some(known.clone()));
+
+    load.read_at = Some(end);
+    load.apply(Err("closed".into()));
+    assert_eq!(load.read_at, None);
+    assert_eq!(load.history, Some(known));
   }
 }

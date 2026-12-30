@@ -57,6 +57,7 @@ icons! {
   Grid => "grid-nine";
   Grip => "dots-six-vertical";
   Wrench => "wrench";
+  AppWindow => "app-window";
   Sliders => "sliders-horizontal";
 }
 
