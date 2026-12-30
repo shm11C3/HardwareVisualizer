@@ -68,6 +68,8 @@
   "clocksNotReported": "Этот GPU не передаёт частоты.",
   "noGpu": "Ни один GPU не передаёт показания.",
   "gpuStale": "Этот адаптер не передаёт текущие показания.",
+  "cpuBaseClock": "базовая {{megahertz}} МГц",
+  "cpuFastestCoreClock": "самое быстрое ядро {{megahertz}} МГц",
   "gpuCoreClock": "ядро {{megahertz}} МГц",
   "gpuMemoryClock": "память {{megahertz}} МГц",
   "gpuClocksUnsupported": "частоты не поддерживаются",

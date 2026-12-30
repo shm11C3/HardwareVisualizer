@@ -68,6 +68,8 @@
   "clocksNotReported": "この GPU はクロックを報告していません。",
   "noGpu": "値を取得できる GPU がありません。",
   "gpuStale": "このアダプターは現在値を報告していません。",
+  "cpuBaseClock": "標準 {{megahertz}} MHz",
+  "cpuFastestCoreClock": "最速コア {{megahertz}} MHz",
   "gpuCoreClock": "コア {{megahertz}} MHz",
   "gpuMemoryClock": "メモリ {{megahertz}} MHz",
   "gpuClocksUnsupported": "クロック非対応",

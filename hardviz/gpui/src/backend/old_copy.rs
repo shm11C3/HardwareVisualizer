@@ -79,6 +79,17 @@ mod tests {
     assert!(folder.path().join("hv-database.duckdb").exists());
   }
 
+  /// Windows does not tell the two apart.
+  #[cfg(unix)]
+  #[test]
+  fn a_copy_that_cannot_be_looked_at_is_not_a_missing_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    assert!(find(&file).is_err());
+    assert!(remove(&file).is_err());
+  }
+
   #[test]
   fn a_refused_file_leaves_the_rest() {
     let folder = tempfile::tempdir().unwrap();

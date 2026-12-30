@@ -5,10 +5,12 @@ mod activity;
 mod apps;
 mod chart_card;
 mod cooling;
+mod drives;
 mod hardware_change;
 mod help;
 mod history;
 mod range_form;
+mod storage;
 mod timeline;
 
 use activity::ActivityView;
@@ -22,6 +24,7 @@ use gpui_component::scroll::ScrollableElement;
 use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
+use storage::StorageView;
 
 use crate::{
   backend::Backend,
@@ -47,6 +50,7 @@ pub enum Tab {
   Cooling,
   #[serde(rename = "workload")]
   Activity,
+  Storage,
 }
 
 impl Tab {
@@ -57,18 +61,20 @@ impl Tab {
       Self::History => Insight::Hardware,
       Self::Cooling => Insight::Cooling,
       Self::Activity => Insight::Workload,
+      Self::Storage => Insight::Storage,
     };
     let opened = Capability::InsightOpened(insight);
     Backend::get(cx).record(ProductEvent::Capability(opened));
   }
 
-  const ALL: [Self; 3] = [Self::History, Self::Cooling, Self::Activity];
+  const ALL: [Self; 4] = [Self::History, Self::Cooling, Self::Activity, Self::Storage];
 
   fn label(self) -> Text {
     match self {
       Self::History => Text::History,
       Self::Cooling => Text::Cooling,
       Self::Activity => Text::Activity,
+      Self::Storage => Text::Storage,
     }
   }
 }
@@ -79,6 +85,7 @@ pub struct Insights {
   history: Entity<HistoryView>,
   cooling: Entity<CoolingView>,
   activity: Entity<ActivityView>,
+  storage: Entity<StorageView>,
 }
 
 impl Insights {
@@ -94,6 +101,7 @@ impl Insights {
       history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
       cooling: cx.new(|cx| CoolingView::new(live, cx)),
       activity: cx.new(|_| ActivityView::new()),
+      storage: cx.new(StorageView::new),
     }
   }
 
@@ -125,6 +133,9 @@ impl Insights {
     self
       .activity
       .update(cx, |view, cx| view.set_visible(shows(Tab::Activity), cx));
+    self
+      .storage
+      .update(cx, |view, cx| view.set_visible(shows(Tab::Storage), cx));
   }
 }
 
@@ -187,6 +198,7 @@ impl Render for Insights {
       Tab::History => self.history.clone().into_any_element(),
       Tab::Cooling => self.cooling.clone().into_any_element(),
       Tab::Activity => self.activity.clone().into_any_element(),
+      Tab::Storage => self.storage.clone().into_any_element(),
     };
     div()
       .flex()
@@ -231,6 +243,34 @@ impl Render for Insights {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_time_has_as_much_of_its_date_as_the_period_needs() {
+    let at = |day, hour| Local.with_ymd_and_hms(2026, 6, day, hour, 0, 0).unwrap();
+    let named = |start: DateTime<Local>, time: DateTime<Local>, end: DateTime<Local>| {
+      let range = Range {
+        start: start.with_timezone(&Utc),
+        end: end.with_timezone(&Utc),
+        bucket_ms: 60_000,
+      };
+      moment(time.timestamp_millis(), range, Language::En)
+    };
+    let short = at(10, 0)
+      .format(Language::En.short_date_pattern())
+      .to_string();
+    let long = at(10, 0).format(Language::En.date_pattern()).to_string();
+    assert_eq!(named(at(10, 1), at(10, 9), at(10, 20)), "09:00");
+    // Across midnight, and over some days.
+    assert_eq!(
+      named(at(9, 20), at(10, 9), at(10, 12)),
+      format!("{short} 09:00")
+    );
+    assert_eq!(
+      named(at(5, 0), at(10, 9), at(12, 0)),
+      format!("{short} 09:00")
+    );
+    assert_eq!(named(at(1, 0), at(10, 9), at(20, 0)), long);
+  }
 
   #[test]
   fn a_bucket_names_the_time_it_covers() {

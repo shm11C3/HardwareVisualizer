@@ -1,6 +1,6 @@
 //! The main window, which comes and goes while the app keeps recording.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
   AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
@@ -34,6 +34,7 @@ struct MainWindow {
   state: State,
   /// Whether the app goes on when the window cannot be opened.
   may_stay_closed: bool,
+  normal: NormalPlacement,
 }
 
 enum State {
@@ -62,6 +63,7 @@ pub fn start(
     live,
     state: State::Closed,
     may_stay_closed: false,
+    normal: NormalPlacement::default(),
   });
   if by_system {
     stay_in_tray(cx);
@@ -145,6 +147,7 @@ fn open(cx: &mut App) {
   } else {
     window_bounds(state.window, cx)
   };
+  cx.global_mut::<MainWindow>().normal = NormalPlacement::opened_at(bounds);
   let options = crate::window_options(bounds);
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
@@ -419,8 +422,77 @@ fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
   }
 }
 
+/// Where the window was before it was maximized. GPUI does not tell this on macOS,
+/// where it reports a maximized window as a normal one with the size of the screen.
+#[derive(Default)]
+struct NormalPlacement {
+  latest: Option<(Placement, Instant)>,
+  settled: Option<Placement>,
+}
+
+impl NormalPlacement {
+  /// macOS changes the size in steps when it maximizes a window. A size that stays
+  /// for less than this is one of them.
+  const STEP: Duration = Duration::from_millis(300);
+
+  fn opened_at(bounds: WindowBounds) -> Self {
+    Self {
+      latest: None,
+      // The window opens with the size of its content.
+      settled: Some(placement(bounds, Pixels::ZERO)),
+    }
+  }
+
+  /// Takes the new place of the window, or `None` when it is maximized or in full
+  /// screen.
+  fn follow(&mut self, placement: Option<Placement>, now: Instant) {
+    if let Some((latest, since)) = self.latest.take()
+      && now.duration_since(since) >= Self::STEP
+    {
+      self.settled = Some(latest);
+    }
+    self.latest = placement.map(|placement| (placement, now));
+  }
+}
+
+/// Whether GPUI may report the size of the screen as that of the normal window.
+fn hides_normal_placement(
+  bounds: WindowBounds,
+  is_maximized: bool,
+  is_macos: bool,
+) -> bool {
+  match bounds {
+    WindowBounds::Windowed(_) => is_maximized,
+    WindowBounds::Maximized(_) => false,
+    // These are the bounds before full screen, when the window may have been maximized.
+    WindowBounds::Fullscreen(_) => is_macos,
+  }
+}
+
+fn hides_normal_placement_of(window: &Window) -> bool {
+  hides_normal_placement(
+    window.window_bounds(),
+    window.is_maximized(),
+    cfg!(target_os = "macos"),
+  )
+}
+
+/// To be called when the window was moved or changed its size.
+pub fn follow_placement(window: &Window, cx: &mut App) {
+  let placement = (!hides_normal_placement_of(window))
+    .then(|| placement(window.window_bounds(), title_bar_height()));
+  cx.global_mut::<MainWindow>()
+    .normal
+    .follow(placement, Instant::now());
+}
+
 fn remember_placement(window: &Window, cx: &mut App) {
   let mut placement = placement(window.window_bounds(), title_bar_height());
+  if hides_normal_placement_of(window) {
+    let normal = cx.global::<MainWindow>().normal.settled;
+    placement = normal.unwrap_or(placement);
+    placement.maximized = true;
+  }
   placement.maximized |= returns_maximized(window);
   ViewState::update(cx, |state| {
     if state.is_mini() {
@@ -521,6 +593,65 @@ mod tests {
     assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
     assert_eq!(saved(WindowBounds::Maximized(frame)), expected(true));
     assert_eq!(saved(WindowBounds::Fullscreen(frame)), expected(true));
+  }
+
+  #[test]
+  fn a_maximized_window_keeps_the_place_it_had_before() {
+    let at = |width| Placement {
+      x: 10.,
+      y: 20.,
+      width,
+      height: 900.,
+      maximized: false,
+    };
+    let start = Instant::now();
+    let after = |millis| start + Duration::from_millis(millis);
+    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(Bounds::new(
+      point(px(10.), px(20.)),
+      size(px(1_320.), px(900.)),
+    )));
+    assert_eq!(normal.settled, Some(at(1_320.)));
+
+    // The steps on the way to the size of the screen do not count.
+    normal.follow(Some(at(1_000.)), after(0));
+    normal.follow(Some(at(1_400.)), after(300));
+    normal.follow(Some(at(1_700.)), after(599));
+    normal.follow(None, after(610));
+    assert_eq!(normal.settled, Some(at(1_000.)));
+
+    // Nor do those on the way back, but the size that it stays at does.
+    normal.follow(Some(at(1_500.)), after(5_000));
+    normal.follow(Some(at(1_100.)), after(5_020));
+    normal.follow(None, after(9_000));
+    assert_eq!(normal.settled, Some(at(1_100.)));
+  }
+
+  /// Full screen reports the bounds from just before, here those of the screen.
+  #[test]
+  fn full_screen_from_a_maximized_window_keeps_the_place_before_both() {
+    let bounds = |width| Bounds::new(point(px(0.), px(0.)), size(px(width), px(900.)));
+    let start = Instant::now();
+    let mut normal = NormalPlacement::opened_at(WindowBounds::Windowed(bounds(1_320.)));
+    let before = normal.settled;
+
+    let screen = bounds(1_920.);
+    for (seconds, reported, is_maximized) in [
+      (1, WindowBounds::Windowed(screen), true),
+      (2, WindowBounds::Fullscreen(screen), false),
+      (3, WindowBounds::Windowed(screen), true),
+      (4, WindowBounds::Windowed(screen), true),
+    ] {
+      let is_hidden = hides_normal_placement(reported, is_maximized, true);
+      let placement = (!is_hidden).then(|| placement(reported, Pixels::ZERO));
+      normal.follow(placement, start + Duration::from_secs(seconds));
+    }
+    assert_eq!(normal.settled, before);
+
+    // Windows and Linux name the normal bounds themselves.
+    let reported = WindowBounds::Fullscreen(bounds(1_320.));
+    assert!(!hides_normal_placement(reported, false, false));
+    let reported = WindowBounds::Maximized(bounds(1_320.));
+    assert!(!hides_normal_placement(reported, true, false));
   }
 
   /// The system started the app, and there is no icon to open the window from.

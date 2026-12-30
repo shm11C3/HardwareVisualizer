@@ -1,10 +1,10 @@
-use gpui::{TestAppContext, px};
+use gpui::{TestAppContext, WindowVisibility, px};
 use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
 use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{i18n::Text, settings::ThemeChoice};
+use crate::{i18n::Text, settings::ThemeChoice, tray};
 
 fn saved(folder: &Path) -> Value {
   serde_json::from_slice(&std::fs::read(folder.join("settings.json")).unwrap()).unwrap()
@@ -66,6 +66,96 @@ fn unreadable_settings_are_reported_on_every_screen_until_dismissed(
   }
   app.activate("Button", "Close");
   assert_eq!(app.names("Alert"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn the_license_page_closes_with_its_button_or_with_the_screen(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let is_open = |app: &mut Interface| app.find("Tab", "Application license").is_some();
+  app.press("secondary-,");
+  app.activate("Button", "License");
+  app.activate("Tab", "Third-party licenses");
+  app.activate("Button", "Back");
+  assert!(!is_open(&mut app));
+
+  app.activate("Button", "License");
+  app
+    .window
+    .simulate_visibility_change(WindowVisibility::Hidden);
+  app
+    .window
+    .simulate_visibility_change(WindowVisibility::Visible);
+  app.settle();
+  assert!(is_open(&mut app));
+  app.press("secondary-1");
+  app.press("secondary-,");
+  assert!(!is_open(&mut app));
+}
+
+/// Moving a reading takes no mouse, and one of them always stays.
+#[gpui::test]
+fn the_tray_readings_are_ordered_and_hidden_with_the_keyboard(cx: &mut TestAppContext) {
+  cx.update(|cx| cx.set_global(tray::OnDesktop));
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Tray widget");
+  let names = app.names("CheckBox");
+  let last = names.len() - 1;
+  for (index, name) in names.iter().enumerate() {
+    let up = app.get("Button", &format!("Move up: {name}"));
+    let down = app.get("Button", &format!("Move down: {name}"));
+    assert_eq!(up.is_enabled(), index > 0, "{name}");
+    assert_eq!(down.is_enabled(), index < last, "{name}");
+  }
+
+  app.activate("Button", &format!("Move down: {}", names[0]));
+  let mut moved = names.clone();
+  moved.swap(0, 1);
+  assert_eq!(app.names("CheckBox"), moved);
+  app.activate("Button", &format!("Move up: {}", names[0]));
+  assert_eq!(app.names("CheckBox"), names);
+
+  for name in &names[..last] {
+    assert!(app.get("CheckBox", &names[last]).is_enabled());
+    app.activate("CheckBox", name);
+  }
+  assert!(!app.get("CheckBox", &names[last]).is_enabled());
+  assert!(app.get("CheckBox", &names[0]).is_enabled());
+}
+
+/// A period that was not meant would delete the history before it.
+#[gpui::test]
+fn a_custom_period_is_saved_only_when_it_is_entered_whole(cx: &mut TestAppContext) {
+  const FIELD: &str = "days (1 to 100000)";
+
+  let mut app = Interface::open(cx);
+  let kept = |app: &mut Interface| app.settings(|s| s.values().retention());
+  app.press("secondary-,");
+  for period in [
+    "30 days", "90 days", "1 year", "3 years", "6 months", "5 years",
+  ] {
+    app.get("RadioButton", period);
+  }
+  app.activate("RadioButton", "90 days");
+  assert_eq!(app.find("TextInput", FIELD), None);
+  // The arrow keys choose each period on the way, and "Forever" is the last.
+  app.activate("RadioButton", "Custom");
+  assert_eq!(kept(&mut app), None);
+
+  app.focus("TextInput", FIELD);
+  app.press("secondary-a");
+  app.type_text("45");
+  assert_eq!(kept(&mut app), None);
+  app.press("enter");
+  assert_eq!(kept(&mut app), Some(45));
+  for unusable in ["0", "100001"] {
+    app.focus("TextInput", FIELD);
+    app.press("secondary-a");
+    app.type_text(unusable);
+    app.press("enter");
+    assert_eq!(kept(&mut app), Some(45), "{unusable}");
+  }
+  assert!(app.get("RadioButton", "Custom").is("selected"));
 }
 
 #[gpui::test]

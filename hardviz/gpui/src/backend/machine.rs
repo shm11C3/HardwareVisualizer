@@ -54,6 +54,8 @@ use crate::{
   history::{History, Range},
   report::{DeviceEvidence, Evidence},
   settings::Settings,
+  storage_history::StorageHistory,
+  volume_capacity::VolumeCapacity,
 };
 
 const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -367,6 +369,28 @@ impl Machine {
     async move {
       archive?;
       Ok(database::history(range, gpu).await)
+    }
+  }
+
+  pub fn storage_history(
+    &self,
+    days: u32,
+  ) -> impl Future<Output = Result<StorageHistory, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::storage_history(days).await
+    }
+  }
+
+  pub fn volume_capacity(
+    &self,
+    days: u32,
+  ) -> impl Future<Output = Result<VolumeCapacity, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::volume_capacity(days).await
     }
   }
 

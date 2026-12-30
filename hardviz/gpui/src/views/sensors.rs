@@ -541,7 +541,113 @@ impl Render for Sensors {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
+  use hardviz_core::event_bus::EventBus;
+
   use super::*;
+  use crate::{backend::demo, live::tests::snapshot, views::tests::launch};
+
+  fn sensors(cx: &mut TestAppContext) -> Entity<Sensors> {
+    launch(Settings::in_memory(), None, false, cx);
+    let live = cx.new(|cx| Live::new(EventBus::new().subscribe(), cx));
+    cx.new(|_| Sensors::new(live))
+  }
+
+  /// A machine without such sensors gets no empty group, but a reason why there is
+  /// nothing is always shown.
+  #[gpui::test]
+  fn the_cpu_group_is_left_out_only_when_there_is_nothing_to_say(
+    cx: &mut TestAppContext,
+  ) {
+    let sensors = sensors(cx);
+    let is_shown = |sensors: &Sensors, cx: &Context<Sensors>| {
+      sensors.cpu(&snapshot(Vec::new()), cx).is_some()
+    };
+    sensors.update(cx, |sensors, cx| {
+      assert!(is_shown(sensors, cx), "not read yet");
+      sensors.apply_cpu(Err("no service".into()), cx);
+      assert!(is_shown(sensors, cx), "failed");
+      sensors.apply_cpu(Ok(CpuTemperatures::default()), cx);
+      assert!(!is_shown(sensors, cx), "nothing measured");
+
+      for part in ["cores", "ccds"] {
+        let mut cpu = demo::cpu_temperatures();
+        cpu.forget_readings();
+        if part == "cores" {
+          cpu.ccds.clear();
+        } else {
+          cpu.cores.clear();
+        }
+        sensors.apply_cpu(Ok(cpu), cx);
+        assert!(is_shown(sensors, cx), "only {part}, without a reading");
+      }
+
+      sensors.apply_cpu(Ok(CpuTemperatures::default()), cx);
+      sensors.toggle(Group::Cpu, cx);
+      assert!(is_shown(sensors, cx), "folded");
+    });
+  }
+
+  #[gpui::test]
+  fn a_failed_read_of_the_devices_is_not_an_empty_list(cx: &mut TestAppContext) {
+    let sensors = sensors(cx);
+    sensors.update(cx, |sensors, cx| {
+      sensors.apply_devices(Err("broken".into()), cx);
+      let devices = sensors.devices.as_ref().unwrap();
+      assert_eq!(devices.enumeration, ExternalSensorDeviceEnumeration::Failed);
+      sensors.apply_devices(Ok(demo::cooling_devices()), cx);
+      assert_eq!(sensors.devices.as_ref().unwrap().devices.len(), 2);
+    });
+  }
+
+  #[gpui::test]
+  fn a_hidden_reading_does_not_come_back_as_a_current_one(cx: &mut TestAppContext) {
+    let sensors = sensors(cx);
+    sensors.update(cx, |sensors, cx| {
+      sensors.set_visible(true, cx);
+      sensors.apply_cpu(Ok(demo::cpu_temperatures()), cx);
+      sensors.apply_devices(Ok(demo::cooling_devices()), cx);
+      sensors.set_visible(false, cx);
+      let cpu = sensors.cpu.as_ref().unwrap();
+      assert!(!cpu.has_reading() && !cpu.cores.is_empty());
+      assert!(sensors.devices.is_none());
+    });
+  }
+
+  #[test]
+  fn the_motherboard_says_what_is_missing() {
+    let reason = |outcome| {
+      let mut snapshot = std::sync::Arc::unwrap_or_clone(snapshot(Vec::new()));
+      snapshot.optional_sensor_providers.motherboard_sensors = outcome;
+      missing_motherboard_reason(&snapshot)
+    };
+    let not_answered = |reason| Some(ProviderAttemptOutcome::NotAnswered(reason));
+    let service = not_answered(MotherboardNotAnswered::ServiceUnavailable);
+    let pawn_io = not_answered(MotherboardNotAnswered::PawnIoUnavailable);
+    assert_eq!(reason(service), Some(Text::SensorServiceMissing));
+    assert_eq!(reason(pawn_io), Some(Text::PawnIoMissing));
+    assert_eq!(reason(None), None);
+  }
+
+  #[gpui::test]
+  fn a_fan_without_a_speed_does_not_show_a_zero(cx: &mut TestAppContext) {
+    use FanSpeedStatus::{Active, Inactive, Invalid};
+
+    launch(Settings::in_memory(), None, false, cx);
+    let speed = |status, rpm| {
+      let fan = MotherboardFanSpeed {
+        name: "Fan".into(),
+        rpm,
+        status,
+        source: "Chip".into(),
+      };
+      cx.read(|cx| fan_speed(&fan, cx))
+    };
+    assert_eq!(speed(Active, Some(900)), "900 RPM");
+    assert_eq!(speed(Active, None), format::MISSING);
+    assert_eq!(speed(Inactive, Some(0)), "Stopped");
+    assert_eq!(speed(Invalid, Some(65_535)), "Invalid reading");
+  }
 
   #[test]
   fn a_missing_component_is_named_even_when_the_read_succeeds() {

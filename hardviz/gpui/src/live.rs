@@ -71,12 +71,12 @@ impl Ring {
 /// busy for a while. They fill that time, so they are not missing.
 fn missing_samples(previous: SystemTime, now: SystemTime, waiting: usize) -> usize {
   let passed = now.duration_since(previous).unwrap_or_default();
-  if passed < GAP {
+  let missing = (passed.as_secs() as usize).saturating_sub(1 + waiting);
+  // One sample can be late instead of missing, also behind those that wait.
+  if missing < GAP.as_secs() as usize - 1 {
     return 0;
   }
-  (passed.as_secs() as usize - 1)
-    .saturating_sub(waiting)
-    .min(KEPT)
+  missing.min(KEPT)
 }
 
 /// Moves the live charts to the left at a constant speed, one sample per second.
@@ -674,7 +674,7 @@ fn gibibytes(size: &str) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
   use gpui::{TestAppContext, prelude::*};
   use hardviz_core::models::{GpuClocks, OptionalSensorProviderOutcomes, SensorSupport};
   use tokio::runtime::Builder;
@@ -780,7 +780,7 @@ mod tests {
     assert_eq!(kind("DDR5").as_deref(), Some("DDR5"));
   }
 
-  fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
+  pub fn gpu(id: &str, usage: Option<f32>) -> GpuMetric {
     GpuMetric {
       gpu_id: id.into(),
       gpu_name: id.into(),
@@ -794,7 +794,7 @@ mod tests {
     }
   }
 
-  fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
+  pub fn snapshot(gpus: Vec<GpuMetric>) -> Arc<MetricsSnapshot> {
     Arc::new(MetricsSnapshot {
       cpu_usage: 10.,
       memory_usage: 20.,
@@ -864,6 +864,10 @@ mod tests {
       missing_samples(start, start + Duration::from_secs(60), 4),
       55
     );
+    // It was busy for a little longer, and the last sample is late.
+    let busy = start + Duration::from_millis(4_050);
+    assert_eq!(missing_samples(start, busy, 2), 0);
+    assert_eq!(missing_samples(start, busy, 1), 2);
 
     let mut live = Live::empty();
     live.apply(snapshot(vec![gpu("a", Some(50.))]));

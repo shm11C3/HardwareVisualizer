@@ -205,10 +205,15 @@ the one of the fastest core and not an average
 
 - The label says that it is the fastest core. An average can be a clock that no core
   has, on a CPU with different kinds of cores.
-- Without a trustworthy source there is no clock. The card never falls back to the
-  static value.
+- Without a trustworthy source there is no live clock, and the static value never
+  passes for one.
+- Windows reports a base clock, so the card shows it there under that name while there
+  is no live clock. The maintainer decided this on 2026-12-30, after #3454 was built
+  this way. 1.x always shows this number, and leaving it out would take it away from
+  users of Windows 10, which probably has no source for the live clock yet.
 
-This was not implemented when it was recorded. The issue above tracks the work.
+A choice of the implementation (#3454): on Linux and macOS the static value is the speed
+of one core at the start. The card and the System Specifications sheet leave it out there.
 
 ## Revision: the sheet shows every drive at once in v2.0.0
 

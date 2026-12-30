@@ -22,6 +22,21 @@ fn the_chosen_gpu_is_shown_and_remembered(
 }
 
 #[gpui::test]
+fn the_graphs_of_the_processors_are_there_after_a_restart(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  assert!(app.get("Tab", "Bars").is("selected"));
+  app.activate("Tab", "Graphs");
+  assert!(app.get("Tab", "Graphs").is("selected"));
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Graphs").is("selected"));
+}
+
+#[gpui::test]
 fn temperatures_have_the_chosen_unit(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   let temperatures = |app: &mut Interface, unit: &str| {

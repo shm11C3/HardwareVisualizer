@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 use crate::utils::sync::lock_unpoisoned;
 use libloading::Library;
 use windows::Win32::Foundation::{
-  CloseHandle, ERROR_SUCCESS, HANDLE, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0,
-  WAIT_TIMEOUT,
+  CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, HLOCAL,
+  LocalFree, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows::Win32::Security::Authorization::{
+  ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::LibraryLoader::{
   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
@@ -22,7 +26,7 @@ use windows::Win32::System::Threading::{
   CreateMutexW, MUTEX_MODIFY_STATE, OpenMutexW, ReleaseMutex,
   SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, w};
 
 const PAWNIO_DLL_NAME: &str = "PawnIOLib.dll";
 const INTEL_MSR_MODULE_FILE: &str = "IntelMSR.bin";
@@ -595,8 +599,59 @@ fn open_or_create_mutex(
   let access = MUTEX_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE;
   match unsafe { OpenMutexW(access, false, wide_name) } {
     Ok(handle) => Ok(handle),
-    Err(open) => unsafe { CreateMutexW(None, false, wide_name) }
+    Err(open) => create_shared_mutex(wide_name)
+      .and_then(|()| unsafe { OpenMutexW(access, false, wide_name) })
       .map_err(|create| MutexError::OpenOrCreate { name, open, create }),
+  }
+}
+
+/// `MUTEX_ALL_ACCESS` for everyone, the access the ecosystem gives these
+/// mutexes. `CreateMutexW` on an existing mutex asks for all of it, so a
+/// smaller grant would lock out monitors that do not open before they create.
+const SHARED_MUTEX_SDDL: PCWSTR = w!("D:(A;;0x1f0001;;;WD)");
+
+/// Create the mutex and leave it open for the life of this process.
+///
+/// Whichever process creates a shared mutex sets its access for everyone. If
+/// this one closed its handle after each sample, the mutex would vanish and
+/// another monitor could create it again without the right to wait on it,
+/// which denies every reading until that monitor exits. The name exists for as
+/// long as the handle stays open, so this leaves at most one handle per name.
+fn create_shared_mutex(wide_name: PCWSTR) -> windows::core::Result<()> {
+  let mut descriptor = PSECURITY_DESCRIPTOR::default();
+  unsafe {
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      SHARED_MUTEX_SDDL,
+      SDDL_REVISION_1,
+      &mut descriptor,
+      None,
+    )?;
+    let attributes = SECURITY_ATTRIBUTES {
+      nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+      lpSecurityDescriptor: descriptor.0,
+      bInheritHandle: false.into(),
+    };
+    let created = CreateMutexW(Some(&attributes), false, wide_name);
+    let already_existed = GetLastError() == ERROR_ALREADY_EXISTS;
+    let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+
+    let handle = created?;
+    if already_existed {
+      // Another process won the race. Do not prolong the access it chose.
+      let _ = CloseHandle(handle);
+    }
+  }
+  Ok(())
+}
+
+/// Create the shared mutexes that do not exist yet, before another monitor
+/// does. A failure is left to the first sample, which reports it.
+pub(crate) fn hold_shared_mutexes() {
+  for name in [ACCESS_ISABUS_MUTEX, ACCESS_PCI_MUTEX] {
+    let wide_name = wide_null(name);
+    if let Ok(handle) = open_or_create_mutex(name, PCWSTR(wide_name.as_ptr())) {
+      let _ = unsafe { CloseHandle(handle) };
+    }
   }
 }
 
@@ -859,6 +914,123 @@ mod tests {
       wait.to_string(),
       "failed waiting for mutex Global\\Access_PCI: WAIT_EVENT(4294967295)"
     );
+  }
+
+  /// Create `name` with `sddl`, as another monitor would.
+  fn foreign_mutex(name: &str, sddl: PCWSTR) -> HANDLE {
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+      ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl,
+        SDDL_REVISION_1,
+        &mut descriptor,
+        None,
+      )
+      .unwrap();
+      let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: false.into(),
+      };
+      let handle =
+        CreateMutexW(Some(&attributes), false, PCWSTR(wide_null(name).as_ptr())).unwrap();
+      let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+      handle
+    }
+  }
+
+  fn mutex_exists(name: &str) -> bool {
+    let wide_name = wide_null(name);
+    unsafe {
+      OpenMutexW(
+        SYNCHRONIZATION_SYNCHRONIZE,
+        false,
+        PCWSTR(wide_name.as_ptr()),
+      )
+      .map(|handle| CloseHandle(handle).unwrap())
+      .is_ok()
+    }
+  }
+
+  #[test]
+  fn a_mutex_created_here_outlives_the_guard_with_full_access_for_everyone() {
+    use windows::Win32::System::Threading::MUTEX_ALL_ACCESS;
+
+    let name = "Local\\HardwareVisualizer.Test.CreatedHere";
+    drop(NamedMutex::acquire(name, Duration::from_millis(50)).unwrap());
+
+    let wide_name = wide_null(name);
+    let other =
+      unsafe { OpenMutexW(MUTEX_ALL_ACCESS, false, PCWSTR(wide_name.as_ptr())) }.unwrap();
+    assert_eq!(dacl_sddl(other), "D:(A;;0x1f0001;;;WD)");
+    unsafe { CloseHandle(other) }.unwrap();
+    // The released mutex can be taken again.
+    NamedMutex::acquire(name, Duration::from_millis(50)).unwrap();
+  }
+
+  #[test]
+  fn a_mutex_of_another_monitor_is_not_kept_after_the_guard() {
+    let name = "Local\\HardwareVisualizer.Test.Foreign";
+    let foreign = foreign_mutex(name, w!("D:(A;;0x1f0001;;;WD)"));
+    drop(NamedMutex::acquire(name, Duration::from_millis(50)).unwrap());
+
+    unsafe { CloseHandle(foreign) }.unwrap();
+
+    assert!(!mutex_exists(name));
+  }
+
+  #[test]
+  fn a_mutex_without_the_right_to_wait_is_denied_until_its_owner_exits() {
+    let name = "Local\\HardwareVisualizer.Test.NoSynchronize";
+    // Read from `Global\Access_ISABUS.HTP.Method` on a PC running NZXT CAM
+    // 4.76.9.72: everyone may do anything except wait (SYNCHRONIZE).
+    let foreign = foreign_mutex(name, w!("D:(A;;CCSDRCWDWO;;;WD)"));
+
+    assert!(matches!(
+      NamedMutex::acquire(name, Duration::from_millis(50)),
+      Err(MutexError::OpenOrCreate { .. })
+    ));
+
+    unsafe { CloseHandle(foreign) }.unwrap();
+    NamedMutex::acquire(name, Duration::from_millis(50)).unwrap();
+    assert!(mutex_exists(name));
+  }
+
+  fn dacl_sddl(handle: HANDLE) -> String {
+    use windows::Win32::Security::Authorization::{
+      ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo,
+      SE_KERNEL_OBJECT,
+    };
+    use windows::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let mut text = windows::core::PWSTR::null();
+    unsafe {
+      GetSecurityInfo(
+        handle,
+        SE_KERNEL_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        None,
+        None,
+        None,
+        None,
+        Some(&mut descriptor),
+      )
+      .ok()
+      .unwrap();
+      ConvertSecurityDescriptorToStringSecurityDescriptorW(
+        descriptor,
+        SDDL_REVISION_1,
+        DACL_SECURITY_INFORMATION,
+        &mut text,
+        None,
+      )
+      .unwrap();
+      let sddl = text.to_string().unwrap();
+      let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+      let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+      sddl
+    }
   }
 
   #[test]

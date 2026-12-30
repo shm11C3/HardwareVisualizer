@@ -245,8 +245,19 @@ pub fn insist(cx: &mut App) -> bool {
   false
 }
 
+/// Says in a test that this desktop shows the icon.
+#[cfg(test)]
+pub struct OnDesktop;
+
+#[cfg(test)]
+impl gpui::Global for OnDesktop {}
+
 /// Whether the user can see the icon, and so get back to an app without a window.
 pub fn is_reachable(cx: &App) -> Task<bool> {
+  #[cfg(test)]
+  if cx.has_global::<OnDesktop>() {
+    return Task::ready(true);
+  }
   if !cx.has_global::<Tray>() {
     return Task::ready(false);
   }

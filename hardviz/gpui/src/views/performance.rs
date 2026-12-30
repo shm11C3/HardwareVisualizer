@@ -25,6 +25,7 @@ use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
+  backend::Cpu,
   format,
   i18n::{Text, message, t},
   live::{
@@ -272,16 +273,6 @@ impl Performance {
     gauge: f32,
     cx: &App,
   ) -> Div {
-    let mut facts = Vec::new();
-    if let Some(cpu) = self.inventory.read(cx).cpu.ready() {
-      if cpu.info.clock > 0 {
-        facts.push(format!("{} {}", cpu.info.clock, cpu.info.clock_unit));
-      }
-      facts.push(format!("{}C/{}T", cpu.info.core_count, cpu.threads));
-    }
-    if let Some(watts) = snapshot.power_draw.cpu_watts {
-      facts.push(format!("{watts:.1} W"));
-    }
     let estimated = snapshot.cpu_temperature.is_some()
       && !snapshot
         .sensor_temperatures
@@ -298,7 +289,7 @@ impl Performance {
         temperature: snapshot.cpu_temperature,
         points: live.cpu.points(),
         span: span(live, cx),
-        facts,
+        facts: cpu_facts(snapshot, self.inventory.read(cx), cx),
         limit: None,
         note: (cfg!(windows) && estimated).then_some(Text::EstimatedTemperature),
       },
@@ -781,6 +772,23 @@ fn instrument(data: Instrument, aside: Option<AnyElement>, cx: &App) -> Div {
   )
 }
 
+fn cpu_facts(snapshot: &MetricsSnapshot, inventory: &Inventory, cx: &App) -> Vec<String> {
+  let mut facts = Vec::new();
+  let cpu = inventory.cpu.ready();
+  if let Some(megahertz) = snapshot.cpu_fastest_core_clock_mhz {
+    facts.push(message::cpu_fastest_core_clock(cx, megahertz));
+  } else if let Some(megahertz) = cpu.and_then(Cpu::base_clock) {
+    facts.push(message::cpu_base_clock(cx, megahertz));
+  }
+  if let Some(cpu) = cpu {
+    facts.push(format!("{}C/{}T", cpu.info.core_count, cpu.threads));
+  }
+  if let Some(watts) = snapshot.power_draw.cpu_watts {
+    facts.push(format!("{watts:.1} W"));
+  }
+  facts
+}
+
 fn facts_line(cx: &App) -> Div {
   div()
     .font_family(numeric_font())
@@ -890,5 +898,119 @@ impl Render for Performance {
       .children(rows)
       .overflow_y_scrollbar()
       .into_any_element()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use gpui::TestAppContext;
+  use hardviz_core::event_bus::EventBus;
+
+  use super::*;
+  use crate::{
+    live::tests::{gpu, snapshot},
+    main_window::live,
+    settings::Settings,
+    views::tests::{Interface, launch, settle},
+  };
+
+  /// The base clock must not look like a live one.
+  #[gpui::test]
+  fn a_cpu_without_a_live_clock_shows_its_base_clock(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    let inventory = app.window.update(|_, cx| cx.new(Inventory::new));
+    app.settle();
+    let latest = app.window.update(|_, cx| live(cx).read(cx).latest.clone());
+    let mut snapshot = (*latest.unwrap()).clone();
+    let mut facts = |clock| {
+      snapshot.cpu_fastest_core_clock_mhz = clock;
+      snapshot.power_draw.cpu_watts = None;
+      app
+        .window
+        .update(|_, cx| cpu_facts(&snapshot, inventory.read(cx), cx))
+    };
+    assert_eq!(facts(Some(4_860)), ["fastest core 4860 MHz", "8C/16T"]);
+    let without = facts(None);
+    if cfg!(windows) {
+      assert_eq!(without, ["base 3800 MHz", "8C/16T"]);
+    } else {
+      assert_eq!(without, ["8C/16T"]);
+    }
+  }
+
+  /// Leaving one out is better than showing a zero.
+  #[gpui::test]
+  fn a_gpu_shows_only_what_it_reports(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let bus = EventBus::new();
+    let live = cx.new(|cx| Live::new(bus.subscribe(), cx));
+    let inventory = cx.new(Inventory::new);
+    settle(&runtime, cx);
+    let window = cx.windows()[0];
+    let performance = cx.update_window(window, |_, window, cx| {
+      cx.new(|cx| Performance::new(live.clone(), inventory, false, window, cx))
+    });
+    let performance = performance.unwrap();
+    let facts = |metric: GpuMetric, cx: &mut TestAppContext| {
+      bus.publish(Arc::unwrap_or_clone(snapshot(vec![metric])));
+      cx.run_until_parked();
+      performance.read_with(cx, |view, cx| {
+        view.gpu_facts(view.live.read(cx).gpu().unwrap(), cx)
+      })
+    };
+    let silent = gpu("a", None);
+    assert_eq!(facts(silent.clone(), cx), Vec::<String>::new());
+
+    let mut full = silent.clone();
+    full.gpu_clocks.support = SensorSupport::Supported;
+    full.gpu_clocks.core_mhz = Some(2_500);
+    full.gpu_clocks.memory_mhz = Some(7_000);
+    full.gpu_dedicated_memory_usage_kb = Some(1.5 * 1024. * 1024.);
+    full.gpu_cooler_level = Some(40);
+    let clocks = ["core 2500 MHz", "memory 7000 MHz"];
+    let expected = [clocks[0], clocks[1], "VRAM 1.5 GB", "fan 40%"];
+    assert_eq!(facts(full.clone(), cx), expected);
+    // The name of a card whose size the inventory knows.
+    full.gpu_name = "NVIDIA GeForce RTX 5070".into();
+    let expected = [clocks[0], clocks[1], "VRAM 1.5/12 GB", "fan 40%"];
+    assert_eq!(facts(full, cx), expected);
+
+    let mut unsupported = silent;
+    unsupported.gpu_clocks.support = SensorSupport::Unsupported;
+    assert_eq!(facts(unsupported, cx), ["clocks not supported"]);
+  }
+
+  #[gpui::test]
+  fn a_clock_limit_names_only_reasons_that_are_a_problem(cx: &mut TestAppContext) {
+    use GpuClockLimitReason as Reason;
+
+    let _runtime = launch(Settings::in_memory(), None, false, cx);
+    let limit = |limits| {
+      let mut gpu = gpu("a", None);
+      gpu.gpu_clock_limits = limits;
+      cx.read(|cx| clock_limit(&gpu, cx))
+    };
+    let reported =
+      |reasons: &[Reason]| limit(GpuClockLimits::Reported(reasons.to_vec())).unwrap();
+    assert_eq!(limit(GpuClockLimits::Unsupported), None);
+    assert_eq!(reported(&[]), "");
+    assert_eq!(reported(&[Reason::Idle, Reason::VoltageReliability]), "");
+    assert_eq!(
+      reported(&[Reason::PowerLimit, Reason::Idle, Reason::Thermal]),
+      "clock limit: power limit, temperature limit"
+    );
+    assert_eq!(
+      reported(&[Reason::HardwareSlowdown]),
+      "clock limit: hardware slowdown"
+    );
+  }
+
+  #[test]
+  fn a_gauge_shrinks_with_its_card() {
+    assert_eq!(gauge_diameter(5_000.), GAUGE);
+    let narrow = 3. * (2. * 80. + GAUGE_MARGINS) + CARD_GAPS;
+    assert_eq!(gauge_diameter(narrow), 80.);
   }
 }

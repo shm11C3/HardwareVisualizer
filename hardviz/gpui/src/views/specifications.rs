@@ -114,7 +114,7 @@ fn cpu_facts(inventory: &Inventory) -> Vec<Fact> {
     (Text::CoreCount, cpu.info.core_count.to_string()),
     (Text::ThreadCount, cpu.threads.to_string()),
   ];
-  if cpu.info.clock > 0 {
+  if cpu.base_clock().is_some() {
     facts.push((
       Text::ClockSpeed,
       format!("{} {}", cpu.info.clock, cpu.info.clock_unit),
@@ -376,7 +376,7 @@ fn facts(facts: Vec<Fact>, columns: u16, cx: &App) -> Div {
     }))
 }
 
-fn health_look(status: StorageHealthStatus) -> (Icon, u32, Text) {
+pub(super) fn health_look(status: StorageHealthStatus) -> (Icon, u32, Text) {
   match status {
     StorageHealthStatus::Good => (Icon::Good, metric::GOOD, Text::HealthGood),
     StorageHealthStatus::Warning => (Icon::Warning, metric::WARNING, Text::HealthWarning),
@@ -841,9 +841,11 @@ impl Render for Specifications {
 
 #[cfg(test)]
 mod tests {
+  use gpui::TestAppContext;
   use hardviz_core::models::hardware::StorageWarningLevel;
 
   use super::*;
+  use crate::backend::demo;
 
   #[test]
   fn a_record_goes_stale_after_two_days() {
@@ -944,6 +946,44 @@ mod tests {
     assert_eq!(temperature(Some(44.), false), Some(Text::Temperature));
     assert_eq!(temperature(None, false), Some(Text::RecordedTemperature));
     assert_eq!(temperature(None, true), None);
+  }
+
+  /// A zero from Core means that it could not read the value.
+  #[test]
+  fn what_could_not_be_read_is_left_out() {
+    let mut inventory = Inventory::empty();
+    let labels =
+      |facts: Vec<Fact>| -> Vec<_> { facts.into_iter().map(|f| f.0).collect() };
+    assert!(cpu_facts(&inventory).is_empty() && memory_facts(&inventory).is_empty());
+    let mut cpu = demo::cpu();
+    cpu.info.clock = 0;
+    inventory.cpu = Loadable::Ready(cpu);
+    let mut memory = demo::memory();
+    (memory.clock, memory.total_slots) = (0, 0);
+    memory.memory_type = "Unknown".into();
+    inventory.memory = Loadable::Ready(memory);
+    assert!(!labels(cpu_facts(&inventory)).contains(&Text::ClockSpeed));
+    assert_eq!(labels(memory_facts(&inventory)), [Text::TotalMemory]);
+  }
+
+  #[gpui::test]
+  fn a_link_speed_is_given_once_unless_the_directions_differ(cx: &mut TestAppContext) {
+    let mut adapter = demo::network().remove(0);
+    cx.update(|cx| cx.set_global(Settings::in_memory()));
+    let mut link = |receive, transmit| {
+      adapter.receive_link_speed_bps = receive;
+      adapter.transmit_link_speed_bps = transmit;
+      cx.read(|cx| link_speed(&adapter, cx))
+    };
+    let unknown = cx.read(|cx| t(cx, Text::NotReported));
+    let (fast, slow) = (Some(1_000_000_000), Some(100_000_000));
+    assert_eq!(link(fast, fast), "1 Gb/s");
+    assert_eq!(link(fast, slow), "↓ 1 Gb/s / ↑ 100 Mb/s");
+    assert_eq!(
+      link(fast, None),
+      format!("↓ 1 Gb/s / ↑ {}", format::MISSING)
+    );
+    assert_eq!(link(None, None), unknown);
   }
 
   #[test]

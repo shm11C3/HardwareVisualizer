@@ -64,6 +64,8 @@ use crate::{
   history::{History, Range},
   report::Evidence,
   settings::{Settings, Values},
+  storage_history::StorageHistory,
+  volume_capacity::VolumeCapacity,
 };
 
 /// A read running on the runtime.
@@ -118,6 +120,14 @@ pub struct Processes {
 pub struct Cpu {
   pub info: CpuInfo,
   pub threads: usize,
+}
+
+impl Cpu {
+  /// The base clock in MHz. Only Windows reports one. Elsewhere the clock that is
+  /// read once is that of one core at the start of the app.
+  pub fn base_clock(&self) -> Option<u32> {
+    (cfg!(windows) && self.info.clock > 0).then_some(self.info.clock)
+  }
 }
 
 /// Both are empty on a CPU that does not report them.
@@ -191,6 +201,9 @@ pub struct Backend {
   runtime: Handle,
   source: Source,
   analytics: Analytics,
+  /// What was read, for tests of when it is.
+  #[cfg(test)]
+  pub reads: std::sync::Mutex<Vec<&'static str>>,
 }
 
 #[derive(Clone)]
@@ -201,12 +214,14 @@ impl Global for SharedBackend {}
 /// Run `read` on the runtime against this machine, or `demo` when the app was
 /// started with generated data.
 macro_rules! fetch {
-  ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {
+  ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {{
+    #[cfg(test)]
+    $self.reads.lock().unwrap().push(stringify!($read));
     match &$self.source {
       Source::Machine($machine) => Fetch::new($self.runtime.spawn($read)),
       Source::Demo(_) => Fetch::new($self.runtime.spawn(async move { Ok($demo) })),
     }
-  };
+  }};
 }
 
 impl Backend {
@@ -219,6 +234,8 @@ impl Backend {
       runtime,
       source: Source::Demo(Arc::default()),
       analytics: Analytics::demo(),
+      #[cfg(test)]
+      reads: Default::default(),
     };
     (backend, receiver)
   }
@@ -245,6 +262,8 @@ impl Backend {
       runtime,
       source: Source::Machine(machine),
       analytics,
+      #[cfg(test)]
+      reads: Default::default(),
     };
     (backend, receiver)
   }
@@ -473,6 +492,26 @@ impl Backend {
   /// The icons of the apps that have one. The generated apps have none.
   pub fn app_icons(&self, names: Vec<String>) -> Fetch<HashMap<String, IconPixels>> {
     fetch!(self, |machine| machine.app_icons(names), HashMap::new())
+  }
+
+  /// The Storage Health Records of every drive over the last `days` days.
+  pub fn storage_history(&self, days: u32) -> Fetch<StorageHistory> {
+    fetch!(
+      self,
+      |machine| machine.storage_history(days),
+      demo::storage_history(days)
+    )
+    .stop_when_dropped()
+  }
+
+  /// How full the volumes were over the last `days` days.
+  pub fn volume_capacity(&self, days: u32) -> Fetch<VolumeCapacity> {
+    fetch!(
+      self,
+      |machine| machine.volume_capacity(days),
+      demo::volume_capacity(days)
+    )
+    .stop_when_dropped()
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {

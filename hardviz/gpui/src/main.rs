@@ -33,12 +33,15 @@ mod plural;
 mod report;
 mod sensor_setup;
 mod settings;
+mod storage_history;
 mod theme;
 mod transparency;
 mod tray;
+mod trend;
 mod ui;
 mod view_state;
 mod views;
+mod volume_capacity;
 
 use std::{
   fs::{File, TryLockError},
@@ -345,6 +348,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     cx.set_global(shared);
     pictures::start(data_folder, cx);
     cx.observe_global::<Settings>(follow_settings).detach();
+    ViewState::follow(cx, follow_view_state);
     #[cfg(windows)]
     elevation::check(cx);
     shell::bind_keys(cx);
@@ -365,6 +369,12 @@ fn follow_settings(cx: &mut App) {
   gpui_component::set_locale(settings.language().code());
   Backend::get(cx).follow(settings.values());
   theme::apply(cx);
+}
+
+/// Tells product analytics which view of Performance is in use.
+fn follow_view_state(cx: &mut App) {
+  let view = ViewState::get(cx).reported_view();
+  Backend::get(cx).analytics().follow_view(view);
 }
 
 fn show_problem(
