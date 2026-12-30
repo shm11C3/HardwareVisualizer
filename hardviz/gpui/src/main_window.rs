@@ -497,6 +497,7 @@ fn hides_normal_placement_of(window: &Window) -> bool {
 
 /// To be called when the window was moved or changed its size.
 pub fn follow_placement(window: &Window, cx: &mut App) {
+  placement::measure_frame(window);
   let placement = (!hides_normal_placement_of(window))
     .then(|| placement(window.window_bounds(), title_bar_height()));
   cx.global_mut::<MainWindow>()
@@ -505,6 +506,7 @@ pub fn follow_placement(window: &Window, cx: &mut App) {
 }
 
 fn remember_placement(window: &Window, cx: &mut App) {
+  placement::measure_frame(window);
   let mut placement = placement(window.window_bounds(), title_bar_height());
   if hides_normal_placement_of(window) {
     let normal = cx.global::<MainWindow>().normal.settled;

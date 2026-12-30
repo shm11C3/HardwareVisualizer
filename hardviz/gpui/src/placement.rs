@@ -271,12 +271,53 @@ pub fn insist(wanted: Bounds<Pixels>, window: &gpui::Window, cx: &App) {
     if let Err(error) = move_to(wanted, window) {
       tracing::warn!(%error, "could not correct the size of the window");
     }
+    measure(window);
   })
   .detach();
 }
 
 #[cfg(not(windows))]
 pub fn insist(_: Bounds<Pixels>, _: &gpui::Window, _: &App) {}
+
+/// Lets GPUI measure the frame of the window, before it is asked for the place and
+/// before full screen, which takes the frame away.
+///
+/// GPUI 0.3.0 measures it too early when the window comes to a display with another
+/// scale, and then goes on with the frame of the old scale. The size it reports is wrong
+/// by the difference, so the window would shrink or grow each time it opens.
+#[cfg(windows)]
+pub fn measure_frame(window: &gpui::Window) {
+  if !window.is_fullscreen()
+    && let Some(window) = handle(window)
+  {
+    measure(window);
+  }
+}
+
+#[cfg(not(windows))]
+pub fn measure_frame(_: &gpui::Window) {}
+
+/// Not for a window in full screen, which has no frame.
+#[cfg(windows)]
+fn measure(window: windows::Win32::Foundation::HWND) {
+  use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{
+      IsIconic, SPI_SETNONCLIENTMETRICS, SendMessageW, WM_SETTINGCHANGE,
+    },
+  };
+
+  // SAFETY: a window of this app and of this thread. The message is the one that Windows
+  // sends when the user changes the size of frames. GPUI measures the frame for it and
+  // does nothing else, so it may also be busy with the window.
+  unsafe {
+    // The frame of a minimized window is another one.
+    if !IsIconic(window).as_bool() {
+      let changed = WPARAM(SPI_SETNONCLIENTMETRICS.0 as usize);
+      SendMessageW(window, WM_SETTINGCHANGE, Some(changed), Some(LPARAM(0)));
+    }
+  }
+}
 
 #[cfg(windows)]
 pub fn handle(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
