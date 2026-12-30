@@ -3,13 +3,18 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Days, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use gpui::App;
 use hardviz_persistence::volume_capacity::{
   VOLUME_CAPACITY_SAMPLE_INTERVAL, VolumeCapacityHistory, VolumeCapacityRecordPoint,
   VolumeCapacitySamplePoint, VolumeCapacitySeries,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::trend;
+use crate::{
+  history::Period,
+  i18n::{Text, t},
+  trend,
+};
 
 /// More points than this are not told apart on a chart.
 const MOST_POINTS: i64 = 1_000;
@@ -54,15 +59,15 @@ impl CapacityPeriod {
     }
   }
 
-  /// `None` for the one that needs words.
-  pub fn label(self) -> Option<&'static str> {
+  /// How it is called on the screen.
+  pub fn name(self, cx: &App) -> String {
     match self {
-      Self::Day => Some("24h"),
-      Self::Week => Some("7d"),
-      Self::Month => Some("30d"),
-      Self::Quarter => Some("90d"),
-      Self::Year => Some("1y"),
-      Self::All => None,
+      Self::Day => Period::Day.name(cx),
+      Self::Week => Period::Week.name(cx),
+      Self::Month => Period::Month.name(cx),
+      Self::Quarter => Period::Quarter.name(cx),
+      Self::Year => Period::Year.name(cx),
+      Self::All => t(cx, Text::AllRecords).into(),
     }
   }
 }

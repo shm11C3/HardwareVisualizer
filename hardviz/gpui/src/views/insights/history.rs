@@ -42,6 +42,8 @@ use crate::{
 const TWO_COLUMNS: f32 = 860.;
 /// How many periods the way back remembers.
 const EARLIER: usize = 50;
+/// The first of [`Period::ALL`] that is counted in days.
+const DAYS_FROM: usize = 7;
 /// Stepping quickly through periods reads only the one the user stops at.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -504,11 +506,28 @@ impl HistoryView {
 
   fn controls(&self, cx: &mut Context<Self>) -> Div {
     let is_latest = matches!(self.selection, Selection::Latest(_));
-    let selected = Period::ALL
-      .iter()
-      .position(|period| is_latest && *period == self.period)
-      // No tab is active while a period the user picked is on screen.
-      .unwrap_or(usize::MAX);
+    // In two parts, so that a narrow window shows them on two lines.
+    let (hours, days) = Period::ALL.split_at(DAYS_FROM);
+    let presets = [("period-hours", hours), ("period-days", days)];
+    let presets = presets.map(|(id, periods)| {
+      let selected = periods
+        .iter()
+        .position(|period| is_latest && *period == self.period)
+        // No tab is active while a period the user picked is on screen.
+        .unwrap_or(usize::MAX);
+      segmented(
+        id,
+        periods.iter().map(|period| period.name(cx).into()),
+        selected,
+        cx.listener(|this, index: &usize, _, cx| {
+          if let Some(period) = periods.get(*index) {
+            this.period = *period;
+            ViewState::update(cx, |state| state.history_period = *period);
+            this.select(Selection::Latest(*period), cx);
+          }
+        }),
+      )
+    });
     let range = self.selection.resolve(Utc::now());
     let language = Settings::get(cx).language();
     div()
@@ -517,18 +536,7 @@ impl HistoryView {
       .flex_none()
       .items_center()
       .gap_3()
-      .child(segmented(
-        "period",
-        Period::ALL.map(|period| period.name(cx).into()),
-        selected,
-        cx.listener(|this, index: &usize, _, cx| {
-          if let Some(period) = Period::ALL.get(*index) {
-            this.period = *period;
-            ViewState::update(cx, |state| state.history_period = *period);
-            this.select(Selection::Latest(*period), cx);
-          }
-        }),
-      ))
+      .children(presets)
       .child(
         div()
           .flex()

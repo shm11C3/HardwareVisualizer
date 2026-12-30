@@ -4,6 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
+use crate::i18n::Text;
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -56,6 +57,19 @@ fn the_storage_period_is_kept_for_the_next_start(
   app.press("secondary-3");
   assert!(app.get("Tab", "Storage").is("selected"));
   assert!(app.get("Tab", "7d").is("selected"));
+}
+
+#[gpui::test]
+fn the_storage_periods_are_named_in_the_chosen_language(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.window.update(|_, cx| {
+    Settings::update(cx, |values| values.language = Some(Language::Ja));
+  });
+  app.press("secondary-3");
+  app.activate("Tab", Text::Storage.in_language(Language::Ja));
+  // Only the volumes have this one, the drives share the other names.
+  app.get("Tab", "7日");
+  app.get("Tab", "1年");
 }
 
 #[gpui::test]
