@@ -54,6 +54,15 @@ impl Series {
     self.band = band;
     self
   }
+
+  /// Always filled, whatever the setting for the live graphs says.
+  #[allow(
+    dead_code,
+    reason = "the Insights charts that call it are in open pull requests"
+  )]
+  pub fn area(self) -> Self {
+    self.filled(true)
+  }
 }
 
 /// What the pointer did, as an index into the points.
