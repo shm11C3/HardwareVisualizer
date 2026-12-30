@@ -103,13 +103,13 @@ installed under Program Files.
 
 ## Screens
 
-| Screen                | What it covers                                                                                                                                              |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                                              |
-| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                                               |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                                                   |
-| Insights: Cooling     | The observation sentence and the daily CPU temperature                                                                                                      |
-| Settings              | Language (English, Japanese, Russian), color mode, temperature unit, tray and tray widget, history recording and retention, sensor service and PawnIO setup |
+| Screen                | What it covers                                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                         |
+| System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                          |
+| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
+| Insights: Cooling     | The observation sentence and the daily CPU temperature                                                                                 |
+| Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
 
 Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
 compact view. The live charts move at a constant speed, two seconds behind the numbers. With

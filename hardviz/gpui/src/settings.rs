@@ -20,10 +20,29 @@ pub enum ThemeChoice {
   Light,
   Dark,
   DarkPlus,
+  Sky,
+  Grove,
+  Sunset,
+  Nebula,
+  Orbit,
+  Cappuccino,
+  Espresso,
 }
 
 impl ThemeChoice {
-  pub const ALL: [Self; 4] = [Self::System, Self::Light, Self::Dark, Self::DarkPlus];
+  pub const ALL: [Self; 11] = [
+    Self::System,
+    Self::Light,
+    Self::Dark,
+    Self::DarkPlus,
+    Self::Sky,
+    Self::Grove,
+    Self::Sunset,
+    Self::Nebula,
+    Self::Orbit,
+    Self::Cappuccino,
+    Self::Espresso,
+  ];
 
   pub fn label(self) -> Text {
     match self {
@@ -31,6 +50,13 @@ impl ThemeChoice {
       Self::Light => Text::Light,
       Self::Dark => Text::Dark,
       Self::DarkPlus => Text::DarkPlus,
+      Self::Sky => Text::Sky,
+      Self::Grove => Text::Grove,
+      Self::Sunset => Text::Sunset,
+      Self::Nebula => Text::Nebula,
+      Self::Orbit => Text::Orbit,
+      Self::Cappuccino => Text::Cappuccino,
+      Self::Espresso => Text::Espresso,
     }
   }
 }
@@ -55,7 +81,7 @@ impl TemperatureUnit {
   }
 }
 
-/// A saved value this app does not know, such as a theme it cannot draw yet, reads
+/// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -346,6 +372,7 @@ mod tests {
     let settings = Settings::load(path);
     let values = settings.values();
     assert_eq!(settings.language().code(), "ja");
+    assert_eq!(values.theme, ThemeChoice::Nebula);
     assert_eq!(values.temperature_unit, TemperatureUnit::Fahrenheit);
     assert!(!values.core.hardware_archive.enabled);
     assert_eq!(settings.delete_after(), None);

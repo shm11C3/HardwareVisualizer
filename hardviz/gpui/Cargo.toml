@@ -18,6 +18,8 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 gpui-component = "=1.1.0"
 # The default icon bundle; gpui-component itself does not request it.
 gpui-kit-assets = "=1.1.0"
+# The version of GPUI, whose pictures are made of its frames.
+image = { version = "0.25.10", default-features = false }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
