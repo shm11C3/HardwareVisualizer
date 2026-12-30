@@ -27,8 +27,8 @@ use hardviz_core::{
     SensorSupport, SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
-      ProcessInfo, StorageHealthDeviceHistory, StorageHealthRecord, StorageHealthStatus,
-      StorageInfo, StorageWarningLevel,
+      ProcessInfo, SmartHealthStatus, StorageHealthDeviceHistory, StorageHealthRecord,
+      StorageHealthStatus, StorageInfo, StorageWarningLevel,
     },
   },
   platform::traits::ElevationAvailability,
@@ -582,6 +582,7 @@ pub fn storage_health() -> StorageHealth {
   let live = LiveStorageHealth {
     device_id: "demo:a".into(),
     display_name: "Example SSD 1TB".into(),
+    smart_health_status: SmartHealthStatus::Passed,
     temperature_celsius: Some(
       44. + 4. * wave((Utc::now().timestamp() % 86_400) as f32, 7.),
     ),

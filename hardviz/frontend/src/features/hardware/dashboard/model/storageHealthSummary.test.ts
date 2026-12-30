@@ -41,6 +41,7 @@ const liveSignal = (
 ): LiveStorageHealth => ({
   deviceId: "storage:disk-a",
   displayName: "Disk A",
+  smartHealthStatus: "passed",
   temperatureCelsius: 45,
   availableSparePercent: 99,
   percentageUsed: 2,
