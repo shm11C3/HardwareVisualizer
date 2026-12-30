@@ -409,6 +409,24 @@ mod tests {
   }
 
   #[test]
+  fn a_scan_that_reports_an_error_beside_its_disks_is_partial() {
+    let dev = dev_with(&[]);
+    for exit_status in [0, 1] {
+      let smartctl = |args: &[&str]| {
+        let mut output = smartctl_output(KINGSTON_NV2);
+        if args == ["--scan-open", "-j"] {
+          output = smartctl_output(SCAN_OPEN);
+          output.status = ExitStatus::from_raw(exit_status << 8);
+        }
+        Ok(output)
+      };
+      let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+      assert!(!model_names(&outcome).is_empty());
+      assert_eq!(outcome.is_partial, exit_status != 0);
+    }
+  }
+
+  #[test]
   fn when_no_disk_may_be_read_the_check_fails_for_want_of_permission() {
     let dev = dev_with(&["sda"]);
     let calls = RefCell::new(Vec::new());

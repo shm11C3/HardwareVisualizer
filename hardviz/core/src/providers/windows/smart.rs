@@ -305,6 +305,7 @@ where
         .into_iter()
         .map(DetectedDrive::as_unread)
         .collect(),
+      is_partial: detected.is_empty(),
     };
   }
 
@@ -348,6 +349,7 @@ where
     disks: Ok(collection.disks),
     guidance_candidates,
     unread_drives,
+    is_partial: detected.is_empty(),
   }
 }
 

@@ -36,6 +36,8 @@ pub struct SmartInfoCollectionOutcome {
   pub guidance_candidates: Vec<ExternalComponentGuidanceCandidate>,
   /// The drives that were found but that no source could read.
   pub unread_drives: Vec<UnreadDrive>,
+  /// Listing the drives reported an error, so one may be missing from both lists.
+  pub is_partial: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
