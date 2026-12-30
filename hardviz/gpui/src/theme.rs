@@ -464,7 +464,8 @@ fn component_theme(tokens: &Tokens) -> serde_json::Value {
         "tab.active.background": hex(tokens.background),
         "tab.active.foreground": hex(tokens.foreground),
         "tab.foreground": hex(tokens.muted_foreground),
-        "switch.background": hex(tokens.input),
+        // Has to stand out from the page also when it is off.
+        "switch.background": hex(tokens.muted_foreground & 0xffffff00 | 0xc8),
       }
     }]
   })
