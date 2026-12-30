@@ -13,6 +13,9 @@ crates:
 - `hardviz/core/component-setup/` (`hardviz-component-setup`): External
   Component Setup status, download, installation and refresh. It depends on
   `hardviz-core`, and only the App depends on it.
+- `hardviz/core/product-analytics/` (`hardviz-product-analytics`): Product
+  Analytics consent, counters, State Flags, batches and upload. It depends on
+  `hardviz-core`, and only the App depends on it.
 - `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
   on no other workspace crate. Nothing depends on it yet.
@@ -32,6 +35,7 @@ Use this document together with:
 - [`hardviz/core/README.md`](../../hardviz/core/README.md)
 - [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
+- [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
 - [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
 - [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
@@ -131,6 +135,15 @@ The plan, the status and result types and the module-file classification stay
 in `hardviz-core`, because the PawnIO provider checks module files against the
 same catalog. Only the App depends on this crate, so the download stack
 (`reqwest`, `rustls`, `zip`) stays out of the sensor service.
+
+### `hardviz-product-analytics` (`hardviz/core/product-analytics/`)
+
+Product Analytics ([ADR 0028](../adr/0028-opt-in-product-analytics.md)) records
+nothing without consent. This crate holds the consent rules, the vocabulary of
+events and flags, the daily counters and State Flags, the sealed batches and
+the upload. Each interface of the product supplies its settings and
+hardware facts through the ports of `AnalyticsService`. The upload stack
+(`reqwest`, `rustls`) stays out of the sensor service.
 
 ### `hardware_visualizer` (`hardviz/app/`)
 
@@ -640,6 +653,28 @@ time on the read lane, so a long period does not hold back the screens, and
 replaces the chosen file only when the new one is complete. Process names are
 only in the process kind, which is its own file. The read is native-only,
 because the export arrives with v2.0.0.
+
+A Backup (#3314) is `hardviz-persistence`'s `backup` module: a copy of the native
+database with one more table for the settings document, the app version and the
+time. DuckDB makes the copy inside the live instance, on the read lane, so it is
+one moment of the history, recording continues, and the screens wait. The
+instance may write to nothing but its spill directory, so the copy is made there
+and then moved to the chosen place.
+
+A restore first copies the backup, brings the copy to the current schema and
+reads every value in it, so a damaged, foreign or newer file changes nothing. Then
+the dispatch boundary closes the live owner, the database gets a backup label and
+a second name (`*-before-restore-*.duckdb`), and the restored file is renamed over
+the live name. That rename is the only step that decides which history is live.
+The restored file takes over the origin the live metadata records (source schema
+hash and row count), so the authority marker stays valid without being rewritten.
+Only a healthy, selected database can be replaced this way.
+
+The settings are the caller's to write. `settings_after_restore` takes them from
+the backup except for the keys that belong to one PC, such as the room sensor,
+elevated start and Product Analytics. The Storage Health identity key does come
+from the backup: the drives in the restored history are recorded under it. The
+app has to restart afterwards, because running workers hold the old settings.
 
 `process_executables` (native schema version 10, #3283) holds the executable path last
 seen for each archived process name, native-only like the reads that use it, so

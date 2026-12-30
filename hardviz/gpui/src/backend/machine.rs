@@ -1,11 +1,13 @@
 //! This machine: Core's collector, the archive workers, and one-off reads.
 
 use std::{
+  collections::HashMap,
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Duration,
 };
 
+use chrono::{DateTime, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -13,10 +15,14 @@ use hardviz_core::{
   },
   event_bus::EventBus,
   models::{
-    ExternalSensorDeviceCollection,
+    ExternalComponentReasonKind, ExternalSensorDeviceCollection,
     hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
-  platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
+  platform::{
+    factory::PlatformFactory,
+    process_executable::{IconPixels, executable_icon},
+    traits::Platform as CorePlatform,
+  },
   providers::{
     environmental::EnvironmentalSensorRegistry,
     switchbot_meter::{DiscoveredSensor, SwitchBotMeterProvider},
@@ -31,17 +37,21 @@ use hardviz_persistence::{
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
+  process_usage::AppProcessUsage,
+  workload_period::WorkloadPeriods,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
-  database,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
+  StorageHealth, database,
   old_copy::{self, OldCopy},
 };
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::Edit,
   history::{History, Range},
+  report::{DeviceEvidence, Evidence},
   settings::Settings,
 };
 
@@ -97,6 +107,9 @@ pub struct Machine {
   cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
+  /// Why smartctl last failed to answer. Core does not report a check that works.
+  smartctl: Arc<Mutex<Option<ExternalComponentReasonKind>>>,
+  seen_devices: Arc<Mutex<DeviceEvidence>>,
   has_archive: bool,
   workers: Mutex<Workers>,
 }
@@ -111,6 +124,7 @@ impl Machine {
     let history = Arc::new(HistoryStore::new());
     let process_gpu = Arc::new(ProcessGpuCollector::new());
     let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
+    let smartctl = Arc::new(Mutex::new(None));
     let mut workers = Workers::default();
 
     let has_archive = match runtime.block_on(database::open(directory)) {
@@ -154,10 +168,16 @@ impl Machine {
         })
       });
       workers.storage = storage_key.map(|key| {
-        StorageHealthController::setup(
+        let smartctl = Arc::clone(&smartctl);
+        StorageHealthController::setup_with_guidance_sink(
           runtime.clone(),
           core.storage_health.retention_days,
           key,
+          Some(Arc::new(move |candidates| {
+            if let Some(candidate) = candidates.first() {
+              *lock_unpoisoned(&smartctl) = Some(candidate.reason_kind);
+            }
+          })),
         )
       });
     }
@@ -188,6 +208,8 @@ impl Machine {
         ),
       )),
       room_sensor,
+      smartctl,
+      seen_devices: Arc::default(),
       has_archive,
       workers: Mutex::new(workers),
     };
@@ -223,6 +245,21 @@ impl Machine {
 
   pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
     self.room_sensor.discovered_sensors(chrono::Utc::now())
+  }
+
+  pub fn report_evidence(&self) -> Evidence {
+    #[cfg(windows)]
+    let has_thermal_zones =
+      !hardviz_core::providers::windows::thermal_zone::read_thermal_zones_cached()
+        .is_empty();
+    #[cfg(not(windows))]
+    let has_thermal_zones = false;
+    Evidence {
+      has_thermal_zones,
+      smartctl: *lock_unpoisoned(&self.smartctl),
+      has_room_sensor: !self.room_sensors().is_empty(),
+      devices: *lock_unpoisoned(&self.seen_devices),
+    }
   }
 
   /// Same order as the shipped app: the source first, the writers next, the
@@ -268,6 +305,10 @@ impl Machine {
     })
   }
 
+  pub fn history_store(&self) -> Arc<HistoryStore> {
+    Arc::clone(&self.history)
+  }
+
   /// As the collector last read it, which it does every second.
   pub fn memory_bytes(
     &self,
@@ -276,21 +317,16 @@ impl Machine {
     blocking(move || memory_bytes(&history))
   }
 
-  pub fn cpu(&self) -> impl Future<Output = Result<Cpu, String>> + use<> {
-    let history = Arc::clone(&self.history);
-    blocking(move || {
-      let threads = history.logical_processor_count();
-      let system = history.system().map_err(|e| e.to_string())?;
-      let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
-      Ok(Cpu { info, threads })
-    })
-  }
-
   pub fn cooling_devices(
     &self,
   ) -> impl Future<Output = Result<ExternalSensorDeviceCollection, String>> + use<> {
     let collector = Arc::clone(&self.cooling_devices);
-    blocking(move || Ok(collector.read()))
+    let seen = Arc::clone(&self.seen_devices);
+    blocking(move || {
+      let collection = collector.read();
+      lock_unpoisoned(&seen).record(&collection);
+      Ok(collection)
+    })
   }
 
   pub fn storage_health(
@@ -333,11 +369,81 @@ impl Machine {
     }
   }
 
+  pub fn apps(
+    &self,
+    range: Range,
+  ) -> impl Future<Output = Result<AppHistory, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::apps(range).await
+    }
+  }
+
+  pub fn app_processes(
+    &self,
+    name: String,
+    range: Range,
+  ) -> impl Future<Output = Result<Vec<AppProcessUsage>, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::app_processes(&name, range).await
+    }
+  }
+
+  pub fn workload_periods(
+    &self,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+  ) -> impl Future<Output = Result<WorkloadPeriods, String>> + use<> {
+    let archive = self.require_archive();
+    let history = Arc::clone(&self.history);
+    async move {
+      archive?;
+      // A sample may hold the lock for seconds under load.
+      let threads = blocking(move || Ok(history.logical_processor_count())).await?;
+      database::workload_periods(start, end, threads).await
+    }
+  }
+
+  pub fn app_icons(
+    &self,
+    names: Vec<String>,
+  ) -> impl Future<Output = Result<HashMap<String, IconPixels>, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let mut executables = database::executables().await?;
+      executables.retain(|executable| names.contains(&executable.process_name));
+      // This reads the files.
+      blocking(move || {
+        let icons = executables.into_iter().filter_map(|executable| {
+          let icon = executable_icon(Path::new(&executable.path))?;
+          Some((executable.process_name, icon))
+        });
+        Ok(icons.collect())
+      })
+      .await
+    }
+  }
+
   pub fn cooling(&self) -> impl Future<Output = Result<Cooling, String>> + use<> {
     let archive = self.require_archive();
     async move {
       archive?;
       database::cooling().await
+    }
+  }
+
+  pub fn cooling_timeline(
+    &self,
+    period: CoolingPeriod,
+  ) -> impl Future<Output = Result<Timeline, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::cooling_timeline(period).await
     }
   }
 
@@ -409,6 +515,16 @@ pub async fn blocking<T: Send + 'static>(
 
 fn core_platform() -> Result<Arc<dyn CorePlatform>, String> {
   PlatformFactory::shared().map_err(|e| e.to_string())
+}
+
+pub async fn cpu(history: Arc<HistoryStore>) -> Result<Cpu, String> {
+  blocking(move || {
+    let threads = history.logical_processor_count();
+    let system = history.system().map_err(|e| e.to_string())?;
+    let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
+    Ok(Cpu { info, threads })
+  })
+  .await
 }
 
 pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {

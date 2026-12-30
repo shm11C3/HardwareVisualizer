@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement,
+  AnyElement, App, Context, Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement,
   Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
   prelude::*, px, relative,
 };
@@ -13,28 +13,35 @@ use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
 };
+use serde::{Deserialize, Serialize};
 
+use super::gpu_clocks::GpuClocks;
 use super::live_graph::{LiveGraph, Shown};
+use super::mini_monitor::{self, readings};
+use super::monitor::Monitor;
+use super::network;
 use super::panel_menu::PanelMenu;
 use super::per_core::PerCore;
-use super::process_table::{Kind, ProcessTable, Row};
+use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, WINDOW, memory_type},
+  live::{
+    Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, Slide, WINDOW, memory_type,
+  },
   panels::Panel,
   settings::{Load, Settings},
   theme::{CARD_RADIUS, Palette, numeric_font},
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
-    icon::Icon,
+    icon::{Icon, icon},
     layout::{content_width, is_compact, is_narrow},
     panel::panel_heading,
     parts::{
-      CARD_PADDING, card, heading, note, numeric, pill, placeholder, screen_title,
-      skeleton,
+      CARD_PADDING, card, expander, heading, note, pill, placeholder, screen_title,
+      segmented, skeleton,
     },
   },
   view_state::ViewState,
@@ -53,6 +60,28 @@ const GAUGE_MARGINS: f32 = 40.;
 /// per second, so more steps would not look smoother.
 const STEP: Duration = Duration::from_millis(33);
 
+/// Saved under the names 1.x uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+  /// Cards with panels below them.
+  #[default]
+  Panels,
+  /// Only the graph.
+  Monitor,
+}
+
+impl View {
+  const ALL: [Self; 2] = [Self::Panels, Self::Monitor];
+
+  fn label(self) -> Text {
+    match self {
+      Self::Panels => Text::Panels,
+      Self::Monitor => Text::Monitor,
+    }
+  }
+}
+
 pub struct Performance {
   live: Entity<Live>,
   inventory: Entity<Inventory>,
@@ -61,9 +90,18 @@ pub struct Performance {
   usage: Entity<LiveGraph>,
   power: Entity<LiveGraph>,
   sensors: Entity<Sensors>,
+  gpu_clocks: Entity<GpuClocks>,
   menu: Entity<PanelMenu>,
-  /// Whether the panels are on screen.
+  monitor: Entity<Monitor>,
   is_visible: bool,
+  /// Shows only the readings of the three cards.
+  is_compact: bool,
+  /// In the window of the mini monitor.
+  is_mini: bool,
+  /// Shows only the process list.
+  is_enlarged: bool,
+  /// Of the button that enlarges the list, which is in both layouts.
+  enlarge: FocusHandle,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
@@ -79,19 +117,35 @@ pub fn span(live: &Live, cx: &App) -> Span {
   Span::moving(WINDOW, ahead)
 }
 
+/// The labels below a live chart, which stay while its lines move.
+pub fn seconds(cx: &App) -> Vec<(f32, SharedString)> {
+  let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
+  [60, 45, 30, 15, 0]
+    .into_iter()
+    .filter(|ago| (edge..edge + WINDOW).contains(ago))
+    .map(|ago| {
+      let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
+      (fraction, format!("{} s", -(ago as i32)).into())
+    })
+    .collect()
+}
+
 impl Performance {
   pub fn new(
     live: Entity<Live>,
     inventory: Entity<Inventory>,
+    is_mini: bool,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let table = cx.new(|cx| ProcessTable::new(Kind::Live, window, cx));
+    let table = cx.new(|cx| ProcessTable::new(window, cx));
     let cores = cx.new(|_| PerCore::new(live.clone()));
     let usage = cx.new(|_| LiveGraph::new(live.clone(), Shown::Usage));
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
     let sensors = cx.new(|_| Sensors::new(live.clone()));
+    let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
     let menu = cx.new(|_| PanelMenu::new());
+    let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));
     ViewState::observe(cx, Self::sync);
     cx.observe(&live, |_, _, cx| cx.notify()).detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
@@ -110,17 +164,40 @@ impl Performance {
       usage,
       power,
       sensors,
+      gpu_clocks,
       menu,
+      monitor,
       is_visible: false,
+      is_compact: false,
+      is_mini,
+      is_enlarged: false,
+      enlarge: cx.focus_handle().tab_stop(true),
       motion: None,
     }
   }
 
-  /// `compact` shows only the readings of the three cards.
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
-    self.is_visible = visible && !compact;
+    self.is_visible = visible;
+    self.is_compact = compact || self.is_mini;
     self.sync(cx);
-    let moves = visible && !cx.reduce_motion();
+  }
+
+  fn enlarge(&mut self, is_enlarged: bool, window: &mut Window, cx: &mut Context<Self>) {
+    self.is_enlarged = is_enlarged;
+    self.enlarge.focus(window, cx);
+    self.sync(cx);
+    cx.notify();
+  }
+
+  /// The Escape key. The window hears it, because a focused row can be scrolled
+  /// away and takes the focus out of this screen.
+  pub fn leave_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.is_enlarged && self.is_visible && !self.is_compact {
+      self.enlarge(false, window, cx);
+    }
+  }
+
+  fn move_charts(&mut self, moves: bool, cx: &mut Context<Self>) {
     if self.motion.is_some() == moves {
       return;
     }
@@ -136,18 +213,33 @@ impl Performance {
   /// What a hidden panel shows is not read.
   fn sync(&mut self, cx: &mut Context<Self>) {
     let panels = ViewState::get(cx).panels();
-    let shows = |panel| self.is_visible && panels.is_visible(panel);
+    let view = ViewState::get(cx).performance_view;
+    // A small window shows only the readings, except in Monitor.
+    let is_full = self.is_visible && !self.is_compact;
+    let has_panels = is_full && view == View::Panels;
+    let shows = |panel| {
+      has_panels
+        && panels.is_visible(panel)
+        && (!self.is_enlarged || panel == Panel::Processes)
+    };
     let (sensors, processes) = (shows(Panel::Sensors), shows(Panel::Processes));
     self
       .sensors
       .update(cx, |view, cx| view.set_visible(sensors, cx));
-    let reads = self.is_visible.then_some(if processes {
-      Reads::Processes
-    } else {
-      // The RAM card says how many bytes are in use.
-      Reads::Memory
+    let network = shows(Panel::Network);
+    self.inventory.update(cx, |inventory, cx| {
+      inventory.set_network_visible(network, cx);
     });
+    let is_monitor = self.is_visible && view == View::Monitor && !self.is_mini;
+    let reads = if processes {
+      Some(Reads::Processes)
+    } else {
+      // The RAM card and Monitor say how many bytes are in use.
+      (is_full || is_monitor).then_some(Reads::Memory)
+    };
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
+    let has_charts = self.is_visible && !(has_panels && self.is_enlarged);
+    self.move_charts(has_charts && !cx.reduce_motion(), cx);
   }
 
   fn cards(
@@ -288,7 +380,7 @@ impl Performance {
         limit: clock_limit(&gpu.latest, cx),
         note: (!gpu.is_live()).then_some(Text::GpuStale),
       },
-      Some(self.gpu_choice(live, gpu, cx)),
+      Some(gpu_choice(&self.live, gpu, cx)),
       cx,
     )
   }
@@ -317,73 +409,6 @@ impl Performance {
       facts.push(message::fan_level(cx, level));
     }
     facts
-  }
-
-  /// The adapter's name, or one pill per adapter when there is a choice.
-  fn gpu_choice(&self, live: &Live, current: &Gpu, cx: &App) -> AnyElement {
-    let palette = Palette::get(cx);
-    if live.gpus.len() == 1 {
-      let name = format::short_gpu_name(&current.latest.gpu_name).to_owned();
-      return note(name, cx).truncate().into_any_element();
-    }
-    div()
-      .id("gpus")
-      .role(Role::RadioGroup)
-      .aria_label("GPU")
-      .flex()
-      .gap_1()
-      .min_w_0()
-      .children(live.gpus.iter().enumerate().map(|(index, gpu)| {
-        let id = gpu.latest.gpu_id.clone();
-        let active = id == current.latest.gpu_id;
-        let number = live.gpu_number(index);
-        let name = SharedString::from(match number {
-          Some(number) => format!("{} #{number}", gpu.latest.gpu_name),
-          None => gpu.latest.gpu_name.clone(),
-        });
-        let label = format::short_gpu_name(&gpu.latest.gpu_name).to_owned();
-        let live = self.live.clone();
-        div()
-          .id(("gpu", index))
-          .role(Role::RadioButton)
-          .aria_label(name.clone())
-          .aria_toggled(if active {
-            Toggled::True
-          } else {
-            Toggled::False
-          })
-          .tab_index(0)
-          .flex()
-          .gap_1()
-          .min_w_0()
-          .max_w(px(120.))
-          .px_2()
-          .py(px(2.))
-          .rounded(px(12.))
-          .text_size(px(11.))
-          .line_height(px(16.))
-          .cursor_pointer()
-          .map(|pill| {
-            if active {
-              pill
-                .bg(palette.primary)
-                .text_color(palette.primary_foreground)
-            } else {
-              pill
-                .text_color(palette.muted_foreground)
-                .hover(|style| style.bg(palette.muted))
-            }
-          })
-          .focus_visible(|style| style.border_1().border_color(palette.foreground))
-          .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-          .on_click(move |_, _, cx| {
-            live.update(cx, |live, cx| live.select_gpu(id.clone(), cx));
-          })
-          .child(div().min_w_0().truncate().child(label))
-          // Outside the name, so that a narrow card does not cut it off.
-          .children(number.map(|number| div().flex_none().child(format!("#{number}"))))
-      }))
-      .into_any_element()
   }
 
   /// One panel, `width` wide. In a row it is as high as its neighbor.
@@ -426,6 +451,13 @@ impl Performance {
           .update(cx, |sensors, _| sensors.set_width(width));
         div().child(self.sensors.clone())
       }
+      Panel::GpuClocks => {
+        self
+          .gpu_clocks
+          .update(cx, |clocks, _| clocks.set_width(width));
+        div().child(self.gpu_clocks.clone())
+      }
+      Panel::Network => div().child(network::panel(&self.inventory, width, cx)),
     };
     let highlight = Palette::get(cx).primary;
     let landing = div()
@@ -455,7 +487,83 @@ impl Performance {
       .into_any_element()
   }
 
-  fn processes(&self, live: &Live, cx: &App) -> Div {
+  fn header(&self, view: View, cx: &App) -> Div {
+    let views = segmented(
+      "performance-view",
+      View::ALL.map(|view| t(cx, view.label()).into()),
+      View::ALL
+        .iter()
+        .position(|other| *other == view)
+        .unwrap_or(0),
+      |index, _, cx| {
+        let view = View::ALL[*index];
+        ViewState::update(cx, |state| state.performance_view = view);
+      },
+    );
+    div()
+      .flex()
+      .flex_none()
+      .flex_wrap()
+      .items_center()
+      .justify_between()
+      .gap_3()
+      .child(screen_title(Icon::Gauge, Text::Performance, cx))
+      .child(
+        div()
+          .flex()
+          .items_center()
+          .gap_2()
+          .when(view == View::Panels, |bar| bar.child(self.menu.clone()))
+          .child(mini_monitor::open_button(cx))
+          .child(views),
+      )
+  }
+
+  /// The process list alone, as high as the window.
+  fn enlarged(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    self.table.update(cx, |table, _| {
+      table.set_width(width - 2. * CARD_PADDING);
+    });
+    div()
+      .size_full()
+      .px_8()
+      .py_6()
+      .child(self.processes(self.live.read(cx), cx).size_full())
+  }
+
+  fn enlarge_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    let palette = Palette::get(cx);
+    let is_enlarged = self.is_enlarged;
+    let (symbol, label) = if is_enlarged {
+      (Icon::Shrink, Text::ShrinkProcesses)
+    } else {
+      (Icon::Enlarge, Text::EnlargeProcesses)
+    };
+    let label = t(cx, label);
+    let button = div()
+      .id("enlarge-processes")
+      .role(Role::Button)
+      .aria_label(label)
+      .track_focus(&self.enlarge)
+      .tab_index(0)
+      .flex()
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .size(px(28.))
+      .rounded(px(8.))
+      .cursor_pointer()
+      .hover(|style| style.bg(palette.muted))
+      .focus_visible(|style| style.border_1().border_color(palette.foreground))
+      .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+      .child(icon(symbol, px(16.), palette.muted_foreground));
+    let this = cx.weak_entity();
+    expander(button, is_enlarged, move |window, cx| {
+      let _ = this.update(cx, |this, cx| this.enlarge(!is_enlarged, window, cx));
+    })
+  }
+
+  fn processes(&self, live: &Live, cx: &Context<Self>) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
       Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
@@ -468,18 +576,105 @@ impl Performance {
         .cached(StyleRefinement::default().size_full())
         .into_any_element(),
     };
+    let grouping = segmented(
+      "process-grouping",
+      [Text::GroupProcesses, Text::GroupApps].map(|text| t(cx, text).into()),
+      usize::from(ViewState::get(cx).processes_by_app),
+      |index, _, cx| {
+        let by_app = *index == 1;
+        ViewState::update(cx, |state| state.processes_by_app = by_app);
+      },
+    );
+    let controls = div()
+      .flex()
+      .flex_1()
+      .items_center()
+      .justify_end()
+      .gap_2()
+      .child(grouping)
+      .child(self.table.read(cx).search_field())
+      .child(self.enlarge_button(cx));
     card(cx)
       .child(
         div()
           .flex()
+          .flex_wrap()
           .items_center()
           .justify_between()
           .gap_2()
           .child(panel_heading(Panel::Processes, cx))
-          .child(self.table.read(cx).search_field()),
+          .child(controls),
       )
       .child(div().flex_1().min_h_0().mt_2().child(body))
   }
+}
+
+/// The adapter's name, or one pill per adapter when there is a choice.
+pub fn gpu_choice(entity: &Entity<Live>, current: &Gpu, cx: &App) -> AnyElement {
+  let live = entity.read(cx);
+  let palette = Palette::get(cx);
+  if live.gpus.len() == 1 {
+    let name = format::short_gpu_name(&current.latest.gpu_name).to_owned();
+    return note(name, cx).truncate().into_any_element();
+  }
+  div()
+    .id("gpus")
+    .role(Role::RadioGroup)
+    .aria_label("GPU")
+    .flex()
+    .gap_1()
+    .min_w_0()
+    .children(live.gpus.iter().enumerate().map(|(index, gpu)| {
+      let id = gpu.latest.gpu_id.clone();
+      let active = id == current.latest.gpu_id;
+      let number = live.gpu_number(index);
+      let name = SharedString::from(match number {
+        Some(number) => format!("{} #{number}", gpu.latest.gpu_name),
+        None => gpu.latest.gpu_name.clone(),
+      });
+      let label = format::short_gpu_name(&gpu.latest.gpu_name).to_owned();
+      let live = entity.clone();
+      div()
+        .id(("gpu", index))
+        .role(Role::RadioButton)
+        .aria_label(name.clone())
+        .aria_toggled(if active {
+          Toggled::True
+        } else {
+          Toggled::False
+        })
+        .tab_index(0)
+        .flex()
+        .gap_1()
+        .min_w_0()
+        .max_w(px(120.))
+        .px_2()
+        .py(px(2.))
+        .rounded(px(12.))
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .cursor_pointer()
+        .map(|pill| {
+          if active {
+            pill
+              .bg(palette.primary)
+              .text_color(palette.primary_foreground)
+          } else {
+            pill
+              .text_color(palette.muted_foreground)
+              .hover(|style| style.bg(palette.muted))
+          }
+        })
+        .focus_visible(|style| style.border_1().border_color(palette.foreground))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .on_click(move |_, _, cx| {
+          live.update(cx, |live, cx| live.select_gpu(id.clone(), cx));
+        })
+        .child(div().min_w_0().truncate().child(label))
+        // Outside the name, so that a narrow card does not cut it off.
+        .children(number.map(|number| div().flex_none().child(format!("#{number}"))))
+    }))
+    .into_any_element()
 }
 
 /// The reasons worth a line. The driver also reports some that say nothing about a
@@ -614,105 +809,6 @@ pub fn bar(value: f32, height: f32, hue: Hsla, cx: &App) -> Div {
     )
 }
 
-fn compact(live: &Live, snapshot: &MetricsSnapshot, cx: &App) -> Div {
-  let palette = Palette::get(cx);
-  let unit = Settings::get(cx).values().temperature_unit;
-  let gpu = live.gpu();
-  let rows = [
-    Some((
-      "CPU",
-      Load::Cpu,
-      Some(snapshot.cpu_usage),
-      snapshot.cpu_temperature,
-      live.cpu.points(),
-    )),
-    Some((
-      "RAM",
-      Load::Memory,
-      Some(snapshot.memory_usage),
-      None,
-      live.memory.points(),
-    )),
-    gpu.map(|gpu| {
-      (
-        "GPU",
-        Load::Gpu,
-        gpu.latest.gpu_usage,
-        gpu.latest.gpu_temperature,
-        gpu.usage.points(),
-      )
-    }),
-  ];
-  let is_silent = gpu.is_some_and(|gpu| !gpu.is_live());
-  div()
-    .flex()
-    .flex_col()
-    .size_full()
-    .px_4()
-    .py_2()
-    .children(rows.into_iter().flatten().enumerate().map(
-      |(index, (name, load, usage, temperature, points))| {
-        div()
-          .flex()
-          .flex_1()
-          .min_h_0()
-          .items_center()
-          .gap_3()
-          .py_2()
-          .when(index > 0, |row| {
-            row
-              .border_t_1()
-              .border_color(palette.muted_foreground.opacity(0.2))
-          })
-          .child(
-            div()
-              .w(px(36.))
-              .text_size(px(12.))
-              .font_weight(FontWeight::SEMIBOLD)
-              .text_color(palette.muted_foreground)
-              .child(name),
-          )
-          .child(div().flex().min_w(px(48.)).w(px(96.)).child(bar(
-            usage.unwrap_or_default(),
-            8.,
-            palette.load(load),
-            cx,
-          )))
-          .child(
-            numeric(format::percent(usage))
-              .w(px(52.))
-              .text_right()
-              .text_size(px(18.))
-              .font_weight(FontWeight::SEMIBOLD),
-          )
-          .child(
-            numeric(
-              temperature
-                .map(|value| format::temperature(Some(value), unit))
-                .unwrap_or_default(),
-            )
-            .w(px(44.))
-            .text_right()
-            .text_size(px(12.))
-            .text_color(palette.muted_foreground),
-          )
-          .child(
-            div()
-              .flex_1()
-              .min_w(px(40.))
-              .h_full()
-              .max_h(px(96.))
-              .child(Sparkline {
-                color: palette.load(load),
-                points,
-                span: span(live, cx),
-              }),
-          )
-      },
-    ))
-    .children(is_silent.then(|| note(t(cx, Text::GpuStale), cx).flex_none()))
-}
-
 fn loading(cx: &App) -> Div {
   div()
     .flex()
@@ -738,13 +834,34 @@ impl Render for Performance {
     let Some(snapshot) = live.latest.clone() else {
       return loading(cx).into_any_element();
     };
+    if self.is_mini {
+      return readings(&self.live, &snapshot, true, window, cx).into_any_element();
+    }
+    let view = ViewState::get(cx).performance_view;
+    if view == View::Monitor {
+      let header = self.header(view, cx).px_8().pt_6();
+      return div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .when(!is_compact(window), |screen| screen.child(header))
+        .child(div().flex_1().min_h_0().child(self.monitor.clone()))
+        .into_any_element();
+    }
     if is_compact(window) {
-      return compact(live, &snapshot, cx).into_any_element();
+      return readings(&self.live, &snapshot, false, window, cx).into_any_element();
     }
     let width = content_width(window, cx);
+    if self.is_enlarged {
+      return self.enlarged(width, cx).into_any_element();
+    }
     let is_wide = width >= WIDE;
     let mut available = Panel::ALL.to_vec();
-    available.retain(|panel| *panel != Panel::Power || live.power.is_known());
+    available.retain(|panel| match panel {
+      Panel::Power => live.power.is_known(),
+      Panel::GpuClocks => live.gpu().is_some(),
+      _ => true,
+    });
     let panels = ViewState::get(cx).panels();
     let mut shown = panels.order();
     shown.retain(|panel| panels.is_visible(*panel) && available.contains(panel));
@@ -768,15 +885,7 @@ impl Render for Performance {
       .gap_3()
       .px_8()
       .py_6()
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .justify_between()
-          .gap_3()
-          .child(screen_title(Icon::Gauge, Text::Performance, cx))
-          .child(self.menu.clone()),
-      )
+      .child(self.header(view, cx))
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
       .children(rows)
       .overflow_y_scrollbar()
@@ -808,7 +917,7 @@ mod tests {
     settle(&runtime, cx);
     let window = cx.windows()[0];
     let performance = cx.update_window(window, |_, window, cx| {
-      cx.new(|cx| Performance::new(live.clone(), inventory, window, cx))
+      cx.new(|cx| Performance::new(live.clone(), inventory, false, window, cx))
     });
     let performance = performance.unwrap();
     let facts = |metric: GpuMetric, cx: &mut TestAppContext| {

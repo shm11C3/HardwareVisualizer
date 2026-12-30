@@ -7,6 +7,7 @@
   "clockSpeed": "標準クロック数",
   "memoryShared": "メモリ容量（共有）",
   "memoryDedicated": "メモリ容量（専用）",
+  "gpuUsageSource": "使用率の取得元",
   "memoryType": "メモリタイプ",
   "totalMemory": "合計メモリ",
   "memoryCount": "メモリ枚数",

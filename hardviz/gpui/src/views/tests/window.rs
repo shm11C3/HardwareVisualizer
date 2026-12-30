@@ -20,3 +20,98 @@ fn closing_ends_the_app_and_the_next_window_has_the_same_size(
   let bounds = app.window.update(|window, _| window.bounds());
   assert_eq!(bounds.size, size(px(1_000.), px(700.)));
 }
+
+impl Interface {
+  /// Goes on in the window that took the place of the first one.
+  pub fn follow(&mut self) {
+    let windows = self.window.windows();
+    assert_eq!(windows.len(), 1);
+    self.window = VisualTestContext::from_window(windows[0], &self.window);
+    self.window.simulate_accessibility_activation();
+    self.settle();
+  }
+
+  fn size(&mut self) -> Size<Pixels> {
+    self.window.update(|window, _| window.bounds().size)
+  }
+}
+
+#[gpui::test]
+fn the_mini_monitor_has_a_size_of_its_own(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.resize(size(px(1_000.), px(700.)));
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  assert_eq!(app.size(), size(px(420.), px(220.)));
+  assert!(app.find("Navigation", "HardwareVisualizer").is_none());
+
+  // It stays the mini monitor at any size, also after a restart.
+  app.resize(size(px(900.), px(600.)));
+  assert!(app.find("Navigation", "HardwareVisualizer").is_none());
+  assert!(!app.window.simulate_close());
+  app.settle();
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert_eq!(app.size(), size(px(900.), px(600.)));
+  app.activate("Button", "Back to the full window");
+  app.follow();
+  assert_eq!(app.size(), size(px(1_000.), px(700.)));
+  app.get("Navigation", "HardwareVisualizer");
+}
+
+/// It has no number of bytes in use, whichever view it was opened from.
+#[gpui::test]
+fn the_mini_monitor_does_not_read_the_memory(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Tab", "Monitor");
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  let live = app.window.update(|_, cx| main_window::live(cx));
+  app
+    .window
+    .update(|_, cx| live.update(cx, |live, _| live.memory_bytes = None));
+  app.pause(Duration::from_secs(4));
+  let bytes = app.window.update(|_, cx| live.read(cx).memory_bytes);
+  assert!(bytes.is_none());
+}
+
+#[gpui::test]
+fn escape_and_the_shortcuts_leave_the_mini_monitor(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  app.press("secondary-1");
+  assert!(app.find("Navigation", "HardwareVisualizer").is_none());
+  app.press("escape");
+  app.follow();
+  assert!(app.get("Tab", "Performance").is("selected"));
+
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  app.press("secondary-2");
+  app.follow();
+  assert!(app.get("Tab", "System Specifications").is("selected"));
+}
+
+#[gpui::test]
+fn a_mini_monitor_saved_with_another_screen_stays_closed(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let saved = r#"{ "display": "insights", "performanceCompactExpanded": true }"#;
+  std::fs::write(folder.path().join("store.json"), saved).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.resize(size(px(1_000.), px(700.)));
+  app.press("secondary-1");
+  assert!(!app.window.simulate_close());
+  app.settle();
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert_eq!(app.size(), size(px(1_000.), px(700.)));
+  app.get("Navigation", "HardwareVisualizer");
+}

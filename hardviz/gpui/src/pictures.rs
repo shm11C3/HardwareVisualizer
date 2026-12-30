@@ -14,7 +14,7 @@ use image::{
 };
 use uuid::Uuid;
 
-use crate::settings::Settings;
+use crate::{settings::Settings, transparency};
 
 /// No screen needs more, and a photo can be many times larger.
 const LARGEST: u32 = 3840;
@@ -368,6 +368,8 @@ pub fn choose(id: Option<Uuid>, cx: &mut App) {
   Settings::update(cx, |values| {
     values.selected_background_img = id.map(|id| id.to_string());
   });
+  // The slider goes away with the last choice and can still be held.
+  preview_opacity(None, cx);
 }
 
 /// Shows an opacity that is not saved yet. `None` shows the saved one.
@@ -392,7 +394,7 @@ pub fn background(cx: &App) -> Option<impl IntoElement + use<>> {
       .inset_0()
       .size_full()
       .object_fit(ObjectFit::Cover)
-      .opacity(f32::from(opacity) / 100.),
+      .opacity(f32::from(opacity) / 100. * transparency::window(cx)),
   )
 }
 

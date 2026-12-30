@@ -1,4 +1,4 @@
-use gpui::TestAppContext;
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point};
 use tempfile::tempdir;
 
 use super::*;
@@ -84,11 +84,13 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
 /// The panels on the page, not in the order they are shown.
 fn panels(app: &mut Interface) -> Vec<&'static str> {
   // What stands for each panel in the accessibility tree.
-  const MARKS: [(&str, &str, &str); 5] = [
+  const MARKS: [(&str, &str, &str); 7] = [
     ("usage", "Image", "Usage graphs"),
     ("processes", "ColumnHeader", "Name"),
     ("power", "Image", "Power draw"),
+    ("clocks", "Group", "GPU clocks"),
     ("cores", "Group", "Per-core usage"),
+    ("network", "List", "Network"),
     ("sensors", "Button", "Motherboard sensors"),
   ];
   let is_shown = |app: &mut Interface, role, name| app.find(role, name).is_some();
@@ -99,7 +101,15 @@ fn panels(app: &mut Interface) -> Vec<&'static str> {
     .collect()
 }
 
-const ALL: [&str; 5] = ["usage", "processes", "power", "cores", "sensors"];
+const ALL: [&str; 7] = [
+  "usage",
+  "processes",
+  "power",
+  "clocks",
+  "cores",
+  "network",
+  "sensors",
+];
 
 #[gpui::test]
 fn a_panel_is_hidden_in_the_menu_and_stays_hidden(
@@ -111,10 +121,11 @@ fn a_panel_is_hidden_in_the_menu_and_stays_hidden(
   assert_eq!(panels(&mut app), ALL);
   app.activate("Button", "Panels");
   app.activate("CheckBox", "Live processes");
-  assert_eq!(panels(&mut app), ["usage", "power", "cores", "sensors"]);
+  let left: Vec<_> = ALL.into_iter().filter(|p| *p != "processes").collect();
+  assert_eq!(panels(&mut app), left);
 
   let mut app = Interface::open_in(folder.path(), next);
-  assert_eq!(panels(&mut app), ["usage", "power", "cores", "sensors"]);
+  assert_eq!(panels(&mut app), left);
   app.activate("Button", "Panels");
   app.activate("Button", "Restore the default panels");
   assert_eq!(panels(&mut app), ALL);
@@ -133,7 +144,7 @@ fn the_keyboard_moves_a_panel(cx: &mut TestAppContext) {
     .window
     .update(|_, cx| ViewState::get(cx).panels().order());
   use crate::panels::Panel::*;
-  assert_eq!(order, [Usage, Processes, Sensors, Power, Cores]);
+  assert_eq!(order[3..], [GpuClocks, Sensors, Cores, Network]);
 }
 
 /// 1.x hid what an update added, and so many users never saw it.
@@ -143,16 +154,168 @@ fn a_panel_the_user_has_not_seen_is_marked_until_the_menu_was_open(
 ) {
   let folder = tempdir().unwrap();
   let saved = r#"{ "performancePanels": {
-    "order": ["usage", "processes", "power", "cores"], "hidden": []
+    "order": ["usage", "processes", "power", "cores", "gpuClocks", "network"],
+    "hidden": []
   } }"#;
   std::fs::write(folder.path().join("store.json"), saved).unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
-  assert_eq!(panels(&mut app), ["usage", "processes", "power", "cores"]);
+  let seen: Vec<_> = ALL.into_iter().filter(|p| *p != "sensors").collect();
+  assert_eq!(panels(&mut app), seen);
   app.activate("Button", "Panels, new: Sensors");
   assert!(!app.get("CheckBox", "Sensors, new").is("toggled"));
   app.press("escape");
   app.activate("Button", "Panels");
   app.activate("CheckBox", "Sensors");
+  assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn the_clocks_are_those_of_the_chosen_gpu(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let graphs = |app: &mut Interface| {
+    ["Core clock", "Memory clock"].map(|name| app.find("Image", name).is_some())
+  };
+  assert_eq!(graphs(&mut app), [true, true]);
+  // It has no clocks, and says so in place of the graphs.
+  app.activate("RadioButton", GPUS[1]);
+  assert_eq!(graphs(&mut app), [false, false]);
+}
+
+#[gpui::test]
+fn a_network_adapter_is_listed_with_its_address_and_speed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let name = "2.5GbE Controller, 192.0.2.10, 2.5 Gb/s";
+  assert!(app.find("ListItem", name).is_some());
+}
+
+#[gpui::test]
+fn processes_are_added_up_by_app_and_the_choice_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  const BROWSER: &str = "browser.exe, 3 processes";
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  assert!(app.find("Row", BROWSER).is_none());
+  app.activate("Tab", "Apps");
+  app.focus("TextInput", "Search by name or PID");
+  app.type_text("browser");
+  assert_eq!(app.names("Row"), [BROWSER]);
+  assert!(!app.get("Row", BROWSER).is("expanded"));
+  app.activate("Row", BROWSER);
+  assert!(app.get("Row", BROWSER).is("expanded"));
+  assert_eq!(app.names("Row").len(), 4);
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Apps").is("selected"));
+  assert!(app.find("Row", BROWSER).is_some());
+}
+
+#[gpui::test]
+fn the_order_of_the_processes_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.activate("ColumnHeader", "Memory");
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("ColumnHeader", "Memory").is("selected"));
+}
+
+#[gpui::test]
+fn the_process_list_fills_the_window_until_escape(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Button", "Enlarge the process list");
+  assert_eq!(panels(&mut app), ["processes"]);
+  assert_eq!(app.names("Meter").len(), 0);
+  app.press("escape");
+  assert_eq!(panels(&mut app), ALL);
+
+  // The same with the button, which keeps the focus.
+  app.press("enter");
+  assert_eq!(panels(&mut app), ["processes"]);
+  app.activate("Button", "Back to all panels");
+  assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn monitor_shows_only_the_graphs_and_is_remembered(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.activate("Tab", "Monitor");
+  assert_eq!(panels(&mut app), ["usage"]);
+  assert_eq!(app.names("Meter").len(), 0);
+  app.activate("Button", "Power draw");
+  assert_eq!(panels(&mut app), ["usage", "power"]);
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert_eq!(panels(&mut app), ["usage", "power"]);
+  app.activate("Tab", "Panels");
+  assert_eq!(panels(&mut app), ALL);
+}
+
+#[gpui::test]
+fn the_options_of_monitor_are_on_the_graph(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Tab", "Monitor");
+  let values = |app: &mut Interface| {
+    let values = |cx: &mut gpui::App| {
+      let values = Settings::get(cx).values();
+      (values.line_graph_mix, values.graph_margin_px.pixels())
+    };
+    app.window.update(|_, cx| values(cx))
+  };
+  assert_eq!(values(&mut app), (true, 32));
+  app.activate("Tab", "Separate");
+  app.activate("Button", "More margin");
+  assert_eq!(values(&mut app), (false, 40));
+
+  assert!(app.get("Button", "RAM").is("toggled"));
+  app.activate("Button", "RAM");
+  assert!(!app.get("Button", "RAM").is("toggled"));
+}
+
+/// Someone who chose Monitor for a small window gets its graph, not the rows.
+#[gpui::test]
+fn monitor_stays_in_a_small_window(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Tab", "Monitor");
+  app.resize(size(px(400.), px(300.)));
+  assert_eq!(panels(&mut app), ["usage"]);
+  assert!(app.find("Tab", "Separate").is_none());
+
+  // Its number of bytes in use goes on as well.
+  let live = app.window.update(|_, cx| main_window::live(cx));
+  app
+    .window
+    .update(|_, cx| live.update(cx, |live, _| live.memory_bytes = None));
+  app.pause(Duration::from_secs(4));
+  let bytes = app.window.update(|_, cx| live.read(cx).memory_bytes);
+  assert!(bytes.is_some());
+}
+
+#[gpui::test]
+fn escape_works_after_the_focused_row_was_scrolled_away(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_000.), px(520.)));
+  app.activate("Tab", "Apps");
+  app.activate("Button", "Enlarge the process list");
+  let rows = |app: &mut Interface| app.names("Row");
+  let first = rows(&mut app).into_iter().find(|name| !name.is_empty());
+  let first = first.unwrap();
+  app.activate("Row", &first);
+  app.window.simulate_event(ScrollEvent {
+    position: point(px(500.), px(400.)),
+    delta: ScrollDelta::Pixels(point(px(0.), px(-2_000.))),
+    ..Default::default()
+  });
+  app.settle();
+  assert!(!rows(&mut app).contains(&first));
+  app.press("escape");
   assert_eq!(panels(&mut app), ALL);
 }
 

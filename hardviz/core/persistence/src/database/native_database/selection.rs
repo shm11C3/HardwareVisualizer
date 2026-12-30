@@ -822,7 +822,7 @@ pub(super) fn sync_file(path: &Path) -> Result<(), NativeDatabaseError> {
 /// Renames are only durable once the directory entry itself is synced. Windows
 /// has no directory handle to sync, and its rename is already ordered, so the
 /// call is skipped rather than faked.
-fn sync_directory(directory: &Path) -> Result<(), NativeDatabaseError> {
+pub(super) fn sync_directory(directory: &Path) -> Result<(), NativeDatabaseError> {
   match File::open(directory).and_then(|handle| handle.sync_all()) {
     Ok(()) => Ok(()),
     Err(_) if cfg!(windows) => Ok(()),

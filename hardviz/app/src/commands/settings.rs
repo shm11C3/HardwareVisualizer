@@ -146,10 +146,10 @@ pub mod commands {
       elevated_startup_mode: settings.elevated_startup_mode,
       tray_widget: settings.tray_widget.normalized(),
       product_analytics: models::settings::ProductAnalyticsClientSettings {
-        consent: settings.product_analytics.consent,
+        consent: settings.product_analytics.consent.into(),
         consent_version: settings.product_analytics.consent_version,
         current_consent_version:
-          services::settings_service::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION,
+          hardviz_product_analytics::settings::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION,
       },
     };
 
@@ -881,12 +881,12 @@ pub mod commands {
   #[tauri::command]
   pub async fn set_product_analytics_consent(
     analytics: tauri::State<'_, Arc<crate::analytics::AnalyticsService>>,
-    decision: models::settings::ProductAnalyticsDecision,
+    decision: models::product_analytics::ProductAnalyticsDecision,
   ) -> Result<(), String> {
     // No `error_event`: a failed write keeps the previous decision, so it is
     // a user-action failure the consent surface reports under its control,
     // not an app-cannot-continue dialog.
-    analytics.set_consent(decision).await
+    analytics.set_consent(decision.into()).await
   }
 
   #[tauri::command]

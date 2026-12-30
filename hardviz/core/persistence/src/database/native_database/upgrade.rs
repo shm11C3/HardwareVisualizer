@@ -307,7 +307,7 @@ fn require_metadata_unchanged(
 }
 
 /// Everything inside the upgrade transaction.
-fn apply_upgrade(
+pub(super) fn apply_upgrade(
   connection: &Connection,
   schema: &NativeSchemaDefinition,
   steps: &[NativeSchemaUpgrade],

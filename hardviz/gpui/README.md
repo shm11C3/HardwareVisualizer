@@ -71,6 +71,16 @@ way to start again. The app starts that process with `--crashed <reason>`.
 the format of 1.x. The app reads the values it has a use for, and writes only the ones that change. The
 window's position is not taken over from 1.x yet.
 
+## Usage statistics
+
+Off until the user agrees ([ADR 0028](../../docs/adr/0028-opt-in-product-analytics.md)). The first start asks once, after the window has
+opened, and "Product analytics" in Settings changes the answer later. Escape and quitting count as a no.
+The answer is under `productAnalytics` in `settings.json`, where 1.x keeps it too, so nobody who has
+answered in 1.x is asked again about the same contract.
+
+Versions before 2.0.0 save the answer and send nothing. They share the settings of 1.x, which would
+otherwise skip the days they had reported. `--demo` does not ask, and forgets the answer.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of
@@ -108,7 +118,8 @@ with an exit code.
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
-installed under Program Files.
+installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
+PawnIO, a button leads there.
 
 ## Screens
 
@@ -116,15 +127,20 @@ installed under Program Files.
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Performance           | Live gauges, the last 60 seconds, processes, cores, power, motherboard sensors                                                         |
 | System Specifications | Hardware, volumes, Storage Health and network on one page, with a copy button                                                          |
-| Insights: History     | One period for every chart and the process list. Drag across a chart to narrow the period                                              |
-| Insights: Cooling     | Whether the cooling got worse, and the daily CPU temperature                                                                           |
+| Insights: History     | One period for every chart and the process list. Drag, the wheel, or two dates with times change it, and it can be undone              |
+| Insights: Cooling     | Whether the cooling got worse, each load against the baseline, what moved with it, and what a hardware change did                      |
+| Insights: Activity    | Which apps kept the CPU or GPU busy, by day on a timeline or compared app by app, with the peaks of the machine                        |
 | Settings              | Language (English, Japanese, Russian), the color modes of 1.x, temperature unit, tray and tray widget, history recording and retention |
 
 "Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel
 onto another one moves it there. What a hidden panel shows is not read.
 
-Making the window small, or just low, turns Performance into three rows of readings, in place of a separate
-compact view. The live charts move at a constant speed, two seconds behind the numbers. With
+"Monitor" shows only the graph, with the current values in large type above it. A click on one hides its
+line. One graph or one per line, the power graph and the margin are changed there as well.
+
+The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
+own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
+window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
 animations turned off in Windows they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
 ## Layout

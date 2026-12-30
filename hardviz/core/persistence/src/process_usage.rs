@@ -99,9 +99,10 @@ pub async fn app_process_usage(
   start: DateTime<Utc>,
   end: DateTime<Utc>,
 ) -> Result<NativeOnly<Vec<AppProcessUsage>>, DispatchError> {
-  let usage = period_usage(start, end, async |from, to| {
-    dispatch::process_usage::select_process_totals(process_name.to_owned(), from, to)
-      .await
+  // Borrowing the name here would keep the future on one thread.
+  let name = process_name.to_owned();
+  let usage = period_usage(start, end, move |from, to| {
+    dispatch::process_usage::select_process_totals(name.clone(), from, to)
   })
   .await?;
   Ok(match usage {

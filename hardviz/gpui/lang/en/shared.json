@@ -12,5 +12,11 @@
   "cancel": "Cancel",
   "save": "Save",
   "edit": "Edit",
-  "delete": "Delete"
+  "delete": "Delete",
+  "durationHours": "{{hours}}h {{minutes}}m",
+  "durationMinutes": "{{minutes}}m",
+  "durationSeconds": "{{seconds}}s",
+  "periodHours": "{{hours}}h",
+  "periodDays": "{{days}}d",
+  "periodYears": "{{years}}y"
 }

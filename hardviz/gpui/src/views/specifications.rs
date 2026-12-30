@@ -6,14 +6,16 @@ use gpui::{
 };
 use gpui_component::{button::Button, scroll::ScrollableElement};
 use hardviz_core::models::hardware::{
-  NetworkInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+  GraphicInfo, NetworkInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
 };
+use hardviz_product_analytics::{Capability, ProductEvent};
 
+use super::network::link_speed;
 use crate::{
   backend::{Backend, StorageHealth},
   format,
   i18n::{Text, language, t},
-  live::{Inventory, Loadable, memory_type},
+  live::{Inventory, Live, Loadable, memory_type},
   settings::{Load, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
   ui::{
@@ -21,6 +23,7 @@ use crate::{
     layout::{columns, content_width},
     parts::{load_failure, note, numeric, pill, screen_title, skeleton},
   },
+  view_state::ViewState,
 };
 
 /// A Storage Health Record older than this no longer describes the drive.
@@ -33,20 +36,37 @@ type Fact = (Text, String);
 
 pub struct Specifications {
   inventory: Entity<Inventory>,
+  usage_sources: Vec<(String, Option<String>)>,
   copied: Option<Task<()>>,
 }
 
 impl Specifications {
-  pub fn new(inventory: Entity<Inventory>, cx: &mut Context<Self>) -> Self {
+  pub fn new(
+    live: &Entity<Live>,
+    inventory: Entity<Inventory>,
+    cx: &mut Context<Self>,
+  ) -> Self {
+    cx.observe(live, |this, live, cx| {
+      let sources = live.read(cx).usage_sources();
+      // The readings change every second, and none of them is on this screen.
+      if this.usage_sources != sources {
+        this.usage_sources = sources;
+        cx.notify();
+      }
+    })
+    .detach();
     cx.observe(&inventory, |_, _, cx| cx.notify()).detach();
     Self {
       inventory,
+      usage_sources: live.read(cx).usage_sources(),
       copied: None,
     }
   }
 
   fn copy(&mut self, cx: &mut Context<Self>) {
-    let text = report(self.inventory.read(cx), cx);
+    let copied = Capability::HardwareReportExported;
+    Backend::get(cx).record(ProductEvent::Capability(copied));
+    let text = report(self.inventory.read(cx), &self.usage_sources, cx);
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     self.copied = Some(cx.spawn(async move |this, cx| {
       cx.background_executor().timer(COPIED_FOR).await;
@@ -103,7 +123,12 @@ fn cpu_facts(inventory: &Inventory) -> Vec<Fact> {
   facts
 }
 
-fn gpu_facts(inventory: &Inventory) -> Vec<Vec<Fact>> {
+fn gpu_facts(
+  inventory: &Inventory,
+  sources: &[(String, Option<String>)],
+  cx: &App,
+) -> Vec<Vec<Fact>> {
+  let shows_source = ViewState::get(cx).gpu_source;
   let gpus = inventory
     .gpus
     .ready()
@@ -112,14 +137,46 @@ fn gpu_facts(inventory: &Inventory) -> Vec<Vec<Fact>> {
   gpus
     .iter()
     .map(|gpu| {
-      vec![
+      let mut facts = vec![
         (Text::Name, gpu.name.clone()),
         (Text::Vendor, gpu.vendor_name.clone()),
         (Text::MemoryShared, gpu.memory_size.clone()),
         (Text::MemoryDedicated, gpu.memory_size_dedicated.clone()),
-      ]
+      ];
+      if shows_source {
+        let source = usage_source(&gpu.name, gpus, sources).unwrap_or("—");
+        facts.push((Text::GpuUsageSource, source.to_owned()));
+      }
+      facts
     })
     .collect()
+}
+
+/// `None` when it reports no usage, or when cards that cannot be told apart differ.
+fn usage_source<'a>(
+  name: &str,
+  gpus: &[GraphicInfo],
+  sources: &'a [(String, Option<String>)],
+) -> Option<&'a str> {
+  let mut same = sources.iter().filter(|(live, _)| live == name).peekable();
+  if same.peek().is_some() {
+    let (_, first) = same.next()?;
+    return first
+      .as_deref()
+      .filter(|_| same.all(|(_, source)| source == first));
+  }
+  // Core has two names for an Intel GPU on Linux. As many left on both sides are
+  // the same cards.
+  let mut unmatched = sources
+    .iter()
+    .filter(|(live, _)| gpus.iter().all(|gpu| gpu.name != *live));
+  let is_known = |gpu: &&GraphicInfo| sources.iter().any(|(live, _)| *live == gpu.name);
+  let is_same_count =
+    unmatched.clone().count() == gpus.iter().filter(|gpu| !is_known(gpu)).count();
+  let (_, first) = unmatched.next()?;
+  first
+    .as_deref()
+    .filter(|_| is_same_count && unmatched.all(|(_, source)| source == first))
 }
 
 fn memory_facts(inventory: &Inventory) -> Vec<Fact> {
@@ -176,20 +233,7 @@ fn platform_facts(inventory: &Inventory) -> Vec<Fact> {
   ]
 }
 
-fn network_facts(adapter: &NetworkInfo, cx: &App) -> Vec<Fact> {
-  let link = match (
-    adapter.receive_link_speed_bps,
-    adapter.transmit_link_speed_bps,
-  ) {
-    (Some(receive), Some(transmit)) if receive == transmit => format::link_speed(receive),
-    (None, None) => t(cx, Text::NotReported).into(),
-    (receive, transmit) => {
-      let speed = |value: Option<u64>| {
-        value.map_or_else(|| format::MISSING.into(), format::link_speed)
-      };
-      format!("↓ {} / ↑ {}", speed(receive), speed(transmit))
-    }
-  };
+fn network_facts(adapter: &NetworkInfo) -> Vec<Fact> {
   let ipv6: Vec<String> = adapter
     .ipv6
     .iter()
@@ -197,7 +241,6 @@ fn network_facts(adapter: &NetworkInfo, cx: &App) -> Vec<Fact> {
     .cloned()
     .collect();
   [
-    (Text::LinkSpeed, link),
     (
       Text::MacAddress,
       adapter.mac_address.clone().unwrap_or_default(),
@@ -228,7 +271,11 @@ fn volume_line(volume: &StorageInfo) -> String {
 }
 
 /// Everything on the page as plain text, one block per section.
-fn report(inventory: &Inventory, cx: &App) -> String {
+fn report(
+  inventory: &Inventory,
+  sources: &[(String, Option<String>)],
+  cx: &App,
+) -> String {
   let block = |title: &str, facts: &[Fact]| {
     let lines = facts
       .iter()
@@ -239,7 +286,8 @@ fn report(inventory: &Inventory, cx: &App) -> String {
       .join("\n")
   };
   let mut blocks = vec![block("CPU", &cpu_facts(inventory))];
-  blocks.extend(gpu_facts(inventory).iter().map(|facts| block("GPU", facts)));
+  let gpus = gpu_facts(inventory, sources, cx);
+  blocks.extend(gpus.iter().map(|facts| block("GPU", facts)));
   blocks.push(block(t(cx, Text::Memory), &memory_facts(inventory)));
   if let Some(volumes) = inventory.storage.ready() {
     let lines = volumes.iter().map(volume_line).collect::<Vec<_>>();
@@ -269,7 +317,9 @@ fn report(inventory: &Inventory, cx: &App) -> String {
       adapter.description.clone().unwrap_or_default(),
       adapter.ipv4.join(", ")
     );
-    blocks.push(block(&title, &network_facts(adapter, cx)));
+    let mut facts = vec![(Text::LinkSpeed, link_speed(adapter, cx))];
+    facts.extend(network_facts(adapter));
+    blocks.push(block(&title, &facts));
   }
   // A section whose read failed or has not finished has only its title.
   blocks.retain(|block| block.lines().nth(1).is_some());
@@ -621,7 +671,7 @@ fn adapters(adapters: &[NetworkInfo], columns: u16, cx: &App) -> AnyElement {
             .child(adapter.description.clone().unwrap_or_default())
             .children(adapter.ipv4.iter().map(|address| pill(address.clone(), cx))),
         )
-        .child(facts(network_facts(adapter, cx), columns, cx))
+        .child(facts(network_facts(adapter), columns, cx))
     }))
     .into_any_element()
 }
@@ -662,7 +712,7 @@ impl Render for Specifications {
       &inventory.gpus,
       failed,
       |_| {
-        let all = gpu_facts(inventory);
+        let all = gpu_facts(inventory, &self.usage_sources, cx);
         div()
           .flex()
           .flex_col()
@@ -806,6 +856,61 @@ mod tests {
     assert!(is_stale("not a date", today));
   }
 
+  fn named(name: &str) -> GraphicInfo {
+    GraphicInfo {
+      id: name.into(),
+      name: name.into(),
+      vendor_name: String::new(),
+      clock: 0,
+      memory_size: String::new(),
+      memory_size_dedicated: String::new(),
+      core_count: None,
+    }
+  }
+
+  #[test]
+  fn the_usage_source_belongs_to_the_card() {
+    let source = |name: &str, gpus: &[&str], live: &[(&str, Option<&str>)]| {
+      let gpus: Vec<_> = gpus.iter().map(|name| named(name)).collect();
+      let live: Vec<_> = live
+        .iter()
+        .map(|(name, source)| ((*name).to_owned(), source.map(str::to_owned)))
+        .collect();
+      usage_source(name, &gpus, &live).map(str::to_owned)
+    };
+    let nvapi = Some("NVAPI".to_owned());
+    assert_eq!(source("a", &["a"], &[("a", Some("NVAPI"))]), nvapi);
+    assert_eq!(source("a", &["a"], &[("a", None)]), None);
+
+    let twins = ["a", "a"];
+    let equal = [("a", Some("NVAPI")), ("a", Some("NVAPI"))];
+    assert_eq!(source("a", &twins, &equal), nvapi);
+    let mixed = [("a", Some("ADL")), ("a", Some("PDH"))];
+    assert_eq!(source("a", &twins, &mixed), None);
+    assert_eq!(
+      source("a", &twins, &[("a", Some("ADL")), ("a", None)]),
+      None
+    );
+
+    let live = [("Intel GPU (card1)", Some("DRM")), ("a", Some("NVAPI"))];
+    let intel = "Intel Integrated Graphics";
+    assert_eq!(source(intel, &[intel, "a"], &live), Some("DRM".to_owned()));
+    assert_eq!(source(intel, &[intel, "b"], &live), None);
+
+    let pair = [
+      "Intel Integrated Graphics (card0)",
+      "Intel Integrated Graphics (card1)",
+    ];
+    let equal = [
+      ("Intel GPU (card0)", Some("DRM")),
+      ("Intel GPU (card1)", Some("DRM")),
+    ];
+    assert_eq!(source(pair[1], &pair, &equal), Some("DRM".to_owned()));
+    assert_eq!(source(pair[1], &pair, &equal[..1]), None);
+    let mixed = [equal[0], ("Intel GPU (card1)", None)];
+    assert_eq!(source(pair[0], &pair, &mixed), None);
+  }
+
   fn record() -> StorageHealthRecord {
     StorageHealthRecord {
       device_id: "a".into(),
@@ -846,7 +951,7 @@ mod tests {
   /// A zero from Core means that it could not read the value.
   #[test]
   fn what_could_not_be_read_is_left_out() {
-    let mut inventory = Inventory::unread();
+    let mut inventory = Inventory::empty();
     let labels =
       |facts: Vec<Fact>| -> Vec<_> { facts.into_iter().map(|f| f.0).collect() };
     assert!(cpu_facts(&inventory).is_empty() && memory_facts(&inventory).is_empty());
@@ -868,7 +973,7 @@ mod tests {
     let mut link = |receive, transmit| {
       adapter.receive_link_speed_bps = receive;
       adapter.transmit_link_speed_bps = transmit;
-      cx.read(|cx| network_facts(&adapter, cx).remove(0).1)
+      cx.read(|cx| link_speed(&adapter, cx))
     };
     let unknown = cx.read(|cx| t(cx, Text::NotReported));
     let (fast, slow) = (Some(1_000_000_000), Some(100_000_000));

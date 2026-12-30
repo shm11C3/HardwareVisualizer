@@ -3,9 +3,9 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-  Context, DismissEvent, EventEmitter, FontWeight, IntoElement,
-  ListHorizontalSizingBehavior, ParentElement, Render, SharedString, Styled, Task,
-  UniformListScrollHandle, Window, div, px, uniform_list,
+  Context, DismissEvent, EventEmitter, IntoElement, ListHorizontalSizingBehavior,
+  ParentElement, Render, SharedString, Styled, Task, UniformListScrollHandle, Window,
+  div, px, uniform_list,
 };
 use gpui_component::{
   ActiveTheme,
@@ -13,6 +13,7 @@ use gpui_component::{
   scroll::{ScrollableElement, ScrollbarAxis},
 };
 
+use super::page_title;
 use crate::{
   folders,
   i18n::{Text, t},
@@ -105,7 +106,6 @@ fn lines(text: &str) -> Vec<SharedString> {
 
 impl Render for LicensePage {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let title = t(cx, Text::License);
     let tabs = segmented(
       "license-tabs",
       Self::TABS.map(|tab| t(cx, tab).into()),
@@ -170,27 +170,11 @@ impl Render for LicensePage {
       .gap_4()
       .px_8()
       .py_6()
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .gap_3()
-          .child(
-            Button::new("close-license")
-              .ghost()
-              .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
-              .tooltip(t(cx, Text::Back))
-              .accessibility_label(t(cx, Text::Back))
-              .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-          )
-          .child(
-            div()
-              .text_size(px(26.))
-              .line_height(px(34.))
-              .font_weight(FontWeight::BOLD)
-              .child(title),
-          ),
-      )
+      .child(page_title(
+        Text::License,
+        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+        cx,
+      ))
       .child(
         div()
           .flex()

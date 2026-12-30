@@ -6,10 +6,15 @@ use gpui::{App, Context, Global};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  activity::Reach,
+  cooling_timeline::CoolingPeriod,
   document::{self, or_default},
   history::Period,
   panels,
-  views::{insights::Tab, sensors::Group, shell::Screen},
+  views::{
+    insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
+    sensors::Group, shell::Screen,
+  },
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -22,15 +27,39 @@ pub struct ViewState {
   /// Core's id of the GPU the live screen shows.
   #[serde(rename = "selectedGpuId", deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  /// Shows where the usage of each GPU comes from.
+  #[serde(rename = "showGpuUsageSource", deserialize_with = "or_default")]
+  pub gpu_source: bool,
   /// 1.x also has tabs this app shows as part of History.
   #[serde(rename = "insightDisplayTarget", deserialize_with = "or_default")]
   pub insights_tab: Tab,
   /// 1.x has a period of its own for each chart instead.
   #[serde(rename = "insightHistoryPeriod", deserialize_with = "or_default")]
   pub history_period: Period,
+  #[serde(rename = "periodWorkload", deserialize_with = "or_default")]
+  pub activity_reach: Reach,
+  /// Whose readings Activity shows, by name because the history has no other id.
+  #[serde(rename = "workloadGpuName", deserialize_with = "or_default")]
+  pub activity_gpu: Option<String>,
+  #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
+  pub cooling_period: CoolingPeriod,
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
+  /// 1.x also has a compact view, which is the mini monitor here.
+  #[serde(rename = "performanceLayoutPreset", deserialize_with = "or_default")]
+  pub performance_view: View,
+  #[serde(
+    rename = "performanceMonitorPowerMode",
+    deserialize_with = "or_default"
+  )]
+  pub monitor_power: PowerMode,
+  /// `None` until the user sorts the live processes.
+  #[serde(rename = "processSort", deserialize_with = "or_default")]
+  pub process_sort: Option<Sort>,
+  /// Adds up the live processes of the same name.
+  #[serde(rename = "processesByApp", deserialize_with = "or_default")]
+  pub processes_by_app: bool,
   /// `None` until the user folds or opens one.
   #[serde(rename = "foldedSensorGroups", deserialize_with = "or_default")]
   folded_sensors: Option<Vec<Group>>,
@@ -47,6 +76,11 @@ pub struct ViewState {
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// Whether the mini monitor is open instead of the usual window.
+  #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
+  is_mini: bool,
+  #[serde(rename = "miniMonitorPlacement", deserialize_with = "or_default")]
+  pub mini_window: Option<Placement>,
 }
 
 /// Where the window was when it was closed, in logical pixels.
@@ -103,6 +137,18 @@ impl ViewState {
 
   pub fn get(cx: &App) -> &Self {
     &cx.global::<Saved>().state
+  }
+
+  /// 1.x opens it only on its Performance screen.
+  pub fn is_mini(&self) -> bool {
+    self.is_mini && self.screen == Screen::Performance
+  }
+
+  pub fn set_mini(&mut self, is_mini: bool) {
+    self.is_mini = is_mini;
+    if is_mini {
+      self.screen = Screen::Performance;
+    }
   }
 
   /// Until the user changes something, they are as 1.x left them.

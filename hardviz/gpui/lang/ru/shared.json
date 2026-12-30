@@ -12,5 +12,11 @@
   "cancel": "Отмена",
   "save": "Сохранить",
   "edit": "Изменить",
-  "delete": "Удалить"
+  "delete": "Удалить",
+  "durationHours": "{{hours}} ч {{minutes}} мин",
+  "durationMinutes": "{{minutes}} мин",
+  "durationSeconds": "{{seconds}} с",
+  "periodHours": "{{hours}} ч",
+  "periodDays": "{{days}} дн.",
+  "periodYears": "{{years}} г."
 }

@@ -165,7 +165,7 @@ impl Render for PanelMenu {
     let button = Button::new("panels")
       .outline()
       .icon(gpui_component::Icon::default().path(Icon::Sliders.path()))
-      .label(title)
+      .tooltip(title)
       .accessibility_label(label)
       .children(mark);
     let (this, menu) = (cx.weak_entity(), cx.weak_entity());

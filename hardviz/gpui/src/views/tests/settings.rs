@@ -1,4 +1,5 @@
-use gpui::{TestAppContext, WindowVisibility};
+use gpui::{TestAppContext, WindowVisibility, px};
+use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -42,12 +43,29 @@ fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {
   std::fs::create_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(app.get("Switch", "Record history").is("toggled"));
-  assert!(app.settings(|settings| settings.problem.is_some()));
+  let failed = "Could not save this setting. The previous value was restored.";
+  app.get("Alert", failed);
 
   std::fs::remove_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(!app.get("Switch", "Record history").is("toggled"));
-  assert!(app.settings(|settings| settings.problem.is_none()));
+  assert_eq!(app.names("Alert"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn unreadable_settings_are_reported_on_every_screen_until_dismissed(
+  cx: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  std::fs::create_dir(folder.path().join("settings.json")).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  let failed = "Could not read the settings file. Defaults are in use and nothing will be written to it.";
+  for keys in ["secondary-1", "secondary-2", "secondary-3", "secondary-,"] {
+    app.press(keys);
+    app.get("Alert", failed);
+  }
+  app.activate("Button", "Close");
+  assert_eq!(app.names("Alert"), Vec::<String>::new());
 }
 
 #[gpui::test]
@@ -170,6 +188,49 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_missing_sensor_service_leads_to_its_settings(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  assert_eq!(app.find("Button", "Open sensor settings"), None);
+  app.window.update(|_, cx| {
+    main_window::live(cx).update(cx, |live, cx| {
+      let missing = MotherboardNotAnswered::ServiceUnavailable;
+      live.stay_at(
+        |snapshot| {
+          snapshot.optional_sensor_providers.motherboard_sensors =
+            Some(ProviderAttemptOutcome::NotAnswered(missing));
+        },
+        cx,
+      );
+    });
+  });
+
+  app.activate("Button", "Open sensor settings");
+  assert!(app.get("Tab", "Settings").is("selected"));
+  let section = app.focused().unwrap();
+  assert_eq!(
+    (section.role.as_str(), section.name.as_str()),
+    ("Group", "Sensors")
+  );
+  let (section, window) = (
+    app.window.debug_bounds("sensor-settings").unwrap(),
+    app.window.update(|window, _| window.viewport_size()),
+  );
+  assert!(section.top() >= px(0.) && section.top() < window.height / 2.);
+}
+
+#[gpui::test]
+fn the_usage_source_of_the_gpus_can_be_shown(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Show GPU usage source");
+  assert!(app.get("Switch", "Show GPU usage source").is("toggled"));
+  let state = std::fs::read(folder.path().join("store.json")).unwrap();
+  let state: Value = serde_json::from_slice(&state).unwrap();
+  assert_eq!(state["showGpuUsageSource"], true);
+}
+
+#[gpui::test]
 fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   let chosen =
@@ -210,6 +271,49 @@ fn the_pictures_of_1x_are_listed_and_a_broken_one_can_go(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_transparent_window_offers_opacity_and_blur(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  assert_eq!(app.find("Slider", "Window opacity"), None);
+  app.activate("Switch", "Transparent UI");
+  assert!(app.settings(|s| s.values().transparent_ui));
+  app.get("Slider", "Window opacity");
+  app.activate("Tab", "Off");
+  assert!(app.get("Tab", "Off").is("selected"));
+  app.activate("Switch", "Transparent UI");
+  assert_eq!(app.find("Slider", "Window opacity"), None);
+}
+
+/// The keyboard can turn it off while the mouse still holds the slider.
+#[gpui::test]
+fn an_opacity_that_was_not_saved_is_gone_with_its_slider(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Transparent UI");
+  let saved = app.get("Slider", "Window opacity");
+  let held = |_: &mut gpui::Window, cx: &mut gpui::App| {
+    crate::transparency::preview(Some(40), cx);
+    crate::pictures::preview_opacity(Some(40), cx);
+  };
+  app.window.update(held);
+  app.activate("Switch", "Transparent UI");
+  assert!(
+    !app
+      .window
+      .update(|_, cx| crate::transparency::is_previewing(cx))
+  );
+  app.activate("Switch", "Transparent UI");
+  assert_eq!(app.get("Slider", "Window opacity"), saved);
+
+  app.window.update(|_, cx| crate::pictures::choose(None, cx));
+  assert!(
+    !app
+      .window
+      .update(|_, cx| crate::pictures::is_previewing(cx))
+  );
+}
+
+#[gpui::test]
 fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
   let folder = tempdir().unwrap();
   let pictures = folder.path().join("BgImages");
@@ -231,7 +335,25 @@ fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
   std::fs::create_dir(&file).unwrap();
   app.press("left");
   assert!(app.settings(|settings| settings.problem.is_some()));
-  assert_eq!(app.get("Slider", "Opacity"), changed);
+  assert_eq!(app.get("Slider", "Opacity").aria, changed.aria);
+}
+
+#[gpui::test]
+fn the_version_can_be_copied_with_the_system(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Button", "Copy version");
+  let copied = app
+    .window
+    .read_from_clipboard()
+    .and_then(|item| item.text());
+  let expected = format!(
+    "HardwareVisualizer {} ({} {})",
+    env!("CARGO_PKG_VERSION"),
+    std::env::consts::OS,
+    std::env::consts::ARCH
+  );
+  assert_eq!(copied, Some(expected));
 }
 
 #[gpui::test]
@@ -241,9 +363,9 @@ fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
   std::fs::write(folder.path().join("settings.json"), file.to_string()).unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-,");
-  assert!(app.get("Button", "Line Color: Reset").is_enabled());
-  app.activate("Button", "Line Color: Reset");
-  assert!(!app.get("Button", "Line Color: Reset").is_enabled());
+  assert!(app.get("Button", "Graph Colors: Reset").is_enabled());
+  app.activate("Button", "Graph Colors: Reset");
+  assert!(!app.get("Button", "Graph Colors: Reset").is_enabled());
   assert_ne!(
     saved(folder.path())["lineGraphColor"]["cpu"],
     json!([1, 2, 3])
@@ -254,8 +376,8 @@ fn chosen_line_colors_can_be_reset(cx: &mut TestAppContext) {
 fn the_fill_under_the_lines_can_be_turned_off(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-,");
-  app.activate("Switch", "Fill Under the Lines");
-  assert!(!app.get("Switch", "Fill Under the Lines").is("toggled"));
+  app.activate("Switch", "Fill Under Graph Lines");
+  assert!(!app.get("Switch", "Fill Under Graph Lines").is("toggled"));
   assert!(!app.settings(|s| s.values().line_graph_fill));
 }
 
@@ -271,4 +393,15 @@ fn the_style_and_the_split_of_the_graphs_are_saved(cx: &mut TestAppContext) {
   let file = saved(folder.path());
   assert_eq!(file["lineGraphType"], "step");
   assert_eq!(file["lineGraphMix"], false);
+}
+
+/// The hardware of the demo is made up, so its report must not reach GitHub.
+#[gpui::test]
+fn the_compatibility_report_opens_and_a_demo_cannot_post_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Button", "Hardware Compatibility Report");
+  assert!(!app.get("Button", "Copy and open GitHub form").is_enabled());
+  assert!(app.get("Button", "Save Markdown…").is_enabled());
+  assert_eq!(app.find("Switch", "Record history"), None);
 }

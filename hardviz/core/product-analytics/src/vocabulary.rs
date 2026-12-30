@@ -5,21 +5,18 @@
 //! listed in `docs/user/product-analytics.md`, and no code path turns a
 //! runtime string into a wire name.
 
-use serde::{Deserialize, Serialize, Serializer};
-use specta::Type;
+use serde::{Serialize, Serializer};
 
 /// One enumerated screen view or capability use. It carries no payload
 /// beyond its name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProductEvent {
   ScreenView(Screen),
   Capability(Capability),
 }
 
 /// Mirrors the frontend `SelectedDisplayType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Screen {
   Dashboard,
   Performance,
@@ -32,8 +29,7 @@ pub enum Screen {
 
 /// A user-started action, counted when it starts rather than when it
 /// succeeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Capability {
   HardwareReportExported,
   TrayWidgetOpened,
@@ -42,8 +38,7 @@ pub enum Capability {
 }
 
 /// Mirrors the frontend `InsightType`; its `main` tab is `Hardware`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Insight {
   Hardware,
   Cooling,
@@ -55,7 +50,7 @@ pub enum Insight {
 }
 
 impl ProductEvent {
-  pub(crate) fn wire_name(self) -> &'static str {
+  pub fn wire_name(self) -> &'static str {
     match self {
       Self::ScreenView(screen) => match screen {
         Screen::Dashboard => "screen_view.dashboard",
@@ -89,7 +84,7 @@ impl ProductEvent {
 /// An enumerated true fact about the installation on one UTC day. App
 /// internal: the frontend can neither name nor send one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum StateFlag {
+pub enum StateFlag {
   FeatureOn(Feature),
   Navigation(Navigation),
   PerformanceView(PerformanceView),
@@ -103,9 +98,7 @@ pub(crate) enum StateFlag {
 /// The database the app keeps its history in, for the retirement of SQLite
 /// (ADR 0025).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-// A build without the native database only ever reports `Sqlite`.
-#[cfg_attr(not(feature = "duckdb-archive"), allow(dead_code))]
-pub(crate) enum Database {
+pub enum Database {
   Sqlite,
   Duckdb,
   /// No database answers, so the app needs the user's action. Its own value
@@ -115,7 +108,7 @@ pub(crate) enum Database {
 
 /// An Application Preference a user switches on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum Feature {
+pub enum Feature {
   HardwareArchive,
   StorageHealth,
   TrayWidget,
@@ -127,20 +120,20 @@ pub(crate) enum Feature {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum Navigation {
+pub enum Navigation {
   Grouped,
   Classic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum PerformanceView {
+pub enum PerformanceView {
   Panels,
   Compact,
   Monitor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum CpuVendor {
+pub enum CpuVendor {
   Intel,
   Amd,
   Apple,
@@ -148,7 +141,7 @@ pub(crate) enum CpuVendor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum GpuVendor {
+pub enum GpuVendor {
   Nvidia,
   Amd,
   Intel,
@@ -158,7 +151,7 @@ pub(crate) enum GpuVendor {
 
 /// An optional native sensor provider; both exist only on Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum Provider {
+pub enum Provider {
   PawnIoCpu,
   SuperIo,
 }
@@ -166,13 +159,13 @@ pub(crate) enum Provider {
 /// The stage at which a provider's attempt failed. It never names a chip or
 /// carries error text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum NotAnswered {
+pub enum NotAnswered {
   PawnIoCpu(CpuReason),
   SuperIo(SuperIoReason),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum CpuReason {
+pub enum CpuReason {
   ServiceUnavailable,
   PawnIoUnavailable,
   UnsupportedCpu,
@@ -180,7 +173,7 @@ pub(crate) enum CpuReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SuperIoReason {
+pub enum SuperIoReason {
   ServiceUnavailable,
   PawnIoUnavailable,
   NoChip,
@@ -191,7 +184,7 @@ pub(crate) enum SuperIoReason {
 }
 
 impl StateFlag {
-  pub(crate) fn wire_name(self) -> &'static str {
+  pub fn wire_name(self) -> &'static str {
     match self {
       Self::FeatureOn(feature) => match feature {
         Feature::HardwareArchive => "feature_on.hardware_archive",
@@ -276,7 +269,7 @@ impl Serialize for StateFlag {
 /// The `osFamily` batch field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum OsFamily {
+pub enum OsFamily {
   Windows,
   Macos,
   Linux,
@@ -285,7 +278,7 @@ pub(crate) enum OsFamily {
 impl OsFamily {
   /// Evaluated at compile time, so a build for an OS the contract does not
   /// list fails instead of sending a new string.
-  pub(crate) const CURRENT: Self = match std::env::consts::OS.as_bytes() {
+  pub const CURRENT: Self = match std::env::consts::OS.as_bytes() {
     b"windows" => Self::Windows,
     b"macos" => Self::Macos,
     b"linux" => Self::Linux,
@@ -295,7 +288,7 @@ impl OsFamily {
 
 /// The `cpuArch` batch field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) enum CpuArch {
+pub enum CpuArch {
   #[serde(rename = "x86_64")]
   X86_64,
   #[serde(rename = "aarch64")]
@@ -304,7 +297,7 @@ pub(crate) enum CpuArch {
 
 impl CpuArch {
   /// Evaluated at compile time, like [`OsFamily::CURRENT`].
-  pub(crate) const CURRENT: Self = match std::env::consts::ARCH.as_bytes() {
+  pub const CURRENT: Self = match std::env::consts::ARCH.as_bytes() {
     b"x86_64" => Self::X86_64,
     b"aarch64" => Self::Aarch64,
     _ => {
@@ -509,29 +502,6 @@ mod tests {
     let json =
       serde_json::to_string(&StateFlag::ProviderAvailable(Provider::SuperIo)).unwrap();
     assert_eq!(json, "\"provider_available.superio\"");
-  }
-
-  #[test]
-  fn ipc_events_round_trip_through_their_enum_shape() {
-    for event in all_events() {
-      let json = serde_json::to_value(event).unwrap();
-      assert_eq!(serde_json::from_value::<ProductEvent>(json).unwrap(), event);
-    }
-    let json = serde_json::json!({ "capability": { "insightOpened": "cooling" } });
-    assert_eq!(
-      serde_json::from_value::<ProductEvent>(json).unwrap(),
-      ProductEvent::Capability(Capability::InsightOpened(Insight::Cooling))
-    );
-  }
-
-  #[test]
-  fn an_unlisted_event_name_is_rejected_at_the_ipc_boundary() {
-    let json = serde_json::json!({ "screenView": "secretScreen" });
-    assert!(serde_json::from_value::<ProductEvent>(json).is_err());
-    assert!(
-      serde_json::from_value::<ProductEvent>(serde_json::json!("screen_view.usage"))
-        .is_err()
-    );
   }
 
   #[test]

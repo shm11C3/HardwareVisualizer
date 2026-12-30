@@ -1,12 +1,16 @@
 //! The screens.
 
+mod gpu_clocks;
 pub mod insights;
 mod live_graph;
+mod mini_monitor;
+pub mod monitor;
+mod network;
 pub mod notice;
 mod panel_menu;
 mod per_core;
-mod performance;
-mod process_table;
+pub mod performance;
+pub mod process_table;
 pub mod sensors;
 mod settings;
 pub mod shell;

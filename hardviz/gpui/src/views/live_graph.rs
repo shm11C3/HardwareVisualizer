@@ -8,18 +8,18 @@ use gpui::{
 use crate::{
   format,
   i18n::{Text, message, t},
-  live::{Live, Slide, WINDOW},
+  live::Live,
   panels::Panel,
   settings::{Load, PowerPart, Settings, Values},
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     panel::panel_heading,
-    parts::{card, note, numeric},
+    parts::{card, heading, note, numeric},
   },
 };
 
-use super::performance::span;
+use super::performance::{seconds, span};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
@@ -59,6 +59,8 @@ impl Kind {
 pub struct LiveGraph {
   live: Entity<Live>,
   shown: Shown,
+  /// Monitor has the values and names of the usage above the graph.
+  is_in_monitor: bool,
   hover: Option<usize>,
 }
 
@@ -67,7 +69,15 @@ impl LiveGraph {
     Self {
       live,
       shown,
+      is_in_monitor: false,
       hover: None,
+    }
+  }
+
+  pub fn in_monitor(live: Entity<Live>, shown: Shown) -> Self {
+    Self {
+      is_in_monitor: true,
+      ..Self::new(live, shown)
     }
   }
 
@@ -155,6 +165,7 @@ impl Render for LiveGraph {
     };
 
     let palette = Palette::get(cx);
+    let has_legend = !self.is_in_monitor || self.shown != Shown::Usage;
     // The legend doubles as the readout, so the numbers never cover the lines.
     let legend =
       div()
@@ -208,7 +219,20 @@ impl Render for LiveGraph {
     let moment = match hover {
       Some(index) => {
         let newest = lines.first().map_or(0, |line| line.points.len() - 1);
-        message::seconds_ago(cx, newest.saturating_sub(index))
+        let ago = message::seconds_ago(cx, newest.saturating_sub(index));
+        if has_legend {
+          ago
+        } else {
+          let values = lines.iter().filter(|line| line.kind.is_shown(values));
+          let values = values.map(|line| {
+            let value = line.points.get(index).copied().flatten();
+            format!("{} {}", line.name, self.value(value))
+          });
+          std::iter::once(ago)
+            .chain(values)
+            .collect::<Vec<_>>()
+            .join(" · ")
+        }
       }
       None => t(cx, Text::LastMinute).to_owned(),
     };
@@ -226,15 +250,7 @@ impl Render for LiveGraph {
     if !is_split || series.is_empty() {
       series = vec![series.into_iter().flatten().collect()];
     }
-    let edge = if cx.reduce_motion() { 0 } else { Slide::DELAY };
-    let times: Vec<_> = [60, 45, 30, 15, 0]
-      .into_iter()
-      .filter(|ago| (edge..edge + WINDOW).contains(ago))
-      .map(|ago| {
-        let fraction = 1. - (ago - edge) as f32 / (WINDOW - 1) as f32;
-        (fraction, format!("{} s", -(ago as i32)).into())
-      })
-      .collect();
+    let times = seconds(cx);
     let span = span(self.live.read(cx), cx);
     let this = cx.weak_entity();
     let charts = series.into_iter().map(|series| {
@@ -257,18 +273,26 @@ impl Render for LiveGraph {
       div().flex_1().min_h_0().child(chart)
     });
 
+    let title = if self.is_in_monitor {
+      heading(panel.symbol(), panel.hue(cx), t(cx, panel.title()), cx).into_any_element()
+    } else {
+      panel_heading(panel, cx).into_any_element()
+    };
     card(cx)
       .size_full()
-      .child(
-        div()
-          .flex()
-          .flex_wrap()
-          .items_center()
-          .justify_between()
-          .gap_x_4()
-          .child(panel_heading(panel, cx))
-          .child(legend),
-      )
+      .when(has_legend, |card| {
+        card.child(
+          div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x_4()
+            .mb_3()
+            .child(title)
+            .child(legend),
+        )
+      })
       .child(
         div()
           .id(id)
@@ -279,7 +303,6 @@ impl Render for LiveGraph {
           .gap_2()
           .flex_1()
           .min_h_0()
-          .mt_3()
           .on_hover(cx.listener(|this, inside: &bool, _, cx| {
             if !inside {
               this.hover = None;

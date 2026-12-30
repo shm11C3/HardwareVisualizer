@@ -1,31 +1,18 @@
-//! Opt-in Product Analytics runtime (ADR 0028).
+//! Wires Product Analytics (ADR 0028) into this app.
 //!
-//! `docs/design/product-analytics.md` is the specification. Core gains no
-//! analytics concept: this App module classifies facts Core already
-//! publishes, derives Installation Tokens, seals batches, and owns their
-//! transport and lifecycle.
+//! The contract, the consent rules, the batches and their transport are in
+//! `hardviz-product-analytics`. Here are the ports it reads settings, hardware
+//! facts and the database in use through.
 
-mod batch;
-mod consent;
-mod flags;
-mod period;
+mod preferences;
 mod runtime;
-mod service;
-mod tokens;
-mod transport;
-mod vocabulary;
 
-pub(crate) use runtime::{AppConsentStore, AppFlagSources, spawn_flush_loop};
-pub(crate) use service::{AnalyticsService, Ports, SystemClock};
-pub(crate) use transport::{LoggingTransport, build_transport};
 // Only the Windows tray flyout, a separate window with no frontend hook, records
 // a capability from Rust.
+pub(crate) use hardviz_product_analytics::{
+  AnalyticsService, LoggingTransport, OS_FAMILY_HAS_OPTIONAL_PROVIDERS, Ports,
+  SystemClock, build_transport, spawn_flush_loop,
+};
 #[cfg(windows)]
-pub(crate) use vocabulary::Capability;
-pub use vocabulary::ProductEvent;
-
-/// Whether this OS family has the optional sensor providers, whose outcomes
-/// feed `provider_available.*` and `provider_not_answered.*`. Only Windows
-/// does.
-pub(crate) const OS_FAMILY_HAS_OPTIONAL_PROVIDERS: bool =
-  matches!(vocabulary::OsFamily::CURRENT, vocabulary::OsFamily::Windows);
+pub(crate) use hardviz_product_analytics::{Capability, ProductEvent};
+pub(crate) use runtime::{AppConsentStore, AppFlagSources};

@@ -23,16 +23,20 @@ pub enum Panel {
   Usage,
   Processes,
   Power,
+  GpuClocks,
   Cores,
+  Network,
   Sensors,
 }
 
 impl Panel {
-  pub const ALL: [Self; 5] = [
+  pub const ALL: [Self; 7] = [
     Self::Usage,
     Self::Processes,
     Self::Power,
+    Self::GpuClocks,
     Self::Cores,
+    Self::Network,
     Self::Sensors,
   ];
 
@@ -43,6 +47,8 @@ impl Panel {
       Self::Power => Text::PowerDraw,
       Self::Cores => Text::PerCoreUsage,
       Self::Sensors => Text::Sensors,
+      Self::GpuClocks => Text::GpuClocks,
+      Self::Network => Text::Network,
     }
   }
 
@@ -53,6 +59,8 @@ impl Panel {
       Self::Power => Icon::Lightning,
       Self::Cores => Icon::Grid,
       Self::Sensors => Icon::ThermometerLine,
+      Self::GpuClocks => Icon::GraphicsCard,
+      Self::Network => Icon::Wifi,
     }
   }
 
@@ -62,6 +70,8 @@ impl Panel {
       Self::Processes => Palette::get(cx).process,
       Self::Power => color(metric::PACKAGE),
       Self::Sensors => color(metric::MOTHERBOARD),
+      Self::GpuClocks => Palette::get(cx).load(Load::Gpu),
+      Self::Network => color(metric::NETWORK),
     }
   }
 }
@@ -179,19 +189,20 @@ mod tests {
   #[test]
   fn a_panel_of_an_update_is_new_and_hidden_until_the_user_has_seen_it() {
     let mut layout = layout(json!({
-      "order": ["power", "sensors", "usage"],
+      "order": ["power", "sensors", "usage", "processes"],
       "hidden": ["usage"],
     }));
-    assert_eq!(layout.order().last(), Some(&Panel::Cores));
+    let new = [Panel::GpuClocks, Panel::Cores, Panel::Network];
+    assert_eq!(layout.order()[4..], new);
     assert!(layout.is_new(Panel::Cores));
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_new(Panel::Usage));
 
     // The menu does not list what this computer has no readings for.
     layout.acknowledge(&[Panel::Cores, Panel::Usage]);
-    assert!(layout.is_new(Panel::Processes));
+    assert!(layout.is_new(Panel::GpuClocks));
     layout.set_visible(Panel::Power, true);
-    assert!(layout.is_new(Panel::Processes));
+    assert!(layout.is_new(Panel::GpuClocks));
     assert!(!layout.is_new(Panel::Cores));
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_visible(Panel::Usage));
@@ -213,12 +224,14 @@ mod tests {
   fn a_moved_panel_takes_the_place_of_the_other() {
     use Panel::*;
     let mut layout = Layout::default();
+    let first = |layout: &Layout| layout.order()[..5].to_vec();
     layout.move_to(Usage, Power);
-    assert_eq!(layout.order(), [Processes, Power, Usage, Cores, Sensors]);
+    assert_eq!(first(&layout), [Processes, Power, Usage, GpuClocks, Cores]);
     layout.move_to(Sensors, Processes);
-    assert_eq!(layout.order(), [Sensors, Processes, Power, Usage, Cores]);
-    layout.move_to(Cores, Cores);
-    assert_eq!(layout.order(), [Sensors, Processes, Power, Usage, Cores]);
+    let moved = [Sensors, Processes, Power, Usage, GpuClocks];
+    assert_eq!(first(&layout), moved);
+    layout.move_to(Power, Power);
+    assert_eq!(first(&layout), moved);
   }
 
   #[test]

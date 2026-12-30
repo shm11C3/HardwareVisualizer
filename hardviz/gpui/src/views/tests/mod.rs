@@ -4,6 +4,7 @@
 //! with the keyboard, so a test also fails when a screen reader or the keyboard can
 //! no longer reach one.
 
+mod consent;
 mod insights;
 mod performance;
 mod reads;
@@ -151,6 +152,12 @@ impl Interface {
     settle(&self.runtime, &self.window);
   }
 
+  /// Lets a pause of the app pass, for example before it reads what was chosen.
+  pub fn pause(&mut self, pause: Duration) {
+    self.window.executor().advance_clock(pause);
+    self.settle();
+  }
+
   /// Lets work that takes a while go on, such as one that the demo imitates.
   fn wait(&mut self, time: Duration) {
     self.runtime.block_on(async { sleep(time).await });
@@ -176,6 +183,11 @@ impl Interface {
         is_held: false,
         prefer_character_input: false,
       });
+      // The mini monitor closes as soon as a key is down.
+      let window = self.window.window_handle();
+      if !self.window.windows().contains(&window) {
+        break;
+      }
       // Controls react to the release.
       self.window.simulate_event(KeyUpEvent { keystroke });
     }
@@ -211,7 +223,7 @@ impl Interface {
       .collect()
   }
 
-  fn find(&mut self, role: &str, name: &str) -> Option<Node> {
+  pub fn find(&mut self, role: &str, name: &str) -> Option<Node> {
     let mut nodes = self.nodes().into_iter();
     nodes.find(|node| node.role == role && node.name == name)
   }

@@ -2,7 +2,8 @@
 //! read about the components the app does not contain.
 
 use gpui::{
-  App, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div,
+  App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, Styled, Window,
+  div,
 };
 use gpui_component::{
   Disableable,
@@ -30,6 +31,11 @@ use crate::{
 pub struct SensorSettings {
   live: Entity<Live>,
 }
+
+/// The user wants to tell which chip is not recognized.
+pub struct ReportWanted;
+
+impl EventEmitter<ReportWanted> for SensorSettings {}
 
 impl SensorSettings {
   pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
@@ -216,7 +222,7 @@ impl Render for SensorSettings {
 }
 
 impl SensorSettings {
-  fn setup(&self, cx: &App) -> impl IntoElement + use<> {
+  fn setup(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
     let setup = cx.try_global::<SensorSetup>();
     let title = Text::SensorSetup;
     let hint = Some(Text::SensorSetupHint);
@@ -296,6 +302,7 @@ impl SensorSettings {
       .children(button);
 
     let mut advice: Vec<String> = Vec::new();
+    let mut report = None;
     match step {
       Step::Wait => advice.push(t(cx, Text::SetupRunning).to_owned()),
       Step::RepairService => advice.push(t(cx, Text::RepairServiceHint).to_owned()),
@@ -330,6 +337,12 @@ impl SensorSettings {
         let latest = &self.live.read(cx).latest;
         if latest.as_deref().is_some_and(has_unrecognized_chip) {
           advice.push(t(cx, Text::ChipUnrecognized).to_owned());
+          report = Some(
+            Button::new("report-chip")
+              .secondary()
+              .label(t(cx, Text::CompatibilityReport))
+              .on_click(cx.listener(|_, _, _, cx| cx.emit(ReportWanted))),
+          );
         }
       }
     }
@@ -342,7 +355,8 @@ impl SensorSettings {
           problem(setup.run)
             .map(|problem| note(t(cx, problem), cx).text_color(Palette::get(cx).danger)),
         )
-        .children(advice.into_iter().map(|line| note(line, cx))),
+        .children(advice.into_iter().map(|line| note(line, cx)))
+        .children(report.map(|button| div().flex().pt_2().child(button))),
     )
   }
 }
