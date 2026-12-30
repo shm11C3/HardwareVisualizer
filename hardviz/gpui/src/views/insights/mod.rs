@@ -1,21 +1,30 @@
 //! What the recorded history says. Each tab is a view of its own that reads only
 //! while it is on screen.
 
+mod activity;
+mod apps;
+mod chart_card;
 mod cooling;
 mod hardware_change;
+mod help;
 mod history;
+mod range_form;
+mod timeline;
 
+use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
-  AnyElement, Context, Div, Entity, IntoElement, ParentElement, Render, SharedString,
-  Styled, Window, div, prelude::*,
+  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render,
+  SharedString, Styled, Window, div, prelude::*,
 };
 use gpui_component::scroll::ScrollableElement;
+use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  backend::Backend,
   history::Range,
   i18n::{Language, Text, t},
   live::{Inventory, Live},
@@ -36,15 +45,30 @@ pub enum Tab {
   #[serde(rename = "main")]
   History,
   Cooling,
+  #[serde(rename = "workload")]
+  Activity,
 }
 
 impl Tab {
-  const ALL: [Self; 2] = [Self::History, Self::Cooling];
+  /// Counts that it was shown. History has what 1.x shows as Hardware, GPU, Process
+  /// and Snapshot, and is counted as the first.
+  pub fn record(self, cx: &App) {
+    let insight = match self {
+      Self::History => Insight::Hardware,
+      Self::Cooling => Insight::Cooling,
+      Self::Activity => Insight::Workload,
+    };
+    let opened = Capability::InsightOpened(insight);
+    Backend::get(cx).record(ProductEvent::Capability(opened));
+  }
+
+  const ALL: [Self; 3] = [Self::History, Self::Cooling, Self::Activity];
 
   fn label(self) -> Text {
     match self {
       Self::History => Text::History,
       Self::Cooling => Text::Cooling,
+      Self::Activity => Text::Activity,
     }
   }
 }
@@ -54,6 +78,7 @@ pub struct Insights {
   is_visible: bool,
   history: Entity<HistoryView>,
   cooling: Entity<CoolingView>,
+  activity: Entity<ActivityView>,
 }
 
 impl Insights {
@@ -66,8 +91,9 @@ impl Insights {
     Self {
       tab: ViewState::get(cx).insights_tab,
       is_visible: false,
-      history: cx.new(|cx| HistoryView::new(live, inventory, window, cx)),
-      cooling: cx.new(CoolingView::new),
+      history: cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx)),
+      cooling: cx.new(|cx| CoolingView::new(live, cx)),
+      activity: cx.new(|_| ActivityView::new()),
     }
   }
 
@@ -82,6 +108,7 @@ impl Insights {
     if self.tab != tab {
       self.tab = tab;
       ViewState::update(cx, |state| state.insights_tab = tab);
+      tab.record(cx);
       self.sync_visibility(cx);
       cx.notify();
     }
@@ -95,6 +122,9 @@ impl Insights {
     self
       .cooling
       .update(cx, |view, cx| view.set_visible(shows(Tab::Cooling), cx));
+    self
+      .activity
+      .update(cx, |view, cx| view.set_visible(shows(Tab::Activity), cx));
   }
 }
 
@@ -156,6 +186,7 @@ impl Render for Insights {
     let tab = match self.tab {
       Tab::History => self.history.clone().into_any_element(),
       Tab::Cooling => self.cooling.clone().into_any_element(),
+      Tab::Activity => self.activity.clone().into_any_element(),
     };
     div()
       .flex()
@@ -173,16 +204,24 @@ impl Render for Insights {
           .items_center()
           .justify_between()
           .child(screen_title(Icon::ChartLine, Text::Insights, cx))
-          .child(segmented(
-            "insights-tab",
-            labels,
-            selected,
-            cx.listener(|this, index: &usize, _, cx| {
-              if let Some(tab) = Tab::ALL.get(*index) {
-                this.open(*tab, cx);
-              }
-            }),
-          )),
+          .child(
+            div()
+              .flex()
+              .flex_wrap()
+              .gap_2()
+              .items_center()
+              .child(segmented(
+                "insights-tab",
+                labels,
+                selected,
+                cx.listener(|this, index: &usize, _, cx| {
+                  if let Some(tab) = Tab::ALL.get(*index) {
+                    this.open(*tab, cx);
+                  }
+                }),
+              ))
+              .child(help::button(self.tab, cx)),
+          ),
       )
       .child(tab)
       .overflow_y_scrollbar()

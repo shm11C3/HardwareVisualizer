@@ -2,13 +2,19 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Global};
+use gpui::{App, Context, Global};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+  activity::Reach,
+  cooling_timeline::CoolingPeriod,
   document::{self, or_default},
   history::Period,
-  views::{insights::Tab, sensors::Group, shell::Screen},
+  panels,
+  views::{
+    insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
+    sensors::Group, shell::Screen,
+  },
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -21,20 +27,60 @@ pub struct ViewState {
   /// Core's id of the GPU the live screen shows.
   #[serde(rename = "selectedGpuId", deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  /// Shows where the usage of each GPU comes from.
+  #[serde(rename = "showGpuUsageSource", deserialize_with = "or_default")]
+  pub gpu_source: bool,
   /// 1.x also has tabs this app shows as part of History.
   #[serde(rename = "insightDisplayTarget", deserialize_with = "or_default")]
   pub insights_tab: Tab,
   /// 1.x has a period of its own for each chart instead.
   #[serde(rename = "insightHistoryPeriod", deserialize_with = "or_default")]
   pub history_period: Period,
+  #[serde(rename = "periodWorkload", deserialize_with = "or_default")]
+  pub activity_reach: Reach,
+  /// Whose readings Activity shows, by name because the history has no other id.
+  #[serde(rename = "workloadGpuName", deserialize_with = "or_default")]
+  pub activity_gpu: Option<String>,
+  #[serde(rename = "coolingInsightPeriod", deserialize_with = "or_default")]
+  pub cooling_period: CoolingPeriod,
   /// Shows the load of each logical processor over the last minute.
   #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
   pub core_graphs: bool,
+  /// 1.x also has a compact view, which is the mini monitor here.
+  #[serde(rename = "performanceLayoutPreset", deserialize_with = "or_default")]
+  pub performance_view: View,
+  #[serde(
+    rename = "performanceMonitorPowerMode",
+    deserialize_with = "or_default"
+  )]
+  pub monitor_power: PowerMode,
+  /// `None` until the user sorts the live processes.
+  #[serde(rename = "processSort", deserialize_with = "or_default")]
+  pub process_sort: Option<Sort>,
+  /// Adds up the live processes of the same name.
+  #[serde(rename = "processesByApp", deserialize_with = "or_default")]
+  pub processes_by_app: bool,
+  /// `None` until the user folds or opens one.
   #[serde(rename = "foldedSensorGroups", deserialize_with = "or_default")]
-  pub folded_sensors: Vec<Group>,
+  folded_sensors: Option<Vec<Group>>,
+  /// `None` until the user changes something about the panels.
+  #[serde(rename = "performancePanels", deserialize_with = "or_default")]
+  panels: Option<panels::Layout>,
+  #[serde(rename = "performanceCustomLayout", deserialize_with = "or_default")]
+  panels_of_1_x: Option<panels::LayoutV1>,
+  #[serde(
+    rename = "performanceDiscoveredPanels",
+    deserialize_with = "or_default"
+  )]
+  seen_in_1_x: panels::Discovered,
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
+  /// Whether the mini monitor is open instead of the usual window.
+  #[serde(rename = "performanceCompactExpanded", deserialize_with = "or_default")]
+  is_mini: bool,
+  #[serde(rename = "miniMonitorPlacement", deserialize_with = "or_default")]
+  pub mini_window: Option<Placement>,
 }
 
 /// Where the window was when it was closed, in logical pixels.
@@ -80,8 +126,65 @@ impl ViewState {
     cx.set_global(Saved { state, path });
   }
 
+  /// Calls `changed` after every change.
+  pub fn observe<T: 'static>(
+    cx: &mut Context<T>,
+    mut changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
+  ) {
+    cx.observe_global::<Saved>(move |this, cx| changed(this, cx))
+      .detach();
+  }
+
   pub fn get(cx: &App) -> &Self {
     &cx.global::<Saved>().state
+  }
+
+  /// 1.x opens it only on its Performance screen.
+  pub fn is_mini(&self) -> bool {
+    self.is_mini && self.screen == Screen::Performance
+  }
+
+  pub fn set_mini(&mut self, is_mini: bool) {
+    self.is_mini = is_mini;
+    if is_mini {
+      self.screen = Screen::Performance;
+    }
+  }
+
+  /// Until the user changes something, they are as 1.x left them.
+  pub fn panels(&self) -> panels::Layout {
+    self.panels.clone().unwrap_or_else(|| {
+      let old = self.panels_of_1_x.as_ref();
+      old.map_or_else(panels::Layout::default, |old| {
+        old.convert(&self.seen_in_1_x)
+      })
+    })
+  }
+
+  pub fn change_panels(cx: &mut App, change: impl FnOnce(&mut panels::Layout)) {
+    Self::update(cx, |state| {
+      let mut panels = state.panels();
+      change(&mut panels);
+      state.panels = Some(panels);
+    });
+  }
+
+  pub fn folded_sensors(&self) -> Vec<Group> {
+    self.folded_sensors.clone().unwrap_or_else(|| {
+      let old = self.panels_of_1_x.as_ref();
+      old.map_or_else(Vec::new, panels::LayoutV1::folded_sensors)
+    })
+  }
+
+  pub fn fold_sensors(cx: &mut App, group: Group, is_folded: bool) {
+    Self::update(cx, |state| {
+      let mut folded = state.folded_sensors();
+      folded.retain(|other| *other != group);
+      if is_folded {
+        folded.push(group);
+      }
+      state.folded_sensors = Some(folded);
+    });
   }
 
   /// Applies even when it cannot be saved: the user wants to see the other
@@ -111,6 +214,7 @@ mod tests {
   use serde_json::{Value, json};
 
   use super::*;
+  use crate::panels::Panel;
 
   #[test]
   fn the_view_state_of_1_x_is_used_and_the_rest_of_it_kept() {
@@ -141,6 +245,28 @@ mod tests {
     expected["sideMenuOpen"] = false.into();
     let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(written, expected);
+  }
+
+  #[test]
+  fn the_panels_of_1_x_are_used_until_the_user_changes_them() {
+    let saved = json!({
+      "performanceCustomLayout": {
+        "order": ["power", "usageGraphs"],
+        "visible": ["power"],
+      },
+      "performanceDiscoveredPanels": ["usageGraphs"],
+    });
+    let mut state: ViewState = serde_json::from_value(saved).unwrap();
+    let panels = state.panels();
+    assert_eq!(panels.order()[..2], [Panel::Power, Panel::Usage]);
+    assert!(!panels.is_visible(Panel::Usage));
+    let all = [Group::Cpu, Group::Motherboard, Group::Devices];
+    assert_eq!(state.folded_sensors(), all);
+
+    state.panels = Some(panels::Layout::default());
+    state.folded_sensors = Some(Vec::new());
+    assert!(state.panels().is_visible(Panel::Usage));
+    assert_eq!(state.folded_sensors(), []);
   }
 
   /// 1.x starts with `dashboard`, a screen this app does not have.

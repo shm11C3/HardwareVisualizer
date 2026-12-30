@@ -6,32 +6,23 @@
 //! failed batch would need a new id and double count the stored one.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::OnceLock;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
-use super::consent::GrantedConsent;
-use super::period::{UtcMonth, serialize_day};
-use super::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
+use crate::consent::GrantedConsent;
+use crate::period::{UtcMonth, serialize_day};
+use crate::vocabulary::{CpuArch, OsFamily, ProductEvent, StateFlag};
 
 /// The contract version a batch follows. It rises with every contract change;
 /// the consent version rises only when a Data Category changes (ADR 0028).
 /// The service accepts schema 3 only with consent version 3.
-pub(crate) const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 3;
 /// Unsent batches kept in memory; the oldest is dropped beyond this.
-pub(crate) const MAX_QUEUED_BATCHES: usize = 8;
+pub const MAX_QUEUED_BATCHES: usize = 8;
 /// Sent when the app's own version does not fit the contract's
 /// `MAJOR.MINOR.PATCH` pattern, so the batch is still accepted.
 const FALLBACK_APP_VERSION: &str = "0.0.0";
-
-/// The release version as the contract's `appVersion`: the version the app
-/// reports everywhere else (`tauri.conf.json`, which the release workflow
-/// stamps from the tag), not `CARGO_PKG_VERSION`, which is never bumped.
-fn app_version() -> &'static str {
-  static VERSION: OnceLock<String> = OnceLock::new();
-  VERSION.get_or_init(|| contract_app_version(&crate::identity::get_app_version()))
-}
 
 /// Maps an app version onto the contract's
 /// `^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`.
@@ -59,11 +50,11 @@ fn contract_app_version(version: &str) -> String {
 /// One contract v3 batch, serialized exactly as it is sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SealedBatch {
+pub struct SealedBatch {
   schema_version: u32,
   consent_version: u32,
   batch_id: uuid::Uuid,
-  app_version: &'static str,
+  app_version: String,
   os_family: OsFamily,
   cpu_arch: CpuArch,
   cohort_month: UtcMonth,
@@ -93,12 +84,12 @@ struct Counter {
 }
 
 impl SealedBatch {
-  pub(crate) fn id(&self) -> uuid::Uuid {
+  pub fn id(&self) -> uuid::Uuid {
     self.batch_id
   }
 
   /// The UTC day the batch was sealed for, which its flags describe.
-  pub(crate) fn day(&self) -> NaiveDate {
+  pub fn day(&self) -> NaiveDate {
     self.installation.day
   }
 
@@ -125,22 +116,32 @@ impl SealedBatch {
 /// Periods a seal asks the settings service to record before its batch is
 /// queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ReportedPeriods {
-  pub(crate) day: Option<NaiveDate>,
-  pub(crate) month: Option<UtcMonth>,
+pub struct ReportedPeriods {
+  pub day: Option<NaiveDate>,
+  pub month: Option<UtcMonth>,
 }
 
 /// Counters keyed by `(utc_day, event_name)` and the queue of sealed,
 /// unsent batches. The owner holds it behind one lock.
-#[derive(Debug, Default)]
-pub(crate) struct LocalAggregate {
+#[derive(Debug)]
+pub struct LocalAggregate {
+  app_version: String,
   counters: BTreeMap<(NaiveDate, &'static str), u32>,
   queue: VecDeque<SealedBatch>,
 }
 
 impl LocalAggregate {
+  /// `app_version` is the version the app reports everywhere else.
+  pub fn new(app_version: &str) -> Self {
+    Self {
+      app_version: contract_app_version(app_version),
+      counters: BTreeMap::new(),
+      queue: VecDeque::new(),
+    }
+  }
+
   /// Counts one event on the UTC day of `now`.
-  pub(crate) fn record(&mut self, event: ProductEvent, now: DateTime<Utc>) {
+  pub fn record(&mut self, event: ProductEvent, now: DateTime<Utc>) {
     let count = self
       .counters
       .entry((now.date_naive(), event.wire_name()))
@@ -158,7 +159,7 @@ impl LocalAggregate {
   /// recorded through `persist` before the batch is queued; when that write
   /// fails the batch is sealed without them, because an undercount is
   /// accepted and a repeat is not.
-  pub(crate) fn seal<P>(
+  pub fn seal<P>(
     &mut self,
     consent: &mut GrantedConsent,
     now: DateTime<Utc>,
@@ -202,7 +203,7 @@ impl LocalAggregate {
       schema_version: SCHEMA_VERSION,
       consent_version: consent.consent_version,
       batch_id: uuid::Uuid::new_v4(),
-      app_version: app_version(),
+      app_version: self.app_version.clone(),
       os_family: OsFamily::CURRENT,
       cpu_arch: CpuArch::CURRENT,
       cohort_month: consent.cohort_month,
@@ -227,20 +228,20 @@ impl LocalAggregate {
   }
 
   /// The oldest unsent batch, which the next flush sends first.
-  pub(crate) fn head(&self) -> Option<&SealedBatch> {
+  pub fn head(&self) -> Option<&SealedBatch> {
     self.queue.front()
   }
 
   /// Removes the head batch once it is accepted or terminally rejected, but
   /// only if it is still the batch the caller sent.
-  pub(crate) fn remove_head(&mut self, id: uuid::Uuid) {
+  pub fn remove_head(&mut self, id: uuid::Uuid) {
     if self.queue.front().is_some_and(|batch| batch.id() == id) {
       self.queue.pop_front();
     }
   }
 
   /// Discards every counter and queued batch.
-  pub(crate) fn clear(&mut self) {
+  pub fn clear(&mut self) {
     self.counters.clear();
     self.queue.clear();
   }
@@ -259,12 +260,10 @@ impl LocalAggregate {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::analytics::consent::test_support::granted_section;
-  use crate::analytics::period::parse_day;
-  use crate::analytics::vocabulary::Capability;
-  use crate::analytics::vocabulary::{
-    CpuVendor, Insight, Navigation, PerformanceView, Screen,
-  };
+  use crate::consent::test_support::granted_section;
+  use crate::period::parse_day;
+  use crate::vocabulary::Capability;
+  use crate::vocabulary::{CpuVendor, Insight, Navigation, PerformanceView, Screen};
   use chrono::TimeZone;
 
   fn at(value: &str) -> DateTime<Utc> {
@@ -293,11 +292,12 @@ mod tests {
     Err("injected settings write failure".to_string())
   }
 
+  const VERSION: &str = "1.14.0-30001";
   const PERFORMANCE: ProductEvent = ProductEvent::ScreenView(Screen::Performance);
 
   #[test]
   fn counters_bucket_by_utc_day_across_midnight() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.record(PERFORMANCE, at("2026-11-03T23:59:59Z"));
     aggregate.record(PERFORMANCE, at("2026-11-03T23:59:59Z"));
     // 09:00 in UTC+9 is still the previous UTC day.
@@ -334,7 +334,7 @@ mod tests {
 
   #[test]
   fn a_batch_without_counters_is_still_a_heartbeat() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
     assert_eq!(json["counters"], serde_json::json!([]));
@@ -345,7 +345,7 @@ mod tests {
   /// The payload shape of the design's contract v3 example.
   #[test]
   fn sealed_batch_serializes_to_the_contract_v3_shape() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(
       &mut consent(),
@@ -362,7 +362,7 @@ mod tests {
         "schemaVersion": 3,
         "consentVersion": 3,
         "batchId": batch.id().to_string(),
-        "appVersion": contract_app_version(&crate::identity::get_app_version()),
+        "appVersion": "1.14.0",
         "osFamily": std::env::consts::OS,
         "cpuArch": std::env::consts::ARCH,
         "cohortMonth": "2026-11",
@@ -391,8 +391,8 @@ mod tests {
   /// batches the service accepts.
   mod service_examples {
     use super::*;
-    use crate::analytics::flags::{FlagSources, PreferenceFacts, sample};
-    use crate::analytics::vocabulary::{Database, Feature, GpuVendor};
+    use crate::flags::{FlagSources, PreferenceFacts, sample};
+    use crate::vocabulary::{Database, Feature, GpuVendor};
     use hardviz_core::models::{
       MotherboardNotAnswered, OptionalSensorProviderOutcomes, ProviderAttemptOutcome,
     };
@@ -414,7 +414,7 @@ mod tests {
         schema_version: SCHEMA_VERSION,
         consent_version: consent().consent_version,
         batch_id: text(&example["batchId"]).unwrap().parse().unwrap(),
-        app_version: "1.14.0",
+        app_version: "1.14.0".to_string(),
         os_family,
         cpu_arch,
         cohort_month: UtcMonth::parse("2026-12").unwrap(),
@@ -493,18 +493,6 @@ mod tests {
     }
   }
 
-  /// Release builds stamp only `tauri.conf.json`; `CARGO_PKG_VERSION` stays
-  /// `1.0.0`, which v1.13.0 sent for every installation.
-  #[test]
-  fn app_version_is_the_version_the_app_reports_not_the_crate_version() {
-    let mut aggregate = LocalAggregate::default();
-    aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
-    let json = serde_json::to_value(aggregate.head().unwrap()).unwrap();
-
-    let reported = crate::identity::get_app_version();
-    assert_eq!(json["appVersion"], contract_app_version(&reported));
-  }
-
   #[test]
   fn app_version_fits_the_contract_pattern() {
     assert_eq!(contract_app_version("1.13.0"), "1.13.0");
@@ -531,7 +519,7 @@ mod tests {
 
   #[test]
   fn a_sealed_batch_keeps_its_id_and_counters_while_new_events_go_to_the_next() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let first = aggregate.head().unwrap().clone();
@@ -548,7 +536,7 @@ mod tests {
 
   #[test]
   fn the_queue_is_bounded_and_drops_the_oldest() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     let mut consent = consent();
     let mut ids = Vec::new();
     for _ in 0..MAX_QUEUED_BATCHES + 2 {
@@ -561,7 +549,7 @@ mod tests {
 
   #[test]
   fn remove_head_ignores_a_batch_that_is_no_longer_the_head() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     let id = aggregate.head().unwrap().id();
     aggregate.clear();
@@ -574,7 +562,7 @@ mod tests {
 
   #[test]
   fn the_month_token_is_sealed_once_per_month() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     let mut consent = consent();
     let mut writes = Vec::new();
     let mut seal = |aggregate: &mut LocalAggregate, now: &str| {
@@ -611,7 +599,7 @@ mod tests {
     let mut section = granted_section();
     section.reported_month = Some("2026-11".to_string());
     let mut restarted = GrantedConsent::from_settings(&section).unwrap();
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.seal(&mut restarted, at("2026-11-20T12:00:00Z"), None, |_| {
       panic!("nothing to record")
     });
@@ -625,7 +613,7 @@ mod tests {
     section.reported_month = Some("2026-11".to_string());
     // A restart on the reported day reads the persisted day.
     let mut consent = GrantedConsent::from_settings(&section).unwrap();
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     let mut writes = Vec::new();
     let mut seal = |aggregate: &mut LocalAggregate, now: &str| {
       aggregate.seal(&mut consent, at(now), Some(flags()), |periods| {
@@ -652,7 +640,7 @@ mod tests {
   #[test]
   fn an_unsettled_flag_set_leaves_the_reported_day_for_a_later_batch() {
     let mut consent = consent();
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.seal(&mut consent, at("2026-11-03T12:00:00Z"), None, ok);
     assert!(aggregate.head().unwrap().flags().is_none());
     assert_eq!(consent.reported_day, None);
@@ -665,7 +653,7 @@ mod tests {
   #[test]
   fn a_failed_reported_period_write_seals_the_batch_without_flags_or_month_token() {
     let mut consent = consent();
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.seal(
       &mut consent,
       at("2026-11-03T12:00:00Z"),
@@ -687,7 +675,7 @@ mod tests {
 
   #[test]
   fn clear_discards_counters_and_the_queue() {
-    let mut aggregate = LocalAggregate::default();
+    let mut aggregate = LocalAggregate::new(VERSION);
     aggregate.record(PERFORMANCE, at("2026-11-03T10:00:00Z"));
     aggregate.seal(&mut consent(), at("2026-11-03T12:00:00Z"), None, ok);
     aggregate.record(PERFORMANCE, at("2026-11-03T13:00:00Z"));

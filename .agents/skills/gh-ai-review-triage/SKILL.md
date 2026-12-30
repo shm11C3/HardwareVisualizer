@@ -75,9 +75,9 @@ reasonable it sounds. `SUFFICIENT`: end the iteration, state the rationale.
 
 - `@coderabbitai review` is not a routine step: it spends the review quota
   and, after a first review, re-reviews unchanged code — fuel for the loop.
-  Use it for the one primary review that a `review:L3` or `review:L4` PR needs
-  (see deliver-pull-request), or for a push that genuinely changes direction
-  or scope.
+  review-orchestrator requests the CodeRabbit reviews that a `review:L3` or
+  `review:L4` PR needs (see deliver-pull-request). Use the command only for a
+  push that genuinely changes direction or scope at `review:L3`.
 - After `SUFFICIENT`, clear a stale `CHANGES_REQUESTED` with
   `@coderabbitai approve` (explicit write authorization as always). Approval
   is the outcome of the judgment, never the goal; do not use it to bypass

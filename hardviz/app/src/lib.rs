@@ -639,7 +639,8 @@ fn setup_product_analytics(
   runtime: &tokio::runtime::Handle,
 ) {
   let latest_providers = Arc::new(Mutex::new(None));
-  let transport = analytics::build_transport();
+  let app_version = identity::get_app_version();
+  let transport = analytics::build_transport(&app_version);
   let service = Arc::new(analytics::AnalyticsService::new(analytics::Ports {
     store: Arc::new(analytics::AppConsentStore {
       app: app.handle().clone(),
@@ -654,6 +655,7 @@ fn setup_product_analytics(
       .clone()
       .unwrap_or_else(|_| Arc::new(analytics::LoggingTransport)),
     clock: Arc::new(analytics::SystemClock),
+    app_version,
   }));
   app.manage(Arc::clone(&service));
 

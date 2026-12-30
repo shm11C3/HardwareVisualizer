@@ -1,6 +1,6 @@
 //! What the window shows when the app cannot start, or has crashed.
 
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 use gpui::{
   ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
@@ -14,6 +14,7 @@ use gpui_component::{
 use crate::{
   crash,
   i18n::{Text, message, t},
+  main_window,
   theme::Palette,
 };
 
@@ -44,23 +45,11 @@ impl Problem {
           .await;
       }
       let _ = problem.update(cx, |problem, cx| {
-        // GPUI restarts with `open` on macOS, which loses the arguments of an
-        // executable outside of a bundle, and with them the folder to use.
-        if cfg!(target_os = "macos") && !arguments.is_empty() {
-          let started = std::env::current_exe()
-            .and_then(|app| Command::new(app).args(&arguments).spawn());
-          match started {
-            Ok(_) => cx.quit(),
-            Err(error) => {
-              tracing::error!(%error, "could not start again");
-              problem.starting = false;
-              cx.notify();
-            }
-          }
-          return;
+        if let Err(error) = main_window::start_again(arguments, cx) {
+          tracing::error!(%error, "could not start again");
+          problem.starting = false;
+          cx.notify();
         }
-        cx.set_restart_arguments(arguments.into_iter().map(Into::into).collect());
-        cx.restart();
       });
     })
     .detach();

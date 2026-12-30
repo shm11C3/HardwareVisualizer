@@ -8,17 +8,17 @@ use gpui::{
 use gpui_component::{
   Disableable, Sizable,
   button::{Button, ButtonVariants},
-  slider::{Slider, SliderEvent, SliderState, SliderValue},
+  slider::{SliderEvent, SliderState},
 };
 use uuid::Uuid;
 
-use super::row;
+use super::{percent, percent_slider, row};
 use crate::{
   i18n::{Text, message, t},
   pictures::{self, Failure, Picture, Pictures},
   settings::{ImageOpacity, Settings},
   theme::Palette,
-  ui::parts::{note, numeric},
+  ui::parts::note,
 };
 
 const TILE: f32 = 80.;
@@ -34,13 +34,7 @@ impl BackgroundSettings {
     cx.observe_global::<Pictures>(|_, cx| cx.notify()).detach();
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     let saved = Settings::get(cx).values().background_img_opacity.0;
-    let opacity = cx.new(|_| {
-      SliderState::new()
-        .min(0.)
-        .max(100.)
-        .step(1.)
-        .default_value(f32::from(saved.min(100)))
-    });
+    let opacity = percent_slider::state(0, saved, cx);
     cx.subscribe(&opacity, |_, _, event: &SliderEvent, cx| match event {
       SliderEvent::Change(value) => {
         pictures::preview_opacity(Some(percent(*value)), cx);
@@ -54,10 +48,6 @@ impl BackgroundSettings {
     .detach();
     Self { opacity }
   }
-}
-
-fn percent(value: SliderValue) -> u8 {
-  value.end().clamp(0., 100.).round() as u8
 }
 
 fn pick(cx: &mut App) {
@@ -156,12 +146,9 @@ fn picture_tile(
 
 impl Render for BackgroundSettings {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    // After a value that was not saved, the slider goes back.
     let saved = Settings::get(cx).values().background_img_opacity.0.min(100);
-    if !pictures::is_previewing(cx) && percent(self.opacity.read(cx).value()) != saved {
-      self.opacity.update(cx, |slider, cx| {
-        slider.set_value(f32::from(saved), window, cx);
-      });
+    if !pictures::is_previewing(cx) {
+      percent_slider::follow(&self.opacity, saved, window, cx);
     }
     let pictures = cx.global::<Pictures>();
     let chosen = Settings::get(cx).values().selected_background_img.clone();
@@ -207,23 +194,7 @@ impl Render for BackgroundSettings {
         .text_color(Palette::get(cx).danger)
     });
     let opacity = chosen.is_some().then(|| {
-      let label = t(cx, Text::PictureOpacity);
-      let value = percent(self.opacity.read(cx).value());
-      let slider = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-          div()
-            .w(px(200.))
-            .child(Slider::new(&self.opacity).accessibility_label(label)),
-        )
-        .child(
-          numeric(format!("{value}%"))
-            .w(px(44.))
-            .text_size(px(14.))
-            .text_right(),
-        );
+      let slider = percent_slider::view(&self.opacity, Text::PictureOpacity, cx);
       div()
         .pl_6()
         .child(row(Text::PictureOpacity, None, slider, cx))

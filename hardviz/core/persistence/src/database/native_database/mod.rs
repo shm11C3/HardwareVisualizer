@@ -8,6 +8,7 @@
 pub mod ambient_archive;
 pub mod archive_export;
 mod archive_sql;
+pub(crate) mod backup;
 mod binding;
 mod cell;
 mod compatibility;

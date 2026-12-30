@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use crate::analytics::{AnalyticsService, ProductEvent};
+use crate::analytics::AnalyticsService;
+use crate::models::product_analytics::ProductEvent;
 
 /// Counts one Product Event if Analytics Consent is effective. Otherwise it
 /// does nothing; it never fails and never reports whether analytics is on.
@@ -12,7 +13,7 @@ pub fn record_product_event(
   state: tauri::State<'_, Arc<AnalyticsService>>,
   event: ProductEvent,
 ) {
-  state.record(event);
+  state.record(event.into());
 }
 
 /// Reports whether the consent dialog is open and unanswered, so quitting

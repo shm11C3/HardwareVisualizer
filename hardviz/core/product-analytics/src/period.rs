@@ -7,13 +7,13 @@ const DAY_FORMAT: &str = "%Y-%m-%d";
 
 /// A UTC calendar month. Ordered chronologically by field order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct UtcMonth {
+pub struct UtcMonth {
   year: i32,
   month: u32,
 }
 
 impl UtcMonth {
-  pub(crate) fn of(day: NaiveDate) -> Self {
+  pub fn of(day: NaiveDate) -> Self {
     Self {
       year: day.year(),
       month: day.month(),
@@ -21,14 +21,14 @@ impl UtcMonth {
   }
 
   /// Parses `YYYY-MM`.
-  pub(crate) fn parse(value: &str) -> Option<Self> {
+  pub fn parse(value: &str) -> Option<Self> {
     let first = NaiveDate::parse_from_str(&format!("{value}-01"), DAY_FORMAT).ok()?;
     let month = Self::of(first);
     (month.to_string() == value).then_some(month)
   }
 
   /// The first day of the month, the form the settings writer takes.
-  pub(crate) fn first_day(self) -> NaiveDate {
+  pub fn first_day(self) -> NaiveDate {
     NaiveDate::from_ymd_opt(self.year, self.month, 1)
       .expect("a UtcMonth is a valid month")
   }
@@ -47,14 +47,14 @@ impl Serialize for UtcMonth {
 }
 
 /// Parses a `YYYY-MM-DD` UTC day.
-pub(crate) fn parse_day(value: &str) -> Option<NaiveDate> {
+pub fn parse_day(value: &str) -> Option<NaiveDate> {
   NaiveDate::parse_from_str(value, DAY_FORMAT)
     .ok()
     .filter(|day| day.format(DAY_FORMAT).to_string() == value)
 }
 
 /// Serializes a UTC day as `YYYY-MM-DD`.
-pub(crate) fn serialize_day<S: Serializer>(
+pub fn serialize_day<S: Serializer>(
   day: &NaiveDate,
   serializer: S,
 ) -> Result<S::Ok, S::Error> {

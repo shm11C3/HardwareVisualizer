@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
-    ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn, GpuArchiveColumn,
+    AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
+    GpuArchiveColumn,
   },
   dispatch::{self, NativeOnly},
   native_database::{
@@ -17,20 +18,24 @@ use hardviz_persistence::database::{
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
 use hardviz_persistence::{
+  archive_data::ProcessExecutable,
   baseline_period::load_period_baselines,
-  cooling_rollup::DailyCoolingSummary,
+  cooling_covariate_comparison::load_cooling_covariate_comparison,
+  cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
+  hardware_change_comparison::load_hardware_change_comparisons,
+  process_usage::{self, AppProcessUsage},
+  workload_period::{self, WorkloadPeriods},
 };
 
-use super::Cooling;
+use super::{AppHistory, Cooling};
 use crate::{
+  cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
-  history::{
-    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
-  },
+  history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
 };
 
-/// Days of daily summaries on the Cooling tab.
+/// Whether the PC reports a CPU temperature is judged by this many days.
 const COOLING_DAYS: u32 = 90;
 
 fn paths(directory: &Path) -> AuthorityPaths {
@@ -121,7 +126,7 @@ pub async fn history(range: Range, gpu: Option<String>) -> History {
       None => None,
     }
   };
-  let (cpu, memory, cpu_temperature, power, gpu, processes) = tokio::join!(
+  let (cpu, memory, cpu_temperature, power, gpu) = tokio::join!(
     data_band(range, [Column::CpuAvg, Column::CpuMin, Column::CpuMax]),
     data_band(range, [Column::RamAvg, Column::RamMin, Column::RamMax]),
     data_band(
@@ -134,17 +139,16 @@ pub async fn history(range: Range, gpu: Option<String>) -> History {
     ),
     power_history(range),
     gpu_history,
-    processes(range),
   );
   History {
     range,
+    read_at: Utc::now(),
     buckets: range.buckets(),
     cpu,
     memory,
     cpu_temperature,
     power,
     gpu,
-    processes,
   }
 }
 
@@ -296,28 +300,11 @@ fn band(
   (average, minimum, maximum): (Series, Series, Series),
   divisor: f32,
 ) -> Band {
-  let buckets = range.buckets();
-  let index = |point: &ArchiveSeriesPoint| {
-    let index = (point.timestamp - buckets[0]) / range.bucket_ms;
-    usize::try_from(index)
-      .ok()
-      .filter(|index| *index < buckets.len())
-  };
-  let mut minutes = vec![0; buckets.len()];
-  for point in &average {
-    if let Some(index) = index(point) {
-      minutes[index] = point.value_count;
-    }
-  }
-  let place = |series: Series| {
-    let mut values = vec![None; buckets.len()];
-    for point in series {
-      if let Some(index) = index(&point) {
-        values[index] = point.value.map(|value| value as f32 / divisor);
-      }
-    }
-    values
-  };
+  let minutes = average
+    .iter()
+    .map(|point| (point.timestamp, point.value_count));
+  let minutes = on_grid(range, 0, minutes);
+  let place = |series| place(range, series, divisor);
   Band {
     average: place(average),
     range: place(minimum)
@@ -329,78 +316,193 @@ fn band(
   }
 }
 
-async fn processes(range: Range) -> Result<Vec<ProcessHistoryRow>, String> {
-  let bound = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
-  let (start, end) = (bound(range.start), bound(range.end));
-  let (records, gpu) = tokio::try_join!(
-    async {
-      dispatch::process_stats::select_process_stats(&start, &end, true)
-        .await
-        .map_err(|e| e.to_string())
-    },
-    async {
-      dispatch::process_gpu_stats::select_process_gpu_stats(start.clone(), end.clone())
-        .await
-        .map_err(|e| e.to_string())
-    },
-  )?;
-  let gpu = match gpu {
-    NativeOnly::Available(stats) => stats.records,
-    NativeOnly::NeedsNativeDatabase => Vec::new(),
-  };
-  // A PID alone is reused by other programs.
-  let mut gpu: std::collections::HashMap<(i64, String), f64> = gpu
-    .into_iter()
-    .map(|record| ((record.pid, record.process_name), record.avg_gpu_usage))
-    .collect();
-  Ok(
-    records
-      .into_iter()
-      .filter(|record| record.total_execution_sec > 0)
-      .map(|record| {
-        let key = (record.pid, record.process_name);
-        let gpu = gpu.remove(&key).map(|value| value as f32);
-        ProcessHistoryRow {
-          pid: key.0,
-          name: key.1,
-          cpu: record.avg_cpu_usage as f32,
-          gpu,
-          memory_mib: (record.avg_memory_usage / 1024.) as f32,
-          seconds: record.total_execution_sec,
-        }
-      })
-      .collect(),
+/// Puts what was recorded on the bucket grid.
+fn on_grid<T: Clone>(
+  range: Range,
+  empty: T,
+  points: impl Iterator<Item = (i64, T)>,
+) -> Vec<T> {
+  let mut values = vec![empty; range.buckets().len()];
+  for (timestamp, value) in points {
+    let index = (timestamp - range.bucket_start(0)) / range.bucket_ms;
+    if let Some(slot) = usize::try_from(index).ok().and_then(|i| values.get_mut(i)) {
+      *slot = value;
+    }
+  }
+  values
+}
+
+fn place(range: Range, series: Series, divisor: f32) -> Vec<Option<f32>> {
+  let points = series.into_iter().map(|point| {
+    let value = point.value.map(|value| value as f32 / divisor);
+    (point.timestamp, value)
+  });
+  on_grid(range, None, points)
+}
+
+/// Every app recorded in the range, and since when GPU use is recorded at all.
+pub async fn apps(range: Range) -> Result<AppHistory, String> {
+  let start = range.start.to_rfc3339_opts(SecondsFormat::Millis, true);
+  let (apps, gpu) = tokio::try_join!(
+    process_usage::app_usage(range.start, range.end),
+    // The first record is the same for every range, and an empty one is quick.
+    dispatch::process_gpu_stats::select_process_gpu_stats(start.clone(), start),
   )
+  .map_err(|e| e.to_string())?;
+  let since = native(gpu)?.recorded_since;
+  Ok(AppHistory {
+    apps: native(apps)?,
+    gpu_since: since.and_then(|since| since.parse::<DateTime<Utc>>().ok()),
+  })
+}
+
+pub async fn app_processes(
+  name: &str,
+  range: Range,
+) -> Result<Vec<AppProcessUsage>, String> {
+  let processes = process_usage::app_process_usage(name, range.start, range.end);
+  native(processes.await.map_err(|e| e.to_string())?)
+}
+
+pub async fn workload_periods(
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+  threads: usize,
+) -> Result<WorkloadPeriods, String> {
+  let text = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+  let periods = workload_period::workload_periods(text(start), text(end), threads);
+  native(periods.await.map_err(|e| e.to_string())?)
+}
+
+/// Where the program behind each recorded process name is.
+pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
+  let executables = dispatch::process_executables::select_all().await;
+  native(executables.map_err(|e| e.to_string())?)
 }
 
 pub async fn cooling() -> Result<Cooling, String> {
   let verdict = hardviz_persistence::cooling_verdict::load_cooling_verdict()
     .await
     .map_err(|e| e.to_string())?;
+  let bands =
+    hardviz_persistence::cooling_band_comparison::load_cooling_band_comparison()
+      .await
+      .map_err(|e| e.to_string())?;
   let summaries = hardviz_persistence::cooling_trend::load_cooling_trend(COOLING_DAYS)
     .await
     .map_err(|e| e.to_string())?;
 
-  // Days without a summary are absent; put them back as gaps.
-  let mut days = Vec::<CoolingDay>::new();
-  for summary in summaries {
-    if let Some(before) = summary.date.pred_opt() {
-      add_gaps(&mut days, before);
-    }
-    days.push(cooling_day(&summary));
-  }
+  let has_temperature = |day: &DailyCoolingSummary| {
+    let bands = [&day.idle, &day.low, &day.mid, &day.high];
+    bands.iter().any(|band| band.avg.is_some())
+  };
+  let covariates = load_cooling_covariate_comparison(CpuLoadBand::Idle);
+  let covariates = covariates.await.map_err(|e| e.to_string())?;
+  let comparisons = load_hardware_change_comparisons().await;
+  let comparisons = native(comparisons.map_err(|e| e.to_string())?)?;
   let changes = HardwareChanges {
     list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
   };
-  // A day is summarized when it is over. A change of today is shown at once.
-  if let Some(change) = changes.list.last() {
-    add_gaps(&mut days, change.date);
-  }
   Ok(Cooling {
     verdict,
-    days,
+    bands,
+    covariates,
+    comparisons,
+    has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
+  })
+}
+
+pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String> {
+  match period.days() {
+    Some(days) => daily_timeline(days).await,
+    None => recent_timeline(Selection::Latest(period.period()).resolve(Utc::now())).await,
+  }
+}
+
+async fn daily_timeline(days: u32) -> Result<Timeline, String> {
+  use hardviz_persistence::{cooling_fan_trend, cooling_trend};
+
+  let (summaries, fans, changes) = tokio::try_join!(
+    async {
+      let days = cooling_trend::load_cooling_trend(days).await;
+      days.map_err(|e| e.to_string())
+    },
+    async {
+      let fans = cooling_fan_trend::load_cooling_fan_trend(days).await;
+      fans.map_err(|e| e.to_string())
+    },
+    async { hardware_change::list().await.map_err(|e| e.to_string()) },
+  )?;
+  // A day is summarized when it is over. A change of today is shown at once.
+  let today = Local::now().date_naive();
+  let changed_today = native(changes)?.iter().any(|change| change.date == today);
+  let last = if changed_today {
+    today
+  } else {
+    today.pred_opt().unwrap_or(today)
+  };
+  Ok(Timeline::daily(&summaries, &fans.series, days, last))
+}
+
+async fn recent_timeline(range: Range) -> Result<Timeline, String> {
+  use DataArchiveColumn as Column;
+
+  let (start, end, width) = (&range.start, &range.end, range.bucket_ms);
+  let grid = ArchiveBucketTimestamp::Start;
+  let (temperature, usage, power, fans, room) = tokio::try_join!(
+    data_band(
+      range,
+      [
+        Column::CpuTemperatureAvg,
+        Column::CpuTemperatureMin,
+        Column::CpuTemperatureMax
+      ]
+    ),
+    data_band(range, [Column::CpuAvg, Column::CpuMin, Column::CpuMax]),
+    data_band(
+      range,
+      [
+        Column::CpuPowerAvg,
+        Column::CpuPowerMin,
+        Column::CpuPowerMax
+      ]
+    ),
+    async {
+      dispatch::fan_archive::select_fan_archive_series(start, end, width, grid)
+        .await
+        .map_err(|e| e.to_string())
+    },
+    async {
+      dispatch::ambient_archive::select_ambient_archive_series(start, end, width, grid)
+        .await
+        .map_err(|e| e.to_string())
+    },
+  )?;
+  let read_room = |value: fn(&AmbientArchiveBucket) -> Option<f64>| {
+    let points = room.buckets.iter();
+    let points = points.map(|bucket| {
+      let value = value(bucket).map(|value| value as f32);
+      (bucket.timestamp, value)
+    });
+    on_grid(range, None, points)
+  };
+  Ok(Timeline {
+    times: range.buckets().into_iter().map(local_time).collect(),
+    temperature,
+    load: Load::Usage(usage.average),
+    power,
+    fans: fans
+      .into_iter()
+      .map(|fan| Fan {
+        name: fan.source,
+        rpm: place(range, fan.points, 1.),
+      })
+      .collect(),
+    room: read_room(|bucket| bucket.ambient_avg),
+    above_room: read_room(|bucket| bucket.delta_avg),
+    ..Timeline::default()
   })
 }
 
@@ -416,43 +518,6 @@ pub async fn edit_hardware_changes(
     Ok(done) => native(done).map(Ok),
     Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
     Err(error) => Err(error.to_string()),
-  }
-}
-
-/// The load bands of one day taken together, each counting for as long as it lasted.
-fn cooling_day(summary: &DailyCoolingSummary) -> CoolingDay {
-  let bands = [&summary.idle, &summary.low, &summary.mid, &summary.high];
-  let (total, minutes) = bands
-    .iter()
-    .filter_map(|band| {
-      band
-        .avg
-        .map(|average| (average, band.sample_minutes as f32))
-    })
-    .fold((0., 0.), |(total, minutes), (average, weight)| {
-      (total + average * weight, minutes + weight)
-    });
-  let minimum = bands.iter().filter_map(|band| band.min).reduce(f32::min);
-  let maximum = bands.iter().filter_map(|band| band.max).reduce(f32::max);
-  CoolingDay {
-    date: summary.date,
-    average: (minutes > 0.).then_some(total / minutes),
-    range: minimum.zip(maximum),
-    idle: summary.idle.avg,
-  }
-}
-
-/// Adds days without readings, up to and with `last`.
-fn add_gaps(days: &mut Vec<CoolingDay>, last: NaiveDate) {
-  while let Some(next) = days.last().and_then(|day| day.date.succ_opt())
-    && next <= last
-  {
-    days.push(CoolingDay {
-      date: next,
-      average: None,
-      range: None,
-      idle: None,
-    });
   }
 }
 
@@ -473,7 +538,6 @@ mod tests {
     archive_data::{
       GpuData, HardwareArchiveRow, HardwareData, ProcessGpuStatData, ProcessStatData,
     },
-    cooling_rollup::{BandSummary, PowerSummary},
     hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
   };
 
@@ -582,23 +646,27 @@ mod tests {
     check(&card.core_clock, 1_800., (210., 2_500.));
     check(&card.memory_clock, 6_500., (405., 7_000.));
 
-    let mut processes = read.processes.unwrap();
-    processes.sort_by_key(|process| process.pid);
-    let expected = |pid, name: &str, gpu, seconds| ProcessHistoryRow {
-      pid,
-      name: name.to_owned(),
-      cpu: 12.5,
-      gpu,
-      memory_mib: 3.,
-      seconds,
-    };
+    let mut read = apps(range).await.unwrap();
+    assert!(read.gpu_since.is_some());
+    read
+      .apps
+      .sort_by(|a, b| a.process_name.cmp(&b.process_name));
+    let apps = read.apps.iter().map(|app| {
+      let gpu = app.usage.gpu.map(|gpu| gpu.avg_usage);
+      (app.process_name.as_str(), app.usage.avg_cpu_usage, gpu)
+    });
     assert_eq!(
-      processes,
+      apps.collect::<Vec<_>>(),
       [
-        expected(7, "game", Some(75.), 90),
-        expected(8, "idle", None, 30)
+        ("game", 12.5, Some(75.)),
+        ("idle", 12.5, Some(0.)),
+        ("unknown", 12.5, Some(0.)),
       ]
     );
+    let processes = app_processes("game", range).await.unwrap();
+    assert_eq!(processes.len(), 1);
+    assert_eq!(processes[0].pid, 7);
+    assert_eq!(processes[0].usage.avg_memory_kib, 3_072.);
     assert_eq!(history(range, None).await.gpu, None);
     dispatch::shutdown().await.unwrap();
   }
@@ -628,34 +696,6 @@ mod tests {
     dispatch::shutdown().await.unwrap();
   }
 
-  #[test]
-  fn a_load_counts_for_as_long_as_it_lasted() {
-    let band = |average, sample_minutes| BandSummary {
-      avg: Some(average),
-      min: Some(average - 5.),
-      max: Some(average + 5.),
-      sample_minutes,
-    };
-    let mut summary = DailyCoolingSummary {
-      date: "2026-12-30".parse().unwrap(),
-      coverage_minutes: 40,
-      idle: band(40., 30),
-      low: BandSummary::default(),
-      mid: BandSummary::default(),
-      high: band(80., 10),
-      power: PowerSummary::default(),
-    };
-    let day = cooling_day(&summary);
-    assert_eq!(day.average, Some(50.));
-    assert_eq!(day.range, Some((35., 85.)));
-    assert_eq!(day.idle, Some(40.));
-
-    summary.idle = BandSummary::default();
-    summary.high = BandSummary::default();
-    let day = cooling_day(&summary);
-    assert_eq!((day.average, day.range, day.idle), (None, None, None));
-  }
-
   #[tokio::test]
   async fn a_history_that_is_not_usable_is_reported_and_left_alone() {
     let folder = tempfile::tempdir().unwrap();
@@ -668,27 +708,6 @@ mod tests {
     let before = contents(folder.path());
     assert!(open(folder.path()).await.is_err());
     assert_eq!(contents(folder.path()), before);
-  }
-
-  #[test]
-  fn days_without_readings_reach_to_the_last_change() {
-    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
-    let dates = |days: &[CoolingDay]| days.iter().map(|d| d.date).collect::<Vec<_>>();
-    let mut days = Vec::new();
-    add_gaps(&mut days, day("2026-12-30"));
-    assert!(days.is_empty(), "nothing was recorded yet");
-    days.push(CoolingDay {
-      date: day("2026-12-28"),
-      average: Some(50.),
-      range: None,
-      idle: None,
-    });
-    add_gaps(&mut days, day("2026-12-01"));
-    assert_eq!(days.len(), 1);
-    add_gaps(&mut days, day("2026-12-30"));
-    let expected = ["2026-12-28", "2026-12-29", "2026-12-30"].map(day);
-    assert_eq!(dates(&days), expected);
-    assert_eq!(days[2].average, None);
   }
 
   /// Every file with its content.

@@ -8,10 +8,18 @@
   "avgCpuUsage": "Средняя загрузка ЦП",
   "avgGpuUsage": "Средняя загрузка GPU",
   "avgMemory": "Память в среднем",
-  "executionTime": "Время работы",
   "searchProcess": "Поиск по имени или PID",
   "noMatchingProcess": "Подходящих процессов нет.",
   "processesFailed": "Не удалось загрузить список процессов. Повторяем попытку автоматически.",
   "gpuUnavailableHint": "Недоступно или идёт измерение",
-  "gpuTotalHint": "Сумма по всем GPU и движкам; может превышать 100%"
+  "gpuTotalHint": "Сумма по всем GPU и движкам; может превышать 100%",
+  "groupProcesses": "Процессы",
+  "groupApps": "Приложения",
+  "enlargeProcesses": "Развернуть список процессов",
+  "shrinkProcesses": "Вернуться ко всем панелям",
+  "appProcesses_one": "{{name}}, {{count}} процесс",
+  "appProcesses_few": "{{name}}, {{count}} процесса",
+  "appProcesses_many": "{{name}}, {{count}} процессов",
+  "appProcesses_other": "{{name}}, {{count}} процесса",
+  "memberProcess": "PID {{pid}}"
 }

@@ -565,7 +565,7 @@ fn part(label: Text, cx: &App) -> Div {
   )
 }
 
-fn to_calendar(date: NaiveDate) -> Option<civil::Date> {
+pub(super) fn to_calendar(date: NaiveDate) -> Option<civil::Date> {
   civil::Date::new(
     date.year().try_into().ok()?,
     date.month().try_into().ok()?,
@@ -574,7 +574,7 @@ fn to_calendar(date: NaiveDate) -> Option<civil::Date> {
   .ok()
 }
 
-fn from_calendar(date: civil::Date) -> Option<NaiveDate> {
+pub(super) fn from_calendar(date: civil::Date) -> Option<NaiveDate> {
   NaiveDate::from_ymd_opt(
     date.year().into(),
     date.month().try_into().ok()?,

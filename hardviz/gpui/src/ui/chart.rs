@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gpui::{
   AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Div, Hitbox,
   HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, SharedString, Styled, TextAlign,
-  Window, canvas, div, fill, point, prelude::*, px, relative, size,
+  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, ScrollEvent, SharedString,
+  Styled, TextAlign, Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -21,6 +21,10 @@ const LEFT_GUTTER: f32 = 40.;
 const BOTTOM_GUTTER: f32 = 20.;
 const TOP_GUTTER: f32 = 6.;
 const LABEL_SIZE: f32 = 11.;
+/// Pixels for one line of the wheel.
+const WHEEL_LINE: f32 = 20.;
+/// Pixels that make a period about 2.7 times as long or as short.
+const WHEEL_ZOOM: f32 = 250.;
 /// Opacity of the area under a line, as the existing chart effectively has.
 const AREA_OPACITY: f32 = 0.18;
 const BAND_OPACITY: f32 = 0.22;
@@ -33,6 +37,8 @@ pub struct Series {
   pub band: Vec<Option<(f32, f32)>>,
   /// Fill down to the axis.
   pub area: bool,
+  /// For a level to compare with, not a reading.
+  pub dashed: bool,
 }
 
 impl Series {
@@ -42,6 +48,7 @@ impl Series {
       points,
       band: Vec::new(),
       area: false,
+      dashed: false,
     }
   }
 
@@ -50,20 +57,38 @@ impl Series {
     self
   }
 
+  pub fn dashed(mut self) -> Self {
+    self.dashed = true;
+    self
+  }
+
   pub fn band(mut self, band: Vec<Option<(f32, f32)>>) -> Self {
     self.band = band;
     self
   }
+
+  /// Always filled, whatever the setting for the live graphs says.
+  pub fn area(self) -> Self {
+    self.filled(true)
+  }
 }
 
 /// What the pointer did, as an index into the points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ChartEvent {
   Hover(usize),
   Press(usize),
   /// Moved with the button held.
   Drag(usize),
   Release,
+  /// The wheel with Ctrl, or Cmd on macOS. `at` is the share of the width where
+  /// the pointer is, and `factor` how many times as long the period becomes.
+  Zoom {
+    at: f32,
+    factor: f32,
+  },
+  /// The wheel with Shift, as a share of the width. Later times are positive.
+  Pan(f32),
 }
 
 type Handler = Rc<dyn Fn(ChartEvent, &mut Window, &mut App)>;
@@ -77,6 +102,28 @@ pub struct Axis {
 }
 
 impl Axis {
+  /// Follows the values, so that a few degrees show as a slope. The ends and the
+  /// middle are whole numbers.
+  pub fn around(
+    values: impl IntoIterator<Item = f32>,
+    label: impl Fn(f32) -> String,
+  ) -> Self {
+    let (minimum, maximum) = values
+      .into_iter()
+      .map(|value| (value, value))
+      .reduce(|(low, high), (value, _)| (low.min(value), high.max(value)))
+      .unwrap_or((0., 10.));
+    let minimum = (minimum / 10.).floor() * 10.;
+    let maximum = (maximum / 10.).ceil().max(minimum / 10. + 1.) * 10.;
+    let ticks = [minimum, (minimum + maximum) / 2., maximum]
+      .map(|value| (value, SharedString::from(label(value))));
+    Self {
+      minimum,
+      maximum,
+      ticks: ticks.to_vec(),
+    }
+  }
+
   pub fn percent() -> Self {
     Self::from_zero(100., |value| format!("{value:.0}%"))
   }
@@ -150,6 +197,7 @@ pub struct Chart {
   marks: Vec<usize>,
   plain: bool,
   on_event: Option<Handler>,
+  takes_wheel: bool,
 }
 
 impl Chart {
@@ -164,6 +212,7 @@ impl Chart {
       marks: Vec::new(),
       plain: false,
       on_event: None,
+      takes_wheel: false,
     }
   }
 
@@ -208,6 +257,12 @@ impl Chart {
   /// Points where something happened that the lines alone do not explain.
   pub fn marks(mut self, marks: Vec<usize>) -> Self {
     self.marks = marks;
+    self
+  }
+
+  /// Reports the wheel with Ctrl or Shift. Without them it still scrolls.
+  pub fn takes_wheel(mut self) -> Self {
+    self.takes_wheel = true;
     self
   }
 
@@ -333,6 +388,9 @@ impl Chart {
     let count = self.count();
     let span = self.span.unwrap_or(Span::all(count));
     if let (Some(hitbox), Some(handler)) = (hitbox, self.on_event) {
+      if self.takes_wheel {
+        listen_to_wheel(plot, hitbox.clone(), Rc::clone(&handler), window);
+      }
       window.set_cursor_style(CursorStyle::Crosshair, &hitbox);
       listen(plot, span, count, hitbox, handler, window);
     }
@@ -391,7 +449,8 @@ impl Chart {
             Bounds::new(point(x(index), plot.top()), size(px(1.), plot.size.height));
           window.paint_quad(fill(line, palette.muted_foreground.opacity(0.6)));
           for series in &self.series {
-            if let Some(value) = series.points[index] {
+            // A series without readings may have no points at all.
+            if let Some(value) = series.points.get(index).copied().flatten() {
               paint_dot(
                 point(x(index), y(value)),
                 px(4.),
@@ -452,6 +511,40 @@ fn listen(
   });
 }
 
+fn listen_to_wheel(
+  plot: Bounds<Pixels>,
+  hitbox: Hitbox,
+  handler: Handler,
+  window: &mut Window,
+) {
+  window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+      return;
+    }
+    let delta = event.delta.pixel_delta(px(WHEEL_LINE));
+    // Some systems turn the wheel sideways while Shift is held.
+    let turned = if delta.x.abs() > delta.y.abs() {
+      delta.x
+    } else {
+      delta.y
+    };
+    let action = if event.modifiers.secondary(cx) {
+      let at = (event.position.x - plot.left()) / plot.size.width;
+      ChartEvent::Zoom {
+        at: at.clamp(0., 1.),
+        factor: (-turned.as_f32() / WHEEL_ZOOM).exp(),
+      }
+    } else if event.modifiers.shift {
+      ChartEvent::Pan(-(turned / plot.size.width))
+    } else {
+      return;
+    };
+    // The page must not scroll as well.
+    cx.stop_propagation();
+    handler(action, window, cx);
+  });
+}
+
 fn paint_series(
   series: &Series,
   plot: Bounds<Pixels>,
@@ -501,7 +594,10 @@ fn paint_series(
         window.paint_path(path, series.color.opacity(AREA_OPACITY));
       }
     }
-    let mut line = PathBuilder::stroke(px(2.));
+    let mut line = PathBuilder::stroke(px(if series.dashed { 1.5 } else { 2. }));
+    if series.dashed {
+      line = line.dash_array(&[px(6.), px(4.)]);
+    }
     line.move_to(points[0]);
     trace(&mut line, &points, style);
     if let Ok(path) = line.build() {

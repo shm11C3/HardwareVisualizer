@@ -57,6 +57,13 @@ icons! {
   Grid => "grid-nine";
   Grip => "dots-six-vertical";
   Wrench => "wrench";
+  AppWindow => "app-window";
+  Sliders => "sliders-horizontal";
+  Enlarge => "arrows-out";
+  Shrink => "arrows-in";
+  MiniMonitor => "picture-in-picture";
+  Plus => "plus";
+  Minus => "minus";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {

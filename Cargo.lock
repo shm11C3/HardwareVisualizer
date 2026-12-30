@@ -3814,18 +3814,23 @@ dependencies = [
 name = "hardviz-gpui"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "auto-launch",
  "chrono",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
  "hardviz-component-setup",
  "hardviz-core",
  "hardviz-persistence",
+ "hardviz-product-analytics",
  "image",
  "intl_pluralrules",
  "jiff 1.1.1",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -3878,6 +3883,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hardviz-product-analytics"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "getrandom 0.4.4",
+ "hardviz-core",
+ "hmac",
+ "reqwest 0.13.5",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hardviz-sensor-service"
 version = "0.1.0"
 dependencies = [
@@ -3892,11 +3916,10 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
- "getrandom 0.4.4",
  "hardviz-component-setup",
  "hardviz-core",
  "hardviz-persistence",
- "hmac",
+ "hardviz-product-analytics",
  "image",
  "libloading 0.9.1",
  "mockall",
@@ -3904,8 +3927,6 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "quote",
- "reqwest 0.13.5",
- "rustls",
  "serde",
  "serde_json",
  "sha2",

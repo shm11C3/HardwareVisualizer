@@ -1019,6 +1019,22 @@ fn runtime_spill_parent(
   Ok(spill_parent)
 }
 
+/// A work directory in the spill scope of `database`, which the next owner to open
+/// that database clears.
+pub(super) fn runtime_work(database: &Path) -> Result<TempDir, NativeDatabaseError> {
+  let (Some(parent), Some(name)) = (database.parent(), database.file_name()) else {
+    return Err(NativeDatabaseError::Unavailable {
+      path: database.to_owned(),
+    });
+  };
+  tempfile::Builder::new()
+    .prefix(RUNTIME_SPILL_ENTRY_PREFIX)
+    .tempdir_in(runtime_spill_parent(parent, name)?)
+    .map_err(|error| NativeDatabaseError::Worker {
+      message: format!("failed to create a native work directory: {error}"),
+    })
+}
+
 fn ensure_normal_directory(path: &Path) -> Result<(), NativeDatabaseError> {
   match fs::symlink_metadata(path) {
     Ok(metadata) if is_normal_directory(&metadata) => Ok(()),
@@ -1251,7 +1267,7 @@ static OPEN_NATIVE_DATABASES: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 /// This process's claim on one native database file, released on drop.
-pub(super) struct OpenClaim {
+pub(crate) struct OpenClaim {
   identity: FileIdentity,
 }
 

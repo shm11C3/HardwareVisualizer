@@ -57,6 +57,7 @@ or implemented at the boundary; follow ADR 0009.
   workspace, or `cargo nextest run -p hardviz-core` /
   `cargo nextest run -p hardviz-persistence` /
   `cargo nextest run -p hardviz-component-setup` /
+  `cargo nextest run -p hardviz-product-analytics` /
   `cargo nextest run -p hardware_visualizer` for one crate. Install it once with
   `cargo install cargo-nextest --locked`. Plain `cargo test` runs the tests of
   each binary inside one shared process, so it does not give the per-test
@@ -90,5 +91,5 @@ or implemented at the boundary; follow ADR 0009.
   synthetic fixture is allowed; it says it is synthetic and names the
   specification or published source it follows. Lesson:
   [LRN-20261211](../../docs/agents/lessons/test-linux-providers-through-their-real-entry.md).
-- To find Core logic a change leaves untested, run cargo-mutants on the diff as
-  described in `docs/development/mutation-testing.md`.
+- To find Core or GPUI logic a change leaves untested, run cargo-mutants on the
+  diff as described in `docs/development/mutation-testing.md`.

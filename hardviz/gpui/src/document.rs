@@ -1,8 +1,9 @@
 //! JSON objects that HardwareVisualizer 1.x also writes. This app does not know
 //! every value in them, so it changes only its own.
 
-use std::path::Path;
+use std::{path::Path, sync::Mutex};
 
+use hardviz_core::utils::sync::lock_unpoisoned;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
@@ -31,12 +32,16 @@ fn object(path: &Path) -> Result<Map<String, Value>, String> {
   }
 }
 
+/// Not only the thread that draws writes, and each change reads the file first.
+static WRITING: Mutex<()> = Mutex::new(());
+
 /// Change the file and keep everything else in it. Written beside the target and
 /// renamed, so an interrupted write cannot leave a truncated file.
 pub fn update(
   path: &Path,
   change: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
 ) -> Result<(), String> {
+  let _writing = lock_unpoisoned(&WRITING);
   let mut document = object(path)?;
   change(&mut document)?;
   let json = serde_json::to_vec(&document).map_err(|e| e.to_string())?;

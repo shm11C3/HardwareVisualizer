@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{
-  AnyWindowHandle, App, Bounds, Entity, Global, QuitMode, Window, WindowBounds, point,
-  prelude::*, px, size,
+  AnyWindowHandle, App, Bounds, Entity, Global, Pixels, QuitMode, Window, WindowBounds,
+  point, prelude::*, px, size,
 };
 use gpui_component::{
   Root, WindowExt,
@@ -13,7 +13,10 @@ use gpui_component::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
+#[cfg(windows)]
+use crate::elevation;
 use crate::{
+  autostart, consent,
   i18n::{Text, t},
   live::Live,
   settings::{Settings, Values},
@@ -40,6 +43,11 @@ enum State {
 }
 
 impl Global for MainWindow {}
+
+#[cfg(test)]
+pub fn live(cx: &App) -> Entity<Live> {
+  cx.global::<MainWindow>().live.clone()
+}
 
 /// Opens the window, unless the system started the app, and follows the tray and
 /// later launches of the app.
@@ -131,14 +139,21 @@ fn open(cx: &mut App) {
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Opening;
   let live = main.live.clone();
-  let options = crate::window_options(window_bounds(ViewState::get(cx).window, cx));
+  let state = ViewState::get(cx);
+  let bounds = if state.is_mini() {
+    mini_bounds(state.mini_window, cx)
+  } else {
+    window_bounds(state.window, cx)
+  };
+  let options = crate::window_options(bounds);
   let window = cx.open_window(options, move |window, cx| {
     window.on_window_should_close(cx, |window, cx| {
       close(window, cx);
       false
     });
     let shell = cx.new(|cx| Shell::new(live, window, cx));
-    cx.new(|cx| Root::new(shell, window, cx))
+    // The shell has a background of its own, which can be transparent.
+    cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
   });
   cx.spawn(async move |cx| {
     let window = window.await;
@@ -149,6 +164,8 @@ fn open(cx: &mut App) {
           main.state = State::Open(window.into());
           main.may_stay_closed = true;
           cx.set_quit_mode(QuitMode::LastWindowClosed);
+          let window = AnyWindowHandle::from(window);
+          let _ = window.update(cx, |_, window, cx| consent::offer(window, cx));
         }
         // Recording goes on, and the tray icon can try again.
         Err(error) if main.may_stay_closed => {
@@ -220,13 +237,29 @@ fn leave(window: &mut Window, cx: &mut App) {
   window.remove_window();
 }
 
+pub fn set_mini(is_mini: bool, window: &mut Window, cx: &mut App) {
+  reopen(window, cx, |state| state.set_mini(is_mini));
+}
+
+/// Changes between the mini monitor and the usual window. Each is a window of its
+/// own, because GPUI can neither move a window nor, on Windows, make a maximized one
+/// smaller.
+pub fn reopen(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut ViewState)) {
+  cx.set_quit_mode(QuitMode::Explicit);
+  leave(window, cx);
+  ViewState::update(cx, change);
+  // Without a window there may be no way back to the app.
+  cx.global_mut::<MainWindow>().may_stay_closed = false;
+  open(cx);
+}
+
 /// The window goes instead of being hidden, so nothing is read or drawn for it.
-fn keep_running(window: &mut Window, cx: &mut App) {
+pub fn keep_running(window: &mut Window, cx: &mut App) {
   cx.set_quit_mode(QuitMode::Explicit);
   let main = cx.global_mut::<MainWindow>();
   main.state = State::Closed;
   let live = main.live.clone();
-  live.update(cx, |live, cx| live.set_processes_visible(false, cx));
+  live.update(cx, |live, cx| live.set_reads(None, cx));
   leave(window, cx);
 }
 
@@ -244,6 +277,7 @@ fn quit(cx: &mut App) {
 fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
+  consent::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
   }
@@ -317,35 +351,117 @@ fn returns_maximized(_: &Window) -> bool {
   false
 }
 
-fn remember_placement(window: &Window, cx: &mut App) {
-  let bounds = window.window_bounds();
-  let maximized =
-    !matches!(bounds, WindowBounds::Windowed(_)) || returns_maximized(window);
+/// Ends this process and starts the app again with the window open.
+pub fn restart(window: &Window, cx: &mut App) {
+  remember_placement(window, cx);
+  #[cfg_attr(not(windows), expect(unused_mut))]
+  let mut arguments: Vec<String> = std::env::args_os()
+    .skip(1)
+    .map(|argument| argument.to_string_lossy().into_owned())
+    .filter(|argument| argument != autostart::FLAG)
+    .collect();
+  #[cfg(windows)]
+  let _ = elevation::take_parent(&mut arguments);
+  if let Err(error) = start_again(arguments, cx) {
+    tracing::error!(%error, "could not start again");
+  }
+}
+
+/// Ends this process and starts the app with `arguments`.
+pub fn start_again(arguments: Vec<String>, cx: &mut App) -> std::io::Result<()> {
+  // GPUI restarts with `open` on macOS, which loses the arguments of an
+  // executable outside of a bundle, and with them the folder to use.
+  if cfg!(target_os = "macos") && !arguments.is_empty() {
+    let app = std::env::current_exe()?;
+    std::process::Command::new(app).args(&arguments).spawn()?;
+    cx.quit();
+    return Ok(());
+  }
+  cx.set_restart_arguments(arguments.into_iter().map(Into::into).collect());
+  cx.restart();
+  Ok(())
+}
+
+/// What GPUI adds to the height of a window that it opens and leaves in the bounds
+/// that it reports. On other systems both are the size of the content.
+#[cfg(target_os = "macos")]
+fn title_bar_height() -> Pixels {
+  use objc2::MainThreadMarker;
+  use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+
+  let Some(main_thread) = MainThreadMarker::new() else {
+    return Pixels::ZERO;
+  };
+  // The style of GPUI's windows. The window itself has another one in full screen.
+  let style = NSWindowStyleMask::Titled
+    | NSWindowStyleMask::Closable
+    | NSWindowStyleMask::Miniaturizable
+    | NSWindowStyleMask::Resizable;
+  let frame =
+    NSWindow::frameRectForContentRect_styleMask(Default::default(), style, main_thread);
+  px(frame.size.height as f32)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn title_bar_height() -> Pixels {
+  Pixels::ZERO
+}
+
+fn placement(bounds: WindowBounds, title_bar: Pixels) -> Placement {
+  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
   let bounds = bounds.get_bounds();
-  let placement = Placement {
+  Placement {
     x: bounds.origin.x.as_f32(),
     y: bounds.origin.y.as_f32(),
     width: bounds.size.width.as_f32(),
-    height: bounds.size.height.as_f32(),
+    height: (bounds.size.height - title_bar).as_f32(),
     maximized,
-  };
-  ViewState::update(cx, |state| state.window = Some(placement));
+  }
+}
+
+fn remember_placement(window: &Window, cx: &mut App) {
+  let mut placement = placement(window.window_bounds(), title_bar_height());
+  placement.maximized |= returns_maximized(window);
+  ViewState::update(cx, |state| {
+    if state.is_mini() {
+      state.mini_window = Some(placement);
+    } else {
+      state.window = Some(placement);
+    }
+  });
 }
 
 /// The saved placement, unless its display is no longer connected.
-fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
-  if let Some(saved) = saved {
-    let bounds = Bounds::new(
-      point(px(saved.x), px(saved.y)),
-      size(px(saved.width), px(saved.height)),
-    );
-    if cx.displays().iter().any(|d| d.bounds().intersects(&bounds)) {
-      return if saved.maximized {
-        WindowBounds::Maximized(bounds)
-      } else {
-        WindowBounds::Windowed(bounds)
-      };
+fn saved_bounds(saved: Option<Placement>, cx: &App) -> Option<WindowBounds> {
+  let saved = saved?;
+  let bounds = Bounds::new(
+    point(px(saved.x), px(saved.y)),
+    size(px(saved.width), px(saved.height)),
+  );
+  let is_connected = cx.displays().iter().any(|d| d.bounds().intersects(&bounds));
+  is_connected.then_some(if saved.maximized {
+    WindowBounds::Maximized(bounds)
+  } else {
+    WindowBounds::Windowed(bounds)
+  })
+}
+
+/// In the lower right corner until the user moves it.
+fn mini_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
+  saved_bounds(saved, cx).unwrap_or_else(|| {
+    let size = size(px(420.), px(220.));
+    let mut bounds = Bounds::centered(None, size, cx);
+    if let Some(display) = cx.primary_display() {
+      let corner = display.visible_bounds().bottom_right();
+      bounds.origin = corner - point(size.width + px(24.), size.height + px(24.));
     }
+    WindowBounds::Windowed(bounds)
+  })
+}
+
+fn window_bounds(saved: Option<Placement>, cx: &App) -> WindowBounds {
+  if let Some(bounds) = saved_bounds(saved, cx) {
+    return bounds;
   }
   // GPUI adds the title bar and borders on top of this size.
   let mut size = size(px(1_320.), px(900.));
@@ -390,6 +506,23 @@ mod tests {
     assert!(!["", "0", "false", "on"].into_iter().any(is_truthy));
   }
 
+  /// Otherwise the window would be higher each time it opens.
+  #[test]
+  fn the_title_bar_is_not_part_of_the_saved_height() {
+    let frame = Bounds::new(point(px(10.), px(20.)), size(px(1_320.), px(932.)));
+    let expected = |maximized| Placement {
+      x: 10.,
+      y: 20.,
+      width: 1_320.,
+      height: 900.,
+      maximized,
+    };
+    let saved = |bounds| placement(bounds, px(32.));
+    assert_eq!(saved(WindowBounds::Windowed(frame)), expected(false));
+    assert_eq!(saved(WindowBounds::Maximized(frame)), expected(true));
+    assert_eq!(saved(WindowBounds::Fullscreen(frame)), expected(true));
+  }
+
   /// The system started the app, and there is no icon to open the window from.
   #[gpui::test]
   fn a_window_that_no_icon_can_open_opens_by_itself(cx: &mut TestAppContext) {
@@ -413,6 +546,19 @@ mod tests {
     app.press("escape");
     assert!(app.is_open());
     assert!(!app.settings(|s| s.values().close_to_tray_choice_made));
+  }
+
+  /// Both questions at once would leave the window without a way to close it.
+  #[gpui::test]
+  fn closing_answers_the_question_about_sharing(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.window.update(consent::ask);
+    app.settle();
+    app.window.update(ask);
+    app.settle();
+    assert_eq!(app.find("Button", "Share"), None);
+    app.activate("Button", "Quit app");
+    assert!(!app.is_open());
   }
 
   #[gpui::test]

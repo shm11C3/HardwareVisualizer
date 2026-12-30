@@ -10,58 +10,17 @@ use hardviz_core::models::{
   OptionalSensorProviderOutcomes, ProviderAttemptOutcome,
 };
 
-use super::vocabulary::{
+use crate::vocabulary::{
   CpuReason, CpuVendor, Database, Feature, GpuVendor, Navigation, NotAnswered, OsFamily,
   PerformanceView, Provider, StateFlag, SuperIoReason,
 };
-use crate::enums::settings::NavigationLayout;
 
 /// Application Preference facts read from the settings service.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PreferenceFacts {
-  pub(crate) features_on: Vec<Feature>,
-  pub(crate) navigation: Navigation,
-  pub(crate) performance_view: PerformanceView,
-}
-
-impl PreferenceFacts {
-  pub(crate) fn from_settings(
-    settings: &crate::models::settings::Settings,
-    core_settings: &hardviz_core::settings::CoreSettings,
-    performance_view: PerformanceView,
-  ) -> Self {
-    let features_on = [
-      (
-        Feature::HardwareArchive,
-        core_settings.hardware_archive.enabled,
-      ),
-      (Feature::StorageHealth, core_settings.storage_health.enabled),
-      (Feature::TrayWidget, settings.tray_widget.enabled),
-      (Feature::CloseToTray, settings.close_to_tray),
-      (Feature::ElevatedStartupMode, settings.elevated_startup_mode),
-      (
-        Feature::AmbientSensor,
-        core_settings.environmental_sensors.switchbot_meter_enabled,
-      ),
-      (Feature::BurnInShift, settings.burn_in_shift),
-      (
-        Feature::BackgroundImage,
-        settings.selected_background_img.is_some(),
-      ),
-    ]
-    .into_iter()
-    .filter_map(|(feature, on)| on.then_some(feature))
-    .collect();
-
-    Self {
-      features_on,
-      navigation: match settings.navigation_layout {
-        NavigationLayout::Grouped => Navigation::Grouped,
-        NavigationLayout::Classic => Navigation::Classic,
-      },
-      performance_view,
-    }
-  }
+pub struct PreferenceFacts {
+  pub features_on: Vec<Feature>,
+  pub navigation: Navigation,
+  pub performance_view: PerformanceView,
 }
 
 impl PerformanceView {
@@ -73,7 +32,7 @@ impl PerformanceView {
   /// `normalizePerformanceView` in
   /// `hardviz/frontend/src/features/hardware/performance/types/performanceLayout.ts` owns
   /// this mapping; the two must change together.
-  pub(crate) fn from_stored(value: Option<&serde_json::Value>) -> Self {
+  pub fn from_stored(value: Option<&serde_json::Value>) -> Self {
     match value.and_then(serde_json::Value::as_str) {
       Some("compact") => Self::Compact,
       Some("monitor") => Self::Monitor,
@@ -83,17 +42,17 @@ impl PerformanceView {
 }
 
 /// Every source a flag set needs. `None` means not determined yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FlagSources {
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FlagSources {
   /// `None` when a preference source, such as the UI store, could not be
   /// read. A read failure never stands in for a default value.
-  pub(crate) preferences: Option<PreferenceFacts>,
-  pub(crate) cpu_vendor: Option<CpuVendor>,
+  pub preferences: Option<PreferenceFacts>,
+  pub cpu_vendor: Option<CpuVendor>,
   /// The vendor of each enumerated GPU; empty when none was enumerated.
-  pub(crate) gpu_vendors: Option<Vec<GpuVendor>>,
+  pub gpu_vendors: Option<Vec<GpuVendor>>,
   /// Outcomes from the latest `MetricsSnapshot`; `None` before the first.
-  pub(crate) providers: Option<OptionalSensorProviderOutcomes>,
-  pub(crate) database: Option<Database>,
+  pub providers: Option<OptionalSensorProviderOutcomes>,
+  pub database: Option<Database>,
 }
 
 /// Samples the day's complete flag set, or `None` while a source is
@@ -101,10 +60,7 @@ pub(crate) struct FlagSources {
 ///
 /// Provider flags exist only on Windows, the one OS family where the
 /// providers do; elsewhere their outcomes are neither waited for nor read.
-pub(crate) fn sample(
-  sources: &FlagSources,
-  os_family: OsFamily,
-) -> Option<Vec<StateFlag>> {
+pub fn sample(sources: &FlagSources, os_family: OsFamily) -> Option<Vec<StateFlag>> {
   let preferences = sources.preferences.as_ref()?;
   let cpu_vendor = sources.cpu_vendor?;
   let gpu_vendors = sources.gpu_vendors.as_ref()?;
@@ -194,30 +150,9 @@ impl From<MotherboardNotAnswered> for SuperIoReason {
   }
 }
 
-/// The database that answers in `state`. An attempt to convert that failed or
-/// was cancelled leaves SQLite in use, as [`database_available`] decides.
-/// `state` does not record a SQLite file that failed its startup check, so
-/// `sqlite_verified` says whether it passed.
-///
-/// [`database_available`]: crate::app::database_availability::database_available
-#[cfg(feature = "duckdb-archive")]
-pub(crate) fn database_in_use(
-  state: &crate::app::native_lifecycle::DatabaseLifecycleState,
-  sqlite_verified: bool,
-) -> Database {
-  use crate::app::database_availability::database_available;
-  use crate::app::native_lifecycle::DatabaseLifecycleState;
-
-  match state {
-    DatabaseLifecycleState::NativeAuthoritative => Database::Duckdb,
-    state if sqlite_verified && database_available(state).is_ok() => Database::Sqlite,
-    _ => Database::Unavailable,
-  }
-}
-
 /// Classifies a CPU vendor string from the App's CPU info. Every string the
 /// mapping does not name is `Other`, so a raw vendor never reaches the wire.
-pub(crate) fn cpu_vendor_class(vendor: &str) -> CpuVendor {
+pub fn cpu_vendor_class(vendor: &str) -> CpuVendor {
   match vendor.trim().to_ascii_lowercase().as_str() {
     "intel" | "genuineintel" => CpuVendor::Intel,
     "amd" | "authenticamd" => CpuVendor::Amd,
@@ -228,7 +163,7 @@ pub(crate) fn cpu_vendor_class(vendor: &str) -> CpuVendor {
 
 /// Classifies a GPU vendor name from the App's GPU info, like
 /// [`cpu_vendor_class`].
-pub(crate) fn gpu_vendor_class(vendor_name: &str) -> GpuVendor {
+pub fn gpu_vendor_class(vendor_name: &str) -> GpuVendor {
   match vendor_name.trim().to_ascii_lowercase().as_str() {
     "nvidia" => GpuVendor::Nvidia,
     "amd" => GpuVendor::Amd,
@@ -500,57 +435,6 @@ mod tests {
     }
   }
 
-  #[cfg(feature = "duckdb-archive")]
-  #[test]
-  fn each_lifecycle_state_maps_to_the_database_that_answers() {
-    use crate::app::native_lifecycle::{
-      ConversionProgress, DatabaseLifecycleState, LifecycleIssue,
-    };
-    let step = ConversionProgress::Preflight;
-    let message = "disk full".to_string();
-    for (state, database) in [
-      (
-        DatabaseLifecycleState::SqliteAuthoritative,
-        Database::Sqlite,
-      ),
-      (
-        DatabaseLifecycleState::ConversionRecoverable { resumable: true },
-        Database::Sqlite,
-      ),
-      (DatabaseLifecycleState::Converting(step), Database::Sqlite),
-      (
-        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionFailed {
-          step,
-          message: message.clone(),
-        }),
-        Database::Sqlite,
-      ),
-      (
-        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionCancelled {
-          step,
-        }),
-        Database::Sqlite,
-      ),
-      (
-        DatabaseLifecycleState::NativeAuthoritative,
-        Database::Duckdb,
-      ),
-      (
-        DatabaseLifecycleState::ActionRequired(LifecycleIssue::NativeOpenFailed {
-          message,
-        }),
-        Database::Unavailable,
-      ),
-    ] {
-      assert_eq!(database_in_use(&state, true), database, "{state:?}");
-      let unverified = match database {
-        Database::Duckdb => Database::Duckdb,
-        _ => Database::Unavailable,
-      };
-      assert_eq!(database_in_use(&state, false), unverified, "{state:?}");
-    }
-  }
-
   #[test]
   fn no_enumerated_gpu_reports_no_gpu_flag_and_duplicates_collapse() {
     let mut no_gpu = settled(Some(CPU_NOT_ANSWERED), Some(BOARD_NOT_ANSWERED));
@@ -627,40 +511,5 @@ mod tests {
         "{stored:?}"
       );
     }
-  }
-
-  #[test]
-  fn preference_facts_read_app_and_core_settings() {
-    let mut settings = crate::models::settings::Settings {
-      close_to_tray: true,
-      burn_in_shift: true,
-      selected_background_img: Some("image.png".to_string()),
-      navigation_layout: NavigationLayout::Classic,
-      elevated_startup_mode: false,
-      ..crate::models::settings::Settings::default()
-    };
-    settings.tray_widget.enabled = false;
-    let mut core_settings = hardviz_core::settings::CoreSettings::default();
-    core_settings.hardware_archive.enabled = false;
-    core_settings.storage_health.enabled = true;
-    core_settings.environmental_sensors.switchbot_meter_enabled = true;
-
-    let facts =
-      PreferenceFacts::from_settings(&settings, &core_settings, PerformanceView::Monitor);
-
-    assert_eq!(
-      facts,
-      PreferenceFacts {
-        features_on: vec![
-          Feature::StorageHealth,
-          Feature::CloseToTray,
-          Feature::AmbientSensor,
-          Feature::BurnInShift,
-          Feature::BackgroundImage,
-        ],
-        navigation: Navigation::Classic,
-        performance_view: PerformanceView::Monitor,
-      }
-    );
   }
 }

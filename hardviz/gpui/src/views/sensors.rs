@@ -8,6 +8,10 @@ use gpui::{
   AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Render, Role,
   SharedString, Styled, Task, Window, div, prelude::*, px,
 };
+use gpui_component::{
+  Sizable,
+  button::{Button, ButtonVariants},
+};
 use hardviz_core::models::{
   CpuTemperatureNotAnswered, ExternalSensorDeviceCollection,
   ExternalSensorDeviceEnumeration, FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed,
@@ -15,17 +19,20 @@ use hardviz_core::models::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::shell::ShowSensorSettings;
 use crate::{
   backend::{Backend, CpuTemperatures, Fetch},
   format,
   i18n::{Text, message, t},
   live::Live,
+  panels::Panel,
   settings::{Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  theme::Palette,
   ui::{
     icon::{Icon, icon},
     layout::columns,
-    parts::{card, expander, heading, note, numeric, pill, skeleton},
+    panel::panel_heading,
+    parts::{card, expander, note, numeric, pill, skeleton},
   },
   view_state::ViewState,
 };
@@ -65,7 +72,7 @@ impl Group {
   }
 
   fn is_folded(self, cx: &App) -> bool {
-    ViewState::get(cx).folded_sensors.contains(&self)
+    ViewState::get(cx).folded_sensors().contains(&self)
   }
 }
 
@@ -187,15 +194,8 @@ impl Sensors {
   }
 
   fn toggle(&mut self, group: Group, cx: &mut Context<Self>) {
-    ViewState::update(cx, |state| {
-      let folded = &mut state.folded_sensors;
-      match folded.iter().position(|other| *other == group) {
-        Some(index) => {
-          folded.remove(index);
-        }
-        None => folded.push(group),
-      }
-    });
+    let is_folded = group.is_folded(cx);
+    ViewState::fold_sensors(cx, group, !is_folded);
     self.sync(cx);
     cx.notify();
   }
@@ -268,7 +268,7 @@ impl Sensors {
     let unit = Settings::get(cx).values().temperature_unit;
     let body = || {
       if let Some(reason) = missing {
-        return vec![note(t(cx, reason), cx).into_any_element()];
+        return missing_note("set-up-cpu-sensors", reason, cx);
       }
       if is_loading {
         return vec![skeleton(18.)];
@@ -337,10 +337,13 @@ impl Sensors {
         .collect();
       let missing = missing_motherboard_reason(snapshot)
         .or_else(|| readings.is_empty().then_some(Text::NoMotherboardSensors))
-        .map(|reason| note(t(cx, reason), cx).into_any_element());
+        .map(|reason| missing_note("set-up-motherboard-sensors", reason, cx));
       let readings = (!readings.is_empty())
         .then(|| rows(readings, self.width, ROW_WIDTH, cx).into_any_element());
-      readings.into_iter().chain(missing).collect()
+      readings
+        .into_iter()
+        .chain(missing.into_iter().flatten())
+        .collect()
     };
     self.group(Group::Motherboard, source, body, cx)
   }
@@ -407,6 +410,31 @@ fn missing_cpu_reason(
   }
 }
 
+/// The reason, and the way to where it is solved when that is in the settings.
+fn missing_note(id: &'static str, reason: Text, cx: &App) -> Vec<AnyElement> {
+  let is_solved_in_settings = matches!(
+    reason,
+    Text::CpuSensorServiceMissing
+      | Text::CpuPawnIoMissing
+      | Text::SensorServiceMissing
+      | Text::PawnIoMissing
+  );
+  let button = is_solved_in_settings.then(|| {
+    Button::new(id)
+      .secondary()
+      .small()
+      .label(t(cx, Text::OpenSensorSettings))
+      .on_click(|_, window, cx| {
+        window.dispatch_action(Box::new(ShowSensorSettings), cx);
+      })
+  });
+  // A button in a column would be as wide as the panel.
+  let button = button.map(|button| div().flex().pt_1().child(button));
+  std::iter::once(note(t(cx, reason), cx).into_any_element())
+    .chain(button.map(IntoElement::into_any_element))
+    .collect()
+}
+
 /// Why the motherboard has no readings, when the user can do something about it.
 fn missing_motherboard_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
   match snapshot.optional_sensor_providers.motherboard_sensors? {
@@ -422,12 +450,10 @@ fn missing_motherboard_reason(snapshot: &MetricsSnapshot) -> Option<Text> {
 
 impl Render for Sensors {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let panel = card(cx).gap_2().child(heading(
-      Icon::ThermometerLine,
-      color(metric::MOTHERBOARD),
-      t(cx, Text::Sensors),
-      cx,
-    ));
+    let panel = card(cx)
+      .flex_grow_1()
+      .gap_2()
+      .child(panel_heading(Panel::Sensors, cx));
     let Some(snapshot) = self.live.read(cx).latest.clone() else {
       return panel;
     };

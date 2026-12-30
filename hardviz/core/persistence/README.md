@@ -53,6 +53,7 @@ hardviz/core/persistence/src/
 ├── archive.rs             ← Hardware Archive writer and cleanup
 ├── archive_data.rs        ← archive row mapping helpers
 ├── archive_export.rs      ← Archive Export: a period of the archive as CSV
+├── backup.rs              ← Backup and restore of the history and settings
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── preflight.rs           ← SQLite schema-version compatibility check
 ├── process_usage.rs       ← use of each app and its processes over a period

@@ -7,6 +7,7 @@
   "clockSpeed": "Default Clock Speed",
   "memoryShared": "Memory Size (Shared)",
   "memoryDedicated": "Memory Size (Dedicated)",
+  "gpuUsageSource": "Usage Source",
   "memoryType": "Memory Type",
   "totalMemory": "Total Memory",
   "memoryCount": "Memory Count",

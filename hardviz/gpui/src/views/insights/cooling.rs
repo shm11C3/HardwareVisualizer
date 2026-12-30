@@ -1,9 +1,15 @@
 //! Whether this PC cools as well as it did.
 
+mod changes;
+mod comparison;
+mod covariates;
+mod timeline;
+
 use chrono::NaiveDate;
 use gpui::{
-  AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Render,
-  Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
+  AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, IntoElement, ParentElement,
+  Render, Role, ScrollHandle, SharedString, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
@@ -11,36 +17,48 @@ use hardviz_persistence::{
   hardware_change::HardwareChange,
 };
 
+use changes::OpenChange;
+
 use super::{
   column,
   hardware_change::{self, part_names},
-  temperature_axis,
 };
 use crate::{
   backend::{Backend, Cooling},
+  cooling_timeline::{CoolingPeriod, Timeline},
   format,
   hardware_changes::HardwareChanges,
   i18n::{Text, language, message, t},
-  live::Loadable,
+  live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
-  ui::{
-    chart::{Chart, ChartEvent, Series, mark_labels},
-    icon::Icon,
-    parts::{card, heading, load_failure, note, numeric, placeholder, skeleton},
-  },
+  ui::parts::{card, load_failure, note, placeholder, segmented, skeleton},
+  view_state::ViewState,
 };
 
 pub struct CoolingView {
+  live: Entity<Live>,
+  period: CoolingPeriod,
   cooling: Loadable<Cooling>,
+  timeline: Loadable<Timeline>,
+  /// What the loads are compared by, once the user chose it.
+  above_room: Option<bool>,
+  open_change: OpenChange,
+  change_scroll: ScrollHandle,
   hover: Option<usize>,
   reading: Option<Task<()>>,
 }
 
 impl CoolingView {
-  pub fn new(_: &mut Context<Self>) -> Self {
+  pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
     Self {
+      live,
+      period: ViewState::get(cx).cooling_period,
       cooling: Loadable::Loading,
+      timeline: Loadable::Loading,
+      above_room: None,
+      open_change: OpenChange::default(),
+      change_scroll: ScrollHandle::new(),
       hover: None,
       reading: None,
     }
@@ -54,27 +72,61 @@ impl CoolingView {
     }
   }
 
+  /// Reads now, and again as often as something new can be there. Replacing the
+  /// task drops the one before, so an older answer cannot overwrite a newer one.
   fn read(&mut self, cx: &mut Context<Self>) {
     if !Backend::get(cx).has_archive() {
       return;
     }
-    let fetch = Backend::get(cx).cooling();
+    let period = self.period;
     self.reading = Some(cx.spawn(async move |this, cx| {
-      let result = fetch.settle().await;
-      let _ = this.update(cx, |this, cx| {
-        this.cooling = match result {
-          Ok(cooling) => Loadable::Ready(cooling),
-          Err(error) => {
-            tracing::warn!(%error, "cooling read failed");
-            Loadable::Failed
-          }
-        };
-        cx.notify();
-      });
+      loop {
+        let timeline = cx.update(|cx| Backend::get(cx).cooling_timeline(period));
+        let timeline = timeline.settle().await;
+        let cooling = cx.update(|cx| Backend::get(cx).cooling()).settle().await;
+        let applied = this.update(cx, |this, cx| {
+          this.timeline = loaded(timeline);
+          this.cooling = loaded(cooling);
+          cx.notify();
+        });
+        if applied.is_err() {
+          break;
+        }
+        let pause = period.period().refresh();
+        cx.background_executor().timer(pause).await;
+      }
     }));
   }
 
-  fn parts(&self, hover: Option<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+  fn select(&mut self, period: CoolingPeriod, cx: &mut Context<Self>) {
+    if self.period == period {
+      return;
+    }
+    self.period = period;
+    self.hover = None;
+    ViewState::update(cx, |state| state.cooling_period = period);
+    self.read(cx);
+    cx.notify();
+  }
+
+  fn periods(&self, cx: &Context<Self>) -> impl IntoElement {
+    let selected = CoolingPeriod::ALL
+      .iter()
+      .position(|period| *period == self.period)
+      .unwrap_or(0);
+    div().flex().child(segmented(
+      "cooling-period",
+      CoolingPeriod::ALL.map(|period| period.period().name(cx).into()),
+      selected,
+      cx.listener(|this, index: &usize, _, cx| {
+        if let Some(period) = CoolingPeriod::ALL.get(*index) {
+          this.select(*period, cx);
+        }
+      }),
+    ))
+  }
+
+  fn parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
     if !Backend::get(cx).has_archive() {
       return vec![
         placeholder(t(cx, Text::ArchiveUnavailable), cx)
@@ -82,188 +134,45 @@ impl CoolingView {
           .into_any_element(),
       ];
     }
+    let failure = |id, cx: &mut Context<Self>| {
+      let retry = cx.listener(|this, _, _, cx| this.read(cx));
+      load_failure(id, Text::CoolingLoadFailed, retry, cx).into_any_element()
+    };
     let cooling = match &self.cooling {
       Loadable::Ready(cooling) => cooling,
       Loadable::Loading => return vec![skeleton(110.), skeleton(320.)],
-      Loadable::Failed => {
-        return vec![
-          load_failure(
-            "retry-cooling",
-            Text::CoolingLoadFailed,
-            cx.listener(|this, _, _, cx| this.read(cx)),
-            cx,
-          )
-          .into_any_element(),
-        ];
+      Loadable::Failed => return vec![failure("retry-cooling", cx)],
+    };
+    let timeline = match &self.timeline {
+      Loadable::Ready(timeline) => {
+        let timeline = self.timeline(timeline, &cooling.changes, cx);
+        timeline.into_any_element()
       }
+      Loadable::Loading => skeleton(320.),
+      Loadable::Failed => failure("retry-cooling-timeline", cx),
     };
-    vec![
+    let mut parts = vec![
       observation(cooling, cx).into_any_element(),
-      self.cooling_days(cooling, hover, cx).into_any_element(),
-      changes(&cooling.changes, cx).into_any_element(),
-    ]
+      self.periods(cx).into_any_element(),
+      timeline,
+    ];
+    if !cooling.has_no_temperature {
+      parts.push(self.comparison(cooling, cx).into_any_element());
+      parts.extend(self.covariates(cooling, cx).map(Div::into_any_element));
+    }
+    parts.push(self.changes(cooling, cx).into_any_element());
+    parts
   }
+}
 
-  fn cooling_days(
-    &self,
-    cooling: &Cooling,
-    hover: Option<usize>,
-    cx: &mut Context<Self>,
-  ) -> Div {
-    let palette = Palette::get(cx);
-    let unit = Settings::get(cx).values().temperature_unit;
-    let days = &cooling.days;
-    let idle_color = palette.usage;
-    let line_color = color(metric::TEMPERATURE);
-    let hovered = hover.and_then(|index| days.get(index));
-
-    let entry = |name: Text, hue: Hsla, value: Option<f32>| {
-      div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .text_size(px(12.))
-        .child(
-          div()
-            .flex_none()
-            .w(px(10.))
-            .h(px(3.))
-            .rounded_full()
-            .bg(hue),
-        )
-        .child(t(cx, name))
-        .when(hovered.is_some(), |entry| {
-          entry.child(numeric(format::temperature(value, unit)))
-        })
-    };
-    let legend = div()
-      .flex()
-      .items_center()
-      .gap_4()
-      .children(hovered.map(|day| {
-        let mut text = day.date.format(language(cx).date_pattern()).to_string();
-        if let Some(change) = cooling.changes.on(day.date) {
-          text = format!("{text} · {}", part_names(change, cx));
-        }
-        note(text, cx)
-      }))
-      .child(entry(
-        Text::Average,
-        line_color,
-        hovered.and_then(|day| day.average),
-      ))
-      .child(entry(
-        Text::Idle,
-        idle_color,
-        hovered.and_then(|day| day.idle),
-      ));
-
-    let mut labels = Vec::new();
-    let body = if days.is_empty() {
-      placeholder(t(cx, Text::CoolingNoDays), cx).into_any_element()
-    } else if has_no_temperature(cooling) {
-      placeholder(t(cx, Text::CoolingNoTemperature), cx).into_any_element()
-    } else {
-      let convert = |value: Option<f32>| {
-        value.map(|celsius| format::temperature_value(celsius, unit))
-      };
-      let average = days.iter().map(|day| convert(day.average)).collect();
-      let idle = days.iter().map(|day| convert(day.idle)).collect();
-      let range = days
-        .iter()
-        .map(|day| {
-          let (minimum, maximum) = day.range?;
-          convert(Some(minimum)).zip(convert(Some(maximum)))
-        })
-        .collect();
-      let marks: Vec<_> = days
-        .iter()
-        .enumerate()
-        .filter_map(|(index, day)| Some((index, cooling.changes.on(day.date)?)))
-        .collect();
-      let lines = marks.iter().map(|(index, _)| *index).collect();
-      labels = marks
-        .into_iter()
-        .map(|(index, change)| (index, mark_label(&cooling.changes, change, cx)))
-        .collect();
-      let last = days.len() - 1;
-      let mut times: Vec<(usize, SharedString)> = [0, last / 3, last * 2 / 3, last]
-        .map(|index| {
-          (
-            index,
-            days[index]
-              .date
-              .format(language(cx).short_date_pattern())
-              .to_string()
-              .into(),
-          )
-        })
-        .to_vec();
-      times.dedup_by_key(|(index, _)| *index);
-      let chart = Chart::new(
-        vec![
-          Series::line(line_color, average).band(range),
-          Series::line(idle_color, idle),
-        ],
-        temperature_axis(unit),
-      )
-      .times(times)
-      .marks(lines)
-      .hover(hover)
-      .on_event({
-        let this = cx.weak_entity();
-        move |event, _, cx| {
-          let ChartEvent::Hover(index) = event else {
-            return;
-          };
-          let _ = this.update(cx, |this, cx| {
-            if this.hover != Some(index) {
-              this.hover = Some(index);
-              cx.notify();
-            }
-          });
-        }
-      });
-      div()
-        .id("cooling-chart")
-        .role(Role::Image)
-        .aria_label(t(cx, Text::CoolingTimeline))
-        .size_full()
-        .child(chart)
-        .into_any_element()
-    };
-    card(cx)
-      .flex_none()
-      .child(
-        div()
-          .flex()
-          .justify_between()
-          .child(heading(
-            Icon::ThermometerLine,
-            line_color,
-            t(cx, Text::CoolingTimeline),
-            cx,
-          ))
-          .child(legend),
-      )
-      // The card grows with the labels, so that the chart keeps its height.
-      .child(mark_labels(labels, days.len()).mt_2())
-      .child(
-        div()
-          .id("cooling-days")
-          .flex()
-          .flex_col()
-          .flex_none()
-          .h(px(280.))
-          .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-            if !inside {
-              this.hover = None;
-              cx.notify();
-            }
-          }))
-          .child(body),
-      )
-  }
+fn loaded<T>(result: Result<T, String>) -> Loadable<T> {
+  result.map_or_else(
+    |error| {
+      tracing::warn!(%error, "cooling read failed");
+      Loadable::Failed
+    },
+    Loadable::Ready,
+  )
 }
 
 /// Opens the dialog for one change, or for a new one.
@@ -306,76 +215,6 @@ fn mark_label(
     .into_any_element()
 }
 
-/// Every change, also those from before the chart, and where one is recorded.
-fn changes(changes: &HardwareChanges, cx: &Context<CoolingView>) -> Div {
-  let palette = Palette::get(cx);
-  let date_pattern = language(cx).date_pattern();
-  let rows: Vec<_> = changes
-    .list
-    .iter()
-    .rev()
-    .map(|change| {
-      let date = change.date.format(date_pattern).to_string();
-      let edit = Button::new(SharedString::from(format!("edit-change-{date}")))
-        .outline()
-        .small()
-        .label(t(cx, Text::Edit))
-        .accessibility_label(format!("{}: {date}", t(cx, Text::Edit)))
-        .on_click(open_change(changes, Some(change.clone()), cx));
-      div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .py_2()
-        .border_t_1()
-        .border_color(palette.muted)
-        .text_size(px(14.))
-        .child(numeric(date).flex_none())
-        .child(
-          div()
-            .flex_1()
-            .min_w_0()
-            .child(part_names(change, cx))
-            .children(change.note.clone().map(|text| note(text, cx))),
-        )
-        .child(edit)
-    })
-    .collect();
-  card(cx)
-    .flex_none()
-    .gap_2()
-    .child(
-      div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(heading(
-          Icon::Wrench,
-          palette.primary,
-          t(cx, Text::HardwareChanges),
-          cx,
-        ))
-        .child(
-          Button::new("record-change")
-            .outline()
-            .small()
-            .label(t(cx, Text::ChangeRecord))
-            .on_click(open_change(changes, None, cx)),
-        ),
-    )
-    .when(rows.is_empty(), |card| {
-      card.child(note(t(cx, Text::HardwareChangesNone), cx))
-    })
-    .children(rows)
-}
-
-/// Days were recorded, but this machine reports no CPU temperature.
-fn has_no_temperature(cooling: &Cooling) -> bool {
-  !cooling.days.is_empty() && cooling.days.iter().all(|day| day.average.is_none())
-}
-
 /// The one-sentence answer to "is cooling getting worse", with its color.
 fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
   let palette = Palette::get(cx);
@@ -389,7 +228,7 @@ fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
   let days = i64::from(verdict.days);
   let has_room = verdict.reading == Reading::IdleAboveRoom;
   match verdict.level {
-    Level::Establishing { .. } if has_no_temperature(cooling) => (
+    Level::Establishing { .. } if cooling.has_no_temperature => (
       palette.muted_foreground,
       t(cx, Text::CoolingNoTemperature).to_owned(),
     ),
@@ -398,17 +237,7 @@ fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
       required_days,
     } => (
       palette.muted_foreground,
-      // Nothing from before a change of the hardware is compared.
-      match cooling.changes.list.last() {
-        Some(change) => message::cooling_establishing_after_change(
-          cx,
-          day(change.date, cx),
-          part_names(change, cx),
-          qualifying_days,
-          required_days,
-        ),
-        None => message::cooling_establishing(cx, qualifying_days, required_days),
-      },
+      establishing(cooling, qualifying_days, required_days, cx),
     ),
     Level::NotComparable => (
       palette.muted_foreground,
@@ -438,6 +267,28 @@ fn answer(cooling: &Cooling, cx: &App) -> (Hsla, String) {
       color(metric::CRITICAL),
       message::cooling_large_rise(cx, days, difference),
     ),
+  }
+}
+
+/// Nothing from before a change of the hardware is compared.
+fn establishing(cooling: &Cooling, qualifying: u32, required: u32, cx: &App) -> String {
+  match cooling.changes.list.last() {
+    Some(change) => message::cooling_establishing_after_change(
+      cx,
+      day(change.date, cx),
+      part_names(change, cx),
+      qualifying,
+      required,
+    ),
+    None => message::cooling_establishing(cx, qualifying, required),
+  }
+}
+
+fn dates(start: NaiveDate, end: NaiveDate, cx: &App) -> String {
+  if start == end {
+    day(start, cx)
+  } else {
+    format!("{} – {}", day(start, cx), day(end, cx))
   }
 }
 
@@ -519,8 +370,10 @@ fn observation(cooling: &Cooling, cx: &App) -> impl IntoElement {
 impl Render for CoolingView {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     // Windows does not report the pointer leaving the window as a move.
-    let hover = self.hover.filter(|_| window.is_window_hovered());
-    column(self.parts(hover, cx))
+    if !window.is_window_hovered() {
+      self.hover = None;
+    }
+    column(self.parts(cx))
   }
 }
 
@@ -534,6 +387,7 @@ mod tests {
   #[gpui::test]
   fn the_answer_says_what_a_rise_was_compared_with(cx: &mut TestAppContext) {
     let mut cooling = demo::cooling();
+    cooling.verdict.baseline.as_mut().unwrap().average = 40.2;
     let mut window = cooling.verdict.recent.unwrap();
     window.average = 45.2;
     cooling.verdict.year_ago = Some(window);

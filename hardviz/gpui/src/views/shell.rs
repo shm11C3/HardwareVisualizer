@@ -1,10 +1,16 @@
 //! Window frame: the side menu and the screen it selects.
 
 use gpui::{
-  App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding, ParentElement,
-  Render, Role, Styled, Window, WindowVisibility, actions, canvas, div, prelude::*, px,
+  App, Context, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
+  KeyDownEvent, ParentElement, Render, Role, Styled, Window, WindowVisibility, actions,
+  canvas, div, prelude::*, px,
 };
-use gpui_component::tooltip::Tooltip;
+use gpui_component::{
+  Sizable,
+  button::{Button, ButtonVariants},
+  tooltip::Tooltip,
+};
+use hardviz_product_analytics::{self as product, ProductEvent};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -12,12 +18,14 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
+  backend::Backend,
   burn_in::{self, BurnInShift},
   i18n::{Text, t},
   live::{Inventory, Live},
-  pictures,
+  main_window, pictures,
   settings::Settings,
   theme::{self, Palette},
+  transparency,
   ui::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
@@ -32,7 +40,8 @@ actions!(
     ShowPerformance,
     ShowSpecifications,
     ShowInsights,
-    ShowSettings
+    ShowSettings,
+    ShowSensorSettings
   ]
 );
 
@@ -61,6 +70,20 @@ impl Screen {
     }
   }
 
+  /// Counts that it was shown, and which part of Insights.
+  fn record(self, cx: &App) {
+    let screen = match self {
+      Self::Performance => product::Screen::Performance,
+      Self::Specifications => product::Screen::SystemSpecifications,
+      Self::Insights => product::Screen::Insights,
+      Self::Settings => product::Screen::Settings,
+    };
+    Backend::get(cx).record(ProductEvent::ScreenView(screen));
+    if self == Self::Insights {
+      ViewState::get(cx).insights_tab.record(cx);
+    }
+  }
+
   fn label(self) -> Text {
     match self {
       Self::Performance => Text::Performance,
@@ -71,10 +94,16 @@ impl Screen {
   }
 }
 
+/// The first screen of this start of the app.
+struct Counted;
+
+impl Global for Counted {}
+
 pub struct Shell {
+  /// Whether this is the window of the mini monitor.
+  is_mini: bool,
   screen: Screen,
   focus: FocusHandle,
-  live: Entity<Live>,
   inventory: Entity<Inventory>,
   performance: Entity<Performance>,
   specifications: Entity<Specifications>,
@@ -104,12 +133,14 @@ fn key_bindings() -> [KeyBinding; 4] {
 impl Shell {
   pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let inventory = cx.new(Inventory::new);
+    let is_mini = ViewState::get(cx).is_mini();
     let performance =
-      cx.new(|cx| Performance::new(live.clone(), inventory.clone(), window, cx));
-    let specifications = cx.new(|cx| Specifications::new(inventory.clone(), cx));
+      cx.new(|cx| Performance::new(live.clone(), inventory.clone(), is_mini, window, cx));
+    let specifications = cx.new(|cx| Specifications::new(&live, inventory.clone(), cx));
     let insights =
       cx.new(|cx| Insights::new(live.clone(), inventory.clone(), window, cx));
-    let settings = cx.new(|cx| SettingsView::new(window, cx));
+    let settings =
+      cx.new(|cx| SettingsView::new(live.clone(), inventory.clone(), window, cx));
     let burn_in = BurnInShift::new(cx);
     cx.observe(&burn_in, |_, _, cx| cx.notify()).detach();
     let focus = cx.focus_handle();
@@ -126,14 +157,20 @@ impl Shell {
     })
     .detach();
 
+    cx.observe_global_in::<Settings>(window, |_, window, cx| {
+      transparency::apply(window, cx);
+    })
+    .detach();
+    transparency::apply(window, cx);
+
     // A focused control that goes away would take the shortcuts with it.
     cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
       .detach();
 
     let shell = Self {
+      is_mini,
       screen: ViewState::get(cx).screen,
       focus,
-      live,
       inventory,
       performance,
       specifications,
@@ -142,6 +179,11 @@ impl Shell {
       burn_in,
     };
     shell.sync_visibility(window, cx);
+    // A window that opens again shows what was already counted.
+    if cx.try_global::<Counted>().is_none() {
+      cx.set_global(Counted);
+      shell.screen.record(cx);
+    }
     shell
   }
 
@@ -149,11 +191,31 @@ impl Shell {
     if self.screen == screen {
       return;
     }
+    if self.is_mini {
+      screen.record(cx);
+      main_window::reopen(window, cx, |state| {
+        state.set_mini(false);
+        state.screen = screen;
+      });
+      return;
+    }
     self.screen = screen;
     self.settings.update(cx, |view, _| view.leave());
-    ViewState::update(cx, |state| state.screen = screen);
+    ViewState::update(cx, |state| {
+      state.screen = screen;
+      // A mini monitor that was left open on another screen does not come back.
+      state.set_mini(false);
+    });
+    screen.record(cx);
     self.sync_visibility(window, cx);
     cx.notify();
+  }
+
+  fn show_sensor_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.show(Screen::Settings, window, cx);
+    self
+      .settings
+      .update(cx, |view, cx| view.show_sensors(window, cx));
   }
 
   /// Expensive reads run only for what is on screen.
@@ -164,9 +226,6 @@ impl Shell {
     let insights = is_visible && self.screen == Screen::Insights;
     let specifications = is_visible && self.screen == Screen::Specifications;
     let settings = is_visible && self.screen == Screen::Settings;
-    self.live.update(cx, |live, cx| {
-      live.set_processes_visible(performance && !compact, cx)
-    });
     self
       .performance
       .update(cx, |view, cx| view.set_visible(performance, compact, cx));
@@ -270,7 +329,7 @@ impl Shell {
       .w(width)
       .p_3()
       .gap_2()
-      .bg(palette.accent)
+      .bg(palette.menu)
       .when(menu_may_open(window), |menu| {
         menu.child(
           div()
@@ -302,11 +361,6 @@ impl Shell {
 /// Says that the app does not run as administrator although the user wants it to.
 #[cfg(windows)]
 fn elevation_notice(cx: &App) -> Option<impl IntoElement> {
-  use gpui_component::{
-    Sizable,
-    button::{Button, ButtonVariants},
-  };
-
   use crate::elevation;
 
   if !elevation::has_notice(cx) {
@@ -366,12 +420,43 @@ fn elevation_notice(_: &App) -> Option<gpui::Empty> {
   None
 }
 
+/// Settings can change on every screen, and what could not be read concerns them all.
+fn settings_notice(cx: &App) -> Option<impl IntoElement> {
+  let problem = t(cx, Settings::get(cx).problem?);
+  let palette = Palette::get(cx);
+  Some(
+    div()
+      .id("settings-problem")
+      .role(Role::Alert)
+      .aria_label(problem)
+      .flex()
+      .flex_none()
+      .items_center()
+      .gap_3()
+      .px_4()
+      .py_2()
+      .bg(palette.muted)
+      .child(icon(Icon::Warning, px(20.), palette.danger))
+      .child(div().flex_1().min_w_0().text_size(px(14.)).child(problem))
+      .child(
+        Button::new("dismiss-settings-problem")
+          .ghost()
+          .small()
+          .icon(gpui_component::Icon::default().path("icons/close.svg"))
+          .tooltip(t(cx, Text::Close))
+          .accessibility_label(t(cx, Text::Close))
+          .on_click(|_, _, cx| Settings::dismiss_problem(cx)),
+      ),
+  )
+}
+
 impl Render for Shell {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let palette = Palette::get(cx);
     // The small layout is only the readings; making the window larger brings the
     // menu back.
-    let is_bare = self.screen == Screen::Performance && is_compact(window);
+    let is_bare =
+      self.is_mini || self.screen == Screen::Performance && is_compact(window);
     let screen = match self.screen {
       Screen::Performance => self.performance.clone().into_any_element(),
       Screen::Specifications => self.specifications.clone().into_any_element(),
@@ -398,6 +483,7 @@ impl Render for Shell {
           .min_w_0()
           .h_full()
           .children((!is_bare).then(|| elevation_notice(cx)).flatten())
+          .children((!is_bare).then(|| settings_notice(cx)).flatten())
           .child(div().flex_1().min_h_0().child(screen)),
       );
     div()
@@ -415,12 +501,26 @@ impl Render for Shell {
       .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
         this.show(Screen::Settings, window, cx)
       }))
+      .on_action(cx.listener(|this, _: &ShowSensorSettings, window, cx| {
+        this.show_sensor_settings(window, cx)
+      }))
+      .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+        if event.keystroke.key != "escape" {
+          return;
+        }
+        if this.is_mini {
+          main_window::set_mini(false, window, cx);
+        } else {
+          this
+            .performance
+            .update(cx, |view, cx| view.leave_enlarged(window, cx));
+        }
+      }))
       .relative()
       .size_full()
       .overflow_hidden()
-      .bg(palette.background)
       .text_color(palette.foreground)
-      .children(theme::backdrop(cx))
+      .child(theme::backdrop(cx))
       .children(pictures::background(cx))
       .child(
         canvas(

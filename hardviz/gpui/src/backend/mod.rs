@@ -4,16 +4,30 @@
 //! spawned on the runtime and returns a [`Fetch`] the UI awaits, so no screen
 //! touches tokio or blocks the UI thread.
 
+mod analytics;
 mod database;
 pub mod demo;
 mod machine;
 mod old_copy;
+mod sensors;
 
+pub use analytics::Analytics;
 pub use database::is_unconverted;
+#[cfg(test)]
+pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
+pub use sensors::{Sensors, SetupEnd};
 
-use std::{path::Path, sync::Arc};
+use std::{
+  collections::HashMap,
+  path::Path,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
+use chrono::{DateTime, Utc};
 use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
@@ -25,12 +39,19 @@ use hardviz_core::{
       ProcessInfo, StorageHealthRecord, StorageInfo,
     },
   },
+  platform::process_executable::IconPixels,
   providers::switchbot_meter::DiscoveredSensor,
-  settings::CoreSettings,
 };
 use hardviz_persistence::{
-  cooling_verdict::CoolingVerdict, hardware_change::HardwareChangeRejection,
+  cooling_band_comparison::CoolingBandComparison,
+  cooling_covariate_comparison::CoolingCovariateComparison,
+  cooling_verdict::CoolingVerdict,
+  hardware_change::HardwareChangeRejection,
+  hardware_change_comparison::HardwareChangeComparison,
+  process_usage::{AppProcessUsage, AppUsage},
+  workload_period::WorkloadPeriods,
 };
+use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision};
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
@@ -38,20 +59,46 @@ use tokio::{
 };
 
 use crate::{
+  cooling_timeline::{CoolingPeriod, Timeline},
   hardware_changes::{Edit, HardwareChanges},
-  history::{CoolingDay, History, Range},
-  settings::Settings,
+  history::{History, Range},
+  report::Evidence,
+  settings::{Settings, Values},
 };
 
 /// A read running on the runtime.
-pub struct Fetch<T>(JoinHandle<Result<T, String>>);
+pub struct Fetch<T> {
+  task: JoinHandle<Result<T, String>>,
+  stops_when_dropped: bool,
+}
 
 impl<T> Fetch<T> {
-  pub async fn settle(self) -> Result<T, String> {
+  fn new(task: JoinHandle<Result<T, String>>) -> Self {
+    Self {
+      task,
+      stops_when_dropped: false,
+    }
+  }
+
+  /// For a long read of the database, which would keep later reads waiting. Never
+  /// for a write.
+  fn stop_when_dropped(mut self) -> Self {
+    self.stops_when_dropped = true;
     self
-      .0
+  }
+
+  pub async fn settle(mut self) -> Result<T, String> {
+    (&mut self.task)
       .await
       .unwrap_or_else(|error: JoinError| Err(error.to_string()))
+  }
+}
+
+impl<T> Drop for Fetch<T> {
+  fn drop(&mut self) {
+    if self.stops_when_dropped {
+      self.task.abort();
+    }
   }
 }
 
@@ -109,9 +156,22 @@ pub struct Platform {
 }
 
 #[derive(Debug, Clone)]
+pub struct AppHistory {
+  pub apps: Vec<AppUsage>,
+  /// `None` when no GPU use has been recorded yet.
+  pub gpu_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Cooling {
   pub verdict: CoolingVerdict,
-  pub days: Vec<CoolingDay>,
+  /// Days were recorded, but none with a CPU temperature.
+  pub has_no_temperature: bool,
+  pub bands: CoolingBandComparison,
+  /// What else changed while idle.
+  pub covariates: CoolingCovariateComparison,
+  /// What each of the changes did.
+  pub comparisons: Vec<HardwareChangeComparison>,
   pub changes: HardwareChanges,
 }
 
@@ -123,12 +183,14 @@ pub struct StorageHealth {
 
 pub enum Source {
   Machine(machine::Machine),
-  Demo,
+  /// With whether PawnIO was "installed" since the start.
+  Demo(Arc<AtomicBool>),
 }
 
 pub struct Backend {
   runtime: Handle,
   source: Source,
+  analytics: Analytics,
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
@@ -146,8 +208,8 @@ macro_rules! fetch {
     #[cfg(test)]
     $self.reads.lock().unwrap().push(stringify!($read));
     match &$self.source {
-      Source::Machine($machine) => Fetch($self.runtime.spawn($read)),
-      Source::Demo => Fetch($self.runtime.spawn(async move { Ok($demo) })),
+      Source::Machine($machine) => Fetch::new($self.runtime.spawn($read)),
+      Source::Demo(_) => Fetch::new($self.runtime.spawn(async move { Ok($demo) })),
     }
   }};
 }
@@ -160,7 +222,8 @@ impl Backend {
     runtime.spawn(demo::publish(bus));
     let backend = Self {
       runtime,
-      source: Source::Demo,
+      source: Source::Demo(Arc::default()),
+      analytics: Analytics::demo(),
       #[cfg(test)]
       reads: Default::default(),
     };
@@ -175,10 +238,20 @@ impl Backend {
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
-    let machine = machine::Machine::start(runtime.clone(), bus, directory, settings);
+    let machine =
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+    let analytics = Analytics::start(
+      settings.file(),
+      settings.values(),
+      machine.history_store(),
+      machine.has_archive(),
+      &bus,
+      &runtime,
+    );
     let backend = Self {
       runtime,
       source: Source::Machine(machine),
+      analytics,
       #[cfg(test)]
       reads: Default::default(),
     };
@@ -190,29 +263,51 @@ impl Backend {
   }
 
   pub fn is_demo(&self) -> bool {
-    matches!(self.source, Source::Demo)
+    matches!(self.source, Source::Demo(_))
   }
 
   /// `false` when the history database could not be opened.
   pub fn has_archive(&self) -> bool {
     match &self.source {
       Source::Machine(machine) => machine.has_archive(),
-      Source::Demo => true,
+      Source::Demo(_) => true,
     }
   }
 
   /// Record what the settings ask for, from now on.
-  pub fn follow(&self, settings: &CoreSettings) {
+  pub fn follow(&self, values: &Values) {
     if let Source::Machine(machine) = &self.source {
-      machine.follow(settings);
+      machine.follow(&values.core);
     }
+    self.analytics.follow(values);
+  }
+
+  pub fn analytics(&self) -> &Analytics {
+    &self.analytics
+  }
+
+  pub fn decide_on_analytics(&self, decision: ProductAnalyticsDecision) -> Fetch<()> {
+    Fetch::new(self.analytics.decide(decision, &self.runtime))
+  }
+
+  /// Counts one use, if the user agreed to that.
+  pub fn record(&self, event: ProductEvent) {
+    self.analytics.service.record(event);
   }
 
   /// The room temperature sensors in range.
   pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
     match &self.source {
       Source::Machine(machine) => machine.room_sensors(),
-      Source::Demo => demo::room_sensors(),
+      Source::Demo(_) => demo::room_sensors(),
+    }
+  }
+
+  /// What the compatibility report knows beside the readings.
+  pub fn report_evidence(&self) -> Evidence {
+    match &self.source {
+      Source::Machine(machine) => machine.report_evidence(),
+      Source::Demo(_) => Evidence::default(),
     }
   }
 
@@ -234,9 +329,37 @@ impl Backend {
     fetch!(self, |machine| machine.remove_old_copy(), ())
   }
 
+  /// The sensor service and PawnIO.
+  pub fn sensors(&self) -> Fetch<Sensors> {
+    let is_installed = self.is_demo_installed();
+    fetch!(
+      self,
+      |_machine| sensors::read(),
+      demo::sensors(is_installed)
+    )
+  }
+
+  fn is_demo_installed(&self) -> bool {
+    matches!(&self.source, Source::Demo(done) if done.load(Ordering::Relaxed))
+  }
+
+  /// Windows asks the user first. Only after the user agreed to an installation.
+  pub fn set_up_pawnio(&self) -> Fetch<SetupEnd> {
+    let done = match &self.source {
+      Source::Machine(_) => Arc::default(),
+      Source::Demo(done) => Arc::clone(done),
+    };
+    fetch!(self, |_machine| sensors::set_up(), {
+      demo::set_up_pawnio().await;
+      done.store(true, Ordering::Relaxed);
+      SetupEnd::Installed
+    })
+  }
+
   /// Stop the workers in order and close the database. Blocks, so call it after
   /// the UI has gone.
   pub fn shutdown(&self) {
+    self.runtime.block_on(self.analytics.stop());
     if let Source::Machine(machine) = &self.source {
       machine.shutdown(&self.runtime);
     }
@@ -246,8 +369,17 @@ impl Backend {
     fetch!(self, |machine| machine.processes(), demo::processes())
   }
 
+  /// The memory in use, without the cost of listing the processes.
+  pub fn memory_bytes(&self) -> Fetch<MemoryBytes> {
+    fetch!(self, |machine| machine.memory_bytes(), demo::memory_bytes())
+  }
+
   pub fn cpu(&self) -> Fetch<Cpu> {
-    fetch!(self, |machine| machine.cpu(), demo::cpu())
+    fetch!(
+      self,
+      |machine| machine::cpu(machine.history_store()),
+      demo::cpu()
+    )
   }
 
   pub fn cpu_temperatures(&self) -> Fetch<CpuTemperatures> {
@@ -308,16 +440,59 @@ impl Backend {
       |machine| machine.history(range, gpu),
       demo::history(range, gpu.as_deref())
     )
+    .stop_when_dropped()
+  }
+
+  pub fn apps(&self, range: Range) -> Fetch<AppHistory> {
+    fetch!(self, |machine| machine.apps(range), demo::apps(range)).stop_when_dropped()
+  }
+
+  /// The processes of one app, the largest use first.
+  pub fn app_processes(&self, name: String, range: Range) -> Fetch<Vec<AppProcessUsage>> {
+    fetch!(
+      self,
+      |machine| machine.app_processes(name, range),
+      demo::app_processes(&name, range)
+    )
+    .stop_when_dropped()
+  }
+
+  /// When an app kept the CPU or GPU busy.
+  pub fn workload_periods(
+    &self,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+  ) -> Fetch<WorkloadPeriods> {
+    fetch!(
+      self,
+      |machine| machine.workload_periods(start, end),
+      demo::workload_periods(start, end)
+    )
+    .stop_when_dropped()
+  }
+
+  /// The icons of the apps that have one. The generated apps have none.
+  pub fn app_icons(&self, names: Vec<String>) -> Fetch<HashMap<String, IconPixels>> {
+    fetch!(self, |machine| machine.app_icons(names), HashMap::new())
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
     fetch!(self, |machine| machine.cooling(), demo::cooling())
+  }
+
+  pub fn cooling_timeline(&self, period: CoolingPeriod) -> Fetch<Timeline> {
+    fetch!(
+      self,
+      |machine| machine.cooling_timeline(period),
+      demo::cooling_timeline(period)
+    )
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tokio::{sync::oneshot, task::yield_now};
 
   #[test]
   fn forgotten_temperatures_are_still_listed_but_no_reading() {
@@ -348,5 +523,25 @@ mod tests {
       assert!(!temperatures.has_reading());
       assert_eq!([temperatures.cores.len(), temperatures.ccds.len()], [2, 1]);
     }
+  }
+
+  /// Whether a read that waits is still there after its `Fetch` was dropped.
+  async fn survives(prepare: fn(Fetch<()>) -> Fetch<()>) -> bool {
+    let (sender, receiver) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+      let _ = receiver.await;
+      Ok(())
+    });
+    drop(prepare(Fetch::new(task)));
+    for _ in 0..8 {
+      yield_now().await;
+    }
+    !sender.is_closed()
+  }
+
+  #[tokio::test]
+  async fn only_a_read_that_may_stop_ends_with_its_fetch() {
+    assert!(survives(|fetch| fetch).await);
+    assert!(!survives(Fetch::stop_when_dropped).await);
   }
 }

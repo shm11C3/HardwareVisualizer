@@ -1,0 +1,481 @@
+//! The database side of [`crate::backup`].
+//!
+//! A restore commits with one rename. The restored file takes over the origin the
+//! live database records, so the authority marker describes it without being
+//! rewritten, and an interruption leaves either the old or the restored history
+//! under the live name.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use duckdb::{AccessMode, Connection, params};
+use hardviz_core::log_warn;
+use tempfile::TempDir;
+
+use super::NativeDatabaseError;
+use super::cell::quote_identifier;
+use super::compatibility::{require_storage_version_column, verify_storage_version};
+use super::finalize::{
+  NATIVE_METADATA_TABLE, SELECTED, create_work_database, open_database,
+  open_database_with_storage_version, open_database_with_storage_version_under,
+  require_no_wal,
+};
+use super::publish::publish_without_replacing;
+use super::runtime::{NativeCancellation, NativeDatabase, OpenClaim, runtime_work};
+use super::selection::{read_metadata_row, selection_spill, sync_directory, sync_file};
+use super::stored_text::datetime;
+use super::upgrade::apply_upgrade;
+use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod};
+use crate::database::native_schema::get_native_schema;
+
+const BACKUP_TABLE: &str = "__hv_backup";
+/// The name of the copy while it is attached to the live instance.
+const COPY: &str = "__hv_backup_copy";
+
+/// A finished backup in a folder that is removed with this value.
+pub(crate) struct Snapshot {
+  _folder: TempDir,
+  path: PathBuf,
+}
+
+impl Snapshot {
+  pub(crate) fn path(&self) -> &Path {
+    &self.path
+  }
+}
+
+/// What the live database records about where it came from. The authority marker
+/// has to agree with it.
+pub(crate) struct Origin {
+  source_schema_sha256: String,
+  source_rows: i64,
+}
+
+/// A checked copy of a backup, ready to take the place of the live database.
+pub(crate) struct StagedRestore {
+  folder: TempDir,
+  path: PathBuf,
+  contents: BackupContents,
+}
+
+impl StagedRestore {
+  pub(crate) fn contents(&self) -> &BackupContents {
+    &self.contents
+  }
+}
+
+/// Copy the database and `label` into a new file, as of one moment.
+///
+/// This holds the read lane, so writes continue and the screens wait. The spill
+/// directory is the one place the instance may still write to
+/// ([`super::configure_spill`]). Dropping the future stops the copy.
+pub(crate) async fn snapshot(
+  database: &NativeDatabase,
+  label: BackupLabel,
+) -> Result<Snapshot, NativeDatabaseError> {
+  let cancellation = CancelOnDrop(NativeCancellation::new());
+  database
+    .request_read(cancellation.0.clone(), move |context| {
+      let connection = context.connection();
+      let spill: String = connection
+        .query_row("SELECT current_setting('temp_directory')", [], |row| {
+          row.get(0)
+        })
+        .map_err(|error| {
+          NativeDatabaseError::duckdb("find the spill directory", error)
+        })?;
+      let folder = tempfile::Builder::new()
+        .prefix("backup-")
+        .tempdir_in(spill)
+        .map_err(worker("create the backup work directory"))?;
+      let path = folder.path().join("backup.duckdb");
+      let copied = copy_into(connection, &path, &label);
+      let detached = connection
+        .execute_batch(&format!("DETACH DATABASE IF EXISTS {COPY}"))
+        .map_err(|error| NativeDatabaseError::duckdb("close the backup copy", error));
+      copied.and(detached)?;
+      require_no_wal(&path)?;
+      Ok(Snapshot {
+        _folder: folder,
+        path,
+      })
+    })
+    .await
+}
+
+/// Does nothing once the request has finished.
+struct CancelOnDrop(NativeCancellation);
+
+impl Drop for CancelOnDrop {
+  fn drop(&mut self) {
+    self.0.cancel();
+  }
+}
+
+fn copy_into(
+  connection: &Connection,
+  path: &Path,
+  label: &BackupLabel,
+) -> Result<(), NativeDatabaseError> {
+  let live: String = connection
+    .query_row("SELECT current_database()", [], |row| row.get(0))
+    .map_err(|error| NativeDatabaseError::duckdb("name the live database", error))?;
+  let path = path.to_str().ok_or_else(|| NativeDatabaseError::Worker {
+    message: format!("backup path is not valid UTF-8: {}", path.display()),
+  })?;
+  connection
+    .execute_batch(&format!(
+      "ATTACH '{}' AS {COPY}; COPY FROM DATABASE {} TO {COPY};",
+      path.replace('\'', "''"),
+      quote_identifier(&live)
+    ))
+    .map_err(|error| NativeDatabaseError::duckdb("copy the database", error))?;
+  write_label(connection, &format!("{COPY}.{BACKUP_TABLE}"), label)?;
+  connection
+    .execute_batch(&format!("CHECKPOINT {COPY}"))
+    .map_err(|error| NativeDatabaseError::duckdb("checkpoint the backup copy", error))
+}
+
+/// `OR REPLACE`, because a restore that stopped halfway leaves a label in the live
+/// database, where nothing reads it.
+fn write_label(
+  connection: &Connection,
+  table: &str,
+  label: &BackupLabel,
+) -> Result<(), NativeDatabaseError> {
+  let settings = serde_json::to_string(&label.settings)
+    .map_err(worker("encode the settings of a backup"))?;
+  connection
+    .execute_batch(&format!(
+      "CREATE OR REPLACE TABLE {table} (app_version VARCHAR NOT NULL, \
+       created_at VARCHAR NOT NULL, settings VARCHAR NOT NULL)"
+    ))
+    .and_then(|()| {
+      connection.execute(
+        &format!("INSERT INTO {table} VALUES (?, ?, ?)"),
+        params![label.app_version, label.created_at.to_rfc3339(), settings],
+      )
+    })
+    .map(|_| ())
+    .map_err(|error| NativeDatabaseError::duckdb("label a backup", error))
+}
+
+/// Claim `path`, which fails while this process has it open as a database.
+pub(crate) fn claim_if_present(
+  path: &Path,
+) -> Result<Option<OpenClaim>, NativeDatabaseError> {
+  if path.exists() {
+    OpenClaim::acquire(path).map(Some)
+  } else {
+    Ok(None)
+  }
+}
+
+pub(crate) fn read(backup: &Path) -> Result<BackupContents, BackupError> {
+  // Not from an open file: see `copy_file`.
+  let bytes = fs::metadata(backup)?.len();
+  let spill = selection_spill().map_err(BackupError::Unreadable)?;
+  let connection = open_database(backup, AccessMode::ReadOnly, spill.path())
+    .map_err(BackupError::Unreadable)?;
+  read_contents(&connection, bytes)
+}
+
+/// The label is read first: it is what tells a newer backup from a file this app
+/// cannot use.
+fn read_contents(
+  connection: &Connection,
+  bytes: u64,
+) -> Result<BackupContents, BackupError> {
+  let label = read_label(connection).map_err(BackupError::Unreadable)?;
+  let schema = get_native_schema();
+  let version = schema_version(connection).map_err(BackupError::Unreadable)?;
+  if version > schema.version {
+    return Err(BackupError::NewerVersion {
+      app_version: label.app_version,
+    });
+  }
+  let recorded = recorded(connection).map_err(BackupError::Unreadable)?;
+  Ok(BackupContents {
+    label,
+    bytes,
+    recorded,
+  })
+}
+
+fn read_label(connection: &Connection) -> Result<BackupLabel, NativeDatabaseError> {
+  let (app_version, created_at, settings) = connection
+    .query_row(
+      &format!("SELECT app_version, created_at, settings FROM {BACKUP_TABLE}"),
+      [],
+      |row| {
+        Ok((
+          row.get(0)?,
+          row.get::<_, String>(1)?,
+          row.get::<_, String>(2)?,
+        ))
+      },
+    )
+    .map_err(|error| NativeDatabaseError::duckdb("read the label of a backup", error))?;
+  Ok(BackupLabel {
+    app_version,
+    created_at: datetime(BACKUP_TABLE, "created_at", &created_at)?,
+    settings: serde_json::from_str(&settings)
+      .map_err(worker("decode the settings of a backup"))?,
+  })
+}
+
+/// Refuses what no backup of this app looks like.
+fn schema_version(connection: &Connection) -> Result<u32, NativeDatabaseError> {
+  require_storage_version_column(connection, NATIVE_METADATA_TABLE)?;
+  let (state, version, storage_version, ..) = read_metadata_row(connection)?;
+  verify_storage_version(connection, &storage_version)?;
+  if state != SELECTED {
+    return Err(NativeDatabaseError::UnexpectedState {
+      operation: "restored",
+      state,
+      expected: SELECTED,
+    });
+  }
+  u32::try_from(version).map_err(worker("read the schema version of a backup"))
+}
+
+fn recorded(
+  connection: &Connection,
+) -> Result<Option<RecordedPeriod>, NativeDatabaseError> {
+  let (first, last): (Option<String>, Option<String>) = connection
+    .query_row(
+      "SELECT MIN(timestamp), MAX(timestamp) FROM DATA_ARCHIVE",
+      [],
+      |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .map_err(|error| NativeDatabaseError::duckdb("read the period of a backup", error))?;
+  let at = |stamp: String| datetime("DATA_ARCHIVE", "timestamp", &stamp);
+  first
+    .zip(last)
+    .map(|(first, last)| {
+      Ok(RecordedPeriod {
+        first: at(first)?,
+        last: at(last)?,
+      })
+    })
+    .transpose()
+}
+
+/// Read where the live database came from, for [`stage`].
+pub(crate) async fn origin(
+  database: &NativeDatabase,
+) -> Result<Origin, NativeDatabaseError> {
+  database
+    .request_read(NativeCancellation::new(), |context| {
+      let (_, _, _, source_schema_sha256, source_rows, _) =
+        read_metadata_row(context.connection())?;
+      Ok(Origin {
+        source_schema_sha256,
+        source_rows,
+      })
+    })
+    .await
+}
+
+/// Copy `backup` beside `live`, bring it to the current schema and read all of it,
+/// so that a damaged backup is found before anything is replaced.
+///
+/// The copy is in the live database's spill scope, which its owner clears when it
+/// next opens the file, so an interrupted restore leaves nothing behind.
+pub(crate) fn stage(
+  backup: &Path,
+  live: &Path,
+  origin: &Origin,
+) -> Result<StagedRestore, BackupError> {
+  let folder = runtime_work(live).map_err(|error| BackupError::Database(error.into()))?;
+  let path = folder.path().join("restore.duckdb");
+  let bytes = copy_file(backup, &path)?;
+
+  let contents = {
+    let connection =
+      open_database_with_storage_version(&path, AccessMode::ReadWrite, folder.path())
+        .map_err(BackupError::Unreadable)?;
+    let contents = read_contents(&connection, bytes)?;
+    adopt(&connection, origin, folder.path()).map_err(BackupError::Unreadable)?;
+    contents
+  };
+  require_no_wal(&path)
+    .and_then(|()| sync_file(&path))
+    .map_err(BackupError::Unreadable)?;
+  Ok(StagedRestore {
+    folder,
+    path,
+    contents,
+  })
+}
+
+/// The claim refuses the live database before it is opened here: on Linux and macOS,
+/// closing any handle to a file drops DuckDB's lock on it for the whole process.
+fn copy_file(backup: &Path, to: &Path) -> Result<u64, BackupError> {
+  // A missing file is not an unusable backup.
+  fs::metadata(backup)?;
+  let _claim = OpenClaim::acquire(backup).map_err(BackupError::Unreadable)?;
+  // Not `fs::copy`, which would also copy a read-only attribute.
+  Ok(io::copy(
+    &mut File::open(backup)?,
+    &mut File::create_new(to)?,
+  )?)
+}
+
+fn adopt(
+  connection: &Connection,
+  origin: &Origin,
+  folder: &Path,
+) -> Result<(), NativeDatabaseError> {
+  let schema = get_native_schema();
+  let from = schema_version(connection)?;
+  let steps =
+    schema
+      .upgrade_path(from)
+      .ok_or_else(|| NativeDatabaseError::IncompatibleSchema {
+        expected: schema.version,
+        actual: from,
+      })?;
+  connection
+    .execute_batch(&format!("BEGIN TRANSACTION; DROP TABLE {BACKUP_TABLE}"))
+    .map_err(|error| NativeDatabaseError::duckdb("begin to adopt a backup", error))?;
+  apply_upgrade(connection, &schema, steps)?;
+  connection
+    .execute(
+      &format!(
+        "UPDATE {NATIVE_METADATA_TABLE} SET source_schema_sha256 = ?, source_rows = ?"
+      ),
+      params![origin.source_schema_sha256, origin.source_rows],
+    )
+    .and_then(|_| connection.execute_batch("COMMIT; CHECKPOINT"))
+    .map_err(|error| NativeDatabaseError::duckdb("adopt a backup", error))?;
+
+  let reference = create_work_database(&folder.join("schema.duckdb"), folder)?;
+  schema.create_all(&reference)?;
+  let columns = columns(connection)?;
+  for expected in self::columns(&reference)? {
+    if !columns.contains(&expected) {
+      let (table, column, data_type, _) = expected;
+      return Err(NativeDatabaseError::SchemaMismatch {
+        table,
+        detail: format!("the backup has no matching column {column} {data_type}"),
+      });
+    }
+  }
+  for table in schema.tables.iter().chain(schema.native_only_tables) {
+    read_every_value(connection, table)?;
+  }
+  Ok(())
+}
+
+/// Table, column, type and whether it may be NULL.
+fn columns(
+  connection: &Connection,
+) -> Result<Vec<(String, String, String, bool)>, NativeDatabaseError> {
+  let read = || {
+    connection
+      .prepare(
+        "SELECT table_name, column_name, data_type, is_nullable FROM duckdb_columns() \
+         WHERE database_name = current_database() AND NOT internal",
+      )?
+      .query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+      })?
+      .collect::<Result<Vec<_>, _>>()
+  };
+  read().map_err(|error| NativeDatabaseError::duckdb("read the columns", error))
+}
+
+/// DuckDB verifies the checksum of a block when it reads it, and a count alone is
+/// answered from the statistics.
+fn read_every_value(
+  connection: &Connection,
+  table: &str,
+) -> Result<(), NativeDatabaseError> {
+  connection
+    .query_row(
+      &format!(
+        "SELECT CAST(bit_xor(hash(r)) AS VARCHAR) FROM {} AS r",
+        quote_identifier(table)
+      ),
+      [],
+      |row| row.get::<_, Option<String>>(0),
+    )
+    .map(|_| ())
+    .map_err(|error| NativeDatabaseError::duckdb("read all of a backup", error))
+}
+
+/// Put `staged` in the place of `live` and keep `live` beside it as a backup with
+/// `label`. The caller has closed the live database and lets nobody open it.
+pub(crate) fn exchange(
+  staged: StagedRestore,
+  live: &Path,
+  label: &BackupLabel,
+) -> Result<PathBuf, NativeDatabaseError> {
+  let claim = OpenClaim::acquire(live)?;
+  {
+    let connection = open_database_with_storage_version_under(
+      &claim,
+      live,
+      AccessMode::ReadWrite,
+      staged.folder.path(),
+    )?;
+    write_label(&connection, BACKUP_TABLE, label)?;
+    connection.execute_batch("CHECKPOINT").map_err(|error| {
+      NativeDatabaseError::duckdb("checkpoint the replaced database", error)
+    })?;
+  }
+  // A log left beside the live name would be applied to the restored file.
+  require_no_wal(live)?;
+  sync_file(live)?;
+
+  let previous = previous_path(live, label.created_at)?;
+  publish_without_replacing(live, &previous)
+    .map_err(worker("keep the replaced database"))?;
+  if let Err(error) = fs::rename(&staged.path, live) {
+    // Where hard links work it is a second name of the live file, not a copy.
+    if let Err(error) = fs::remove_file(&previous) {
+      log_warn!(
+        "could not remove the backup of a restore that failed",
+        "native_database::backup::exchange",
+        Some(format!("{}: {error}", previous.display()))
+      );
+    }
+    return Err(worker("replace the database")(error));
+  }
+  if let Some(folder) = live.parent()
+    && let Err(error) = sync_directory(folder)
+  {
+    // The exchange itself is done, and both files are complete.
+    log_warn!(
+      "could not sync the folder after a restore",
+      "native_database::backup::exchange",
+      Some(error.to_string())
+    );
+  }
+  Ok(previous)
+}
+
+fn previous_path(live: &Path, at: DateTime<Utc>) -> Result<PathBuf, NativeDatabaseError> {
+  let mut name = live
+    .file_stem()
+    .ok_or_else(|| NativeDatabaseError::Unavailable {
+      path: live.to_owned(),
+    })?
+    .to_owned();
+  name.push(format!(
+    "-before-restore-{}.duckdb",
+    at.format("%Y%m%dT%H%M%S%3fZ")
+  ));
+  Ok(live.with_file_name(name))
+}
+
+fn worker<E: std::fmt::Display>(
+  context: &'static str,
+) -> impl FnOnce(E) -> NativeDatabaseError {
+  move |error| NativeDatabaseError::Worker {
+    message: format!("failed to {context}: {error}"),
+  }
+}

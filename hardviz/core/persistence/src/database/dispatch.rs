@@ -152,6 +152,7 @@ pub enum DispatchError {
 
 #[cfg(feature = "duckdb-archive")]
 mod boundary {
+  use std::path::Path;
   use std::sync::{Arc, OnceLock};
 
   use tokio::sync::RwLock;
@@ -448,6 +449,56 @@ mod boundary {
       close_or_refuse(&mut guard, database).await?;
     }
     Ok(())
+  }
+
+  /// The path of the native database this boundary owns.
+  pub(super) fn native_path() -> &'static Path {
+    &config().paths.native_database
+  }
+
+  /// Close the live native owner, let `exchange` replace its file, and open what
+  /// is there afterwards, also when `exchange` failed.
+  ///
+  /// Detached like [`reobserve_authority`], so dropping the caller cannot leave
+  /// the boundary without an owner. Consumers wait for the lock meanwhile.
+  pub(super) async fn exchange_native<T: Send + 'static>(
+    exchange: impl FnOnce(&Path) -> Result<T, NativeDatabaseError> + Send + 'static,
+  ) -> Result<T, DispatchError> {
+    let active = active();
+    tokio::spawn(async move {
+      let mut guard = active.write().await;
+      if let Backend::Sqlite = backend_from_active(&guard)? {
+        return Err(DispatchError::NativeUnavailable {
+          reason: "the native database is no longer selected".to_owned(),
+        });
+      }
+      let reason = "the history is being replaced".to_owned();
+      if let Active::Native(database) =
+        std::mem::replace(&mut *guard, Active::Unavailable(reason))
+      {
+        close_or_refuse(&mut guard, database).await?;
+      }
+      let exchanged = tokio::task::spawn_blocking(|| exchange(native_path()))
+        .await
+        .unwrap_or_else(|error| {
+          Err(NativeDatabaseError::Worker {
+            message: error.to_string(),
+          })
+        });
+      let reopened =
+        reobserve_authority_locked(&mut guard, config(), Expectation::Selected).await;
+      let exchanged = exchanged?;
+      match reopened? {
+        AuthorityState::NativeSelected => Ok(exchanged),
+        state => Err(DispatchError::NativeUnavailable {
+          reason: format!("the replaced database is not usable: {state:?}"),
+        }),
+      }
+    })
+    .await
+    .map_err(|error| DispatchError::NativeUnavailable {
+      reason: format!("the native database exchange task failed: {error}"),
+    })?
   }
 
   /// Guards every dispatch-routed write that is not one of the producers
@@ -1466,6 +1517,48 @@ pub(crate) mod archive_export {
         match never {}
       }
     }
+  }
+}
+
+/// Backup and restore of the whole native database (#3314). There is none to back
+/// up while SQLite answers.
+#[cfg(feature = "duckdb-archive")]
+pub(crate) mod backup {
+  use std::path::PathBuf;
+
+  use super::super::native_database::backup::{self, Origin, Snapshot, StagedRestore};
+  use super::{DispatchError, NativeOnly, boundary, native_only_backend};
+  use crate::backup::BackupLabel;
+
+  pub(crate) async fn snapshot(
+    label: BackupLabel,
+  ) -> Result<NativeOnly<Snapshot>, DispatchError> {
+    Ok(match native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
+      NativeOnly::Available(database) => {
+        NativeOnly::Available(backup::snapshot(&database, label).await?)
+      }
+    })
+  }
+
+  /// The path of the live database and what it records about its origin.
+  pub(crate) async fn live_origin() -> Result<NativeOnly<(PathBuf, Origin)>, DispatchError>
+  {
+    Ok(match native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
+      NativeOnly::Available(database) => NativeOnly::Available((
+        boundary::native_path().to_owned(),
+        backup::origin(&database).await?,
+      )),
+    })
+  }
+
+  /// Replace the live database and return where the replaced one is kept.
+  pub(crate) async fn exchange(
+    staged: StagedRestore,
+    label: BackupLabel,
+  ) -> Result<PathBuf, DispatchError> {
+    boundary::exchange_native(move |live| backup::exchange(staged, live, &label)).await
   }
 }
 

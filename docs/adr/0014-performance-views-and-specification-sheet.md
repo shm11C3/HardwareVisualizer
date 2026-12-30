@@ -181,6 +181,77 @@ cannot be read. It does not say "no limit" in those cases, because the driver
 may be reporting one. Core still collects every reason, and the reasons stay
 live only. The clocks keep saying when they are unsupported.
 
+## Revision: a Panels menu replaces the edit mode in v2.0.0
+
+Reason: v2.0.0 rebuilds this screen with GPUI
+([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)). In 1.x, showing or
+moving a panel takes entering a mode, and the number on its button does not say
+what is new. This revision applies to v2.0.0 only; 1.x keeps the decisions above.
+
+Decision:
+
+- A Panels menu lists every panel with a checkbox, and with buttons that move it up
+  or down. It also restores the default layout. There is no edit mode and no strip
+  of hidden panels.
+- A panel is moved at any time by dragging its heading onto another panel, whose
+  place it takes. The buttons in the menu do the same with the keyboard.
+- The width of the window decides between one and two columns. The stored column
+  count is not used, and a single column in a wide window goes away.
+- One Sensors panel replaces Motherboard Sensors, Cooling and Power Devices and the
+  core temperatures below Per-core Usage. Its groups are folded one by one, and a
+  folded group is not read. One Power panel shows the current watts and the graph
+  together.
+- A new installation shows every panel. A panel that an update adds arrives hidden
+  and is marked as new in the menu, and the button carries a mark until the menu has
+  been opened.
+- The order and the hidden panels of 1.x carry over. The Sensors panel takes the
+  place of the first of its three sources that was on screen, and the groups of the
+  others start folded, so that nothing is read that the user had hidden. v2.0.0
+  saves its own layout beside the one of 1.x and never changes that one.
+
+A hidden panel still costs nothing: it is not drawn, and what only it shows is not
+read. The exception is the amount of memory in use, which the RAM card shows. It is
+read without the process list while the Live Process Table is hidden.
+
+## Revision: Monitor shows the values and holds its options in v2.0.0
+
+Reason: Monitor is read from a distance, but in 1.x it showed the numbers only in a
+tooltip, and its options were spread over the graph settings, where some worked only
+together with others.
+
+Decision:
+
+- The current usage of CPU, RAM and GPU is always above the graph in large type, with
+  the temperature, the watts and the memory in use beside it. The axes are always
+  drawn. There is no Monitor without numbers.
+- The large numbers are the legend: a click on one hides or shows its line. While the
+  pointer is on the graph, they stay at the current values, and the values of that
+  second are below the graph.
+- One graph or one for each line, the power graph and the margin are changed in
+  Monitor. The margin no longer depends on the setting that fits graphs to the window,
+  because they always fit.
+- A window that is too small for the cards shows the readings only in Panels. Monitor
+  keeps its numbers and its graph there, and leaves out its options.
+- The keys of 1.x are kept: `performanceLayoutPreset`, `performanceMonitorPowerMode`
+  and `graphMarginPx`.
+
+## Revision: a mini monitor replaces Compact in v2.0.0
+
+Reason: Compact was useful only in a small window, so the user had to choose the view,
+expand it and make the window smaller, and undo all of it afterwards.
+
+Decision:
+
+- A button on Performance opens the mini monitor: a window with only the readings of
+  CPU, RAM and GPU, which remembers its own size and place. The usual window closes
+  meanwhile and returns where it was, with the button in the mini monitor, Escape or a
+  shortcut to another screen.
+- It is open again after a restart, as the expanded Compact of 1.x was, under the same
+  key `performanceCompactExpanded`. A stored Compact view that was not expanded opens
+  Panels.
+- The usual window still shows the same readings when it is made too small for the
+  cards. It has no button there, because making it larger is enough.
+
 ## Consequences
 
 ### Positive

@@ -1,19 +1,26 @@
 //! The settings that change something the app shows or records.
 
 mod about;
+mod analytics;
 mod background;
 mod graphs;
 mod license;
 mod old_copy;
+mod percent_slider;
+mod report;
 mod retention;
 mod room_sensor;
+mod sensors;
+mod transparency;
 
 use gpui::{
-  Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
-  IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, AnyView, App, ClickEvent, Context, DismissEvent, Div, DragMoveEvent, Entity,
+  EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement, Render, Role,
+  ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
+use gpui_base::ScrollBounce;
 use gpui_component::{
-  Disableable, Sizable,
+  Disableable, InteractiveElementExt, Sizable,
   button::{Button, ButtonVariants},
   checkbox::Checkbox,
   menu::{DropdownMenu, PopupMenuItem},
@@ -25,14 +32,19 @@ use background::BackgroundSettings;
 use graphs::GraphSettings;
 use license::LicensePage;
 use old_copy::OldCopySetting;
+use percent_slider::percent;
+use report::ReportPage;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
+use sensors::{ReportWanted, SensorSettings};
+use transparency::TransparencySettings;
 
 use crate::{
   autostart,
   backend::Backend,
   burn_in::Strength,
   i18n::{Language, Text, message, t},
+  live::{Inventory, Live},
   settings::{Settings, TemperatureUnit, ThemeChoice, Values},
   theme::Palette,
   tray::{
@@ -41,8 +53,10 @@ use crate::{
   },
   ui::{
     icon::{Icon, icon},
+    panel::Dragged,
     parts::{note, screen_title, segmented},
   },
+  view_state::ViewState,
 };
 
 pub struct SettingsView {
@@ -64,15 +78,29 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  sensors: Entity<SensorSettings>,
   background: Entity<BackgroundSettings>,
+  transparency: Entity<TransparencySettings>,
   graphs: Entity<GraphSettings>,
   /// Shown in place of the settings.
-  license: Option<Entity<LicensePage>>,
+  page: Option<AnyView>,
+  scroll: ScrollHandle,
+  /// On the section about sensors when another screen leads there.
+  sensors_focus: FocusHandle,
+  /// Until the next drawing, which knows where the section is.
+  scrolls_to_sensors: bool,
+  live: Entity<Live>,
+  inventory: Entity<Inventory>,
   is_visible: bool,
 }
 
 impl SettingsView {
-  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(
+    live: Entity<Live>,
+    inventory: Entity<Inventory>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
     Self::check_tray(cx);
     // Both can be changed in the system in the meantime.
@@ -81,6 +109,11 @@ impl SettingsView {
         Self::check_tray(cx);
         view.read_autostart(cx);
       }
+    })
+    .detach();
+    let sensors = cx.new(|cx| SensorSettings::new(live.clone(), cx));
+    cx.subscribe(&sensors, |view, _, _: &ReportWanted, cx| {
+      view.show_report(cx)
     })
     .detach();
     let mut view = Self {
@@ -96,9 +129,16 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      sensors,
       background: cx.new(BackgroundSettings::new),
+      transparency: cx.new(TransparencySettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
-      license: None,
+      page: None,
+      scroll: ScrollHandle::new(),
+      sensors_focus: cx.focus_handle(),
+      scrolls_to_sensors: false,
+      live,
+      inventory,
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -112,10 +152,12 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
+      self.sensors.update(cx, |view, cx| view.check(cx));
       crate::pictures::list(cx);
     } else {
       // The slider does not notice a release while it is not shown.
       crate::pictures::preview_opacity(None, cx);
+      crate::transparency::preview(None, cx);
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
@@ -125,17 +167,38 @@ impl SettingsView {
   /// Settings opens on its own page again, but only after another screen was
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
-    self.license = None;
+    self.page = None;
+  }
+
+  /// Goes to where the sensor service and PawnIO are set up.
+  pub fn show_sensors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.page = None;
+    self.scrolls_to_sensors = true;
+    self.sensors_focus.focus(window, cx);
+    cx.notify();
   }
 
   fn show_license(&mut self, cx: &mut Context<Self>) {
     let page = cx.new(LicensePage::new);
+    self.show_page(page, cx);
+  }
+
+  fn show_report(&mut self, cx: &mut Context<Self>) {
+    let page = ReportPage::new(&self.live, &self.inventory, cx);
+    let page = cx.new(|_| page);
+    self.show_page(page, cx);
+  }
+
+  fn show_page<P>(&mut self, page: Entity<P>, cx: &mut Context<Self>)
+  where
+    P: Render + EventEmitter<DismissEvent>,
+  {
     cx.subscribe(&page, |view, _, _: &DismissEvent, cx| {
-      view.license = None;
+      view.page = None;
       cx.notify();
     })
     .detach();
-    self.license = Some(page);
+    self.page = Some(page.into());
     cx.notify();
   }
 
@@ -230,7 +293,7 @@ impl SettingsView {
             .cursor_grab()
             .hover(|style| style.bg(palette.muted))
             .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
-            .on_drag(metric, |metric, _, _, cx| cx.new(|_| Dragged(*metric))),
+            .on_drag(metric, move |_, _, _, cx| cx.new(|_| Dragged(name.into()))),
         )
         .child(step(
           "up",
@@ -350,6 +413,33 @@ fn section(title: Text, cx: &App) -> Div {
   )
 }
 
+/// The title of a page that covers the settings, and the way back.
+fn page_title(
+  title: Text,
+  back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+  cx: &App,
+) -> Div {
+  div()
+    .flex()
+    .items_center()
+    .gap_3()
+    .child(
+      Button::new("close-page")
+        .ghost()
+        .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
+        .tooltip(t(cx, Text::Back))
+        .accessibility_label(t(cx, Text::Back))
+        .on_click(back),
+    )
+    .child(
+      div()
+        .text_size(px(26.))
+        .line_height(px(34.))
+        .font_weight(FontWeight::BOLD)
+        .child(t(cx, title)),
+    )
+}
+
 fn burn_in_rows(values: &Values, cx: &App) -> Div {
   let strength = segmented(
     "burn-in-strength",
@@ -415,37 +505,13 @@ fn explained_row(
     .child(div().flex_none().child(control))
 }
 
-/// The reading under the pointer while it is dragged.
-struct Dragged(Metric);
-
-impl Render for Dragged {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let palette = Palette::get(cx);
-    div()
-      .flex()
-      .items_center()
-      .gap_2()
-      .h(px(28.))
-      .pl(px(6.))
-      .pr_3()
-      .rounded(px(8.))
-      .bg(palette.accent)
-      .text_color(palette.foreground)
-      .text_size(px(14.))
-      .shadow_md()
-      .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
-      .child(t(cx, self.0.label()))
-  }
-}
-
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    if let Some(license) = &self.license {
-      return license.clone().into_any_element();
+    if let Some(page) = &self.page {
+      return page.clone().into_any_element();
     }
     let settings = Settings::get(cx);
     let values = settings.values().clone();
-    let problem = settings.problem;
 
     let languages = std::iter::once(t(cx, Text::FollowSystem))
       .chain(Language::ALL.iter().map(|language| language.native_name()))
@@ -527,6 +593,14 @@ impl Render for SettingsView {
       Text::CloseToTrayUnavailable
     };
 
+    let gpu_source = Switch::new("gpu-usage-source")
+      .accessibility_label(t(cx, Text::ShowGpuUsageSource))
+      .checked(ViewState::get(cx).gpu_source)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        ViewState::update(cx, |state| state.gpu_source = enabled);
+      });
+
     let has_tray_widget = self.has_tray && values.tray_widget.enabled;
     let tray_widget = Switch::new("tray-widget")
       .accessibility_label(t(cx, Text::TrayWidget))
@@ -559,27 +633,25 @@ impl Render for SettingsView {
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
 
-    div()
+    if std::mem::take(&mut self.scrolls_to_sensors) {
+      // Below the title, General, Appearance and History.
+      self.scroll.scroll_to_top_of_item(4);
+    }
+    let settings = div()
+      .id("settings")
       .flex()
       .flex_col()
       .size_full()
       .px_8()
       .py_6()
+      .track_scroll(&self.scroll)
+      .overflow_y_scroll()
+      .lock_scroll_axis()
       .child(screen_title(Icon::Gear, Text::Settings, cx).flex_none())
-      .children(problem.map(|problem| {
-        note(t(cx, problem), cx)
-          .flex_none()
-          .mt_2()
-          .text_color(Palette::get(cx).danger)
-      }))
       .child(
         section(Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
-          .child(row(Text::ColorMode, None, theme, cx))
-          .child(self.background.clone())
           .child(row(Text::TemperatureUnit, None, unit, cx))
-          .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
-          .children(burn_in_rows)
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
           .children(autostart_problem)
           .children(self.elevation_row(cx))
@@ -597,9 +669,17 @@ impl Render for SettingsView {
           ))
           .children(tray_widget_rows),
       )
-      .child(section(Text::Graphs, cx).child(self.graphs.clone()))
       .child(
-        section(Text::Insights, cx)
+        section(Text::Appearance, cx)
+          .child(row(Text::ColorMode, None, theme, cx))
+          .child(self.background.clone())
+          .child(self.transparency.clone())
+          .child(self.graphs.clone())
+          .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
+          .children(burn_in_rows),
+      )
+      .child(
+        section(Text::History, cx)
           .child(row(
             Text::RecordHistory,
             Some(Text::RecordHistoryHint),
@@ -608,18 +688,42 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
-          .children(self.room_sensor.clone())
           .child(self.old_copy.clone()),
       )
+      .child(
+        section(Text::Sensors, cx)
+          .id("sensor-settings")
+          .debug_selector(|| "sensor-settings".to_owned())
+          .role(Role::Group)
+          .aria_label(t(cx, Text::Sensors))
+          .track_focus(&self.sensors_focus)
+          .child(self.sensors.clone())
+          .children(self.room_sensor.clone())
+          .child(row(
+            Text::ShowGpuUsageSource,
+            Some(Text::ShowGpuUsageSourceHint),
+            gpu_source,
+            cx,
+          )),
+      )
+      .child(section(Text::Privacy, cx).child(analytics::rows(cx)))
       .child(
         section(Text::About, cx)
           .child(about::facts(cx))
           .child(about::links(
             cx.listener(|view, _, _, cx| view.show_license(cx)),
+            cx.listener(|view, _, _, cx| view.show_report(cx)),
             cx,
           )),
-      )
-      .overflow_y_scrollbar()
+      );
+    div()
+      .relative()
+      .flex()
+      .flex_col()
+      .size_full()
+      .overflow_hidden()
+      .child(ScrollBounce::new("settings-bounce", &self.scroll, settings))
+      .vertical_scrollbar(&self.scroll)
       .into_any_element()
   }
 }

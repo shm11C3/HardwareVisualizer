@@ -29,7 +29,12 @@ fn polled(app: &mut Interface, steps: usize) -> Vec<&'static str> {
 /// Reading what nobody sees costs power for nothing.
 #[gpui::test]
 fn only_what_is_on_screen_is_read_again(cx: &mut TestAppContext) {
-  const LIVE: [&str; 3] = ["cooling_devices", "cpu_temperatures", "processes"];
+  const LIVE: [&str; 4] = [
+    "cooling_devices",
+    "cpu_temperatures",
+    "network",
+    "processes",
+  ];
   /// And a little more: the drives are read once a minute.
   const MINUTE: usize = 13;
   const NOTHING: [&str; 0] = [];
@@ -51,7 +56,7 @@ fn only_what_is_on_screen_is_read_again(cx: &mut TestAppContext) {
   );
   assert_eq!(polled(&mut app, MINUTE), NOTHING);
   app.press("secondary-3");
-  assert_eq!(polled(&mut app, MINUTE), ["gpu_names", "history"]);
+  assert_eq!(polled(&mut app, MINUTE), ["apps", "gpu_names", "history"]);
   app.activate("Tab", "Cooling");
   assert_eq!(polled(&mut app, MINUTE), NOTHING);
 

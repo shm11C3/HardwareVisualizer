@@ -6,12 +6,16 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use chrono::{Local, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
+  external_component_setup::{
+    ExternalComponentSetupStatus, ExternalComponentSetupSupport, ModuleFileCondition,
+    RuntimeInstallState, setup_plan,
+  },
   models::{
-    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorChannel,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalComponent, ExternalSensorChannel,
     ExternalSensorChannelRole, ExternalSensorDevice, ExternalSensorDeviceAvailability,
     ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration,
     ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
@@ -25,23 +29,45 @@ use hardviz_core::{
       StorageWarningLevel,
     },
   },
+  platform::traits::ElevationAvailability,
   providers::switchbot_meter::DiscoveredSensor,
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
   baseline_period::{BaselinePeriod, PeriodBaseline},
+  cooling_band_comparison::{
+    AmbientAdjustedBandComparison, BandComparability, BandComparison,
+    BandDeltaWindowSummary, BandWindowSummary, CoolingBandComparison,
+  },
+  cooling_baseline::EstablishedBaseline,
+  cooling_covariate_comparison::{
+    CoolingCovariateComparison, CovariateComparability, EstablishedCovariateComparison,
+    FactorComparison, FactorJudgement, FanCovariateComparison, LeastSquaresFit,
+  },
+  cooling_delta_baseline::DeltaBaselineState,
+  cooling_rollup::CpuLoadBand,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
+  hardware_change_comparison::{
+    ChangeAmbientReading, ChangeBandComparison, ChangeBandDeltaComparison,
+    ChangeBandMetricComparison, ChangeComparisonState, ChangeDeltaPerWatt,
+    ChangeFanComparison, ChangeFans, ChangePower, ChangeWindow, HardwareChangeComparison,
+    MetricWindowSummary,
+  },
+  process_usage::{AppProcessUsage, AppUsage, PeriodGpuUsage, PeriodUsage},
+  workload_period::{
+    GpuSummary, MetricSummary, SystemSummary, WorkloadPeriod, WorkloadPeriods,
+  },
 };
 
 use super::{
-  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
+  StorageHealth,
 };
 use crate::{
+  cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
-  history::{
-    Band, CoolingDay, GpuHistory, History, PowerHistory, ProcessHistoryRow, Range,
-  },
+  history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
 };
 
 const THREADS: usize = 16;
@@ -49,6 +75,32 @@ const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";
 const INTEGRATED_GPU_NAME: &str = "AMD Radeon Graphics";
 const GPU_MEMORY_GIB: f32 = 12.;
 const GIB: u64 = 1024 * 1024 * 1024;
+
+/// PawnIO is missing at first, so that its setup can be seen.
+pub fn sensors(is_installed: bool) -> Sensors {
+  let plan = setup_plan(ExternalComponent::Pawnio).expect("PawnIO has a setup");
+  let mut pawnio = ExternalComponentSetupStatus::unsupported_platform(plan);
+  pawnio.support = ExternalComponentSetupSupport::Supported;
+  if is_installed {
+    pawnio.runtime = RuntimeInstallState::Installed {
+      version: Some(pawnio.pinned_runtime_version.clone()),
+      install_location: None,
+    };
+    for file in &mut pawnio.module_files {
+      file.condition = ModuleFileCondition::Current;
+    }
+  }
+  Sensors {
+    has_service: true,
+    pawnio,
+    elevation: ElevationAvailability::Available,
+  }
+}
+
+/// As long as it takes to see that something happens.
+pub async fn set_up_pawnio() {
+  tokio::time::sleep(Duration::from_secs(3)).await;
+}
 
 pub fn room_sensors() -> Vec<DiscoveredSensor> {
   [("a4c138d1f27e", 23.8, 46.), ("d051fa0f2cd0", 25.2, 41.)]
@@ -345,11 +397,20 @@ const PROCESSES: [(&str, f32, Option<f32>, f32); 14] = [
   ("print-service.exe", 0., None, 12.),
 ];
 
+/// More processes of the same apps.
+const SIBLINGS: [(&str, f32, Option<f32>, f32); 4] = [
+  ("browser.exe", 0.05, Some(0.02), 640.),
+  ("browser.exe", 0.02, None, 210.),
+  ("code-editor.exe", 0.03, None, 380.),
+  ("chat.exe", 0.01, Some(0.), 180.),
+];
+
 pub fn processes() -> Processes {
   let time = Utc::now().timestamp();
   let now = moment(time);
   let list = PROCESSES
     .iter()
+    .chain(&SIBLINGS)
     .enumerate()
     .map(|(index, (name, cpu, gpu, memory))| {
       let jitter = 1. + 0.2 * wave((time % 1_000) as f32, index as f32);
@@ -364,10 +425,15 @@ pub fn processes() -> Processes {
     .collect();
   Processes {
     list,
-    memory: Some(MemoryBytes {
-      used: (now.memory / 100. * (32 * GIB) as f32) as u64,
-      total: 32 * GIB,
-    }),
+    memory: Some(memory_bytes()),
+  }
+}
+
+pub fn memory_bytes() -> MemoryBytes {
+  let now = moment(Utc::now().timestamp());
+  MemoryBytes {
+    used: (now.memory / 100. * (32 * GIB) as f32) as u64,
+    total: 32 * GIB,
   }
 }
 
@@ -604,9 +670,9 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       }
     }
   });
-  let minutes = (range.end - range.start).num_minutes();
   History {
     range,
+    read_at: Utc::now(),
     cpu: Ok(band(9., 100., |m| m.cpu)),
     memory: Ok(band(2., 100., |m| m.memory)),
     cpu_temperature: Ok(band(4., 95., |m| m.cpu_temperature)),
@@ -617,42 +683,482 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
       package: Ok(band(7., 162., |m| 28. + m.cpu * 1.2)),
     },
     gpu,
-    processes: Ok(
-      PROCESSES
-        .iter()
-        .enumerate()
-        .map(|(index, (name, cpu, gpu, memory))| ProcessHistoryRow {
-          pid: 1_204 + index as i64 * 772,
-          name: (*name).into(),
-          cpu: cpu * 48.,
-          gpu: gpu.map(|gpu| gpu * 61.),
-          memory_mib: *memory,
-          seconds: minutes * 60 * (14 - index as i64) / 20,
-        })
-        .collect(),
-    ),
     buckets,
+  }
+}
+
+pub fn apps(range: Range) -> AppHistory {
+  let recorded = (range.end - range.start).num_minutes() as f64 * 0.84;
+  let apps = PROCESSES
+    .iter()
+    .enumerate()
+    .map(|(index, (name, cpu, gpu, memory))| {
+      let minutes = recorded * (14 - index) as f64 / 14.;
+      let (cpu, memory) = (f64::from(cpu * 48.), f64::from(*memory));
+      AppUsage {
+        process_name: (*name).into(),
+        usage: usage(
+          range,
+          minutes,
+          cpu,
+          gpu.map(|gpu| f64::from(gpu * 61.)),
+          memory,
+        ),
+      }
+    })
+    .collect();
+  AppHistory {
+    apps,
+    gpu_since: Some(Utc::now() - chrono::Duration::days(120)),
+  }
+}
+
+pub fn app_processes(name: &str, range: Range) -> Vec<AppProcessUsage> {
+  let app = apps(range)
+    .apps
+    .into_iter()
+    .find(|app| app.process_name == name);
+  let Some(AppUsage { usage: app, .. }) = app else {
+    return Vec::new();
+  };
+  [0.6, 0.3, 0.1]
+    .into_iter()
+    .enumerate()
+    .map(|(index, share)| AppProcessUsage {
+      pid: 1_204 + index as i64 * 772,
+      usage: usage(
+        range,
+        f64::from(app.recorded_minutes),
+        app.avg_cpu_usage * share,
+        app.gpu.map(|gpu| gpu.avg_usage * share),
+        app.avg_memory_kib / 1024. * share,
+      ),
+    })
+    .collect()
+}
+
+fn usage(
+  range: Range,
+  minutes: f64,
+  cpu: f64,
+  gpu: Option<f64>,
+  memory_mib: f64,
+) -> PeriodUsage {
+  PeriodUsage {
+    cpu_minutes: minutes * cpu / 100.,
+    avg_cpu_usage: cpu,
+    recorded_minutes: minutes as u32,
+    avg_memory_kib: memory_mib * 1024.,
+    gpu: gpu.map(|gpu| PeriodGpuUsage {
+      gpu_minutes: minutes * gpu / 100.,
+      avg_usage: gpu,
+      known_minutes: minutes as u32,
+    }),
+    last_seen: range.end - chrono::Duration::minutes(minutes as i64 % 50),
+  }
+}
+
+/// Name, minutes after midnight, minutes of load, and use of CPU and GPU.
+const ACTIVITIES: [(&str, i64, u32, f64, Option<f64>); 5] = [
+  ("compiler.exe", 582, 47, 38.4, None),
+  ("python.exe", 700, 26, 7.1, Some(12.)),
+  ("video-editor.exe", 845, 95, 24.6, Some(31.2)),
+  ("compiler.exe", 868, 12, 51.8, None),
+  ("game-client.exe", 1_175, 142, 19.7, Some(81.4)),
+];
+
+pub fn workload_periods(start: DateTime<Utc>, end: DateTime<Utc>) -> WorkloadPeriods {
+  let summary = |average: f64, peak: f64, minutes| MetricSummary {
+    avg: Some(average),
+    max: Some(peak.min(100.)),
+    recorded_minutes: minutes,
+  };
+  let first = start.with_timezone(&Local).date_naive();
+  let days = first.iter_days().enumerate();
+  let days = days.take_while(|(_, date)| *date <= end.with_timezone(&Local).date_naive());
+  let mut periods = Vec::new();
+  for (day, date) in days {
+    let midnight = date.and_time(chrono::NaiveTime::MIN);
+    let Some(midnight) = midnight.and_local_timezone(Local).earliest() else {
+      continue;
+    };
+    for (index, (name, minute, minutes, cpu, gpu)) in ACTIVITIES.into_iter().enumerate() {
+      let begins = midnight + chrono::Duration::minutes(minute + day as i64 * 7 % 40);
+      let begins = begins.with_timezone(&Utc);
+      let ends = begins + chrono::Duration::minutes(i64::from(minutes) + 3);
+      if (day + index) % 3 == 1 || begins < start || ends > end {
+        continue;
+      }
+      let busy = moment(begins.timestamp() + 1_800);
+      let temperature = f64::from(busy.cpu_temperature);
+      periods.push(WorkloadPeriod {
+        process_name: name.into(),
+        generic_runtime: name == "python.exe",
+        start: begins,
+        end: ends,
+        high_load_minutes: minutes,
+        process_cpu_usage: summary(cpu, cpu * 1.7, minutes),
+        process_gpu_usage: gpu.map_or_else(MetricSummary::default, |gpu| {
+          summary(gpu, gpu * 1.2, minutes)
+        }),
+        gpu_usage_recorded: (day + index) % 5 != 0,
+        overlapping_process_names: Vec::new(),
+        system: SystemSummary {
+          cpu_temperature: summary(temperature, temperature + 9., minutes),
+          cpu_power: summary(14. + cpu * 1.1, 22. + cpu * 1.6, minutes),
+          gpu_power: summary(16. + gpu.unwrap_or(1.), 24. + gpu.unwrap_or(1.), minutes),
+          ..SystemSummary::default()
+        },
+        gpus: [
+          (GPU_NAME, busy.gpu, Some(busy.gpu_temperature)),
+          (INTEGRATED_GPU_NAME, busy.integrated_gpu, None),
+        ]
+        .map(|(name, usage, temperature)| GpuSummary {
+          gpu_name: name.into(),
+          usage: summary(usage.into(), usage.into(), minutes),
+          temperature: temperature.map_or_else(MetricSummary::default, |value| {
+            summary(value.into(), f64::from(value) + 5., minutes)
+          }),
+          dedicated_memory: MetricSummary::default(),
+        })
+        .into(),
+      });
+    }
+  }
+  let spans: Vec<_> = periods
+    .iter()
+    .map(|period| (period.process_name.clone(), period.start, period.end))
+    .collect();
+  for period in &mut periods {
+    let others = spans.iter().filter(|(name, start, end)| {
+      *name != period.process_name && *start < period.end && period.start < *end
+    });
+    period.overlapping_process_names = others.map(|(name, ..)| name.clone()).collect();
+  }
+  WorkloadPeriods {
+    logical_processors: THREADS,
+    periods,
+  }
+}
+
+/// The daily periods start 75 days ago, and the PC was off for three days.
+pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
+  let range = Selection::Latest(period.period()).resolve(Utc::now());
+  let is_daily = period.days().is_some();
+  let today = Local::now().date_naive();
+  let times: Vec<_> = match period.days() {
+    Some(days) => (1..=u64::from(days))
+      .rev()
+      .map(|back| (today - chrono::Days::new(back)).and_time(NaiveTime::MIN))
+      .collect(),
+    None => range.buckets().into_iter().map(local_time).collect(),
+  };
+  // Days before now, and `None` while nothing was recorded.
+  let recorded: Vec<Option<f32>> = times
+    .iter()
+    .map(|time| {
+      let age = (Local::now().naive_local() - *time).num_minutes() as f32 / 1_440.;
+      (age < 76. && !(31. ..34.).contains(&age)).then_some(age)
+    })
+    .collect();
+  let read = |value: &dyn Fn(f32) -> f32| -> Vec<Option<f32>> {
+    recorded.iter().map(|age| age.map(value)).collect()
+  };
+  let load = |age: f32| 34. + wave(age * 31., 2.) * 24.;
+  let warm = |age: f32| (75. - age) * 0.03 + wave(age * 3., 2.) * 1.6;
+  let temperature = |age: f32| 40. + load(age) * 0.24 + warm(age);
+  let room = |age: f32| 22.5 + wave(age * 24., 4.) * 1.8;
+  let band = |average: &dyn Fn(f32) -> f32, below: f32, above: f32| Band {
+    average: read(average),
+    range: read(average)
+      .into_iter()
+      .map(|average| average.map(|value| (value - below, value + above)))
+      .collect(),
+    ..Band::default()
+  };
+  let daily = |values: Vec<Option<f32>>| if is_daily { values } else { Vec::new() };
+  let recent = |values: Vec<Option<f32>>| if is_daily { Vec::new() } else { values };
+  let shares = |age: f32| {
+    let high = 8. + wave(age * 3., 1.) * 6.;
+    let middle = 17. + wave(age * 5., 3.) * 8.;
+    [100. - high - middle - 22., 22., middle, high]
+  };
+  Timeline {
+    temperature: band(&temperature, 10., 24.),
+    load: if is_daily {
+      Load::Shares(recorded.iter().map(|age| age.map(shares)).collect())
+    } else {
+      Load::Usage(read(&load))
+    },
+    power: band(&|age| 28. + load(age) * 0.9, 14., 45.),
+    fans: vec![
+      Fan {
+        name: "CPU Fan".into(),
+        rpm: read(&|age| 700. + load(age) * 9.),
+      },
+      Fan {
+        name: "Chassis Fan 1".into(),
+        rpm: read(&|age| 620. + load(age) * 3.),
+      },
+    ],
+    room: recent(read(&room)),
+    above_room: recent(read(&|age| temperature(age) - room(age))),
+    idle: daily(read(&|age| 39.5 + warm(age))),
+    coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
+    times,
+  }
+}
+
+/// High load was rare at first, so its baseline took longer.
+fn cooling_bands() -> CoolingBandComparison {
+  let today = Local::now().date_naive();
+  let day = |back: u64| today - chrono::Days::new(back);
+  let bands = [
+    (CpuLoadBand::Idle, 53, (40.2, 1_260), (41.7, 1_845)),
+    (CpuLoadBand::Low, 53, (47.9, 610), (48.8, 794)),
+    (CpuLoadBand::Mid, 53, (57.3, 214), (58.7, 402)),
+    (CpuLoadBand::High, 46, (71.4, 34), (73.1, 126)),
+  ];
+  let bands = bands.map(|(band, end, baseline, recent)| {
+    let absolute = |(average, sample_minutes): (f32, u32)| BandWindowSummary {
+      temperature_avg: Some(average),
+      sample_minutes,
+    };
+    let above = |(average, sample_minutes): (f32, u32), room: f32| {
+      let delta_avg = Some(average - room);
+      BandDeltaWindowSummary {
+        delta_avg,
+        sample_minutes,
+      }
+    };
+    BandComparison {
+      band,
+      baseline: absolute(baseline),
+      baseline_window_start_date: day(59),
+      baseline_window_end_date: day(end),
+      recent: absolute(recent),
+      comparability: BandComparability::Comparable,
+      ambient_adjusted: Some(AmbientAdjustedBandComparison {
+        baseline: above(baseline, 22.6),
+        baseline_window_start_date: day(59),
+        baseline_window_end_date: day(end),
+        recent: above(recent, 23.),
+        comparability: BandComparability::Comparable,
+      }),
+    }
+  });
+  CoolingBandComparison::Established {
+    baseline_window_start_date: day(59),
+    baseline_window_end_date: day(53),
+    recent_window_start_date: day(7),
+    recent_window_end_date: day(1),
+    bands: Box::new(bands),
+    ambient_adjusted_baseline: DeltaBaselineState::Established {
+      source: "Desk".into(),
+      delta_temperature_avg: 17.6,
+      window_start_date: day(59),
+      window_end_date: day(53),
+      sample_minutes: 1_260,
+    },
+  }
+}
+
+/// The PC cools as before; the fan runs a little faster.
+fn cooling_covariates() -> CoolingCovariateComparison {
+  let today = Local::now().date_naive();
+  let day = |back: u64| today - chrono::Days::new(back);
+  let factor = |baseline, recent, judgement| FactorComparison {
+    baseline: Some(baseline),
+    recent: Some(recent),
+    change: Some(recent - baseline),
+    judgement,
+  };
+  let fit = |slope, intercept, paired_minutes| LeastSquaresFit {
+    slope,
+    intercept,
+    pearson_r: 0.91,
+    paired_minutes,
+  };
+  let fan = |name: &str, baseline, recent, judgement| FanCovariateComparison {
+    fan_source: name.into(),
+    speed: factor(baseline, recent, judgement),
+    baseline_fit: None,
+    recent_fit: None,
+  };
+  let within = FactorJudgement::WithinRange;
+  let (power, baseline, recent) = (21.4, fit(0.62, 4.33, 1_260), fit(0.66, 4.25, 1_845));
+  CoolingCovariateComparison::Established(Box::new(EstablishedCovariateComparison {
+    band: CpuLoadBand::Idle,
+    baseline_source: "Desk".into(),
+    baseline_window_start_date: day(59),
+    baseline_window_end_date: day(53),
+    recent_source: Some("Desk".into()),
+    recent_window_start_date: day(7),
+    recent_window_end_date: day(1),
+    baseline_paired_minutes: baseline.paired_minutes,
+    recent_paired_minutes: recent.paired_minutes,
+    package_power: factor(power, 21.9, within),
+    ambient_temperature: factor(22.6, 23., FactorJudgement::Moved),
+    load_band_share: factor(0.595, 0.583, within),
+    fans: vec![
+      fan("CPU Fan", 702., 731., FactorJudgement::Moved),
+      fan("Chassis Fan 1", 648., 652., within),
+    ],
+    baseline_fit: Some(baseline),
+    recent_fit: Some(recent),
+    delta_at_baseline_median_power: Some(recent.at(power) - baseline.at(power)),
+    comparable: true,
+    comparability: CovariateComparability::Comparable,
+  }))
+}
+
+fn change_window(change: chrono::NaiveDate, is_after: bool) -> ChangeWindow {
+  let days = if is_after { 1..=7 } else { -7..=-1 };
+  let day = |days| change + chrono::Duration::days(days);
+  ChangeWindow {
+    dates: Some((day(*days.start()), day(*days.end()))),
+    recorded_days: 7,
+    cut_by: None,
+  }
+}
+
+const CHANGE_LOADS: [CpuLoadBand; 4] = [
+  CpuLoadBand::Idle,
+  CpuLoadBand::Low,
+  CpuLoadBand::Mid,
+  CpuLoadBand::High,
+];
+/// Recorded at each load, before and after.
+const CHANGE_MINUTES: [(u32, u32); 4] =
+  [(1_710, 1_480), (690, 742), (318, 296), (22, 74)];
+
+fn change_metric(values: [(f32, f32); 4]) -> [ChangeBandMetricComparison; 4] {
+  std::array::from_fn(|index| {
+    let side = |average, sample_minutes| MetricWindowSummary {
+      avg: Some(average),
+      sample_minutes,
+    };
+    let minutes = CHANGE_MINUTES[index];
+    ChangeBandMetricComparison {
+      band: CHANGE_LOADS[index],
+      before: side(values[index].0, minutes.0),
+      after: side(values[index].1, minutes.1),
+      comparability: change_comparability(index),
+    }
+  })
+}
+
+/// High load was too rare before the changes.
+fn change_comparability(index: usize) -> BandComparability {
+  if CHANGE_MINUTES[index].0 < 30 {
+    BandComparability::TooFewSampleMinutes
+  } else {
+    BandComparability::Comparable
+  }
+}
+
+fn change_temperatures(values: [(f32, f32); 4]) -> Box<[ChangeBandComparison; 4]> {
+  Box::new(change_metric(values).map(|metric| {
+    let side = |side: MetricWindowSummary| BandWindowSummary {
+      temperature_avg: side.avg,
+      sample_minutes: side.sample_minutes,
+    };
+    ChangeBandComparison {
+      band: metric.band,
+      before: side(metric.before),
+      after: side(metric.after),
+      comparability: metric.comparability,
+    }
+  }))
+}
+
+/// Recorded before there was a room sensor.
+fn fan_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  let temperatures = [(43.1, 42.6), (52.9, 51.7), (64.2, 62.5), (79.8, 77.4)];
+  let power = [(21.4, 21.6), (38.2, 38.9), (63.5, 62.8), (104.1, 105.3)];
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Compared {
+      before: change_window(date, false),
+      after: change_window(date, true),
+      bands: change_temperatures(temperatures),
+      ambient: ChangeAmbientReading::NoAmbientReading,
+      power: ChangePower::Compared(Box::new(change_metric(power))),
+      fans: ChangeFans::Paired {
+        fans: Vec::new(),
+        before_only: Vec::new(),
+        after_only: vec!["Chassis Fan 1".into()],
+      },
+    },
+  }
+}
+
+fn cooler_change(date: chrono::NaiveDate) -> HardwareChangeComparison {
+  let temperatures = [(42.8, 40.2), (51.9, 47.9), (62.7, 57.3), (77.6, 71.4)];
+  let power = [(21.5, 21.3), (38.7, 38.1), (62.9, 64.2), (105.0, 112.4)];
+  let cpu_fan = [
+    (815., 702.),
+    (985., 858.),
+    (1_260., 1_065.),
+    (1_610., 1_390.),
+  ];
+  let chassis_fan = [(655., 648.), (724., 719.), (806., 801.), (912., 905.)];
+  let above = change_metric(temperatures).map(|metric| {
+    let index = CHANGE_LOADS
+      .iter()
+      .position(|load| *load == metric.band)
+      .unwrap_or(0);
+    let side = |side: MetricWindowSummary| BandDeltaWindowSummary {
+      delta_avg: side.avg.map(|average| average - 22.4),
+      sample_minutes: side.sample_minutes,
+    };
+    let fit = |slope, paired_minutes| LeastSquaresFit {
+      slope,
+      intercept: 11.,
+      pearson_r: 0.93,
+      paired_minutes,
+    };
+    let minutes = CHANGE_MINUTES[index];
+    let is_idle = metric.band == CpuLoadBand::Idle;
+    ChangeBandDeltaComparison {
+      band: metric.band,
+      before: side(metric.before),
+      after: side(metric.after),
+      comparability: metric.comparability,
+      delta_per_watt: ChangeDeltaPerWatt {
+        before: (!is_idle).then(|| fit(0.62, minutes.0)),
+        after: (!is_idle).then(|| fit(0.51, minutes.1)),
+        comparability: metric.comparability,
+      },
+    }
+  });
+  let fan = |name: &str, speeds| ChangeFanComparison {
+    fan_source: name.into(),
+    bands: change_metric(speeds),
+  };
+  HardwareChangeComparison {
+    change_date: date,
+    state: ChangeComparisonState::Compared {
+      before: change_window(date, false),
+      after: change_window(date, true),
+      bands: change_temperatures(temperatures),
+      ambient: ChangeAmbientReading::SameSource {
+        source: "Desk".into(),
+        bands: Box::new(above),
+      },
+      power: ChangePower::Compared(Box::new(change_metric(power))),
+      fans: ChangeFans::Paired {
+        fans: vec![fan("CPU Fan", cpu_fan), fan("Chassis Fan 1", chassis_fan)],
+        before_only: Vec::new(),
+        after_only: Vec::new(),
+      },
+    },
   }
 }
 
 pub fn cooling() -> Cooling {
   let today = Local::now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
-  let days: Vec<CoolingDay> = (1..=75)
-    .rev()
-    .map(|back| {
-      let date: NaiveDate = day(back);
-      let drift = (75 - back) as f32 * 0.03;
-      let shift = wave(back as f32 * 3., 2.) * 1.6;
-      let recorded = !(31..34).contains(&back);
-      CoolingDay {
-        date,
-        average: recorded.then_some(48. + drift + shift),
-        range: recorded.then_some((37. + drift + shift, 78. + drift + shift * 2.)),
-        idle: recorded.then_some(39.5 + drift + shift * 0.4),
-      }
-    })
-    .collect();
   let change = |days, parts: &[HardwareChangePart], note: Option<&str>| {
     let parts = HardwareChangeParts::new(parts.iter().copied())?;
     let note = note.map(str::to_owned);
@@ -663,34 +1169,40 @@ pub fn cooling() -> Cooling {
     change(68, &[HardwareChangePart::Fan], None),
     change(60, &cooler, Some("240 mm AIO")),
   ];
+  let baseline = EstablishedBaseline {
+    idle_temperature_avg: 40.2,
+    window_start_date: day(59),
+    window_end_date: day(53),
+    sample_minutes: 1_260,
+  };
   let periods = [
-    BaselinePeriod::FromHistoryStart,
-    BaselinePeriod::AfterChange(day(68)),
-    BaselinePeriod::AfterChange(day(60)),
+    (BaselinePeriod::FromHistoryStart, None),
+    (BaselinePeriod::AfterChange(day(68)), None),
+    (BaselinePeriod::AfterChange(day(60)), Some(baseline)),
   ];
   Cooling {
-    days,
+    has_no_temperature: false,
+    bands: cooling_bands(),
+    covariates: cooling_covariates(),
+    comparisons: vec![fan_change(day(68)), cooler_change(day(60))],
     changes: HardwareChanges {
       list: changes.into_iter().flatten().collect(),
       periods: periods
-        .map(|period| PeriodBaseline {
-          period,
-          baseline: None,
-        })
+        .map(|(period, baseline)| PeriodBaseline { period, baseline })
         .to_vec(),
     },
     verdict: CoolingVerdict {
       level: Level::Steady,
-      reading: Reading::Idle,
+      reading: Reading::IdleAboveRoom,
       baseline: Some(Window {
         start: day(59),
         end: day(53),
-        average: 40.2,
+        average: 17.6,
       }),
       recent: Some(Window {
         start: day(7),
         end: day(1),
-        average: 41.7,
+        average: 18.7,
       }),
       year_ago: None,
       days: 0,
@@ -701,7 +1213,7 @@ pub fn cooling() -> Cooling {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::{Period, Selection};
+  use crate::history::Period;
 
   #[test]
   fn generated_values_stay_in_range_all_day() {

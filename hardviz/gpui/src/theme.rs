@@ -9,14 +9,17 @@ use std::{
 };
 
 use gpui::{
-  App, Global, Hsla, IntoElement, ObjectFit, RenderImage, SharedString, Styled,
-  StyledImage, WindowAppearance, img, rgba,
+  App, Global, Hsla, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString,
+  Styled, StyledImage, WindowAppearance, div, img, rgba,
 };
 use gpui_component::{ActiveTheme, Theme, ThemeMode, ThemeSet};
 use serde_json::json;
 
 use self::backdrop::{Gradient, Layer};
-use crate::settings::{GraphColors, Load, Settings, ThemeChoice};
+use crate::{
+  settings::{GraphColors, Load, Settings, ThemeChoice},
+  transparency,
+};
 
 /// Card radius of the existing UI (`rounded-2xl` under `--radius: 1rem`).
 pub const CARD_RADIUS: f32 = 16.;
@@ -285,7 +288,6 @@ const ESPRESSO: Tokens = Tokens {
 /// Colors that do not depend on the theme: the user-facing defaults of
 /// `line_graph_color` and the archive chart colors.
 pub mod metric {
-  // Insights does not follow the chosen colors yet.
   pub const CPU: u32 = 0x4bc0c0ff;
   pub const MEMORY: u32 = 0xff6384ff;
   pub const GPU: u32 = 0xffce56ff;
@@ -329,6 +331,8 @@ pub struct Palette {
   pub muted: Hsla,
   pub muted_foreground: Hsla,
   pub accent: Hsla,
+  /// Behind the main menu.
+  pub menu: Hsla,
   pub danger: Hsla,
   pub gauge_rim: Hsla,
   pub gauge_face: Hsla,
@@ -352,15 +356,13 @@ struct Backdrop {
 impl Global for Backdrop {}
 
 /// Fills the main window, under everything else in it.
-pub fn backdrop(cx: &App) -> Option<impl IntoElement + use<>> {
-  let picture = cx.global::<Backdrop>().picture.clone()?;
-  Some(
-    img(picture)
-      .absolute()
-      .inset_0()
-      .size_full()
-      .object_fit(ObjectFit::Fill),
-  )
+pub fn backdrop(cx: &App) -> impl IntoElement + use<> {
+  let picture = cx.global::<Backdrop>().picture.clone();
+  let backdrop = div().absolute().inset_0().opacity(transparency::window(cx));
+  match picture {
+    Some(picture) => backdrop.child(img(picture).size_full().object_fit(ObjectFit::Fill)),
+    None => backdrop.bg(Palette::get(cx).background),
+  }
 }
 
 impl Palette {
@@ -382,6 +384,7 @@ impl Palette {
       muted: color(tokens.muted),
       muted_foreground: color(tokens.muted_foreground),
       accent: color(tokens.accent),
+      menu: color(tokens.accent),
       danger: color(tokens.danger),
       gauge_rim: color(tokens.gauge_rim),
       gauge_face: color(tokens.gauge_face),
@@ -442,7 +445,11 @@ pub fn numeric_font() -> SharedString {
 pub fn apply(cx: &mut App) {
   let values = Settings::get(cx).values();
   let tokens = resolve(values.theme, cx.window_appearance());
-  cx.set_global(Palette::new(tokens, &values.line_graph_color));
+  let mut palette = Palette::new(tokens, &values.line_graph_color);
+  let panels = transparency::panels(cx);
+  palette.card = palette.card.opacity(panels);
+  palette.menu = palette.menu.opacity(panels);
+  cx.set_global(palette);
   paint_backdrop(tokens.backdrop, cx);
 
   let mode = if tokens.dark {
