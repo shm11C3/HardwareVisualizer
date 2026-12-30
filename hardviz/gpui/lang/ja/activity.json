@@ -16,5 +16,14 @@
   "activityFootnote": "使用率は、同じ名前のプロセスの合計です。毎分記録されたプロセスだけを数えるため、実際より低く出ることがあります。GPU 使用率はすべての GPU とエンジンの合計で、100% を超えることがあり、GPU の値が記録された時間だけで平均します。時刻の精度は 1 分単位です。",
   "weekdays": "月 火 水 木 金 土 日",
   "activityShowGraphs": "この時間帯のグラフを見る",
-  "activityHideGraphs": "グラフを閉じる"
+  "activityHideGraphs": "グラフを閉じる",
+  "activityByDay": "日ごと",
+  "activityByApp": "アプリ別に比較",
+  "app": "アプリ",
+  "lastActive": "最後に使った日時",
+  "minutesUnderLoad": "負荷の合計時間",
+  "machineReading": "あわせて表示する PC の値",
+  "machineCpuUsage": "PC 全体の CPU 使用率",
+  "machineGpuUsage": "PC 全体の GPU 使用率",
+  "machineMemoryUsage": "PC 全体のメモリ使用率"
 }

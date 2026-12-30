@@ -120,6 +120,34 @@ fn the_graphs_of_an_activity_open_in_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
+  cx: &mut TestAppContext,
+) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(640.), px(900.)));
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  app.activate("Tab", "7d");
+  app.activate("Tab", "Compare apps");
+  let apps = |app: &mut Interface| {
+    let names = app.names("Button").into_iter();
+    names
+      .filter(|name| name.ends_with(".exe"))
+      .collect::<Vec<_>>()
+  };
+  let latest = apps(&mut app);
+  assert!(latest.len() > 1);
+  assert!(app.get("ColumnHeader", "Last active").is("selected"));
+  app.activate("ColumnHeader", "App CPU usage Max");
+  assert_ne!(apps(&mut app), latest);
+  app.activate("ColumnHeader", "Last active");
+  assert_eq!(apps(&mut app), latest);
+  app.activate("ColumnHeader", "Time under load");
+  assert!(app.get("ColumnHeader", "Time under load").is("selected"));
+  assert_ne!(apps(&mut app), latest);
+}
+
+#[gpui::test]
 fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
