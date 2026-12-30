@@ -11,10 +11,14 @@ use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
   models::{
-    CpuCcdTemperature, CpuCoreTemperature, FanSpeedStatus, GpuClockLimitReason,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorChannel,
+    ExternalSensorChannelRole, ExternalSensorDevice, ExternalSensorDeviceAvailability,
+    ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration,
+    ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
+    ExternalSensorQuantity, ExternalSensorValue, FanSpeedStatus, GpuClockLimitReason,
     GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
-    MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, SensorSupport,
-    SensorTemperature,
+    MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
+    SensorSupport, SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
@@ -246,6 +250,83 @@ pub fn cpu_temperatures() -> CpuTemperatures {
       ccd_slot: 1,
       temperature_celsius: near(1),
     }],
+  }
+}
+
+pub fn cooling_devices() -> ExternalSensorDeviceCollection {
+  use ExternalSensorChannelRole as Role;
+  use ExternalSensorQuantity as Quantity;
+  use ExternalSensorValue::Reading;
+
+  let now = moment(Utc::now().timestamp());
+  let output = 60. + now.cpu * 1.1 + now.gpu * 1.8;
+  let device = |provider, kind, name: &str, channels: Vec<(Role, Quantity)>| {
+    ExternalSensorDevice::new(
+      ExternalSensorDeviceKey::new(name),
+      provider,
+      kind,
+      name,
+      "Demo",
+      ExternalSensorDeviceAvailability::Available,
+      channels
+        .into_iter()
+        .map(|(role, quantity)| ExternalSensorChannel { role, quantity }),
+    )
+    .ok()
+  };
+  let rail = |rail, volts: f32, watts: f32| {
+    [
+      Quantity::Voltage(Reading(volts)),
+      Quantity::Current(Reading(watts / volts)),
+      Quantity::Power(Reading(watts)),
+    ]
+    .map(|quantity| (Role::RailOutput(rail), quantity))
+  };
+  let cooler = device(
+    ExternalSensorDeviceProviderKind::WindowsNzxtKrakenEliteHid,
+    ExternalSensorDeviceKind::Cooler,
+    "NZXT Kraken 2023 Elite",
+    vec![
+      (
+        Role::Coolant,
+        Quantity::Temperature(Reading(29. + now.cpu * 0.08)),
+      ),
+      (
+        Role::Fan,
+        Quantity::RotationalSpeed(Reading(640 + (now.cpu * 8.) as u32)),
+      ),
+      (
+        Role::Pump,
+        Quantity::RotationalSpeed(Reading(1_900 + (now.cpu * 6.) as u32)),
+      ),
+    ],
+  );
+  let mut channels = vec![
+    (
+      Role::PsuVrm,
+      Quantity::Temperature(Reading(38. + output * 0.02)),
+    ),
+    (
+      Role::PsuCase,
+      Quantity::Temperature(Reading(33. + output * 0.01)),
+    ),
+    (Role::Fan, Quantity::RotationalSpeed(Reading(0))),
+    (Role::AcInput, Quantity::Voltage(Reading(101.2))),
+    (Role::TotalOutput, Quantity::Power(Reading(output))),
+  ];
+  channels.extend(rail(Rail::Plus12V, 12.04, output - 18.));
+  channels.extend(rail(Rail::Plus5V, 5.02, 12.));
+  channels.extend(rail(Rail::Plus3V3, 3.31, 6.));
+  let power_supply = device(
+    ExternalSensorDeviceProviderKind::LinuxCorsairPsuHwmon,
+    ExternalSensorDeviceKind::PowerSupply,
+    "Corsair HX750i",
+    channels,
+  );
+  ExternalSensorDeviceCollection {
+    platform_support: SensorSupport::Supported,
+    enumeration: ExternalSensorDeviceEnumeration::Complete,
+    devices: cooler.into_iter().chain(power_supply).collect(),
   }
 }
 

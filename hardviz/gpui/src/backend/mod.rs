@@ -18,7 +18,8 @@ use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
   models::{
-    CpuCcdTemperature, CpuCoreTemperature, MetricsSnapshot,
+    CpuCcdTemperature, CpuCoreTemperature, ExternalSensorDeviceCollection,
+    MetricsSnapshot,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageInfo,
@@ -245,6 +246,14 @@ impl Backend {
       self,
       |_machine| machine::cpu_temperatures(),
       demo::cpu_temperatures()
+    )
+  }
+
+  pub fn cooling_devices(&self) -> Fetch<ExternalSensorDeviceCollection> {
+    fetch!(
+      self,
+      |machine| machine.cooling_devices(),
+      demo::cooling_devices()
     )
   }
 

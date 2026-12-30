@@ -1,5 +1,7 @@
 //! Temperatures and fans of the machine, in groups the user can fold away.
 
+mod devices;
+
 use std::time::Duration;
 
 use gpui::{
@@ -7,13 +9,14 @@ use gpui::{
   SharedString, Styled, Task, Window, div, prelude::*, px,
 };
 use hardviz_core::models::{
-  CpuTemperatureNotAnswered, FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed,
-  MotherboardNotAnswered, ProviderAttemptOutcome,
+  CpuTemperatureNotAnswered, ExternalSensorDeviceCollection,
+  ExternalSensorDeviceEnumeration, FanSpeedStatus, MetricsSnapshot, MotherboardFanSpeed,
+  MotherboardNotAnswered, ProviderAttemptOutcome, SensorSupport,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  backend::{Backend, CpuTemperatures},
+  backend::{Backend, CpuTemperatures, Fetch},
   format,
   i18n::{Text, message, t},
   live::Live,
@@ -28,6 +31,7 @@ use crate::{
 };
 
 const CPU_INTERVAL: Duration = Duration::from_secs(3);
+const DEVICE_INTERVAL: Duration = Duration::from_secs(2);
 const ROW_WIDTH: f32 = 250.;
 /// Core and CCD names are short and there are many of them.
 const CORE_WIDTH: f32 = 170.;
@@ -38,6 +42,7 @@ pub enum Group {
   Cpu,
   Thermal,
   Motherboard,
+  Devices,
 }
 
 impl Group {
@@ -46,6 +51,7 @@ impl Group {
       Self::Cpu => "sensors-cpu",
       Self::Thermal => "sensors-thermal",
       Self::Motherboard => "sensors-motherboard",
+      Self::Devices => "sensors-devices",
     }
   }
 
@@ -54,6 +60,7 @@ impl Group {
       Self::Cpu => Text::CpuTemperatures,
       Self::Thermal => Text::ThermalSensors,
       Self::Motherboard => Text::MotherboardSensors,
+      Self::Devices => Text::CoolingDevices,
     }
   }
 
@@ -70,6 +77,9 @@ pub struct Sensors {
   cpu: Option<CpuTemperatures>,
   is_cpu_failed: bool,
   cpu_poll: Option<Task<()>>,
+  /// `None` until the first answer.
+  devices: Option<ExternalSensorDeviceCollection>,
+  device_poll: Option<Task<()>>,
 }
 
 impl Sensors {
@@ -81,6 +91,8 @@ impl Sensors {
       cpu: None,
       is_cpu_failed: false,
       cpu_poll: None,
+      devices: None,
+      device_poll: None,
     }
   }
 
@@ -93,8 +105,8 @@ impl Sensors {
     self.sync(cx);
   }
 
-  /// Each of these reads costs a request to the sensor service, so they run only
-  /// while someone can see the result.
+  /// Each of these reads costs a request to the sensor service or to the devices,
+  /// so they run only while someone can see the result.
   fn sync(&mut self, cx: &mut Context<Self>) {
     if !self.is_visible || Group::Cpu.is_folded(cx) {
       self.cpu_poll = None;
@@ -103,18 +115,58 @@ impl Sensors {
         cpu.forget_readings();
       }
     } else if self.cpu_poll.is_none() {
-      self.cpu_poll = Some(cx.spawn(async move |this, cx| {
-        loop {
-          let fetch = cx.update(|cx| Backend::get(cx).cpu_temperatures());
-          let result = fetch.settle().await;
-          let applied = this.update(cx, |this, cx| this.apply_cpu(result, cx));
-          if applied.is_err() {
-            break;
-          }
-          cx.background_executor().timer(CPU_INTERVAL).await;
-        }
-      }));
+      self.cpu_poll = Some(Self::poll(
+        CPU_INTERVAL,
+        Backend::cpu_temperatures,
+        Self::apply_cpu,
+        cx,
+      ));
     }
+    if !self.is_visible || Group::Devices.is_folded(cx) {
+      self.device_poll = None;
+      self.devices = None;
+    } else if self.device_poll.is_none() {
+      self.device_poll = Some(Self::poll(
+        DEVICE_INTERVAL,
+        Backend::cooling_devices,
+        Self::apply_devices,
+        cx,
+      ));
+    }
+  }
+
+  fn poll<T: 'static>(
+    interval: Duration,
+    start: fn(&Backend) -> Fetch<T>,
+    apply: fn(&mut Self, Result<T, String>, &mut Context<Self>),
+    cx: &Context<Self>,
+  ) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+      loop {
+        let fetch = cx.update(|cx| start(&Backend::get(cx)));
+        let result = fetch.settle().await;
+        if this.update(cx, |this, cx| apply(this, result, cx)).is_err() {
+          break;
+        }
+        cx.background_executor().timer(interval).await;
+      }
+    })
+  }
+
+  fn apply_devices(
+    &mut self,
+    result: Result<ExternalSensorDeviceCollection, String>,
+    cx: &mut Context<Self>,
+  ) {
+    self.devices = Some(result.unwrap_or_else(|error| {
+      tracing::warn!(%error, "cooling and power devices could not be read");
+      ExternalSensorDeviceCollection {
+        platform_support: SensorSupport::Supported,
+        enumeration: ExternalSensorDeviceEnumeration::Failed,
+        devices: Vec::new(),
+      }
+    }));
+    cx.notify();
   }
 
   fn apply_cpu(
@@ -238,11 +290,7 @@ impl Sensors {
         (name.into(), reading(ccd.temperature_celsius, unit))
       });
       let width = if has_groups { ROW_WIDTH } else { CORE_WIDTH };
-      vec![
-        self
-          .rows(ccds.chain(cores).collect(), width, cx)
-          .into_any_element(),
-      ]
+      vec![rows(ccds.chain(cores).collect(), self.width, width, cx).into_any_element()]
     };
     Some(self.group(Group::Cpu, None, body, cx))
   }
@@ -252,13 +300,13 @@ impl Sensors {
     let unit = Settings::get(cx).values().temperature_unit;
     (!sensors.is_empty()).then(|| {
       let body = || {
-        let rows = sensors.iter().map(|sensor| {
+        let readings = sensors.iter().map(|sensor| {
           (
             sensor.name.clone().into(),
             reading(Some(sensor.temperature), unit),
           )
         });
-        vec![self.rows(rows.collect(), ROW_WIDTH, cx).into_any_element()]
+        vec![rows(readings.collect(), self.width, ROW_WIDTH, cx).into_any_element()]
       };
       self.group(Group::Thermal, None, body, cx)
     })
@@ -273,7 +321,7 @@ impl Sensors {
       .or_else(|| fans.first().map(|fan| fan.source.as_str()));
     let unit = Settings::get(cx).values().temperature_unit;
     let body = || {
-      let rows: Vec<_> = temperatures
+      let readings: Vec<_> = temperatures
         .iter()
         .map(|sensor| {
           (
@@ -288,39 +336,45 @@ impl Sensors {
         )
         .collect();
       let missing = missing_motherboard_reason(snapshot)
-        .or_else(|| rows.is_empty().then_some(Text::NoMotherboardSensors))
+        .or_else(|| readings.is_empty().then_some(Text::NoMotherboardSensors))
         .map(|reason| note(t(cx, reason), cx).into_any_element());
-      let rows =
-        (!rows.is_empty()).then(|| self.rows(rows, ROW_WIDTH, cx).into_any_element());
-      rows.into_iter().chain(missing).collect()
+      let readings = (!readings.is_empty())
+        .then(|| rows(readings, self.width, ROW_WIDTH, cx).into_any_element());
+      readings.into_iter().chain(missing).collect()
     };
     self.group(Group::Motherboard, source, body, cx)
   }
+}
 
-  fn rows(&self, rows: Vec<(SharedString, SharedString)>, width: f32, cx: &App) -> Div {
-    let palette = Palette::get(cx);
-    div()
-      .grid()
-      .grid_cols(columns(self.width, width))
-      .gap_x_6()
-      .children(rows.into_iter().map(|(label, value)| {
-        div()
-          .flex()
-          .justify_between()
-          .gap_2()
-          .py(px(6.))
-          .border_b_1()
-          .border_color(palette.muted_foreground.opacity(0.2))
-          .text_size(px(13.))
-          .child(
-            div()
-              .truncate()
-              .text_color(palette.muted_foreground)
-              .child(label),
-          )
-          .child(numeric(value).flex_none())
-      }))
-  }
+/// `width` is the whole width and `minimum` that of one row.
+fn rows(
+  rows: Vec<(SharedString, SharedString)>,
+  width: f32,
+  minimum: f32,
+  cx: &App,
+) -> Div {
+  let palette = Palette::get(cx);
+  div()
+    .grid()
+    .grid_cols(columns(width, minimum))
+    .gap_x_6()
+    .children(rows.into_iter().map(|(label, value)| {
+      div()
+        .flex()
+        .justify_between()
+        .gap_2()
+        .py(px(6.))
+        .border_b_1()
+        .border_color(palette.muted_foreground.opacity(0.2))
+        .text_size(px(13.))
+        .child(
+          div()
+            .truncate()
+            .text_color(palette.muted_foreground)
+            .child(label),
+        )
+        .child(numeric(value).flex_none())
+    }))
 }
 
 fn reading(celsius: Option<f32>, unit: TemperatureUnit) -> SharedString {
@@ -381,6 +435,15 @@ impl Render for Sensors {
       .children(self.cpu(&snapshot, cx))
       .children(self.thermal(&snapshot, cx))
       .child(self.motherboard(&snapshot, cx))
+      .child(self.group(
+        Group::Devices,
+        None,
+        || match &self.devices {
+          Some(collection) => devices::body(collection, self.width, cx),
+          None => vec![skeleton(18.)],
+        },
+        cx,
+      ))
   }
 }
 

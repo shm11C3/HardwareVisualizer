@@ -8,12 +8,13 @@ use std::{
 
 use hardviz_core::{
   collector::{
-    HistoryStore, LiveStorageHealthCollector, ProcessGpuCollector,
-    SystemMonitorController, live_process_list,
+    ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
+    ProcessGpuCollector, SystemMonitorController, live_process_list,
   },
   event_bus::EventBus,
-  models::hardware::{
-    GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo,
+  models::{
+    ExternalSensorDeviceCollection,
+    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
   platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
   providers::{
@@ -93,6 +94,7 @@ pub struct Machine {
   history: Arc<HistoryStore>,
   process_gpu: Arc<ProcessGpuCollector>,
   live_storage: Option<Arc<LiveStorageHealthCollector>>,
+  cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
   has_archive: bool,
@@ -179,6 +181,12 @@ impl Machine {
       history,
       process_gpu,
       live_storage,
+      cooling_devices: Arc::new(ExternalSensorDeviceCollector::new(
+        core_platform().map_or_else(
+          |_| Vec::new(),
+          |platform| platform.external_sensor_device_providers(),
+        ),
+      )),
       room_sensor,
       has_archive,
       workers: Mutex::new(workers),
@@ -274,6 +282,13 @@ impl Machine {
       let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
       Ok(Cpu { info, threads })
     })
+  }
+
+  pub fn cooling_devices(
+    &self,
+  ) -> impl Future<Output = Result<ExternalSensorDeviceCollection, String>> + use<> {
+    let collector = Arc::clone(&self.cooling_devices);
+    blocking(move || Ok(collector.read()))
   }
 
   pub fn storage_health(
