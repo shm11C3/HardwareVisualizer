@@ -128,19 +128,18 @@ impl Layout {
     !self.order.0.contains(&panel)
   }
 
-  /// The user has seen which panels there are.
-  pub fn acknowledge(&mut self) {
-    let order = self.order();
-    let new = order.iter().filter(|panel| self.is_new(**panel));
-    let hidden = self.hidden.0.iter().chain(new).copied().collect();
-    *self = Self {
-      order: Known(order),
-      hidden: Known(hidden),
-    };
+  /// The user has seen that these panels exist.
+  pub fn acknowledge(&mut self, seen: &[Panel]) {
+    for panel in seen {
+      if self.is_new(*panel) {
+        self.order.0.push(*panel);
+        self.hidden.0.push(*panel);
+      }
+    }
   }
 
   pub fn set_visible(&mut self, panel: Panel, is_visible: bool) {
-    self.acknowledge();
+    self.acknowledge(&[panel]);
     self.hidden.0.retain(|other| *other != panel);
     if !is_visible {
       self.hidden.0.push(panel);
@@ -187,7 +186,11 @@ mod tests {
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_new(Panel::Usage));
 
-    layout.acknowledge();
+    // The menu does not list what this computer has no readings for.
+    layout.acknowledge(&[Panel::Cores, Panel::Usage]);
+    assert!(layout.is_new(Panel::GpuClocks));
+    layout.set_visible(Panel::Power, true);
+    assert!(layout.is_new(Panel::GpuClocks));
     assert!(!layout.is_new(Panel::Cores));
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_visible(Panel::Usage));

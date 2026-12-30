@@ -56,7 +56,7 @@ impl PanelMenu {
     if is_open {
       self.new = self.unseen(cx);
       if !self.new.is_empty() {
-        ViewState::change_panels(cx, Layout::acknowledge);
+        ViewState::change_panels(cx, |panels| panels.acknowledge(&self.new));
       }
     }
     cx.notify();
