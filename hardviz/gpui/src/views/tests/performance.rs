@@ -65,3 +65,18 @@ fn a_small_window_has_no_cards_and_no_processes(cx: &mut TestAppContext) {
   assert_eq!(app.names("Meter").len(), 5);
   assert_eq!(app.names("ColumnHeader").len(), 5);
 }
+
+#[gpui::test]
+fn the_graphs_of_the_processors_are_there_after_a_restart(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  assert!(app.get("Tab", "Bars").is("selected"));
+  app.activate("Tab", "Graphs");
+  assert!(app.get("Tab", "Graphs").is("selected"));
+
+  let mut app = Interface::open_in(folder.path(), next);
+  assert!(app.get("Tab", "Graphs").is("selected"));
+}

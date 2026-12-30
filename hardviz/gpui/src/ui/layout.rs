@@ -66,7 +66,22 @@ pub fn columns(content_width: f32, minimum: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
+  use gpui::{TestAppContext, size};
+
   use super::*;
+
+  #[gpui::test]
+  fn a_window_changes_its_layout_at_its_limits(cx: &mut TestAppContext) {
+    let window = cx.add_empty_window();
+    let mut at = |width| {
+      window.simulate_resize(size(px(width), px(900.)));
+      window.update(|window, _| (is_narrow(window), menu_may_open(window)))
+    };
+    assert_eq!(at(NARROW - 1.), (true, false));
+    assert_eq!(at(NARROW), (false, false));
+    assert_eq!(at(MENU_MAY_OPEN - 1.), (false, false));
+    assert_eq!(at(MENU_MAY_OPEN), (false, true));
+  }
 
   #[test]
   fn only_a_small_window_drops_to_the_readings() {

@@ -233,13 +233,62 @@ impl Render for LiveGraph {
 
 #[cfg(test)]
 mod tests {
-  use super::power_maximum;
+  use std::sync::Arc;
+
+  use gpui::TestAppContext;
+  use hardviz_core::event_bus::EventBus;
+
+  use super::*;
+  use crate::{
+    i18n::Language,
+    live::tests::{gpu, snapshot},
+    settings::Settings,
+    view_state::ViewState,
+  };
+
+  /// A part that never reported would be a line that is always empty.
+  #[gpui::test]
+  fn each_part_with_a_reading_has_a_line(cx: &mut TestAppContext) {
+    let bus = EventBus::new();
+    let live = cx.update(|cx| {
+      cx.set_global(Settings::in_memory());
+      Settings::update(cx, |values| values.language = Some(Language::En));
+      ViewState::load(None, cx);
+      cx.new(|cx| Live::new(bus.subscribe(), cx))
+    });
+    let lines = |shown, cx: &mut TestAppContext| {
+      cx.update(|cx| {
+        let graph = LiveGraph::new(live.clone(), shown);
+        let lines = graph.lines(cx).into_iter();
+        lines
+          .map(|line| {
+            let latest = graph.value(line.points.last().copied().flatten());
+            format!("{} {latest}", line.name)
+          })
+          .collect::<Vec<_>>()
+      })
+    };
+    assert_eq!(lines(Shown::Usage, cx), ["CPU —", "RAM —"]);
+    assert_eq!(lines(Shown::Power, cx), Vec::<String>::new());
+
+    let mut snapshot = Arc::unwrap_or_clone(snapshot(vec![gpu("a", Some(30.))]));
+    snapshot.power_draw.cpu_watts = Some(41.25);
+    snapshot.power_draw.package_watts = Some(60.);
+    bus.publish(snapshot);
+    cx.run_until_parked();
+    assert_eq!(lines(Shown::Usage, cx), ["CPU 10%", "RAM 20%", "GPU 30%"]);
+    let [cpu, package] =
+      [Text::CpuPower, Text::PackagePower].map(|text| text.in_language(Language::En));
+    let expected = [format!("{cpu} 41.2 W"), format!("{package} 60.0 W")];
+    assert_eq!(lines(Shown::Power, cx), expected);
+  }
 
   #[test]
   fn the_power_scale_moves_in_steps() {
     assert_eq!(power_maximum(0.), 10.);
     assert_eq!(power_maximum(10.), 10.);
     assert_eq!(power_maximum(61.), 70.);
+    assert_eq!(power_maximum(100.), 100.);
     assert_eq!(power_maximum(101.), 150.);
   }
 }

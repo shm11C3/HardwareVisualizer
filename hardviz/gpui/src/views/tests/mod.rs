@@ -6,6 +6,7 @@
 
 mod insights;
 mod performance;
+mod reads;
 mod settings;
 mod shell;
 mod specifications;

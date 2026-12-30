@@ -4,6 +4,62 @@ use gpui::TestAppContext;
 
 use super::*;
 
+const SPECS: &str = "\
+CPU
+Name: AMD Ryzen 7 9700X 8-Core Processor
+Vendor: AMD
+Core Count: 8
+Thread Count: 16
+Default Clock Speed: 3800 MHz
+
+GPU
+Name: NVIDIA GeForce RTX 5070
+Vendor: NVIDIA
+Memory Size (Shared): 16253 MB
+Memory Size (Dedicated): 12288 MB
+
+GPU
+Name: AMD Radeon Graphics
+Vendor: AMD
+Memory Size (Shared): 16253 MB
+Memory Size (Dedicated): 512 MB
+
+Memory
+Memory Type: DDR5
+Total Memory: 32.0 GB
+Memory Count: 2/4
+Memory Clock: 6000 MHz
+
+Storage
+C:\\ (564 / 953 GB), NTFS, SSD
+D:\\ (1648 / 1863 GB), NTFS, SSD
+
+Storage Health
+Example SSD 2TB: Warning, Recorded TODAY, Temp (recorded): 41°C, Wear: 83%, Spare: 100%, \
+Power-on: 6312 h, Unsafe shutdowns: 14, NVMe percentage used is high (83%)
+
+Motherboard
+Manufacturer: Example Boards
+Product: B850 DEMO
+Version: 1.0
+Serial Number: DEMO-0000
+BIOS Vendor: Example BIOS
+BIOS Version: 2.10
+BIOS Release Date: 2026-09-01
+
+Platform
+Operating system: Windows 11 Pro
+Version: 11 (26200)
+Architecture: x86_64
+
+Network: 2.5GbE Controller 192.0.2.10
+Link speed: 2.5 Gb/s
+MAC Address: 02:00:00:00:00:01
+Subnet Mask: 255.255.255.0
+Gateway: 192.0.2.1
+IPv6: 2001:db8::10
+fe80::10";
+
 #[gpui::test]
 fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
@@ -13,10 +69,13 @@ fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppCont
     .window
     .read_from_clipboard()
     .and_then(|item| item.text());
-  let copied = copied.unwrap();
-  for fact in ["AMD Ryzen 7 9700X", "NVIDIA GeForce RTX 5070", "32.0 GB"] {
-    assert!(copied.contains(fact), "no {fact} in:\n{copied}");
-  }
+  // The day of the record, and the temperature a drive has now.
+  let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+  let copied = copied.unwrap().replace(&today, "TODAY");
+  let is_live = |line: &&str| line.contains(", Temp: ");
+  assert_eq!(copied.lines().filter(is_live).count(), 1);
+  let lines: Vec<_> = copied.lines().filter(|line| !is_live(line)).collect();
+  assert_eq!(lines.join("\n"), SPECS);
   app.get("Button", "Copied");
   app.window.executor().advance_clock(Duration::from_secs(3));
   app.settle();
