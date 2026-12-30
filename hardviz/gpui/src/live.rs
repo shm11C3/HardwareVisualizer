@@ -6,6 +6,7 @@ use std::{
   time::{Duration, Instant, SystemTime},
 };
 
+use chrono::{DateTime, Local};
 use gpui::{Context, EventEmitter, Task};
 use hardviz_core::models::{
   GpuClockLimits, GpuMetric, MetricsSnapshot, PowerDraw,
@@ -497,6 +498,13 @@ impl Live {
   }
 }
 
+/// What a search for drives came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrivesFound {
+  pub count: usize,
+  pub at: DateTime<Local>,
+}
+
 /// Facts about the machine, most of which do not change while the app runs. Each
 /// part arrives on its own, so one slow query does not hold back the rest.
 pub struct Inventory {
@@ -511,8 +519,8 @@ pub struct Inventory {
   /// What the user asked for beside [`Self::memory`]: the temperature of a module
   /// when it was read. `None` before the first time.
   pub memory_details: Loadable<Option<DimmTemperature>>,
-  /// The search for drives that the user asked for. `Ready` before the first one.
-  pub drive_refresh: Loadable<()>,
+  /// The search for drives that the user asked for. `None` before the first one.
+  pub drive_refresh: Loadable<Option<DrivesFound>>,
   storage_health_poll: Option<Task<()>>,
   network_poll: Option<Task<()>>,
   /// Parts being read. A part is never read twice at once, so an older answer
@@ -540,7 +548,7 @@ impl Inventory {
       platform: Loadable::Loading,
       network: Loadable::Loading,
       memory_details: Loadable::Ready(None),
-      drive_refresh: Loadable::Ready(()),
+      drive_refresh: Loadable::Ready(None),
       storage_health_poll: None,
       network_poll: None,
       pending: HashSet::new(),
@@ -656,7 +664,9 @@ impl Inventory {
     cx.spawn(async move |this, cx| {
       let result = fetch.settle().await;
       let _ = this.update(cx, |inventory, cx| {
-        inventory.drive_refresh.settle(result, "drive refresh");
+        let at = Local::now();
+        let found = result.map(|count| Some(DrivesFound { count, at }));
+        inventory.drive_refresh.settle(found, "drive refresh");
         inventory.outdated = inventory.pending.clone();
         // Also after a failure, which can have a new reason.
         inventory.read_changing(cx);

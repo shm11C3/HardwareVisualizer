@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chrono::NaiveTime;
 use gpui::TestAppContext;
 
 use super::*;
@@ -122,6 +123,28 @@ fn drives_are_looked_for_again_and_their_health_is_read(cx: &mut TestAppContext)
   assert_eq!(reads("storage_health"), health + 1);
   assert_eq!(reads("machine::storage()"), volumes + 1);
   assert!(app.get("Button", "Re-detect storage devices").is_enabled());
+}
+
+/// A search can end before anyone sees that it began.
+#[gpui::test]
+fn the_end_of_a_search_for_drives_is_shown_and_announced(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-2");
+  let outcomes = |app: &mut Interface| {
+    let names = app.names("Status").into_iter();
+    names.filter(|name| !name.is_empty()).collect::<Vec<_>>()
+  };
+  assert!(outcomes(&mut app).is_empty());
+  app.activate("Button", "Re-detect storage devices");
+  let found = outcomes(&mut app);
+  assert_eq!(found.len(), 1);
+  let time = found[0].strip_prefix("2 drives found (").unwrap();
+  let time = time.strip_suffix(')').unwrap();
+  // With seconds, or a second search would change nothing on the screen.
+  assert!(
+    NaiveTime::parse_from_str(time, "%H:%M:%S").is_ok(),
+    "{time}"
+  );
 }
 
 #[gpui::test]
