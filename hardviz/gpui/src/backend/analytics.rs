@@ -180,8 +180,9 @@ fn preferences(values: &Values) -> PreferenceFacts {
       .into_iter()
       .filter_map(|(feature, is_on)| is_on.then_some(feature))
       .collect(),
-    // This app has one of each.
+    // This app has only this one.
     navigation: Navigation::Grouped,
+    // `follow_view` replaces it.
     performance_view: PerformanceView::Panels,
   }
 }
@@ -286,7 +287,20 @@ impl Analytics {
   }
 
   pub fn follow(&self, values: &Values) {
-    *lock_unpoisoned(&self.facts.preferences) = preferences(values);
+    let mut current = lock_unpoisoned(&self.facts.preferences);
+    *current = PreferenceFacts {
+      performance_view: current.performance_view,
+      ..preferences(values)
+    };
+  }
+
+  pub fn follow_view(&self, view: PerformanceView) {
+    lock_unpoisoned(&self.facts.preferences).performance_view = view;
+  }
+
+  #[cfg(test)]
+  pub fn performance_view(&self) -> PerformanceView {
+    lock_unpoisoned(&self.facts.preferences).performance_view
   }
 
   pub fn decide(
