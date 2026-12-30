@@ -154,16 +154,34 @@ fn insert(
   Ok(())
 }
 
+/// Whether `date` has the latest record, which starts the current period.
+fn is_latest(
+  transaction: &NativeTransactionContext<'_, '_>,
+  date: &str,
+) -> Result<bool, NativeDatabaseError> {
+  transaction.check_cancelled()?;
+  transaction
+    .connection()
+    .query_row(
+      "SELECT NOT EXISTS (SELECT 1 FROM hardware_changes WHERE date > ?)",
+      params![date],
+      |row| row.get(0),
+    )
+    .map_err(|error| NativeDatabaseError::duckdb("find a later hardware change", error))
+}
+
 /// Writes `change` over `existing`, the record on the same date. Another time
 /// moves minutes of that day into or out of the period the change starts, so
-/// that period's baselines are derived again.
+/// that period's baselines are derived again. Only the current period derives
+/// any, so an earlier one keeps those it pinned.
 fn replace_content(
   transaction: &NativeTransactionContext<'_, '_>,
   existing: &HardwareChange,
   change: &HardwareChange,
 ) -> Result<(), NativeDatabaseError> {
-  if existing.time != change.time {
-    cooling_period_baseline::delete_for_change(transaction, &date_key(change.date))?;
+  let date = date_key(change.date);
+  if existing.time != change.time && is_latest(transaction, &date)? {
+    cooling_period_baseline::delete_for_change(transaction, &date)?;
   }
   transaction.check_cancelled()?;
   transaction
@@ -174,7 +192,7 @@ fn replace_content(
         time_text(change),
         parts_text(&change.parts),
         change.note.as_deref(),
-        date_key(change.date)
+        date
       ],
     )
     .map_err(|error| NativeDatabaseError::duckdb("update a hardware change", error))?;

@@ -96,8 +96,9 @@ no longer left out:
   table gains a second row for a day, and correcting the time needs no repair. For that,
   the retention cleanup keeps the archived minutes of every change day. The rollup does not
   read them again once the daily rows of that day have expired.
-- Editing the time re-derives the baselines of the period the change starts, like moving
-  the change to another date does.
+- Editing the time of the latest change re-derives the baselines of the period it starts,
+  like moving the change to another date does. An earlier period keeps the baselines it
+  pinned: only the current period derives any, and a part of one day moves them little.
 
 ## Consequences
 
