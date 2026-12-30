@@ -1,0 +1,45 @@
+[package]
+name = "hardviz-product-analytics"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Opt-in Product Analytics of HardwareVisualizer (contract, consent, batches and transport)"
+authors = ["@shm11C3"]
+
+[lints]
+workspace = true
+
+[lib]
+name = "hardviz_product_analytics"
+path = "src/lib.rs"
+
+[dependencies]
+hardviz-core = { path = ".." }
+async-trait = "0.1"
+chrono = "0.4.44"
+getrandom = "0.4.2"
+hmac = "0.13.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+sha2 = "0.11.1"
+tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time"] }
+# The logging macros of hardviz-core expand to `tracing::` paths.
+tracing = "0.1.44"
+# The TLS stack is the rustls + ring one tauri-plugin-updater already compiles
+# in; with `rustls-no-provider` the transport installs the ring provider itself.
+reqwest = { version = "0.13.3", default-features = false, features = [
+    "rustls-no-provider",
+    "system-proxy",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
+
+[dependencies.uuid]
+version = "1.23.2"
+features = ["fast-rng", "serde", "v4"]
+
+[dev-dependencies]
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "test-util"] }

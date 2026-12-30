@@ -412,7 +412,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-sensor-service -p hardviz-mcp --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-product-analytics -p hardviz-sensor-service -p hardviz-mcp --all-targets -- -D warnings
 
       - name: Check Core clippy (feature-off, Windows sensor-service surface)
         if: matrix.platform == 'windows-latest'
@@ -469,7 +469,7 @@ jobs:
 
       # Scheduling rules live in .config/nextest.toml.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-sensor-service -p hardviz-mcp --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-product-analytics -p hardviz-sensor-service -p hardviz-mcp --profile ci
 
   #
   # hardviz-persistence tests (SQLite and DuckDB)

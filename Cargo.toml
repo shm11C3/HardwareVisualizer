@@ -4,6 +4,7 @@ members = [
     "hardviz/core",
     "hardviz/core/persistence",
     "hardviz/core/component-setup",
+    "hardviz/core/product-analytics",
     "hardviz/mcp",
     "hardviz/app",
     "hardviz/gpui",

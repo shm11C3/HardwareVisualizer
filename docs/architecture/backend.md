@@ -13,6 +13,9 @@ crates:
 - `hardviz/core/component-setup/` (`hardviz-component-setup`): External
   Component Setup status, download, installation and refresh. It depends on
   `hardviz-core`, and only the App depends on it.
+- `hardviz/core/product-analytics/` (`hardviz-product-analytics`): Product
+  Analytics consent, counters, State Flags, batches and upload. It depends on
+  `hardviz-core`, and only the App depends on it.
 - `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
   on no other workspace crate. Nothing depends on it yet.
@@ -32,6 +35,7 @@ Use this document together with:
 - [`hardviz/core/README.md`](../../hardviz/core/README.md)
 - [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
+- [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
 - [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
 - [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
@@ -131,6 +135,15 @@ The plan, the status and result types and the module-file classification stay
 in `hardviz-core`, because the PawnIO provider checks module files against the
 same catalog. Only the App depends on this crate, so the download stack
 (`reqwest`, `rustls`, `zip`) stays out of the sensor service.
+
+### `hardviz-product-analytics` (`hardviz/core/product-analytics/`)
+
+Product Analytics ([ADR 0028](../adr/0028-opt-in-product-analytics.md)) records
+nothing without consent. This crate holds the consent rules, the vocabulary of
+events and flags, the daily counters and State Flags, the sealed batches and
+the upload. Each interface of the product supplies its settings and
+hardware facts through the ports of `AnalyticsService`. The upload stack
+(`reqwest`, `rustls`) stays out of the sensor service.
 
 ### `hardware_visualizer` (`hardviz/app/`)
 

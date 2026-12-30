@@ -4,7 +4,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use super::period::UtcMonth;
+use crate::period::UtcMonth;
 
 const DAY_LABEL: &str = "hardviz-analytics/v1/day/";
 const MONTH_LABEL: &str = "hardviz-analytics/v1/month/";
@@ -14,7 +14,7 @@ const TOKEN_HEX_CHARS: usize = 32;
 /// The persisted analytics seed. `Debug` never prints it, so it cannot reach
 /// a log through a derived `Debug` of a containing type.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Seed([u8; SEED_BYTES]);
+pub struct Seed([u8; SEED_BYTES]);
 
 impl std::fmt::Debug for Seed {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -24,7 +24,7 @@ impl std::fmt::Debug for Seed {
 
 impl Seed {
   /// Parses the settings representation: 32 bytes as lowercase hex.
-  pub(crate) fn from_hex(value: &str) -> Option<Self> {
+  pub fn from_hex(value: &str) -> Option<Self> {
     let (pairs, rest) = value.as_bytes().as_chunks::<2>();
     if !rest.is_empty() {
       return None;
@@ -36,11 +36,11 @@ impl Seed {
     Some(Self(bytes.try_into().ok()?))
   }
 
-  pub(crate) fn day_token(&self, day: chrono::NaiveDate) -> String {
+  pub fn day_token(&self, day: chrono::NaiveDate) -> String {
     self.token(DAY_LABEL, &day.format("%Y-%m-%d").to_string())
   }
 
-  pub(crate) fn month_token(&self, month: UtcMonth) -> String {
+  pub fn month_token(&self, month: UtcMonth) -> String {
     self.token(MONTH_LABEL, &month.to_string())
   }
 
