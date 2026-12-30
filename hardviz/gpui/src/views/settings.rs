@@ -102,12 +102,16 @@ impl SettingsView {
     self.is_visible = visible;
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
-    } else {
-      self.license = None;
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
     }
+  }
+
+  /// Settings opens on its own page again, but only after another screen was
+  /// shown. A window that was hidden comes back as it was.
+  pub fn leave(&mut self) {
+    self.license = None;
   }
 
   fn show_license(&mut self, cx: &mut Context<Self>) {
