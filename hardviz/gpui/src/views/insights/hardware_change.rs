@@ -584,11 +584,131 @@ fn from_calendar(date: civil::Date) -> Option<NaiveDate> {
 
 #[cfg(test)]
 mod tests {
+  use chrono::Days;
+  use gpui::TestAppContext;
+
   use super::*;
+  use crate::{settings::Settings, views::tests::launch};
 
   #[test]
   fn a_date_survives_the_calendar() {
     let date = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
     assert_eq!(to_calendar(date).and_then(from_calendar), Some(date));
+  }
+
+  /// The dialog on a machine with a cooler changed two days ago and nothing else,
+  /// to record a change or to edit one from yesterday.
+  fn form(
+    is_new: bool,
+    cx: &mut TestAppContext,
+  ) -> (gpui::AnyWindowHandle, Entity<ChangeForm>) {
+    launch(Settings::in_memory(), None, false, cx);
+    let change = |days, part, note: &str| {
+      let parts = HardwareChangeParts::new([part]).unwrap();
+      HardwareChange::new(day(days), parts, Some(note.into()))
+    };
+    let cooler = change(2, HardwareChangePart::Cooler, "NH-D15");
+    let fans = change(1, HardwareChangePart::Fan, "Two more");
+    let mut changes = HardwareChanges {
+      list: vec![cooler],
+      periods: Vec::new(),
+    };
+    let original = (!is_new).then(|| {
+      changes.list.push(fans.clone());
+      fans
+    });
+    let window = cx.windows()[0];
+    let form = cx.update_window(window, |_, window, cx| {
+      cx.new(|cx| ChangeForm::new(changes, original, Rc::new(|_| {}), window, cx))
+    });
+    (window, form.unwrap())
+  }
+
+  fn day(days_ago: u64) -> NaiveDate {
+    Local::now().date_naive() - Days::new(days_ago)
+  }
+
+  /// Saving replaces the note of the change it adds to, so losing one takes the
+  /// user's own words.
+  #[gpui::test]
+  fn a_note_is_never_replaced_unseen(cx: &mut TestAppContext) {
+    let (window, form) = form(true, cx);
+    let choose = |days, cx: &mut TestAppContext| {
+      let chosen = cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+          form.show_date(day(days), window, cx);
+          form.date_changed(window, cx);
+        });
+      });
+      chosen.unwrap();
+    };
+    let note = |cx: &mut TestAppContext| {
+      form.read_with(cx, |form, cx| form.note_field.read(cx).value().to_string())
+    };
+    let replaced = |cx: &mut TestAppContext| {
+      form.read_with(cx, |form, cx| form.replaced_note(cx).map(str::to_owned))
+    };
+    assert_eq!(note(cx), "");
+    choose(2, cx);
+    assert_eq!((note(cx), replaced(cx)), ("NH-D15".into(), None));
+    // The new change is added to the parts that are there.
+    let parts = form.update(cx, |form, cx| {
+      form.parts.insert(HardwareChangePart::Case);
+      form.entered(cx).unwrap().parts.iter().collect::<Vec<_>>()
+    });
+    assert_eq!(parts.len(), 2);
+    choose(1, cx);
+    assert_eq!((note(cx), replaced(cx)), (String::new(), None));
+
+    let typed = cx.update_window(window, |_, window, cx| {
+      form.update(cx, |form, cx| {
+        let field = form.note_field.clone();
+        field.update(cx, |field, cx| field.set_value("Mine", window, cx));
+      });
+    });
+    typed.unwrap();
+    choose(2, cx);
+    assert_eq!(
+      (note(cx), replaced(cx)),
+      ("Mine".into(), Some("NH-D15".into()))
+    );
+  }
+
+  #[gpui::test]
+  fn an_edited_change_keeps_its_note_and_moves_onto_no_other(cx: &mut TestAppContext) {
+    let (window, form) = form(false, cx);
+    let mut entered = |days| {
+      let entered = cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+          form.show_date(day(days), window, cx);
+          form.date_changed(window, cx);
+          form.entered(cx)
+        })
+      });
+      entered.unwrap().and_then(|change| change.note)
+    };
+    assert_eq!(entered(1), Some("Two more".into()));
+    assert_eq!(entered(3), Some("Two more".into()));
+    assert_eq!(entered(2), None);
+  }
+
+  #[gpui::test]
+  fn a_date_that_is_not_free_says_so(cx: &mut TestAppContext) {
+    let (window, form) = form(true, cx);
+    let mut says_something = |date| {
+      let message = cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+          form.show_date(date, window, cx);
+          form.date_message(cx).is_some()
+        })
+      });
+      message.unwrap()
+    };
+    assert!(!says_something(day(1)));
+    assert!(says_something(day(2)));
+    assert!(says_something(NaiveDate::from_ymd_opt(1990, 1, 1).unwrap()));
+    let both = [HardwareChangePart::Cpu, HardwareChangePart::Case];
+    let both = HardwareChange::new(day(1), HardwareChangeParts::new(both).unwrap(), None);
+    assert_eq!(cx.read(|cx| part_names(&both, cx)), "CPU, Case");
   }
 }

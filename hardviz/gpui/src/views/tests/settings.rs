@@ -180,3 +180,38 @@ fn the_fill_under_the_lines_can_be_turned_off(cx: &mut TestAppContext) {
   assert!(!app.get("Switch", "Fill Under the Lines").is("toggled"));
   assert!(!app.settings(|s| s.values().line_graph_fill));
 }
+
+/// A period that was not meant would delete the history before it.
+#[gpui::test]
+fn a_custom_period_is_saved_only_when_it_is_entered_whole(cx: &mut TestAppContext) {
+  const FIELD: &str = "days (1 to 100000)";
+
+  let mut app = Interface::open(cx);
+  let kept = |app: &mut Interface| app.settings(|s| s.values().retention());
+  app.press("secondary-,");
+  for period in [
+    "30 days", "90 days", "1 year", "3 years", "6 months", "5 years",
+  ] {
+    app.get("RadioButton", period);
+  }
+  app.activate("RadioButton", "90 days");
+  assert_eq!(app.find("TextInput", FIELD), None);
+  // The arrow keys choose each period on the way, and "Forever" is the last.
+  app.activate("RadioButton", "Custom");
+  assert_eq!(kept(&mut app), None);
+
+  app.focus("TextInput", FIELD);
+  app.press("secondary-a");
+  app.type_text("45");
+  assert_eq!(kept(&mut app), None);
+  app.press("enter");
+  assert_eq!(kept(&mut app), Some(45));
+  for unusable in ["0", "100001"] {
+    app.focus("TextInput", FIELD);
+    app.press("secondary-a");
+    app.type_text(unusable);
+    app.press("enter");
+    assert_eq!(kept(&mut app), Some(45), "{unusable}");
+  }
+  assert!(app.get("RadioButton", "Custom").is("selected"));
+}

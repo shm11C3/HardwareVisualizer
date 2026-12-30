@@ -155,3 +155,39 @@ impl Render for RoomSensor {
     })
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+  use crate::views::tests::launch;
+
+  /// Listening for the meters takes power.
+  #[gpui::test]
+  fn the_meters_are_listed_only_while_someone_can_choose(cx: &mut TestAppContext) {
+    launch(Settings::in_memory(), None, false, cx);
+    let sensor = cx.new(RoomSensor::new);
+    let is_polling = |cx: &mut TestAppContext| {
+      cx.executor().run_until_parked();
+      sensor.read_with(cx, |sensor, _| sensor.polling.is_some())
+    };
+    let show = |visible, cx: &mut TestAppContext| {
+      sensor.update(cx, |sensor, cx| sensor.set_visible(visible, cx));
+    };
+    let turn = |on, cx: &mut TestAppContext| {
+      cx.update(|cx| Settings::update(cx, |values| values.set_room_sensor(on)));
+    };
+    show(true, cx);
+    assert!(!is_polling(cx), "turned off");
+    turn(true, cx);
+    assert!(is_polling(cx));
+    assert!(sensor.read_with(cx, |sensor, _| !sensor.heard.is_empty()));
+    show(false, cx);
+    assert!(!is_polling(cx), "hidden");
+    show(true, cx);
+    assert!(is_polling(cx));
+    turn(false, cx);
+    assert!(!is_polling(cx), "turned off again");
+  }
+}
