@@ -369,11 +369,11 @@ Startup flow:
 Converting an existing SQLite-backed install to the native database is driven
 by an App-owned lifecycle owner (`hardviz/app/src/app/native_conversion.rs`,
 on `develop`) and is never started automatically; it begins only when the user
-starts it through its Tauri commands (#2136). While SQLite is authoritative, a
-dialog after each app update, and a week after the last answer, announces that a
-later 1.x release will require the conversion and states the free space it needs
-([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
-Settings offers the same action at any time. The lifecycle owner tracks one
+starts it through its Tauri commands (#2136). The step is required: while SQLite
+is authoritative, a dialog covers the main window at launch until the user
+converts, and only a conversion that failed or could not start can be passed for
+that launch ([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
+Settings offers the same action after that. The lifecycle owner tracks one
 of five states while a conversion is in flight: SQLite still authoritative,
 a previous attempt left recoverable state, a conversion actively running
 (itself stepping through preflight, candidate build, finalize, pause writers,

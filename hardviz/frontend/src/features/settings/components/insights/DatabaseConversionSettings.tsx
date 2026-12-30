@@ -13,9 +13,9 @@ import {
  * (`state.kind === "notSupported"`), so it disappears entirely instead of
  * showing a control nothing behind it can act on.
  *
- * The app-root reminder (`DatabaseConversionPromptDialog`) offers the same
- * flow after an update and weekly; this section is what stays reachable in
- * between. Both share
+ * The app-root dialog (`DatabaseConversionPromptDialog`) requires the same
+ * flow at launch; this section is what stays reachable once a failed attempt
+ * was passed for this launch. Both share
  * `DatabaseConversionStateBody` for the state-driven content rather than
  * forking the rendering logic.
  *

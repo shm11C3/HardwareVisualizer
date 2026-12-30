@@ -216,7 +216,7 @@ type FixtureOverrides = {
   sqliteRecoveryCopy: string | null;
   /** `?insightsRecording=disabled` flips the mocked `get_settings`
    * response's `hardwareArchive.enabled` to `false`, so a test can show the
-   * #2136 conversion reminder appears with recording off too.
+   * #2136 conversion is required with recording off too.
    * Unset (the default) matches the fixture's own `enabled: true`. */
   insightsRecordingDisabled: boolean;
   /** `?archiveReadFailure=1` makes every Insights read command listed in
@@ -242,7 +242,7 @@ type CoolingAmbientOverride = "present" | "only" | null;
  * and `"actionRequired"` progress to `converting` once
  * `start_database_conversion` is invoked, matching a Convert or Retry click.
  * `"actionRequired"` is also how a test reaches the app on SQLite: the
- * conversion reminder covers it in `"sqliteAuthoritative"`. */
+ * required conversion dialog covers it in `"sqliteAuthoritative"`. */
 type DatabaseConversionScenario =
   | "notSupported"
   | "sqliteAuthoritative"

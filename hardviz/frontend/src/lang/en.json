@@ -183,8 +183,8 @@
     }
   },
   "databaseConversionPrompt": {
-    "title": "Your database will need an update soon",
-    "description": "HardwareVisualizer is moving to a more efficient database, and support for the current one is ending. An upcoming version will require you to convert your data before you can continue. You can convert now. Your history, archive preferences and retention settings are kept. This can take a while if you have a lot of history.",
+    "title": "Database update required",
+    "description": "HardwareVisualizer now uses a more efficient database. Convert your existing data to continue. Your history, archive preferences and retention settings are kept. This can take a while if you have a lot of history.",
     "space": {
       "loading": "Checking the disk space needed…",
       "failed": "Could not check the disk space needed. It is checked again before converting.",
@@ -193,7 +193,7 @@
     },
     "completedTitle": "Database updated",
     "completedDescription": "Your history, archive preferences and retention settings were kept.",
-    "later": "Later",
+    "continueForNow": "Continue for Now",
     "done": "Done"
   },
   "hardwareCompatibilityReport": {
