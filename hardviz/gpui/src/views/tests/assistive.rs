@@ -111,6 +111,23 @@ fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
   check(&mut app, "the menu of the panels");
 }
 
+/// They have no control of their own, so only their text can tell them.
+#[gpui::test]
+fn readings_and_hints_can_be_read(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_000.)));
+  app.press("secondary-1");
+  app.get("Label", "8C/16T");
+  app.get("Label", "Last 60 seconds");
+  app.press("secondary-3");
+  app.activate("Tab", "Activity");
+  app.wait(Duration::from_millis(300));
+  app.get("Label", "Generic runtime: may combine several programs");
+  app.get("Heading", "python.exe");
+  app.press("secondary-,");
+  app.get("Label", "Color Mode");
+}
+
 #[gpui::test]
 fn insights_can_be_used(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
