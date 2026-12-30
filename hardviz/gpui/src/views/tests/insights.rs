@@ -3,7 +3,7 @@ use gpui::TestAppContext;
 use super::*;
 
 #[gpui::test]
-fn stepping_back_in_time_leaves_the_latest_period(cx: &mut TestAppContext) {
+fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
   app.activate("Tab", "24h");
@@ -12,6 +12,11 @@ fn stepping_back_in_time_leaves_the_latest_period(cx: &mut TestAppContext) {
 
   app.activate("Button", "Older");
   assert!(!app.get("Tab", "24h").is("selected"));
+  app.activate("Button", "Newer");
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.activate("Button", "Older");
+  app.activate("Button", "Older");
   app.activate("Button", "Back to latest");
   assert!(app.get("Tab", "24h").is("selected"));
   assert_eq!(app.find("Button", "Back to latest"), None);
@@ -24,4 +29,60 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
   app.activate("Tab", "Cooling");
   app.get("Status", "No sustained rise above the baseline (+1.5°C).");
   app.get("Image", "Daily CPU temperature");
+}
+
+#[gpui::test]
+fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
+  cx: &mut TestAppContext,
+) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.activate("Button", "Record hardware change");
+  app.get("Dialog", "Record hardware change");
+  assert!(!app.get("Button", "Save").is_enabled());
+  app.activate("CheckBox", "Fans");
+  assert!(app.get("Button", "Save").is_enabled());
+
+  app.focus("TextInput", "Date");
+  app.press("secondary-a");
+  app.type_text("not a date");
+  assert!(!app.get("Button", "Save").is_enabled());
+  app.press("secondary-a");
+  let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+  app.type_text(&yesterday.to_string());
+  assert!(app.get("Button", "Save").is_enabled());
+
+  // The note takes several lines, but not the Tab key.
+  app.focus("MultilineTextInput", "Note (optional)");
+  app.press("tab");
+  app.press("shift-tab");
+  let note = app.get("MultilineTextInput", "Note (optional)");
+  assert_eq!(app.focused(), Some(note));
+  app.activate("Button", "Save");
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  let edit = app.names("Button").into_iter();
+  let edit = edit
+    .filter(|name| name.starts_with("Edit: "))
+    .max()
+    .unwrap();
+  app.activate("Button", &edit);
+  app.get("Dialog", "Edit hardware change");
+  assert!(app.get("CheckBox", "CPU cooler").is("toggled"));
+
+  app.activate("Button", "Delete this record");
+  assert_eq!(app.find("Button", "Save"), None);
+  app.activate("Button", "Cancel");
+  app.get("Button", "Save");
+
+  app.activate("Button", "Delete this record");
+  app.activate("Button", "Delete");
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
 }

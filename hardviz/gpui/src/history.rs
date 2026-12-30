@@ -155,13 +155,14 @@ impl Selection {
     }
   }
 
-  /// Step towards now. Reaching it returns to the moving period.
+  /// Step towards now. Reaching it returns to the moving period, and so does ending
+  /// up just before it: some time has passed since the step back.
   pub fn newer(self, now: DateTime<Utc>, latest: Period) -> Self {
     let Self::Fixed { start, end } = self else {
       return self;
     };
     let step = (end - start) / 2;
-    if end + step >= now {
+    if end + step + step / 2 >= now {
       Self::Latest(latest)
     } else {
       Self::Fixed {
@@ -452,6 +453,10 @@ mod tests {
     let older = latest.older(at(0));
     assert!(matches!(older, Selection::Fixed { .. }));
     assert_eq!(older.newer(at(0), Period::Hour), latest);
+    // Reading the chart took a few minutes.
+    assert_eq!(older.newer(at(5), Period::Hour), latest);
+    let twice = older.older(at(0));
+    assert_eq!(twice.newer(at(5), Period::Hour), older);
     assert_eq!(latest.newer(at(0), Period::Hour), latest);
   }
 
