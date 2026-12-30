@@ -8,6 +8,7 @@
 
 mod autostart;
 mod backend;
+mod burn_in;
 mod crash;
 mod document;
 #[cfg(windows)]
