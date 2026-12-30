@@ -7,7 +7,7 @@ use gpui::{
   AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement, Role,
   SharedString, Styled, div, prelude::*, px,
 };
-use gpui_component::{Sizable, button::Button, scroll::ScrollableElement};
+use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
   cooling_band_comparison::COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES,
   cooling_covariate_comparison::COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES,
@@ -30,7 +30,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{card, expander, heading, note, numeric},
+    parts::{card, expander, heading, note, numeric, sideways},
   },
 };
 
@@ -257,18 +257,7 @@ impl CoolingView {
       notes.push(message::change_withheld(cx, minutes, paired));
     }
     // Below the width of the table the rest is reached sideways.
-    // The scrollbar is outside of what scrolls, or it would move along.
-    let table = div()
-      .relative()
-      .child(
-        div()
-          .id("change-effect")
-          .overflow_x_scroll()
-          .restrict_scroll_to_axis()
-          .track_scroll(&self.change_scroll)
-          .child(table(&readings, cx)),
-      )
-      .horizontal_scrollbar(&self.change_scroll);
+    let table = sideways("change-effect", &self.change_scroll, table(&readings, cx));
     let notes = notes.into_iter().map(|text| note(text, cx));
     Some(body.child(table).children(notes))
   }
