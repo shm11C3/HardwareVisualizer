@@ -105,66 +105,19 @@ mod tests {
   use super::parse_dmidecode_memory_info;
 
   #[test]
-  fn test_parse_normal_dmidecode_gb_output() {
-    let raw = r#"
-    # dmidecode 3.3
-    Getting SMBIOS data from sysfs.
-    SMBIOS 3.0.0 present.
-
-    Handle 0x0010, DMI type 17, 40 bytes
-    Memory Device
-      Array Handle: 0x000F
-      Error Information Handle: Not Provided
-      Total Width: 64 bits
-      Data Width: 64 bits
-      Size: 16 GB
-      Form Factor: DIMM
-      Set: None
-      Locator: DIMM 0
-      Bank Locator: P0_Node0_Channel0_Dimm0
-      Type: DDR4
-      Type Detail: Synchronous
-      Speed: 3200 MT/s
-      Manufacturer: Corsair
-      Serial Number: 00000000
-      Asset Tag: 9876543210
-      Part Number: CMK16GX4M1D3000C16
-      Rank: 2
-      Configured Memory Speed: 3200 MT/s
-      Minimum Voltage: 1.200 V
-      Maximum Voltage: 1.200 V
-      Configured Voltage: 1.200 V
-
-    Handle 0x0011, DMI type 17, 40 bytes
-    Memory Device
-      Array Handle: 0x000F
-      Error Information Handle: Not Provided
-      Total Width: 64 bits
-      Data Width: 64 bits
-      Size: 16 GB
-      Form Factor: DIMM
-      Set: None
-      Locator: DIMM 1
-      Bank Locator: P0_Node0_Channel1_Dimm0
-      Type: DDR4
-      Type Detail: Synchronous
-      Speed: 3200 MT/s
-      Manufacturer: Corsair
-      Serial Number: 00000000
-      Asset Tag: 9876543210
-      Part Number: CMK16GX4M1D3000C16
-      Rank: 2
-      Configured Memory Speed: 3200 MT/s
-      Minimum Voltage: 1.200 V
-      Maximum Voltage: 1.200 V
-      Configured Voltage: 1.200 V
-    "#;
+  fn test_parse_dmidecode_3_3_gb_sizes() {
+    // Real capture: `dmidecode --type memory --type 127`, dmidecode 3.3,
+    // Ubuntu 22.04 (6.8.0-1077-azure), GitHub-hosted runner on Hyper-V, whose
+    // firmware reports 1 GB + 15 GB and no memory type or speed. Serial Number
+    // and Asset Tag are zeroed; nothing else is edited. dmidecode 3.6 and
+    // earlier print `Size: 15 GB`.
+    let raw = include_str!("testdata/dmidecode-3.3-hyperv-gb-sizes.txt");
 
     let result = parse_dmidecode_memory_info(raw);
 
-    assert_eq!(result.size, "32.0 GB");
-    assert_eq!(result.memory_type, "DDR4");
-    assert_eq!(result.clock, 1600); // 3200 MT/s / 2 = 1600 MHz
+    assert_eq!(result.size, "16.0 GB");
+    assert_eq!(result.memory_type, "Unknown");
+    assert_eq!(result.clock, 0);
     assert_eq!(result.clock_unit, "MHz");
     assert_eq!(result.memory_count, 2);
     assert_eq!(result.total_slots, 2);
@@ -316,21 +269,6 @@ mod tests {
 
     assert_eq!(result.memory_type, "DDR4"); // First valid type found
     assert_eq!(result.clock, 1200); // First clock speed found (2400 MT/s / 2)
-  }
-
-  #[test]
-  fn test_parse_no_clock_speed() {
-    let raw = r#"
-    Handle 0x0010, DMI type 17, 40 bytes
-    Memory Device
-      Size: 16 GB
-      Type: DDR4
-    "#;
-
-    let result = parse_dmidecode_memory_info(raw);
-
-    assert_eq!(result.clock, 0);
-    assert_eq!(result.clock_unit, "MHz");
   }
 
   #[test]
