@@ -595,7 +595,7 @@ pub async fn edit_hardware_changes(
 }
 
 /// This app opens no other database, so anything else is a failure.
-fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
+pub fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
   match answer {
     NativeOnly::Available(value) => Ok(value),
     NativeOnly::NeedsNativeDatabase => Err("the history is not converted".into()),

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Days, Local, Utc};
 use gpui::{
-  App, Context, IntoElement, ParentElement, PathPromptOptions, Render, SharedString,
-  Styled, WeakEntity, Window, div, px,
+  App, AppContext, Context, Entity, Global, IntoElement, ParentElement,
+  PathPromptOptions, Render, SharedString, Styled, WeakEntity, Window, div, px,
 };
 use gpui_component::{
   Disableable, WindowExt,
@@ -27,17 +27,20 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Work {
+  /// The system shows its dialog for a file.
+  Asking,
   BackingUp,
   Reading,
   Restoring,
 }
 
 impl Work {
-  fn label(self) -> Text {
+  fn label(self) -> Option<Text> {
     match self {
-      Self::BackingUp => Text::BackingUp,
-      Self::Reading => Text::ReadingBackup,
-      Self::Restoring => Text::Restoring,
+      Self::Asking => None,
+      Self::BackingUp => Some(Text::BackingUp),
+      Self::Reading => Some(Text::ReadingBackup),
+      Self::Restoring => Some(Text::Restoring),
     }
   }
 }
@@ -47,6 +50,10 @@ enum Outcome {
   Failed(SharedString),
 }
 
+struct Shared(Entity<BackupSettings>);
+
+impl Global for Shared {}
+
 #[derive(Default)]
 pub struct BackupSettings {
   /// One at a time, because each needs the whole history.
@@ -55,6 +62,17 @@ pub struct BackupSettings {
 }
 
 impl BackupSettings {
+  /// The same one for every window. Closing to the tray removes the window, and the
+  /// next one has to show what still runs or how it ended.
+  pub fn shared(cx: &mut App) -> Entity<Self> {
+    if let Some(Shared(shared)) = cx.try_global() {
+      return shared.clone();
+    }
+    let shared = cx.new(|_| Self::default());
+    cx.set_global(Shared(shared.clone()));
+    shared
+  }
+
   fn begin(&mut self, work: Work, cx: &mut Context<Self>) {
     self.work = Some(work);
     self.outcome = None;
@@ -72,13 +90,13 @@ impl BackupSettings {
   }
 
   fn back_up(&mut self, cx: &mut Context<Self>) {
+    self.begin(Work::Asking, cx);
     let folder = std::env::home_dir().unwrap_or_default();
     let name = format!(
       "HardwareVisualizer-{}.hvbackup",
       Local::now().format("%Y-%m-%d")
     );
     let chosen = cx.prompt_for_new_path(&folder, Some(&name));
-    // Goes on when the window is closed to the tray.
     cx.spawn(async move |view, cx| {
       let file = match chosen.await {
         Ok(Ok(Some(file))) => file,
@@ -88,7 +106,10 @@ impl BackupSettings {
           return;
         }
         // Cancelled.
-        Ok(Ok(None)) | Err(_) => return,
+        Ok(Ok(None)) | Err(_) => {
+          let _ = view.update(cx, |view, cx| view.end(None, cx));
+          return;
+        }
       };
       let making = cx.update(|cx| {
         let _ = view.update(cx, |view, cx| view.begin(Work::BackingUp, cx));
@@ -107,6 +128,7 @@ impl BackupSettings {
   }
 
   fn choose(&mut self, window: &Window, cx: &mut Context<Self>) {
+    self.begin(Work::Asking, cx);
     let chosen = cx.prompt_for_paths(PathPromptOptions {
       files: true,
       directories: false,
@@ -124,8 +146,11 @@ impl BackupSettings {
         // Cancelled.
         Ok(Ok(None)) | Err(_) => None,
       };
-      if let Some(file) = file {
-        let _ = view.update_in(cx, |view, window, cx| view.open(file, window, cx));
+      let opened = file
+        .map(|file| view.update_in(cx, |view, window, cx| view.open(file, window, cx)));
+      // Cancelled, or the window is gone.
+      if !matches!(opened, Some(Ok(()))) {
+        let _ = view.update(cx, |view, cx| view.end(None, cx));
       }
     })
     .detach();
@@ -140,7 +165,7 @@ impl BackupSettings {
         tracing::error!(%error, "could not read a backup");
         Err(UnusableBackup::Unreadable)
       });
-      let _ = view.update_in(cx, |view, window, cx| match read {
+      let shown = view.update_in(cx, |view, window, cx| match read {
         Ok(contents) => {
           view.end(None, cx);
           confirm(cx.weak_entity(), file, &contents, window, cx);
@@ -151,13 +176,16 @@ impl BackupSettings {
         }
         Err(UnusableBackup::Unreadable) => view.fail(Text::BackupUnusable, cx),
       });
+      // Without a window there is nobody to ask.
+      if shown.is_err() {
+        let _ = view.update(cx, |view, cx| view.end(None, cx));
+      }
     })
     .detach();
   }
 
   fn restore(&mut self, file: PathBuf, cx: &mut Context<Self>) {
     self.begin(Work::Restoring, cx);
-    // Has to reach the restart without this view.
     cx.spawn(async move |view, cx| {
       let failure = match backup::restore(file, cx).await {
         Ok(()) => return,
@@ -267,7 +295,7 @@ impl Render for BackupSettings {
           .on_click(cx.listener(|view, _, _, cx| view.back_up(cx))),
       );
     let (text, has_failed) = match (&self.work, &self.outcome) {
-      (Some(work), _) => (Some(t(cx, work.label()).into()), false),
+      (Some(work), _) => (work.label().map(|label| t(cx, label).into()), false),
       (None, Some(Outcome::Saved(file))) => {
         let text = message::backed_up(cx, file.display());
         (Some(SharedString::from(text)), false)

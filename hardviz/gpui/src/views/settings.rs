@@ -138,7 +138,7 @@ impl SettingsView {
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
-      backups: cx.new(|_| BackupSettings::default()),
+      backups: BackupSettings::shared(cx),
       old_copy: cx.new(|_| OldCopySetting::new()),
       sensors,
       background: cx.new(BackgroundSettings::new),
