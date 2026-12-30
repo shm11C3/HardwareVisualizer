@@ -47,6 +47,12 @@ pub fn temperature(celsius: Option<f32>, unit: TemperatureUnit) -> String {
   )
 }
 
+/// With its tenths, for readings that are compared with each other.
+pub fn exact_temperature(celsius: f32, unit: TemperatureUnit) -> String {
+  let value = temperature_value(celsius, unit);
+  format!("{value:.1} {}", unit_symbol(unit))
+}
+
 /// A difference between two temperatures, which scales but does not shift.
 pub fn temperature_difference(celsius: f32, unit: TemperatureUnit) -> String {
   let value = match unit {

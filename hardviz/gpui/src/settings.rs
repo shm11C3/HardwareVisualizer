@@ -99,6 +99,15 @@ impl Values {
     self.close_to_tray_choice_made = true;
   }
 
+  /// Turning it off forgets the meter, as in 1.x: it may be given away.
+  pub fn set_room_sensor(&mut self, enabled: bool) {
+    let sensors = &mut self.core.environmental_sensors;
+    sensors.switchbot_meter_enabled = enabled;
+    if !enabled {
+      sensors.switchbot_meter_device = None;
+    }
+  }
+
   /// How many days of history are kept. `None` keeps everything.
   pub fn retention(&self) -> Option<u32> {
     let archive = &self.core.hardware_archive;
@@ -373,6 +382,24 @@ mod tests {
     archive["scheduledDataDeletion"] = true.into();
     assert_eq!(document(&path), expected);
     assert_eq!(Settings::load(path).delete_after(), Some(30));
+  }
+
+  #[test]
+  fn turning_the_room_sensor_off_forgets_the_meter() {
+    let (_folder, path) = saved_by_1_x();
+    let mut expected = document(&path);
+    change(&path, |values| {
+      let sensors = &mut values.core.environmental_sensors;
+      sensors.switchbot_meter_device = Some("d051fa0f2cd0".into());
+    });
+    let sensors = &mut expected["environmentalSensors"];
+    sensors["switchbotMeterDevice"] = "d051fa0f2cd0".into();
+    assert_eq!(document(&path), expected);
+
+    change(&path, |values| values.set_room_sensor(false));
+    let sensors = &load(&path).unwrap().core.environmental_sensors;
+    assert!(!sensors.switchbot_meter_enabled);
+    assert_eq!(sensors.switchbot_meter_device, None);
   }
 
   #[test]

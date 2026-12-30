@@ -16,7 +16,12 @@ use hardviz_core::{
     GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo,
   },
   platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
-  providers::sysinfo_provider,
+  providers::{
+    environmental::EnvironmentalSensorRegistry,
+    switchbot_meter::{DiscoveredSensor, SwitchBotMeterProvider},
+    sysinfo_provider,
+  },
+  settings::CoreSettings,
   utils::sync::lock_unpoisoned,
 };
 use hardviz_persistence::{
@@ -38,45 +43,41 @@ const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Default)]
 struct Workers {
   monitor: Option<SystemMonitorController>,
-  recorder: Option<Recorder>,
+  /// Room temperature, over Bluetooth.
+  room_scan: Option<Switched>,
+  recorder: Option<Switched>,
   cooling: Option<CoolingRollupController>,
   storage: Option<StorageHealthController>,
   cleanup: Option<JoinHandle<()>>,
 }
 
-/// The task that runs the archive worker while recording is on.
-struct Recorder {
-  enabled: watch::Sender<bool>,
+/// A worker that runs while it is switched on.
+struct Switched {
+  is_on: watch::Sender<bool>,
   task: JoinHandle<()>,
 }
 
-impl Recorder {
-  fn start(
-    runtime: Handle,
-    bus: EventBus,
-    process_gpu: Arc<ProcessGpuCollector>,
+impl Switched {
+  fn new<Worker: Send + 'static, Stopped: Future<Output = ()> + Send>(
+    runtime: &Handle,
+    start: impl Fn() -> Worker + Send + 'static,
+    stop: impl Fn(Worker) -> Stopped + Send + 'static,
   ) -> Self {
-    let (enabled, mut changes) = watch::channel(false);
-    let task = runtime.clone().spawn(async move {
-      while changes.wait_for(|enabled| *enabled).await.is_ok() {
-        let archive = ArchiveController::setup_with_environmental_sensors(
-          &bus,
-          runtime.clone(),
-          Arc::default(),
-          Some(Arc::clone(&process_gpu)),
-        );
-        let _ = changes.wait_for(|enabled| !*enabled).await;
-        // A worker writes a last summary and then withdraws its demand for GPU
-        // readings. The next one must not start before that.
-        archive.terminate().await;
+    let (is_on, mut changes) = watch::channel(false);
+    let task = runtime.spawn(async move {
+      while changes.wait_for(|is_on| *is_on).await.is_ok() {
+        let worker = start();
+        let _ = changes.wait_for(|is_on| !*is_on).await;
+        // The next one must not start before this one has let go of what it uses.
+        stop(worker).await;
       }
     });
-    Self { enabled, task }
+    Self { is_on, task }
   }
 
   async fn terminate(self) {
-    self.enabled.send_replace(false);
-    drop(self.enabled);
+    self.is_on.send_replace(false);
+    drop(self.is_on);
     let _ = self.task.await;
   }
 }
@@ -85,6 +86,8 @@ pub struct Machine {
   history: Arc<HistoryStore>,
   process_gpu: Arc<ProcessGpuCollector>,
   live_storage: Option<Arc<LiveStorageHealthCollector>>,
+  /// Reads nothing until a meter is chosen and the scan runs.
+  room_sensor: Arc<SwitchBotMeterProvider>,
   has_archive: bool,
   workers: Mutex<Workers>,
 }
@@ -98,6 +101,7 @@ impl Machine {
   ) -> Self {
     let history = Arc::new(HistoryStore::new());
     let process_gpu = Arc::new(ProcessGpuCollector::new());
+    let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
     let mut workers = Workers::default();
 
     let has_archive = match runtime.block_on(database::open(directory)) {
@@ -112,10 +116,24 @@ impl Machine {
     let storage_key = storage_key.filter(|_| core.storage_health.enabled);
 
     if has_archive {
-      let recorder =
-        Recorder::start(runtime.clone(), bus.clone(), Arc::clone(&process_gpu));
-      recorder.enabled.send_replace(core.hardware_archive.enabled);
-      workers.recorder = Some(recorder);
+      let mut registry = EnvironmentalSensorRegistry::new();
+      registry.register(Arc::clone(&room_sensor) as _);
+      let registry = Arc::new(registry);
+      let (bus, handle, process_gpu) =
+        (bus.clone(), runtime.clone(), Arc::clone(&process_gpu));
+      workers.recorder = Some(Switched::new(
+        &runtime,
+        move || {
+          ArchiveController::setup_with_environmental_sensors(
+            &bus,
+            handle.clone(),
+            Arc::clone(&registry),
+            Some(Arc::clone(&process_gpu)),
+          )
+        },
+        ArchiveController::terminate,
+      ));
+      workers.room_scan = room_scan(&runtime, &room_sensor);
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
       workers.cleanup = settings.delete_after().map(|days| {
@@ -149,23 +167,43 @@ impl Machine {
       runtime,
     ));
 
-    Self {
+    let machine = Self {
       history,
       process_gpu,
       live_storage,
+      room_sensor,
       has_archive,
       workers: Mutex::new(workers),
-    }
+    };
+    machine.follow(core);
+    machine
   }
 
   pub fn has_archive(&self) -> bool {
     self.has_archive
   }
 
-  pub fn set_recording(&self, enabled: bool) {
-    if let Some(recorder) = &lock_unpoisoned(&self.workers).recorder {
-      recorder.enabled.send_replace(enabled);
+  pub fn follow(&self, settings: &CoreSettings) {
+    let sensors = &settings.environmental_sensors;
+    let device = sensors.chosen_device();
+    // Choosing the same meter again would drop its last reading.
+    if self.room_sensor.bound_device().as_deref() != device {
+      self.room_sensor.rebind(device.map(str::to_owned));
     }
+    let records = settings.hardware_archive.enabled;
+    let workers = lock_unpoisoned(&self.workers);
+    if let Some(recorder) = &workers.recorder {
+      recorder.is_on.send_replace(records);
+    }
+    if let Some(scan) = &workers.room_scan {
+      scan
+        .is_on
+        .send_replace(records && sensors.switchbot_meter_enabled);
+    }
+  }
+
+  pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
+    self.room_sensor.discovered_sensors(chrono::Utc::now())
   }
 
   /// Same order as the shipped app: the source first, the writers next, the
@@ -176,6 +214,9 @@ impl Machine {
     runtime.block_on(async move {
       if let Some(monitor) = workers.monitor {
         let _ = tokio::time::timeout(MONITOR_STOP_TIMEOUT, monitor.terminate()).await;
+      }
+      if let Some(scan) = workers.room_scan {
+        scan.terminate().await;
       }
       if let Some(recorder) = workers.recorder {
         recorder.terminate().await;
@@ -280,6 +321,24 @@ impl Machine {
       Err("the history database is not open".into())
     }
   }
+}
+
+#[cfg(windows)]
+fn room_scan(runtime: &Handle, sensor: &Arc<SwitchBotMeterProvider>) -> Option<Switched> {
+  use hardviz_core::providers::switchbot_meter::SwitchBotScanController;
+
+  let (handle, sensor) = (runtime.clone(), Arc::clone(sensor));
+  Some(Switched::new(
+    runtime,
+    move || SwitchBotScanController::setup(handle.clone(), Arc::clone(&sensor)),
+    SwitchBotScanController::terminate,
+  ))
+}
+
+/// Core cannot listen on Bluetooth on the other systems yet.
+#[cfg(not(windows))]
+fn room_scan(_: &Handle, _: &Arc<SwitchBotMeterProvider>) -> Option<Switched> {
+  None
 }
 
 async fn blocking<T: Send + 'static>(
