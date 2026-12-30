@@ -40,7 +40,8 @@ row or a control repeats the text inside it, wrap that in `named`, or it is read
 
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
-forms to it.
+forms to it. It also compares the texts that the app draws with those in the accessibility tree, and
+fails when one is missing. It finds only what a test opens, so add new dialogs and pages too.
 
 A test must not press the switches that change the system, such as "Start when you sign in": generated
 data keeps them harmless, but [mutation testing](../../docs/development/mutation-testing.md) can turn
