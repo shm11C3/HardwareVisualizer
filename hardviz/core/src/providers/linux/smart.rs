@@ -158,6 +158,9 @@ mod tests {
   /// `-a -j /dev/sdz`, a disk the machine does not have.
   const UNABLE_TO_DETECT: &str =
     include_str!("testdata/smartctl-7.5-win-unable-to-detect-type.json");
+  /// Not a capture: how smartctl answers a user who may not open the disk.
+  const OPEN_DENIED: &str = r#"{"smartctl":{"exit_status":2,"messages":[{"string":
+    "Smartctl open device: /dev/sdb failed: Permission denied","severity":"error"}]}}"#;
 
   /// The process result smartctl gave with `json`: its exit status is the
   /// `smartctl.exit_status` the JSON records.
@@ -278,10 +281,15 @@ mod tests {
         read_line(dev.path(), "sdz"),
       ]
     );
-    // The claim here is which names are read. What becomes of smartctl's
-    // failure JSON for the absent disks is smartctl.rs's concern.
-    assert!(outcome.disks.is_ok());
-    assert!(outcome.guidance_candidates.is_empty());
+    // smartctl answers with JSON for a disk that it cannot read too.
+    assert_eq!(model_names(&outcome), ["KINGSTON SNV2S2000G"]);
+    let unread = ["hda", "mmcblk0", "mmcblk10", "sda", "sdaa", "sdz"]
+      .map(|name| UnreadDrive::named(dev.path().join(name).display().to_string()));
+    assert_eq!(outcome.unread_drives, unread);
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(candidate.affected_device_count, Some(6));
   }
 
   #[test]
@@ -380,7 +388,7 @@ mod tests {
     let smartctl = |args: &[&str]| match args.join(" ").as_str() {
       "--scan-open -j" => Ok(smartctl_output(SCAN_OPEN)),
       "-a -j -d nvme /dev/sda" => Ok(smartctl_output(KINGSTON_NV2)),
-      _ => Err("Permission denied".to_string()),
+      _ => Ok(smartctl_output(OPEN_DENIED)),
     };
 
     let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
@@ -395,6 +403,29 @@ mod tests {
       ExternalComponentReasonKind::Permission
     );
     assert_eq!(candidate.affected_device_count, Some(1));
+  }
+
+  #[test]
+  fn when_no_disk_may_be_read_the_check_fails_for_want_of_permission() {
+    let dev = dev_with(&["sda"]);
+    let calls = RefCell::new(Vec::new());
+    let smartctl = fake_smartctl(&calls, |line| match line {
+      "--scan-open -j" => SCAN_OPEN,
+      _ => OPEN_DENIED,
+    });
+
+    let outcome = get_smart_info_with_guidance_at(dev.path(), &smartctl);
+
+    assert!(outcome.disks.is_err());
+    let disk = dev.path().join("sda").display().to_string();
+    assert_eq!(outcome.unread_drives, [UnreadDrive::named(disk)]);
+    let [candidate] = outcome.guidance_candidates.as_slice() else {
+      panic!("expected one guidance candidate");
+    };
+    assert_eq!(
+      candidate.reason_kind,
+      ExternalComponentReasonKind::Permission
+    );
   }
 
   #[test]
