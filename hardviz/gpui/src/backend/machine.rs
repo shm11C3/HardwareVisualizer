@@ -8,12 +8,13 @@ use std::{
 
 use hardviz_core::{
   collector::{
-    HistoryStore, LiveStorageHealthCollector, ProcessGpuCollector,
-    SystemMonitorController, live_process_list,
+    ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
+    ProcessGpuCollector, SystemMonitorController, live_process_list,
   },
   event_bus::EventBus,
-  models::hardware::{
-    GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo,
+  models::{
+    ExternalSensorDeviceCollection,
+    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
   },
   platform::{factory::PlatformFactory, traits::Platform as CorePlatform},
   providers::{
@@ -34,7 +35,8 @@ use hardviz_persistence::{
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth, database,
+  Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, StorageHealth,
+  database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -92,6 +94,7 @@ pub struct Machine {
   history: Arc<HistoryStore>,
   process_gpu: Arc<ProcessGpuCollector>,
   live_storage: Option<Arc<LiveStorageHealthCollector>>,
+  cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
   has_archive: bool,
@@ -178,6 +181,12 @@ impl Machine {
       history,
       process_gpu,
       live_storage,
+      cooling_devices: Arc::new(ExternalSensorDeviceCollector::new(
+        core_platform().map_or_else(
+          |_| Vec::new(),
+          |platform| platform.external_sensor_device_providers(),
+        ),
+      )),
       room_sensor,
       has_archive,
       workers: Mutex::new(workers),
@@ -273,6 +282,13 @@ impl Machine {
       let info = sysinfo_provider::get_cpu_info(lock_unpoisoned(system))?;
       Ok(Cpu { info, threads })
     })
+  }
+
+  pub fn cooling_devices(
+    &self,
+  ) -> impl Future<Output = Result<ExternalSensorDeviceCollection, String>> + use<> {
+    let collector = Arc::clone(&self.cooling_devices);
+    blocking(move || Ok(collector.read()))
   }
 
   pub fn storage_health(
@@ -391,6 +407,18 @@ async fn blocking<T: Send + 'static>(
 
 fn core_platform() -> Result<Arc<dyn CorePlatform>, String> {
   PlatformFactory::shared().map_err(|e| e.to_string())
+}
+
+pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {
+  let platform = core_platform()?;
+  let (cores, ccds) = tokio::join!(
+    platform.cpu_core_temperatures(),
+    platform.cpu_ccd_temperatures(),
+  );
+  Ok(CpuTemperatures {
+    cores: cores.map_err(|e| e.to_string())?,
+    ccds: ccds.map_err(|e| e.to_string())?,
+  })
 }
 
 pub async fn memory() -> Result<MemoryInfo, String> {
