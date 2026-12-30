@@ -51,6 +51,61 @@ fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_license_page_closes_with_its_button_or_with_the_screen(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let is_open = |app: &mut Interface| app.find("Tab", "Application license").is_some();
+  app.press("secondary-,");
+  app.activate("Button", "License");
+  app.activate("Tab", "Third-party licenses");
+  app.activate("Button", "Back");
+  assert!(!is_open(&mut app));
+
+  app.activate("Button", "License");
+  app
+    .window
+    .simulate_visibility_change(WindowVisibility::Hidden);
+  app
+    .window
+    .simulate_visibility_change(WindowVisibility::Visible);
+  app.settle();
+  assert!(is_open(&mut app));
+  app.press("secondary-1");
+  app.press("secondary-,");
+  assert!(!is_open(&mut app));
+}
+
+/// Moving a reading takes no mouse, and one of them always stays.
+#[gpui::test]
+fn the_tray_readings_are_ordered_and_hidden_with_the_keyboard(cx: &mut TestAppContext) {
+  cx.update(|cx| cx.set_global(tray::OnDesktop));
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  app.activate("Switch", "Tray widget");
+  let names = app.names("CheckBox");
+  let last = names.len() - 1;
+  for (index, name) in names.iter().enumerate() {
+    let up = app.get("Button", &format!("Move up: {name}"));
+    let down = app.get("Button", &format!("Move down: {name}"));
+    assert_eq!(up.is_enabled(), index > 0, "{name}");
+    assert_eq!(down.is_enabled(), index < last, "{name}");
+  }
+
+  app.activate("Button", &format!("Move down: {}", names[0]));
+  let mut moved = names.clone();
+  moved.swap(0, 1);
+  assert_eq!(app.names("CheckBox"), moved);
+  app.activate("Button", &format!("Move up: {}", names[0]));
+  assert_eq!(app.names("CheckBox"), names);
+
+  for name in &names[..last] {
+    assert!(app.get("CheckBox", &names[last]).is_enabled());
+    app.activate("CheckBox", name);
+  }
+  assert!(!app.get("CheckBox", &names[last]).is_enabled());
+  assert!(app.get("CheckBox", &names[0]).is_enabled());
+}
+
+#[gpui::test]
 fn another_language_is_used_at_once(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-,");
@@ -89,37 +144,6 @@ fn without_a_tray_its_settings_are_off_and_disabled(cx: &mut TestAppContext) {
   assert_eq!(app.names("CheckBox"), Vec::<String>::new());
 }
 
-/// Moving a reading takes no mouse, and one of them always stays.
-#[gpui::test]
-fn the_tray_readings_are_ordered_and_hidden_with_the_keyboard(cx: &mut TestAppContext) {
-  cx.update(|cx| cx.set_global(tray::OnDesktop));
-  let mut app = Interface::open(cx);
-  app.press("secondary-,");
-  app.activate("Switch", "Tray widget");
-  let names = app.names("CheckBox");
-  let last = names.len() - 1;
-  for (index, name) in names.iter().enumerate() {
-    let up = app.get("Button", &format!("Move up: {name}"));
-    let down = app.get("Button", &format!("Move down: {name}"));
-    assert_eq!(up.is_enabled(), index > 0, "{name}");
-    assert_eq!(down.is_enabled(), index < last, "{name}");
-  }
-
-  app.activate("Button", &format!("Move down: {}", names[0]));
-  let mut moved = names.clone();
-  moved.swap(0, 1);
-  assert_eq!(app.names("CheckBox"), moved);
-  app.activate("Button", &format!("Move up: {}", names[0]));
-  assert_eq!(app.names("CheckBox"), names);
-
-  for name in &names[..last] {
-    assert!(app.get("CheckBox", &names[last]).is_enabled());
-    app.activate("CheckBox", name);
-  }
-  assert!(!app.get("CheckBox", &names[last]).is_enabled());
-  assert!(app.get("CheckBox", &names[0]).is_enabled());
-}
-
 #[gpui::test]
 fn history_is_kept_for_a_chosen_period_or_for_ever(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
@@ -133,27 +157,68 @@ fn history_is_kept_for_a_chosen_period_or_for_ever(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_license_page_closes_with_its_button_or_with_the_screen(cx: &mut TestAppContext) {
+fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  let is_open = |app: &mut Interface| app.find("Tab", "Application license").is_some();
+  let chosen =
+    |app: &mut Interface| app.settings(|s| s.values().selected_background_img.is_some());
   app.press("secondary-,");
-  app.activate("Button", "License");
-  app.activate("Tab", "Third-party licenses");
-  app.activate("Button", "Back");
-  assert!(!is_open(&mut app));
+  assert_eq!(app.find("Slider", "Opacity"), None);
+  app.activate("RadioButton", "Image 1");
+  assert!(chosen(&mut app));
+  assert!(app.get("RadioButton", "Image 1").is("selected"));
+  app.get("Slider", "Opacity");
 
-  app.activate("Button", "License");
-  app
-    .window
-    .simulate_visibility_change(WindowVisibility::Hidden);
-  app
-    .window
-    .simulate_visibility_change(WindowVisibility::Visible);
-  app.settle();
-  assert!(is_open(&mut app));
-  app.press("secondary-1");
+  app.activate("RadioButton", "None");
+  assert!(!chosen(&mut app));
+  app.activate("RadioButton", "Image 1");
+  app.activate("Button", "Delete image 1");
+  assert!(!chosen(&mut app));
+  assert_eq!(app.find("RadioButton", "Image 1"), None);
+}
+
+/// A picture that 1.x added, and one that can no longer be read.
+#[gpui::test]
+fn the_pictures_of_1x_are_listed_and_a_broken_one_can_go(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let pictures = folder.path().join("BgImages");
+  std::fs::create_dir(&pictures).unwrap();
+  let (older, broken) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+  let file = |id| pictures.join(format!("bg-img-{id}.png"));
+  image::RgbImage::new(4, 4).save(file(older)).unwrap();
+  std::fs::write(file(broken), "not a picture").unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
   app.press("secondary-,");
-  assert!(!is_open(&mut app));
+  // The latest one is first.
+  app.activate("Button", "Delete image 1");
+  assert!(!file(broken).exists() && file(older).exists());
+  app.activate("RadioButton", "Image 1");
+  let saved = saved(folder.path());
+  assert_eq!(saved["selectedBackgroundImg"], older.to_string());
+}
+
+#[gpui::test]
+fn an_opacity_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
+  let folder = tempdir().unwrap();
+  let pictures = folder.path().join("BgImages");
+  std::fs::create_dir(&pictures).unwrap();
+  let id = uuid::Uuid::from_u128(1);
+  let picture = pictures.join(format!("bg-img-{id}.png"));
+  image::RgbImage::new(4, 4).save(picture).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  app.activate("RadioButton", "Image 1");
+  let before = app.get("Slider", "Opacity");
+  app.focus("Slider", "Opacity");
+  app.press("left");
+  let changed = app.get("Slider", "Opacity");
+  assert_ne!(changed, before);
+
+  let file = folder.path().join("settings.json");
+  std::fs::remove_file(&file).unwrap();
+  std::fs::create_dir(&file).unwrap();
+  app.press("left");
+  assert!(app.settings(|settings| settings.problem.is_some()));
+  assert_eq!(app.get("Slider", "Opacity"), changed);
 }
 
 #[gpui::test]
