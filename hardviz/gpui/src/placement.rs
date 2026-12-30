@@ -116,6 +116,9 @@ struct Screen {
   /// Its corner in the space that all displays share, in real pixels.
   corner: (f32, f32),
   scale: f32,
+  /// From the corner of a window, which 1.x keeps, to the place that GPUI calls its
+  /// origin, in real pixels.
+  frame: (f32, f32),
 }
 
 /// Until this app has saved a place of its own, the window opens where 1.x left it.
@@ -150,8 +153,8 @@ fn convert(old: &Old, screens: &[Screen]) -> Option<Placement> {
     let relative = |value: f32, corner: f32| (value - corner) / screen.scale;
     let origin = screen.display.bounds.origin;
     let placement = Placement {
-      x: origin.x.as_f32() + relative(x, screen.corner.0),
-      y: origin.y.as_f32() + relative(y, screen.corner.1),
+      x: origin.x.as_f32() + relative(x + screen.frame.0, screen.corner.0),
+      y: origin.y.as_f32() + relative(y + screen.frame.1, screen.corner.1),
       width: old.width / screen.scale,
       height: old.height / screen.scale,
       maximized: old.maximized,
@@ -186,7 +189,12 @@ fn screens(cx: &App) -> Vec<Screen> {
 fn screen(display: Display) -> Option<Screen> {
   use windows::Win32::{
     Graphics::Gdi::HMONITOR,
-    UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+    UI::{
+      HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
+      WindowsAndMessaging::{
+        SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME,
+      },
+    },
   };
 
   let monitor = HMONITOR(u64::from(display.id) as _);
@@ -195,10 +203,17 @@ fn screen(display: Display) -> Option<Screen> {
   unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) }.ok()?;
   let scale = dpi as f32 / 96.;
   let origin = display.bounds.origin;
+  // SAFETY: only reads a size.
+  let metric = |index| unsafe { GetSystemMetricsForDpi(index, dpi) };
+  let padding = metric(SM_CXPADDEDBORDER);
+  let width = 2 * (metric(SM_CXSIZEFRAME) + padding);
+  let height = 2 * (metric(SM_CYSIZEFRAME) + padding) + metric(SM_CYCAPTION);
   Some(Screen {
     display,
     corner: (origin.x.as_f32() * scale, origin.y.as_f32() * scale),
     scale,
+    // GPUI counts half of the frame to each side, also of the title bar.
+    frame: ((width / 2) as f32, (height / 2) as f32),
   })
 }
 
@@ -214,6 +229,7 @@ fn screen(display: Display) -> Option<Screen> {
     display,
     corner: (origin.x as f32 * scale, origin.y as f32 * scale),
     scale,
+    frame: (0., 0.),
   })
 }
 
@@ -225,7 +241,104 @@ fn screen(display: Display) -> Option<Screen> {
     display,
     corner: (origin.x.as_f32(), origin.y.as_f32()),
     scale: 1.,
+    frame: (0., 0.),
   })
+}
+
+/// Puts a window that has just opened at `wanted`, when GPUI has not. A window starts on
+/// the primary display, and when it moves to one with another scale, Windows proposes a
+/// size for that scale. GPUI 0.3.0 takes it although it had already converted the size.
+///
+/// Leaves the window as it is when it already is there.
+#[cfg(windows)]
+pub fn insist(wanted: Bounds<Pixels>, window: &gpui::Window, cx: &App) {
+  let Some(window) = handle(window) else {
+    return;
+  };
+  // Windows calls GPUI back, which must not be busy with the window then.
+  cx.spawn(async move |_| {
+    if let Err(error) = move_to(wanted, window) {
+      tracing::warn!(%error, "could not correct the size of the window");
+    }
+  })
+  .detach();
+}
+
+#[cfg(not(windows))]
+pub fn insist(_: Bounds<Pixels>, _: &gpui::Window, _: &App) {}
+
+#[cfg(windows)]
+pub fn handle(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+  use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+  match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+    RawWindowHandle::Win32(handle) => {
+      Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as _))
+    }
+    _ => None,
+  }
+}
+
+/// Changes only the normal place of a maximized window.
+#[cfg(windows)]
+fn move_to(
+  wanted: Bounds<Pixels>,
+  window: windows::Win32::Foundation::HWND,
+) -> windows::core::Result<()> {
+  use windows::Win32::{
+    Foundation::RECT,
+    UI::{
+      HiDpi::GetDpiForWindow,
+      WindowsAndMessaging::{
+        GetClientRect, GetWindowPlacement, GetWindowRect, SetWindowPlacement,
+        WINDOWPLACEMENT,
+      },
+    },
+  };
+
+  let (mut outer, mut content) = (RECT::default(), RECT::default());
+  let mut placement = WINDOWPLACEMENT {
+    length: size_of::<WINDOWPLACEMENT>() as u32,
+    ..Default::default()
+  };
+  // SAFETY: only reads the state of a window of this app, into values of the right type.
+  let scale = unsafe {
+    GetWindowRect(window, &mut outer)?;
+    GetClientRect(window, &mut content)?;
+    GetWindowPlacement(window, &mut placement)?;
+    GetDpiForWindow(window) as f32 / 96.
+  };
+  let frame = (
+    (outer.right - outer.left) - (content.right - content.left),
+    (outer.bottom - outer.top) - (content.bottom - content.top),
+  );
+  let [left, top, right, bottom] = with_frame(wanted, scale, frame);
+  let place = RECT {
+    left,
+    top,
+    right,
+    bottom,
+  };
+  if placement.rcNormalPosition == place {
+    return Ok(());
+  }
+  placement.rcNormalPosition = place;
+  // SAFETY: the placement was read from the same window.
+  unsafe { SetWindowPlacement(window, &placement) }
+}
+
+/// The edges of a window with this content in real pixels, as GPUI counts them: half of
+/// the frame is on each side.
+#[cfg(any(windows, test))]
+fn with_frame(content: Bounds<Pixels>, scale: f32, frame: (i32, i32)) -> [i32; 4] {
+  let content = content.to_device_pixels(scale);
+  let (left, top) = (frame.0 / 2, frame.1 / 2);
+  [
+    content.left().0 - left,
+    content.top().0 - top,
+    content.right().0 + frame.0 - left,
+    content.bottom().0 + frame.1 - top,
+  ]
 }
 
 #[cfg(test)]
@@ -329,6 +442,7 @@ mod tests {
       display,
       corner: (corner, 0.),
       scale,
+      frame: (0., 0.),
     };
     let screens = [screen(first, 0., 1.), screen(second, 1_920., 2.)];
     let placed = |old: Old| convert(&old, &screens).unwrap();
@@ -388,12 +502,39 @@ mod tests {
     assert_eq!(placed.width, 800.);
   }
 
+  /// Measured on Windows 11 at 150%, where a window of 1.x opened 11 pixels too far to
+  /// the left and 28 too high.
+  #[test]
+  fn the_frame_of_a_window_stays_where_1_x_left_it() {
+    let screen = Screen {
+      display: two()[0],
+      corner: (0., 0.),
+      scale: 1.5,
+      frame: (11., 28.),
+    };
+    let old = Old {
+      width: 1_200.,
+      height: 900.,
+      ..old(289., 272.)
+    };
+    let placed = convert(&old, &[screen]).unwrap();
+    assert_eq!((placed.x, placed.y), (200., 200.));
+
+    let bounds = Bounds::new(
+      point(px(placed.x), px(placed.y)),
+      size(px(placed.width), px(placed.height)),
+    );
+    let outer = with_frame(bounds, 1.5, (22, 56));
+    assert_eq!(outer, [289, 272, 289 + 1_222, 272 + 956]);
+  }
+
   #[test]
   fn a_window_that_was_in_full_screen_or_never_shown_is_not_taken_over() {
     let screens = [Screen {
       display: two()[0],
       corner: (0., 0.),
       scale: 1.,
+      frame: (0., 0.),
     }];
     let full = Old {
       fullscreen: true,

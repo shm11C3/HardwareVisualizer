@@ -175,6 +175,7 @@ fn open(cx: &mut App) {
       close(window, cx);
       false
     });
+    placement::insist(place.bounds.get_bounds(), window, cx);
     let shell = cx.new(|cx| Shell::new(live, window, cx));
     // The shell has a background of its own, which can be transparent.
     cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
@@ -347,16 +348,11 @@ fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
 /// tell from a normal one.
 #[cfg(windows)]
 fn returns_maximized(window: &Window) -> bool {
-  use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-  use windows::Win32::{
-    Foundation::HWND,
-    UI::WindowsAndMessaging::{
-      GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
-    },
+  use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
   };
 
-  let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
-  let Ok(RawWindowHandle::Win32(handle)) = handle else {
+  let Some(handle) = placement::handle(window) else {
     return false;
   };
   let mut placement = WINDOWPLACEMENT {
@@ -364,7 +360,7 @@ fn returns_maximized(window: &Window) -> bool {
     ..Default::default()
   };
   // SAFETY: only reads the state of a window of this app.
-  let read = unsafe { GetWindowPlacement(HWND(handle.hwnd.get() as _), &mut placement) };
+  let read = unsafe { GetWindowPlacement(handle, &mut placement) };
   read.is_ok()
     && placement.showCmd == SW_SHOWMINIMIZED.0 as u32
     && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
