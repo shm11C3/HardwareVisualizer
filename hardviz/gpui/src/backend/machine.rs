@@ -29,6 +29,7 @@ use hardviz_persistence::{
   archive::ArchiveController,
   cleanup_old_data,
   database::{db, dispatch},
+  hardware_change::HardwareChangeRejection,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
@@ -37,6 +38,7 @@ use super::{
   old_copy::{self, OldCopy},
 };
 use crate::{
+  hardware_changes::Edit,
   history::{History, Range},
   settings::Settings,
 };
@@ -318,6 +320,18 @@ impl Machine {
     async move {
       archive?;
       database::cooling().await
+    }
+  }
+
+  pub fn edit_hardware_changes(
+    &self,
+    edit: Edit,
+  ) -> impl Future<Output = Result<Result<(), HardwareChangeRejection>, String>> + use<>
+  {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::edit_hardware_changes(edit).await
     }
   }
 

@@ -1,0 +1,579 @@
+//! The dialog that records, edits or deletes one hardware change.
+
+use std::{collections::BTreeSet, rc::Rc};
+
+use chrono::{Datelike, Local, NaiveDate};
+use gpui::{
+  App, Context, Div, Entity, Focusable, FontWeight, IntoElement, ParentElement, Render,
+  Styled, Subscription, Window, div, prelude::*, px,
+};
+use gpui_component::{
+  Disableable, IconName, Sizable, WindowExt,
+  button::{Button, ButtonVariants},
+  calendar::{Calendar, CalendarEvent, CalendarState, Matcher},
+  checkbox::Checkbox,
+  dialog::DialogId,
+  input::{Input, InputEvent, InputState, Textarea, TextareaState},
+  popover::Popover,
+};
+use hardviz_persistence::hardware_change::{
+  HardwareChange, HardwareChangePart, HardwareChangeParts, HardwareChangeRejection,
+  current_recordable_dates,
+};
+use jiff::civil;
+
+use crate::{
+  backend::Backend,
+  hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
+  i18n::{Text, language, message, t},
+  theme::Palette,
+  ui::parts::note,
+};
+
+pub fn part_name(part: HardwareChangePart) -> Text {
+  match part {
+    HardwareChangePart::Cpu => Text::PartCpu,
+    HardwareChangePart::Motherboard => Text::PartMotherboard,
+    HardwareChangePart::Cooler => Text::PartCooler,
+    HardwareChangePart::ThermalPaste => Text::PartThermalPaste,
+    HardwareChangePart::Fan => Text::PartFan,
+    HardwareChangePart::Case => Text::PartCase,
+    HardwareChangePart::Other => Text::PartOther,
+  }
+}
+
+pub fn part_names(change: &HardwareChange, cx: &App) -> String {
+  let names: Vec<_> = change
+    .parts
+    .iter()
+    .map(|part| t(cx, part_name(part)))
+    .collect();
+  names.join(", ")
+}
+
+/// `change` is the one to edit, `None` to record a new one. `on_saved` runs after
+/// something was written.
+pub fn open(
+  changes: HardwareChanges,
+  change: Option<HardwareChange>,
+  on_saved: impl Fn(&mut App) + 'static,
+  window: &mut Window,
+  cx: &mut App,
+) {
+  let form = cx.new(|cx| ChangeForm::new(changes, change, Rc::new(on_saved), window, cx));
+  let shown = form.clone();
+  let dialog = window.open_dialog(cx, move |dialog, _, cx| {
+    let title = if shown.read(cx).original.is_some() {
+      Text::ChangeEditTitle
+    } else {
+      Text::ChangeRecord
+    };
+    dialog.title(t(cx, title)).w(px(480.)).child(shown.clone())
+  });
+  form.update(cx, |form, cx| {
+    form.dialog = Some(dialog);
+    form.date_field.focus_handle(cx).focus(window, cx);
+    // So that typing a date replaces the one that is filled in.
+    let field = form.date_field.clone();
+    field.update(cx, |field, cx| field.select_all(window, cx));
+  });
+}
+
+struct ChangeForm {
+  changes: HardwareChanges,
+  original: Option<HardwareChange>,
+  on_saved: Rc<dyn Fn(&mut App)>,
+  dialog: Option<DialogId>,
+
+  date_field: Entity<InputState>,
+  calendar: Entity<CalendarState>,
+  is_calendar_open: bool,
+  parts: BTreeSet<HardwareChangePart>,
+  note_field: Entity<TextareaState>,
+  /// The note that was filled in for the user. Anything else is their own.
+  filled_note: String,
+
+  is_writing: bool,
+  is_confirming: bool,
+  failure: Option<Text>,
+  _changed: [Subscription; 2],
+}
+
+impl ChangeForm {
+  fn new(
+    changes: HardwareChanges,
+    original: Option<HardwareChange>,
+    on_saved: Rc<dyn Fn(&mut App)>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
+    let date_field = cx.new(|cx| InputState::new(window, cx));
+    let calendar = cx.new(|cx| {
+      let dates = current_recordable_dates();
+      // Changes that are too old to be recorded today can still be opened.
+      let first = changes.list.first().map(|change| change.date);
+      let first = first.map_or(*dates.start(), |date| date.min(*dates.start()));
+      let years = (first.year(), dates.end().year() + 1);
+      CalendarState::new(window, cx)
+        .year_range(years)
+        .disabled_matcher(Matcher::interval(
+          to_calendar(first),
+          to_calendar(*dates.end()),
+        ))
+    });
+    let note_field = cx.new(|cx| {
+      TextareaState::new(window, cx)
+        .rows(2)
+        .placeholder(t(cx, Text::ChangeNoteExample))
+    });
+    let typed = cx.subscribe_in(
+      &date_field,
+      window,
+      |this, _, event: &InputEvent, window, cx| match event {
+        InputEvent::Change => this.date_changed(window, cx),
+        InputEvent::PressEnter { .. } => this.save(window, cx),
+        _ => {}
+      },
+    );
+    let picked = cx.subscribe_in(
+      &calendar,
+      window,
+      |this, _, CalendarEvent::Selected(date), window, cx| {
+        this.is_calendar_open = false;
+        if let Some(date) = date.start().and_then(from_calendar) {
+          this.show_date(date, window, cx);
+          this.date_changed(window, cx);
+        }
+        this.date_field.focus_handle(cx).focus(window, cx);
+      },
+    );
+    let mut form = Self {
+      changes,
+      original: None,
+      on_saved,
+      dialog: None,
+      date_field,
+      calendar,
+      is_calendar_open: false,
+      parts: BTreeSet::new(),
+      note_field,
+      filled_note: String::new(),
+      is_writing: false,
+      is_confirming: false,
+      failure: None,
+      _changed: [typed, picked],
+    };
+    form.load(original, window, cx);
+    form
+  }
+
+  fn load(
+    &mut self,
+    original: Option<HardwareChange>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    let date = original
+      .as_ref()
+      .map_or(Local::now().date_naive(), |change| change.date);
+    self.parts = original
+      .iter()
+      .flat_map(|change| change.parts.iter())
+      .collect();
+    let note = original.as_ref().and_then(|change| change.note.clone());
+    self.original = original;
+    self.fill_note(note.unwrap_or_default(), window, cx);
+    self.show_date(date, window, cx);
+    self.date_changed(window, cx);
+  }
+
+  fn fill_note(&mut self, note: String, window: &mut Window, cx: &mut Context<Self>) {
+    self.filled_note.clone_from(&note);
+    self
+      .note_field
+      .update(cx, |field, cx| field.set_value(note, window, cx));
+  }
+
+  fn show_date(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
+    let text = date.format(language(cx).date_pattern()).to_string();
+    self
+      .date_field
+      .update(cx, |field, cx| field.set_value(text, window, cx));
+  }
+
+  /// `None` while what is typed is not a date.
+  fn date(&self, cx: &App) -> Option<NaiveDate> {
+    let text = self.date_field.read(cx).value();
+    NaiveDate::parse_from_str(text.trim(), language(cx).date_pattern()).ok()
+  }
+
+  fn on_date(&self, cx: &App) -> OnDate<'_> {
+    let original = self.original.as_ref().map(|change| change.date);
+    self.date(cx).map_or(OnDate::OutOfRange(None), |date| {
+      self.changes.check(date, original)
+    })
+  }
+
+  fn date_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.failure = None;
+    if let Some(date) = self.date(cx).and_then(to_calendar) {
+      self
+        .calendar
+        .update(cx, |calendar, cx| calendar.set_date(date, window, cx));
+    }
+    // Saving replaces the note of a change that this one is added to, so that
+    // note is shown and kept unless the user writes another.
+    let is_untouched = self.note_field.read(cx).value() == self.filled_note;
+    if self.original.is_none() && is_untouched {
+      let note = match self.on_date(cx) {
+        OnDate::Adds(change) => change.note.clone(),
+        _ => None,
+      };
+      self.fill_note(note.unwrap_or_default(), window, cx);
+    }
+    cx.notify();
+  }
+
+  /// The note that saving would replace without the user having seen it.
+  fn replaced_note(&self, cx: &App) -> Option<&str> {
+    match self.on_date(cx) {
+      OnDate::Adds(change) => change
+        .note
+        .as_deref()
+        .filter(|note| *note != self.filled_note),
+      _ => None,
+    }
+  }
+
+  /// What would be saved, if it can be.
+  fn entered(&self, cx: &App) -> Option<HardwareChange> {
+    let already = match self.on_date(cx) {
+      OnDate::Free => None,
+      OnDate::Adds(change) => Some(&change.parts),
+      OnDate::Taken(_) | OnDate::OutOfRange(_) => return None,
+    };
+    let parts = already.into_iter().flat_map(HardwareChangeParts::iter);
+    let parts = HardwareChangeParts::new(self.parts.iter().copied().chain(parts))?;
+    let note = self.note_field.read(cx).value().to_string();
+    Some(HardwareChange::new(self.date(cx)?, parts, Some(note)))
+  }
+
+  fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(change) = self.entered(cx) else {
+      return;
+    };
+    let edit = match &self.original {
+      Some(original) => Edit::Replace(original.date, change),
+      None => Edit::Record(change),
+    };
+    self.write(edit, Text::ChangeSaveFailed, window, cx);
+  }
+
+  fn write(
+    &mut self,
+    edit: Edit,
+    failure: Text,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.is_writing {
+      return;
+    }
+    self.is_writing = true;
+    self.failure = None;
+    cx.notify();
+    let write = Backend::get(cx).edit_hardware_changes(edit);
+    let on_saved = self.on_saved.clone();
+    cx.spawn_in(window, async move |this, cx| {
+      let result = write.settle().await;
+      // Also when the dialog was closed in the meantime.
+      if let Ok(Ok(())) = result {
+        let _ = cx.update(|_, cx| on_saved(cx));
+      }
+      let _ = this.update_in(cx, |this, window, cx| {
+        this.is_writing = false;
+        this.is_confirming = false;
+        this.failure = match result {
+          Ok(Ok(())) => {
+            if let Some(dialog) = this.dialog {
+              window.close_dialog_by_id(dialog, cx);
+            }
+            None
+          }
+          Ok(Err(HardwareChangeRejection::NotFound)) => Some(Text::ChangeNotFound),
+          Ok(Err(rejection)) => {
+            tracing::warn!(%rejection, "the hardware change was refused");
+            Some(failure)
+          }
+          Err(error) => {
+            tracing::error!(%error, "the hardware change was not written");
+            Some(failure)
+          }
+        };
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  fn date_message(&self, cx: &App) -> Option<Div> {
+    let pattern = language(cx).date_pattern();
+    let palette = Palette::get(cx);
+    let (text, is_error) = match self.on_date(cx) {
+      OnDate::Free => return None,
+      OnDate::Adds(change) => {
+        let date = change.date.format(pattern);
+        let names = part_names(change, cx);
+        (message::change_adds_to_existing(cx, date, names), false)
+      }
+      OnDate::Taken(change) => {
+        let date = change.date.format(pattern);
+        let names = part_names(change, cx);
+        (message::change_date_taken(cx, date, names), true)
+      }
+      OnDate::OutOfRange(_) => {
+        let dates = current_recordable_dates();
+        let (first, last) = (dates.start().format(pattern), dates.end().format(pattern));
+        (message::change_date_out_of_range(cx, first, last), true)
+      }
+    };
+    Some(note(text, cx).when(is_error, |note| note.text_color(palette.danger)))
+  }
+
+  fn date_part(&self, cx: &mut Context<Self>) -> Div {
+    let existing = match self.on_date(cx) {
+      OnDate::Adds(change) | OnDate::OutOfRange(Some(change))
+        if self.original.is_none() =>
+      {
+        Some(change.clone())
+      }
+      _ => None,
+    };
+    let view = cx.weak_entity();
+    let calendar = self.calendar.clone();
+    let picker = Popover::new("change-calendar")
+      .open(self.is_calendar_open)
+      .on_open_change(move |is_open, _, cx| {
+        let _ = view.update(cx, |this, cx| {
+          this.is_calendar_open = *is_open;
+          cx.notify();
+        });
+      })
+      .trigger(
+        Button::new("open-calendar")
+          .outline()
+          .icon(IconName::Calendar)
+          .accessibility_label(t(cx, Text::ChangeOpenCalendar))
+          // The popover opens by itself. This only tells assistive technology
+          // that the button can be pressed.
+          .on_click(|_, _, _| {}),
+      )
+      .content(move |_, _, _| Calendar::new(&calendar).border_0().p_0());
+    part(Text::ChangeDate, cx)
+      .child(
+        div()
+          .flex()
+          .gap_2()
+          .child(
+            div()
+              .w(px(160.))
+              .child(Input::new(&self.date_field).aria_label(t(cx, Text::ChangeDate))),
+          )
+          .child(picker),
+      )
+      .children(self.date_message(cx))
+      .children(existing.map(|change| {
+        div().flex().child(
+          Button::new("edit-existing-change")
+            .link()
+            .small()
+            .label(t(cx, Text::ChangeEditExisting))
+            .on_click(cx.listener(move |this, _, window, cx| {
+              this.load(Some(change.clone()), window, cx);
+            })),
+        )
+      }))
+  }
+
+  fn parts_part(&self, cx: &mut Context<Self>) -> Div {
+    let already: BTreeSet<_> = match self.on_date(cx) {
+      OnDate::Adds(change) => change.parts.iter().collect(),
+      _ => BTreeSet::new(),
+    };
+    let boxes = HardwareChangePart::ALL.into_iter().map(|part| {
+      let is_kept = already.contains(&part);
+      div().w(px(200.)).child(
+        Checkbox::new(part.key())
+          .label(t(cx, part_name(part)))
+          .checked(is_kept || self.parts.contains(&part))
+          .disabled(is_kept)
+          .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+            if *checked {
+              this.parts.insert(part);
+            } else {
+              this.parts.remove(&part);
+            }
+            this.failure = None;
+            cx.notify();
+          })),
+      )
+    });
+    part(Text::ChangeParts, cx)
+      .child(div().flex().flex_wrap().gap_2().children(boxes))
+      .child(note(t(cx, Text::ChangePartsHint), cx))
+  }
+
+  fn buttons(&self, cx: &mut Context<Self>) -> Div {
+    let delete = self.original.is_some().then(|| {
+      Button::new("delete-change")
+        .danger()
+        .label(t(cx, Text::ChangeDelete))
+        .disabled(self.is_writing)
+        .on_click(cx.listener(|this, _, _, cx| {
+          this.is_confirming = true;
+          cx.notify();
+        }))
+    });
+    let can_save = !self.is_writing && self.entered(cx).is_some();
+    div()
+      .flex()
+      .flex_wrap()
+      .gap_2()
+      .children(delete)
+      .child(div().flex_1())
+      .child(
+        Button::new("cancel-change")
+          .outline()
+          .label(t(cx, Text::Cancel))
+          .on_click(|_, window, cx| window.close_dialog(cx)),
+      )
+      .child(
+        Button::new("save-change")
+          .primary()
+          .label(t(cx, Text::Save))
+          .disabled(!can_save)
+          .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+      )
+  }
+
+  fn confirmation(&self, date: NaiveDate, cx: &mut Context<Self>) -> Div {
+    let pattern = language(cx).date_pattern();
+    let consequence = match self.changes.after_delete(date) {
+      AfterDelete::EarlierBaseline(Some((first, last))) => {
+        message::change_delete_baseline(cx, first.format(pattern), last.format(pattern))
+      }
+      AfterDelete::EarlierBaseline(None) => {
+        t(cx, Text::ChangeDeleteNoBaseline).to_owned()
+      }
+      AfterDelete::SameBaseline => t(cx, Text::ChangeDeleteEarlier).to_owned(),
+    };
+    div()
+      .flex()
+      .flex_col()
+      .gap_3()
+      .p_3()
+      .rounded(px(8.))
+      .border_1()
+      .border_color(Palette::get(cx).danger.opacity(0.4))
+      .child(
+        div()
+          .text_size(px(14.))
+          .child(message::change_delete_confirm(cx, date.format(pattern))),
+      )
+      .child(note(consequence, cx))
+      .child(
+        div()
+          .flex()
+          .justify_end()
+          .gap_2()
+          .child(
+            Button::new("keep-change")
+              .outline()
+              .label(t(cx, Text::Cancel))
+              .disabled(self.is_writing)
+              .on_click(cx.listener(|this, _, _, cx| {
+                this.is_confirming = false;
+                cx.notify();
+              })),
+          )
+          .child(
+            Button::new("delete-change-now")
+              .danger()
+              .label(t(cx, Text::Delete))
+              .disabled(self.is_writing)
+              .on_click(cx.listener(move |this, _, window, cx| {
+                this.write(Edit::Delete(date), Text::ChangeDeleteFailed, window, cx);
+              })),
+          ),
+      )
+  }
+}
+
+impl Render for ChangeForm {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let deleted = self.original.as_ref().filter(|_| self.is_confirming);
+    let end = match deleted.map(|change| change.date) {
+      Some(date) => self.confirmation(date, cx),
+      None => self.buttons(cx),
+    };
+    div()
+      .flex()
+      .flex_col()
+      .gap_4()
+      .child(note(t(cx, Text::ChangeConsequence), cx))
+      .child(self.date_part(cx))
+      .child(self.parts_part(cx))
+      .child(
+        part(Text::ChangeNote, cx)
+          .child(Textarea::new(&self.note_field).aria_label(t(cx, Text::ChangeNote)))
+          .children(
+            self
+              .replaced_note(cx)
+              .map(|text| note(message::change_note_replaced(cx, text), cx)),
+          ),
+      )
+      .children(
+        self
+          .failure
+          .map(|failure| note(t(cx, failure), cx).text_color(Palette::get(cx).danger)),
+      )
+      .child(end)
+  }
+}
+
+fn part(label: Text, cx: &App) -> Div {
+  div().flex().flex_col().gap_2().child(
+    div()
+      .text_size(px(14.))
+      .font_weight(FontWeight::MEDIUM)
+      .child(t(cx, label)),
+  )
+}
+
+fn to_calendar(date: NaiveDate) -> Option<civil::Date> {
+  civil::Date::new(
+    date.year().try_into().ok()?,
+    date.month().try_into().ok()?,
+    date.day().try_into().ok()?,
+  )
+  .ok()
+}
+
+fn from_calendar(date: civil::Date) -> Option<NaiveDate> {
+  NaiveDate::from_ymd_opt(
+    date.year().into(),
+    date.month().try_into().ok()?,
+    date.day().try_into().ok()?,
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_date_survives_the_calendar() {
+    let date = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+    assert_eq!(to_calendar(date).and_then(from_calendar), Some(date));
+  }
+}

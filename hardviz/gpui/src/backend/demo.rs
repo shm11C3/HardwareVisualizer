@@ -24,16 +24,21 @@ use hardviz_core::{
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
+  baseline_period::{BaselinePeriod, PeriodBaseline},
   cooling_band_comparison::BandDeltaWindowSummary,
   cooling_baseline::{BaselineState, RecentIdleSummary},
   cooling_baseline_delta::{
     AmbientAdjustedBaselineDelta, CoolingBaselineDelta, CoolingDeltaObservation,
   },
   cooling_delta_baseline::DeltaBaselineState,
+  hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
 };
 
 use super::{Cooling, Cpu, MemoryBytes, Platform, Processes, StorageHealth};
-use crate::history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range};
+use crate::{
+  hardware_changes::HardwareChanges,
+  history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
+};
 
 const THREADS: usize = 16;
 const GPU_NAME: &str = "NVIDIA GeForce RTX 5070";
@@ -509,13 +514,37 @@ pub fn cooling() -> Cooling {
       }
     })
     .collect();
+  let change = |days, parts: &[HardwareChangePart], note: Option<&str>| {
+    let parts = HardwareChangeParts::new(parts.iter().copied())?;
+    let note = note.map(str::to_owned);
+    Some(HardwareChange::new(day(days), parts, note))
+  };
+  let cooler = [HardwareChangePart::Cooler, HardwareChangePart::ThermalPaste];
+  let changes = [
+    change(68, &[HardwareChangePart::Fan], None),
+    change(60, &cooler, Some("240 mm AIO")),
+  ];
+  let periods = [
+    BaselinePeriod::FromHistoryStart,
+    BaselinePeriod::AfterChange(day(68)),
+    BaselinePeriod::AfterChange(day(60)),
+  ];
   Cooling {
     days,
+    changes: HardwareChanges {
+      list: changes.into_iter().flatten().collect(),
+      periods: periods
+        .map(|period| PeriodBaseline {
+          period,
+          baseline: None,
+        })
+        .to_vec(),
+    },
     delta: CoolingBaselineDelta {
       baseline_state: BaselineState::Established {
-        idle_temperature_avg: 39.6,
-        window_start_date: day(75),
-        window_end_date: day(68),
+        idle_temperature_avg: 40.2,
+        window_start_date: day(59),
+        window_end_date: day(53),
         sample_minutes: 1_260,
       },
       recent: RecentIdleSummary {
@@ -524,7 +553,7 @@ pub fn cooling() -> Cooling {
         idle_temperature_avg: Some(41.7),
         sample_minutes: 1_104,
       },
-      delta: Some(2.1),
+      delta: Some(1.5),
       observation: CoolingDeltaObservation::WithinRange,
       daily_deltas: Vec::new(),
       sustained_days: 0,

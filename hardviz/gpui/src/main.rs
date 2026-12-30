@@ -14,6 +14,7 @@ mod document;
 mod elevation;
 mod folders;
 mod format;
+mod hardware_changes;
 mod history;
 mod i18n;
 #[cfg(windows)]

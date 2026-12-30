@@ -7,5 +7,8 @@
   "loading": "読み込み中...",
   "average": "平均",
   "demo": "デモデータ",
-  "cancel": "キャンセル"
+  "cancel": "キャンセル",
+  "save": "保存",
+  "edit": "編集",
+  "delete": "削除する"
 }

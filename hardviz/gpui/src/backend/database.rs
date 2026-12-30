@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
     ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn, GpuArchiveColumn,
@@ -16,9 +16,16 @@ use hardviz_persistence::database::{
   },
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
+use hardviz_persistence::{
+  baseline_period::load_period_baselines,
+  hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
+};
 
 use super::Cooling;
-use crate::history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range};
+use crate::{
+  hardware_changes::{Edit, HardwareChanges},
+  history::{Band, CoolingDay, GpuHistory, History, ProcessHistoryRow, Range},
+};
 
 /// Days of daily summaries on the Cooling tab.
 const COOLING_DAYS: u32 = 90;
@@ -305,15 +312,8 @@ pub async fn cooling() -> Result<Cooling, String> {
   // Days without a summary are absent; put them back as gaps.
   let mut days = Vec::<CoolingDay>::new();
   for summary in summaries {
-    while let Some(next) = days.last().and_then(|day| day.date.succ_opt())
-      && next < summary.date
-    {
-      days.push(CoolingDay {
-        date: next,
-        average: None,
-        range: None,
-        idle: None,
-      });
+    if let Some(before) = summary.date.pred_opt() {
+      add_gaps(&mut days, before);
     }
     let bands = [&summary.idle, &summary.low, &summary.mid, &summary.high];
     let (total, minutes) = bands
@@ -335,7 +335,56 @@ pub async fn cooling() -> Result<Cooling, String> {
       idle: summary.idle.avg,
     });
   }
-  Ok(Cooling { delta, days })
+  let changes = HardwareChanges {
+    list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
+    periods: load_period_baselines().await.map_err(|e| e.to_string())?,
+  };
+  // A day is summarized when it is over. A change of today is shown at once.
+  if let Some(change) = changes.list.last() {
+    add_gaps(&mut days, change.date);
+  }
+  Ok(Cooling {
+    delta,
+    days,
+    changes,
+  })
+}
+
+pub async fn edit_hardware_changes(
+  edit: Edit,
+) -> Result<Result<(), HardwareChangeRejection>, String> {
+  let written = match edit {
+    Edit::Record(change) => hardware_change::record(change).await,
+    Edit::Replace(date, change) => hardware_change::update(date, change).await,
+    Edit::Delete(date) => hardware_change::delete(date).await,
+  };
+  match written {
+    Ok(done) => native(done).map(Ok),
+    Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
+    Err(error) => Err(error.to_string()),
+  }
+}
+
+/// Adds days without readings, up to and with `last`.
+fn add_gaps(days: &mut Vec<CoolingDay>, last: NaiveDate) {
+  while let Some(next) = days.last().and_then(|day| day.date.succ_opt())
+    && next <= last
+  {
+    days.push(CoolingDay {
+      date: next,
+      average: None,
+      range: None,
+      idle: None,
+    });
+  }
+}
+
+/// This app opens no other database, so anything else is a failure.
+fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
+  match answer {
+    NativeOnly::Available(value) => Ok(value),
+    NativeOnly::NeedsNativeDatabase => Err("the history is not converted".into()),
+  }
 }
 
 #[cfg(test)]
@@ -343,6 +392,27 @@ mod tests {
   use super::*;
   use crate::history::{Period, Selection};
   use chrono::TimeZone;
+
+  #[test]
+  fn days_without_readings_reach_to_the_last_change() {
+    let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+    let dates = |days: &[CoolingDay]| days.iter().map(|d| d.date).collect::<Vec<_>>();
+    let mut days = Vec::new();
+    add_gaps(&mut days, day("2026-12-30"));
+    assert!(days.is_empty(), "nothing was recorded yet");
+    days.push(CoolingDay {
+      date: day("2026-12-28"),
+      average: Some(50.),
+      range: None,
+      idle: None,
+    });
+    add_gaps(&mut days, day("2026-12-01"));
+    assert_eq!(days.len(), 1);
+    add_gaps(&mut days, day("2026-12-30"));
+    let expected = ["2026-12-28", "2026-12-29", "2026-12-30"].map(day);
+    assert_eq!(dates(&days), expected);
+    assert_eq!(days[2].average, None);
+  }
 
   /// Every file with its content.
   fn contents(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
