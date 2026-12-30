@@ -11,9 +11,9 @@ use hardviz_core::{
   enums::hardware::DiskKind,
   event_bus::EventBus,
   models::{
-    FanSpeedStatus, GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot,
-    MotherboardFanSpeed, MotherboardTemperature, OptionalSensorProviderOutcomes,
-    PowerDraw, SensorSupport, SensorTemperature,
+    FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuClocks, GpuMetric,
+    MetricsSnapshot, MotherboardFanSpeed, MotherboardTemperature,
+    OptionalSensorProviderOutcomes, PowerDraw, SensorSupport, SensorTemperature,
     hardware::{
       CpuInfo, GraphicInfo, LiveStorageHealth, MemoryInfo, MotherboardInfo, NetworkInfo,
       ProcessInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
@@ -157,7 +157,12 @@ fn snapshot(time: i64) -> MetricsSnapshot {
           core_mhz: Some(300 + (now.gpu * 24.) as u32),
           memory_mhz: Some(if now.gpu > 10. { 14_000 } else { 810 }),
         },
-        gpu_clock_limits: GpuClockLimits::Reported(Vec::new()),
+        gpu_clock_limits: GpuClockLimits::Reported(
+          (now.gpu > 60.)
+            .then_some(GpuClockLimitReason::PowerLimit)
+            .into_iter()
+            .collect(),
+        ),
       },
       GpuMetric {
         gpu_id: "demo:1".into(),
@@ -167,7 +172,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
         gpu_source: "Demo".into(),
         gpu_dedicated_memory_usage_kb: None,
         gpu_cooler_level: None,
-        gpu_clocks: GpuClocks::default(),
+        gpu_clocks: GpuClocks::UNSUPPORTED,
         gpu_clock_limits: GpuClockLimits::Unsupported,
       },
     ],

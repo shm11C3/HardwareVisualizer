@@ -15,6 +15,13 @@
   "pawnIoMissing": "Для датчиков материнской платы нужен PawnIO.",
   "noGpu": "Ни один GPU не передаёт показания.",
   "gpuStale": "Этот адаптер не передаёт текущие показания.",
+  "gpuCoreClock": "ядро {{megahertz}} МГц",
+  "gpuMemoryClock": "память {{megahertz}} МГц",
+  "gpuClocksUnsupported": "частоты не поддерживаются",
+  "gpuClockLimit": "лимит частот: {{reasons}}",
+  "limitedByPower": "мощность",
+  "limitedByTemperature": "температура",
+  "limitedByHardware": "аппаратное замедление",
   "estimatedTemperature": "Оценка по термозоне ACPI",
   "fanLevel": "вент. {{level}}%",
   "secondsAgo": "{{seconds}} с назад"
