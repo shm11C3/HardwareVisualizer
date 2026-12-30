@@ -112,6 +112,13 @@ impl Insights {
     }
   }
 
+  /// The Escape key, which the window hears.
+  pub fn leave_enlarged(&self, window: &mut Window, cx: &mut Context<Self>) {
+    self
+      .history
+      .update(cx, |view, cx| view.leave_enlarged(window, cx));
+  }
+
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tab != tab {
       self.tab = tab;

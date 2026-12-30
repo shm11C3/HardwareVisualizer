@@ -156,16 +156,53 @@ fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.pause(pause);
 
-  app.hold("older", Duration::from_secs(1));
+  app.hold("older", Duration::from_secs(1), false);
   assert!(!app.get("Tab", "24h").is("selected"));
   // Several moves of 5% are fewer than half a period, which a click would add.
-  app.hold("newer", Duration::from_secs(3));
+  app.hold("newer", Duration::from_secs(3), false);
   app.pause(pause);
   assert!(app.get("Tab", "24h").is("selected"));
 
-  app.hold("older", Duration::from_secs(1));
+  app.hold("older", Duration::from_secs(1), false);
   app.activate("Button", "Back");
   assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_hold_that_slips_off_the_button_does_not_end_in_a_click(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+
+  app.hold("older", Duration::from_secs(1), true);
+  app.pause(pause);
+  app.activate("Button", "Back");
+  app.pause(pause);
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  // The keyboard still works after it.
+  app.activate("Button", "Older");
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn escape_leaves_a_chart_that_came_back_enlarged(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let all = app.names("Image");
+  app.activate("Button", "Enlarge CPU Usage");
+  app.press("secondary-1");
+  app.activate("Button", "Mini monitor");
+  app.follow();
+  app.press("escape");
+  app.follow();
+  app.press("secondary-3");
+  assert_eq!(app.names("Image"), ["CPU Usage"]);
+  app.press("escape");
+  assert_eq!(app.names("Image"), all);
 }
 
 #[gpui::test]

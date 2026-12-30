@@ -215,8 +215,9 @@ impl Interface {
     self.settle();
   }
 
-  /// Holds the mouse button down on something for `time`.
-  fn hold(&mut self, selector: &'static str, time: Duration) {
+  /// Holds the mouse button down on something for `time`. When it `slips`, the
+  /// pointer leaves and comes back before the button is released.
+  fn hold(&mut self, selector: &'static str, time: Duration, slips: bool) {
     let (position, none) = (self.place(selector), Modifiers::default());
     self.window.simulate_mouse_move(position, None, none);
     self
@@ -225,6 +226,13 @@ impl Interface {
     let step = Duration::from_millis(50);
     for _ in 0..time.as_millis() / step.as_millis() {
       self.pause(step);
+    }
+    if slips {
+      let (left, button) = (Point::default(), MouseButton::Left);
+      self.window.simulate_mouse_move(left, button, none);
+      self.settle();
+      self.window.simulate_mouse_move(position, button, none);
+      self.settle();
     }
     self
       .window

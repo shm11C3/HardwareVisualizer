@@ -6,7 +6,7 @@ use std::{mem, time::Duration};
 
 use chrono::Utc;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, KeyDownEvent,
+  AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
   MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Styled, Subscription,
   Task, Window, div, prelude::*, px,
 };
@@ -74,13 +74,6 @@ struct Choice {
   enlarged: Option<&'static str>,
 }
 
-/// A button for older or newer times that is held down.
-struct Hold {
-  /// It moved at least once, so releasing it is not a click.
-  has_moved: bool,
-  _moving: Task<()>,
-}
-
 pub struct HistoryView {
   live: Entity<Live>,
   inventory: Entity<Inventory>,
@@ -107,9 +100,11 @@ pub struct HistoryView {
   apps: Entity<AppsView>,
   /// The one chart that is shown large, in place of all of them.
   enlarged: Option<&'static str>,
-  hold: Option<Hold>,
-  /// The release that follows is the end of a hold and not a click.
-  ignores_click: bool,
+  /// Moves while a button for older or newer times is held down.
+  hold: Option<Task<()>>,
+  /// The last press of such a button moved already, so its release is not a click,
+  /// even when the pointer left the button in between.
+  has_glided: bool,
   focus: FocusHandle,
   is_visible: bool,
   reading: Option<Task<()>>,
@@ -161,7 +156,7 @@ impl HistoryView {
       apps,
       enlarged: choice.enlarged,
       hold: None,
-      ignores_click: false,
+      has_glided: false,
       focus: cx.focus_handle(),
       is_visible: false,
       reading: None,
@@ -203,36 +198,41 @@ impl HistoryView {
     self.enlarged = chart;
     self.hover = None;
     self.drag = None;
-    // The button that was pressed is gone, and Escape has to arrive here.
+    // The button that was pressed is gone.
     window.focus(&self.focus, cx);
     cx.notify();
+  }
+
+  /// The Escape key. The window hears it, because the focus can be anywhere when
+  /// an enlarged chart comes back with a new window.
+  pub fn leave_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.enlarged.is_some() && self.is_visible {
+      self.enlarge(None, window, cx);
+    }
   }
 
   /// Starts to move while a button is held. The next move waits for the charts, so
   /// a long period moves more slowly instead of not being drawn at all.
   fn hold(&mut self, share: f64, cx: &mut Context<Self>) {
-    let moving = cx.spawn(async move |this, cx| {
+    self.has_glided = false;
+    self.hold = Some(cx.spawn(async move |this, cx| {
       cx.background_executor().timer(HOLD).await;
       while this.update(cx, |this, cx| this.glide(share, cx)).is_ok() {
         cx.background_executor().timer(GLIDE).await;
       }
-    });
-    self.hold = Some(Hold {
-      has_moved: false,
-      _moving: moving,
-    });
+    }));
   }
 
   fn glide(&mut self, share: f64, cx: &mut Context<Self>) {
-    let Some(hold) = self.hold.as_mut().filter(|_| !self.is_refreshing) else {
+    if self.hold.is_none() || self.is_refreshing {
       return;
-    };
+    }
     let selection = self.selection.glided(Utc::now(), share, self.period);
     if selection == self.selection {
       return;
     }
     // The way back leads to where the button was pressed, not to every step.
-    if !mem::replace(&mut hold.has_moved, true) {
+    if !mem::replace(&mut self.has_glided, true) {
       self.earlier.extend(self.shown);
     }
     self.shown = Some(selection);
@@ -241,14 +241,11 @@ impl HistoryView {
     self.read(Duration::ZERO, cx);
   }
 
-  /// Whether it moved while it was held.
-  fn release(&mut self, cx: &mut Context<Self>) -> bool {
-    let has_moved = self.hold.take().is_some_and(|hold| hold.has_moved);
-    if has_moved {
+  fn release(&mut self, cx: &mut Context<Self>) {
+    if self.hold.take().is_some() && self.has_glided {
       // The apps were left out on the way.
       self.read(Duration::ZERO, cx);
     }
-    has_moved
   }
 
   /// The period before this one, or the one on screen while another is only
@@ -295,7 +292,7 @@ impl HistoryView {
     }
     self.is_refreshing = true;
     let selection = self.selection;
-    let is_passing = self.hold.as_ref().is_some_and(|hold| hold.has_moved);
+    let is_passing = self.hold.is_some() && self.has_glided;
     // Until the user picks one here, show the GPU the live screen shows.
     let preferred = self.gpu.clone().or_else(|| {
       let live = self.live.read(cx);
@@ -444,8 +441,8 @@ impl HistoryView {
       .disabled(is_disabled)
       .label(t(cx, name))
       .tooltip(t(cx, Text::HoldToMove))
-      .on_click(cx.listener(move |this, _, _, cx| {
-        if mem::take(&mut this.ignores_click) {
+      .on_click(cx.listener(move |this, event, _, cx| {
+        if this.has_glided && matches!(event, ClickEvent::Mouse(_)) {
           return;
         }
         let now = Utc::now();
@@ -464,14 +461,7 @@ impl HistoryView {
           this.hold(share, cx);
         }
       }))
-      .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-        this.ignores_click = this.release(cx);
-        // The click comes with the same event, or not at all.
-        let view = cx.weak_entity();
-        cx.defer(move |cx| {
-          let _ = view.update(cx, |this, _| this.ignores_click = false);
-        });
-      }))
+      .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.release(cx)))
       .on_hover(cx.listener(|this, inside: &bool, _, cx| {
         if !inside {
           this.release(cx);
@@ -931,13 +921,6 @@ impl Render for HistoryView {
     let hover = self.hover.filter(|_| is_pointed_at || self.drag.is_some());
     self.apps.update(cx, |apps, _| apps.set_width(width));
     let height = window.viewport_size().height.as_f32();
-    column(self.parts(width, height, hover, cx))
-      .track_focus(&self.focus)
-      .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-        if this.enlarged.is_some() && event.keystroke.key == "escape" {
-          cx.stop_propagation();
-          this.enlarge(None, window, cx);
-        }
-      }))
+    column(self.parts(width, height, hover, cx)).track_focus(&self.focus)
   }
 }
