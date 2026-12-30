@@ -51,7 +51,7 @@ pub use archive::{
 };
 pub use cooling_rollup::CoolingRollupController;
 pub use storage_health::{
-  ExternalComponentGuidanceSink, StorageHealthController,
-  local_storage_health_date_string, refresh_storage_health_for_date,
+  StorageHealthCheckSink, StorageHealthController, local_storage_health_date_string,
+  refresh_storage_health_for_date,
 };
 pub use volume_capacity::record_volume_capacity;

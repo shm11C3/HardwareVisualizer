@@ -1,0 +1,23 @@
+{
+  "menuAbout": "About HardwareVisualizer",
+  "menuSettings": "Settings…",
+  "menuServices": "Services",
+  "menuHide": "Hide HardwareVisualizer",
+  "menuHideOthers": "Hide Others",
+  "menuShowAll": "Show All",
+  "menuQuit": "Quit HardwareVisualizer",
+  "menuFile": "File",
+  "menuCloseWindow": "Close Window",
+  "menuEdit": "Edit",
+  "menuUndo": "Undo",
+  "menuRedo": "Redo",
+  "menuCut": "Cut",
+  "menuCopy": "Copy",
+  "menuPaste": "Paste",
+  "menuSelectAll": "Select All",
+  "menuView": "View",
+  "menuWindow": "Window",
+  "menuMinimize": "Minimize",
+  "menuZoom": "Zoom",
+  "menuHelp": "Help"
+}

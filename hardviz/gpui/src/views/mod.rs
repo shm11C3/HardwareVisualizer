@@ -1,5 +1,7 @@
 //! The screens.
 
+mod drive_check;
+mod drive_warning;
 mod gpu_clocks;
 pub mod insights;
 mod live_graph;
@@ -12,7 +14,7 @@ mod per_core;
 pub mod performance;
 pub mod process_table;
 pub mod sensors;
-mod settings;
+pub mod settings;
 pub mod shell;
 mod specifications;
 

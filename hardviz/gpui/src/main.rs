@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
 mod activity;
+mod app_menu;
 mod autostart;
 mod backend;
 mod burn_in;
@@ -27,8 +28,10 @@ mod instance;
 mod live;
 mod logging;
 mod main_window;
+mod motion;
 mod panels;
 mod pictures;
+mod placement;
 mod plural;
 mod report;
 mod sensor_setup;
@@ -59,6 +62,7 @@ use hardviz_core::models::MetricsSnapshot;
 use tokio::{
   runtime::Handle,
   sync::{broadcast::Receiver, mpsc::UnboundedReceiver},
+  task::JoinHandle,
 };
 
 use crate::{
@@ -305,7 +309,11 @@ fn main() -> Result<(), String> {
   // For a mistake in the arguments, which name the folder of the log file.
   logging::init(None);
   match started {
-    Ok(Start::Ready(started)) => run(started, by_system, shown_again),
+    Ok(Start::Ready(started)) => {
+      // Not for a notice, which has nothing to save.
+      let asked_to_end = runtime.spawn(asked_to_end());
+      run(started, by_system, shown_again, asked_to_end);
+    }
     Ok(Start::HandedOver) => {}
     Ok(Start::Unconverted(settings)) => {
       tracing::warn!("the history is still SQLite");
@@ -320,7 +328,30 @@ fn main() -> Result<(), String> {
   WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err)
 }
 
-fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<()>>) {
+/// Waits for SIGTERM, with which Linux and macOS end an app, for example when the
+/// system shuts down. Without this the last minute of the history would be lost.
+async fn asked_to_end() {
+  #[cfg(unix)]
+  {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    match signal(SignalKind::terminate()) {
+      Ok(mut signal) => {
+        signal.recv().await;
+        return;
+      }
+      Err(error) => tracing::warn!(%error, "SIGTERM will end the app at once"),
+    }
+  }
+  std::future::pending().await
+}
+
+fn run(
+  started: Started,
+  by_system: bool,
+  shown_again: Option<UnboundedReceiver<()>>,
+  asked_to_end: JoinHandle<()>,
+) {
   let Started {
     backend,
     settings,
@@ -335,6 +366,7 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
   // The Dock icon, clicked while no window is open.
   application.on_reopen(main_window::show);
   application.run(move |cx| {
+    main_window::save_at_quit(cx);
     // Signing out ends the process without returning from `run`. The work is
     // done in the handler itself, because the future it returns gets 200 ms.
     cx.on_app_quit(move |cx| {
@@ -346,12 +378,24 @@ fn run(started: Started, by_system: bool, shown_again: Option<UnboundedReceiver<
     prepare(settings, cx);
     ViewState::load(view_state_file, cx);
     cx.set_global(shared);
+    if let Some(folder) = &data_folder {
+      placement::take_over(folder, cx);
+    }
     pictures::start(data_folder, cx);
     cx.observe_global::<Settings>(follow_settings).detach();
     ViewState::follow(cx, follow_view_state);
     #[cfg(windows)]
     elevation::check(cx);
     shell::bind_keys(cx);
+    app_menu::start(true, cx);
+    motion::start(cx);
+    cx.spawn(async move |cx| {
+      if asked_to_end.await.is_ok() {
+        tracing::info!("asked to end");
+        cx.update(main_window::quit);
+      }
+    })
+    .detach();
 
     let live = cx.new(|cx| Live::new(receiver, cx));
     let requests = tray::create(&live, cx);
@@ -368,6 +412,7 @@ fn follow_settings(cx: &mut App) {
   let settings = Settings::get(cx);
   gpui_component::set_locale(settings.language().code());
   Backend::get(cx).follow(settings.values());
+  app_menu::follow_language(cx);
   theme::apply(cx);
 }
 
@@ -414,6 +459,7 @@ fn show_notice<V: Render>(
 ) {
   application().run(move |cx| {
     prepare(settings, cx);
+    app_menu::start(false, cx);
     let size = size(px(560.), height);
     let bounds = Bounds::centered(None, size, cx);
     // The text and the button do not fit in less.
@@ -470,42 +516,10 @@ fn application() -> Application {
     .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
-/// Whether the user turned animations off for the whole system. GPUI leaves this
-/// to the app.
-#[cfg(windows)]
-fn system_reduces_motion() -> bool {
-  use windows::{
-    Win32::UI::WindowsAndMessaging::{
-      SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-      SystemParametersInfoW,
-    },
-    core::BOOL,
-  };
-
-  let mut animates = BOOL(1);
-  // SAFETY: this action writes one BOOL to the pointer, which is valid for it.
-  let read = unsafe {
-    SystemParametersInfoW(
-      SPI_GETCLIENTAREAANIMATION,
-      0,
-      Some((&raw mut animates).cast()),
-      SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-    )
-  };
-  read.is_ok() && !animates.as_bool()
-}
-
-/// Not read on macOS and Linux yet.
-#[cfg(not(windows))]
-fn system_reduces_motion() -> bool {
-  false
-}
-
 fn prepare(settings: Settings, cx: &mut App) {
   gpui_component::init(cx);
   gpui_component::set_locale(settings.language().code());
   cx.set_global(settings);
-  cx.set_reduce_motion(system_reduces_motion());
   theme::apply(cx);
 }
 

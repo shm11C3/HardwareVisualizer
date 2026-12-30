@@ -61,6 +61,8 @@ icons! {
   Sliders => "sliders-horizontal";
   Enlarge => "arrows-out";
   Shrink => "arrows-in";
+  EnterFullScreen => "corners-out";
+  LeaveFullScreen => "corners-in";
   MiniMonitor => "picture-in-picture";
   Plus => "plus";
   Minus => "minus";

@@ -15,8 +15,10 @@ use hardviz_core::{
   },
   event_bus::EventBus,
   models::{
-    ExternalComponentReasonKind, ExternalSensorDeviceCollection,
-    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo},
+    ExternalSensorDeviceCollection, MotherboardSensorBlocker,
+    hardware::{
+      GraphicInfo, MemoryDetails, MemoryInfo, MotherboardInfo, NetworkInfo, StorageInfo,
+    },
   },
   platform::{
     factory::PlatformFactory,
@@ -28,23 +30,26 @@ use hardviz_core::{
     switchbot_meter::{DiscoveredSensor, SwitchBotMeterProvider},
     sysinfo_provider,
   },
-  settings::CoreSettings,
+  settings::{CoreSettings, STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES},
+  storage_health::{storage_device_id, unread_drive_ids},
   utils::sync::lock_unpoisoned,
 };
 use hardviz_persistence::{
-  CoolingRollupController, StorageHealthController,
+  CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
   cleanup_old_data,
   database::{db, dispatch},
   hardware_change::HardwareChangeRejection,
+  local_storage_health_date_string,
   process_usage::AppProcessUsage,
+  record_volume_capacity, refresh_storage_health_for_date,
   workload_period::WorkloadPeriods,
 };
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageHealth, database,
+  StorageCheck, StorageHealth, Unread, database,
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -101,16 +106,42 @@ impl Switched {
   }
 }
 
+struct Drives {
+  live: LiveStorageHealthCollector,
+  identity_key: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+}
+
+/// Keeps in `last` what each check of the drives found.
+fn check_sink(
+  last: &Arc<Mutex<StorageCheck>>,
+  key: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
+) -> StorageHealthCheckSink {
+  let last = Arc::clone(last);
+  Arc::new(move |outcome| {
+    let mut guidance = outcome.guidance_candidates.iter();
+    let read = outcome.disks.iter().flatten();
+    let unread = outcome.unread_drives.iter().map(|drive| Unread {
+      name: drive.name.clone(),
+      device_ids: unread_drive_ids(drive, &key),
+    });
+    *lock_unpoisoned(&last) = StorageCheck::Done {
+      smartctl: guidance.next().map(|candidate| candidate.reason_kind),
+      read: read.map(|disk| storage_device_id(disk, &key)).collect(),
+      unread: unread.collect(),
+    };
+  })
+}
+
 pub struct Machine {
   directory: PathBuf,
   history: Arc<HistoryStore>,
   process_gpu: Arc<ProcessGpuCollector>,
-  live_storage: Option<Arc<LiveStorageHealthCollector>>,
+  /// `None` when drive health is off.
+  drives: Option<Arc<Drives>>,
   cooling_devices: Arc<ExternalSensorDeviceCollector>,
   /// Reads nothing until a meter is chosen and the scan runs.
   room_sensor: Arc<SwitchBotMeterProvider>,
-  /// Why smartctl last failed to answer. Core does not report a check that works.
-  smartctl: Arc<Mutex<Option<ExternalComponentReasonKind>>>,
+  drive_check: Arc<Mutex<StorageCheck>>,
   seen_devices: Arc<Mutex<DeviceEvidence>>,
   has_archive: bool,
   workers: Mutex<Workers>,
@@ -126,7 +157,6 @@ impl Machine {
     let history = Arc::new(HistoryStore::new());
     let process_gpu = Arc::new(ProcessGpuCollector::new());
     let room_sensor = Arc::new(SwitchBotMeterProvider::unbound());
-    let smartctl = Arc::new(Mutex::new(None));
     let mut workers = Workers::default();
 
     let has_archive = match runtime.block_on(database::open(directory)) {
@@ -139,6 +169,11 @@ impl Machine {
     let storage_key = settings.storage_identity_key();
     let core = &settings.values().core;
     let storage_key = storage_key.filter(|_| core.storage_health.enabled);
+    let drive_check = Arc::new(Mutex::new(if storage_key.is_some() {
+      StorageCheck::Running
+    } else {
+      StorageCheck::Off
+    }));
 
     if has_archive {
       let mut registry = EnvironmentalSensorRegistry::new();
@@ -170,25 +205,23 @@ impl Machine {
         })
       });
       workers.storage = storage_key.map(|key| {
-        let smartctl = Arc::clone(&smartctl);
-        StorageHealthController::setup_with_guidance_sink(
+        StorageHealthController::setup_with_check_sink(
           runtime.clone(),
           core.storage_health.retention_days,
           key,
-          Some(Arc::new(move |candidates| {
-            if let Some(candidate) = candidates.first() {
-              *lock_unpoisoned(&smartctl) = Some(candidate.reason_kind);
-            }
-          })),
+          Some(check_sink(&drive_check, key)),
         )
       });
     }
 
-    let live_storage = storage_key.map(|key| {
-      let collector = Arc::new(LiveStorageHealthCollector::new(key));
-      let devices = Arc::clone(&collector);
-      runtime.spawn_blocking(move || devices.enumerate_devices());
-      collector
+    let drives = storage_key.map(|identity_key| {
+      let drives = Arc::new(Drives {
+        live: LiveStorageHealthCollector::new(identity_key),
+        identity_key,
+      });
+      let listed = Arc::clone(&drives);
+      runtime.spawn_blocking(move || listed.live.enumerate_devices());
+      drives
     });
 
     workers.monitor = Some(SystemMonitorController::setup(
@@ -202,7 +235,7 @@ impl Machine {
       directory: directory.to_owned(),
       history,
       process_gpu,
-      live_storage,
+      drives,
       cooling_devices: Arc::new(ExternalSensorDeviceCollector::new(
         core_platform().map_or_else(
           |_| Vec::new(),
@@ -210,7 +243,7 @@ impl Machine {
         ),
       )),
       room_sensor,
-      smartctl,
+      drive_check,
       seen_devices: Arc::default(),
       has_archive,
       workers: Mutex::new(workers),
@@ -256,9 +289,13 @@ impl Machine {
         .is_empty();
     #[cfg(not(windows))]
     let has_thermal_zones = false;
+    let smartctl = match &*lock_unpoisoned(&self.drive_check) {
+      StorageCheck::Done { smartctl, .. } => *smartctl,
+      StorageCheck::Off | StorageCheck::Running => None,
+    };
     Evidence {
       has_thermal_zones,
-      smartctl: *lock_unpoisoned(&self.smartctl),
+      smartctl,
       has_room_sensor: !self.room_sensors().is_empty(),
       devices: *lock_unpoisoned(&self.seen_devices),
     }
@@ -334,18 +371,61 @@ impl Machine {
   pub fn storage_health(
     &self,
   ) -> impl Future<Output = Result<StorageHealth, String>> + use<> {
-    let collector = self.live_storage.clone();
+    let drives = self.drives.clone();
+    let check = Arc::clone(&self.drive_check);
     let archive = self.require_archive();
     async move {
       archive?;
-      let live = match collector {
-        Some(collector) => blocking(move || Ok(collector.read_live())).await?,
+      let live = match drives {
+        Some(drives) => blocking(move || Ok(drives.live.read_live())).await?,
         None => Vec::new(),
       };
       let records = dispatch::storage_health::latest_records()
         .await
         .map_err(|e| e.to_string())?;
-      Ok(StorageHealth { records, live })
+      let check = lock_unpoisoned(&check).clone();
+      Ok(StorageHealth {
+        records,
+        live,
+        check,
+      })
+    }
+  }
+
+  /// A drive that is gone leaves the list only when the others were found: a
+  /// search that failed says nothing about it.
+  pub fn refresh_drives(&self) -> impl Future<Output = Result<(), String>> + use<> {
+    let drives = self.drives.clone();
+    let workers = lock_unpoisoned(&self.workers);
+    let days = workers
+      .storage
+      .as_ref()
+      .map(|worker| worker.retention_days());
+    let check = Arc::clone(&self.drive_check);
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      let (Some(drives), Some(days)) = (drives, days) else {
+        return Err("drive health is off".into());
+      };
+      let key = drives.identity_key;
+      let sink = check_sink(&check, key);
+      let found = blocking(move || drives.live.refresh_devices()).await;
+      let found = found.unwrap_or_else(|error| {
+        tracing::warn!(%error, "drives could not be listed");
+        Vec::new()
+      });
+      let today = local_storage_health_date_string();
+      let health =
+        refresh_storage_health_for_date(days, &today, &key, found, Some(&sink)).await;
+      if let Err(error) = record_volume_capacity(days, &key).await {
+        tracing::warn!(%error, "volume capacity could not be recorded");
+      }
+      match health {
+        // The search worked, and the screen says why it has no values.
+        Err(_) if lock_unpoisoned(&check).explains_nothing_read() => Ok(()),
+        health => health,
+      }
     }
   }
 
@@ -578,6 +658,13 @@ pub async fn memory() -> Result<MemoryInfo, String> {
     .map_err(|e| e.to_string())
 }
 
+pub async fn memory_details() -> Result<MemoryDetails, String> {
+  core_platform()?
+    .get_memory_details()
+    .await
+    .map_err(|e| e.to_string())
+}
+
 pub async fn gpus() -> Result<Vec<GraphicInfo>, String> {
   core_platform()?
     .get_gpu_info()
@@ -596,6 +683,12 @@ pub async fn motherboard() -> Result<MotherboardInfo, String> {
     .get_motherboard_info()
     .await
     .map_err(|e| e.to_string())
+}
+
+pub async fn motherboard_sensor_blocker()
+-> Result<Option<MotherboardSensorBlocker>, String> {
+  let platform = core_platform()?;
+  blocking(move || Ok(platform.motherboard_sensor_blocker())).await
 }
 
 pub async fn network() -> Result<Vec<NetworkInfo>, String> {

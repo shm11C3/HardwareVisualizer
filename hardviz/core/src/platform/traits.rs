@@ -112,6 +112,13 @@ pub trait SensorPlatform: Send + Sync {
     false
   }
 
+  /// The other program that denies this one the lock the motherboard sensors
+  /// need. It may search every open handle of the PC, so call it off the async
+  /// runtime and only while the readings are missing.
+  fn motherboard_sensor_blocker(&self) -> Option<models::MotherboardSensorBlocker> {
+    None
+  }
+
   /// Request current physical-core readings in raw degrees Celsius. Unsupported
   /// platforms may return an empty set. Transport failures are errors.
   async fn cpu_core_temperatures(

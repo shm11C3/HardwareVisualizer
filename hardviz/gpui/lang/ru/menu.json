@@ -1,0 +1,23 @@
+{
+  "menuAbout": "О программе HardwareVisualizer",
+  "menuSettings": "Настройки…",
+  "menuServices": "Службы",
+  "menuHide": "Скрыть HardwareVisualizer",
+  "menuHideOthers": "Скрыть остальные",
+  "menuShowAll": "Показать все",
+  "menuQuit": "Завершить HardwareVisualizer",
+  "menuFile": "Файл",
+  "menuCloseWindow": "Закрыть окно",
+  "menuEdit": "Правка",
+  "menuUndo": "Отменить",
+  "menuRedo": "Повторить",
+  "menuCut": "Вырезать",
+  "menuCopy": "Скопировать",
+  "menuPaste": "Вставить",
+  "menuSelectAll": "Выбрать все",
+  "menuView": "Вид",
+  "menuWindow": "Окно",
+  "menuMinimize": "Свернуть",
+  "menuZoom": "Изменить масштаб",
+  "menuHelp": "Справка"
+}

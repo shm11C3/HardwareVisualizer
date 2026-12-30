@@ -1,20 +1,29 @@
 //! What this machine is made of: one flat page of facts, as in the existing app.
 
+use chrono::{DateTime, Local};
 use gpui::{
   AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-  ParentElement, Render, SharedString, Styled, Task, Window, div, px, relative,
+  ParentElement, Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px,
+  relative,
 };
-use gpui_component::{button::Button, scroll::ScrollableElement};
-use hardviz_core::models::hardware::{
-  GraphicInfo, NetworkInfo, StorageHealthRecord, StorageHealthStatus, StorageInfo,
+use gpui_component::{
+  Disableable, button::Button, checkbox::Checkbox, scroll::ScrollableElement,
+  tooltip::Tooltip,
+};
+use hardviz_core::{
+  models::hardware::{
+    DimmTemperature, GraphicInfo, LiveStorageHealth, NetworkInfo, SmartHealthStatus,
+    StorageHealthRecord, StorageHealthStatus, StorageInfo, StorageWarningLevel,
+  },
+  storage_health::{StorageWarningReason, worst_level},
 };
 use hardviz_product_analytics::{Capability, ProductEvent};
 
-use super::network::link_speed;
+use super::{drive_check, drive_warning::warning_text, network::link_speed};
 use crate::{
   backend::{Backend, StorageHealth},
   format,
-  i18n::{Text, language, t},
+  i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable, memory_type},
   settings::{Load, Settings, TemperatureUnit},
   theme::{Palette, color, metric},
@@ -38,6 +47,27 @@ pub struct Specifications {
   inventory: Entity<Inventory>,
   usage_sources: Vec<(String, Option<String>)>,
   copied: Option<Task<()>>,
+  copy_failed: bool,
+  /// Whether a copy has the serial number and the addresses. Asked for each time
+  /// the app runs.
+  with_identifiers: bool,
+}
+
+/// Returns whether the clipboard has the text now. GPUI does not report a failure,
+/// such as another app that keeps the clipboard of Windows open. Linux gives back
+/// what this app holds itself, or on Wayland an older text, so it proves nothing.
+fn write_to_clipboard(text: String, cx: &App) -> bool {
+  cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+  if cfg!(target_os = "linux") {
+    return true;
+  }
+  let held = cx.read_from_clipboard().and_then(|item| item.text());
+  held.is_some_and(|held| is_same_text(&held, &text))
+}
+
+/// Windows can change the line ends.
+fn is_same_text(held: &str, text: &str) -> bool {
+  held.lines().eq(text.lines())
 }
 
 impl Specifications {
@@ -60,14 +90,22 @@ impl Specifications {
       inventory,
       usage_sources: live.read(cx).usage_sources(),
       copied: None,
+      copy_failed: false,
+      with_identifiers: false,
     }
   }
 
   fn copy(&mut self, cx: &mut Context<Self>) {
     let copied = Capability::HardwareReportExported;
     Backend::get(cx).record(ProductEvent::Capability(copied));
-    let text = report(self.inventory.read(cx), &self.usage_sources, cx);
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    let inventory = self.inventory.read(cx);
+    let text = report(inventory, &self.usage_sources, self.with_identifiers, cx);
+    self.copy_failed = !write_to_clipboard(text, cx);
+    if self.copy_failed {
+      self.copied = None;
+      cx.notify();
+      return;
+    }
     self.copied = Some(cx.spawn(async move |this, cx| {
       cx.background_executor().timer(COPIED_FOR).await;
       let _ = this.update(cx, |this, cx| {
@@ -140,9 +178,8 @@ fn gpu_facts(
       let mut facts = vec![
         (Text::Name, gpu.name.clone()),
         (Text::Vendor, gpu.vendor_name.clone()),
-        (Text::MemoryShared, gpu.memory_size.clone()),
-        (Text::MemoryDedicated, gpu.memory_size_dedicated.clone()),
       ];
+      facts.extend(gpu_capacity(gpu, cfg!(windows)));
       if shows_source {
         let source = usage_source(&gpu.name, gpus, sources).unwrap_or("—");
         facts.push((Text::GpuUsageSource, source.to_owned()));
@@ -150,6 +187,26 @@ fn gpu_facts(
       facts
     })
     .collect()
+}
+
+/// The memory of a card and, on a Mac, its cores. What Windows gives first is a
+/// part of the system memory, which is the same for every card.
+fn gpu_capacity(gpu: &GraphicInfo, is_windows: bool) -> Vec<Fact> {
+  let size = if is_windows {
+    Text::MemoryShared
+  } else {
+    Text::MemorySize
+  };
+  [
+    (size, Some(&gpu.memory_size)),
+    (Text::MemoryDedicated, Some(&gpu.memory_size_dedicated)),
+    (Text::CoreCount, gpu.core_count.as_ref()),
+  ]
+  .into_iter()
+  // Core says "N/A" for a size that it could not read.
+  .filter_map(|(label, value)| Some((label, value.filter(|value| *value != "N/A")?)))
+  .map(|(label, value)| (label, value.clone()))
+  .collect()
 }
 
 /// `None` when it reports no usage, or when cards that cannot be told apart differ.
@@ -179,7 +236,7 @@ fn usage_source<'a>(
     .filter(|_| is_same_count && unmatched.all(|(_, source)| source == first))
 }
 
-fn memory_facts(inventory: &Inventory) -> Vec<Fact> {
+fn memory_facts(inventory: &Inventory, unit: TemperatureUnit) -> Vec<Fact> {
   let Some(memory) = inventory.memory.ready() else {
     return Vec::new();
   };
@@ -200,7 +257,68 @@ fn memory_facts(inventory: &Inventory) -> Vec<Fact> {
       format!("{} {}", memory.clock, memory.clock_unit),
     ));
   }
+  if let Loadable::Ready(Some(DimmTemperature::Available {
+    locator,
+    temperature_celsius,
+  })) = &inventory.memory_details
+  {
+    let celsius = format::temperature(Some(*temperature_celsius), unit);
+    facts.push((Text::DimmTemperature, format!("{celsius} ({locator})")));
+  }
   facts
+}
+
+/// What a button for the memory modules says. `None` when there is no more to read.
+/// On Linux the temperature of a module can only be read together with the rest.
+fn memory_button(inventory: &Inventory, is_linux: bool, is_macos: bool) -> Option<Text> {
+  let memory = inventory.memory.ready()?;
+  if is_macos {
+    None
+  } else if !memory.is_detailed {
+    Some(Text::LoadMemoryDetails)
+  } else {
+    let has_none = matches!(
+      inventory.memory_details,
+      Loadable::Ready(Some(DimmTemperature::Unsupported))
+    );
+    (is_linux && !has_none).then_some(Text::RefreshMemoryDetails)
+  }
+}
+
+fn memory_details(inventory: &Entity<Inventory>, cx: &App) -> Option<Div> {
+  let state = inventory.read(cx);
+  let is_linux = cfg!(target_os = "linux");
+  let label = memory_button(state, is_linux, cfg!(target_os = "macos"))?;
+  let details = &state.memory_details;
+  let is_running = matches!(details, Loadable::Loading);
+  let inventory = inventory.clone();
+  let problem = match details {
+    Loadable::Failed => Some((Text::MemoryDetailsFailed, Palette::get(cx).danger)),
+    Loadable::Ready(Some(DimmTemperature::Unavailable)) => Some((
+      Text::DimmTemperatureUnavailable,
+      Palette::get(cx).muted_foreground,
+    )),
+    Loadable::Loading | Loadable::Ready(_) => None,
+  };
+  Some(
+    div()
+      .flex()
+      .flex_wrap()
+      .items_center()
+      .gap_3()
+      .pt_3()
+      .child(
+        Button::new("memory-details")
+          .outline()
+          .label(t(cx, label))
+          .disabled(is_running)
+          .loading(is_running)
+          .on_click(move |_, _, cx| {
+            inventory.update(cx, |inventory, cx| inventory.read_memory_details(cx));
+          }),
+      )
+      .children(problem.map(|(text, hue)| note(t(cx, text), cx).text_color(hue))),
+  )
 }
 
 fn motherboard_facts(inventory: &Inventory) -> Vec<Fact> {
@@ -247,10 +365,11 @@ fn network_facts(adapter: &NetworkInfo) -> Vec<Fact> {
     ),
     (Text::SubnetMask, adapter.ip_subnet.join(", ")),
     (Text::Gateway, adapter.default_ipv4_gateway.join(", ")),
+    (Text::Ipv6, ipv6.join("\n")),
+    (Text::Ipv6Gateway, adapter.default_ipv6_gateway.join("\n")),
   ]
   .into_iter()
   .filter(|(_, value)| !value.is_empty())
-  .chain((!ipv6.is_empty()).then(|| (Text::Ipv6, ipv6.join("\n"))))
   .collect()
 }
 
@@ -258,22 +377,30 @@ fn used(volume: &StorageInfo) -> f32 {
   (volume.size - volume.free).max(0.)
 }
 
-fn volume_line(volume: &StorageInfo) -> String {
+fn free(volume: &StorageInfo, cx: &App) -> String {
+  message::free_space(cx, format!("{:.0} {}", volume.free, volume.free_unit))
+}
+
+fn volume_line(volume: &StorageInfo, cx: &App) -> String {
   format!(
-    "{} ({:.0} / {:.0} {}), {}, {}",
+    "{} ({:.0} / {:.0} {}, {}), {}, {}",
     volume.name,
     used(volume),
     volume.size,
     volume.size_unit,
+    free(volume, cx),
     volume.file_system,
     volume.storage_type
   )
 }
 
-/// Everything on the page as plain text, one block per section.
+/// Everything on the page as plain text, one block per section. What identifies the
+/// machine or its network is left out unless `with_identifiers`, as the text is
+/// often posted in public.
 fn report(
   inventory: &Inventory,
   sources: &[(String, Option<String>)],
+  with_identifiers: bool,
   cx: &App,
 ) -> String {
   let block = |title: &str, facts: &[Fact]| {
@@ -288,16 +415,23 @@ fn report(
   let mut blocks = vec![block("CPU", &cpu_facts(inventory))];
   let gpus = gpu_facts(inventory, sources, cx);
   blocks.extend(gpus.iter().map(|facts| block("GPU", facts)));
-  blocks.push(block(t(cx, Text::Memory), &memory_facts(inventory)));
+  let unit = Settings::get(cx).values().temperature_unit;
+  blocks.push(block(t(cx, Text::Memory), &memory_facts(inventory, unit)));
   if let Some(volumes) = inventory.storage.ready() {
-    let lines = volumes.iter().map(volume_line).collect::<Vec<_>>();
+    let lines = volumes.iter().map(|volume| volume_line(volume, cx));
+    let lines = lines.collect::<Vec<_>>();
     blocks.push(format!("{}\n{}", t(cx, Text::Storage), lines.join("\n")));
   }
   if let Some(health) = inventory.storage_health.ready() {
     let drives = current_drives(health, cx);
+    let unread = drive_check::unread(health);
+    let unread = unread
+      .iter()
+      .map(|name| format!("{name}: {}", t(cx, Text::DriveNotRead)));
     let lines = drives
       .iter()
       .map(|drive| drive.text(cx))
+      .chain(unread)
       .collect::<Vec<_>>();
     blocks.push(format!(
       "{}\n{}",
@@ -305,25 +439,42 @@ fn report(
       lines.join("\n")
     ));
   }
-  blocks.push(block(
-    t(cx, Text::Motherboard),
-    &motherboard_facts(inventory),
-  ));
+  let mut board = motherboard_facts(inventory);
+  board.retain(|(label, _)| with_identifiers || *label != Text::SerialNumber);
+  blocks.push(block(t(cx, Text::Motherboard), &board));
   blocks.push(block(t(cx, Text::Platform), &platform_facts(inventory)));
   for adapter in inventory.network.ready().into_iter().flatten() {
-    let title = format!(
-      "{}: {} {}",
-      t(cx, Text::Network),
-      adapter.description.clone().unwrap_or_default(),
-      adapter.ipv4.join(", ")
-    );
+    let name = adapter.description.as_deref().unwrap_or_default();
+    let name = match with_identifiers {
+      true => name.to_owned(),
+      false => without_address(name),
+    };
+    let mut title = format!("{}: {name}", t(cx, Text::Network));
     let mut facts = vec![(Text::LinkSpeed, link_speed(adapter, cx))];
-    facts.extend(network_facts(adapter));
+    if with_identifiers {
+      title = format!("{title} {}", adapter.ipv4.join(", "));
+      facts.extend(network_facts(adapter));
+    }
     blocks.push(block(&title, &facts));
   }
   // A section whose read failed or has not finished has only its title.
   blocks.retain(|block| block.lines().nth(1).is_some());
   blocks.join("\n\n")
+}
+
+/// The name of an adapter without the MAC address that Linux puts at the end of
+/// some of them, such as `enx001122334455` for a USB adapter. It is found by its
+/// form, because it can differ from the address the adapter uses now.
+fn without_address(name: &str) -> String {
+  let start = name.len().saturating_sub(12);
+  match name.split_at_checked(start) {
+    Some((kind, address))
+      if address.len() == 12 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+    {
+      format!("{kind}…")
+    }
+    _ => name.to_owned(),
+  }
 }
 
 fn section(symbol: Icon, hue: Hsla, title: impl Into<SharedString>, cx: &App) -> Div {
@@ -400,11 +551,17 @@ fn is_stale(date: &str, today: chrono::NaiveDate) -> bool {
 #[derive(Debug, PartialEq)]
 struct Drive {
   name: String,
+  protocol: Option<&'static str>,
   status: StorageHealthStatus,
   date: String,
   is_stale: bool,
   facts: Vec<Fact>,
+  /// When the temperature was read, in UTC.
+  temperature_read: Option<String>,
+  /// As they are stored.
   warnings: Vec<String>,
+  /// The last check could not read the drive: what is shown is from an earlier one.
+  is_unread: bool,
 }
 
 fn drives(
@@ -419,26 +576,115 @@ fn drives(
       let live = health
         .live
         .iter()
-        .find(|live| live.device_id == record.device_id)
-        .and_then(|live| live.temperature_celsius);
-      drive(record, live, is_stale(&record.date, today), unit)
+        .find(|live| live.device_id == record.device_id);
+      let is_unread =
+        live.is_none() && drive_check::was_missed(health, &record.device_id);
+      Drive {
+        is_unread,
+        ..drive(record, live, is_stale(&record.date, today), unit)
+      }
     })
     .collect()
 }
 
+/// How a drive is connected. Each source writes it differently.
+fn protocol_label(protocol: &str) -> Option<&'static str> {
+  let protocol = protocol.trim().to_ascii_lowercase();
+  // The type "sat" of smartctl, which can have options, as in "sat,12".
+  let kind = protocol.split(',').next().unwrap_or_default();
+  match kind {
+    "sat" => return Some("SATA"),
+    "ata" => return Some("ATA"),
+    _ => {}
+  }
+  let known = [
+    ("nvme", "NVMe"),
+    ("sata", "SATA"),
+    ("scsi", "SCSI"),
+    ("usb", "USB"),
+    ("raid", "RAID"),
+    ("mmc", "eMMC"),
+  ];
+  let mut known = known.iter();
+  known
+    .find(|(part, _)| protocol.contains(part))
+    .map(|(_, label)| *label)
+}
+
+/// The state of a drive and its reasons. What was read just now, its temperature and
+/// SMART status, takes the place of what the record says about them: a drive that is
+/// hot now is not good, and one that has cooled down is no longer warned about.
+fn state_now(
+  record: &StorageHealthRecord,
+  live: Option<&LiveStorageHealth>,
+  is_stale: bool,
+) -> (StorageHealthStatus, Vec<String>) {
+  let recorded: &[String] = if is_stale {
+    &[]
+  } else {
+    &record.warning_reasons
+  };
+  let Some(live) = live else {
+    return if is_stale {
+      (StorageHealthStatus::Unknown, Vec::new())
+    } else {
+      (record.health_status.clone(), recorded.to_vec())
+    };
+  };
+
+  let mut reasons = Vec::new();
+  // Of a later version. They cannot be weighed, so the recorded level stays.
+  let mut others = Vec::new();
+  for text in recorded {
+    match text.parse::<StorageWarningReason>() {
+      Ok(reason) => reasons.push(reason),
+      Err(_) => others.push(text.clone()),
+    }
+  }
+  if let Some(celsius) = live.temperature_celsius {
+    reasons.retain(|reason| !reason.is_temperature());
+    reasons.extend(StorageWarningReason::of_temperature(celsius));
+  }
+  let smart = &live.smart_health_status;
+  let is_smart_known = *smart != SmartHealthStatus::Unknown;
+  if is_smart_known {
+    reasons.retain(|reason| *reason != StorageWarningReason::SmartFailed);
+  }
+  if *smart == SmartHealthStatus::Failed {
+    reasons.insert(0, StorageWarningReason::SmartFailed);
+  }
+
+  let base = if is_stale {
+    StorageWarningLevel::Unknown
+  } else if !others.is_empty() || record.warning_level == StorageWarningLevel::None {
+    record.warning_level.clone()
+  } else if is_smart_known {
+    StorageWarningLevel::None
+  } else {
+    // The record does not tell an unknown SMART status behind a warning.
+    StorageWarningLevel::Unknown
+  };
+  let level = worst_level(base, reasons.iter().copied());
+  let texts = reasons.iter().map(ToString::to_string).chain(others);
+  (level.into(), texts.collect())
+}
+
 fn drive(
   record: &StorageHealthRecord,
-  live_temperature: Option<f32>,
+  live: Option<&LiveStorageHealth>,
   is_stale: bool,
   unit: TemperatureUnit,
 ) -> Drive {
   let mut facts = Vec::new();
   // A daily value must not pass for a current one.
   let recorded = record.temperature_celsius.filter(|_| !is_stale);
-  if let Some((label, celsius)) = live_temperature
-    .map(|celsius| (Text::Temperature, celsius))
-    .or(recorded.map(|celsius| (Text::RecordedTemperature, celsius)))
-  {
+  let temperature = live
+    .and_then(|live| Some((live.temperature_celsius?, &live.collected_at)))
+    .map(|(celsius, read)| (Text::Temperature, celsius, read))
+    .or(
+      recorded.map(|celsius| (Text::RecordedTemperature, celsius, &record.collected_at)),
+    );
+  if let Some((label, celsius, _)) = temperature {
     facts.push((label, format::temperature(Some(celsius), unit)));
   }
   if !is_stale {
@@ -454,6 +700,7 @@ fn drive(
     // Counters are news only once they are above zero.
     for (label, count) in [
       (Text::MediaErrors, record.media_errors),
+      (Text::ErrorLogEntries, record.error_log_entries),
       (Text::Reallocated, record.reallocated_sector_count),
       (Text::Pending, record.current_pending_sector_count),
       (Text::Uncorrectable, record.offline_uncorrectable_count),
@@ -464,21 +711,17 @@ fn drive(
       }
     }
   }
+  let (status, warnings) = state_now(record, live, is_stale);
   Drive {
     name: record.display_name.clone(),
-    status: if is_stale {
-      StorageHealthStatus::Unknown
-    } else {
-      record.health_status.clone()
-    },
+    protocol: record.protocol.as_deref().and_then(protocol_label),
+    status,
     date: record.date.clone(),
     is_stale,
     facts,
-    warnings: if is_stale {
-      Vec::new()
-    } else {
-      record.warning_reasons.clone()
-    },
+    temperature_read: temperature.map(|(_, _, read)| read.clone()),
+    warnings,
+    is_unread: false,
   }
 }
 
@@ -498,6 +741,19 @@ impl Drive {
     format!("{} {date}", t(cx, label))
   }
 
+  /// When a temperature was read. The other facts have only the day of the record.
+  fn read_at(&self, label: Text, cx: &App) -> Option<String> {
+    let say = match label {
+      Text::Temperature => message::drive_read_live,
+      Text::RecordedTemperature => message::drive_read_recorded,
+      _ => return None,
+    };
+    let read = DateTime::parse_from_rfc3339(self.temperature_read.as_ref()?).ok()?;
+    let pattern = format!("{} %H:%M", language(cx).date_pattern());
+    let time = read.with_timezone(&Local).format(&pattern).to_string();
+    Some(say(cx, time))
+  }
+
   fn text(&self, cx: &App) -> String {
     let (_, _, status) = health_look(self.status.clone());
     let facts = self
@@ -507,22 +763,41 @@ impl Drive {
     let line = [t(cx, status).to_owned(), self.dated(cx)]
       .into_iter()
       .chain(facts)
-      .chain(self.warnings.iter().cloned())
+      .chain(self.warnings.iter().map(|text| warning_text(text, cx)))
+      .chain(self.is_unread.then(|| t(cx, Text::DriveNotRead).to_owned()))
       .collect::<Vec<_>>()
       .join(", ");
-    format!("{}: {line}", self.name)
+    match self.protocol {
+      Some(protocol) => format!("{} ({protocol}): {line}", self.name),
+      None => format!("{}: {line}", self.name),
+    }
   }
 }
 
 fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
-  if health.records.is_empty() {
-    return note(t(cx, Text::StorageHealthNone), cx);
-  }
-  div().grid().grid_cols(columns).gap_3().children(
-    current_drives(health, cx)
-      .iter()
-      .map(|drive| drive_card(drive, cx)),
-  )
+  let drives = current_drives(health, cx);
+  let empty = drives
+    .is_empty()
+    .then(|| drive_check::no_records(&health.check));
+  let cards = drives
+    .iter()
+    .enumerate()
+    .map(|(index, drive)| drive_card(index, drive, cx));
+  let unread = drive_check::unread(health);
+  div()
+    .flex()
+    .flex_col()
+    .gap_3()
+    .children(empty.flatten().map(|text| note(t(cx, text), cx)))
+    .child(
+      div()
+        .grid()
+        .grid_cols(columns)
+        .gap_3()
+        .children(cards)
+        .children(unread.iter().map(|name| drive_check::unread_card(name, cx))),
+    )
+    .children(drive_check::next_step(&health.check, cx))
 }
 
 fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
@@ -530,7 +805,7 @@ fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
   drives(health, chrono::Local::now().date_naive(), unit)
 }
 
-fn drive_card(drive: &Drive, cx: &App) -> Div {
+fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
   let palette = Palette::get(cx);
   let (symbol, hue, label) = health_look(drive.status.clone());
   let dated = drive.dated(cx);
@@ -554,7 +829,12 @@ fn drive_card(drive: &Drive, cx: &App) -> Div {
             .font_weight(FontWeight::SEMIBOLD)
             .child(drive.name.clone()),
         )
-        .child(note(t(cx, label), cx))
+        .children(
+          drive
+            .protocol
+            .map(|protocol| pill(protocol, cx).flex_none()),
+        )
+        .child(note(t(cx, label), cx).flex_none())
         .child(if drive.is_stale {
           pill(dated, cx)
         } else {
@@ -566,31 +846,49 @@ fn drive_card(drive: &Drive, cx: &App) -> Div {
         .flex()
         .flex_wrap()
         .gap_2()
-        .children(drive.facts.iter().map(|(label, value)| {
-          div()
-            .min_w(px(76.))
-            .px_2()
-            .py_1()
-            .rounded(px(8.))
-            .bg(palette.muted.opacity(0.5))
-            .child(
-              note(t(cx, *label), cx)
-                .text_size(px(11.))
-                .line_height(px(14.)),
-            )
-            .child(
-              numeric(value.clone())
-                .text_size(px(13.))
-                .line_height(px(18.)),
-            )
-        })),
+        .children(
+          drive
+            .facts
+            .iter()
+            .enumerate()
+            .map(|(place, (label, value))| {
+              div()
+                .id(SharedString::from(format!("drive-{index}-{place}")))
+                .when_some(drive.read_at(*label, cx), |tile, read| {
+                  let label = format!("{}: {value}, {read}", t(cx, *label));
+                  tile
+                    .role(Role::Note)
+                    .aria_label(label)
+                    .tooltip(move |window, cx| {
+                      Tooltip::new(read.clone()).build(window, cx)
+                    })
+                })
+                .min_w(px(76.))
+                .px_2()
+                .py_1()
+                .rounded(px(8.))
+                .bg(palette.muted.opacity(0.5))
+                .child(
+                  note(t(cx, *label), cx)
+                    .text_size(px(11.))
+                    .line_height(px(14.)),
+                )
+                .child(
+                  numeric(value.clone())
+                    .text_size(px(13.))
+                    .line_height(px(18.)),
+                )
+            }),
+        ),
     )
     .children(
-      drive
-        .warnings
-        .iter()
-        .map(|warning| note(warning.clone(), cx).text_color(palette.foreground)),
+      drive.warnings.iter().map(|warning| {
+        note(warning_text(warning, cx), cx).text_color(palette.foreground)
+      }),
     )
+    .when(drive.is_unread, |card| {
+      card.child(note(t(cx, Text::DriveNotRead), cx).text_color(palette.foreground))
+    })
 }
 
 fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
@@ -615,10 +913,12 @@ fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
         .child(
           div()
             .flex()
+            .items_center()
             .justify_between()
             .child(
               div()
                 .flex()
+                .items_center()
                 .gap_2()
                 // Japanese fonts draw the backslash of "C:\" as a yen sign.
                 .child(volume.name.trim_end_matches('\\').to_owned())
@@ -627,10 +927,17 @@ fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
                   cx,
                 )),
             )
-            .child(numeric(format!(
-              "{used:.0} / {:.0} {}",
-              volume.size, volume.size_unit
-            ))),
+            .child(
+              div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(note(free(volume, cx), cx))
+                .child(numeric(format!(
+                  "{used:.0} / {:.0} {}",
+                  volume.size, volume.size_unit
+                ))),
+            ),
         )
         .child(
           div()
@@ -698,6 +1005,14 @@ impl Render for Specifications {
       ))
       .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
 
+    let with_identifiers = Checkbox::new("copy-identifiers")
+      .label(t(cx, Text::CopyIdentifiers))
+      .checked(self.with_identifiers)
+      .on_change(cx.listener(|this, checked: &bool, _, cx| {
+        this.with_identifiers = *checked;
+        cx.notify();
+      }));
+
     let inventory = self.inventory.read(cx);
     let failed = Text::InventoryFailed;
     let cpu = self.body(
@@ -726,7 +1041,13 @@ impl Render for Specifications {
       "retry-memory",
       &inventory.memory,
       failed,
-      |_| facts(memory_facts(inventory), columns, cx).into_any_element(),
+      |_| {
+        let unit = Settings::get(cx).values().temperature_unit;
+        div()
+          .child(facts(memory_facts(inventory, unit), columns, cx))
+          .children(memory_details(&self.inventory, cx))
+          .into_any_element()
+      },
       cx,
     );
     let storage_health = self.body(
@@ -786,8 +1107,21 @@ impl Render for Specifications {
             Text::SystemSpecifications,
             cx,
           ))
-          .child(copy),
+          .child(
+            div()
+              .flex()
+              .flex_wrap()
+              .items_center()
+              .justify_end()
+              .gap_4()
+              .child(with_identifiers)
+              .child(copy),
+          ),
       )
+      .when(self.copy_failed, |page| {
+        let failed = note(t(cx, Text::CopyFailed), cx);
+        page.child(failed.text_right().text_color(palette.danger))
+      })
       .child(section(Icon::Cpu, Palette::get(cx).load(Load::Cpu), "CPU", cx).child(cpu))
       .child(
         section(
@@ -810,7 +1144,7 @@ impl Render for Specifications {
       .child(
         section(Icon::HardDrives, palette.storage, t(cx, Text::Storage), cx)
           .child(storage)
-          .child(note(t(cx, Text::StorageHealth), cx).mt_2())
+          .child(drive_check::heading(&self.inventory, cx))
           .child(storage_health),
       )
       .child(
@@ -842,10 +1176,11 @@ impl Render for Specifications {
 #[cfg(test)]
 mod tests {
   use gpui::TestAppContext;
-  use hardviz_core::models::hardware::StorageWarningLevel;
 
   use super::*;
   use crate::backend::demo;
+
+  const CELSIUS: TemperatureUnit = TemperatureUnit::Celsius;
 
   #[test]
   fn a_record_goes_stale_after_two_days() {
@@ -937,15 +1272,216 @@ mod tests {
     }
   }
 
+  fn live(celsius: f32) -> LiveStorageHealth {
+    LiveStorageHealth {
+      temperature_celsius: Some(celsius),
+      ..demo::storage_health().live.remove(0)
+    }
+  }
+
+  #[test]
+  fn the_state_of_a_drive_follows_what_was_read_just_now() {
+    use SmartHealthStatus as Smart;
+    use StorageHealthStatus::{Critical, Good, Unknown, Warning};
+    use StorageWarningLevel as Level;
+    const WEAR: &str = "NVMe percentage used is high (83%)";
+    const HOT: &str = "Temperature is critical (72°C)";
+    const WARM: &str = "Temperature is elevated (58°C)";
+    const FAILED: &str = "SMART overall health check failed";
+    const NEW: &str = "Something new";
+    let ok = |celsius| Some((Smart::Passed, Some(celsius)));
+
+    // What was recorded, what is read now, and what comes out.
+    for (level, recorded, now, status, reasons) in [
+      (Level::Warning, &[WARM][..], None, Warning, &[WARM][..]),
+      (Level::Warning, &[WARM], ok(41.), Good, &[]),
+      (Level::Warning, &[WARM], ok(72.), Critical, &[HOT]),
+      (Level::Warning, &[WARM, WEAR], ok(41.), Warning, &[WEAR]),
+      (Level::None, &[], ok(72.), Critical, &[HOT]),
+      (Level::Unknown, &[], None, Unknown, &[]),
+      (Level::Unknown, &[], ok(41.), Good, &[]),
+      // An overheated drive also fails SMART until it has cooled down.
+      (Level::Critical, &[FAILED, HOT], ok(41.), Good, &[]),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Failed, None)),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Failed, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      // Without a SMART status now, the record has the last word on it, and a
+      // warning hides whether it knew one.
+      (
+        Level::Critical,
+        &[FAILED],
+        Some((Smart::Unknown, Some(41.))),
+        Critical,
+        &[FAILED],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, Some(41.))),
+        Unknown,
+        &[],
+      ),
+      (
+        Level::Warning,
+        &[WARM],
+        Some((Smart::Unknown, None)),
+        Warning,
+        &[WARM],
+      ),
+      (
+        Level::None,
+        &[],
+        Some((Smart::Unknown, Some(41.))),
+        Good,
+        &[],
+      ),
+      (Level::Warning, &[NEW], ok(41.), Warning, &[NEW]),
+      (Level::Warning, &[NEW], ok(72.), Critical, &[HOT, NEW]),
+    ] {
+      let record = StorageHealthRecord {
+        health_status: level.clone().into(),
+        warning_level: level,
+        warning_reasons: recorded.iter().map(ToString::to_string).collect(),
+        ..record()
+      };
+      let live = now.map(|(smart_health_status, temperature_celsius)| {
+        let live = live(0.);
+        LiveStorageHealth {
+          smart_health_status,
+          temperature_celsius,
+          ..live
+        }
+      });
+      let (actual, texts) = state_now(&record, live.as_ref(), false);
+      assert_eq!(actual, status, "{recorded:?}");
+      assert_eq!(texts, reasons, "{recorded:?}");
+    }
+  }
+
+  #[test]
+  fn a_drive_with_an_old_record_can_still_be_hot_now() {
+    use StorageHealthStatus::{Critical, Unknown};
+    let state =
+      |celsius: Option<f32>| state_now(&record(), celsius.map(live).as_ref(), true);
+    assert_eq!(state(None), (Unknown, Vec::new()));
+    assert_eq!(state(Some(41.)), (Unknown, Vec::new()));
+    let hot = "Temperature is critical (72°C)".to_owned();
+    assert_eq!(state(Some(72.)), (Critical, vec![hot]));
+  }
+
+  #[test]
+  fn every_source_names_the_same_connection() {
+    let names = [
+      ("NVMe", Some("NVMe")),
+      ("sat,12", Some("SATA")),
+      ("SATA", Some("SATA")),
+      ("ATA", Some("ATA")),
+      ("USB", Some("USB")),
+      ("RAID", Some("RAID")),
+      ("MMC", Some("eMMC")),
+      ("Unknown", None),
+      ("", None),
+    ];
+    for (protocol, label) in names {
+      assert_eq!(protocol_label(protocol), label, "{protocol}");
+    }
+  }
+
   #[test]
   fn a_recorded_temperature_never_passes_for_a_current_one() {
+    let live = live(44.);
     let temperature = |live, is_stale| {
       let drive = drive(&record(), live, is_stale, TemperatureUnit::Celsius);
-      drive.facts.first().map(|(label, _)| *label)
+      let label = drive.facts.first().map(|(label, _)| *label);
+      assert_eq!(label.is_some(), drive.temperature_read.is_some());
+      label
     };
-    assert_eq!(temperature(Some(44.), false), Some(Text::Temperature));
+    assert_eq!(temperature(Some(&live), false), Some(Text::Temperature));
     assert_eq!(temperature(None, false), Some(Text::RecordedTemperature));
     assert_eq!(temperature(None, true), None);
+  }
+
+  #[test]
+  fn a_memory_size_that_core_could_not_read_is_left_out() {
+    let mut gpu = demo::gpus().remove(0);
+    let labels = |gpu: &GraphicInfo, is_windows| -> Vec<_> {
+      let facts = gpu_capacity(gpu, is_windows);
+      facts.into_iter().map(|(label, _)| label).collect()
+    };
+    assert_eq!(
+      labels(&gpu, true),
+      [Text::MemoryShared, Text::MemoryDedicated]
+    );
+    assert_eq!(
+      labels(&gpu, false),
+      [Text::MemorySize, Text::MemoryDedicated]
+    );
+    // As on a Mac with Apple silicon.
+    gpu.memory_size = "N/A".into();
+    gpu.memory_size_dedicated = "N/A".into();
+    gpu.core_count = Some("40".into());
+    assert_eq!(gpu_capacity(&gpu, false), [(Text::CoreCount, "40".into())]);
+  }
+
+  #[test]
+  fn memory_details_are_offered_where_there_is_more_to_read() {
+    const LINUX: (bool, bool) = (true, false);
+    const MACOS: (bool, bool) = (false, true);
+    const WINDOWS: (bool, bool) = (false, false);
+    let mut inventory = Inventory::empty();
+    let button = |inventory: &Inventory, (is_linux, is_macos)| {
+      memory_button(inventory, is_linux, is_macos)
+    };
+    assert_eq!(button(&inventory, LINUX), None);
+
+    let mut memory = demo::memory();
+    inventory.memory = Loadable::Ready(memory.clone());
+    assert_eq!(button(&inventory, WINDOWS), None);
+    assert_eq!(button(&inventory, MACOS), None);
+    let refresh = Some(Text::RefreshMemoryDetails);
+    assert_eq!(button(&inventory, LINUX), refresh);
+    inventory.memory_details = Loadable::Ready(Some(DimmTemperature::Unavailable));
+    assert_eq!(button(&inventory, LINUX), refresh);
+    inventory.memory_details = Loadable::Ready(Some(DimmTemperature::Unsupported));
+    assert_eq!(button(&inventory, LINUX), None);
+
+    memory.is_detailed = false;
+    inventory.memory = Loadable::Ready(memory);
+    let load = Some(Text::LoadMemoryDetails);
+    assert_eq!(button(&inventory, LINUX), load);
+    assert_eq!(button(&inventory, WINDOWS), load);
+    assert_eq!(button(&inventory, MACOS), None);
+  }
+
+  #[test]
+  fn an_adapter_name_is_copied_without_the_address_in_it() {
+    for (name, copied) in [
+      ("enx001122334455", "enx…"),
+      ("wlx00aabbccddee", "wlx…"),
+      ("enp5s0", "enp5s0"),
+      ("Realtek 2.5GbE", "Realtek 2.5GbE"),
+      ("イーサネット アダプター", "イーサネット アダプター"),
+      ("", ""),
+    ] {
+      assert_eq!(without_address(name), copied);
+    }
+  }
+
+  #[test]
+  fn a_copy_is_recognized_with_the_line_ends_of_windows() {
+    assert!(is_same_text("CPU\r\nName: x", "CPU\nName: x"));
+    assert!(!is_same_text("something else", "CPU\nName: x"));
   }
 
   /// A zero from Core means that it could not read the value.
@@ -954,7 +1490,9 @@ mod tests {
     let mut inventory = Inventory::empty();
     let labels =
       |facts: Vec<Fact>| -> Vec<_> { facts.into_iter().map(|f| f.0).collect() };
-    assert!(cpu_facts(&inventory).is_empty() && memory_facts(&inventory).is_empty());
+    assert!(
+      cpu_facts(&inventory).is_empty() && memory_facts(&inventory, CELSIUS).is_empty()
+    );
     let mut cpu = demo::cpu();
     cpu.info.clock = 0;
     inventory.cpu = Loadable::Ready(cpu);
@@ -963,7 +1501,10 @@ mod tests {
     memory.memory_type = "Unknown".into();
     inventory.memory = Loadable::Ready(memory);
     assert!(!labels(cpu_facts(&inventory)).contains(&Text::ClockSpeed));
-    assert_eq!(labels(memory_facts(&inventory)), [Text::TotalMemory]);
+    assert_eq!(
+      labels(memory_facts(&inventory, CELSIUS)),
+      [Text::TotalMemory]
+    );
   }
 
   #[gpui::test]

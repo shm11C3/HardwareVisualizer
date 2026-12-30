@@ -302,7 +302,8 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   else {
     panic!("the selected native database answers the comparison");
   };
-  let ChangeComparisonState::Collecting { before, after } = comparisons[0].state else {
+  let ChangeComparisonState::Collecting { before, after, .. } = comparisons[0].state
+  else {
     panic!("four whole days and a part are fewer than a full window");
   };
   assert_eq!(before.dates.unwrap().1, moved_to);

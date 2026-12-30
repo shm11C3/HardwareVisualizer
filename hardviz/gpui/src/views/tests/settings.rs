@@ -32,6 +32,25 @@ fn a_change_is_shown_saved_and_there_after_a_restart(
   assert!(app.get("Tab", "Fahrenheit (°F)").is("selected"));
 }
 
+#[gpui::test]
+fn titles_hidden_in_1_x_stay_hidden_until_the_user_shows_them(
+  cx: &mut TestAppContext,
+  next: &mut TestAppContext,
+) {
+  let folder = tempdir().unwrap();
+  let old = r#"{ "dashboardVisibleItems": ["cpu", "gpu"] }"#;
+  std::fs::write(folder.path().join("store.json"), old).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-,");
+  assert!(!app.get("Switch", "Show screen titles").is("toggled"));
+  app.activate("Switch", "Show screen titles");
+  assert_eq!(saved(folder.path())["showScreenTitles"], true);
+
+  let mut app = Interface::open_in(folder.path(), next);
+  app.press("secondary-,");
+  assert!(app.get("Switch", "Show screen titles").is("toggled"));
+}
+
 /// Otherwise the user would believe in a setting that the next start loses.
 #[gpui::test]
 fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {

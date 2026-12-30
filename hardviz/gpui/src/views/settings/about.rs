@@ -12,7 +12,7 @@ use crate::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REPOSITORY: &str = "https://github.com/shm11C3/HardwareVisualizer";
+pub const REPOSITORY: &str = "https://github.com/shm11C3/HardwareVisualizer";
 
 pub fn facts(cx: &App) -> Div {
   div()
