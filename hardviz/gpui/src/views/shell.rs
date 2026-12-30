@@ -2,8 +2,8 @@
 
 use gpui::{
   App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-  KeyDownEvent, ParentElement, Render, Role, Stateful, Styled, Window, WindowVisibility,
-  actions, canvas, div, prelude::*, px, relative,
+  KeyDownEvent, MouseButton, ParentElement, Render, Role, Stateful, Styled, Window,
+  WindowVisibility, actions, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::{
   Sizable,
@@ -394,6 +394,7 @@ fn icon_button(id: &'static str, symbol: Icon, label: Text, cx: &App) -> Statefu
   let label = t(cx, label);
   div()
     .id(id)
+    .debug_selector(|| id.to_owned())
     .role(Role::Button)
     .aria_label(label)
     .tab_index(0)
@@ -426,6 +427,10 @@ fn full_screen_controls(cx: &App) -> [Stateful<Div>; 2] {
           .border_1()
           .border_color(palette.foreground)
       });
+    // The screen can have a control of its own behind it. With `occlude` the zone would
+    // not feel the pointer on the button and hide it.
+    let button =
+      button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     zone.absolute().top_0().group(name).child(button)
   };
   let (symbol, label) = (Icon::LeaveFullScreen, Text::LeaveFullScreen);

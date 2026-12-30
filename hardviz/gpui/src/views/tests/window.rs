@@ -87,6 +87,8 @@ fn full_screen_hides_the_closed_menu_and_is_there_after_a_restart(
   app.get("Tab", "Insights");
   app.press("f11");
   assert!(app.is_full_screen());
+  app.hold("leave-full-screen", Duration::ZERO, false);
+  assert!(!app.is_full_screen());
 }
 
 #[gpui::test]
