@@ -361,9 +361,14 @@ fn a_narrow_comparison_can_be_ordered_by_what_is_below_the_names(
       .description()
       .contains("activities")
   );
+  app.get("Label", "Generic runtime: may combine several programs");
   let rows = app.names("Row").len();
   app.activate("Row", &latest[0]);
   assert!(app.names("Row").len() > rows);
+  let texts = app.names("Label");
+  let has = |start: &str| texts.iter().any(|text| text.starts_with(start));
+  assert!(has("Active at the same time: "), "{texts:?}");
+  assert!(has("GPU usage was not recorded"), "{texts:?}");
   app.activate("Row", &latest[0]);
   assert_eq!(
     app.get("ColumnHeader", "Last active").description(),

@@ -434,12 +434,12 @@ impl ActivityView {
       .child(self.comparison_header(&columns, cx));
     for (name, periods) in choice.apps(&activity.days, gpu) {
       let is_open = self.open_apps.contains(name);
-      let mut about = message::activity_count(cx, periods.len() as i64);
+      let mut about = vec![message::activity_count(cx, periods.len() as i64)];
       if !columns.contains(&Column::Latest) {
-        about = format!("{about}   {}", when(latest(&periods), &date_time));
+        about.push(when(latest(&periods), &date_time));
       }
       if !columns.contains(&Column::Minutes) {
-        about = format!("{about}   {}", format::duration(minutes(&periods) * 60, cx));
+        about.push(format::duration(minutes(&periods) * 60, cx));
       }
       let title = div()
         .min_w_0()
@@ -449,7 +449,14 @@ impl ActivityView {
             .font_weight(FontWeight::MEDIUM)
             .child(name.to_owned()),
         )
-        .child(named(note(about.clone(), cx)))
+        .child(named(
+          div().flex().flex_wrap().gap_x_3().children(
+            about
+              .iter()
+              // A line ends between two of them, not between a number and its unit.
+              .map(|text| note(text.clone(), cx).whitespace_nowrap()),
+          ),
+        ))
         .when(
           periods.iter().any(|period| period.generic_runtime),
           |title| title.child(note(t(cx, Text::GenericRuntime), cx)),
@@ -464,7 +471,7 @@ impl ActivityView {
         .id(SharedString::from(format!("app-{name}")))
         .role(Role::Row)
         .aria_label(name.to_owned())
-        .aria_description(about)
+        .aria_description(about.join("   "))
         .tab_index(0)
         .flex()
         .items_center()
