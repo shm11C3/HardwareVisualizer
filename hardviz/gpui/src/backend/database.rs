@@ -24,6 +24,7 @@ use hardviz_persistence::{
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
+  period_temperature::load_period_temperatures,
   process_usage::{self, AppProcessUsage},
   volume_capacity::{VolumeCapacityHistoryRange, trend_records_since},
   workload_period::{self, WorkloadPeriods},
@@ -425,6 +426,8 @@ pub async fn cooling() -> Result<Cooling, String> {
   let covariates = covariates.await.map_err(|e| e.to_string())?;
   let comparisons = load_hardware_change_comparisons().await;
   let comparisons = native(comparisons.map_err(|e| e.to_string())?)?;
+  let temperatures = load_period_temperatures().await;
+  let temperatures = native(temperatures.map_err(|e| e.to_string())?)?;
   let changes = HardwareChanges {
     list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
@@ -434,6 +437,7 @@ pub async fn cooling() -> Result<Cooling, String> {
     bands,
     covariates,
     comparisons,
+    temperatures,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
   })

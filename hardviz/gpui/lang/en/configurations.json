@@ -1,0 +1,16 @@
+{
+  "now": "Now",
+  "configuration": "Configuration",
+  "configurationsTitle": "Typical temperature at each load",
+  "configurationsAverage": "Average of every recorded minute at that load. A warmer room raises it.",
+  "configurationsAboveRoom": "Average difference to the room ({{source}}) of every minute in which both were recorded.",
+  "configurationThisPc": "This PC",
+  "configurationBeforeChanges": "Before the first change",
+  "configurationSince": "since {{date}}",
+  "recordedDays_one": "{{count}} recorded day",
+  "recordedDays_other": "{{count}} recorded days",
+  "configurationRecorded": "{{duration}} recorded",
+  "configurationExpired": "Older days are no longer kept",
+  "configurationNoRoom": "No readings from this room sensor",
+  "configurationNewCpu": "The CPU was replaced. The same load is other work on another CPU, so the rows above and below do not compare the cooling."
+}

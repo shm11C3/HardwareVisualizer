@@ -1,0 +1,16 @@
+{
+  "now": "現在",
+  "configuration": "構成",
+  "configurationsTitle": "負荷ごとのふだんの温度",
+  "configurationsAverage": "その負荷で記録したすべての時間の平均です。室温が高いと、温度も高くなります。",
+  "configurationsAboveRoom": "CPU 温度と室温 ({{source}}) の両方を記録したすべての時間の、差の平均です。",
+  "configurationThisPc": "この PC",
+  "configurationBeforeChanges": "最初の変更より前",
+  "configurationSince": "{{date}} から",
+  "recordedDays_one": "記録 {{count}} 日",
+  "recordedDays_other": "記録 {{count}} 日",
+  "configurationRecorded": "記録 {{duration}}",
+  "configurationExpired": "これより古い日の記録は残っていません",
+  "configurationNoRoom": "この室温センサーの記録なし",
+  "configurationNewCpu": "CPU を交換しました。同じ負荷でも CPU が違えば作業量が違うため、上の行と下の行で冷却性能は比べられません。"
+}

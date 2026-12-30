@@ -19,13 +19,13 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     icon::Icon,
-    parts::{card, heading, note, numeric},
+    parts::{card, heading, note, numeric, sideways},
   },
 };
 
 const VALUE_WIDTH: f32 = 84.;
 const TAG_WIDTH: f32 = 130.;
-/// Below this width the chart goes under the table.
+/// Below this width the chart goes under the table, which then scrolls sideways.
 const TABLE_WIDTH: f32 = 520.;
 const CHART_WIDTH: f32 = 340.;
 /// Points of a fitted line, which is enough to mark a power on it.
@@ -138,7 +138,11 @@ impl CoolingView {
       .flex_basis(px(TABLE_WIDTH))
       .min_w_0()
       .gap_2()
-      .child(table(&factors, cx))
+      .child(sideways(
+        "cooling-factors-scroll",
+        &self.factors_scroll,
+        table(&factors, cx),
+      ))
       .child(note(t(cx, Text::FactorNote), cx));
     // Lines are only drawn against each other when the days can be compared.
     let lines = comparison
@@ -299,6 +303,7 @@ fn table(factors: &[Factor], cx: &App) -> impl IntoElement + use<> {
     .id("cooling-factors")
     .role(Role::Table)
     .aria_label(t(cx, Text::MovedWithIt))
+    .min_w(px(TABLE_WIDTH))
     .flex()
     .flex_col()
     .child(

@@ -48,6 +48,7 @@ use hardviz_persistence::{
   cooling_verdict::CoolingVerdict,
   hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
+  period_temperature::PeriodTemperatures,
   process_usage::{AppProcessUsage, AppUsage},
   workload_period::WorkloadPeriods,
 };
@@ -182,6 +183,8 @@ pub struct Cooling {
   pub covariates: CoolingCovariateComparison,
   /// What each of the changes did.
   pub comparisons: Vec<HardwareChangeComparison>,
+  /// How hot the CPU normally is with each configuration.
+  pub temperatures: PeriodTemperatures,
   pub changes: HardwareChanges,
 }
 
