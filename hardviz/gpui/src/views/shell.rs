@@ -14,7 +14,7 @@ use super::{
 use crate::{
   i18n::{Text, t},
   live::{Inventory, Live},
-  theme::Palette,
+  theme::{self, Palette},
   ui::{
     icon::{Icon, icon},
     layout::{is_compact, is_menu_open, menu_may_open, menu_width},
@@ -390,6 +390,7 @@ impl Render for Shell {
       .size_full()
       .bg(palette.background)
       .text_color(palette.foreground)
+      .children(theme::backdrop(cx))
       .when(!is_bare, |shell| shell.child(self.menu(window, cx)))
       .child(
         div()

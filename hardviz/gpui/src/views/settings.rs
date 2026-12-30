@@ -7,13 +7,14 @@ mod retention;
 mod room_sensor;
 
 use gpui::{
-  App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
-  ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
+  IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
   button::{Button, ButtonVariants},
   checkbox::Checkbox,
+  menu::{DropdownMenu, PopupMenuItem},
   scroll::ScrollableElement,
   switch::Switch,
 };
@@ -415,16 +416,26 @@ impl Render for SettingsView {
       Settings::update(cx, |values| values.language = chosen);
     });
 
-    let theme = segmented(
-      "theme",
-      ThemeChoice::ALL.map(|choice| t(cx, choice.label()).into()),
-      position(&ThemeChoice::ALL, &values.theme),
-      |index, _, cx| {
-        if let Some(choice) = ThemeChoice::ALL.get(*index) {
-          Settings::update(cx, |values| values.theme = *choice);
-        }
-      },
-    );
+    let theme = Button::new("theme")
+      .label(t(cx, values.theme.label()))
+      .accessibility_label(format!(
+        "{}: {}",
+        t(cx, Text::ColorMode),
+        t(cx, values.theme.label())
+      ))
+      .dropdown_caret(true)
+      .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, cx| {
+        let current = Settings::get(cx).values().theme;
+        ThemeChoice::ALL.into_iter().fold(menu, |menu, choice| {
+          menu.item(
+            PopupMenuItem::new(t(cx, choice.label()))
+              .checked(choice == current)
+              .on_click(move |_, _, cx| {
+                Settings::update(cx, |values| values.theme = choice);
+              }),
+          )
+        })
+      });
 
     let unit = segmented(
       "temperature-unit",
