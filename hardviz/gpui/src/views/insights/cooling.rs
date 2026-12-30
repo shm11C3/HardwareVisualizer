@@ -1,18 +1,21 @@
 //! Whether this PC cools as well as it did.
 
+mod changes;
 mod comparison;
 mod timeline;
 
 use chrono::NaiveDate;
 use gpui::{
-  AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, IntoElement, ParentElement,
-  Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
+  AnyElement, App, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Render,
+  Role, ScrollHandle, SharedString, Styled, Task, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
   cooling_verdict::{Level, Reading},
   hardware_change::HardwareChange,
 };
+
+use changes::OpenChange;
 
 use super::{
   column,
@@ -27,12 +30,7 @@ use crate::{
   live::{Live, Loadable},
   settings::Settings,
   theme::{Palette, color, metric},
-  ui::{
-    icon::Icon,
-    parts::{
-      card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
-    },
-  },
+  ui::parts::{card, load_failure, note, placeholder, segmented, skeleton},
   view_state::ViewState,
 };
 
@@ -43,6 +41,8 @@ pub struct CoolingView {
   timeline: Loadable<Timeline>,
   /// What the loads are compared by, once the user chose it.
   above_room: Option<bool>,
+  open_change: OpenChange,
+  change_scroll: ScrollHandle,
   hover: Option<usize>,
   reading: Option<Task<()>>,
 }
@@ -55,6 +55,8 @@ impl CoolingView {
       cooling: Loadable::Loading,
       timeline: Loadable::Loading,
       above_room: None,
+      open_change: OpenChange::default(),
+      change_scroll: ScrollHandle::new(),
       hover: None,
       reading: None,
     }
@@ -155,7 +157,7 @@ impl CoolingView {
     if !cooling.has_no_temperature {
       parts.push(self.comparison(cooling, cx).into_any_element());
     }
-    parts.push(changes(&cooling.changes, cx).into_any_element());
+    parts.push(self.changes(cooling, cx).into_any_element());
     parts
   }
 }
@@ -208,71 +210,6 @@ fn mark_label(
     .child(div().min_w_0().truncate().child(names))
     .on_click(open_change(changes, Some(change.clone()), cx))
     .into_any_element()
-}
-
-/// Every change, also those from before the chart, and where one is recorded.
-fn changes(changes: &HardwareChanges, cx: &Context<CoolingView>) -> Div {
-  let palette = Palette::get(cx);
-  let date_pattern = language(cx).date_pattern();
-  let rows: Vec<_> = changes
-    .list
-    .iter()
-    .rev()
-    .map(|change| {
-      let date = change.date.format(date_pattern).to_string();
-      let edit = Button::new(SharedString::from(format!("edit-change-{date}")))
-        .outline()
-        .small()
-        .label(t(cx, Text::Edit))
-        .accessibility_label(format!("{}: {date}", t(cx, Text::Edit)))
-        .on_click(open_change(changes, Some(change.clone()), cx));
-      div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .py_2()
-        .border_t_1()
-        .border_color(palette.muted)
-        .text_size(px(14.))
-        .child(numeric(date).flex_none())
-        .child(
-          div()
-            .flex_1()
-            .min_w_0()
-            .child(part_names(change, cx))
-            .children(change.note.clone().map(|text| note(text, cx))),
-        )
-        .child(edit)
-    })
-    .collect();
-  card(cx)
-    .flex_none()
-    .gap_2()
-    .child(
-      div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(heading(
-          Icon::Wrench,
-          palette.primary,
-          t(cx, Text::HardwareChanges),
-          cx,
-        ))
-        .child(
-          Button::new("record-change")
-            .outline()
-            .small()
-            .label(t(cx, Text::ChangeRecord))
-            .on_click(open_change(changes, None, cx)),
-        ),
-    )
-    .when(rows.is_empty(), |card| {
-      card.child(note(t(cx, Text::HardwareChangesNone), cx))
-    })
-    .children(rows)
 }
 
 /// The one-sentence answer to "is cooling getting worse", with its color.
@@ -341,6 +278,14 @@ fn establishing(cooling: &Cooling, qualifying: u32, required: u32, cx: &App) -> 
       required,
     ),
     None => message::cooling_establishing(cx, qualifying, required),
+  }
+}
+
+fn dates(start: NaiveDate, end: NaiveDate, cx: &App) -> String {
+  if start == end {
+    day(start, cx)
+  } else {
+    format!("{} – {}", day(start, cx), day(end, cx))
   }
 }
 

@@ -14,7 +14,7 @@ use hardviz_persistence::{
   cooling_rollup::CpuLoadBand,
 };
 
-use super::{CoolingView, day, establishing};
+use super::{CoolingView, dates, establishing};
 use crate::{
   backend::Cooling,
   format,
@@ -224,12 +224,7 @@ impl Table {
         format::exact_temperature(value, self.unit)
       }
     };
-    let (name, load) = match row.band {
-      CpuLoadBand::Idle => (Text::Idle, "< 10%"),
-      CpuLoadBand::Low => (Text::LoadLow, "10 – 30%"),
-      CpuLoadBand::Mid => (Text::LoadMiddle, "30 – 60%"),
-      CpuLoadBand::High => (Text::LoadHigh, "≥ 60%"),
-    };
+    let (name, load) = load_name(row.band);
     let name = t(cx, name);
     let line = div().flex().items_center().gap_3();
     let line = line.child(
@@ -344,8 +339,14 @@ impl Table {
   }
 }
 
-fn dates(start: NaiveDate, end: NaiveDate, cx: &App) -> String {
-  format!("{} – {}", day(start, cx), day(end, cx))
+/// A load, and the CPU usage it stands for.
+pub(super) fn load_name(band: CpuLoadBand) -> (Text, &'static str) {
+  match band {
+    CpuLoadBand::Idle => (Text::Idle, "< 10%"),
+    CpuLoadBand::Low => (Text::LoadLow, "10 – 30%"),
+    CpuLoadBand::Mid => (Text::LoadMiddle, "30 – 60%"),
+    CpuLoadBand::High => (Text::LoadHigh, "≥ 60%"),
+  }
 }
 
 fn columns(cx: &App) -> Div {

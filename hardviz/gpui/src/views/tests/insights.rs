@@ -108,6 +108,28 @@ fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_hardware_change_shows_what_it_did(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  let is_effect = |name: &String| name.starts_with("CPU package power (W): Idle");
+  let changes = app.names("Button").into_iter();
+  let changes: Vec<_> = changes
+    .filter(|name| name.starts_with("Before and after: "))
+    .collect();
+  let find = |part: &str| changes.iter().find(|name| name.contains(part)).unwrap();
+  let (cooler, fans) = (find("CPU cooler"), find("Fans"));
+  assert!(app.get("Button", cooler).is("expanded"));
+  assert_eq!(app.names("Row").iter().filter(|n| is_effect(n)).count(), 1);
+
+  app.activate("Button", fans);
+  assert!(app.get("Button", fans).is("expanded"));
+  assert!(!app.get("Button", cooler).is("expanded"));
+  app.activate("Button", fans);
+  assert!(!app.names("Row").iter().any(is_effect));
+}
+
+#[gpui::test]
 fn the_next_start_opens_the_same_tab_and_period(
   cx: &mut TestAppContext,
   next: &mut TestAppContext,

@@ -41,6 +41,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   cooling_band_comparison::CoolingBandComparison, cooling_verdict::CoolingVerdict,
   hardware_change::HardwareChangeRejection,
+  hardware_change_comparison::HardwareChangeComparison,
 };
 use tokio::{
   runtime::Handle,
@@ -126,6 +127,8 @@ pub struct Cooling {
   /// Days were recorded, but none with a CPU temperature.
   pub has_no_temperature: bool,
   pub bands: CoolingBandComparison,
+  /// What each of the changes did.
+  pub comparisons: Vec<HardwareChangeComparison>,
   pub changes: HardwareChanges,
 }
 
