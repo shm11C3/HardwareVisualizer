@@ -374,6 +374,17 @@ impl Live {
     (same.nth(1).is_some()).then_some(number)
   }
 
+  /// Each GPU that reports its usage, by name, and the interface it comes from.
+  pub fn usage_sources(&self) -> Vec<(String, Option<String>)> {
+    let gpus = self.gpus.iter().map(|gpu| &gpu.latest);
+    gpus
+      .map(|gpu| {
+        let source = gpu.gpu_usage.map(|_| gpu.gpu_source.clone());
+        (gpu.gpu_name.clone(), source)
+      })
+      .collect()
+  }
+
   pub fn select_gpu(&mut self, id: String, cx: &mut Context<Self>) {
     self.selected_gpu = Some(id.clone());
     ViewState::update(cx, |state| state.selected_gpu = Some(id));
@@ -885,6 +896,15 @@ mod tests {
     live.gpus[2].latest.gpu_name = "twin".into();
     let numbers = [0, 1, 2, 3].map(|index| live.gpu_number(index));
     assert_eq!(numbers, [Some(1), None, Some(2), None]);
+  }
+
+  #[test]
+  fn only_a_gpu_with_usage_has_a_usage_source() {
+    let mut live = Live::empty();
+    live.apply(snapshot(vec![gpu("a", None), gpu("b", Some(1.))]));
+    let sources = live.usage_sources();
+    assert_eq!(sources[0], ("a".to_owned(), None));
+    assert_eq!(sources[1], ("b".to_owned(), Some("test".to_owned())));
   }
 
   #[test]

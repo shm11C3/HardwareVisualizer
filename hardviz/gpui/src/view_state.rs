@@ -23,6 +23,9 @@ pub struct ViewState {
   /// Core's id of the GPU the live screen shows.
   #[serde(rename = "selectedGpuId", deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  /// Shows where the usage of each GPU comes from.
+  #[serde(rename = "showGpuUsageSource", deserialize_with = "or_default")]
+  pub gpu_source: bool,
   /// 1.x also has tabs this app shows as part of History.
   #[serde(rename = "insightDisplayTarget", deserialize_with = "or_default")]
   pub insights_tab: Tab,

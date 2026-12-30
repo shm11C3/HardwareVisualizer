@@ -122,6 +122,8 @@
   "setupNeedsReboot": "PawnIO was installed, but Windows must restart before it can be used.",
   "restartApp": "Restart the app",
   "chipUnrecognized": "A motherboard chip was detected but not recognized, so its temperatures and fan speeds are not shown.",
+  "showGpuUsageSource": "Show GPU usage source",
+  "showGpuUsageSourceHint": "Shows in System Specifications where the usage of each GPU comes from, such as NVAPI or ADL.",
   "externalComponents": "External components",
   "externalComponentsHint": "What optional components such as PawnIO and smartctl add, and how to install them.",
   "openGuide": "Open the guide",
