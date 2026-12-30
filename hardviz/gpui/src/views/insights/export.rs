@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_component::{Disableable, Sizable, button::Button};
 use hardviz_persistence::archive_export::ArchiveExportKind;
+use tokio::task::AbortHandle;
 
 use crate::{
   backend::Backend,
@@ -50,6 +51,11 @@ enum Outcome {
   Failed,
 }
 
+struct Writing {
+  handle: AbortHandle,
+  is_cancelled: bool,
+}
+
 struct Shared(Entity<ExportForm>);
 
 impl Global for Shared {}
@@ -57,10 +63,10 @@ impl Global for Shared {}
 pub struct ExportForm {
   is_open: bool,
   selection: Selection,
-  /// One at a time. Dropping it stops it, and nothing is written then.
+  /// One at a time.
   saving: Option<Task<()>>,
   /// A file is being written, not only asked for.
-  is_writing: bool,
+  writing: Option<Writing>,
   outcome: Option<Outcome>,
   /// Of the outcome, so that the same words are read out again.
   number: usize,
@@ -83,7 +89,7 @@ impl ExportForm {
       is_open: false,
       selection: Selection::Latest(Period::default()),
       saving: None,
-      is_writing: false,
+      writing: None,
       outcome: None,
       number: 0,
     }
@@ -111,11 +117,15 @@ impl ExportForm {
       let outcome = match chosen.await {
         Ok(Ok(Some(file))) => {
           let export = cx.update(|cx| {
+            let export = Backend::get(cx).export_csv(kind, range, file.clone());
             let _ = this.update(cx, |this, cx| {
-              this.is_writing = true;
+              this.writing = Some(Writing {
+                handle: export.abort_handle(),
+                is_cancelled: false,
+              });
               cx.notify();
             });
-            Backend::get(cx).export_csv(kind, range, file.clone())
+            export
           });
           export
             .settle()
@@ -129,21 +139,51 @@ impl ExportForm {
           return;
         }
       };
-      let outcome = outcome.unwrap_or_else(|error| {
-        tracing::error!(%error, "could not save the history as CSV");
-        Outcome::Failed
+      let _ = this.update(cx, |this, cx| {
+        let is_cancelled = this.writing.as_ref().is_some_and(|it| it.is_cancelled);
+        let outcome = match outcome {
+          Ok(saved) => Some(saved),
+          Err(_) if is_cancelled => None,
+          Err(error) => {
+            tracing::error!(%error, "could not save the history as CSV");
+            Some(Outcome::Failed)
+          }
+        };
+        this.end(outcome, cx);
       });
-      let _ = this.update(cx, |this, cx| this.end(Some(outcome), cx));
     }));
     cx.notify();
   }
 
+  /// The file may be complete by now. Then the export ends as saved.
+  fn cancel(&mut self) {
+    if let Some(writing) = &mut self.writing {
+      writing.is_cancelled = true;
+      writing.handle.abort();
+    }
+  }
+
   fn end(&mut self, outcome: Option<Outcome>, cx: &mut Context<Self>) {
     self.saving = None;
-    self.is_writing = false;
+    self.writing = None;
     self.outcome = outcome;
     self.number += 1;
     cx.notify();
+  }
+}
+
+#[cfg(test)]
+impl ExportForm {
+  pub fn saved_rows(&self) -> Option<u64> {
+    match self.outcome {
+      Some(Outcome::Saved { rows, .. }) => Some(rows),
+      _ => None,
+    }
+  }
+
+  fn is_written(&self) -> bool {
+    let writing = self.writing.as_ref();
+    writing.is_some_and(|writing| writing.handle.is_finished())
   }
 }
 
@@ -157,7 +197,7 @@ impl Render for ExportForm {
         .disabled(self.saving.is_some())
         .on_click(cx.listener(move |this, _, _, cx| this.save(kind, cx)))
     });
-    let progress = self.is_writing.then(|| {
+    let progress = self.writing.is_some().then(|| {
       div()
         .flex()
         .items_center()
@@ -168,7 +208,7 @@ impl Render for ExportForm {
             .outline()
             .small()
             .label(t(cx, Text::Cancel))
-            .on_click(cx.listener(|this, _, _, cx| this.end(None, cx))),
+            .on_click(cx.listener(|this, _, _, _| this.cancel())),
         )
     });
     let outcome = self.outcome.as_ref().map(|outcome| {
@@ -222,11 +262,8 @@ mod tests {
       cx.simulate_new_path_selection(|_| file.map(Into::into));
       settle(&runtime, cx);
       form.read_with(cx, |form, _| {
-        assert!(form.saving.is_none() && !form.is_writing);
-        match form.outcome {
-          Some(Outcome::Saved { rows, .. }) => Some(rows),
-          _ => None,
-        }
+        assert!(form.saving.is_none() && form.writing.is_none());
+        form.saved_rows()
       })
     };
     let (room, processes) = (ArchiveExportKind::Ambient, ArchiveExportKind::Process);
@@ -235,6 +272,32 @@ mod tests {
     let year = save(processes, Period::Year, file, cx).unwrap();
     assert!(year > SPREADSHEET_ROWS);
     assert_eq!(save(processes, Period::Year, None, cx), None);
+  }
+
+  #[gpui::test]
+  fn a_file_that_was_complete_when_cancelled_is_named(cx: &mut TestAppContext) {
+    let runtime = launch(Settings::in_memory(), None, false, cx);
+    let form = cx.update(ExportForm::shared);
+    let mut cancelled = |is_complete| {
+      form.update(cx, |form, cx| form.save(ArchiveExportKind::Hardware, cx));
+      cx.simulate_new_path_selection(|_| Some("chosen.csv".into()));
+      cx.run_until_parked();
+      if is_complete {
+        runtime.block_on(async {
+          while !form.read_with(cx, |form, _| form.is_written()) {
+            tokio::task::yield_now().await;
+          }
+        });
+      }
+      form.update(cx, |form, _| form.cancel());
+      settle(&runtime, cx);
+      form.read_with(cx, |form, _| {
+        assert!(form.saving.is_none() && form.writing.is_none());
+        form.outcome.is_some()
+      })
+    };
+    assert!(!cancelled(false));
+    assert!(cancelled(true));
   }
 
   #[test]

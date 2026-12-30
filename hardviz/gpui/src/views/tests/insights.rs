@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
-use crate::i18n::Text;
+use crate::{i18n::Text, views::insights::export::ExportForm};
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -274,6 +274,11 @@ fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
   assert!(app.get("Button", "Fans…").is_enabled());
   let nodes = app.nodes();
   assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
+  // Five processes a minute, of the period on screen.
+  let rows = app
+    .window
+    .update(|_, cx| ExportForm::shared(cx).read(cx).saved_rows());
+  assert_eq!(rows, Some(24 * 60 * 5));
 }
 
 #[gpui::test]

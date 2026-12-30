@@ -58,7 +58,7 @@ use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
-  task::{JoinError, JoinHandle},
+  task::{AbortHandle, JoinError, JoinHandle},
 };
 
 use crate::{
@@ -98,6 +98,12 @@ impl<T> Fetch<T> {
   fn stop_when_dropped(mut self) -> Self {
     self.stops_when_dropped = true;
     self
+  }
+
+  /// To stop it and still learn whether it had finished: [`Self::settle`] then
+  /// returns either what came of it or an error.
+  pub fn abort_handle(&self) -> AbortHandle {
+    self.task.abort_handle()
   }
 
   pub async fn settle(mut self) -> Result<T, String> {

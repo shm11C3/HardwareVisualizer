@@ -6,7 +6,7 @@ mod apps;
 mod chart_card;
 mod cooling;
 mod drives;
-mod export;
+pub(super) mod export;
 mod hardware_change;
 mod help;
 mod history;
