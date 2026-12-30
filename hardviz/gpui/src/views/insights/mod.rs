@@ -6,6 +6,7 @@ mod apps;
 mod chart_card;
 mod cooling;
 mod hardware_change;
+mod help;
 mod history;
 mod range_form;
 mod timeline;
@@ -203,16 +204,24 @@ impl Render for Insights {
           .items_center()
           .justify_between()
           .child(screen_title(Icon::ChartLine, Text::Insights, cx))
-          .child(segmented(
-            "insights-tab",
-            labels,
-            selected,
-            cx.listener(|this, index: &usize, _, cx| {
-              if let Some(tab) = Tab::ALL.get(*index) {
-                this.open(*tab, cx);
-              }
-            }),
-          )),
+          .child(
+            div()
+              .flex()
+              .flex_wrap()
+              .gap_2()
+              .items_center()
+              .child(segmented(
+                "insights-tab",
+                labels,
+                selected,
+                cx.listener(|this, index: &usize, _, cx| {
+                  if let Some(tab) = Tab::ALL.get(*index) {
+                    this.open(*tab, cx);
+                  }
+                }),
+              ))
+              .child(help::button(self.tab, cx)),
+          ),
       )
       .child(tab)
       .overflow_y_scrollbar()
