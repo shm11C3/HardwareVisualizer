@@ -82,6 +82,7 @@ fn a_column_sorts_and_a_search_leaves_only_what_matches(cx: &mut TestAppContext)
   }
   app.type_text("x");
   assert_eq!(app.names("Row").len(), 0);
+  app.get("Label", "No matching process.");
 }
 
 /// A small window beside other work has room for the readings only.
