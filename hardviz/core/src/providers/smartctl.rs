@@ -1,5 +1,10 @@
 use crate::log_warn;
 use crate::models::hardware::{SmartAttribute, SmartDiskInfo, SmartHealthStatus};
+#[cfg(not(target_os = "windows"))]
+use crate::models::{
+  ExternalComponentGuidanceCandidate, SmartInfoCollectionOutcome, UnreadDrive,
+  external_component_guidance::all_storage_health_signal_names,
+};
 #[cfg(target_os = "windows")]
 use crate::platform::windows::{
   process_elevation::is_process_elevated, protected_path::protected_file_path,
@@ -26,68 +31,137 @@ impl SmartctlDevice {
 }
 
 pub fn scan_devices() -> Result<Vec<SmartctlDevice>, String> {
-  scan_devices_with(&run_smartctl)
+  scan_devices_with(&run_smartctl).map(|(devices, _)| devices)
 }
 
+/// With whether smartctl reported an error beside the devices it found.
 fn scan_devices_with(
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
-) -> Result<Vec<SmartctlDevice>, String> {
+) -> Result<(Vec<SmartctlDevice>, bool), String> {
   let output = run_smartctl(&["--scan-open", "-j"])?;
-  parse_scan_output(&output)
+  Ok((parse_scan_output(&output)?, !output.status.success()))
 }
 
+/// What smartctl answered.
+#[derive(Debug)]
+pub(crate) struct SmartctlReading {
+  /// Never empty.
+  pub(crate) disks: Vec<SmartDiskInfo>,
+  /// The devices it could not read, each with the error. Windows finds out by
+  /// itself which drives are unread.
+  #[cfg_attr(target_os = "windows", allow(dead_code))]
+  pub(crate) failures: Vec<(String, String)>,
+  /// A disk may be in neither list: only a scan without an error finds them all.
+  #[cfg_attr(target_os = "windows", allow(dead_code))]
+  pub(crate) is_partial: bool,
+}
+
+#[cfg(not(target_os = "windows"))]
+impl SmartctlReading {
+  pub(crate) fn into_outcome(self) -> SmartInfoCollectionOutcome {
+    let guidance = (!self.failures.is_empty()).then(|| {
+      ExternalComponentGuidanceCandidate::smartctl_storage_health(
+        all_storage_health_signal_names(),
+        u32::try_from(self.failures.len()).ok(),
+        joined(&self.failures),
+      )
+    });
+    SmartInfoCollectionOutcome {
+      disks: Ok(self.disks),
+      guidance_candidates: guidance.into_iter().collect(),
+      unread_drives: self
+        .failures
+        .into_iter()
+        .map(|(name, _)| UnreadDrive::named(name))
+        .collect(),
+      is_partial: self.is_partial,
+    }
+  }
+}
+
+/// What a check found out when no disk in `devices` could be read.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn failed_outcome(
+  detail: String,
+  devices: Vec<SmartctlDevice>,
+) -> SmartInfoCollectionOutcome {
+  SmartInfoCollectionOutcome {
+    disks: Err(detail.clone()),
+    guidance_candidates: vec![
+      ExternalComponentGuidanceCandidate::smartctl_storage_health(
+        all_storage_health_signal_names(),
+        None,
+        detail,
+      ),
+    ],
+    unread_drives: devices
+      .into_iter()
+      .map(|device| UnreadDrive::named(device.name))
+      .collect(),
+    is_partial: true,
+  }
+}
+
+#[cfg(target_os = "windows")]
 pub fn collect_smart_info_from_scan() -> Result<Vec<SmartDiskInfo>, String> {
-  collect_smart_info_from_scan_with(&run_smartctl)
+  collect_smart_info_from_scan_with(&run_smartctl).map(|reading| reading.disks)
 }
 
-/// [`collect_smart_info_from_scan`] with `run_smartctl` standing for the
+/// Reads the disks that a scan finds, with `run_smartctl` standing for the
 /// `smartctl <args>` command.
 pub(crate) fn collect_smart_info_from_scan_with(
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
-) -> Result<Vec<SmartDiskInfo>, String> {
-  let devices = scan_devices_with(run_smartctl)?;
-  collect_smart_info_from_devices_with(&devices, run_smartctl)
+) -> Result<SmartctlReading, String> {
+  let (devices, is_partial) = scan_devices_with(run_smartctl)?;
+  let reading = collect_smart_info_from_devices_with(&devices, run_smartctl)?;
+  Ok(SmartctlReading {
+    is_partial,
+    ..reading
+  })
 }
 
-pub fn collect_smart_info_from_devices(
-  devices: &[SmartctlDevice],
-) -> Result<Vec<SmartDiskInfo>, String> {
-  collect_smart_info_from_devices_with(devices, &run_smartctl)
-}
-
-/// [`collect_smart_info_from_devices`] with `run_smartctl` standing for the
-/// `smartctl <args>` command.
+/// The same for the disks in `devices`.
 pub(crate) fn collect_smart_info_from_devices_with(
   devices: &[SmartctlDevice],
   run_smartctl: &impl Fn(&[&str]) -> Result<Output, String>,
-) -> Result<Vec<SmartDiskInfo>, String> {
+) -> Result<SmartctlReading, String> {
   let mut disks = Vec::new();
-  let mut errors = Vec::new();
+  let mut failures = Vec::new();
 
   for device in devices {
     match read_device_smart_info(device, run_smartctl) {
       Ok(info) => disks.push(info),
-      Err(e) => errors.push(format!("{}: {e}", device.name)),
+      Err(e) => failures.push((device.name.clone(), e)),
     }
   }
 
   if disks.is_empty() {
-    let detail = if errors.is_empty() {
+    let detail = if failures.is_empty() {
       "no devices found".to_string()
     } else {
-      errors.join("; ")
+      joined(&failures)
     };
-    Err(format!("Failed to collect SMART info: {detail}"))
-  } else {
-    if !errors.is_empty() {
-      log_warn!(
-        "Some SMART devices failed to collect",
-        "providers::smartctl::collect_smart_info_from_devices",
-        Some(errors.join("; "))
-      );
-    }
-    Ok(disks)
+    return Err(format!("Failed to collect SMART info: {detail}"));
   }
+  if !failures.is_empty() {
+    log_warn!(
+      "Some SMART devices failed to collect",
+      "providers::smartctl::collect_smart_info_from_devices",
+      Some(joined(&failures))
+    );
+  }
+  Ok(SmartctlReading {
+    disks,
+    failures,
+    is_partial: true,
+  })
+}
+
+fn joined(failures: &[(String, String)]) -> String {
+  let failures = failures
+    .iter()
+    .map(|(name, error)| format!("{name}: {error}"));
+  failures.collect::<Vec<_>>().join("; ")
 }
 
 pub fn parse_smartctl_json(raw: &str) -> Result<SmartDiskInfo, String> {
@@ -202,12 +276,42 @@ fn read_device_smart_info(
     return Err(command_error(&output));
   }
 
-  parse_smartctl_json(&stdout).map_err(|parse_err| {
+  let value: Value = serde_json::from_str(&stdout).map_err(|parse_err| {
+    let parse_err = format!("Failed to parse smartctl JSON: {parse_err}");
     if output.status.success() {
       parse_err
     } else {
       format!("{parse_err}; {}", command_error(&output))
     }
+  })?;
+  if let Some(error) = unread_error(&value) {
+    return Err(error);
+  }
+  parse_smartctl_value(&value)
+}
+
+/// Why smartctl did not get to read the device, in its own words. It answers with
+/// JSON then too, but without any fact about the device. The higher bits of the
+/// exit status tell about the health of a device that was read.
+fn unread_error(value: &Value) -> Option<String> {
+  const COMMAND_LINE_NOT_PARSED: u64 = 1 << 0;
+  const DEVICE_NOT_OPENED: u64 = 1 << 1;
+
+  let answer = value.get("smartctl")?;
+  let status = answer.get("exit_status")?.as_u64()?;
+  if status & (COMMAND_LINE_NOT_PARSED | DEVICE_NOT_OPENED) == 0 {
+    return None;
+  }
+  let messages = answer.get("messages").and_then(Value::as_array);
+  let messages = messages
+    .into_iter()
+    .flatten()
+    .filter_map(|message| message.get("string")?.as_str())
+    .collect::<Vec<_>>();
+  Some(if messages.is_empty() {
+    format!("smartctl could not read the device (exit status {status})")
+  } else {
+    messages.join("; ")
   })
 }
 
@@ -604,6 +708,33 @@ mod tests {
 
     assert!(err.contains("Failed to parse smartctl scan JSON"));
     assert!(err.contains("smartctl permission denied"));
+  }
+
+  #[test]
+  fn only_the_two_lowest_exit_bits_mean_that_a_device_was_not_read() {
+    let error =
+      |smartctl: Value| unread_error(&serde_json::json!({ "smartctl": smartctl }));
+    let open_failed = "Smartctl open device: /dev/sda failed: Permission denied";
+
+    assert_eq!(
+      error(serde_json::json!({
+        "exit_status": 2,
+        "messages": [{ "string": open_failed, "severity": "error" }],
+      })),
+      Some(open_failed.to_string())
+    );
+    assert_eq!(
+      error(serde_json::json!({ "exit_status": 1 })),
+      Some("smartctl could not read the device (exit status 1)".to_string())
+    );
+    // A failing disk (bit 3) with old errors in its log (bit 6) was read.
+    assert_eq!(
+      error(serde_json::json!({ "exit_status": 0b100_1000 })),
+      None
+    );
+    assert_eq!(error(serde_json::json!({ "exit_status": 4 })), None);
+    assert_eq!(error(serde_json::json!({ "exit_status": 0 })), None);
+    assert_eq!(error(serde_json::json!({})), None);
   }
 
   #[test]
