@@ -454,17 +454,22 @@ pub(crate) fn exchange(
     }
     return Err(worker("replace the database")(error));
   }
+  sync_restored(live);
+  Ok(previous)
+}
+
+/// A failure is only logged: the restore is done, both files are complete, and the
+/// caller has to learn where the old history is.
+fn sync_restored(live: &Path) {
   if let Some(folder) = live.parent()
     && let Err(error) = sync_directory(folder)
   {
-    // The exchange itself is done, and both files are complete.
     log_warn!(
       "could not sync the folder after a restore",
-      "native_database::backup::exchange",
+      "native_database::backup::sync_restored",
       Some(error.to_string())
     );
   }
-  Ok(previous)
 }
 
 /// Whether the next start would open this history, or version 1.x would. It does what
@@ -578,6 +583,8 @@ pub(crate) fn restore_unopenable(
   let staged = stage(backup, live, &origin)?;
   let previous = move_aside(paths, at)?;
   fs::rename(&staged.path, live)?;
+  // The marker's own sync does not run when writing it fails.
+  sync_restored(live);
   if let Err(error) = repair_authority_marker(paths) {
     // The restore is done, and the caller has to learn where the old files are.
     log_warn!(
