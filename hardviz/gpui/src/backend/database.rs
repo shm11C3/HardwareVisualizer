@@ -386,6 +386,10 @@ pub async fn cooling() -> Result<Cooling, String> {
   let verdict = hardviz_persistence::cooling_verdict::load_cooling_verdict()
     .await
     .map_err(|e| e.to_string())?;
+  let bands =
+    hardviz_persistence::cooling_band_comparison::load_cooling_band_comparison()
+      .await
+      .map_err(|e| e.to_string())?;
   let summaries = hardviz_persistence::cooling_trend::load_cooling_trend(COOLING_DAYS)
     .await
     .map_err(|e| e.to_string())?;
@@ -400,6 +404,7 @@ pub async fn cooling() -> Result<Cooling, String> {
   };
   Ok(Cooling {
     verdict,
+    bands,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
   })

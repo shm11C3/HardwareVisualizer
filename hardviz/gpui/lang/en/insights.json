@@ -105,5 +105,12 @@
   "powerUnsupported": "This PC does not report CPU power.",
   "powerNotRecorded": "CPU power was not recorded in this period.",
   "fansUnsupported": "This PC does not report fan speeds.",
-  "fansNotRecorded": "Fan speeds were not recorded in this period."
+  "fansNotRecorded": "Fan speeds were not recorded in this period.",
+  "loadComparison": "Compared with the baseline at the same load",
+  "loadTooFewRecords": "Not enough records to compare",
+  "loadRecentMissing": "Recently: {{minutes}} min more needed",
+  "loadBaselineMissing": "Baseline: {{minutes}} of {{required}} min",
+  "loadRecorded": "Recorded: {{baseline}} in the baseline, {{recent}} recently",
+  "comparisonRoomSensor": "Room sensor: {{name}}",
+  "difference": "Difference"
 }

@@ -101,5 +101,12 @@
   "powerUnsupported": "この PC では CPU の電力を取得できません。",
   "powerNotRecorded": "この期間の CPU の電力は記録されていません。",
   "fansUnsupported": "この PC ではファン回転数を取得できません。",
-  "fansNotRecorded": "この期間のファン回転数は記録されていません。"
+  "fansNotRecorded": "この期間のファン回転数は記録されていません。",
+  "loadComparison": "同じ負荷でのベースラインとの比較",
+  "loadTooFewRecords": "記録が足りないため比較できません",
+  "loadRecentMissing": "直近: あと {{minutes}} 分必要",
+  "loadBaselineMissing": "ベースライン: {{required}} 分中 {{minutes}} 分",
+  "loadRecorded": "記録: ベースライン {{baseline}}、直近 {{recent}}",
+  "comparisonRoomSensor": "室温センサー: {{name}}",
+  "difference": "差"
 }
