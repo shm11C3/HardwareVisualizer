@@ -86,5 +86,5 @@ or implemented at the boundary; follow ADR 0009.
   synthetic fixture is allowed; it says it is synthetic and names the
   specification or published source it follows. Lesson:
   [LRN-20261211](../../docs/agents/lessons/test-linux-providers-through-their-real-entry.md).
-- To find Core logic a change leaves untested, run cargo-mutants on the diff as
-  described in `docs/development/mutation-testing.md`.
+- To find Core or GPUI logic a change leaves untested, run cargo-mutants on the
+  diff as described in `docs/development/mutation-testing.md`.
