@@ -102,6 +102,10 @@ fn open(icon: Rect, cx: &mut App) {
           cx.set_global(State::Closed);
           true
         });
+        // Also runs once now. The main window may not be there to follow the system.
+        window
+          .observe_window_appearance(|_, cx| crate::theme::apply(cx))
+          .detach();
         flyout.read(cx).focus.clone().focus(window, cx);
         cx.new(|cx| Root::new(flyout, window, cx))
       })
