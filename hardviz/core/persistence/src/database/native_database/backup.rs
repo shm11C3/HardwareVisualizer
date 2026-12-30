@@ -70,13 +70,14 @@ impl StagedRestore {
 ///
 /// This holds the read lane, so writes continue and the screens wait. The spill
 /// directory is the one place the instance may still write to
-/// ([`super::configure_spill`]).
+/// ([`super::configure_spill`]). Dropping the future stops the copy.
 pub(crate) async fn snapshot(
   database: &NativeDatabase,
   label: BackupLabel,
 ) -> Result<Snapshot, NativeDatabaseError> {
+  let cancellation = CancelOnDrop(NativeCancellation::new());
   database
-    .request_read(NativeCancellation::new(), move |context| {
+    .request_read(cancellation.0.clone(), move |context| {
       let connection = context.connection();
       let spill: String = connection
         .query_row("SELECT current_setting('temp_directory')", [], |row| {
@@ -102,6 +103,15 @@ pub(crate) async fn snapshot(
       })
     })
     .await
+}
+
+/// Does nothing once the request has finished.
+struct CancelOnDrop(NativeCancellation);
+
+impl Drop for CancelOnDrop {
+  fn drop(&mut self) {
+    self.0.cancel();
+  }
 }
 
 fn copy_into(

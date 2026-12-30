@@ -192,6 +192,16 @@ async fn a_backup_brings_the_history_back() {
   };
   assert_eq!(read_backup(&backup).await.unwrap(), expected);
 
+  // --- A backup that is given up leaves the database free for the next one. ---
+  let given_up = elsewhere.path().join("given-up.hvbackup");
+  tokio::select! {
+    biased;
+    _ = create_backup(label("2026-12-03T00:00:00Z"), &given_up) => {}
+    () = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
+  }
+  assert!(!given_up.exists());
+  back_up("2026-12-03T00:00:00Z", &backup).await;
+
   // --- A restore replaces the history and keeps the replaced one. ---
   record("later", second + Duration::days(1)).await;
   let restored = restore(&backup, "2026-12-04T00:00:00Z").await;
