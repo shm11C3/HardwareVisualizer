@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement;
 use history::HistoryView;
+use serde::{Deserialize, Serialize};
 
 use crate::{
   history::Range,
@@ -24,11 +25,15 @@ use crate::{
     icon::Icon,
     parts::{screen_title, segmented},
   },
-  view_state,
+  view_state::ViewState,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+/// Saved under the names 1.x uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tab {
+  #[default]
+  #[serde(rename = "main")]
   History,
   Cooling,
 }
@@ -53,10 +58,8 @@ pub struct Insights {
 
 impl Insights {
   pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-    cx.on_release(|this, cx| view_state::leave(this.tab, cx))
-      .detach();
     Self {
-      tab: view_state::left(cx).unwrap_or(Tab::History),
+      tab: ViewState::get(cx).insights_tab,
       is_visible: false,
       history: cx.new(|cx| HistoryView::new(live, window, cx)),
       cooling: cx.new(CoolingView::new),
@@ -73,6 +76,7 @@ impl Insights {
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
     if self.tab != tab {
       self.tab = tab;
+      ViewState::update(cx, |state| state.insights_tab = tab);
       self.sync_visibility(cx);
       cx.notify();
     }

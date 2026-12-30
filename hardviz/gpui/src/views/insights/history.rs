@@ -32,7 +32,7 @@ use crate::{
       skeleton,
     },
   },
-  view_state,
+  view_state::{self, ViewState},
   views::process_table::{Kind, ProcessTable, Row},
 };
 
@@ -91,10 +91,13 @@ impl HistoryView {
       view_state::leave(choice, cx);
     })
     .detach();
-    let choice = view_state::left(cx).unwrap_or(Choice {
-      period: Period::Hour,
-      selection: Selection::Latest(Period::Hour),
-      gpu: None,
+    let choice = view_state::left(cx).unwrap_or_else(|| {
+      let period = ViewState::get(cx).history_period;
+      Choice {
+        period,
+        selection: Selection::Latest(period),
+        gpu: None,
+      }
     });
     Self {
       live,
@@ -265,6 +268,7 @@ impl HistoryView {
         cx.listener(|this, index: &usize, _, cx| {
           if let Some(period) = Period::ALL.get(*index) {
             this.period = *period;
+            ViewState::update(cx, |state| state.history_period = *period);
             this.select(Selection::Latest(*period), cx);
           }
         }),
@@ -332,9 +336,10 @@ impl HistoryView {
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
+    let now = Utc::now();
+    let oldest = now - self.selection.resolve(now).start;
     if let Some(retention) = Settings::get(cx).values().retention()
-      && self.selection == Selection::Latest(self.period)
-      && self.period.days() > i64::from(retention)
+      && oldest.num_days() > i64::from(retention)
     {
       parts.push(note(message::history_deleted(cx, retention), cx).into_any_element());
     }

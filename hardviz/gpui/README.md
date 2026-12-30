@@ -58,9 +58,9 @@ way to start again. The app starts that process with `--crashed <reason>`.
 
 `RUST_LOG` changes what is logged. `--demo` logs to the terminal only.
 
-`settings.json` and `store.json` (the open screen, the side menu, the chosen GPU) have the format of
-1.x. The app reads the values it has a use for, and writes only the ones that change. The window's
-position is not taken over from 1.x yet.
+`settings.json` and `store.json` (the open screen, the Insights tab, the side menu, the chosen GPU) have
+the format of 1.x. The app reads the values it has a use for, and writes only the ones that change. The
+window's position is not taken over from 1.x yet.
 
 ## Closing and the tray
 
