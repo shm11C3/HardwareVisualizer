@@ -3,13 +3,16 @@
 
 mod backdrop;
 
-use std::{rc::Rc, sync::Arc};
+use std::{
+  rc::Rc,
+  sync::{Arc, OnceLock},
+};
 
 use gpui::{
-  App, Global, Hsla, IntoElement, ObjectFit, RenderImage, Styled, StyledImage,
-  WindowAppearance, img, rgba,
+  App, Global, Hsla, IntoElement, ObjectFit, RenderImage, SharedString, Styled,
+  StyledImage, WindowAppearance, img, rgba,
 };
-use gpui_component::{Theme, ThemeMode, ThemeSet};
+use gpui_component::{ActiveTheme, Theme, ThemeMode, ThemeSet};
 use serde_json::json;
 
 use self::backdrop::{Gradient, Layer};
@@ -287,6 +290,10 @@ pub mod metric {
   pub const GPU: u32 = 0xffce56ff;
   pub const TEMPERATURE: u32 = 0xfec039ff;
   pub const GPU_MEMORY: u32 = 0x5797ffff;
+  /// The neural engine of Apple Silicon.
+  pub const ANE: u32 = 0xa855f7ff;
+  /// Everything on the CPU package together.
+  pub const PACKAGE: u32 = 0xf59e0bff;
   pub const MOTHERBOARD: u32 = 0x54b66eff;
   pub const PLATFORM: u32 = 0x9aaedcff;
   pub const NETWORK: u32 = 0x00bcffff;
@@ -388,6 +395,16 @@ fn resolve(choice: ThemeChoice, os: WindowAppearance) -> &'static Tokens {
   }
 }
 
+static NUMERIC_FONT: OnceLock<SharedString> = OnceLock::new();
+
+/// A font of this system whose digits are equally wide, so that numbers keep
+/// their place from one update to the next.
+pub fn numeric_font() -> SharedString {
+  let found = NUMERIC_FONT.get().cloned();
+  // GPUI's own name for a font that every system has.
+  found.unwrap_or_else(|| ".SystemUIFont".into())
+}
+
 /// Apply the chosen theme to the app's own palette and to gpui-component.
 pub fn apply(cx: &mut App) {
   let tokens = resolve(Settings::get(cx).values().theme, cx.window_appearance());
@@ -412,6 +429,10 @@ pub fn apply(cx: &mut App) {
     }
   });
   Theme::change(mode, None, cx);
+  // The theme looks for an installed font once this update is done.
+  cx.defer(|cx| {
+    let _ = NUMERIC_FONT.set(cx.theme().mono_font_family.clone());
+  });
   cx.refresh_windows();
 }
 

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   document::{self, or_default},
-  views::shell::Screen,
+  history::Period,
+  views::{insights::Tab, sensors::Group, shell::Screen},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +21,17 @@ pub struct ViewState {
   /// Core's id of the GPU the live screen shows.
   #[serde(rename = "selectedGpuId", deserialize_with = "or_default")]
   pub selected_gpu: Option<String>,
+  /// 1.x also has tabs this app shows as part of History.
+  #[serde(rename = "insightDisplayTarget", deserialize_with = "or_default")]
+  pub insights_tab: Tab,
+  /// 1.x has a period of its own for each chart instead.
+  #[serde(rename = "insightHistoryPeriod", deserialize_with = "or_default")]
+  pub history_period: Period,
+  /// Shows the load of each logical processor over the last minute.
+  #[serde(rename = "perCoreGraphs", deserialize_with = "or_default")]
+  pub core_graphs: bool,
+  #[serde(rename = "foldedSensorGroups", deserialize_with = "or_default")]
+  pub folded_sensors: Vec<Group>,
   /// 1.x keeps this in physical pixels in a file of its own.
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
@@ -137,5 +149,19 @@ mod tests {
     let state: ViewState =
       serde_json::from_value(json!({ "display": "dashboard" })).unwrap();
     assert_eq!(state, ViewState::default());
+  }
+
+  #[test]
+  fn the_insights_tab_of_1_x_is_opened_or_history() {
+    let tab = |name: &str| {
+      let saved = json!({ "insightDisplayTarget": name });
+      serde_json::from_value::<ViewState>(saved)
+        .unwrap()
+        .insights_tab
+    };
+    assert_eq!(tab("cooling"), Tab::Cooling);
+    assert_eq!(tab("main"), Tab::History);
+    // A GPU has a tab of its own in 1.x, saved under the name of the GPU.
+    assert_eq!(tab("NVIDIA GeForce RTX 5080"), Tab::History);
   }
 }

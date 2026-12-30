@@ -1,31 +1,43 @@
 //! Which stretch of recorded history is on screen, and the data for it.
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
 
 /// The archive writes one row per minute, so nothing is finer than that.
 const MINUTE_MS: i64 = 60_000;
 /// Buckets aimed for when the user picks an arbitrary period.
 const TARGET_BUCKETS: i64 = 120;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Saved as its length in minutes, as 1.x does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "i64", try_from = "i64")]
 pub enum Period {
+  TenMinutes,
+  HalfHour,
+  #[default]
   Hour,
   ThreeHours,
+  SixHours,
   HalfDay,
   Day,
   Week,
+  TwoWeeks,
   Month,
   Quarter,
   Year,
 }
 
 impl Period {
-  pub const ALL: [Self; 8] = [
+  pub const ALL: [Self; 12] = [
+    Self::TenMinutes,
+    Self::HalfHour,
     Self::Hour,
     Self::ThreeHours,
+    Self::SixHours,
     Self::HalfDay,
     Self::Day,
     Self::Week,
+    Self::TwoWeeks,
     Self::Month,
     Self::Quarter,
     Self::Year,
@@ -34,11 +46,15 @@ impl Period {
   /// Length and bucket width in minutes.
   fn minutes(self) -> (i64, i64) {
     match self {
+      Self::TenMinutes => (10, 1),
+      Self::HalfHour => (30, 1),
       Self::Hour => (60, 1),
       Self::ThreeHours => (180, 1),
+      Self::SixHours => (360, 2),
       Self::HalfDay => (720, 5),
       Self::Day => (1_440, 10),
       Self::Week => (10_080, 60),
+      Self::TwoWeeks => (20_160, 180),
       Self::Month => (43_200, 360),
       Self::Quarter => (129_600, 720),
       Self::Year => (525_600, 2_880),
@@ -49,10 +65,6 @@ impl Period {
     Duration::minutes(self.minutes().0)
   }
 
-  pub fn days(self) -> i64 {
-    self.length().num_days()
-  }
-
   /// How often the latest period is read again.
   pub fn refresh(self) -> std::time::Duration {
     std::time::Duration::from_secs((self.minutes().1 * 60).clamp(60, 300) as u64)
@@ -60,15 +72,36 @@ impl Period {
 
   pub fn label(self) -> &'static str {
     match self {
+      Self::TenMinutes => "10m",
+      Self::HalfHour => "30m",
       Self::Hour => "1h",
       Self::ThreeHours => "3h",
+      Self::SixHours => "6h",
       Self::HalfDay => "12h",
       Self::Day => "24h",
       Self::Week => "7d",
+      Self::TwoWeeks => "14d",
       Self::Month => "30d",
       Self::Quarter => "90d",
       Self::Year => "1y",
     }
+  }
+}
+
+impl From<Period> for i64 {
+  fn from(period: Period) -> Self {
+    period.minutes().0
+  }
+}
+
+impl TryFrom<i64> for Period {
+  type Error = String;
+
+  fn try_from(minutes: i64) -> Result<Self, Self::Error> {
+    Self::ALL
+      .into_iter()
+      .find(|period| period.minutes().0 == minutes)
+      .ok_or_else(|| format!("no period has {minutes} minutes"))
   }
 }
 
@@ -169,9 +202,13 @@ impl Range {
       return None;
     }
     let start = from.min(to);
-    let end = from.max(to) + self.bucket_ms;
     // Below ten rows a chart says nothing the tooltip did not.
-    let end = end.max(start + 10 * MINUTE_MS);
+    let shortest = 10 * MINUTE_MS;
+    // The last bucket can reach past now, where nothing is recorded.
+    let end = (from.max(to) + self.bucket_ms)
+      .max(start + shortest)
+      .min(self.end.timestamp_millis());
+    let start = start.min(end - shortest);
     Some(Selection::Fixed {
       start: Utc.timestamp_millis_opt(start).single()?,
       end: Utc.timestamp_millis_opt(end).single()?,
@@ -253,7 +290,7 @@ mod tests {
   fn every_period_stays_readable_and_within_the_archive_limit() {
     for period in Period::ALL {
       let buckets = Selection::Latest(period).resolve(at(0)).buckets().len();
-      assert!((60..=200).contains(&buckets), "{period:?}: {buckets}");
+      assert!((10..=200).contains(&buckets), "{period:?}: {buckets}");
     }
   }
 
@@ -288,6 +325,31 @@ mod tests {
       .resolve(at(0));
     assert_eq!(zoomed.end - zoomed.start, Duration::minutes(10));
     assert_eq!(zoomed.bucket_ms, MINUTE_MS);
+  }
+
+  #[test]
+  fn a_zoom_at_the_newest_end_does_not_reach_into_the_future() {
+    let newest = |period, buckets| {
+      let range = Selection::Latest(period).resolve(at(0));
+      let last = range.buckets().len() - 1;
+      let from = range.bucket_start(last - buckets);
+      let zoomed = range.zoom(from, range.bucket_start(last)).unwrap();
+      zoomed.resolve(at(0))
+    };
+    assert_eq!(newest(Period::Year, 3).end, at(0));
+    // One that is too short grows into the past.
+    let shortest = newest(Period::Hour, 1);
+    assert_eq!((shortest.start, shortest.end), (at(-10), at(0)));
+  }
+
+  #[test]
+  fn a_period_is_saved_in_minutes() {
+    for period in Period::ALL {
+      let saved = serde_json::to_value(period).unwrap();
+      assert_eq!(saved, period.length().num_minutes());
+      assert_eq!(serde_json::from_value::<Period>(saved).unwrap(), period);
+    }
+    assert!(serde_json::from_value::<Period>(61.into()).is_err());
   }
 
   #[test]

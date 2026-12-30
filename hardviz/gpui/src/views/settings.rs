@@ -1,12 +1,14 @@
 //! The settings that change something the app shows or records.
 
+mod about;
+mod license;
 mod old_copy;
 mod retention;
 mod room_sensor;
 
 use gpui::{
-  Anchor, App, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
-  ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, App, Context, DismissEvent, Div, DragMoveEvent, Entity, FontWeight,
+  IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, Sizable,
@@ -17,6 +19,7 @@ use gpui_component::{
   switch::Switch,
 };
 
+use license::LicensePage;
 use old_copy::OldCopySetting;
 use retention::{Kept, Retention};
 use room_sensor::RoomSensor;
@@ -24,8 +27,9 @@ use room_sensor::RoomSensor;
 use crate::{
   autostart,
   backend::Backend,
+  burn_in::Strength,
   i18n::{Language, Text, message, t},
-  settings::{Settings, TemperatureUnit, ThemeChoice},
+  settings::{Settings, TemperatureUnit, ThemeChoice, Values},
   theme::Palette,
   tray::{
     self,
@@ -56,6 +60,8 @@ pub struct SettingsView {
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
   old_copy: Entity<OldCopySetting>,
+  /// Shown in place of the settings.
+  license: Option<Entity<LicensePage>>,
   is_visible: bool,
 }
 
@@ -84,6 +90,7 @@ impl SettingsView {
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
       old_copy: cx.new(|_| OldCopySetting::new()),
+      license: None,
       is_visible: false,
     };
     view.read_autostart(cx);
@@ -101,6 +108,23 @@ impl SettingsView {
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));
     }
+  }
+
+  /// Settings opens on its own page again, but only after another screen was
+  /// shown. A window that was hidden comes back as it was.
+  pub fn leave(&mut self) {
+    self.license = None;
+  }
+
+  fn show_license(&mut self, cx: &mut Context<Self>) {
+    let page = cx.new(LicensePage::new);
+    cx.subscribe(&page, |view, _, _: &DismissEvent, cx| {
+      view.license = None;
+      cx.notify();
+    })
+    .detach();
+    self.license = Some(page);
+    cx.notify();
   }
 
   /// A demo leaves the system alone.
@@ -314,6 +338,40 @@ fn section(title: Text, cx: &App) -> Div {
   )
 }
 
+fn burn_in_rows(values: &Values, cx: &App) -> Div {
+  let strength = segmented(
+    "burn-in-strength",
+    Strength::ALL.map(|strength| t(cx, strength.label()).into()),
+    position(&Strength::ALL, &values.burn_in_shift_preset),
+    |index, _, cx| {
+      if let Some(strength) = Strength::ALL.get(*index) {
+        Settings::update(cx, |values| values.burn_in_shift_preset = *strength);
+      }
+    },
+  );
+  let idle_only = Switch::new("burn-in-idle-only")
+    .accessibility_label(t(cx, Text::BurnInIdleOnly))
+    .checked(values.burn_in_shift_idle_only)
+    .on_click(|enabled, _, cx| {
+      let enabled = *enabled;
+      Settings::update(cx, |values| values.burn_in_shift_idle_only = enabled);
+    });
+  div()
+    .pl_6()
+    .child(row(
+      Text::BurnInStrength,
+      Some(Text::BurnInStrengthHint),
+      strength,
+      cx,
+    ))
+    .child(row(
+      Text::BurnInIdleOnly,
+      Some(Text::BurnInIdleOnlyHint),
+      idle_only,
+      cx,
+    ))
+}
+
 fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> Div {
   explained_row(label, hint.map(|hint| t(cx, hint).into()), control, cx)
 }
@@ -370,6 +428,9 @@ impl Render for Dragged {
 
 impl Render for SettingsView {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if let Some(license) = &self.license {
+      return license.clone().into_any_element();
+    }
     let settings = Settings::get(cx);
     let values = settings.values().clone();
     let problem = settings.problem;
@@ -464,6 +525,15 @@ impl Render for SettingsView {
         Settings::update(cx, |values| values.tray_widget.enabled = enabled);
       });
 
+    let burn_in = Switch::new("burn-in")
+      .accessibility_label(t(cx, Text::BurnIn))
+      .checked(values.burn_in_shift)
+      .on_click(|enabled, _, cx| {
+        let enabled = *enabled;
+        Settings::update(cx, |values| values.burn_in_shift = enabled);
+      });
+    let burn_in_rows = values.burn_in_shift.then(|| burn_in_rows(&values, cx));
+
     let record = Switch::new("record-history")
       .accessibility_label(t(cx, Text::RecordHistory))
       .checked(values.core.hardware_archive.enabled)
@@ -495,6 +565,8 @@ impl Render for SettingsView {
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::ColorMode, None, theme, cx))
           .child(row(Text::TemperatureUnit, None, unit, cx))
+          .child(row(Text::BurnIn, Some(Text::BurnInHint), burn_in, cx))
+          .children(burn_in_rows)
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
           .children(autostart_problem)
           .children(self.elevation_row(cx))
@@ -527,17 +599,14 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::About, cx)
-          .child(note(t(cx, Text::AboutUnfinished), cx).py_2())
-          .child(note(
-            format!(
-              "{}: {}  ·  GPL-3.0-or-later",
-              t(cx, Text::Version),
-              env!("CARGO_PKG_VERSION")
-            ),
+          .child(about::facts(cx))
+          .child(about::links(
+            cx.listener(|view, _, _, cx| view.show_license(cx)),
             cx,
           )),
       )
       .overflow_y_scrollbar()
+      .into_any_element()
   }
 }
 

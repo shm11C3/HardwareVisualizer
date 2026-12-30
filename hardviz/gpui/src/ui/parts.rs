@@ -2,7 +2,8 @@
 
 use gpui::{
   AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-  ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+  ParentElement, SharedString, Stateful, Styled, Window, accesskit::Action, div,
+  prelude::*, px,
 };
 use gpui_component::{
   button::Button,
@@ -14,7 +15,7 @@ use super::icon::{Icon, icon};
 use crate::{
   backend::Backend,
   i18n::{Text, t},
-  theme::{CARD_RADIUS, Palette},
+  theme::{CARD_RADIUS, Palette, numeric_font},
 };
 
 /// On every side of a card.
@@ -75,7 +76,7 @@ pub fn screen_title(symbol: Icon, text: Text, cx: &App) -> Div {
 
 /// Digits that line up from one update to the next.
 pub fn numeric(text: impl Into<SharedString>) -> Div {
-  div().font_family("Consolas").child(text.into())
+  div().font_family(numeric_font()).child(text.into())
 }
 
 pub fn pill(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -128,6 +129,21 @@ pub fn load_failure(
         .label(t(cx, Text::Retry))
         .on_click(retry),
     )
+}
+
+/// Makes `button` open and close something. A screen reader asks for that by name
+/// instead of clicking, which GPUI does not turn into a click.
+pub fn expander(
+  button: Stateful<Div>,
+  is_open: bool,
+  toggle: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+  let (expand, collapse) = (toggle.clone(), toggle.clone());
+  button
+    .aria_expanded(is_open)
+    .on_click(move |_, window, cx| toggle(window, cx))
+    .on_a11y_action(Action::Expand, move |_, window, cx| expand(window, cx))
+    .on_a11y_action(Action::Collapse, move |_, window, cx| collapse(window, cx))
 }
 
 pub fn skeleton(height: f32) -> AnyElement {
