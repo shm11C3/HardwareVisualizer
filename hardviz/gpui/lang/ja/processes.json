@@ -12,5 +12,11 @@
   "noMatchingProcess": "一致するプロセスはありません。",
   "processesFailed": "プロセス一覧を読み込めませんでした。自動的に再試行します。",
   "gpuUnavailableHint": "利用不可、または計測中",
-  "gpuTotalHint": "全 GPU・全エンジンの合計です。100% を超えることがあります"
+  "gpuTotalHint": "全 GPU・全エンジンの合計です。100% を超えることがあります",
+  "groupProcesses": "プロセス",
+  "groupApps": "アプリ",
+  "enlargeProcesses": "プロセス一覧を拡大",
+  "shrinkProcesses": "すべてのパネルに戻る",
+  "appProcesses_other": "{{name}}、{{count}} 個のプロセス",
+  "memberProcess": "PID {{pid}}"
 }

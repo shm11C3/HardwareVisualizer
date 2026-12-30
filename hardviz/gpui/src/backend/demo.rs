@@ -397,11 +397,20 @@ const PROCESSES: [(&str, f32, Option<f32>, f32); 14] = [
   ("print-service.exe", 0., None, 12.),
 ];
 
+/// More processes of the same apps.
+const SIBLINGS: [(&str, f32, Option<f32>, f32); 4] = [
+  ("browser.exe", 0.05, Some(0.02), 640.),
+  ("browser.exe", 0.02, None, 210.),
+  ("code-editor.exe", 0.03, None, 380.),
+  ("chat.exe", 0.01, Some(0.), 180.),
+];
+
 pub fn processes() -> Processes {
   let time = Utc::now().timestamp();
   let now = moment(time);
   let list = PROCESSES
     .iter()
+    .chain(&SIBLINGS)
     .enumerate()
     .map(|(index, (name, cpu, gpu, memory))| {
       let jitter = 1. + 0.2 * wave((time % 1_000) as f32, index as f32);

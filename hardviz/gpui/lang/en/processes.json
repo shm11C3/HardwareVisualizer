@@ -12,5 +12,12 @@
   "noMatchingProcess": "No matching process.",
   "processesFailed": "Could not load the process list. Retrying automatically.",
   "gpuUnavailableHint": "Unavailable or still measuring",
-  "gpuTotalHint": "Total across all GPUs and engines; can exceed 100%"
+  "gpuTotalHint": "Total across all GPUs and engines; can exceed 100%",
+  "groupProcesses": "Processes",
+  "groupApps": "Apps",
+  "enlargeProcesses": "Enlarge the process list",
+  "shrinkProcesses": "Back to all panels",
+  "appProcesses_one": "{{name}}, {{count}} process",
+  "appProcesses_other": "{{name}}, {{count}} processes",
+  "memberProcess": "PID {{pid}}"
 }

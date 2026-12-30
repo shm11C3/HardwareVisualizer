@@ -5,9 +5,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-  AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement,
-  Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
-  prelude::*, px, relative,
+  AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, IntoElement,
+  ParentElement, Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled,
+  Window, div, prelude::*, px, relative,
 };
 use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
 use hardviz_core::models::{
@@ -33,12 +33,12 @@ use crate::{
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
-    icon::Icon,
+    icon::{Icon, icon},
     layout::{content_width, is_compact, is_narrow},
     panel::panel_heading,
     parts::{
-      CARD_PADDING, card, heading, note, numeric, pill, placeholder, screen_title,
-      skeleton,
+      CARD_PADDING, card, expander, heading, note, numeric, pill, placeholder,
+      screen_title, segmented, skeleton,
     },
   },
   view_state::ViewState,
@@ -67,8 +67,13 @@ pub struct Performance {
   sensors: Entity<Sensors>,
   gpu_clocks: Entity<GpuClocks>,
   menu: Entity<PanelMenu>,
-  /// Whether the panels are on screen.
   is_visible: bool,
+  /// Shows only the readings of the three cards.
+  is_compact: bool,
+  /// Shows only the process list.
+  is_enlarged: bool,
+  /// Of the button that enlarges the list, which is in both layouts.
+  enlarge: FocusHandle,
   /// Redraws the charts while someone can see them move.
   motion: Option<Task<()>>,
 }
@@ -132,15 +137,35 @@ impl Performance {
       gpu_clocks,
       menu,
       is_visible: false,
+      is_compact: false,
+      is_enlarged: false,
+      enlarge: cx.focus_handle().tab_stop(true),
       motion: None,
     }
   }
 
-  /// `compact` shows only the readings of the three cards.
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
-    self.is_visible = visible && !compact;
+    self.is_visible = visible;
+    self.is_compact = compact;
     self.sync(cx);
-    let moves = visible && !cx.reduce_motion();
+  }
+
+  fn enlarge(&mut self, is_enlarged: bool, window: &mut Window, cx: &mut Context<Self>) {
+    self.is_enlarged = is_enlarged;
+    self.enlarge.focus(window, cx);
+    self.sync(cx);
+    cx.notify();
+  }
+
+  /// The Escape key. The window hears it, because a focused row can be scrolled
+  /// away and takes the focus out of this screen.
+  pub fn leave_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.is_enlarged && self.is_visible && !self.is_compact {
+      self.enlarge(false, window, cx);
+    }
+  }
+
+  fn move_charts(&mut self, moves: bool, cx: &mut Context<Self>) {
     if self.motion.is_some() == moves {
       return;
     }
@@ -156,7 +181,12 @@ impl Performance {
   /// What a hidden panel shows is not read.
   fn sync(&mut self, cx: &mut Context<Self>) {
     let panels = ViewState::get(cx).panels();
-    let shows = |panel| self.is_visible && panels.is_visible(panel);
+    let has_panels = self.is_visible && !self.is_compact;
+    let shows = |panel| {
+      has_panels
+        && panels.is_visible(panel)
+        && (!self.is_enlarged || panel == Panel::Processes)
+    };
     let (sensors, processes) = (shows(Panel::Sensors), shows(Panel::Processes));
     self
       .sensors
@@ -165,13 +195,15 @@ impl Performance {
     self.inventory.update(cx, |inventory, cx| {
       inventory.set_network_visible(network, cx);
     });
-    let reads = self.is_visible.then_some(if processes {
+    let reads = has_panels.then_some(if processes {
       Reads::Processes
     } else {
       // The RAM card says how many bytes are in use.
       Reads::Memory
     });
     self.live.update(cx, |live, cx| live.set_reads(reads, cx));
+    let has_charts = self.is_visible && (self.is_compact || !self.is_enlarged);
+    self.move_charts(has_charts && !cx.reduce_motion(), cx);
   }
 
   fn cards(
@@ -486,7 +518,51 @@ impl Performance {
       .into_any_element()
   }
 
-  fn processes(&self, live: &Live, cx: &App) -> Div {
+  /// The process list alone, as high as the window.
+  fn enlarged(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    self.table.update(cx, |table, _| {
+      table.set_width(width - 2. * CARD_PADDING);
+    });
+    div()
+      .size_full()
+      .px_8()
+      .py_6()
+      .child(self.processes(self.live.read(cx), cx).size_full())
+  }
+
+  fn enlarge_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    let palette = Palette::get(cx);
+    let is_enlarged = self.is_enlarged;
+    let (symbol, label) = if is_enlarged {
+      (Icon::Shrink, Text::ShrinkProcesses)
+    } else {
+      (Icon::Enlarge, Text::EnlargeProcesses)
+    };
+    let label = t(cx, label);
+    let button = div()
+      .id("enlarge-processes")
+      .role(Role::Button)
+      .aria_label(label)
+      .track_focus(&self.enlarge)
+      .tab_index(0)
+      .flex()
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .size(px(28.))
+      .rounded(px(8.))
+      .cursor_pointer()
+      .hover(|style| style.bg(palette.muted))
+      .focus_visible(|style| style.border_1().border_color(palette.foreground))
+      .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+      .child(icon(symbol, px(16.), palette.muted_foreground));
+    let this = cx.weak_entity();
+    expander(button, is_enlarged, move |window, cx| {
+      let _ = this.update(cx, |this, cx| this.enlarge(!is_enlarged, window, cx));
+    })
+  }
+
+  fn processes(&self, live: &Live, cx: &Context<Self>) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
       Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
@@ -499,15 +575,34 @@ impl Performance {
         .cached(StyleRefinement::default().size_full())
         .into_any_element(),
     };
+    let grouping = segmented(
+      "process-grouping",
+      [Text::GroupProcesses, Text::GroupApps].map(|text| t(cx, text).into()),
+      usize::from(ViewState::get(cx).processes_by_app),
+      |index, _, cx| {
+        let by_app = *index == 1;
+        ViewState::update(cx, |state| state.processes_by_app = by_app);
+      },
+    );
+    let controls = div()
+      .flex()
+      .flex_1()
+      .items_center()
+      .justify_end()
+      .gap_2()
+      .child(grouping)
+      .child(self.table.read(cx).search_field())
+      .child(self.enlarge_button(cx));
     card(cx)
       .child(
         div()
           .flex()
+          .flex_wrap()
           .items_center()
           .justify_between()
           .gap_2()
           .child(panel_heading(Panel::Processes, cx))
-          .child(self.table.read(cx).search_field()),
+          .child(controls),
       )
       .child(div().flex_1().min_h_0().mt_2().child(body))
   }
@@ -773,6 +868,9 @@ impl Render for Performance {
       return compact(live, &snapshot, cx).into_any_element();
     }
     let width = content_width(window, cx);
+    if self.is_enlarged {
+      return self.enlarged(width, cx).into_any_element();
+    }
     let is_wide = width >= WIDE;
     let mut available = Panel::ALL.to_vec();
     available.retain(|panel| match panel {

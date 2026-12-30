@@ -1,11 +1,15 @@
 //! Searchable, sortable list of the running processes.
 
-use std::{cmp::Ordering, ops::Range};
+use std::{
+  cmp::Ordering,
+  collections::{HashMap, HashSet},
+  ops::Range,
+};
 
 use gpui::{
-  AnyElement, App, Axis, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
-  Role, SharedString, Styled, Subscription, UniformListScrollHandle, Window, div,
-  prelude::*, px, uniform_list,
+  AnyElement, App, Axis, Context, Div, ElementId, Entity, FontWeight, IntoElement,
+  ParentElement, Render, Role, SharedString, Styled, Subscription,
+  UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
   Sizable,
@@ -13,23 +17,25 @@ use gpui_component::{
   scroll::{ScrollableElement, ScrollableMask},
   tooltip::Tooltip,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
   format,
-  i18n::{Language, Text, t},
+  i18n::{Language, Text, message, t},
   settings::Settings,
   theme::Palette,
   ui::{
     icon::{Icon, icon},
-    parts::{numeric, placeholder},
+    parts::{expander, numeric, placeholder},
   },
-  view_state,
+  view_state::{self, ViewState},
 };
 
 const ROW_HEIGHT: f32 = 32.;
 /// Kept free on the right, where the scrollbar appears over the list.
 const SCROLLBAR: f32 = 16.;
-const SEARCH_WIDTH: f32 = 220.;
+/// Narrowest and widest.
+const SEARCH_WIDTHS: (f32, f32) = (140., 220.);
 const NAME_WIDTH: f32 = 140.;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,7 +59,8 @@ impl From<&hardviz_core::models::hardware::ProcessInfo> for Row {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum Column {
   Name,
   Pid,
@@ -104,8 +111,8 @@ impl Column {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sort {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sort {
   column: Column,
   descending: bool,
 }
@@ -154,27 +161,106 @@ impl Sort {
   }
 }
 
-fn arrange(rows: &[Row], query: &str, sort: Sort) -> Vec<Row> {
-  let query = query.trim().to_lowercase();
-  let mut visible: Vec<Row> = rows
-    .iter()
-    .filter(|row| {
-      query.is_empty()
-        || row.name.to_lowercase().contains(&query)
-        || row.pid.to_string().starts_with(&query)
-    })
-    .cloned()
-    .collect();
-  visible.sort_by(|a, b| sort.compare(a, b));
-  visible
+/// One line of the list, and the processes that can be opened below it.
+#[derive(Debug, Clone, PartialEq)]
+struct Entry {
+  row: Row,
+  /// Empty for a single process.
+  members: Vec<Row>,
 }
 
-/// How the user left the table.
-type Arrangement = (Sort, SharedString);
+impl Entry {
+  fn matches(&self, query: &str) -> bool {
+    let has_pid = |row: &Row| row.pid.to_string().starts_with(query);
+    query.is_empty()
+      || self.row.name.to_lowercase().contains(query)
+      || has_pid(&self.row)
+      || self.members.iter().any(has_pid)
+  }
+}
+
+/// An app is the processes of one exact name, as in the history of processes.
+fn by_app(rows: &[Row]) -> Vec<Entry> {
+  let mut places = HashMap::new();
+  let mut apps: Vec<Vec<Row>> = Vec::new();
+  for row in rows {
+    let place = *places.entry(row.name.clone()).or_insert_with(|| {
+      apps.push(Vec::new());
+      apps.len() - 1
+    });
+    apps[place].push(row.clone());
+  }
+  let total = |members: Vec<Row>| {
+    let mut row = members[0].clone();
+    if members.len() == 1 {
+      return Entry {
+        row,
+        members: Vec::new(),
+      };
+    }
+    // The lowest, so that equal apps keep their order.
+    row.pid = members.iter().map(|row| row.pid).min().unwrap_or(row.pid);
+    row.cpu = members.iter().map(|row| row.cpu).sum();
+    row.memory_mib = members.iter().map(|row| row.memory_mib).sum();
+    row.gpu = members
+      .iter()
+      .filter_map(|row| row.gpu)
+      .reduce(|a, b| a + b);
+    Entry { row, members }
+  };
+  apps.into_iter().map(total).collect()
+}
+
+fn single(row: &Row) -> Entry {
+  Entry {
+    row: row.clone(),
+    members: Vec::new(),
+  }
+}
+
+/// The search leaves an app whole: a part of it would have a smaller total.
+fn arrange(mut entries: Vec<Entry>, query: &str, sort: Sort) -> Vec<Entry> {
+  let query = query.trim().to_lowercase();
+  entries.retain(|entry| entry.matches(&query));
+  entries.sort_by(|a, b| sort.compare(&a.row, &b.row));
+  for entry in &mut entries {
+    entry.members.sort_by(|a, b| sort.compare(a, b));
+  }
+  entries
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+  Entry(usize),
+  Member(usize, usize),
+}
+
+fn process_id(row: &Row) -> ElementId {
+  ElementId::NamedInteger(row.name.clone(), row.pid as u64)
+}
+
+fn lines(entries: &[Entry], opened: &HashSet<SharedString>) -> Vec<Line> {
+  let mut lines = Vec::with_capacity(entries.len());
+  for (index, entry) in entries.iter().enumerate() {
+    lines.push(Line::Entry(index));
+    if opened.contains(&entry.row.name) {
+      let members = 0..entry.members.len();
+      lines.extend(members.map(|member| Line::Member(index, member)));
+    }
+  }
+  lines
+}
+
+/// What the user searched for.
+#[derive(Clone)]
+struct Query(SharedString);
 
 pub struct ProcessTable {
   rows: Vec<Row>,
-  visible: Vec<Row>,
+  visible: Vec<Entry>,
+  lines: Vec<Line>,
+  /// The apps whose processes are listed.
+  opened: HashSet<SharedString>,
   sort: Sort,
   search: Entity<InputState>,
   scroll: UniformListScrollHandle,
@@ -185,12 +271,15 @@ pub struct ProcessTable {
 impl ProcessTable {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.on_release(|this, cx| {
-      let arrangement: Arrangement = (this.sort, this.search.read(cx).value());
-      view_state::leave(arrangement, cx);
+      let query = this.search.read(cx).value();
+      view_state::leave(Query(query), cx);
     })
     .detach();
-    let (sort, query) = view_state::left::<Arrangement>(cx)
-      .unwrap_or_else(|| (Sort::first_click(Column::Cpu), SharedString::default()));
+    let query =
+      view_state::left(cx).map_or_else(SharedString::default, |Query(query)| query);
+    let sort = ViewState::get(cx).process_sort;
+    let sort = sort.unwrap_or(Sort::first_click(Column::Cpu));
+    ViewState::observe(cx, Self::arrange);
     let search = cx.new(|cx| {
       InputState::new(window, cx)
         .default_value(query)
@@ -213,6 +302,8 @@ impl ProcessTable {
     Self {
       rows: Vec::new(),
       visible: Vec::new(),
+      lines: Vec::new(),
+      opened: HashSet::new(),
       sort,
       search,
       scroll: UniformListScrollHandle::new(),
@@ -233,18 +324,43 @@ impl ProcessTable {
 
   /// The search field, which the owner places beside its own heading.
   pub fn search_field(&self) -> impl IntoElement + use<> {
-    div().w(px(SEARCH_WIDTH)).child(
-      Input::new(&self.search)
-        .small()
-        .cleanable(true)
-        .prefix(icon(Icon::Search, px(14.), gpui::hsla(0., 0., 0.55, 1.))),
-    )
+    div()
+      .flex_1()
+      .min_w(px(SEARCH_WIDTHS.0))
+      .max_w(px(SEARCH_WIDTHS.1))
+      .child(
+        Input::new(&self.search)
+          .small()
+          .cleanable(true)
+          .prefix(icon(Icon::Search, px(14.), gpui::hsla(0., 0., 0.55, 1.))),
+      )
   }
 
   fn arrange(&mut self, cx: &mut Context<Self>) {
     let query = self.search.read(cx).value();
-    self.visible = arrange(&self.rows, &query, self.sort);
+    let entries = if ViewState::get(cx).processes_by_app {
+      by_app(&self.rows)
+    } else {
+      self.rows.iter().map(single).collect()
+    };
+    self.visible = arrange(entries, &query, self.sort);
+    self.lines = lines(&self.visible, &self.opened);
     cx.notify();
+  }
+
+  fn sort_by(&mut self, column: Column, cx: &mut Context<Self>) {
+    self.sort = self.sort.click(column);
+    self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+    self.arrange(cx);
+    let sort = self.sort;
+    ViewState::update(cx, |state| state.process_sort = Some(sort));
+  }
+
+  fn toggle(&mut self, app: &SharedString, cx: &mut Context<Self>) {
+    if !self.opened.remove(app) {
+      self.opened.insert(app.clone());
+    }
+    self.arrange(cx);
   }
 
   fn header(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -291,11 +407,7 @@ impl ProcessTable {
               Tooltip::new(t(cx, Text::GpuTotalHint)).build(window, cx)
             })
           })
-          .on_click(cx.listener(move |this, _, _, cx| {
-            this.sort = this.sort.click(column);
-            this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
-            this.arrange(cx);
-          }))
+          .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
           .child(div().truncate().child(title))
           .when(sorted, |header| {
             header.child(icon(arrow, px(12.), palette.foreground))
@@ -303,57 +415,136 @@ impl ProcessTable {
       }))
   }
 
-  fn rows(&self, range: Range<usize>, width: f32, cx: &App) -> Vec<AnyElement> {
+  fn line(&self, index: usize, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
     let palette = Palette::get(cx);
-    range
-      .filter_map(|index| Some((index, self.visible.get(index)?)))
-      .map(|(index, row)| {
-        div()
-          .id(index)
-          .role(Role::Row)
+    let line = *self.lines.get(index)?;
+    // The focus stays on an app or a process when a new reading moves it.
+    let id = match line {
+      Line::Entry(entry) => {
+        let Entry { row, members } = self.visible.get(entry)?;
+        if members.is_empty() {
+          process_id(row)
+        } else {
+          ElementId::from(row.name.clone())
+        }
+      }
+      Line::Member(entry, member) => {
+        process_id(self.visible.get(entry)?.members.get(member)?)
+      }
+    };
+    let element = div()
+      .id(id)
+      .role(Role::Row)
+      .flex()
+      .w_full()
+      .items_center()
+      .h(px(ROW_HEIGHT))
+      .pr(px(SCROLLBAR))
+      .border_b_1()
+      .border_color(palette.muted_foreground.opacity(0.15))
+      .text_size(px(13.))
+      .hover(|style| style.bg(palette.muted.opacity(0.5)));
+    Some(match line {
+      Line::Entry(entry) => {
+        let Entry { row, members } = self.visible.get(entry)?;
+        let name = row.name.clone();
+        if members.is_empty() {
+          let label = div().truncate().child(name);
+          return Some(
+            element
+              .children(self.cells(row, label, true, width, cx))
+              .into_any_element(),
+          );
+        }
+        let is_open = self.opened.contains(&name);
+        let symbol = if is_open {
+          Icon::CaretUp
+        } else {
+          Icon::CaretDown
+        };
+        let label = div()
           .flex()
-          .w_full()
           .items_center()
-          .h(px(ROW_HEIGHT))
-          .pr(px(SCROLLBAR))
-          .border_b_1()
-          .border_color(palette.muted_foreground.opacity(0.15))
-          .text_size(px(13.))
-          .hover(|style| style.bg(palette.muted.opacity(0.5)))
-          .children(Column::shown(width).map(|column| {
-            let text = column.cell(row);
-            let missing = column == Column::Gpu && row.gpu.is_none();
-            let is_name = column == Column::Name;
-            let cell = if is_name {
-              div().truncate().child(text)
-            } else {
-              numeric(text).truncate().text_right()
-            };
-            let name = row.name.clone();
-            sized(column)
-              .id(column.title().in_language(Language::En))
-              .px_2()
-              .child(cell)
-              .when(missing || column == Column::Pid, |cell| {
-                cell.text_color(palette.muted_foreground)
-              })
-              .when(is_name, |cell| {
-                cell
-                  .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-              })
-              .when(missing, |cell| {
-                cell.tooltip(|window, cx| {
-                  Tooltip::new(t(cx, Text::GpuUnavailableHint)).build(window, cx)
-                })
-              })
-          }))
+          .gap_1()
+          .child(icon(symbol, px(12.), palette.muted_foreground))
+          .child(div().truncate().child(name.clone()))
+          .child(
+            numeric(format!("×{}", members.len()))
+              .flex_none()
+              .text_size(px(11.))
+              .text_color(palette.muted_foreground),
+          );
+        let element = element
+          .aria_label(message::app_processes(cx, members.len() as i64, &name))
+          .tab_index(0)
+          .cursor_pointer()
+          .focus_visible(|style| style.bg(palette.muted));
+        let this = cx.weak_entity();
+        expander(element, is_open, move |_, cx| {
+          let _ = this.update(cx, |this, cx| this.toggle(&name, cx));
+        })
+        .children(self.cells(row, label, false, width, cx))
+        .into_any_element()
+      }
+      Line::Member(entry, member) => {
+        let row = self.visible.get(entry)?.members.get(member)?;
+        let label = div()
+          .pl(px(16.))
+          .truncate()
+          .text_color(palette.muted_foreground)
+          .child(message::member_process(cx, row.pid));
+        element
+          .bg(palette.muted.opacity(0.3))
+          .children(self.cells(row, label, false, width, cx))
+          .into_any_element()
+      }
+    })
+  }
+
+  /// An app has no PID of its own, and its processes have theirs in the label.
+  fn cells(
+    &self,
+    row: &Row,
+    label: Div,
+    has_pid: bool,
+    width: f32,
+    cx: &App,
+  ) -> Vec<AnyElement> {
+    let muted = Palette::get(cx).muted_foreground;
+    let mut label = Some(label);
+    Column::shown(width)
+      .map(|column| {
+        let cell = sized(column)
+          .id(column.title().in_language(Language::En))
+          .px_2();
+        if column == Column::Name {
+          let name = row.name.clone();
+          return cell
+            .children(label.take())
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .into_any_element();
+        }
+        if column == Column::Pid && !has_pid {
+          return cell.into_any_element();
+        }
+        let missing = column == Column::Gpu && row.gpu.is_none();
+        cell
+          .child(numeric(column.cell(row)).truncate().text_right())
+          .when(missing || column == Column::Pid, |cell| {
+            cell.text_color(muted)
+          })
+          .when(missing, |cell| {
+            cell.tooltip(|window, cx| {
+              Tooltip::new(t(cx, Text::GpuUnavailableHint)).build(window, cx)
+            })
+          })
           .into_any_element()
       })
       .collect()
   }
 }
 
-fn sized(column: Column) -> gpui::Div {
+fn sized(column: Column) -> Div {
   match column.width() {
     Some(width) => div().w(px(width)).min_w_0(),
     None => div().flex_1().min_w(px(NAME_WIDTH)),
@@ -374,8 +565,11 @@ impl Render for ProcessTable {
         .child(
           uniform_list(
             "rows",
-            self.visible.len(),
-            cx.processor(move |this, range, _, cx| this.rows(range, width, cx)),
+            self.lines.len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+              let lines = range.filter_map(|index| this.line(index, width, cx));
+              lines.collect::<Vec<_>>()
+            }),
           )
           .track_scroll(&self.scroll)
           .size_full(),
@@ -397,6 +591,8 @@ impl Render for ProcessTable {
 
 #[cfg(test)]
 mod tests {
+  use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+
   use super::*;
 
   fn row(pid: i64, name: &str, cpu: f32, gpu: Option<f32>) -> Row {
@@ -409,8 +605,102 @@ mod tests {
     }
   }
 
-  fn pids(rows: &[Row]) -> Vec<i64> {
-    rows.iter().map(|row| row.pid).collect()
+  fn pids(entries: &[Entry]) -> Vec<i64> {
+    entries.iter().map(|entry| entry.row.pid).collect()
+  }
+
+  /// The processes one by one, as they are listed.
+  fn arrange(rows: &[Row], query: &str, sort: Sort) -> Vec<Entry> {
+    super::arrange(rows.iter().map(single).collect(), query, sort)
+  }
+
+  #[test]
+  fn an_app_adds_up_its_processes_and_lists_them_when_opened() {
+    let rows = [
+      row(1, "alone", 5., Some(1.)),
+      row(9, "many", 2., Some(3.)),
+      row(4, "many", 4., None),
+    ];
+    let sort = Sort::first_click(Column::Cpu);
+    let apps = super::arrange(by_app(&rows), "", sort);
+    assert_eq!(pids(&apps), [4, 1]);
+    let many = &apps[0];
+    assert_eq!((many.row.cpu, many.row.gpu), (6., Some(3.)));
+    assert_eq!(many.row.memory_mib, 2.);
+    assert_eq!(many.members, [rows[2].clone(), rows[1].clone()]);
+    assert_eq!(apps[1], single(&rows[0]));
+
+    use Line::*;
+    let opened = HashSet::from([SharedString::from("many"), "alone".into()]);
+    assert_eq!(lines(&apps, &HashSet::new()), [Entry(0), Entry(1)]);
+    let all = [Entry(0), Member(0, 0), Member(0, 1), Entry(1)];
+    assert_eq!(lines(&apps, &opened), all);
+  }
+
+  #[gpui::test]
+  fn the_focus_follows_an_app_that_a_new_reading_moves(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+      crate::prepare(Settings::in_memory(), cx);
+      ViewState::load(None, cx);
+      ViewState::update(cx, |state| state.processes_by_app = true);
+    });
+    let rows = |first: f32, second: f32| {
+      let row = |pid, name, cpu| row(pid, name, cpu, None);
+      vec![
+        row(1, "first", first),
+        row(2, "first", first),
+        row(3, "second", second),
+        row(4, "second", second),
+      ]
+    };
+    let (table, cx) = cx.add_window_view(ProcessTable::new);
+    table.update(cx, |table, cx| {
+      table.set_width(600.);
+      table.set_rows(rows(9., 5.), cx);
+    });
+    cx.run_until_parked();
+    // The headers come first.
+    for _ in 0..=Column::shown(600.).count() {
+      cx.update(|window, cx| window.focus_next(cx));
+      cx.run_until_parked();
+    }
+    let press_enter = |cx: &mut VisualTestContext| {
+      let keystroke = Keystroke::parse("enter").unwrap();
+      cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+      });
+      cx.simulate_event(KeyUpEvent { keystroke });
+      cx.run_until_parked();
+    };
+    let opened = |cx: &mut VisualTestContext| {
+      table.read_with(cx, |table, _| {
+        table.opened.iter().cloned().collect::<Vec<_>>()
+      })
+    };
+    press_enter(cx);
+    assert_eq!(opened(cx), ["first"]);
+    table.update(cx, |table, cx| table.set_rows(rows(5., 9.), cx));
+    cx.run_until_parked();
+    press_enter(cx);
+    assert!(opened(cx).is_empty());
+  }
+
+  #[test]
+  fn an_app_without_any_gpu_reading_has_none() {
+    let rows = [row(1, "a", 0., None), row(2, "a", 0., None)];
+    assert_eq!(by_app(&rows)[0].row.gpu, None);
+  }
+
+  #[test]
+  fn a_search_for_one_process_keeps_its_app_whole() {
+    let rows = [row(12, "a", 1., None), row(34, "a", 2., None)];
+    let sort = Sort::first_click(Column::Cpu);
+    let found = super::arrange(by_app(&rows), "34", sort);
+    assert_eq!(found[0].members.len(), 2);
+    assert_eq!(found[0].row.cpu, 3.);
+    assert!(super::arrange(by_app(&rows), "5", sort).is_empty());
   }
 
   #[test]
