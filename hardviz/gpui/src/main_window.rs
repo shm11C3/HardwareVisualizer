@@ -194,6 +194,8 @@ fn quit(cx: &mut App) {
 /// Asked once, at the first close. Dismissing the question keeps the window open
 /// and saves nothing.
 fn ask(window: &mut Window, cx: &mut App) {
+  // It can be closed from the taskbar while it is minimized.
+  window.activate_window();
   if window.has_active_dialog(cx) {
     return;
   }
@@ -235,9 +237,42 @@ fn choose(keeps_running: bool, window: &mut Window, cx: &mut App) {
   }
 }
 
+/// Whether the window is minimized and was maximized before, which GPUI does not
+/// tell from a normal one.
+#[cfg(windows)]
+fn returns_maximized(window: &Window) -> bool {
+  use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+  use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{
+      GetWindowPlacement, SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    },
+  };
+
+  let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
+  let Ok(RawWindowHandle::Win32(handle)) = handle else {
+    return false;
+  };
+  let mut placement = WINDOWPLACEMENT {
+    length: size_of::<WINDOWPLACEMENT>() as u32,
+    ..Default::default()
+  };
+  // SAFETY: only reads the state of a window of this app.
+  let read = unsafe { GetWindowPlacement(HWND(handle.hwnd.get() as _), &mut placement) };
+  read.is_ok()
+    && placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+    && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
+}
+
+#[cfg(not(windows))]
+fn returns_maximized(_: &Window) -> bool {
+  false
+}
+
 fn remember_placement(window: &Window, cx: &mut App) {
   let bounds = window.window_bounds();
-  let maximized = !matches!(bounds, WindowBounds::Windowed(_));
+  let maximized =
+    !matches!(bounds, WindowBounds::Windowed(_)) || returns_maximized(window);
   let bounds = bounds.get_bounds();
   let placement = Placement {
     x: bounds.origin.x.as_f32(),

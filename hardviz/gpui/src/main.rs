@@ -204,6 +204,8 @@ fn lock(directory: &Path, wait: Duration) -> Result<File, String> {
 
 fn window_options(bounds: WindowBounds) -> WindowOptions {
   WindowOptions {
+    // Without it Wayland ignores a request to bring the window to the front.
+    app_id: Some(IDENTIFIER.into()),
     window_bounds: Some(bounds),
     window_min_size: Some(size(px(340.), px(170.))),
     titlebar: Some(TitlebarOptions {

@@ -26,8 +26,23 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-  pub fn new(cx: &mut Context<Self>) -> Self {
+  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
+    Self::check_tray(cx);
+    // The user may have turned on tray icons in the meantime.
+    cx.observe_window_activation(window, |_, window, cx| {
+      if window.is_window_active() {
+        Self::check_tray(cx);
+      }
+    })
+    .detach();
+    Self {
+      retention_choices: retention_choices(Settings::get(cx).values().retention()),
+      has_tray: true,
+    }
+  }
+
+  fn check_tray(cx: &mut Context<Self>) {
     let is_reachable = tray::is_reachable(cx);
     cx.spawn(async move |view, cx| {
       let has_tray = is_reachable.await;
@@ -37,10 +52,6 @@ impl SettingsView {
       });
     })
     .detach();
-    Self {
-      retention_choices: retention_choices(Settings::get(cx).values().retention()),
-      has_tray: true,
-    }
   }
 }
 
@@ -122,6 +133,7 @@ impl Render for SettingsView {
     );
 
     let close_to_tray = Switch::new("close-to-tray")
+      .accessibility_label(t(cx, Text::CloseToTray))
       .checked(self.has_tray && values.close_to_tray)
       .disabled(!self.has_tray)
       .on_click(|enabled, _, cx| {
@@ -135,6 +147,7 @@ impl Render for SettingsView {
     };
 
     let record = Switch::new("record-history")
+      .accessibility_label(t(cx, Text::RecordHistory))
       .checked(values.core.hardware_archive.enabled)
       .on_click(|enabled, _, cx| {
         let enabled = *enabled;
