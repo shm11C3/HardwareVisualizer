@@ -1,6 +1,7 @@
 use super::device_io;
 use super::wmi_provider::wmi_query_in_namespace;
 use crate::log_warn;
+use crate::models::UnreadDrive;
 use crate::models::external_component_guidance::{
   SIGNAL_AVAILABLE_SPARE, SIGNAL_CURRENT_PENDING_SECTORS, SIGNAL_MEDIA_ERRORS,
   SIGNAL_OFFLINE_UNCORRECTABLE_SECTORS, SIGNAL_PERCENTAGE_USED,
@@ -121,6 +122,14 @@ impl DetectedDrive {
     let model = self.model.as_deref().map(str::trim);
     let model = model.filter(|model| !model.is_empty());
     model.unwrap_or(&self.device_path).to_string()
+  }
+
+  fn as_unread(&self) -> UnreadDrive {
+    UnreadDrive {
+      name: self.name(),
+      protocol: self.bus_name.map(ToOwned::to_owned),
+      serial_number: self.serial_number.clone(),
+    }
   }
 }
 
@@ -294,13 +303,13 @@ where
       unread_drives: collection
         .unread()
         .into_iter()
-        .map(DetectedDrive::name)
+        .map(DetectedDrive::as_unread)
         .collect(),
     };
   }
 
   let unread = collection.unread();
-  let unread_drives = unread.iter().map(|drive| drive.name()).collect();
+  let unread_drives = unread.iter().map(|drive| drive.as_unread()).collect();
   let unread = unread
     .into_iter()
     .map(|drive| drive.device_path.as_str())
@@ -1270,7 +1279,14 @@ mod tests {
       candidate.missing_signals,
       [SIGNAL_SMART_OVERALL_HEALTH, SIGNAL_TEMPERATURE]
     );
-    assert_eq!(outcome.unread_drives, ["Drive SATASERIAL"]);
+    assert_eq!(
+      outcome.unread_drives,
+      [UnreadDrive {
+        name: "Drive SATASERIAL".to_string(),
+        protocol: Some("SATA".to_string()),
+        serial_number: Some("SATASERIAL".to_string()),
+      }]
+    );
   }
 
   #[test]
@@ -1283,8 +1299,9 @@ mod tests {
     );
 
     assert!(outcome.disks.is_err());
+    let unread = outcome.unread_drives.iter();
     assert_eq!(
-      outcome.unread_drives,
+      unread.map(|drive| drive.name.as_str()).collect::<Vec<_>>(),
       ["Drive 0000_0000_0000_0001.", r"\\.\PHYSICALDRIVE1"]
     );
   }

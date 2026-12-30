@@ -203,9 +203,33 @@ pub enum StorageCheck {
   Done {
     /// Why smartctl was needed but did not answer.
     smartctl: Option<ExternalComponentReasonKind>,
-    /// The names of the drives that no source could read.
-    unread: Vec<String>,
+    /// The ids of the drives that were read.
+    read: Vec<String>,
+    unread: Vec<Unread>,
   },
+}
+
+/// A drive that no source could read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+  pub name: String,
+  /// As in its records from other days, or `None` when the system does not tell
+  /// enough about the drive.
+  pub device_id: Option<String>,
+}
+
+impl StorageCheck {
+  /// No drive could be read, and there is something to say about it.
+  pub fn explains_nothing_read(&self) -> bool {
+    match self {
+      Self::Done {
+        smartctl,
+        read,
+        unread,
+      } => read.is_empty() && (smartctl.is_some() || !unread.is_empty()),
+      Self::Off | Self::Running => false,
+    }
+  }
 }
 
 pub enum Source {

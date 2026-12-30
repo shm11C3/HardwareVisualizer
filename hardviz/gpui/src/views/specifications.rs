@@ -420,6 +420,8 @@ struct Drive {
   temperature_read: Option<String>,
   /// As they are stored.
   warnings: Vec<String>,
+  /// The last check could not read the drive: what is shown is from an earlier one.
+  is_unread: bool,
 }
 
 fn drives(
@@ -435,7 +437,12 @@ fn drives(
         .live
         .iter()
         .find(|live| live.device_id == record.device_id);
-      drive(record, live, is_stale(&record.date, today), unit)
+      let is_unread =
+        live.is_none() && drive_check::was_missed(health, &record.device_id);
+      Drive {
+        is_unread,
+        ..drive(record, live, is_stale(&record.date, today), unit)
+      }
     })
     .collect()
 }
@@ -574,6 +581,7 @@ fn drive(
     facts,
     temperature_read: temperature.map(|(_, _, read)| read.clone()),
     warnings,
+    is_unread: false,
   }
 }
 
@@ -616,6 +624,7 @@ impl Drive {
       .into_iter()
       .chain(facts)
       .chain(self.warnings.iter().map(|text| warning_text(text, cx)))
+      .chain(self.is_unread.then(|| t(cx, Text::DriveNotRead).to_owned()))
       .collect::<Vec<_>>()
       .join(", ");
     match self.protocol {
@@ -634,7 +643,7 @@ fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
     .iter()
     .enumerate()
     .map(|(index, drive)| drive_card(index, drive, cx));
-  let unread = drive_check::unread(health).iter();
+  let unread = drive_check::unread(health);
   div()
     .flex()
     .flex_col()
@@ -646,7 +655,7 @@ fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
         .grid_cols(columns)
         .gap_3()
         .children(cards)
-        .children(unread.map(|name| drive_check::unread_card(name, cx))),
+        .children(unread.iter().map(|name| drive_check::unread_card(name, cx))),
     )
     .children(drive_check::next_step(&health.check, cx))
 }
@@ -737,6 +746,9 @@ fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {
         note(warning_text(warning, cx), cx).text_color(palette.foreground)
       }),
     )
+    .when(drive.is_unread, |card| {
+      card.child(note(t(cx, Text::DriveNotRead), cx).text_color(palette.foreground))
+    })
 }
 
 fn volumes(volumes: &[StorageInfo], columns: u16, cx: &App) -> Div {
