@@ -32,6 +32,7 @@ mod plural;
 mod sensor_setup;
 mod settings;
 mod theme;
+mod transparency;
 mod tray;
 mod ui;
 mod view_state;
