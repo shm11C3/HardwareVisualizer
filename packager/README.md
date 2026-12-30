@@ -48,11 +48,14 @@ Started by hand it keeps the files as an artifact and makes no release.
   the last 1.x, the bridge release of
   [ADR 0025](../docs/adr/0025-retire-sqlite-conversion-path-in-v2.md). A stable 2.x
   release therefore carries the `latest.json` of the bridge release, named by
-  `BRIDGE_TAG` in `publish.yml`. Without it no stable release is made.
+  `BRIDGE_TAG` in `publish.yml`, and is not built before that one is published.
 
-The order for v2.0.0 is: publish the bridge release from `v1.x`, set `BRIDGE_TAG`, try the
-update from it with a prerelease of 2.x, then tag v2.0.0 on `main`. WinGet gets 2.x only
-when `winget.yml` is started by hand.
+The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update from
+it with a prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits
+the MSI to WinGet, but not for a prerelease.
+
+The files of the bridge release must never be deleted or uploaded again: its
+`latest.json` names them by their number, which a new upload changes.
 
 On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNING` or
 `APPLE_SIGNING_IDENTITY` is set.

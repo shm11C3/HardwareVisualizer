@@ -29,8 +29,8 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
   # The last 1.x release (ADR 0025), which is the only update older versions get.
   # They ask the newest release for latest.json, so each stable 2.x release carries
-  # the one of this tag. Set it when that release is out.
-  BRIDGE_TAG: ""
+  # the one of this tag.
+  BRIDGE_TAG: v1.15.0
 
 jobs:
   version:
@@ -54,11 +54,18 @@ jobs:
           version=$(node --experimental-strip-types packager/release/version.ts "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Refuse a stable release without the bridge release
-        if: ${{ !contains(env.TAG, '-') && env.BRIDGE_TAG == '' }}
+      - name: Refuse a stable release before the bridge release
+        if: ${{ !contains(env.TAG, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "Set BRIDGE_TAG in publish.yml first, or 1.x would not find the bridge release any more." >&2
-          exit 1
+          # A draft is not found here.
+          prerelease=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BRIDGE_TAG" --jq .prerelease || true)
+          if [[ "$prerelease" != false ]]; then
+            echo "$BRIDGE_TAG is not published, so older versions would not find an update any more." >&2
+            exit 1
+          fi
 
   package:
     needs: version

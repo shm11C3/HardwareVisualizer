@@ -29,9 +29,7 @@ concurrency:
 jobs:
   submit-winget:
     name: Submit WinGet manifest
-    # 2.x is submitted by hand until it is decided how WinGet moves to it (#3303):
-    # an upgrade skips the bridge release, which converts the history.
-    if: github.event_name != 'release' || (github.event.release.prerelease == false && !startsWith(github.event.release.tag_name, 'v2.'))
+    if: github.event_name != 'release' || github.event.release.prerelease == false
     runs-on: windows-latest
     env:
       PACKAGE_IDENTIFIER: shm11C3.HardwareVisualizer

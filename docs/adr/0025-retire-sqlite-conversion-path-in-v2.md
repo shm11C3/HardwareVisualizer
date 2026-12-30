@@ -56,13 +56,16 @@ needed while users still wait for 2.x, a later 1.x release that contains the
 conversion takes over as the bridge release, and the existing endpoint serves
 that one.
 
-Status update (2026-12-30): the maintainer plans the bridge release for January 5 to
-8, 2027, and v2.0.0 about two weeks later. The old URL is pinned by its content: every
-stable 2.x release carries the bridge release's `latest.json`, and 2.x is published in
-`latest-v2.json` beside it. 2.x can then be GitHub's latest release, so download links
-and the install script lead to it. The second endpoint, which the bridge release has to
-know, is `releases/latest/download/latest-v2.json`. It does not exist before v2.0.0, and
-the bridge release has to read that as "no update". The preconditions are unchanged.
+Status update (2026-12-30): the maintainer plans the bridge release, v1.15.0, for
+January 5 to 8, 2027, and v2.0.0 about two weeks later, on WinGet too. The old URL is
+pinned by its content: every stable 2.x release carries the bridge release's
+`latest.json`, and 2.x is published in `latest-v2.json` beside it. 2.x can then be
+GitHub's latest release, so download links and the install script lead to it. The second
+endpoint, which the bridge release has to know, is
+`releases/latest/download/latest-v2.json`. It does not exist before v2.0.0, and the
+bridge release has to read that as "no update". The files of the bridge release may not
+be uploaded again either, because its `latest.json` names them by their number. The
+other preconditions are unchanged.
 
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
