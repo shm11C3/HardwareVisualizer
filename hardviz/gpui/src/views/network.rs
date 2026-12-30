@@ -15,6 +15,7 @@ use crate::{
   panels::Panel,
   theme::Palette,
   ui::{
+    label::named,
     layout::columns,
     panel::panel_heading,
     parts::{card, load_failure, note, numeric, skeleton},
@@ -67,7 +68,7 @@ pub fn panel(inventory: &Entity<Inventory>, width: f32, cx: &App) -> Div {
           adapters
             .iter()
             .enumerate()
-            .map(|(index, adapter)| row(index, adapter, cx)),
+            .map(|(index, adapter)| named(row(index, adapter, cx))),
         )
         .map(|list| div().child(list))
     }
@@ -83,7 +84,8 @@ fn row(index: usize, adapter: &NetworkInfo, cx: &App) -> impl IntoElement {
   let name = adapter.description.clone().unwrap_or_default();
   let address = adapter.ipv4.first().or(adapter.ipv6.first()).cloned();
   let speed = link_speed(adapter, cx);
-  let spoken: Vec<_> = [Some(&name), address.as_ref(), Some(&speed)]
+  let spoken_speed = format!("{}: {speed}", t(cx, Text::LinkSpeed));
+  let spoken: Vec<_> = [Some(&name), address.as_ref(), Some(&spoken_speed)]
     .into_iter()
     .flatten()
     .map(String::as_str)

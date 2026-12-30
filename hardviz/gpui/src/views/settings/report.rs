@@ -17,7 +17,10 @@ use crate::{
   live::{Inventory, Live},
   report,
   theme::Palette,
-  ui::parts::{card, note},
+  ui::{
+    label::label,
+    parts::{announced_note, card, note},
+  },
 };
 
 const FILE_NAME: &str = "hardware-compatibility-report.md";
@@ -114,17 +117,17 @@ impl Render for ReportPage {
       );
     let saved = self.saved.map(|is_saved| {
       if is_saved {
-        note(t(cx, Text::ReportSaved), cx)
+        announced_note("report-saved", t(cx, Text::ReportSaved), cx)
       } else {
-        note(t(cx, Text::ReportNotSaved), cx).text_color(Palette::get(cx).danger)
+        announced_note("report-saved", t(cx, Text::ReportNotSaved), cx)
+          .text_color(Palette::get(cx).danger)
       }
     });
     // An empty line has no height of its own.
-    let lines = self.report.lines().map(|line| {
-      div()
-        .min_h(px(20.))
-        .child(SharedString::from(line.to_owned()))
-    });
+    let lines = self
+      .report
+      .lines()
+      .map(|line| div().min_h(px(20.)).child(label(line.to_owned())));
     div()
       .flex()
       .flex_col()

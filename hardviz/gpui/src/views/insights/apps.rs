@@ -27,6 +27,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::{
       CARD_PADDING, card, expander, heading, load_failure, note, numeric, placeholder,
       reading_cell, sorted_header,
@@ -642,7 +643,7 @@ impl AppsView {
         } else {
           &reading
         };
-        reading_cell(cell, t(cx, column.title()), spoken)
+        let cell = reading_cell(cell, t(cx, column.title()), spoken)
           .flex()
           .items_center()
           .justify_end()
@@ -660,8 +661,8 @@ impl AppsView {
               .tooltip(|window, cx| {
                 Tooltip::new(t(cx, Text::AppGpuNotRecorded)).build(window, cx)
               })
-          })
-          .into_any_element()
+          });
+        named(cell).into_any_element()
       })
       .collect()
   }

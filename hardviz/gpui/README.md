@@ -35,8 +35,8 @@ fail when a screen reader or the keyboard can no longer reach it. A test cannot 
 positions. When a control cannot be found, the test lists what there is.
 
 Neither a test nor a screen reader can see a plain string. Text that stands on its own is a `label` or
-`heading_label` (`src/ui/label.rs`). Text inside a control that has a name stays a plain string, or it
-is read twice.
+`heading_label` (`src/ui/label.rs`), as `note`, `numeric` and `pill` already are. When the name of a
+row or a control repeats the text inside it, wrap that in `named`, or it is read twice.
 
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and

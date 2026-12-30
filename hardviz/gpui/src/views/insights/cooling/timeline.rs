@@ -18,6 +18,7 @@ use crate::{
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, mark_labels},
     icon::Icon,
+    label::label,
     parts::{card, heading, note, numeric, placeholder},
   },
 };
@@ -174,7 +175,7 @@ impl CoolingView {
             .rounded_full()
             .bg(entry.hue),
         )
-        .child(entry.name)
+        .child(label(entry.name))
         .children(entry.value.map(numeric))
     });
     div()

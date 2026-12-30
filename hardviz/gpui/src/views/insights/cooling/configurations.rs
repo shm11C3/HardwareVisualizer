@@ -19,7 +19,7 @@ use crate::{
   settings::{Settings, TemperatureUnit},
   theme::Palette,
   ui::{
-    label::heading_label,
+    label::{heading_label, named},
     parts::{note, numeric, pill, segmented, sideways},
   },
 };
@@ -304,7 +304,7 @@ fn table(rows: &[Row], cx: &App) -> Div {
         .child(note(t(cx, Text::ConfigurationNewCpu), cx))
     });
     [
-      Some(shown.into_any_element()),
+      Some(named(shown).into_any_element()),
       replaced.map(IntoElement::into_any_element),
     ]
   });
