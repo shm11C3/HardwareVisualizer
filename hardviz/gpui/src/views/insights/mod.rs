@@ -115,7 +115,7 @@ fn moment(milliseconds: i64, range: Range, language: Language) -> String {
   let days = (range.end - range.start).num_days();
   let pattern = match days {
     0 if range.start.with_timezone(&Local).date_naive() == time.date_naive() => "%H:%M",
-    0..14 => {
+    0..=14 => {
       return time
         .format(&format!("{} %H:%M", language.short_date_pattern()))
         .to_string();

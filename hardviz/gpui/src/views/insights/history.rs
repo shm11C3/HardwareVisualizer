@@ -339,7 +339,7 @@ impl HistoryView {
     let now = Utc::now();
     let oldest = now - self.selection.resolve(now).start;
     if let Some(retention) = Settings::get(cx).values().retention()
-      && oldest.num_days() > i64::from(retention)
+      && oldest > chrono::Duration::days(retention.into())
     {
       parts.push(note(message::history_deleted(cx, retention), cx).into_any_element());
     }
