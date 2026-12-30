@@ -43,6 +43,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  backup::BackupLabel,
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
@@ -289,16 +290,18 @@ impl Backend {
     (backend, receiver)
   }
 
-  /// Start reading this machine and recording into `directory`.
+  /// Start reading this machine and recording into `directory`. `label` is for the
+  /// backup that is kept when the history has to be upgraded first.
   pub fn machine(
     runtime: Handle,
     directory: &Path,
     settings: &mut Settings,
+    label: BackupLabel,
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
     let machine =
-      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings, label);
     let analytics = Analytics::start(
       settings.file(),
       settings.values(),

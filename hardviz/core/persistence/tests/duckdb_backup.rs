@@ -44,6 +44,7 @@ fn label(created_at: &str) -> BackupLabel {
     app_version: "2.0.0".to_owned(),
     created_at: at(created_at),
     settings,
+    panels: Some(json!({ "order": ["power"] })),
   }
 }
 

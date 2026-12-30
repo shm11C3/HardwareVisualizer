@@ -54,7 +54,8 @@ is running, starting this one only brings its window forward. A debug build uses
 `HardwareVisualizerDev` folder, which it shares with `cargo tauri dev`.
 
 When the history format of `main` is newer than that of the installed app, a release build upgrades the
-history, and the installed app can no longer open it.
+history, and the installed app can no longer open it. The history from before stays beside it as
+`hv-database-before-upgrade-<time>.duckdb`, a backup that a restore can read. Only the newest one is kept.
 
 `--data-dir <path>` uses another folder and starts beside the installed app. To try a build on a copy
 of real history, close the installed app and copy `hv-database.duckdb`, `hv-database.duckdb.wal` if

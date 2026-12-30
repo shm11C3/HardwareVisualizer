@@ -122,12 +122,33 @@ pub fn upgrade_selected_native_database(
   upgrade_selected_native_database_and_observe(paths, schema).0
 }
 
+/// [`upgrade_selected_native_database`] that calls `before` when there is an
+/// upgrade to do, with the database still as it was and the claim held.
+pub(super) fn upgrade_selected_native_database_after(
+  paths: &AuthorityPaths,
+  schema: NativeSchemaDefinition,
+  before: impl FnOnce(&OpenClaim),
+) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  upgrade(paths, schema, before).0
+}
+
 /// [`upgrade_selected_native_database`] paired with the [`AuthorityFacts`]
 /// already observed when no upgrade was needed, so startup does not open the
 /// native database a second time just to inspect the same metadata.
 pub fn upgrade_selected_native_database_and_observe(
   paths: &AuthorityPaths,
   schema: NativeSchemaDefinition,
+) -> (
+  Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError>,
+  Option<AuthorityFacts>,
+) {
+  upgrade(paths, schema, |_| {})
+}
+
+fn upgrade(
+  paths: &AuthorityPaths,
+  schema: NativeSchemaDefinition,
+  before: impl FnOnce(&OpenClaim),
 ) -> (
   Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError>,
   Option<AuthorityFacts>,
@@ -146,6 +167,7 @@ pub fn upgrade_selected_native_database_and_observe(
   let Some(plan) = plan_upgrade(&facts, &schema) else {
     return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), Some(facts));
   };
+  before(&claim);
   match run_upgrade(&claim, paths, &schema, &plan) {
     Ok(()) => (
       Ok(NativeSchemaUpgradeOutcome::Upgraded {

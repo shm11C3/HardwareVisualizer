@@ -1,16 +1,18 @@
 #![cfg(feature = "duckdb-archive")]
-//! Restoring, or starting empty, when the history cannot be opened (#3314).
+//! Restoring, or starting empty, when the history cannot be opened, and the backup
+//! before an upgrade (#3314).
 
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use hardviz_persistence::backup::{
-  BackupError, BackupLabel, create_backup, restore_unopenable, set_history_aside,
+  BackupError, BackupLabel, create_backup, read_backup, restore_unopenable,
+  set_history_aside, upgrade_with_backup,
 };
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
-  AuthorityPaths, AuthorityState, create_empty_native_database, inspect_authority,
-  observe_authority,
+  AuthorityPaths, AuthorityState, NativeSchemaUpgradeOutcome,
+  create_empty_native_database, inspect_authority, observe_authority,
 };
 use hardviz_persistence::database::native_schema::{
   NATIVE_SCHEMA_VERSION, get_native_schema,
@@ -34,6 +36,105 @@ fn names(folder: &Path) -> Vec<String> {
   names
 }
 
+/// Without the shared dispatch boundary, so it can run beside the other test.
+#[tokio::test]
+async fn an_upgrade_keeps_the_history_from_before_it() {
+  let data = tempfile::tempdir().unwrap();
+  let paths = AuthorityPaths::in_directory(data.path(), "hv.db", "hv-data.duckdb");
+  create_empty_native_database(paths.clone(), get_native_schema())
+    .await
+    .unwrap();
+  let step = get_native_schema().upgrades.last().unwrap();
+  assert!(step.sql.contains("process_executables"));
+  let connect = |file: &Path| duckdb::Connection::open(file).unwrap();
+  let make_older = |minute: u32| {
+    std::fs::remove_file(&paths.marker).unwrap();
+    let connection = connect(&paths.native_database);
+    connection
+      .execute_batch(&format!(
+        "DROP TABLE process_executables; \
+         UPDATE __hv_native_metadata SET schema_version = {}; \
+         INSERT INTO DATA_ARCHIVE (id, timestamp) \
+           VALUES ({minute}, '2026-12-01T00:0{minute}:00+00:00'); \
+         PRAGMA disable_checkpoint_on_shutdown",
+        step.from
+      ))
+      .unwrap();
+  };
+  let version_and_rows = |file: &Path| -> (u32, i64) {
+    connect(file)
+      .query_row(
+        "SELECT schema_version, (SELECT count(*) FROM DATA_ARCHIVE) \
+         FROM __hv_native_metadata",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+      )
+      .unwrap()
+  };
+  let label = |time: &str| BackupLabel {
+    app_version: "2.1.0".to_owned(),
+    created_at: at(time),
+    settings: Default::default(),
+    panels: None,
+  };
+  let upgraded = NativeSchemaUpgradeOutcome::Upgraded {
+    from: step.from,
+    to: NATIVE_SCHEMA_VERSION,
+  };
+  let live = ["hv-data.duckdb", "hv-database.authority.json"];
+  let kept = |time: &str| format!("hv-data-before-upgrade-{time}000Z.duckdb");
+
+  // --- Without an upgrade there is nothing to keep. ---
+  assert_eq!(
+    upgrade_with_backup(&paths, &label("2026-12-01T00:00:00Z")).unwrap(),
+    NativeSchemaUpgradeOutcome::NotNeeded
+  );
+  assert_eq!(names(data.path()), live);
+
+  // --- The backup is of the old version, with what was only in the log. ---
+  for (minute, day) in [(1, "02"), (2, "03")] {
+    make_older(minute);
+    let label = label(&format!("2026-12-{day}T00:00:00Z"));
+    assert_eq!(upgrade_with_backup(&paths, &label).unwrap(), upgraded);
+    assert_eq!(state(&paths), AuthorityState::NativeSelected);
+    let rows = i64::from(minute);
+    assert_eq!(
+      version_and_rows(&paths.native_database),
+      (NATIVE_SCHEMA_VERSION, rows)
+    );
+    // --- Only the newest one stays. ---
+    let kept = kept(&format!("202612{day}T000000"));
+    assert_eq!(names(data.path()), [kept.as_str(), live[0], live[1]]);
+    let kept = data.path().join(kept);
+    assert_eq!(read_backup(&kept).await.unwrap().label, label);
+    assert_eq!(version_and_rows(&kept), (step.from, rows));
+  }
+
+  // --- After an upgrade that fails, the older one stays instead. ---
+  make_older(3);
+  connect(&paths.native_database)
+    .execute_batch("ALTER TABLE GPU_DATA_ARCHIVE RENAME TO hidden")
+    .unwrap();
+  let before = names(data.path());
+  for _ in 0..2 {
+    assert!(upgrade_with_backup(&paths, &label("2026-12-03T12:00:00Z")).is_err());
+    assert_eq!(names(data.path()), before);
+  }
+  connect(&paths.native_database)
+    .execute_batch("ALTER TABLE hidden RENAME TO GPU_DATA_ARCHIVE")
+    .unwrap();
+  let result = upgrade_with_backup(&paths, &label("2026-12-03T18:00:00Z"));
+  assert_eq!(result.unwrap(), upgraded);
+
+  // --- When it cannot be made, the upgrade goes on and the older one stays. ---
+  let taken = data.path().join(kept("20261204T000000"));
+  std::fs::create_dir(&taken).unwrap();
+  make_older(4);
+  let result = upgrade_with_backup(&paths, &label("2026-12-04T00:00:00Z"));
+  assert_eq!(result.unwrap(), upgraded);
+  assert!(data.path().join(kept("20261203T180000")).is_file());
+}
+
 #[tokio::test]
 async fn a_history_that_cannot_be_opened_is_set_aside() {
   let data = tempfile::tempdir().unwrap();
@@ -49,6 +150,7 @@ async fn a_history_that_cannot_be_opened_is_set_aside() {
     app_version: "2.0.0".to_owned(),
     created_at: at("2026-12-01T00:00:00Z"),
     settings: Default::default(),
+    panels: None,
   };
   create_backup(label.clone(), &backup).await.unwrap();
 
