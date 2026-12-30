@@ -106,10 +106,10 @@ docs/
 - Documentation directories and handwritten Markdown files should use
   lowercase kebab-case. Generated legal notice files named
   `THIRD_PARTY_NOTICES.md` are the current exception.
-- `tmp/` is ignored scratch output. `publish.yml` generates
-  `tmp/THIRD_PARTY_NOTICES.md` and bundles it only in release builds, so
-  development and source builds show the Third-party notices tab as
-  unavailable.
+- `tmp/` is ignored scratch output. The workflows generate
+  `tmp/THIRD_PARTY_NOTICES.md` and [`packager/`](../packager/README.md) puts it
+  in every package, so only builds started from source show the third-party
+  notices as unavailable.
 
 ## Root-Level Documents
 

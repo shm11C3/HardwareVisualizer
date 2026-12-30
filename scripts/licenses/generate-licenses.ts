@@ -8,49 +8,32 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-type NpmLicenseInfo = {
-  licenses: string;
-  repository?: string;
-  publisher?: string;
-  email?: string;
-  licenseFile?: string;
-};
-
-type CargoLicenseInfo = {
-  name: string;
-  version: string;
-  license: string;
-  repository?: string;
-  description?: string;
-};
-
 type CargoMetadata = {
   packages: CargoPackage[];
-  workspace_members: string[];
 };
 
 type CargoPackage = {
-  id: string;
   name: string;
   version: string;
+  license: string | null;
+  repository: string | null;
   manifest_path: string;
+  /** `null` for a crate of this workspace. */
+  source: string | null;
 };
+
+// Everything a 2.x release compiles: the app and the Windows sensor service.
+const RELEASED = ["hardviz-gpui", "hardviz-sensor-service"];
+
+const usage =
+  "Usage: node --experimental-strip-types script.ts <linux|windows|macos|tmp>";
 
 // ==========================
 // Argument processing
 // ==========================
-const target = process.argv[2]; // "linux" or "windows"
-const feature = process.argv[3];
+const target = process.argv[2];
 if (!target || !["linux", "windows", "macos", "tmp"].includes(target)) {
-  console.error(
-    "Usage: node --experimental-strip-types script.ts <linux|windows|macos|tmp> [duckdb-archive]",
-  );
-  process.exit(1);
-}
-if (feature && feature !== "duckdb-archive") {
-  console.error(
-    "Usage: node --experimental-strip-types script.ts <linux|windows|macos|tmp> [duckdb-archive]",
-  );
+  console.error(usage);
   process.exit(1);
 }
 
@@ -60,231 +43,106 @@ const outputDir =
     ? path.resolve("./tmp")
     : path.resolve(`./docs/licenses/${target}`);
 const outputPath = path.join(outputDir, "THIRD_PARTY_NOTICES.md");
-const npmLockfilePath = path.resolve("./package-lock.json");
-const cargoLockfilePath = path.resolve("./Cargo.lock");
-
-const generateLicenseTxt = (
-  name: string,
-  licenses: string,
-  repository?: string,
-  publisher?: string,
-  email?: string,
-) => {
-  let output = `## ${name}\n\n`;
-  output += `- License: ${licenses}\n`;
-  if (repository) output += `- Repository: [${repository}](${repository})\n`;
-  if (publisher) output += `- Publisher: ${publisher}\n`;
-  if (email) output += `- Email: <${email}>\n`;
-  output += "\n";
-
-  return output;
-};
 
 let output = "# THIRD_PARTY_NOTICES\n\n";
 
 output +=
   "This application includes third-party libraries licensed under their respective licenses.\n\n";
 
-let npmDependencyCount = 0;
-let rustDependencyCount = 0;
-
-//
-// ====================
-// 1. Node.js dependencies (prod only)
-// ====================
-//
-try {
-  // --excludePrivatePackages drops the app's own package.json entry (marked
-  // "private": true so it never publishes to npm). Without it, license-checker
-  // ignores our actual "license" field and force-labels the app UNLICENSED
-  // (see license-checker/lib/index.js, `if (json.private) ... = UNLICENSED`).
-  // This file is for third-party notices, so the app itself doesn't belong in it.
-  const npmRawJson = execSync(
-    "npx license-checker --production --excludePrivatePackages --json",
-    {
-      encoding: "utf8",
-    },
+/**
+ * The license text of a crate: a file with a usual name, or else any other
+ * license file, such as the one of the icons in `gpui-kit-assets`.
+ */
+const findLicenseFile = (cratePath: string): string | undefined => {
+  const files = readdirSync(cratePath, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort();
+  return (
+    ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYING"].find((name) =>
+      files.includes(name),
+    ) ?? files.find((name) => /^(licen[sc]e|copying|unlicense)/i.test(name))
   );
-  const npmData = JSON.parse(npmRawJson);
-  npmDependencyCount = Object.keys(npmData).length;
+};
 
-  for (const [name, info] of Object.entries(npmData) as [
-    string,
-    NpmLicenseInfo,
-  ][]) {
-    output += generateLicenseTxt(
-      name,
-      info.licenses,
-      info.repository,
-      info.publisher,
-      info.email,
-    );
+const run = (command: string) =>
+  execSync(command, { encoding: "utf8", maxBuffer: 100 * 1024 * 1024 });
 
-    // Get the contents of the license file
-    if (info.licenseFile) {
-      const licenseContent = readFileSync(info.licenseFile, {
-        encoding: "utf8",
-      });
-      output += "```LICENSE\n";
-      output += `${licenseContent.trim().replace(/```/g, "`` ``` ``")}\n`;
-      output += "```\n\n";
-    }
-  }
-} catch (e) {
-  console.error("❌ Failed to collect NPM licenses:", e);
-  throw e;
+const metadata: CargoMetadata = JSON.parse(
+  run("cargo metadata --locked --format-version 1"),
+);
+
+// Keep only the crates that a release compiles through "normal" dependency
+// edges, i.e. code that actually ships in the built binary. A crate's own
+// target kinds do not tell: almost every crate declares "test"/"example"/
+// "custom-build" targets for itself regardless of how *we* depend on it.
+//
+// `cargo tree` answers this, and `cargo metadata` does not: metadata resolves
+// the features of the whole workspace together, so the crates that other
+// members turn on in shared dependencies would be listed too.
+const packages = RELEASED.map((name) => `--package ${name}`).join(" ");
+const treeText = run(
+  `cargo tree --locked ${packages} --edges normal --target all --prefix none`,
+);
+const releasedCrates = new Set(
+  [...treeText.matchAll(/^(\S+) v(\S+)/gm)].map(
+    ([, name, version]) => `${name}@${version}`,
+  ),
+);
+
+// The workspace members themselves are the app, not a third-party notice.
+const thirdParty = metadata.packages
+  .filter((crate) => crate.source !== null)
+  .filter((crate) => releasedCrates.has(`${crate.name}@${crate.version}`))
+  .sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, "en") ||
+      a.version.localeCompare(b.version, "en", { numeric: true }),
+  );
+
+// A command can succeed with an empty result, and the manual notices below do
+// not make up for a missing list.
+if (thirdParty.length === 0) {
+  throw new Error("Cannot write THIRD_PARTY_NOTICES.md without any crate");
 }
 
-//
-// ====================
-// 2. Rust dependencies (filtered by metadata)
-// ====================
-//
-try {
-  const cargoFeatureArgs = feature ? ` --features ${feature}` : "";
-  const cargoJson = execSync(`cargo license${cargoFeatureArgs} --json`, {
-    encoding: "utf8",
-  });
-  const cargoData: CargoLicenseInfo[] = JSON.parse(cargoJson);
+for (const {
+  name,
+  version,
+  license,
+  repository,
+  manifest_path,
+} of thirdParty) {
+  output += `## ${name}\n\n`;
+  output += `- Version: ${version}\n`;
+  output += `- License: ${license ?? "see the license file"}\n`;
+  if (repository) output += `- Repository: [${repository}](${repository})\n`;
+  output += "\n";
 
-  const metadataJson = execSync(
-    `cargo metadata${cargoFeatureArgs} --format-version 1`,
-    {
-      encoding: "utf8",
-      maxBuffer: 100 * 1024 * 1024,
-    },
-  );
-  const metadata: CargoMetadata = JSON.parse(metadataJson);
-
-  // Keep only the crates that a release compiles through "normal" dependency
-  // edges, i.e. code that actually ships in the built binary. A crate's own
-  // target kinds do not tell: almost every crate declares "test"/"example"/
-  // "custom-build" targets for itself regardless of how *we* depend on it.
-  //
-  // `cargo tree` answers this, and `cargo metadata` does not: metadata
-  // resolves the features of the whole workspace together, so the crates that
-  // hardviz-gpui turns on in shared dependencies would be listed too. That
-  // crate is left out because no release contains it yet.
-  const treeText = execSync(
-    `cargo tree --workspace --exclude hardviz-gpui --edges normal --target all --prefix none${cargoFeatureArgs}`,
-    { encoding: "utf8", maxBuffer: 100 * 1024 * 1024 },
-  );
-  const workspaceMemberIds = new Set(metadata.workspace_members);
-  // Exclude the workspace members themselves: they are the app, not a
-  // third-party notice.
-  const memberKeys = new Set(
-    metadata.packages
-      .filter((pkg) => workspaceMemberIds.has(pkg.id))
-      .map((pkg) => `${pkg.name}@${pkg.version}`),
-  );
-  const runtimeCrates = new Set<string>();
-  for (const [, name, version] of treeText.matchAll(/^(\S+) v(\S+)/gm)) {
-    const crateKey = `${name}@${version}`;
-    if (!memberKeys.has(crateKey)) runtimeCrates.add(crateKey);
+  const cratePath = path.dirname(manifest_path);
+  const licenseFile = findLicenseFile(cratePath);
+  if (licenseFile) {
+    const text = readFileSync(path.join(cratePath, licenseFile), "utf8");
+    output += "```LICENSE\n";
+    output += `${text.trim().replace(/```/g, "`` ``` ``")}\n`;
+    output += "```\n\n";
   }
-
-  const packageMap: Record<string, string> = {};
-  for (const pkg of metadata.packages) {
-    packageMap[`${pkg.name}@${pkg.version}`] = pkg.manifest_path
-      .replace(/\\/g, "/")
-      .replace(/\/Cargo.toml$/, "");
-  }
-
-  for (const crate of cargoData) {
-    const crateKey = `${crate.name}@${crate.version}`;
-    if (!runtimeCrates.has(crateKey)) continue; // Exclude build/test only crates
-
-    rustDependencyCount += 1;
-    output += generateLicenseTxt(crate.name, crate.license, crate.repository);
-
-    // Find LICENSE file and add its contents
-    const cratePath = packageMap[crateKey];
-    if (cratePath) {
-      const licenseFiles = [
-        "LICENSE",
-        "LICENSE-MIT",
-        "LICENSE-APACHE",
-        "COPYING",
-      ];
-      for (const file of licenseFiles) {
-        const licensePath = path.join(cratePath, file);
-        if (existsSync(licensePath)) {
-          const licenseContent = readFileSync(licensePath, "utf8");
-          output += "```LICENSE\n";
-          output += `${licenseContent.trim().replace(/```/g, "`` ``` ``")}\n`;
-          output += "```\n\n";
-          break;
-        }
-      }
-    }
-  }
-} catch (e) {
-  console.error("❌ Failed to collect Rust licenses:", e);
-  throw e;
 }
 
 const manualDir = path.resolve("./docs/licenses/manual");
 
-/**
- * Append manual notices from the manual directory.
- *
- * @returns {string} A string containing the concatenated manual notices, or an empty string if none exist.
- */
-const appendManualNotices = () => {
-  if (!existsSync(manualDir)) return "";
-
+if (existsSync(manualDir)) {
   const files = readdirSync(manualDir)
-    .filter((f) => f.endsWith(".md"))
-    .filter(
-      (f) =>
-        feature === "duckdb-archive" || f !== "duckdb-bundled-libraries.md",
-    )
+    .filter((file) => file.endsWith(".md"))
     .sort();
-
-  if (files.length === 0) return "";
-
-  let s = "";
-  for (const f of files) {
-    const p = path.join(manualDir, f);
-    const content = readFileSync(p, "utf8").trim();
-    s += `${content}\n\n`;
+  for (const file of files) {
+    output += `${readFileSync(path.join(manualDir, file), "utf8").trim()}\n\n`;
   }
-  return s;
-};
-
-/**
- * Refuse to write an incomplete notice file when a dependency lockfile exists.
- *
- * A successful command can still produce an empty result, for example when a
- * tool silently skips a dependency graph. Manual notices do not make up for a
- * missing generated dependency section, so validate the generated counts
- * before writing the combined output.
- */
-const assertGeneratedSections = () => {
-  const missingSections: string[] = [];
-  if (existsSync(npmLockfilePath) && npmDependencyCount === 0) {
-    missingSections.push(`NPM (lockfile: ${npmLockfilePath})`);
-  }
-  if (existsSync(cargoLockfilePath) && rustDependencyCount === 0) {
-    missingSections.push(`Rust (lockfile: ${cargoLockfilePath})`);
-  }
-
-  if (missingSections.length > 0) {
-    throw new Error(
-      `Cannot write THIRD_PARTY_NOTICES.md with empty generated license sections: ${missingSections.join(", ")}`,
-    );
-  }
-};
+}
 
 // ==========================
 // Output
 // ==========================
-if (!existsSync(outputDir)) {
-  mkdirSync(outputDir, { recursive: true });
-}
-
-output += appendManualNotices();
-assertGeneratedSections();
-
+mkdirSync(outputDir, { recursive: true });
 writeFileSync(outputPath, output, "utf8");
-console.log(`✅ Combined license file written to ${outputPath}`);
+console.log(`✅ ${thirdParty.length} crates written to ${outputPath}`);

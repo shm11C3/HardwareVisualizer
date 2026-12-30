@@ -27,6 +27,7 @@ use crate::{
   theme::Palette,
   ui::{
     icon::{Icon, icon},
+    label::named,
     parts::numeric,
   },
 };
@@ -219,7 +220,7 @@ impl Render for Flyout {
         Metric::Gpu => Icon::GraphicsCard,
         Metric::GpuTemp => Icon::ThermometerLine,
       };
-      div()
+      let row = div()
         .id(name)
         .role(Role::Meter)
         .aria_label(format!("{name} {text}"))
@@ -229,7 +230,8 @@ impl Render for Flyout {
         .text_size(px(14.))
         .child(icon(symbol, px(18.), palette.muted_foreground))
         .child(div().flex_1().child(name))
-        .child(numeric(text.clone()).text_size(px(16.)))
+        .child(numeric(text.clone()).text_size(px(16.)));
+      named(row)
     });
     div()
       .id("tray-flyout")

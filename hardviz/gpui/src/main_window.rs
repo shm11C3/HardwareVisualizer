@@ -453,11 +453,25 @@ fn returns_maximized(_: &Window) -> bool {
 /// Ends this process and starts the app again with the window open.
 pub fn restart(window: &Window, cx: &mut App) {
   remember_placement(window, cx);
-  restart_app(cx);
+  restart_without_window(cx);
 }
 
-/// [`restart`] while the app is only in the tray.
+/// [`restart`], also when the window was closed to the tray in the meantime.
 pub fn restart_app(cx: &mut App) {
+  if let Some(MainWindow {
+    state: State::Open(window),
+    ..
+  }) = cx.try_global()
+    && window
+      .update(cx, |_, window, cx| restart(window, cx))
+      .is_ok()
+  {
+    return;
+  }
+  restart_without_window(cx);
+}
+
+fn restart_without_window(cx: &mut App) {
   #[cfg_attr(not(windows), expect(unused_mut))]
   let mut arguments: Vec<String> = std::env::args_os()
     .skip(1)
@@ -474,8 +488,9 @@ pub fn restart_app(cx: &mut App) {
 /// Ends this process and starts the app with `arguments`.
 pub fn start_again(arguments: Vec<String>, cx: &mut App) -> std::io::Result<()> {
   // GPUI restarts with `open` on macOS, which loses the arguments of an
-  // executable outside of a bundle, and with them the folder to use.
-  if cfg!(target_os = "macos") && !arguments.is_empty() {
+  // executable outside of a bundle, and with them the folder to use. Not in a
+  // test: its executable and arguments would run the same test without end.
+  if cfg!(all(target_os = "macos", not(test))) && !arguments.is_empty() {
     let app = std::env::current_exe()?;
     std::process::Command::new(app).args(&arguments).spawn()?;
     cx.quit();

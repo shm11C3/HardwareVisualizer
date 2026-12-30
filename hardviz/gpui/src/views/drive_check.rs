@@ -1,9 +1,7 @@
 //! Beside the drives: a button that looks for them again, and why the health of
 //! some could not be read.
 
-use gpui::{
-  App, Div, Entity, FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px,
-};
+use gpui::{App, Div, Entity, FontWeight, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Disableable, button::Button, live_region::LiveRegion};
 use hardviz_core::models::{ExternalComponentReasonKind, hardware::StorageHealthStatus};
 
@@ -16,7 +14,11 @@ use crate::{
   i18n::{Text, message, t},
   live::{DrivesFound, Inventory, Loadable},
   theme::{Palette, color},
-  ui::{icon::icon, parts::note},
+  ui::{
+    icon::icon,
+    label::heading_label,
+    parts::{announced_note, note},
+  },
 };
 
 pub fn heading(inventory: &Entity<Inventory>, cx: &App) -> Div {
@@ -63,18 +65,20 @@ pub fn heading(inventory: &Entity<Inventory>, cx: &App) -> Div {
 fn outcome(refresh: &Loadable<Option<DrivesFound>>, cx: &App) -> LiveRegion {
   let palette = Palette::get(cx);
   let (text, hue) = match refresh {
-    Loadable::Ready(Some(found)) => {
-      let time = found.at.format("%H:%M:%S").to_string();
-      let text = message::drives_found(cx, found.count as i64, time);
-      (text, palette.muted_foreground)
-    }
+    Loadable::Ready(Some(found)) => (found_text(found, cx), palette.muted_foreground),
     Loadable::Failed => (t(cx, Text::RedetectDrivesFailed).to_owned(), palette.danger),
     Loadable::Loading | Loadable::Ready(None) => (String::new(), palette.danger),
   };
-  LiveRegion::new("redetect-outcome", text)
-    .text_size(px(12.))
-    .line_height(px(18.))
-    .text_color(hue)
+  announced_note("redetect-outcome", text, cx).text_color(hue)
+}
+
+fn found_text(found: &DrivesFound, cx: &App) -> String {
+  let time = found.at.format("%H:%M:%S").to_string();
+  match found.count {
+    // None can also mean that nothing could look for them.
+    0 => message::drive_search_ended(cx, time),
+    count => message::drives_found(cx, count as i64, time),
+  }
 }
 
 /// What stands in for the drives when none has a record. `None` when the unread
@@ -150,7 +154,7 @@ pub fn unread_card(name: &str, cx: &App) -> Div {
             .truncate()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(SharedString::from(name.to_owned())),
+            .child(heading_label(name.to_owned(), 3)),
         )
         .child(note(t(cx, label), cx).flex_none()),
     )
@@ -215,6 +219,19 @@ mod tests {
       name: name.to_owned(),
       device_ids: device_ids.iter().map(ToString::to_string).collect(),
     }
+  }
+
+  #[gpui::test]
+  fn a_search_that_read_no_drive_does_not_say_there_is_none(
+    cx: &mut gpui::TestAppContext,
+  ) {
+    cx.update(|cx| {
+      cx.set_global(crate::settings::Settings::in_memory());
+      let at = chrono::Local::now();
+      let text = |count| found_text(&DrivesFound { count, at }, cx);
+      assert!(text(0).starts_with("Search finished, no drive read ("));
+      assert!(text(1).starts_with("1 drive found ("));
+    });
   }
 
   #[test]

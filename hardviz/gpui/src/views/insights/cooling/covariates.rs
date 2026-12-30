@@ -19,6 +19,7 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     icon::Icon,
+    label::{heading_label, named},
     parts::{card, heading, note, numeric},
   },
 };
@@ -310,7 +311,7 @@ fn table(factors: &[Factor], cx: &App) -> impl IntoElement + use<> {
         .children(names)
         .child(div().flex_none().w(px(TAG_WIDTH))),
     )
-    .children(rows)
+    .children(rows.map(named))
 }
 
 /// The difference to the room at each power, as a line through the records.
@@ -417,7 +418,11 @@ impl Lines {
       .flex_basis(px(CHART_WIDTH))
       .min_w_0()
       .gap_2()
-      .child(div().text_size(px(14.)).child(title.clone()))
+      .child(
+        div()
+          .text_size(px(14.))
+          .child(heading_label(title.clone(), 3)),
+      )
       .child(div().flex().flex_wrap().gap_x_5().children(legend))
       .child(
         div()

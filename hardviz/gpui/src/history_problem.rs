@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use gpui::{
-  AnyElement, App, ClipboardItem, Global, IntoElement, ParentElement, Styled, Window,
-  div, prelude::*, px,
+  AnyElement, AnyWindowHandle, App, ClipboardItem, Global, IntoElement, ParentElement,
+  Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
   Disableable, WindowExt,
@@ -313,20 +313,7 @@ fn set_aside(_: &gpui::ClickEvent, window: &mut Window, cx: &mut App) {
   let window = window.window_handle();
   cx.spawn(async move |cx| {
     let moved = moving.settle().await;
-    cx.update(|cx| {
-      let is_shown = window.update(cx, |_, window, cx| finish(moved.clone(), window, cx));
-      if is_shown.is_err() {
-        // The window closed to the tray meanwhile.
-        match after(moved) {
-          Some(step) => {
-            go_to(step, cx);
-            cx.default_global::<State>().is_open = true;
-            main_window::show(cx);
-          }
-          None => main_window::restart_app(cx),
-        }
-      }
-    });
+    cx.update(|cx| finish(moved, window, cx));
   })
   .detach();
 }
@@ -346,15 +333,23 @@ fn after(moved: Result<SetAside, String>) -> Option<Step> {
   }
 }
 
-fn finish(moved: Result<SetAside, String>, window: &mut Window, cx: &mut App) {
-  let step = after(moved);
-  let is_over = step.is_none();
-  // Trying again is still right if the app cannot start itself.
-  go_to(step.unwrap_or_default(), cx);
-  if is_over {
-    main_window::restart(window, cx);
-  } else if !cx.global::<State>().is_open {
-    show(window, cx);
+fn finish(moved: Result<SetAside, String>, window: AnyWindowHandle, cx: &mut App) {
+  let Some(step) = after(moved) else {
+    // Trying again is still right if the app cannot start itself.
+    go_to(Step::Choose, cx);
+    main_window::restart_app(cx);
+    return;
+  };
+  go_to(step, cx);
+  let was_open = std::mem::replace(&mut cx.default_global::<State>().is_open, true);
+  let shown = window.update(cx, |_, window, cx| {
+    if !was_open {
+      show(window, cx);
+    }
+  });
+  if shown.is_err() {
+    // It closed to the tray meanwhile. The next window shows what is open.
+    main_window::show(cx);
   }
 }
 
@@ -473,8 +468,6 @@ mod tests {
     }
   }
 
-  // On macOS the app starts itself directly, which would run this test again.
-  #[cfg(not(target_os = "macos"))]
   #[gpui::test]
   fn the_app_starts_again_to_try_again_and_with_an_empty_history(
     cx: &mut TestAppContext,
@@ -496,9 +489,10 @@ mod tests {
   #[gpui::test]
   fn a_failed_move_leads_back_and_a_half_one_names_the_folder(cx: &mut TestAppContext) {
     let mut app = open(false, cx);
-    app
-      .window
-      .update(|window, cx| finish(Err("no space".to_owned()), window, cx));
+    let window = app.window.window_handle();
+    TestAppContext::update(&app.window, |cx| {
+      finish(Err("no space".to_owned()), window, cx);
+    });
     app.settle();
     app.get("Label", "no space");
     app.get("Button", "Try again");
@@ -508,9 +502,7 @@ mod tests {
       folder: folder.clone(),
       reason: "locked".to_owned(),
     };
-    app
-      .window
-      .update(|window, cx| finish(Ok(split), window, cx));
+    TestAppContext::update(&app.window, |cx| finish(Ok(split), window, cx));
     app.settle();
     let details = format!("{}\n→ data\n\nlocked", folder.display());
     app.get("Label", &details);
@@ -520,6 +512,21 @@ mod tests {
     app.get("Button", "Copied");
     let copied = app.window.read_from_clipboard().and_then(|it| it.text());
     assert_eq!(copied, Some(details));
+  }
+
+  /// Such as while a slow disk still moves the files.
+  #[gpui::test]
+  fn a_failure_without_a_window_opens_one(cx: &mut TestAppContext) {
+    let mut app = open(false, cx);
+    let window = app.window.window_handle();
+    app.window.update(main_window::keep_running);
+    app.settle();
+    assert!(!app.is_open());
+    TestAppContext::update(&app.window, |cx| {
+      finish(Err("no space".to_owned()), window, cx);
+    });
+    app.settle();
+    app.reopened().get("Label", "no space");
   }
 
   #[gpui::test]

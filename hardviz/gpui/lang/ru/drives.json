@@ -14,6 +14,7 @@
   "driveReadRecorded": "Запись: {{time}}",
   "redetectDrives": "Повторно обнаружить накопители",
   "redetectDrivesFailed": "Не удалось повторно обнаружить накопители.",
+  "driveSearchEnded": "Поиск завершён, ни один накопитель не прочитан ({{time}})",
   "drivesFound_one": "Найден {{count}} накопитель ({{time}})",
   "drivesFound_few": "Найдено {{count}} накопителя ({{time}})",
   "drivesFound_many": "Найдено {{count}} накопителей ({{time}})",
