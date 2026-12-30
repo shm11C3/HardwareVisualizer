@@ -53,6 +53,9 @@ Each start writes a log file, in the folder 1.x uses. Files older than 90 days a
 | Linux             | `$XDG_DATA_HOME/HardwareVisualizer/logs`, usually in `~/.local/share` |
 | With `--data-dir` | `logs` in that folder                                                 |
 
+When the app crashes, the reason is in the log file, and a second process shows it in a window with a
+way to start again. The app starts that process with `--crashed <reason>`.
+
 `RUST_LOG` changes what is logged. `--demo` logs to the terminal only.
 
 `settings.json` and `store.json` (the open screen, the side menu, the chosen GPU) have the format of

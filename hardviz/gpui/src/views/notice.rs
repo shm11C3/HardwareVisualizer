@@ -1,31 +1,155 @@
-//! What the window shows when the app cannot start.
+//! What the window shows when the app cannot start, or has crashed.
+
+use std::{path::PathBuf, process::Command};
 
 use gpui::{
-  Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div,
-  prelude::*, px,
+  ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
+  div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{
+  button::{Button, ButtonVariants},
+  scroll::ScrollableElement,
+};
 
 use crate::{
+  crash,
   i18n::{Text, message, t},
   theme::Palette,
 };
 
-pub struct Notice(pub String);
+pub struct Problem {
+  /// Otherwise it could not start.
+  pub crashed: bool,
+  /// The error itself, for the report. Not translated, except where the user can
+  /// act on it.
+  pub details: String,
+  /// `None` when no log file was written.
+  pub logs: Option<PathBuf>,
+  /// For starting again.
+  pub arguments: Vec<String>,
+  pub copied: bool,
+  pub starting: bool,
+}
 
-impl Render for Notice {
+impl Problem {
+  fn start_again(&mut self, cx: &mut Context<Self>) {
+    self.starting = true;
+    cx.notify();
+    let arguments = self.arguments.clone();
+    let crashed = self.crashed;
+    cx.spawn(async move |problem, cx| {
+      if crashed {
+        cx.background_executor()
+          .spawn(async { crash::wait_for_the_end() })
+          .await;
+      }
+      let _ = problem.update(cx, |problem, cx| {
+        // GPUI restarts with `open` on macOS, which loses the arguments of an
+        // executable outside of a bundle, and with them the folder to use.
+        if cfg!(target_os = "macos") && !arguments.is_empty() {
+          let started = std::env::current_exe()
+            .and_then(|app| Command::new(app).args(&arguments).spawn());
+          match started {
+            Ok(_) => cx.quit(),
+            Err(error) => {
+              tracing::error!(%error, "could not start again");
+              problem.starting = false;
+              cx.notify();
+            }
+          }
+          return;
+        }
+        cx.set_restart_arguments(arguments.into_iter().map(Into::into).collect());
+        cx.restart();
+      });
+    })
+    .detach();
+  }
+}
+
+impl Render for Problem {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    const REPORT: &str = concat!(
+      "https://github.com/shm11C3/HardwareVisualizer/issues/new",
+      "?template=bug_report.yml&app-version=v",
+      env!("CARGO_PKG_VERSION")
+    );
     let palette = Palette::get(cx);
+    let copy = if self.copied {
+      Text::Copied
+    } else {
+      Text::CopyDetails
+    };
+    let title = if self.crashed {
+      Text::CrashedTitle
+    } else {
+      Text::StartFailedTitle
+    };
     div()
       .flex()
+      .flex_col()
       .size_full()
-      .items_center()
-      .justify_center()
+      .gap_4()
       .p_8()
       .bg(palette.background)
       .text_color(palette.foreground)
-      .text_size(px(15.))
-      .child(self.0.clone())
+      .text_size(px(14.))
+      .child(
+        div()
+          .text_size(px(18.))
+          .font_weight(FontWeight::SEMIBOLD)
+          .child(t(cx, title)),
+      )
+      .child(t(cx, Text::ProblemBody))
+      .child(
+        div()
+          .flex_1()
+          .min_h_0()
+          .rounded_md()
+          .bg(palette.muted)
+          .child(
+            div()
+              .size_full()
+              .p_3()
+              .child(self.details.clone())
+              .overflow_y_scrollbar(),
+          ),
+      )
+      .child(
+        div()
+          .flex()
+          .flex_wrap()
+          .gap_3()
+          .child(
+            Button::new("start-again")
+              .primary()
+              .label(t(cx, Text::StartAgain))
+              .loading(self.starting)
+              .on_click(cx.listener(|problem, _, _, cx| problem.start_again(cx))),
+          )
+          .child(
+            Button::new("report")
+              .outline()
+              .label(t(cx, Text::Report))
+              .on_click(|_, _, cx| cx.open_url(REPORT)),
+          )
+          .child(
+            Button::new("copy")
+              .outline()
+              .label(t(cx, copy))
+              .on_click(cx.listener(|problem, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(problem.details.clone()));
+                problem.copied = true;
+                cx.notify();
+              })),
+          )
+          .children(self.logs.clone().map(|logs| {
+            Button::new("logs")
+              .outline()
+              .label(t(cx, Text::OpenLogs))
+              .on_click(move |_, _, cx| cx.open_with_system(&logs))
+          })),
+      )
   }
 }
 
