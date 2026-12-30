@@ -147,7 +147,16 @@ pub async fn set_aside(directory: &Path) -> Result<SetAside, String> {
     Err(BackupError::HistorySplit { folder, reason }) => {
       Ok(SetAside::Split { folder, reason })
     }
-    Err(error) => Err(error.to_string()),
+    Err(error) => Err(why_not_moved(error)),
+  }
+}
+
+/// These errors speak of a backup file, and none is involved here.
+fn why_not_moved(error: BackupError) -> String {
+  match error {
+    BackupError::File(error) => error.to_string(),
+    BackupError::Unreadable(error) => error.to_string(),
+    error => error.to_string(),
   }
 }
 
@@ -806,6 +815,13 @@ mod tests {
       .collect();
     assert_eq!(kept, [b"damaged"]);
     open(folder.path()).await.unwrap();
+  }
+
+  #[test]
+  fn a_failed_move_does_not_speak_of_a_backup() {
+    let error = std::io::Error::other("used by another process");
+    let reason = why_not_moved(BackupError::File(error));
+    assert_eq!(reason, "used by another process");
   }
 
   #[tokio::test]
