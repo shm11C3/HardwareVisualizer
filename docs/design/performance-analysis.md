@@ -294,7 +294,8 @@ never the cap alone.
 
 A run cannot be judged when:
 
-- events were lost in the interval, or the loss is unknown
+- events were lost in the interval, the rows do not join up there, or the loss is
+  unknown
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
 - the application draws to several swap chains and the main one is unclear
@@ -462,6 +463,14 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   not list. If an update removes it, loss is unknown, not zero.
 - The service sets PresentMon's buffer larger than the default. Every program
   that draws shares it, so a very fast one can cause loss for the target.
+- These counts can all be zero while rows are wrong.
+  [In tests](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249722599), two
+  frames were missing just after a recording started under full CPU load, and rows
+  arrived at almost twice the real rate for about 2.5 seconds after the PC resumed.
+- The service therefore also checks that each row starts where the previous row of
+  the same swap chain ended. A break means that frames are missing or repeated there,
+  and is reported with its position. Whether the repeated rows shared one swap chain
+  is not known. If they did not, the rule for several swap chains applies instead.
 
 **Processing and transport**
 
