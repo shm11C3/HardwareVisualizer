@@ -4,14 +4,13 @@
 #
 # msi          the upgrade a user starts, with PawnIO files from an older release
 # msi-updater  the upgrade the updater of 1.x starts
-# nsis         the same with setup.exe
 # setup-to-msi    the MSI replaces setup.exe of 1.x, started by the updater of 1.x
 # folder-to-msi   the same by hand, from a folder of the user's choice, while 1.x runs
 # msi-fresh    no 1.x, with the PawnIO option of the MSI, and a SQLite history
 # msi-prerelease  the update of an earlier prerelease, which is in $Old
 param(
-  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'setup-to-msi', 'folder-to-msi', 'msi-fresh', 'msi-prerelease')][string]$Kind,
-  # Folders with one MSI and one setup.exe each.
+  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'setup-to-msi', 'folder-to-msi', 'msi-fresh', 'msi-prerelease')][string]$Kind,
+  # Folders with one MSI each, and a setup.exe in the old one.
   [Parameter(Mandatory)][string]$Old,
   [Parameter(Mandatory)][string]$New,
   [Parameter(Mandatory)][string]$Version,
@@ -169,8 +168,8 @@ function Test-FormerSetup([string]$oldFolder) {
   }
 }
 
-$fromSetup = $Kind -in 'nsis', 'setup-to-msi', 'folder-to-msi'
-$folder = if ($Kind -eq 'nsis') { "$env:LOCALAPPDATA\HardwareVisualizer" } else { "$env:ProgramFiles\HardwareVisualizer" }
+$fromSetup = $Kind -in 'setup-to-msi', 'folder-to-msi'
+$folder = "$env:ProgramFiles\HardwareVisualizer"
 $app = "$folder\hardware-visualizer.exe"
 $oldFolder = switch ($Kind) {
   'setup-to-msi' { "$env:LOCALAPPDATA\HardwareVisualizer" }
@@ -178,7 +177,7 @@ $oldFolder = switch ($Kind) {
   default { $folder }
 }
 $oldApp = "$oldFolder\hardware-visualizer.exe"
-$newPackage = Get-Package $New ($Kind -eq 'nsis')
+$newPackage = Get-Package $New
 $log = "/l*v `"$out"
 
 if ($Kind -eq 'msi-fresh') {
@@ -253,7 +252,6 @@ else {
     'msi' { Install msiexec "/i `"$newPackage`" /qn /norestart $log\new.log`"" }
     'folder-to-msi' { Install msiexec "/i `"$newPackage`" /qn /norestart $log\new.log`"" }
     { $_ -in 'msi-updater', 'setup-to-msi' } { Install msiexec "/i `"$newPackage`" /passive /promptrestart AUTOLAUNCHAPP=True $log\new.log`"" }
-    'nsis' { Install $newPackage '/P /R /UPDATE' }
   }
   Assert 'the upgrade ends by itself' ($result -in 'exit 0', 'exit 3010') $result
   if ($Kind -eq 'msi') {
@@ -278,11 +276,7 @@ else {
 $installed = Get-Installation
 # The MSI writes a prerelease as a fourth number.
 Assert 'Windows lists one app with the new version' ($installed.Entries.Count -eq 1 -and $installed.Entries[0].DisplayVersion.Replace('-', '.') -eq $Version.Replace('-', '.')) "$($installed.Entries.DisplayVersion)"
-# The app tells by this file that setup.exe installed it.
-Assert 'only setup.exe adds uninstall.exe' ((Test-Path "$folder\uninstall.exe") -eq ($Kind -eq 'nsis'))
-if ($Kind -ne 'nsis') {
-  Assert 'the sensor service runs from its folder' ($installed.Service.State -eq 'Running' -and $installed.Service.PathName -like "*$folder*") "$($installed.Service.State) $($installed.Service.PathName)"
-}
+Assert 'the sensor service runs from its folder' ($installed.Service.State -eq 'Running' -and $installed.Service.PathName -like "*$folder*") "$($installed.Service.State) $($installed.Service.PathName)"
 if ($oldFolder -ne $folder) {
   $broken = @($installed.Shortcuts | Where-Object { $_ -notlike "* -> $app" })
   Assert 'every shortcut starts the new version' ($installed.Shortcuts.Count -ge 1 -and $broken.Count -eq 0) ($installed.Shortcuts -join ', ')
@@ -315,9 +309,7 @@ if ($before) {
 }
 Copy-Item "$env:LOCALAPPDATA\HardwareVisualizer\logs" "$out\logs" -Recurse -ErrorAction SilentlyContinue
 
-$result = if ($Kind -eq 'nsis') { Install "$folder\uninstall.exe" '/S' } else { Install msiexec "/x `"$newPackage`" /qn /norestart $log\remove.log`"" }
-# The uninstaller of NSIS continues in a copy of itself.
-[void](Wait-Until { -not (Test-Path $app) } 60)
+$result = Install msiexec "/x `"$newPackage`" /qn /norestart $log\remove.log`""
 $left = Get-Installation
 Assert 'the uninstall removes the app and the service' ($left.Entries.Count -eq 0 -and -not (Test-Path $app) -and -not $left.Service) $result
 Assert 'the uninstall keeps the history' (Test-Path $database)

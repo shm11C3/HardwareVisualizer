@@ -38,7 +38,6 @@ test("a tag becomes a version that an MSI can have", () => {
 
 const PACKAGES = {
   "packages-Windows/msi/HardwareVisualizer_2.0.0_x64_en-US.msi": true,
-  "packages-Windows/nsis/HardwareVisualizer_2.0.0_x64-setup.exe": true,
   "packages-macOS/dmg/HardwareVisualizer_2.0.0_aarch64.dmg": false,
   "packages-macOS/macos/HardwareVisualizer.app.tar.gz": true,
   "packages-Linux/appimage/HardwareVisualizer_2.0.0_amd64.AppImage": true,
@@ -86,7 +85,6 @@ test("a release has every package and no signature file", () => {
     "HardwareVisualizer_2.0.0_aarch64.dmg",
     "HardwareVisualizer_2.0.0_amd64.AppImage",
     "HardwareVisualizer_2.0.0_amd64.deb",
-    "HardwareVisualizer_2.0.0_x64-setup.exe",
     "HardwareVisualizer_2.0.0_x64_en-US.msi",
     "HardwareVisualizer_2.0.0_x86_64.tar.gz",
     "PKGBUILD",
@@ -110,7 +108,8 @@ test("the files of a prerelease have names that GitHub keeps", () => {
 test("latest.json has what the updater of 1.x reads", () => {
   const { latest } = collect();
   assert.equal(latest.version, "2.0.0");
-  // The places of v1.14.0 without the Mac with an Intel processor.
+  // The places of v1.14.0 without the Mac with an Intel processor and setup.exe, which
+  // is updated with "windows-x86_64".
   assert.deepEqual(Object.keys(latest.platforms).sort(), [
     "darwin-aarch64",
     "darwin-aarch64-app",
@@ -120,7 +119,6 @@ test("latest.json has what the updater of 1.x reads", () => {
     "linux-x86_64-rpm",
     "windows-x86_64",
     "windows-x86_64-msi",
-    "windows-x86_64-nsis",
   ]);
   assert.deepEqual(latest.platforms["windows-x86_64"], {
     signature: "of packages-Windows/msi/HardwareVisualizer_2.0.0_x64_en-US.msi",

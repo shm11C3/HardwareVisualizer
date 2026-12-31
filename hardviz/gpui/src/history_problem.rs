@@ -18,7 +18,7 @@ use crate::{
   backend::{Backend, HistoryProblem, SetAside},
   consent,
   i18n::{Text, t},
-  main_window, msi_notice,
+  main_window,
   theme::Palette,
   ui::{label::label, parts::placeholder},
   view_state::ViewState,
@@ -131,11 +131,7 @@ fn go_to(step: Step, cx: &mut App) {
 fn go_on(window: &mut Window, cx: &mut App) {
   cx.default_global::<State>().is_open = false;
   // After Escape the dialog closes only when this has returned.
-  window.defer(cx, |window, cx| {
-    if !msi_notice::offer(window, cx) {
-      consent::offer(window, cx);
-    }
-  });
+  window.defer(cx, consent::offer);
 }
 
 /// The window closes and has a question of its own.

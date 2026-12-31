@@ -5,7 +5,7 @@
 use gpui::TestAppContext;
 
 use super::{drawn::recorded, *};
-use crate::{consent, msi_notice, tray, update};
+use crate::{consent, tray, update};
 
 /// The colour picker of gpui-component answers the keyboard and the mouse only.
 const KEYBOARD_ONLY: [&str; 3] = [
@@ -205,11 +205,6 @@ fn dialogs_can_be_read(cx: &mut TestAppContext) {
   app.settle();
   app.get("Heading", "What is sent");
   check_texts(&mut app, "the question about usage statistics");
-  app.press("escape");
-  app.window.update(msi_notice::show);
-  app.settle();
-  app.get("Heading", "How to switch");
-  check_texts(&mut app, "the notice about the MSI");
   app.press("escape");
   TestAppContext::update(&app.window, |cx| update::found(Some("9.1.0"), true, cx));
   app.settle();

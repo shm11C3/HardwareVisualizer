@@ -34,7 +34,6 @@ mod live;
 mod logging;
 mod main_window;
 mod motion;
-mod msi_notice;
 mod panels;
 mod pictures;
 mod placement;

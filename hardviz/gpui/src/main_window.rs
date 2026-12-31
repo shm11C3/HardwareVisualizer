@@ -19,7 +19,6 @@ use crate::{
   autostart, consent, history_problem,
   i18n::{Text, t},
   live::Live,
-  msi_notice,
   placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
@@ -285,7 +284,7 @@ fn open(cx: &mut App) {
           }
           // One at a time. Each offers the next one itself when it closes.
           let _ = window.update(cx, |_, window, cx| {
-            if !history_problem::offer(window, cx) && !msi_notice::offer(window, cx) {
+            if !history_problem::offer(window, cx) {
               consent::offer(window, cx);
             }
           });
@@ -414,7 +413,6 @@ fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
   history_problem::dismiss(window, cx);
-  msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
   update::dismiss(window, cx);
   if window.has_active_dialog(cx) {

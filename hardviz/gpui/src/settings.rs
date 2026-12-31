@@ -288,9 +288,6 @@ pub struct Values {
   /// Windows only.
   #[serde(deserialize_with = "or_default")]
   pub elevated_startup_mode: bool,
-  /// The user does not want to hear about the MSI again. Windows only.
-  #[serde(deserialize_with = "or_default")]
-  pub nsis_migration_notice_dismissed: bool,
   #[serde(deserialize_with = "or_default")]
   pub external_component_guidance: Guidance,
   #[serde(deserialize_with = "or_default")]
@@ -380,7 +377,6 @@ impl Default for Values {
       close_to_tray: false,
       close_to_tray_choice_made: false,
       elevated_startup_mode: false,
-      nsis_migration_notice_dismissed: false,
       external_component_guidance: Guidance::default(),
       transparent_ui: false,
       window_opacity: WindowOpacity::default(),

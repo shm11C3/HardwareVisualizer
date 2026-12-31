@@ -64,10 +64,8 @@ exit 0
     @{ file = 'setup [test].exe'; mode = 'success'; extension = '.exe'; succeeds = $true },
     @{ file = 'plugin.dll'; mode = 'success'; extension = '.dll'; succeeds = $true },
     @{ file = 'setup.msi'; mode = 'success'; extension = '.msi'; succeeds = $true },
-    @{ file = 'nst82B9.tmp'; mode = 'success'; extension = '.exe'; succeeds = $true },
-    @{ file = 'nst82B9.TMP'; mode = 'success'; extension = '.exe'; succeeds = $true },
-    @{ file = 'missing.tmp'; mode = 'missing-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer produced no file' },
-    @{ file = 'failed.tmp'; mode = 'nonzero-with-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer failed after writing' }
+    @{ file = 'missing.exe'; mode = 'missing-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer produced no file' },
+    @{ file = 'failed.exe'; mode = 'nonzero-with-output'; extension = '.exe'; succeeds = $false; diagnostic = 'Error: mock signer failed after writing' }
   )
   foreach ($case in $cases) {
     $inputPath = Join-Path $testRoot $case.file

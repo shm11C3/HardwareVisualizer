@@ -7,7 +7,7 @@ of the app and has its own `Cargo.lock`.
 
 | System  | Packages                       | Made by                              |
 | ------- | ------------------------------ | ------------------------------------ |
-| Windows | `.msi`, `-setup.exe`           | `src/main.rs`                        |
+| Windows | `.msi`                         | `src/main.rs`                        |
 | macOS   | `.app`, `.dmg`                 | `src/main.rs`                        |
 | Linux   | `.deb`, `.rpm`                 | `src/main.rs`                        |
 | Linux   | AppImage, `PKGBUILD` and files | `linux/from-deb.sh`, from the `.deb` |
@@ -94,14 +94,14 @@ or a GitHub runner.
 
 - `linux/check-package.sh`: Ubuntu, Fedora and Arch Linux in containers. Every library
   has to come with the package, and the app and the AppImage have to keep running.
-- `windows/check-upgrade.ps1`: MSI, the MSI as the updater of 1.x starts it, and
-  `setup.exe`. Settings and history have to survive the upgrade and the uninstall. It
+- `windows/check-upgrade.ps1`: the MSI, also as the updater of 1.x starts it. Settings and history have to survive the upgrade and the uninstall. It
   also covers the PawnIO option of the MSI and the replacement of outdated PawnIO files,
   and the MSI over a 1.x that `setup.exe` has installed.
 
 ## The MSI over setup.exe
 
-1.x also has `setup.exe`, which installs for one user in `%LOCALAPPDATA%`. The MSI does
+2.x has one installer for Windows ([ADR 0043](../docs/adr/0043-one-windows-installer.md)).
+1.x also had `setup.exe`, which installs for one user in `%LOCALAPPDATA%`. The MSI does
 not take over that folder. It installs in Program Files, and then the installed app
 removes the files, the shortcuts and the entry in "Installed apps" of the former one
 and lets the system start the new one, if it started the former one. Turned off in Task
@@ -115,8 +115,8 @@ Installing on macOS is not checked.
 
 - `tauri bundle` makes the Linux packages depend on WebKit and GTK, which this app
   does not use, and its AppImage always carries GTK.
-- `tauri-bundler` stays at 2.10.6 because later versions bring an NSIS plugin that
-  the signing service refuses. That version cannot make a package for pacman.
+- `tauri-bundler` stays at 2.10.6 because the template of the MSI is a copy of its own.
+  That version cannot make a package for pacman.
 
 ## Dependencies on Linux
 

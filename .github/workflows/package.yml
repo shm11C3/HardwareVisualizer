@@ -220,13 +220,12 @@ jobs:
           shopt -s nullglob
           cd "target/$PROFILE/bundle"
           cargo run --locked --manifest-path "$GITHUB_WORKSPACE/packager/Cargo.toml" -- sign \
-            msi/*.msi nsis/*-setup.exe macos/*.app.tar.gz appimage/*.AppImage deb/*.deb rpm/*.rpm
+            msi/*.msi macos/*.app.tar.gz appimage/*.AppImage deb/*.deb rpm/*.rpm
 
-      - name: Check the Windows installers
+      - name: Check the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Get-ChildItem target/$env:PROFILE/bundle/nsis/*-setup.exe)) { throw "No NSIS installer was produced" }
           $msi = Get-ChildItem target/$env:PROFILE/bundle/msi/*.msi | Select-Object -First 1
           if (-not $msi) { throw "No MSI was produced" }
           ./hardviz/app/windows/wix/check-main-template.ps1 $msi.FullName
@@ -244,7 +243,6 @@ jobs:
           name: packages-${{ runner.os }}
           path: |
             target/${{ inputs.profile }}/bundle/msi/*.msi*
-            target/${{ inputs.profile }}/bundle/nsis/*-setup.exe*
             target/${{ inputs.profile }}/bundle/dmg/*.dmg
             target/${{ inputs.profile }}/bundle/macos/*.app.tar.gz*
             target/${{ inputs.profile }}/bundle/deb/*.deb*
@@ -327,7 +325,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: ${{ fromJSON(inputs.sign && '["msi", "msi-updater", "nsis", "setup-to-msi", "folder-to-msi", "msi-fresh"]' || '["msi", "msi-updater", "nsis", "setup-to-msi", "folder-to-msi", "msi-fresh", "msi-prerelease"]') }}
+        kind: ${{ fromJSON(inputs.sign && '["msi", "msi-updater", "setup-to-msi", "folder-to-msi", "msi-fresh"]' || '["msi", "msi-updater", "setup-to-msi", "folder-to-msi", "msi-fresh", "msi-prerelease"]') }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
