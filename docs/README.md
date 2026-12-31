@@ -25,6 +25,7 @@ documentation.
 - [SQLite conversion path retirement decision](adr/0025-retire-sqlite-conversion-path-in-v2.md)
 - [Native-only persistence for new families decision](adr/0030-native-only-persistence-for-new-families.md)
 - [Native DuckDB Hardware Archive Design Doc](design/hardware-archive-duckdb.md)
+- [One Windows installer decision](adr/0043-one-windows-installer.md)
 - [External Component Setup decision](adr/0024-external-component-setup.md)
 - [External Component Setup Design Doc](design/external-component-setup.md)
 - [Windows sensor service decision](adr/0029-windows-sensor-service.md)
