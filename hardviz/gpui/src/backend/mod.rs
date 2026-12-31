@@ -12,7 +12,7 @@ mod old_copy;
 mod sensors;
 
 pub use analytics::Analytics;
-pub use database::{HistoryProblem, SetAside, is_unconverted};
+pub use database::{HistoryProblem, RestoreEnd, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
@@ -24,6 +24,7 @@ use std::{
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc,
   },
 };
 
@@ -423,17 +424,29 @@ impl Backend {
     })
   }
 
-  /// Replaces the history, so only after the user agreed. `current` labels the
-  /// history that is kept. Returns what the backup holds beside its history.
+  /// Replaces the history, also one that could not be opened, so only after the user
+  /// agreed. `current` labels the history that is kept, if it can be labelled.
+  /// `restored` also gets the label of the backup, for a caller that cannot await.
   pub fn restore_backup(
     &self,
     backup: PathBuf,
     current: BackupLabel,
-  ) -> Fetch<BackupLabel> {
-    fetch!(self, |machine| machine.restore_backup(backup, current), {
-      let _ = backup;
-      current
-    })
+    restored: mpsc::Sender<BackupLabel>,
+  ) -> Fetch<RestoreEnd> {
+    let machine = match &self.source {
+      Source::Machine(machine) => Some(machine.restore_backup(backup, current.clone())),
+      Source::Demo(_) => None,
+    };
+    Fetch::new(self.runtime.spawn(async move {
+      let end = match machine {
+        Some(restoring) => restoring.await?,
+        None => RestoreEnd::Restored(current),
+      };
+      if let RestoreEnd::Restored(label) = &end {
+        let _ = restored.send(label.clone());
+      }
+      Ok(end)
+    }))
   }
 
   /// What a restore or an update replaced, the newest one first.

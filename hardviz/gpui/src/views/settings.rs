@@ -93,6 +93,7 @@ pub struct SettingsView {
   page: Option<AnyView>,
   scroll: ScrollHandle,
   /// On a section when something outside this screen leads there.
+  history_focus: FocusHandle,
   sensors_focus: FocusHandle,
   about_focus: FocusHandle,
   /// Its place, until the next drawing, which knows where it is.
@@ -102,7 +103,9 @@ pub struct SettingsView {
   is_visible: bool,
 }
 
-/// Below the title, General, Appearance and History.
+/// Below the title, General and Appearance.
+const HISTORY_PLACE: usize = 3;
+/// Below those and History.
 const SENSORS_PLACE: usize = 4;
 /// Below those, Sensors and Privacy.
 const ABOUT_PLACE: usize = 6;
@@ -151,6 +154,7 @@ impl SettingsView {
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       page: None,
       scroll: ScrollHandle::new(),
+      history_focus: cx.focus_handle(),
       sensors_focus: cx.focus_handle(),
       about_focus: cx.focus_handle(),
       scrolls_to: None,
@@ -185,6 +189,11 @@ impl SettingsView {
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
     self.page = None;
+  }
+
+  /// Goes to where backups are restored.
+  pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.go_to(HISTORY_PLACE, &self.history_focus.clone(), window, cx);
   }
 
   /// Goes to where the sensor service and PawnIO are set up.
@@ -714,6 +723,11 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::History, cx)
+          .id("history-settings")
+          .debug_selector(|| "history-settings".to_owned())
+          .role(Role::Group)
+          .aria_label(t(cx, Text::History))
+          .track_focus(&self.history_focus)
           .child(row(
             Text::RecordHistory,
             Some(Text::RecordHistoryHint),

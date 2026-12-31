@@ -160,6 +160,37 @@ fn why_not_moved(error: BackupError) -> String {
   }
 }
 
+/// How a restore ended. An error means that nothing has changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RestoreEnd {
+  /// With what the backup holds beside its history.
+  Restored(BackupLabel),
+  /// The history that [`open`] failed for can be opened by now, and is as it was.
+  HistoryUsable,
+  /// As [`SetAside::Split`].
+  Split { folder: PathBuf, reason: String },
+}
+
+/// Puts `backup` in the place of the history that [`open`] failed for, whose files
+/// are kept as [`set_aside`] keeps them. Only after the user agreed.
+pub async fn restore_unopenable(
+  directory: &Path,
+  backup: &Path,
+) -> Result<RestoreEnd, String> {
+  match backup::restore_unopenable(&paths(directory), backup, Utc::now()).await {
+    Ok(restored) => {
+      let folder = restored.previous.display();
+      tracing::info!(%folder, "restored a backup and set the history aside");
+      Ok(RestoreEnd::Restored(restored.contents.label))
+    }
+    Err(BackupError::HistoryUsable) => Ok(RestoreEnd::HistoryUsable),
+    Err(BackupError::HistorySplit { folder, reason }) => {
+      Ok(RestoreEnd::Split { folder, reason })
+    }
+    Err(error) => Err(error.to_string()),
+  }
+}
+
 fn prepare_existing(paths: &AuthorityPaths, label: &BackupLabel) -> Result<(), String> {
   let version = NATIVE_SCHEMA_VERSION;
   upgrade_with_backup(paths, label).map_err(|e| e.to_string())?;
@@ -828,6 +859,30 @@ mod tests {
     let error = std::io::Error::other("used by another process");
     let reason = why_not_moved(BackupError::File(error));
     assert_eq!(reason, "used by another process");
+  }
+
+  #[tokio::test]
+  async fn a_backup_takes_the_place_of_a_history_that_cannot_be_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chosen.hvbackup");
+    let data = folder.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    open(&data, label()).await.unwrap();
+    let made = backup::create_backup(label(), &file).await.unwrap();
+    native(made).unwrap();
+    dispatch::shutdown().await.unwrap();
+
+    let usable = restore_unopenable(&data, &file).await;
+    assert_eq!(usable, Ok(RestoreEnd::HistoryUsable));
+
+    let live = paths(&data).native_database;
+    std::fs::write(&live, "damaged").unwrap();
+    // The damaged file is no backup either.
+    assert!(restore_unopenable(&data, &live).await.is_err());
+    assert_eq!(std::fs::read(&live).unwrap(), b"damaged");
+    let restored = restore_unopenable(&data, &file).await.unwrap();
+    assert!(matches!(restored, RestoreEnd::Restored(_)), "{restored:?}");
+    prepare_existing(&paths(&data), &label()).unwrap();
   }
 
   #[tokio::test]
