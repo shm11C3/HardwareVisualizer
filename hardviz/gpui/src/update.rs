@@ -138,7 +138,7 @@ pub fn offer(window: &mut Window, cx: &mut App) {
 }
 
 pub fn show(window: &mut Window, cx: &mut App) {
-  let Some(release) = available(cx).cloned() else {
+  let Some(shown) = available(cx).cloned() else {
     return;
   };
   let is_other_open = window.has_active_dialog(cx);
@@ -149,7 +149,10 @@ pub fn show(window: &mut Window, cx: &mut App) {
   }
   update.is_open = true;
   window.open_dialog(cx, move |dialog, _, cx| {
-    let step = cx.global::<Update>().step.clone();
+    let update = cx.global::<Update>();
+    let step = update.step.clone();
+    // A check may have found a newer one, or none, while the dialog is open.
+    let release = update.available.clone().unwrap_or_else(|| shown.clone());
     let is_installing = matches!(step, Step::Installing);
     let tag = release.tag();
     dialog
