@@ -1071,7 +1071,7 @@ async fn pinning_a_baseline_twice_changes_nothing() {
       window_end_date: day("2026-01-07"),
       sample_minutes: 1,
     },
-    at("2027-01-01T00:00:00Z"),
+    at("2000-01-01T00:00:00Z"),
   )
   .await
   .unwrap();
@@ -1093,7 +1093,7 @@ async fn pinning_a_baseline_twice_changes_nothing() {
     )
     .unwrap();
   assert!(
-    !established_at.starts_with("2027"),
+    !established_at.starts_with("2000"),
     "the second establishment must not touch established_at, got {established_at}"
   );
 }
