@@ -17,7 +17,7 @@ health data, may become unavailable. Changing the preference does not lower the
 current process's privileges. User-created highest-privilege scheduled tasks
 and compatibility settings must be changed separately by their owner.
 
-The NSIS/portable app can use an already installed compatible service, but
+An app that the MSI has not installed can use an already installed compatible service, but
 service installation requires the protected MSI. Without it, available
 monitoring and fallbacks continue. Successful upgrades do not show a migration
 CTA. If an attempted sensor collection and its fallbacks still leave visible

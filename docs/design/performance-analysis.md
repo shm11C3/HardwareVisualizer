@@ -174,6 +174,17 @@ work, waiting for another thread, and two kinds of frame cap gave the same frame
 values. The rules below therefore say what each value proves, what it does not
 prove, and when the answer is that the cause cannot be determined.
 
+[Recordings of one real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249169865)
+showed three traps that the rules must avoid:
+
+- **An average hides a mix.** One run had a GPU share of 89%, but its slow
+  frames were not slow because of more GPU work. Another run at 66% was held by a
+  cap, and a third at 68% was not.
+- **Threads look busy when the GPU is the limit.** They ran for 98% of the frame in
+  the two runs that the GPU limited.
+- **A setting is not evidence.** A cap of 30 fps in the game's own settings had no
+  effect.
+
 ### From observation to answer
 
 1. **Check that the run can answer the question.** If it cannot, stop here and
@@ -183,7 +194,8 @@ prove, and when the answer is that the cause cannot be determined.
    meets the target, stop here: "target met" is the answer, and there is no limit
    to explain. It has no certainty level.
 3. **State the facts** for the slow frames, and for the ordinary frames of the
-   same run.
+   same run. Judge each frame first and then count. Never judge the average of the
+   run.
 4. **Judge each hypothesis.** Every one is judged, so more than one can be
    supported:
    - **Supported:** everything it needs was measured and is met.
@@ -200,6 +212,11 @@ When only some frames miss the budget, a hypothesis needs a contrast: its facts
 must be clearly more common in the slow frames than in the ordinary ones. A
 condition that is present all the time does not explain an occasional spike.
 
+Compare GPU busy time in milliseconds here, not only as a share. When it is equal in
+the slow and the ordinary frames, more GPU work is not why the slow frames took
+longer, and GPU work is contradicted as the cause of the difference. The GPU can
+still limit the ordinary frames, so the answer names both.
+
 ### What each observation proves
 
 | Observation                            | Proves                                                           | Does not prove                                                                                                                                                                                    |
@@ -208,11 +225,14 @@ condition that is present all the time does not explain an occasional spike.
 | GPU busy for a small part of the frame | The GPU spent little of that frame on this application's work    | That the GPU was free, or that the CPU was the limit                                                                                                                                              |
 | Long time before `Present` (`CPUBusy`) | The application had not presented yet                            | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included                                                                                                                          |
 | Long time inside `Present` (`CPUWait`) | The application was held in `Present`                            | Whether the GPU queue, VSync or a cap held it                                                                                                                                                     |
+| Short time inside `Present`            | The application was not held in `Present`                        | That it did not wait for the GPU. A game that the GPU limited spent only 0.1 ms there                                                                                                             |
 | Zero for every GPU value               | Nothing. PresentMon writes zero when it saw no GPU work          | An idle GPU                                                                                                                                                                                       |
 | Render thread running                  | The thread occupied a logical processor                          | Useful work. A cap or a driver can busy-wait                                                                                                                                                      |
 | Render thread waiting                  | The thread could not continue                                    | The reason. The thread that woke it is a separate observation                                                                                                                                     |
+| The threads that wake it are running   | Those threads occupied logical processors                        | A CPU limit. The same is seen when the GPU is the limit                                                                                                                                           |
 | The thread that woke the render thread | Which thread to look at next, when it belongs to the application | The reason, when it belongs to another program. The desktop compositor woke the thread after GPU work and after VSync                                                                             |
 | Render thread ready but not running    | It waited for a processor                                        | Which program should be closed                                                                                                                                                                    |
+| A frame cap in the settings            | Nothing until the frame times show it                            | That the cap works                                                                                                                                                                                |
 | Low total CPU usage                    | Nothing about this frame                                         | Spare capacity. One thread can be the limit                                                                                                                                                       |
 | A thermal or power limit signal        | The device limited itself                                        | An effect on the frame rate                                                                                                                                                                       |
 
@@ -235,14 +255,15 @@ application then stays undecided, so both GPU hypotheses are shown as possible.
 When other programs did little GPU work in the interval, this problem does not
 arise.
 
-| Hypothesis                          | Needs                                                                                                                     | Evidence against it                                                                   | Easily confused with          | Experiment                                                                                                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **GPU work of this application**    | GPU busy for nearly the whole frame, and little GPU work from other programs                                              | Substantial GPU work from another program                                             | Shared GPU                    | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
-| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval                   | The other program's work is absent from the intervals with slow frames                | GPU work of this application  | Close the other program                                                                                                                                  |
-| **CPU work of one thread**          | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it          | Frame times that cluster at a fixed interval                                          | A cap that busy-waits         | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall                                         |
-| **Frame cap or VSync**              | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval             | Widely spread frame times                                                             | CPU work of constant length   | Turn off the cap or VSync. The frame rate should rise                                                                                                    |
-| **Waiting for a processor**         | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread        | Close the program that ran instead                                                                                                                       |
-| **Waiting for storage or memory**   | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes                       | The request belongs to unrelated work                                                 | A wait without a known reason | Depends on the request                                                                                                                                   |
+| Hypothesis                          | Needs                                                                                                                            | Evidence against it                                                                   | Easily confused with           | Experiment                                                                                                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **GPU work of this application**    | GPU busy for nearly the whole frame, and little GPU work from other programs                                                     | Substantial GPU work from another program                                             | Shared GPU                     | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
+| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval                          | The other program's work is absent from the intervals with slow frames                | GPU work of this application   | Close the other program                                                                                                                                  |
+| **CPU work of one thread**          | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it                 | Frame times that cluster at a fixed interval                                          | A cap that busy-waits          | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall                                         |
+| **CPU work of several threads**     | Free GPU time, and the threads that wake the render thread running for nearly the whole frame in turn, though no single one does | Waits without a known reason in that chain                                            | Waiting for the GPU by polling | Lower a setting that costs CPU time, or pause the game's simulation. Frame time should fall                                                              |
+| **Frame cap or VSync**              | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval                    | Widely spread frame times                                                             | CPU work of constant length    | Turn off the cap or VSync. The frame rate should rise                                                                                                    |
+| **Waiting for a processor**         | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame        | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread         | Close the program that ran instead                                                                                                                       |
+| **Waiting for storage or memory**   | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes                              | The request belongs to unrelated work                                                 | A wait without a known reason  | Depends on the request                                                                                                                                   |
 
 - **Limit signals are not hypotheses.** A thermal or power limit is added to a
   supported GPU or CPU work hypothesis when it affects that device in the same
@@ -273,17 +294,24 @@ never the cap alone.
 
 A run cannot be judged when:
 
-- events were lost in the interval, or the loss is unknown
+- events were lost in the interval, the rows do not join up there, or the loss is
+  unknown
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
 - the application draws to several swap chains and the main one is unclear
 - the run misses the target, but has too few slow frames to compare
 - the scene changed during the run
 
-A GPU busy time between "nearly the whole frame" and "a small part" leaves no
-hypothesis supported. The saved MSFS 2024 and Cities: Skylines II recordings all
-lie there. The certainty levels do not solve this. It needs evidence from scheduler
-recordings of real games.
+A GPU busy time between "nearly the whole frame" and "a small part" is common in
+games. It does not support or contradict GPU work, which stays undecided. The other
+hypotheses are then judged without free GPU time:
+
+- **Frame cap or VSync** can still be supported. Frame times that hardly vary around
+  a known cap are strong evidence, whatever the GPU share is.
+- **The CPU, processor and storage hypotheses** can be supported by their thread
+  evidence, but are at most possible while GPU work is undecided. When GPU work is
+  contradicted by an equal GPU busy time in slow and ordinary frames, "likely" is
+  possible again.
 
 An indeterminate result is a normal answer. It names the reason and what would
 resolve it.
@@ -327,8 +355,9 @@ advice to buy hardware.
   these separated every CPU-side cause except CPU work and a cap that busy-waits
 - How the render thread was found. PresentMon does not report it. The thread that
   runs both at the start of each frame and at its `Present` call was the right one
-  in those loads. When two threads match equally well, the render thread is
-  unknown
+  in those loads. Look at the whole recording, because a second thread can match for a
+  while. When two threads match every frame, the render thread is unknown. This
+  happened in one of five recordings of a real game
 - GPU running time of each process, from the Windows `GPU Engine` counters. They
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
@@ -368,10 +397,14 @@ known cause is among those it names, so report how many it names too.
 ### Open questions
 
 - Which wrong rate is acceptable for release, for each cause and certainty level
-- Whether the render thread can be found the same way in games, where many threads
-  run at once, and how far to follow the threads that wake it
+- How to choose between two threads that both match every frame, and how far to
+  follow the threads that wake the render thread
 - What counts as "nearly the whole frame", "a small part" and "clearly more
-  common"
+  common". In the two runs that the GPU limited, half of the frames had a share
+  above 94% and 97%, and nine in ten were above 90%. That is one game on one PC, so
+  it is not a threshold yet
+- How to recognize a thread that waits for the GPU by polling, so that it is not
+  counted as CPU work
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
   PresentMon has less information about the last two
 
@@ -430,6 +463,14 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   not list. If an update removes it, loss is unknown, not zero.
 - The service sets PresentMon's buffer larger than the default. Every program
   that draws shares it, so a very fast one can cause loss for the target.
+- These counts can all be zero while rows are wrong.
+  [In tests](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249722599), two
+  frames were missing just after a recording started under full CPU load, and rows
+  arrived at almost twice the real rate for about 2.5 seconds after the PC resumed.
+- The service therefore also checks that each row starts where the previous row of
+  the same swap chain ended. A break means that frames are missing or repeated there,
+  and is reported with its position. Whether the repeated rows shared one swap chain
+  is not known. If they did not, the rule for several swap chains applies instead.
 
 **Processing and transport**
 

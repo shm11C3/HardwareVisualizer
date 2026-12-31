@@ -3,7 +3,7 @@
 
 mod download;
 mod install;
-mod package;
+pub mod package;
 pub mod release;
 
 use std::time::Duration;

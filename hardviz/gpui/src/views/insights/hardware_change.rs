@@ -32,7 +32,7 @@ use crate::{
   theme::Palette,
   ui::{
     label::label,
-    parts::{note, opener},
+    parts::{failure_note, note, opener},
   },
 };
 
@@ -695,7 +695,7 @@ impl Render for ChangeForm {
       .children(
         self
           .failure
-          .map(|failure| note(t(cx, failure), cx).text_color(Palette::get(cx).danger)),
+          .map(|failure| failure_note("change-failure", t(cx, failure), cx)),
       )
       .child(end)
   }

@@ -17,8 +17,7 @@ use crate::{
   format,
   i18n::{Text, language, message, t},
   live::Loadable,
-  theme::Palette,
-  ui::parts::{load_failure, note},
+  ui::parts::{failure_note, load_failure, note},
 };
 
 /// Shown only while there is one.
@@ -206,11 +205,7 @@ impl Render for KeptHistories {
     )
     .child(div().w_full().flex().flex_col().gap_3().children(rows))
     .when(self.has_failed, |row| {
-      row.child(
-        note(t(cx, Text::KeptRemoveFailed), cx)
-          .w_full()
-          .text_color(Palette::get(cx).danger),
-      )
+      row.child(failure_note("kept-failure", t(cx, Text::KeptRemoveFailed), cx).w_full())
     })
   }
 }

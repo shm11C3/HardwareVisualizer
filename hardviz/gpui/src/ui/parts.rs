@@ -153,9 +153,29 @@ pub fn announced_note(
     .text_color(Palette::get(cx).muted_foreground)
 }
 
+/// An [`announced_note`] about something that failed.
+pub fn failure_note(
+  id: impl Into<ElementId>,
+  text: impl Into<SharedString>,
+  cx: &App,
+) -> LiveRegion {
+  announced_note(id, text, cx).text_color(Palette::get(cx).danger)
+}
+
 /// Centered message where content would be.
 #[track_caller]
 pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
+  centered(cx).child(label(text))
+}
+
+/// A [`placeholder`] for a failed read, which a screen reader reads out.
+pub fn failure_placeholder(id: impl Into<ElementId>, text: Text, cx: &App) -> Div {
+  centered(cx)
+    .text_color(Palette::get(cx).danger)
+    .child(LiveRegion::new(id, t(cx, text)))
+}
+
+fn centered(cx: &App) -> Div {
   div()
     .flex()
     .flex_col()
@@ -167,25 +187,23 @@ pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
     .text_size(px(14.))
     .text_color(Palette::get(cx).muted_foreground)
     .text_center()
-    .child(label(text))
 }
 
 /// A failed read, with a way to try again.
-#[track_caller]
 pub fn load_failure(
   id: impl Into<ElementId>,
   text: Text,
   retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
   cx: &App,
 ) -> Div {
-  placeholder(t(cx, text), cx)
-    .text_color(Palette::get(cx).danger)
-    .child(
-      Button::new(id)
-        .outline()
-        .label(t(cx, Text::Retry))
-        .on_click(retry),
-    )
+  let id = id.into();
+  let message = ElementId::NamedChild(id.clone().into(), "failure".into());
+  failure_placeholder(message, text, cx).child(
+    Button::new(id)
+      .outline()
+      .label(t(cx, Text::Retry))
+      .on_click(retry),
+  )
 }
 
 /// Makes `button` open and close something. A screen reader asks for that by name

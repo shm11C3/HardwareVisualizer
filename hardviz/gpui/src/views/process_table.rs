@@ -589,6 +589,9 @@ impl Render for ProcessTable {
         .into_any_element()
     };
     div()
+      .id("process-table")
+      .role(Role::Table)
+      .aria_label(t(cx, Text::LiveProcesses))
       .flex()
       .flex_col()
       .size_full()

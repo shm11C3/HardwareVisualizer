@@ -277,6 +277,36 @@ fn the_process_list_fills_the_window_until_escape(cx: &mut TestAppContext) {
   assert_eq!(panels(&mut app), ALL);
 }
 
+/// A core that vanishes from the list would look like one that the CPU lacks.
+#[gpui::test]
+fn a_core_without_a_reading_keeps_its_place(cx: &mut TestAppContext) {
+  use crate::backend::CpuTemperatures;
+  use hardviz_core::models::CpuCoreTemperature;
+
+  let core = |processor_group, temperature_celsius| CpuCoreTemperature {
+    processor_group,
+    logical_processor: 0,
+    temperature_celsius,
+  };
+  let mut app = Interface::open(cx);
+  let backend = app.window.read(Backend::get);
+  let mut missing = |second| {
+    backend.staged.lock().unwrap().cpu_temperatures = Some(CpuTemperatures {
+      cores: vec![core(0, Some(51.)), core(1, second)],
+      ccds: Vec::new(),
+    });
+    app.pause(Duration::from_secs(5));
+    let texts = app.names("Label");
+    for name in ["Core at group 0, P0", "Core at group 1, P0"] {
+      assert!(texts.iter().any(|text| text == name), "{name}: {texts:?}");
+    }
+    assert!(!texts.iter().any(|text| text.starts_with("CCD")));
+    texts.iter().filter(|text| *text == "—").count()
+  };
+  let complete = missing(Some(62.));
+  assert_eq!(missing(None), complete + 1);
+}
+
 #[gpui::test]
 fn monitor_shows_only_the_graphs_and_is_remembered(
   cx: &mut TestAppContext,

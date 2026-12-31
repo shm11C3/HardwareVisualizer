@@ -122,11 +122,6 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/review-orchestrator.yml': []
-    '.github/workflows/scorecard.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.7'
-        - 'ossf/scorecard-action@v2.6.0'
     '.github/workflows/winget.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -231,11 +226,6 @@ dependencies:
         commit: 'sha1-fc920bf0ec8de6ee65d409111f7ec508035751ba'
         owner_id: 127126567
         repo_id: 586802280
-    'ossf/scorecard-action@v2.6.0':
-        ref: 'v2.6.0'
-        commit: 'sha1-23f22cd43608bae7a1f1fa2603d7314dee9538a5'
-        owner_id: 67707773
-        repo_id: 421101922
     'peter-evans/create-pull-request@v8.1.4':
         ref: 'v8.1.4'
         commit: 'sha1-197560e40247a4a511e4a792e6dbcfbcabd37b03'

@@ -10,8 +10,8 @@ use std::{
 
 use tauri_bundler::{
   AppCategory, BundleBinary, BundleSettings, CustomSignCommandSettings, DebianSettings,
-  MacOsSettings, NsisSettings, PackageSettings, PackageType, PlistKind, RpmSettings,
-  SettingsBuilder, UpdaterSettings, WindowsSettings, WixSettings, bundle_project,
+  MacOsSettings, PackageSettings, PackageType, PlistKind, RpmSettings, SettingsBuilder,
+  UpdaterSettings, WindowsSettings, WixSettings, bundle_project,
 };
 use tauri_utils::config::WebviewInstallMode;
 
@@ -152,7 +152,7 @@ fn package(repository: &Path, folder: &Path, version: String) -> Result<()> {
 /// The AppImage and the package for pacman are made from the deb, see `linux/`.
 fn package_types() -> Vec<PackageType> {
   if cfg!(windows) {
-    vec![PackageType::WindowsMsi, PackageType::Nsis]
+    vec![PackageType::WindowsMsi]
   } else if cfg!(target_os = "macos") {
     vec![PackageType::MacOsBundle, PackageType::Dmg]
   } else {
@@ -294,15 +294,12 @@ fn windows(repository: &Path, app: &Path) -> WindowsSettings {
       template: Some(wix.join("main.wxs")),
       fragment_paths: vec![
         wix.join("external-component-setup.wxs"),
+        wix.join("replace-setup.wxs"),
         wix.join("sensor-service.wxs"),
       ],
-      component_group_refs: vec!["ExternalComponentSetup".into()],
+      component_group_refs: vec!["ExternalComponentSetup".into(), "ReplaceSetup".into()],
       feature_refs: vec!["WindowsSensorService".into()],
       ..WixSettings::default()
-    }),
-    nsis: Some(NsisSettings {
-      installer_hooks: Some(app.join("windows/nsis/hooks.nsh")),
-      ..NsisSettings::default()
     }),
     ..WindowsSettings::default()
   }

@@ -60,7 +60,7 @@ use crate::{
     icon::{Icon, icon},
     label::{heading_label, label},
     panel::Dragged,
-    parts::{choice_menu, note, screen_title, segmented},
+    parts::{choice_menu, failure_note, note, screen_title, segmented},
   },
   view_state::ViewState,
 };
@@ -625,9 +625,7 @@ impl Render for SettingsView {
       Text::AutostartWithoutTray
     };
     let autostart_problem = self.autostart_failed.then(|| {
-      note(t(cx, Text::AutostartFailed), cx)
-        .pb_4()
-        .text_color(Palette::get(cx).danger)
+      failure_note("autostart-failure", t(cx, Text::AutostartFailed), cx).pb_4()
     });
 
     let close_to_tray = Switch::new("close-to-tray")
