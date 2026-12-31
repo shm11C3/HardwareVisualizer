@@ -41,15 +41,10 @@ fn restart_executable(_app_handle: &tauri::AppHandle) -> std::io::Result<PathBuf
 }
 
 fn spawn_restarted_child(exe_path: PathBuf) -> Result<(), String> {
-  // Spawn new process. It waits for this one to exit (`cli::restart_args`)
-  // so it neither opens the database beside this process's live owner nor
-  // exits as a second instance while this process is still draining.
-  #[allow(clippy::zombie_processes)]
-  std::process::Command::new(exe_path)
-    .args(cli::restart_args())
-    .spawn()
-    .map_err(|e| format!("Failed to restart process: {e}"))?;
-  Ok(())
+  // It waits for this process to exit, so it neither opens the database beside
+  // this process's live owner nor exits as a second instance while this process
+  // is still draining.
+  cli::start_again(&exe_path).map_err(|e| format!("Failed to restart process: {e}"))
 }
 
 async fn hand_off_to_restarted_process(
