@@ -89,7 +89,9 @@ pub struct HistoryView {
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
-  hover: Option<usize>,
+  /// Where the pointer is, as a share of the width of a chart. It rests there while
+  /// the wheel changes the period, and with it the buckets.
+  hover: Option<f32>,
   /// The chart a drag started on, and the buckets it covers.
   drag: Option<Drag>,
   gpus: Vec<String>,
@@ -192,7 +194,6 @@ impl HistoryView {
       return;
     }
     self.selection = selection;
-    self.hover = None;
     self.read(DEBOUNCE, cx);
   }
 
@@ -403,10 +404,11 @@ impl HistoryView {
       ChartEvent::Hover(index) => {
         // The button was released outside the window.
         let stale_drag = self.drag.take().is_some();
-        if self.hover == Some(index) && !stale_drag {
+        let hover = Some(range.share_of(index));
+        if self.hover == hover && !stale_drag {
           return;
         }
-        self.hover = Some(index);
+        self.hover = hover;
       }
       ChartEvent::Press(index) => {
         self.drag = Some(Drag {
@@ -422,7 +424,7 @@ impl HistoryView {
           return;
         };
         drag.to = range.bucket_start(index);
-        self.hover = Some(index);
+        self.hover = Some(range.share_of(index));
       }
       ChartEvent::Zoom { at, factor } => {
         // The chart still shows the period from before the wheel was turned.
@@ -438,6 +440,8 @@ impl HistoryView {
           return;
         };
         if let Some(selection) = range.zoom(drag.from, drag.to) {
+          // It may have been released off the charts, which nothing tells later.
+          self.hover = None;
           self.select(selection, cx);
         }
       }
@@ -597,7 +601,7 @@ impl HistoryView {
     &self,
     width: f32,
     height: f32,
-    hover: Option<usize>,
+    hover: Option<f32>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
     if let Some(notice) = history_problem::notice(cx) {
@@ -814,7 +818,7 @@ impl HistoryView {
       }));
     let range = history.range;
     let pointer = Pointer {
-      hover,
+      hover: hover.map(|share| range.position_at(share)),
       selection: self
         .drag
         .map(|drag| (range.position(drag.from), range.position(drag.to))),
