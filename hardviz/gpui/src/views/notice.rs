@@ -153,8 +153,6 @@ fn installer(package: Package) -> String {
   let (separator, ending) = match package {
     #[cfg(windows)]
     Package::Msi => ('_', "_x64_en-US.msi"),
-    #[cfg(windows)]
-    Package::Setup => ('_', "_x64-setup.exe"),
     #[cfg(target_os = "macos")]
     Package::App => ('_', "_aarch64.dmg"),
     #[cfg(target_os = "linux")]
