@@ -145,6 +145,11 @@ package (`src/update/install/`):
 - **AppImage and macOS**: the file or the bundle is replaced. macOS asks for a password when the user may not
   change the folder.
 
+Another program of the same user must not exchange the file while the system asks for administrator rights. On
+Linux and macOS the commands that run as root install a copy of their own, which they compare with the digest of
+the checked file first. On Windows the file stays open, and nobody can write or delete it, until the installer has
+ended.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of
