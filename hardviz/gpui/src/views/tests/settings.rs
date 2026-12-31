@@ -65,12 +65,12 @@ fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {
   app.activate("Switch", "Record history");
   assert!(app.get("Switch", "Record history").is("toggled"));
   let failed = "Could not save this setting. The previous value was restored.";
-  app.get("Alert", failed);
+  app.get("Status", failed);
 
   std::fs::remove_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(!app.get("Switch", "Record history").is("toggled"));
-  assert_eq!(app.names("Alert"), Vec::<String>::new());
+  assert_eq!(app.find("Status", failed), None);
 }
 
 #[gpui::test]
@@ -83,10 +83,10 @@ fn unreadable_settings_are_reported_on_every_screen_until_dismissed(
   let failed = "Could not read the settings file. Defaults are in use and nothing will be written to it.";
   for keys in ["secondary-1", "secondary-2", "secondary-3", "secondary-,"] {
     app.press(keys);
-    app.get("Alert", failed);
+    app.get("Status", failed);
   }
   app.activate("Button", "Close");
-  assert_eq!(app.names("Alert"), Vec::<String>::new());
+  assert_eq!(app.find("Status", failed), None);
 }
 
 #[gpui::test]
@@ -240,7 +240,7 @@ fn a_backup_is_saved_where_the_user_chooses(cx: &mut TestAppContext) {
       is_chosen.then(|| Path::new("chosen.hvbackup").to_path_buf())
     });
     app.settle();
-    let saved = app.find("Label", "Saved: chosen.hvbackup");
+    let saved = app.find("Status", "Saved: chosen.hvbackup");
     assert_eq!(saved.is_some(), is_chosen);
     assert!(app.get("Button", "Back Up Now…").is_enabled());
   }

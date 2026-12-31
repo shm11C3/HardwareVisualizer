@@ -18,7 +18,10 @@ use crate::{
   pictures::{self, Failure, Picture, Pictures},
   settings::{ImageOpacity, Settings},
   theme::Palette,
-  ui::{label::named, parts::note},
+  ui::{
+    label::named,
+    parts::{failure_note, note},
+  },
 };
 
 const TILE: f32 = 80.;
@@ -197,9 +200,7 @@ impl Render for BackgroundSettings {
         Failure::Add => Text::PictureNotAdded,
         Failure::Remove => Text::PictureNotDeleted,
       };
-      note(t(cx, text), cx)
-        .w_full()
-        .text_color(Palette::get(cx).danger)
+      failure_note("picture-failure", t(cx, text), cx).w_full()
     });
     let opacity = chosen.is_some().then(|| {
       let slider = percent_slider::view(&self.opacity, Text::PictureOpacity, cx);

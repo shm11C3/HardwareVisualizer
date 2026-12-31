@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Days, Local, Utc};
 use gpui::{
   App, AppContext, Context, Entity, Global, IntoElement, ParentElement,
-  PathPromptOptions, Render, SharedString, Styled, WeakEntity, Window, div, px,
+  PathPromptOptions, Render, SharedString, Styled, WeakEntity, Window, div,
 };
 use gpui_component::{
   Disableable, WindowExt,
@@ -22,7 +22,7 @@ use crate::{
   i18n::{Text, language, message, t},
   settings::Settings,
   theme::Palette,
-  ui::label::label,
+  ui::parts::{announced_note, failure_note, note},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,32 +306,27 @@ impl Render for BackupSettings {
           .disabled(is_busy || !has_archive)
           .on_click(cx.listener(|view, _, _, cx| view.back_up(cx))),
       );
-    let (text, has_failed) = match (&self.work, &self.outcome) {
-      (Some(work), _) => (work.label().map(|label| t(cx, label).into()), false),
+    const OUTCOME: &str = "backup-outcome";
+    let line = match (&self.work, &self.outcome) {
+      (Some(work), _) => {
+        let label = work.label();
+        label.map(|label| announced_note(OUTCOME, t(cx, label), cx).into_any_element())
+      }
       (None, Some(Outcome::Saved(file))) => {
         let text = message::backed_up(cx, file.display());
-        (Some(SharedString::from(text)), false)
+        Some(announced_note(OUTCOME, text, cx).into_any_element())
       }
-      (None, Some(Outcome::Failed(text))) => (Some(text.clone()), true),
-      (None, None) if !has_archive => {
-        (Some(t(cx, Text::ArchiveUnavailable).into()), true)
+      (None, Some(Outcome::Failed(text))) => {
+        Some(failure_note(OUTCOME, text.clone(), cx).into_any_element())
       }
-      (None, None) => (None, false),
+      (None, None) => (!has_archive).then(|| {
+        note(t(cx, Text::ArchiveUnavailable), cx)
+          .text_color(Palette::get(cx).danger)
+          .into_any_element()
+      }),
     };
-    let palette = Palette::get(cx);
-    let color = if has_failed {
-      palette.danger
-    } else {
-      palette.muted_foreground
-    };
-    row(Text::Backup, Some(Text::BackupHint), buttons, cx).children(text.map(|text| {
-      div()
-        .w_full()
-        .text_size(px(12.))
-        .line_height(px(18.))
-        .text_color(color)
-        .child(label(text))
-    }))
+    row(Text::Backup, Some(Text::BackupHint), buttons, cx)
+      .children(line.map(|line| div().w_full().child(line)))
   }
 }
 

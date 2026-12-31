@@ -3,9 +3,10 @@
 //! keyboard can still be out of its reach.
 
 use gpui::TestAppContext;
+use gpui_component::WindowExt;
 
 use super::{drawn::recorded, *};
-use crate::{consent, tray, update};
+use crate::{consent, i18n::Text, tray, ui::parts::load_failure, update};
 
 /// The colour picker of gpui-component answers the keyboard and the mouse only.
 const KEYBOARD_ONLY: [&str; 3] = [
@@ -59,12 +60,36 @@ fn check(app: &mut Interface, place: &str) {
     let names = app.names(role);
     assert!(!names.contains(&String::new()), "{place}: {role} {names:?}");
   }
+  let outside = rows_outside_tables(&app.tree());
+  assert!(outside.is_empty(), "{place}: {outside:#?}");
   let nodes = app.nodes();
   let titles = nodes
     .iter()
     .filter(|node| node.role == "Heading" && node.aria["level"] == 1);
   assert_eq!(titles.count(), 1, "{place}");
   check_texts(app, place);
+}
+
+/// The rows that nothing tells to be a part of a table.
+fn rows_outside_tables(tree: &Value) -> Vec<String> {
+  let nodes = tree["nodes"].as_object().unwrap();
+  let role = |node: &Value| node["aria"]["role"].as_str().map(str::to_owned);
+  let mut open: Vec<_> = nodes.values().collect();
+  open.retain(|node| role(node).as_deref() == Some("Table"));
+  let mut inside = Vec::new();
+  while let Some(node) = open.pop() {
+    for child in node["children"].as_array().into_iter().flatten() {
+      let child = child.as_str().unwrap();
+      inside.push(child);
+      open.push(&nodes[child]);
+    }
+  }
+  let rows = nodes.iter().filter(|(id, node)| {
+    role(node).as_deref() == Some("Row") && !inside.contains(&id.as_str())
+  });
+  rows
+    .map(|(_, node)| node["aria"]["label"].to_string())
+    .collect()
 }
 
 /// Every text on screen is read, and once.
@@ -256,4 +281,30 @@ fn settings_can_be_used(cx: &mut TestAppContext) {
     check(&mut app, page);
     app.activate("Button", "Back");
   }
+}
+
+/// The user looks for the result of a press where the press was, but a screen reader
+/// is still at the button.
+#[gpui::test]
+fn failures_are_announced(cx: &mut TestAppContext) {
+  let mut app = Interface::open(&mut recorded(cx));
+  app.window.update(|window, cx| {
+    window.open_dialog(cx, |dialog, _, cx| {
+      let failure = load_failure("retry-test", Text::LoadFailed, |_, _, _| {}, cx);
+      dialog.title("Test").child(failure)
+    });
+  });
+  app.settle();
+  app.get("Status", "Could not load the data.");
+  app.get("Button", "Try again");
+  check_texts(&mut app, "a failed read");
+  app.press("escape");
+
+  app.press("secondary-3");
+  app.activate("Button", "Dates and times");
+  app.type_text("tomorrow");
+  app.press("enter");
+  let failures = app.names("Status");
+  let is_told = |name: &String| name.starts_with("Enter a date and a time such as");
+  assert!(failures.iter().any(is_told), "{failures:?}");
 }

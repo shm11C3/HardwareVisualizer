@@ -902,7 +902,7 @@ mod tests {
       .window
       .simulate_new_path_selection(|_| Some("chosen.hvbackup".into()));
     app.settle();
-    app.get("Label", "Saved: chosen.hvbackup");
+    app.get("Status", "Saved: chosen.hvbackup");
     assert!(app.get("Button", "Restore…").is_enabled());
   }
 
