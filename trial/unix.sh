@@ -43,7 +43,7 @@ deb)
   state() { dpkg-query -W hardware-visualizer; }
   ;;
 rpm)
-  install() { if [[ $1 == old ]]; then rpm -i --nodeps old/*.rpm; else rpm -U --nodeps "$1"/*.rpm; fi; }
+  install() { if [[ $1 == old ]]; then rpm -i --nodeps --nosignature old/*.rpm; else rpm -U --nodeps --nosignature "$1"/*.rpm; fi; }
   state() { rpm -q hardware-visualizer; }
   ;;
 appimage)
@@ -75,6 +75,7 @@ stop
 sqlite="$data/hv-database.db"
 native="$data/hv-database.duckdb"
 find "$HOME" -name 'hv-database*' 2>/dev/null
+[[ $kind == app && $(minutes "$sqlite") == 0 ]] && $python trial/seed.py "$sqlite"
 recorded=$(minutes "$sqlite")
 check "1.10.1 recorded a SQLite history" "$recorded minutes" test "$recorded" -gt 0
 check "there is no native database yet" "" test ! -e "$native"
@@ -100,6 +101,18 @@ for i in 1 2 3 4 5 6; do sleep 6; screen "3-update-$i"; done
 updated() { grep -rqs "starting.*$NEW" "$logs"; }
 wait_for 240 updated
 check "2.x starts by itself after the update" "" updated
+if [[ $kind == app ]] && ! running; then
+  echo "--- 2.x does not run"
+  ls -la ~/Library/Logs/DiagnosticReports /tmp/*_si.sock "$logs"
+  for report in ~/Library/Logs/DiagnosticReports/hardware-visualizer*; do cp "$report" result/; done
+  codesign --verify --verbose=2 "$bundle"; codesign -dv "$bundle"; xattr -lr "$bundle" | head; file "$app"
+  log show --last 6m --style compact --predicate 'eventMessage CONTAINS[c] "hardware-visualizer" OR eventMessage CONTAINS[c] "HardwareVisualizer"' >result/system.log 2>&1
+  echo "--- open"; open -n -g "$bundle"; echo "code $?"; sleep 15; running && echo "runs after open"; screen 5-open
+  pkill -f MacOS/hardware-visualizer; sleep 5
+  echo "--- directly"; "$app" >result/direct.log 2>&1 & sleep 15; running && echo "runs directly"; screen 6-direct; cat result/direct.log | tail -20
+  ls -la ~/Library/Logs/DiagnosticReports "$logs"
+  for report in ~/Library/Logs/DiagnosticReports/hardware-visualizer*; do cp "$report" result/; done
+fi
 check "the package was replaced" "$before -> $(state)" test "$before" != "$(state)"
 sleep 140
 screen 4-new

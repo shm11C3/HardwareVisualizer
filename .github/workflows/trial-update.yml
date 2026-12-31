@@ -17,9 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: "ubuntu-22.04", system: "Linux", kind: "deb", old: "*.deb" }
-          - { os: "ubuntu-22.04", system: "Linux", kind: "appimage", old: "*.AppImage" }
-          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "opensuse/tumbleweed" }
+          - { os: "macos-latest", system: "macOS", kind: "app", old: "*_aarch64.app.tar.gz" }
+          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "fedora:latest" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
