@@ -99,18 +99,16 @@ pub fn start_installer() {
 
 /// Windows asks for administrator rights only after msiexec has started, so the answer
 /// comes when this process is gone. The shell waits for it, and starts the app as it
-/// was when there is no new version to do that.
+/// was when there is no new version to do that. The paths are in variables, because the
+/// shell would replace what looks like one in them.
 fn start(installer: Installer, app: &Path) -> Command {
-  let mut line = OsString::from("/d /s /c \"start \"\" /wait \"");
-  line.push(&installer.program);
-  line.push("\" ");
-  line.push(&installer.arguments);
-  line.push(" || start \"\" \"");
-  line.push(app);
-  line.push("\"\"");
+  const LINE: &str = r#"/d /v:off /s /c "start "" /wait "%HARDVIZ_INSTALLER%" %HARDVIZ_ARGUMENTS% || start "" "%HARDVIZ_APP%"""#;
   let mut command = Command::new(system("cmd.exe"));
   command
-    .raw_arg(line)
+    .raw_arg(LINE)
+    .env("HARDVIZ_INSTALLER", &installer.program)
+    .env("HARDVIZ_ARGUMENTS", &installer.arguments)
+    .env("HARDVIZ_APP", app)
     // The shell does not read it, but keeps it open until the installer has ended.
     .stdin(installer.file)
     // Not the folder of the app, which the installer replaces.
@@ -165,7 +163,9 @@ mod tests {
     // `exit` closes the window that `start` opens for it.
     std::fs::write(&app, "@echo x> \"%~dp0started\"\r\n@exit\r\n").unwrap();
     // Held, like a setup.exe is when it starts.
-    let program = folder.path().join("setup.exe");
+    let downloads = folder.path().join("50 %OS% & more");
+    std::fs::create_dir(&downloads).unwrap();
+    let program = downloads.join("setup.exe");
     std::fs::copy(system("cmd.exe"), &program).unwrap();
     let content = std::fs::read(&program).unwrap();
     let run = |arguments: &str| {
