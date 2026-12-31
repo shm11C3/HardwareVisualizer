@@ -1,14 +1,13 @@
 use std::{
-  ffi::{OsStr, OsString},
-  os::windows::ffi::OsStrExt,
+  ffi::OsString,
+  os::windows::process::CommandExt,
   path::{Path, PathBuf},
+  process::Command,
   sync::Mutex,
 };
 
-use windows::{
-  Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-  core::{PCWSTR, w},
-};
+use hardviz_core::utils::sync::lock_unpoisoned;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{Package, folder, write};
 
@@ -29,20 +28,25 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   };
   // The installer reads it after this process has ended.
   let _ = folder.keep();
-  *INSTALLER.lock().unwrap_or_else(|lock| lock.into_inner()) = Some(installer);
+  *lock_unpoisoned(&INSTALLER) = Some(installer);
   Ok(())
 }
 
 /// Shows its progress without questions and starts the app at the end, like in 1.x.
 fn msi(file: &Path) -> Installer {
-  let system = std::env::var_os("SYSTEMROOT").unwrap_or("C:\\Windows".into());
   let mut arguments = OsString::from("/i \"");
   arguments.push(file);
   arguments.push("\" /passive /promptrestart AUTOLAUNCHAPP=True");
   Installer {
-    program: Path::new(&system).join("System32\\msiexec.exe"),
+    program: system("msiexec.exe"),
     arguments,
   }
+}
+
+/// Not whatever has this name beside the app.
+fn system(program: &str) -> PathBuf {
+  let folder = std::env::var_os("SYSTEMROOT").unwrap_or("C:\\Windows".into());
+  Path::new(&folder).join("System32").join(program)
 }
 
 fn setup(program: PathBuf) -> Installer {
@@ -54,46 +58,39 @@ fn setup(program: PathBuf) -> Installer {
 
 /// Called at the end of the process. Does nothing without an update.
 pub fn start_installer() {
-  let installer = INSTALLER.lock().ok().and_then(|mut next| next.take());
-  let Some(installer) = installer else {
+  let Some(installer) = lock_unpoisoned(&INSTALLER).take() else {
     return;
   };
-  let Err(error) = start(&installer) else {
-    return;
-  };
-  tracing::error!(%error, "could not start the installer");
-  // Refused by the user, for example. The app stays as it is.
-  let app = std::env::current_exe().map(std::process::Command::new);
-  if let Err(error) = app.and_then(|mut app| app.spawn()) {
+  let started = std::env::current_exe().and_then(|app| {
+    let start = start(&installer, &app).spawn();
+    start.or_else(|error| {
+      tracing::error!(%error, "could not start the installer");
+      Command::new(app).spawn()
+    })
+  });
+  if let Err(error) = started {
     tracing::error!(%error, "could not start again");
   }
 }
 
-fn start(installer: &Installer) -> std::io::Result<()> {
-  let program = wide(installer.program.as_os_str());
-  let arguments = wide(&installer.arguments);
-  // Asks for administrator rights where the installer needs them.
-  // SAFETY: the texts end with a zero and live until the call returns.
-  let result = unsafe {
-    ShellExecuteW(
-      None,
-      w!("open"),
-      PCWSTR(program.as_ptr()),
-      PCWSTR(arguments.as_ptr()),
-      PCWSTR::null(),
-      SW_SHOWNORMAL,
-    )
-  };
-  // By its documentation a value up to 32 is an error.
-  if result.0 as isize > 32 {
-    Ok(())
-  } else {
-    Err(std::io::Error::last_os_error())
-  }
-}
-
-fn wide(text: &OsStr) -> Vec<u16> {
-  text.encode_wide().chain([0]).collect()
+/// Windows asks for administrator rights only after msiexec has started, so the answer
+/// comes when this process is gone. The shell waits for it, and starts the app as it
+/// was when there is no new version to do that.
+fn start(installer: &Installer, app: &Path) -> Command {
+  let mut line = OsString::from("/d /s /c \"start \"\" /wait \"");
+  line.push(&installer.program);
+  line.push("\" ");
+  line.push(&installer.arguments);
+  line.push(" || start \"\" \"");
+  line.push(app);
+  line.push("\"\"");
+  let mut command = Command::new(system("cmd.exe"));
+  command
+    .raw_arg(line)
+    // Not the folder of the app, which the installer replaces.
+    .current_dir(system(""))
+    .creation_flags(CREATE_NO_WINDOW.0);
+  command
 }
 
 #[cfg(test)]
@@ -116,8 +113,30 @@ mod tests {
   }
 
   #[test]
-  fn what_cannot_be_started_is_noticed() {
-    let nothing = setup("C:\\no\\such\\setup.exe".into());
-    start(&nothing).unwrap_err();
+  fn the_app_starts_again_only_when_the_installer_fails() {
+    let folder = tempfile::Builder::new().prefix("a b").tempdir().unwrap();
+    let app = folder.path().join("the app.cmd");
+    let started = folder.path().join("started");
+    // `exit` closes the window that `start` opens for it.
+    std::fs::write(&app, "@echo x> \"%~dp0started\"\r\n@exit\r\n").unwrap();
+    let run = |program, arguments: &str| {
+      let installer = Installer {
+        program,
+        arguments: arguments.into(),
+      };
+      start(&installer, &app).status().unwrap();
+    };
+    run(system("cmd.exe"), "/c exit 0");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!started.exists());
+
+    run(system("cmd.exe"), "/c exit 3");
+    for _ in 0..100 {
+      if started.exists() {
+        return;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("the app did not start again");
   }
 }
