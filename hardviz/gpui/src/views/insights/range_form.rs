@@ -20,8 +20,7 @@ use super::hardware_change::{from_calendar, to_calendar};
 use crate::{
   history::{Range, RangeError, Selection},
   i18n::{Language, Text, language, message, t},
-  theme::Palette,
-  ui::parts::{note, opener},
+  ui::parts::{failure_note, note, opener},
 };
 
 /// The user entered a period.
@@ -262,8 +261,10 @@ impl Render for RangeForm {
           .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
       )
       .child(match &self.failure {
-        Some(failure) => note(failure.clone(), cx).text_color(Palette::get(cx).danger),
-        None => note(message::range_time_zone(cx, zone), cx),
+        Some(failure) => {
+          failure_note("range-failure", failure.clone(), cx).into_any_element()
+        }
+        None => note(message::range_time_zone(cx, zone), cx).into_any_element(),
       })
   }
 }
