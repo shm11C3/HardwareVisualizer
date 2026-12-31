@@ -17,6 +17,7 @@ use crate::{
   i18n::{Language, Text, language, t},
   theme::Palette,
   ui::label::{heading_label, label},
+  update,
   view_state::ViewState,
   views::shell::Screen,
 };
@@ -87,6 +88,8 @@ pub fn offer(window: &mut Window, cx: &mut App) {
     && ViewState::get(cx).screen != Screen::Settings;
   if was_open || is_wanted {
     ask(window, cx);
+  } else {
+    update::offer(window, cx);
   }
 }
 
@@ -107,6 +110,7 @@ pub fn ask(window: &mut Window, cx: &mut App) {
         .on_click(move |_, window, cx| {
           window.close_dialog(cx);
           decide(decision, cx);
+          window.defer(cx, update::offer);
         })
     };
     dialog
@@ -115,8 +119,10 @@ pub fn ask(window: &mut Window, cx: &mut App) {
       .close_button(false)
       .overlay_closable(false)
       .on_ok(|_, _, _| false)
-      .on_cancel(|_, _, cx| {
+      .on_cancel(|_, window, cx| {
         decide(ProductAnalyticsDecision::Declined, cx);
+        // The dialog closes only when this has returned.
+        window.defer(cx, update::offer);
         true
       })
       .child(explanation(cx))

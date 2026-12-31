@@ -2,8 +2,9 @@
 
 use gpui::{
   AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement,
-  KeyBinding, KeyDownEvent, MouseButton, ParentElement, Render, Role, Stateful, Styled,
-  Window, WindowVisibility, actions, canvas, div, prelude::*, px, relative,
+  KeyBinding, KeyDownEvent, MouseButton, ParentElement, Render, Role, SharedString,
+  Stateful, Styled, Window, WindowVisibility, actions, canvas, div, prelude::*, px,
+  relative,
 };
 use gpui_component::{
   Sizable,
@@ -21,7 +22,7 @@ use crate::{
   app_menu,
   backend::Backend,
   burn_in::{self, BurnInShift},
-  i18n::{Text, t},
+  i18n::{Text, message, t},
   live::{Inventory, Live},
   main_window, motion, pictures,
   settings::Settings,
@@ -34,6 +35,7 @@ use crate::{
     },
     parts::expander,
   },
+  update,
   view_state::ViewState,
 };
 
@@ -48,6 +50,7 @@ actions!(
     ShowHistorySettings,
     ShowSensorSettings,
     ShowAbout,
+    ShowUpdate,
     ToggleFullScreen
   ]
 );
@@ -279,6 +282,15 @@ impl Shell {
       .update(cx, |view, cx| view.show_about(window, cx));
   }
 
+  fn show_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.is_mini {
+      main_window::set_mini(false, window, cx);
+      main_window::then(ShowUpdate, cx);
+    } else {
+      update::show(window, cx);
+    }
+  }
+
   /// Expensive reads run only for what is on screen.
   fn sync_visibility(&self, window: &Window, cx: &mut Context<Self>) {
     let is_visible = window.visibility() == WindowVisibility::Visible;
@@ -344,6 +356,15 @@ impl Shell {
     let items =
       Screen::TOP.map(|screen| self.item(screen, is_open, cx).into_any_element());
     let settings = self.item(Screen::Settings, is_open, cx);
+    let update = update::available(cx).map(|release| {
+      let label = message::update_to(cx, release.tag());
+      entry(label, Icon::Download, true, is_open, cx)
+        .id("show-update")
+        // Only an open screen has one.
+        .bg(gpui::transparent_black())
+        .role(Role::Button)
+        .on_click(|_, window, cx| update::show(window, cx))
+    });
     div()
       .id("menu")
       .role(Role::Navigation)
@@ -380,6 +401,7 @@ impl Shell {
       })
       .children(items)
       .child(div().flex_1())
+      .children(update)
       .child(full_screen)
       .child(settings)
   }
@@ -387,21 +409,23 @@ impl Shell {
 
 /// An icon with its name, or the icon alone while the menu is closed.
 fn entry(
-  label: &'static str,
+  label: impl Into<SharedString>,
   symbol: Icon,
-  is_active: bool,
+  stands_out: bool,
   is_open: bool,
   cx: &App,
 ) -> Stateful<Div> {
+  let label = label.into();
+  let tooltip = label.clone();
   let palette = Palette::get(cx);
-  let hue = if is_active {
+  let hue = if stands_out {
     palette.foreground
   } else {
     palette.muted_foreground
   };
   div()
-    .id(label)
-    .aria_label(label)
+    .id(label.clone())
+    .aria_label(label.clone())
     .tab_index(0)
     .flex()
     .items_center()
@@ -412,7 +436,7 @@ fn entry(
     .cursor_pointer()
     .text_color(hue)
     .text_size(px(15.))
-    .when(is_active, |item| {
+    .when(stands_out, |item| {
       item
         .font_weight(FontWeight::BOLD)
         .bg(palette.foreground.opacity(0.1))
@@ -422,7 +446,7 @@ fn entry(
     .when(!is_open, |item| {
       item
         .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
     })
     .child(icon(symbol, px(22.), hue))
     .when(is_open, |item| item.child(div().truncate().child(label)))
@@ -613,6 +637,9 @@ impl Render for Shell {
       }))
       .on_action(
         cx.listener(|this, _: &ShowAbout, window, cx| this.show_about(window, cx)),
+      )
+      .on_action(
+        cx.listener(|this, _: &ShowUpdate, window, cx| this.show_update(window, cx)),
       )
       .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
         if event.keystroke.key != "escape" {

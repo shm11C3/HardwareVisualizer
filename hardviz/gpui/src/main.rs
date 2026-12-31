@@ -46,6 +46,7 @@ mod transparency;
 mod tray;
 mod trend;
 mod ui;
+mod update;
 mod view_state;
 mod views;
 mod volume_capacity;
@@ -141,6 +142,7 @@ struct Started {
   /// The same.
   data_folder: Option<PathBuf>,
   receiver: Receiver<Arc<MetricsSnapshot>>,
+  looks_for_updates: bool,
   /// Held until the database is closed.
   _lock: Option<File>,
 }
@@ -174,6 +176,7 @@ fn start(
       view_state_file: None,
       data_folder: None,
       receiver,
+      looks_for_updates: false,
       _lock: None,
     }));
   }
@@ -219,6 +222,10 @@ fn start(
     view_state_file: Some(view_state_file),
     data_folder: Some(folders.data),
     receiver,
+    // A folder given by hand is for a trial beside the installed app.
+    looks_for_updates: !cfg!(debug_assertions)
+      && options.data_directory.is_none()
+      && update::release::is_packaged(),
     _lock: Some(lock),
   }))
 }
@@ -370,6 +377,7 @@ fn run(
     view_state_file,
     data_folder,
     receiver,
+    looks_for_updates,
     _lock,
   } = started;
   let shared = SharedBackend(Arc::clone(&backend));
@@ -414,6 +422,9 @@ fn run(
     let live = cx.new(|cx| Live::new(receiver, cx));
     let requests = tray::create(&live, cx);
     main_window::start(live, by_system, shown_again, requests, cx);
+    if looks_for_updates {
+      update::start(cx);
+    }
   });
   // Does nothing when the quit handler already ran.
   backend.shutdown();

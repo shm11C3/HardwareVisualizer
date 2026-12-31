@@ -1,0 +1,7 @@
+{
+  "updateTo": "Update to {{version}}",
+  "updateTitle": "A new version is available",
+  "newVersion": "New version: {{version}}",
+  "currentVersion": "Current version: {{version}}",
+  "updateLater": "Later"
+}
