@@ -7,8 +7,8 @@ use gpui::{
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
 use crate::{
-  i18n::{Language, Text, language, t},
   main_window,
+  text::i18n::{Language, Text, language, t},
   views::{
     settings::about::REPOSITORY,
     shell::{

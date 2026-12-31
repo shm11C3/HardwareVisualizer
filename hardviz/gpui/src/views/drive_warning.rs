@@ -4,9 +4,11 @@ use gpui::App;
 use hardviz_core::storage_health::StorageWarningReason;
 
 use crate::{
-  format,
-  i18n::{Text, message, t},
   settings::Settings,
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
 };
 
 /// `stored` is a reason as a Storage Health Record has it. One that this version
@@ -52,7 +54,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{i18n::Language, settings::TemperatureUnit};
+  use crate::{settings::TemperatureUnit, text::i18n::Language};
 
   #[gpui::test]
   fn a_reason_is_told_in_the_language_and_unit_of_the_user(cx: &mut TestAppContext) {

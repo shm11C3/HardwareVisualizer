@@ -10,10 +10,10 @@ use super::{
   specifications::health_look,
 };
 use crate::{
+  appearance::theme::{Palette, color},
   backend::{Backend, StorageCheck, StorageHealth},
-  i18n::{Text, message, t},
   live::{DrivesFound, Inventory, Loadable},
-  theme::{Palette, color},
+  text::i18n::{Text, message, t},
   ui::{
     icon::icon,
     label::heading_label,

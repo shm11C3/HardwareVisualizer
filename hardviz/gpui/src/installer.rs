@@ -21,7 +21,7 @@ use windows::{
   core::HSTRING,
 };
 
-use crate::i18n::{Language, Text};
+use crate::text::i18n::{Language, Text};
 
 /// The setup itself owns 1, 10 to 21 and 3010.
 const INVALID_COMMAND_LINE: i32 = 2;

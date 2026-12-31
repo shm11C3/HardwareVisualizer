@@ -12,10 +12,9 @@ use gpui_component::{
 };
 
 use crate::{
-  crash,
-  i18n::{Text, message, t},
-  main_window,
-  theme::Palette,
+  appearance::theme::Palette,
+  crash, main_window,
+  text::i18n::{Text, message, t},
   ui::label::{heading_label, label},
   update::Package,
 };

@@ -20,11 +20,11 @@ use windows::Win32::{
 
 use super::widget::Metric;
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
   folders::IDENTIFIER,
-  i18n::{Text, t},
   main_window,
-  theme::Palette,
+  text::i18n::{Text, t},
   ui::{
     icon::{Icon, icon},
     label::named,
@@ -108,7 +108,7 @@ fn open(icon: Rect, cx: &mut App) {
         });
         // Also runs once now. The main window may not be there to follow the system.
         window
-          .observe_window_appearance(|_, cx| crate::theme::apply(cx))
+          .observe_window_appearance(|_, cx| crate::appearance::theme::apply(cx))
           .detach();
         flyout.read(cx).focus.clone().focus(window, cx);
         cx.new(|cx| Root::new(flyout, window, cx))

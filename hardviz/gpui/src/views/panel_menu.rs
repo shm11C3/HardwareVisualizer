@@ -12,9 +12,9 @@ use gpui_component::{
 };
 
 use crate::{
-  i18n::{Text, message, t},
+  appearance::theme::Palette,
   panels::{Layout, Panel},
-  theme::Palette,
+  text::i18n::{Text, message, t},
   ui::{
     icon::Icon,
     parts::{opener, pill},

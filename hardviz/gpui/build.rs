@@ -9,7 +9,7 @@ use std::{
   path::Path,
 };
 
-#[path = "src/plural.rs"]
+#[path = "src/text/plural.rs"]
 mod plural;
 
 /// Every key is defined here, and a missing translation shows this language.
@@ -28,7 +28,7 @@ struct Language {
 fn main() {
   println!("cargo:rerun-if-changed=lang");
   println!("cargo:rerun-if-changed=build.rs");
-  println!("cargo:rerun-if-changed=src/plural.rs");
+  println!("cargo:rerun-if-changed=src/text/plural.rs");
   describe_windows_executable();
   let languages = read_languages(Path::new("lang"));
   let output = Path::new(&std::env::var("OUT_DIR").unwrap()).join("lang.rs");

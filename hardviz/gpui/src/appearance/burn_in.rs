@@ -11,8 +11,8 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  i18n::Text,
   settings::{Settings, Values},
+  text::i18n::Text,
 };
 
 /// Without input for this long, nobody is using the window.

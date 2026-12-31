@@ -17,10 +17,10 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::elevation;
 use crate::{
   autostart, consent, history_problem,
-  i18n::{Text, t},
   live::Live,
   placement::{self, Place},
   settings::{Settings, Values},
+  text::i18n::{Text, t},
   tray::{self, Request},
   update,
   view_state::{Placement, ViewState},

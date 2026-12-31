@@ -45,13 +45,12 @@ use sensors::{ReportWanted, SensorSettings};
 use transparency::TransparencySettings;
 
 use crate::{
+  appearance::{burn_in::Strength, theme::Palette},
   autostart,
   backend::Backend,
-  burn_in::Strength,
-  i18n::{Language, Text, message, t},
   live::{Inventory, Live},
   settings::{Settings, TemperatureUnit, ThemeChoice, Values, shows_screen_titles},
-  theme::Palette,
+  text::i18n::{Language, Text, message, t},
   tray::{
     self,
     widget::{Metric, WidgetSettings},
@@ -176,11 +175,11 @@ impl SettingsView {
     if visible {
       self.old_copy.update(cx, |view, cx| view.read(cx));
       self.sensors.update(cx, |view, cx| view.check(cx));
-      crate::pictures::list(cx);
+      crate::appearance::pictures::list(cx);
     } else {
       // The slider does not notice a release while it is not shown.
-      crate::pictures::preview_opacity(None, cx);
-      crate::transparency::preview(None, cx);
+      crate::appearance::pictures::preview_opacity(None, cx);
+      crate::appearance::transparency::preview(None, cx);
     }
     if let Some(room_sensor) = &self.room_sensor {
       room_sensor.update(cx, |view, cx| view.set_visible(visible, cx));

@@ -32,9 +32,9 @@ use storage::StorageView;
 use crate::{
   backend::Backend,
   history::Range,
-  i18n::{Language, Text, t},
   live::{Inventory, Live},
   settings::TemperatureUnit,
+  text::i18n::{Language, Text, t},
   ui::{
     chart::Axis,
     icon::Icon,

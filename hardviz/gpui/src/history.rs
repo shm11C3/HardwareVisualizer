@@ -5,7 +5,7 @@ use gpui::App;
 use hardviz_persistence::cooling_rollup::local_day_utc_bounds;
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::message;
+use crate::text::i18n::message;
 
 /// The archive writes one row per minute, so nothing is finer than that.
 const MINUTE_MS: i64 = 60_000;

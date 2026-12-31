@@ -14,12 +14,14 @@ use hardviz_core::models::MetricsSnapshot;
 
 use super::performance::{bar, gpu_choice, span};
 use crate::{
-  format,
-  i18n::{Text, t},
+  appearance::theme::Palette,
   live::Live,
   main_window,
   settings::{Load, Settings},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     chart::Sparkline,
     icon::Icon,

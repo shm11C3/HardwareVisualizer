@@ -13,11 +13,13 @@ use hardviz_persistence::{
 
 use super::{CoolingView, LOADS, comparison::load_name, dates, day, part_names};
 use crate::{
+  appearance::theme::Palette,
   backend::Cooling,
-  format,
-  i18n::{Text, message, t},
   settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     label::{heading_label, named},
     parts::{note, numeric, pill, segmented, sideways},
@@ -331,7 +333,7 @@ mod tests {
   };
 
   use super::*;
-  use crate::{backend::demo, i18n::Language};
+  use crate::{backend::demo, text::i18n::Language};
 
   fn with_app(cx: &mut TestAppContext, test: impl FnOnce(&App)) {
     cx.update(|cx| {

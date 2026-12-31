@@ -14,7 +14,7 @@ use image::{
 };
 use uuid::Uuid;
 
-use crate::{settings::Settings, transparency};
+use crate::{appearance::transparency, settings::Settings};
 
 /// No screen needs more, and a photo can be many times larger.
 const LARGEST: u32 = 3840;

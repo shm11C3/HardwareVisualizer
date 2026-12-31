@@ -18,13 +18,15 @@ use gpui_component::{
 use hardviz_persistence::process_usage::{AppProcessUsage, AppUsage, PeriodUsage};
 
 use crate::{
+  appearance::theme::Palette,
   backend::{AppHistory, Backend},
-  format,
   history::Range,
-  i18n::{Text, message, t},
   live::Loadable,
   settings::{Load, Settings},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::named,

@@ -239,7 +239,7 @@ screen or end the app.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
-- `src/motion.rs`: whether the system asks for less motion.
+- `src/appearance/motion.rs`: whether the system asks for less motion.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.

@@ -20,10 +20,12 @@ use gpui_component::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  format,
-  i18n::{Language, Text, message, t},
+  appearance::theme::Palette,
   settings::Settings,
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Language, Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::named,

@@ -24,14 +24,16 @@ use super::{
   range_form::{Applied, RangeForm},
 };
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::Backend,
-  format,
   history::{Band, History, Period, Range, Selection},
   history_problem,
-  i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable},
   settings::{Load, Settings},
-  theme::{Palette, color, metric},
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     chart::{Axis, ChartEvent, Wheel},
     icon::Icon,

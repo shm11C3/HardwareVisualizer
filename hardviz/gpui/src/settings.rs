@@ -9,10 +9,12 @@ use hardviz_persistence::backup::{SettingsDocument, settings_after_restore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  burn_in::Strength,
+  appearance::{
+    burn_in::Strength,
+    transparency::{GlassBlur, WindowOpacity},
+  },
   document::{self, or_default},
-  i18n::{Language, Text},
-  transparency::{GlassBlur, WindowOpacity},
+  text::i18n::{Language, Text},
   tray::widget::WidgetSettings,
   view_state::ViewState,
 };
@@ -296,7 +298,7 @@ pub struct Values {
   pub window_opacity: WindowOpacity,
   #[serde(deserialize_with = "or_default")]
   pub glass_blur: GlassBlur,
-  /// The id of a picture in [`crate::pictures`].
+  /// The id of a picture in [`crate::appearance::pictures`].
   #[serde(deserialize_with = "or_default")]
   pub selected_background_img: Option<String>,
   #[serde(deserialize_with = "or_default")]

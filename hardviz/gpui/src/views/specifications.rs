@@ -24,12 +24,14 @@ use super::{
   settings::report::ReportPage,
 };
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::{Backend, StorageHealth},
-  format,
-  i18n::{Text, language, message, t},
   live::{Inventory, Live, Loadable, memory_type},
   settings::{Load, Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::{heading_label, label, named},

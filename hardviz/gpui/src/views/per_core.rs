@@ -7,12 +7,14 @@ use gpui::{
 
 use super::performance::{bar, span};
 use crate::{
-  format,
-  i18n::{Text, message, t},
+  appearance::theme::Palette,
   live::{KEPT, Live},
   panels::Panel,
   settings::{Load, Settings},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     layout::columns,

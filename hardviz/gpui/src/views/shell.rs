@@ -21,14 +21,17 @@ use super::{
 };
 use crate::{
   app_menu,
+  appearance::{
+    burn_in::{self, BurnInShift},
+    motion, pictures,
+    theme::{self, Palette},
+    transparency,
+  },
   backend::Backend,
-  burn_in::{self, BurnInShift},
-  i18n::{Text, message, t},
   live::{Inventory, Live},
-  main_window, motion, pictures,
+  main_window,
   settings::Settings,
-  theme::{self, Palette},
-  transparency,
+  text::i18n::{Text, message, t},
   ui::{
     icon::{Icon, icon},
     layout::{
@@ -184,7 +187,7 @@ impl Shell {
       }
     })
     .detach();
-    cx.observe_window_appearance(window, |_, _, cx| crate::theme::apply(cx))
+    cx.observe_window_appearance(window, |_, _, cx| crate::appearance::theme::apply(cx))
       .detach();
     cx.observe_window_bounds(window, |this, window, cx| {
       main_window::follow_placement(window, cx);

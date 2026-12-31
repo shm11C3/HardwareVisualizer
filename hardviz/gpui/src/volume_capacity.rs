@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   history::Period,
-  i18n::{Text, t},
+  text::i18n::{Text, t},
   trend,
 };
 

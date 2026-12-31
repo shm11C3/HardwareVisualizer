@@ -13,9 +13,9 @@ use hardviz_product_analytics::settings::{
 };
 
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  i18n::{Language, Text, language, t},
-  theme::Palette,
+  text::i18n::{Language, Text, language, t},
   ui::label::{heading_label, label},
   update,
   view_state::ViewState,

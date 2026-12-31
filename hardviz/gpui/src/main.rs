@@ -8,10 +8,10 @@
 
 mod activity;
 mod app_menu;
+mod appearance;
 mod autostart;
 mod backend;
 mod backup;
-mod burn_in;
 mod clock;
 mod consent;
 mod cooling_timeline;
@@ -20,30 +20,24 @@ mod document;
 #[cfg(windows)]
 mod elevation;
 mod folders;
-mod format;
 #[cfg(windows)]
 mod former_setup;
 mod hardware_changes;
 mod history;
 mod history_problem;
-mod i18n;
 #[cfg(windows)]
 mod installer;
 mod instance;
 mod live;
 mod logging;
 mod main_window;
-mod motion;
 mod panels;
-mod pictures;
 mod placement;
-mod plural;
 mod report;
 mod sensor_setup;
 mod settings;
 mod storage_history;
-mod theme;
-mod transparency;
+mod text;
 mod tray;
 mod trend;
 mod ui;
@@ -72,12 +66,13 @@ use tokio::{
 };
 
 use crate::{
+  appearance::{motion, pictures, theme},
   backend::{Backend, SharedBackend},
   folders::{Folders, IDENTIFIER},
-  i18n::Text,
   instance::Launch,
   live::Live,
   settings::Settings,
+  text::i18n::Text,
   ui::icon::Assets,
   view_state::ViewState,
   views::{
@@ -560,7 +555,7 @@ fn prepare(settings: Settings, cx: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::i18n::Language;
+  use crate::text::i18n::Language;
 
   fn arguments(list: &[&str]) -> Result<Options, String> {
     parse(list.iter().map(|argument| (*argument).to_owned()))

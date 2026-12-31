@@ -22,13 +22,15 @@ use serde::{Deserialize, Serialize};
 
 use super::shell::ShowSensorSettings;
 use crate::{
+  appearance::theme::Palette,
   backend::{Backend, CpuTemperatures, Fetch},
-  format,
-  i18n::{Text, message, t},
   live::Live,
   panels::Panel,
   settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::label,

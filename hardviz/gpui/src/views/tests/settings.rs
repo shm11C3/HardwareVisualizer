@@ -9,10 +9,10 @@ use super::*;
 use crate::{
   backend::{HistoryProblem, demo_sensors},
   history_problem,
-  i18n::Text,
   live::Loadable,
   sensor_setup::SensorSetup,
   settings::ThemeChoice,
+  text::i18n::Text,
   tray,
 };
 
@@ -495,24 +495,26 @@ fn an_opacity_that_was_not_saved_is_gone_with_its_slider(cx: &mut TestAppContext
   app.activate("Switch", "Transparent UI");
   let saved = app.get("Slider", "Window opacity");
   let held = |_: &mut gpui::Window, cx: &mut gpui::App| {
-    crate::transparency::preview(Some(40), cx);
-    crate::pictures::preview_opacity(Some(40), cx);
+    crate::appearance::transparency::preview(Some(40), cx);
+    crate::appearance::pictures::preview_opacity(Some(40), cx);
   };
   app.window.update(held);
   app.activate("Switch", "Transparent UI");
   assert!(
     !app
       .window
-      .update(|_, cx| crate::transparency::is_previewing(cx))
+      .update(|_, cx| crate::appearance::transparency::is_previewing(cx))
   );
   app.activate("Switch", "Transparent UI");
   assert_eq!(app.get("Slider", "Window opacity"), saved);
 
-  app.window.update(|_, cx| crate::pictures::choose(None, cx));
+  app
+    .window
+    .update(|_, cx| crate::appearance::pictures::choose(None, cx));
   assert!(
     !app
       .window
-      .update(|_, cx| crate::pictures::is_previewing(cx))
+      .update(|_, cx| crate::appearance::pictures::is_previewing(cx))
   );
 }
 

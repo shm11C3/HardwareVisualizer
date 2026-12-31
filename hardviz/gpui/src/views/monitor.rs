@@ -15,11 +15,13 @@ use super::{
   performance::gpu_choice,
 };
 use crate::{
-  format,
-  i18n::{Text, t},
+  appearance::theme::Palette,
   live::Live,
   settings::{GraphMargin, Load, Settings},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     icon::Icon,
     layout::{SCREEN_PADDING, content_width, is_compact},
