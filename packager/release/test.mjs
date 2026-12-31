@@ -49,19 +49,26 @@ const PACKAGES = {
   "licenses/THIRD_PARTY_NOTICES.md": false,
 };
 
-/** Runs the script on a release of small files that `change` can break. */
-function collect(change = () => {}) {
+/**
+ * Runs the script on a release of small files that `change` can break. The .deb and the
+ * RPM of a prerelease are built with a tilde.
+ */
+function collect(change = () => {}, version = "2.0.0") {
   const folder = mkdtempSync(join(tmpdir(), "release-files-"));
   try {
     const packages = join(folder, "packages");
-    for (const [path, signed] of Object.entries(PACKAGES)) {
+    for (const [stable, signed] of Object.entries(PACKAGES)) {
+      const inside = /deb$|rpm$/.test(stable)
+        ? version.replace("-", "~")
+        : version;
+      const path = stable.replace("2.0.0", inside);
       mkdirSync(join(packages, path, ".."), { recursive: true });
       writeFileSync(join(packages, path), path);
       if (signed) writeFileSync(join(packages, `${path}.sig`), `of ${path}`);
     }
     change(packages);
     const release = join(folder, "release");
-    const result = run("files.ts", packages, release, "v2.0.0", "2.0.0");
+    const result = run("files.ts", packages, release, "v2.0.0", version);
     if (result.status !== 0) return { error: result.stderr };
     return {
       files: readdirSync(release).sort(),
@@ -87,6 +94,17 @@ test("a release has every package and no signature file", () => {
     "install.sh",
     "latest-v2.json",
   ]);
+});
+
+test("the files of a prerelease have names that GitHub keeps", () => {
+  const { files, latest } = collect(undefined, "2.0.0-10001");
+  assert.ok(files.includes("HardwareVisualizer_2.0.0-10001_amd64.deb"));
+  assert.ok(files.includes("HardwareVisualizer-2.0.0-10001-1.x86_64.rpm"));
+  assert.ok(files.every((name) => !name.includes("~")));
+  assert.match(
+    latest.platforms["linux-x86_64-deb"].url,
+    /_2\.0\.0-10001_amd64/,
+  );
 });
 
 test("latest.json has what the updater of 1.x reads", () => {

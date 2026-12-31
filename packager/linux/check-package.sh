@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Installs the package for this distribution over 1.x, starts the app and removes
-# it again. An AppImage in the folder is started as well. It changes the system, so run it only in a container that is thrown
-# away afterwards, as root:
+# Installs the package for this distribution over 1.x and over an earlier prerelease,
+# starts the app and removes it again. An AppImage in the folder is started as well. It
+# changes the system, so run it only in a container that is thrown away afterwards, as
+# root:
 #
 #   docker run --rm -v "$PWD":/work:ro -w /work fedora:latest \
-#     packager/linux/check-package.sh <folder of the new packages> [<folder of 1.x>]
+#     packager/linux/check-package.sh <folder of the new packages> \
+#     [<folder of 1.x> [<folder of the prerelease>]]
 
 set -euo pipefail
 
@@ -15,6 +17,7 @@ fi
 
 new=$(realpath "$1")
 old=${2:+$(realpath "$2")}
+earlier=${3:+$(realpath "$3")}
 resources=/usr/lib/HardwareVisualizer
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -61,6 +64,12 @@ esac
 
 if [[ -n "$old" ]]; then
   install_package "$old"
+  before=$(installed)
+fi
+# pacman installs an older version as well.
+if [[ -n "$earlier" && "$family" != *arch* ]]; then
+  install_package "$earlier"
+  echo "installed: ${before:-nothing} -> $(installed)"
   before=$(installed)
 fi
 install_package "$new"

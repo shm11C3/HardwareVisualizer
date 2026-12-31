@@ -11,7 +11,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 deb=$(realpath "$1")
 download_url=$2
 bundle=$(dirname "$(dirname "$deb")")
-version=$(dpkg-deb --field "$deb" Version)
+# The .deb has a tilde before the number of a prerelease, the names of the files a
+# hyphen.
+version=$(dpkg-deb --field "$deb" Version | tr '~' '-')
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -40,9 +42,10 @@ make_pacman_package() {
   dpkg-deb --extract "$deb" "$work/data"
   tar --create --gzip --file "$bundle/pacman/$archive" \
     --owner 0 --group 0 --numeric-owner --directory "$work" data
-  # pacman does not allow a hyphen in a version.
+  # pacman does not allow a hyphen in a version, and takes letters right after a
+  # number for older than the number alone.
   sed \
-    -e "s|@PKGVER@|${version//-/_}|" \
+    -e "s|@PKGVER@|${version/-/pre}|" \
     -e "s|@SOURCE@|$download_url/$archive|" \
     -e "s|@SHA512@|$(sha512sum "$bundle/pacman/$archive" | cut -d ' ' -f 1)|" \
     "$here/PKGBUILD.in" >"$bundle/pacman/PKGBUILD"

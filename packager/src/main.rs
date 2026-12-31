@@ -103,15 +103,18 @@ fn main() -> Result<()> {
     [command, files @ ..] if command == Path::new("sign") && !files.is_empty() => {
       updates::sign(&version(&repository)?, files)
     }
-    [folder] => package(&repository, &std::path::absolute(folder)?),
+    [folder] => package(&repository, folder, version(&repository)?),
+    [folder, version] => package(&repository, folder, text(version)),
     _ => Err(
-      "usage: packager <folder with the built executable>\n       packager sign <file>..."
+      "usage: packager <folder with the built executable> [<version>]\n       packager sign <file>..."
         .into(),
     ),
   }
 }
 
-fn package(repository: &Path, folder: &Path) -> Result<()> {
+/// `version` is another one than that of the executable only to check an upgrade.
+fn package(repository: &Path, folder: &Path, version: String) -> Result<()> {
+  let folder = &std::path::absolute(folder)?;
   let suffix = std::env::consts::EXE_SUFFIX;
   let built = folder.join(format!("{CRATE}{suffix}"));
   std::fs::copy(&built, folder.join(format!("{EXECUTABLE}{suffix}")))
@@ -122,7 +125,11 @@ fn package(repository: &Path, folder: &Path) -> Result<()> {
     .package_types(package_types())
     .package_settings(PackageSettings {
       product_name: NAME.into(),
-      version: version(repository)?,
+      version: if cfg!(target_os = "linux") {
+        linux_version(&version)
+      } else {
+        version
+      },
       description: DESCRIPTION.into(),
       homepage: Some(HOMEPAGE.into()),
       authors: Some(vec!["shm11C3".into()]),
@@ -151,6 +158,13 @@ fn package_types() -> Vec<PackageType> {
   } else {
     vec![PackageType::Deb, PackageType::Rpm]
   }
+}
+
+/// To `dpkg` and `rpm` a hyphen begins the number of the package, which makes
+/// 2.0.0-10001 newer than 2.0.0, and an RPM cannot have one at all. A tilde sorts
+/// before the end of the version.
+fn linux_version(version: &str) -> String {
+  version.replace('-', "~")
 }
 
 /// The version the executable was built with.
@@ -301,5 +315,16 @@ fn sign_command(repository: &Path) -> CustomSignCommandSettings {
     args: ["-NoProfile", "-File", &script, "%1"]
       .map(str::to_owned)
       .into(),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn linux_takes_a_prerelease_for_older() {
+    assert_eq!(linux_version("2.0.0"), "2.0.0");
+    assert_eq!(linux_version("2.0.0-10001"), "2.0.0~10001");
   }
 }
