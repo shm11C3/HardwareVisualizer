@@ -152,7 +152,8 @@ function Test-FailedInstallation([string]$oldFolder) {
 }
 
 function Test-FormerSetup([string]$oldFolder) {
-  $left = @(Get-ChildItem $oldFolder -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -NotLike '*\logs\*')
+  # 1.x keeps its logs and the data of its WebView there, whatever has installed it.
+  $left = @(Get-ChildItem $oldFolder -Exclude logs, EBWebView -ErrorAction SilentlyContinue)
   Assert 'nothing of setup.exe is left' ($left.Count -eq 0) ($left.FullName -join ', ')
   $product = Get-ItemProperty HKCU:\Software\HardwareVisualizer\HardwareVisualizer
   Assert 'only the folder of the MSI is remembered' ($null -eq $product.'(default)' -and $product.InstallDir -eq "$folder\") "$($product.'(default)') $($product.InstallDir)"

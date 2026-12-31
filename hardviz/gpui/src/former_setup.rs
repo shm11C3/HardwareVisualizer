@@ -20,7 +20,8 @@ use crate::update::package;
 const MODE: &str = "--replace-setup";
 
 const EXECUTABLE: &str = "hardware-visualizer.exe";
-/// The same in every version of 1.x. The folder can also hold the log files.
+/// The same in every version of 1.x. 1.x also keeps its logs and the data of its
+/// WebView in the usual folder.
 const OTHER_FILES: [&str; 5] = [
   "LICENSE",
   "LICENSE_INFORMATION.md",
