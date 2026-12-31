@@ -26,8 +26,9 @@ cargo nextest run -p hardviz-gpui # on Linux after `dbus-run-session --`, for a 
 cargo nextest run -p hardviz-gpui --test start --run-ignored only
 ```
 
-The second command opens the app and takes a picture of the whole screen to check that something is
-drawn. On macOS and Linux it then ends the app with SIGTERM. CI runs both on Windows, macOS and Ubuntu.
+The second command opens the app with an empty data folder and takes a picture of the whole screen to
+check that something is drawn. It lets the app record for a few seconds, ends it, starts it again, and
+then reads what the first run recorded. CI runs both on Windows, macOS and Ubuntu.
 
 The tests in `src/views/tests/` open the main window on generated data, without a display. They find
 a control by its role and name in the accessibility tree and use it with the keyboard, so they also
