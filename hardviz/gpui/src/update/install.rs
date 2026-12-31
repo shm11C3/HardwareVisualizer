@@ -43,8 +43,8 @@ pub fn remember_path(cx: &mut App) {
   let _ = cx;
 }
 
-/// A folder that only this user can change, so that the file cannot be exchanged
-/// after its signature was checked.
+/// A folder that only this user can change. Other programs of this user can, too, so
+/// what an administrator is asked to install is checked again on that side.
 fn folder() -> Result<tempfile::TempDir, String> {
   let folder = tempfile::Builder::new().prefix("hardviz-update-").tempdir();
   folder.map_err(|error| error.to_string())
