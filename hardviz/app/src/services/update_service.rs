@@ -97,37 +97,73 @@ fn supports_v2(os: &str, arch: &str, kernel_version: Option<&str>) -> bool {
 ///
 /// 2.x needs libraries that 1.x did not. The plugin runs `dpkg -i`, which
 /// unpacks the new version, stops at a missing library and leaves neither
-/// version working. `apt-get` and `dnf` install the library too, or change
+/// version working. A package manager installs the library too, or changes
 /// nothing.
 #[cfg(any(target_os = "linux", test))]
 fn package_manager(
   bundle: Option<tauri::utils::config::BundleType>,
   version: &str,
-) -> Option<PackageManager> {
+  distribution: &[String],
+) -> Option<&'static PackageManager> {
   use tauri::utils::config::BundleType;
 
   if version.starts_with("1.") {
     return None;
   }
   match bundle {
-    Some(BundleType::Deb) => Some(PackageManager {
-      program: "apt-get",
-      extension: "deb",
-    }),
-    Some(BundleType::Rpm) => Some(PackageManager {
-      program: "dnf",
-      extension: "rpm",
-    }),
+    Some(BundleType::Deb) => Some(&APT),
+    Some(BundleType::Rpm) if is_suse(distribution) => Some(&ZYPPER),
+    Some(BundleType::Rpm) => Some(&DNF),
     _ => None,
   }
 }
 
+/// openSUSE has no `dnf` unless someone installs it. Its ids are
+/// "opensuse-leap" and "opensuse-tumbleweed", and SUSE's own begin with "sle".
 #[cfg(any(target_os = "linux", test))]
-#[derive(Debug, PartialEq)]
+fn is_suse(distribution: &[String]) -> bool {
+  distribution
+    .iter()
+    .any(|id| id == "suse" || id.starts_with("opensuse") || id.starts_with("sle"))
+}
+
+#[cfg(any(target_os = "linux", test))]
 struct PackageManager {
   program: &'static str,
+  /// What comes before the path of the package.
+  arguments: &'static [&'static str],
   extension: &'static str,
+  /// Exit codes besides 0 that also mean "installed".
+  installed_codes: &'static [i32],
 }
+
+#[cfg(any(target_os = "linux", test))]
+static APT: PackageManager = PackageManager {
+  program: "apt-get",
+  arguments: &["install", "-y"],
+  extension: "deb",
+  installed_codes: &[],
+};
+
+#[cfg(any(target_os = "linux", test))]
+static DNF: PackageManager = PackageManager {
+  program: "dnf",
+  arguments: &["install", "-y"],
+  extension: "rpm",
+  installed_codes: &[],
+};
+
+/// `zypper` refuses a package without a GPG signature. The updater has verified
+/// our own signature by then. The codes add a note to a finished installation:
+/// restart the system (102) or zypper (103), a repository could not be reached
+/// (106), or a script of some package failed (107).
+#[cfg(any(target_os = "linux", test))]
+static ZYPPER: PackageManager = PackageManager {
+  program: "zypper",
+  arguments: &["--non-interactive", "install", "--allow-unsigned-rpm"],
+  extension: "rpm",
+  installed_codes: &[102, 103, 106, 107],
+};
 
 /// Install a downloaded update whose signature was verified.
 pub fn install_update(
@@ -135,16 +171,26 @@ pub fn install_update(
   bytes: &[u8],
 ) -> Result<(), String> {
   #[cfg(target_os = "linux")]
-  if let Some(manager) =
-    package_manager(tauri::utils::platform::bundle_type(), &update.version)
-  {
-    return install_package(&manager, bytes, |arguments| {
+  if let Some(manager) = package_manager(
+    tauri::utils::platform::bundle_type(),
+    &update.version,
+    &distribution(),
+  ) {
+    return install_package(manager, bytes, |arguments| {
       std::process::Command::new("pkexec")
         .args(arguments)
         .output()
     });
   }
   update.install(bytes).map_err(|error| error.to_string())
+}
+
+/// The id of this distribution, and those of the ones it is based on.
+#[cfg(target_os = "linux")]
+fn distribution() -> Vec<String> {
+  let mut ids = sysinfo::System::distribution_id_like();
+  ids.push(sysinfo::System::distribution_id());
+  ids
 }
 
 #[cfg(target_os = "linux")]
@@ -162,17 +208,26 @@ fn install_package(
   let package = folder.path().join(format!("update.{}", manager.extension));
   std::fs::write(&package, bytes).map_err(|error| error.to_string())?;
 
-  let output = run(&[
-    manager.program.as_ref(),
-    "install".as_ref(),
-    "-y".as_ref(),
-    package.as_os_str(),
-  ])
-  .map_err(|error| format!("could not start pkexec: {error}"))?;
-  if output.status.success() {
+  let mut command: Vec<&std::ffi::OsStr> = vec![manager.program.as_ref()];
+  command.extend(manager.arguments.iter().map(std::ffi::OsStr::new));
+  command.push(package.as_os_str());
+  let output =
+    run(&command).map_err(|error| format!("could not start pkexec: {error}"))?;
+  if output.status.success()
+    || output
+      .status
+      .code()
+      .is_some_and(|code| manager.installed_codes.contains(&code))
+  {
     return Ok(());
   }
-  let errors = String::from_utf8_lossy(&output.stderr);
+  // zypper explains a missing library on its normal output.
+  let errors = if output.stderr.trim_ascii().is_empty() {
+    &output.stdout
+  } else {
+    &output.stderr
+  };
+  let errors = String::from_utf8_lossy(errors);
   Err(format!(
     "{} {}: {}",
     manager.program,
@@ -250,7 +305,7 @@ mod tests {
   #[test]
   fn only_a_deb_or_rpm_of_v2_goes_through_the_package_manager() {
     let program = |bundle, version| {
-      package_manager(Some(bundle), version).map(|manager| manager.program)
+      package_manager(Some(bundle), version, &[]).map(|manager| manager.program)
     };
     assert_eq!(program(BundleType::Deb, "2.0.0"), Some("apt-get"));
     assert_eq!(program(BundleType::Rpm, "2.0.0-10001"), Some("dnf"));
@@ -258,33 +313,91 @@ mod tests {
     assert_eq!(program(BundleType::Deb, "1.15.1"), None);
   }
 
+  #[test]
+  fn an_rpm_goes_to_the_package_manager_of_the_distribution() {
+    // `ID_LIKE` and then `ID` of /etc/os-release.
+    for (ids, expected) in [
+      (&["suse", "opensuse", "opensuse-leap"][..], "zypper"),
+      (&["opensuse", "suse", "opensuse-tumbleweed"], "zypper"),
+      (&["sles"], "zypper"),
+      (&["fedora"], "dnf"),
+      (&["rhel", "centos", "fedora", "rocky"], "dnf"),
+      (&[], "dnf"),
+    ] {
+      let ids = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+      let manager = package_manager(Some(BundleType::Rpm), "2.0.0", &ids).unwrap();
+      assert_eq!(manager.program, expected, "{ids:?}");
+    }
+  }
+
   #[cfg(target_os = "linux")]
   #[test]
   fn the_package_manager_gets_the_verified_file_and_its_failure_is_reported() {
     use std::os::unix::process::ExitStatusExt;
-    let manager = package_manager(Some(BundleType::Deb), "2.0.0").unwrap();
-    let output = |code: i32, stderr: &str| std::process::Output {
+    let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
       status: std::process::ExitStatus::from_raw(code << 8),
-      stdout: Vec::new(),
+      stdout: stdout.as_bytes().to_vec(),
       stderr: stderr.as_bytes().to_vec(),
     };
 
-    let installed = install_package(&manager, b"package", |arguments| {
+    let installed = install_package(&APT, b"package", |arguments| {
       let package = std::path::Path::new(arguments[3]);
       assert_eq!(arguments[..3], ["apt-get", "install", "-y"]);
       assert!(package.is_absolute());
       assert_eq!(package.extension().unwrap(), "deb");
       assert_eq!(std::fs::read(package).unwrap(), b"package");
-      Ok(output(0, ""))
+      Ok(output(0, "", ""))
     });
     assert_eq!(installed, Ok(()));
 
-    let refused = install_package(&manager, b"package", |_| {
-      Ok(output(100, "E: Unable to correct problems\n"))
+    let refused = install_package(&APT, b"package", |_| {
+      Ok(output(
+        100,
+        "Reading package lists",
+        "E: Unable to correct problems\n",
+      ))
     });
     assert_eq!(
       refused,
       Err("apt-get exit status: 100: E: Unable to correct problems".into())
     );
+
+    let explained_on_stdout = install_package(&ZYPPER, b"package", |arguments| {
+      assert_eq!(
+        arguments[..4],
+        [
+          "zypper",
+          "--non-interactive",
+          "install",
+          "--allow-unsigned-rpm"
+        ]
+      );
+      Ok(output(4, "Problem: nothing provides 'dmidecode'\n", "\n"))
+    });
+    assert_eq!(
+      explained_on_stdout,
+      Err("zypper exit status: 4: Problem: nothing provides 'dmidecode'".into())
+    );
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn a_note_of_zypper_on_a_finished_installation_is_no_failure() {
+    use std::os::unix::process::ExitStatusExt;
+    let install = |manager, code: i32| {
+      install_package(manager, b"package", |_| {
+        Ok(std::process::Output {
+          status: std::process::ExitStatus::from_raw(code << 8),
+          stdout: Vec::new(),
+          stderr: b"Some of the repositories have not been refreshed".to_vec(),
+        })
+      })
+    };
+    assert_eq!(install(&ZYPPER, 106), Ok(()));
+    // 104 is "package not found", and 126 is a refused password dialog.
+    for code in [4, 8, 104, 126] {
+      assert!(install(&ZYPPER, code).is_err(), "{code}");
+    }
+    assert!(install(&DNF, 106).is_err());
   }
 }
