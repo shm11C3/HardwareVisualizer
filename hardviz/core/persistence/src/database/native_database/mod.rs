@@ -58,7 +58,7 @@ use duckdb::Connection;
 pub const LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX: &str =
   ".hardwarevisualizer-duckdb-runtime-";
 
-pub use cooling_rollup::DayRollup;
+pub use crate::cooling_rollup::DayRollup;
 pub use error::NativeDatabaseError;
 pub use finalize::{
   NativeFinalizationReport, NativeTableReport, finalize_candidate_database,

@@ -76,6 +76,30 @@ three days are those of 1.x, and "the same weeks" means 364 days back with 7 day
 each side. A break in the recordings of 30 days or more does end a rise, because what
 was recorded before it is not recent. [Backend Architecture](../architecture/backend.md) describes them.
 
+## Revision: the time of a change divides its day
+
+Reason: a change day that belongs to no configuration costs one recorded day on each
+side, and on the day of a CPU cooler swap the user sees no effect of it at all.
+
+The maintainer asked on 2026-12-31 for a time on the record, so that the change day is
+no longer left out:
+
+- A Hardware Change has an optional local time, to the minute (native schema version
+  11). Existing records have none.
+- With a time, the change day is divided at it. The minutes before it count for the
+  period before the change, and those after it start the new Baseline Period. Both parts
+  follow the rules for any other day, so a part with too few idle minutes does not
+  qualify.
+- Without a time, nobody knows which minutes belong to which configuration, so the change
+  day stays out of both, as decided above.
+- The two parts are folded from the one-minute archive when they are read. No rollup
+  table gains a second row for a day, and correcting the time needs no repair. For that,
+  the retention cleanup keeps the archived minutes of every change day. The rollup does not
+  read them again once the daily rows of that day have expired.
+- Editing the time of the latest change re-derives the baselines of the period it starts,
+  like moving the change to another date does. An earlier period keeps the baselines it
+  pinned: only the current period derives any, and a part of one day moves them little.
+
 ## Consequences
 
 - A user who records a cooler swap sees the observation strip and the

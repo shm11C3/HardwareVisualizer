@@ -712,14 +712,15 @@ program that was uninstalled falls back to the generic icon.
 
 Hardware Change records (#2543) are native-only too, added by native schema
 version 5. `hardware_changes` holds at most one row per local calendar date:
-the changed parts as comma-joined keys and an optional note. The date is the
+the changed parts as comma-joined keys, an optional note and, since version 11,
+an optional local time as `HH:MM`. The date is the
 key because one marker per day is what Cooling Insight can draw, so a second
-record on a recorded date adds its parts to that row and replaces its note
-(`hardware_change::record`), and an edit cannot move a row onto another
+record on a recorded date adds its parts to that row and replaces its note and
+time (`hardware_change::record`), and an edit cannot move a row onto another
 row's date (`HardwareChangeRejection::DateTaken`). Moving a row to a free date
 deletes and re-inserts it in one transaction. A date is recordable from the
 oldest day `cooling_daily_summary` keeps (`COOLING_DAILY_SUMMARY_RETENTION_DAYS`)
-to today, so a record never points at a day no Cooling Insight period can
+to now, so a record never points at a day no Cooling Insight period can
 show. The rows are user-entered, so no retention cleanup removes them, and
 writes take the write permit like every other write: during a conversion they
 answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
@@ -728,20 +729,33 @@ answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
 Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
 are native-only too, added by native schema version 7. Each Hardware Change
 starts a period, and the cooling baseline and the Thermal Delta Baseline
-establish again from the days after it by the same rule. Every loader that
+establish again from what follows it by the same rule. Every loader that
 reads a baseline first filters its rows to the current period
-(`baseline_period::load_current`, `BaselinePeriod::retain`), so neither a
-baseline nor a recent window reaches back across the latest change. The period
+(`baseline_period::load_current_period`, `CurrentPeriod::rows`), so neither a
+baseline nor a recent window reaches back across the latest change. The row of
+the change day covers the whole day, so it is replaced by the part after the
+change, or left out when the time is not recorded. The period
 before the first change keeps the single-row `cooling_baseline` and
 `cooling_delta_baseline`; each later period pins its own row in
 `cooling_period_baseline` and `cooling_period_delta_baseline`, keyed by the
-change's date and written once like the single rows. Moving a change deletes
-its rows in the same transaction, so its period re-derives from the new date;
+change's date and written once like the single rows. Moving a change, or editing
+the time of the latest one, deletes its rows in the same transaction, so its
+period re-derives from the new moment. Editing the time of an earlier change
+keeps its rows, because only the current period derives baselines;
 deleting a change deletes its rows, and the period before takes over the
 present with the baselines it pinned. The retention cleanup exempts every
 period's pinned windows and every period's per-source first qualifying days.
 While SQLite is authoritative there are no Hardware Changes, so every day
 belongs to the first period.
+
+The two parts of a change day are not stored. `change_day.rs` folds them from
+the one-minute archive on every read, with the fold that writes the daily rows
+(`cooling_rollup::fold_day`), so correcting a time needs no repair. The
+retention cleanup therefore keeps the `DATA_ARCHIVE`, `FAN_ARCHIVE` and
+`AMBIENT_ARCHIVE` minutes of every change day, also of one without a time, which
+the user can still add. A change recorded after its minutes expired has two
+empty parts, so its day counts for neither configuration. The part after a
+change of today is used from tomorrow on, like any other day.
 
 `period_temperature::load_period_temperatures` (#3459) reads the same periods as
 a whole: the mean CPU temperature of each load band, weighted by minutes, and the

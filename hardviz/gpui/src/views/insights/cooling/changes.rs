@@ -21,7 +21,7 @@ use hardviz_persistence::{
 };
 
 use super::{
-  CoolingView, LOADS, comparison::load_name, dates, day, open_change, part_names,
+  CoolingView, LOADS, comparison::load_name, dates, day, open_change, part_names, when,
 };
 use crate::{
   backend::Cooling,
@@ -134,7 +134,7 @@ impl CoolingView {
     cx: &mut Context<Self>,
   ) -> Div {
     let palette = Palette::get(cx);
-    let date = day(change.date, cx);
+    let date = when(change, cx);
     let names = part_names(change, cx);
     let edit = Button::new(SharedString::from(format!("edit-change-{date}")))
       .outline()

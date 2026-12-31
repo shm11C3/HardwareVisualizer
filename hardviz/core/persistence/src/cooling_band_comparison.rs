@@ -744,19 +744,21 @@ pub async fn load_cooling_band_comparison()
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let period = crate::baseline_period::load_current().await?;
-  let days = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let days = current.rows(
     dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?,
     |day| day.date,
+    |own| own.summary.iter().cloned().collect(),
   );
   let idle_samples: Vec<_> = days.iter().map(to_idle_sample).collect();
-  let baseline_state = resolve_baseline_state(period, &idle_samples).await?;
-  let delta_days = period.retain(
+  let baseline_state = resolve_baseline_state(&current, &idle_samples).await?;
+  let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline_state = resolve_delta_baseline_state(period, &delta_days).await?;
+  let delta_baseline_state = resolve_delta_baseline_state(&current, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   Ok(derive_band_comparison(

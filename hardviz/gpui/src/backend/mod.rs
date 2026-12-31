@@ -273,6 +273,9 @@ pub struct Backend {
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
+  /// What was saved. The generated data does not change by it.
+  #[cfg(test)]
+  pub edits: std::sync::Mutex<Vec<Edit>>,
   /// What the next read of the history waits for, for tests of a late answer.
   #[cfg(test)]
   pub history_gate: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
@@ -309,6 +312,8 @@ impl Backend {
       #[cfg(test)]
       reads: Default::default(),
       #[cfg(test)]
+      edits: Default::default(),
+      #[cfg(test)]
       history_gate: Default::default(),
     };
     (backend, receiver)
@@ -340,6 +345,8 @@ impl Backend {
       analytics,
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      edits: Default::default(),
       #[cfg(test)]
       history_gate: Default::default(),
     };
@@ -418,6 +425,8 @@ impl Backend {
     &self,
     edit: Edit,
   ) -> Fetch<Result<(), HardwareChangeRejection>> {
+    #[cfg(test)]
+    self.edits.lock().unwrap().push(edit.clone());
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
   }
 

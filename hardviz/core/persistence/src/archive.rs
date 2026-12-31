@@ -298,25 +298,11 @@ pub async fn cleanup_old_data(retention_days: u32) {
   use crate::database::dispatch;
   use hardviz_core::log_error;
 
-  if let Err(e) = dispatch::data_archive::delete_old_data(retention_days).await {
-    log_error!(
-      "Failed to delete old hardware archive data",
-      "persistence::archive::cleanup_old_data",
-      Some(e.to_string())
-    );
-  }
+  delete_old_minutes(retention_days).await;
 
   if let Err(e) = dispatch::gpu_archive::delete_old_data(retention_days).await {
     log_error!(
       "Failed to delete old GPU hardware archive data",
-      "persistence::archive::cleanup_old_data",
-      Some(e.to_string())
-    );
-  }
-
-  if let Err(e) = dispatch::fan_archive::delete_old_data(retention_days).await {
-    log_error!(
-      "Failed to delete old fan archive data",
       "persistence::archive::cleanup_old_data",
       Some(e.to_string())
     );
@@ -347,14 +333,6 @@ pub async fn cleanup_old_data(retention_days: u32) {
     );
   }
 
-  if let Err(e) = dispatch::ambient_archive::delete_old_data(retention_days).await {
-    log_error!(
-      "Failed to delete old ambient archive data",
-      "persistence::archive::cleanup_old_data",
-      Some(e.to_string())
-    );
-  }
-
   crate::cooling_rollup::cleanup_old_data().await;
 
   // Last: one explicit checkpoint after this boot's whole daily expiry pass
@@ -368,6 +346,49 @@ pub async fn cleanup_old_data(retention_days: u32) {
       "persistence::archive::cleanup_old_data",
       Some(e.to_string())
     );
+  }
+}
+
+/// Delete the minutes the cooling rollups are folded from, except those of the
+/// days on which the hardware changed (see [`crate::change_day`]).
+async fn delete_old_minutes(retention_days: u32) {
+  use crate::database::dispatch;
+  use hardviz_core::log_error;
+
+  let dates = match crate::baseline_period::load_change_dates().await {
+    Ok(dates) => dates,
+    Err(e) => {
+      log_error!(
+        "Failed to read the Hardware Changes; keeping the old archive data",
+        "persistence::archive::delete_old_minutes",
+        Some(e.to_string())
+      );
+      return;
+    }
+  };
+  let kept = crate::change_day::minutes_to_keep(&dates);
+  let deleted = [
+    (
+      "hardware",
+      dispatch::data_archive::delete_old_data(retention_days, &kept).await,
+    ),
+    (
+      "fan",
+      dispatch::fan_archive::delete_old_data(retention_days, &kept).await,
+    ),
+    (
+      "ambient",
+      dispatch::ambient_archive::delete_old_data(retention_days, &kept).await,
+    ),
+  ];
+  for (name, result) in deleted {
+    if let Err(e) = result {
+      log_error!(
+        format!("Failed to delete old {name} archive data"),
+        "persistence::archive::delete_old_minutes",
+        Some(e.to_string())
+      );
+    }
   }
 }
 

@@ -240,13 +240,13 @@ async fn a_backup_brings_the_history_back() {
     &backup,
     "older.hvbackup",
     &format!(
-      "DROP TABLE process_executables; \
+      "ALTER TABLE hardware_changes DROP COLUMN time; \
        UPDATE __hv_native_metadata SET schema_version = {}, \
          source_schema_sha256 = 'another PC', source_rows = 5",
       last.from
     ),
   );
-  assert!(last.sql.contains("process_executables"));
+  assert!(last.sql.contains("hardware_changes ADD COLUMN time"));
   let mut permissions = std::fs::metadata(&older).unwrap().permissions();
   permissions.set_readonly(true);
   std::fs::set_permissions(&older, permissions).unwrap();

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, TimeDelta, Utc};
 use hardviz_persistence::database::{
   archive_queries::{
     AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
@@ -611,6 +611,7 @@ async fn recent_timeline(range: Range) -> Result<Timeline, String> {
   };
   Ok(Timeline {
     times: range.buckets().into_iter().map(local_time).collect(),
+    width: TimeDelta::milliseconds(range.bucket_ms),
     temperature,
     load: Load::Usage(usage.average),
     power,

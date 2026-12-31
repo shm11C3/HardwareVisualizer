@@ -19,7 +19,12 @@
 //! Bucket widths and epoch bounds are `i64` and are written into the statement
 //! text; only caller-supplied strings are bound as parameters.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
+use duckdb::{params_from_iter, types::Value};
+
+use super::NativeDatabaseError;
+use super::process_stats::sqlite_timestamp_text;
+use super::runtime::NativeTransactionContext;
 
 use crate::database::archive_queries::ArchiveBucketTimestamp;
 
@@ -85,6 +90,35 @@ pub(super) fn preserving_delete_sql(
     sql.push_str(&format!(" AND NOT ({column} >= ? AND {column} <= ?)"));
   }
   sql
+}
+
+/// Delete the rows of a one-minute archive table stamped before `cutoff`, except
+/// those in `[start, end)` of a kept range, returning how many went.
+///
+/// The cutoff is SQLite's byte-wise text comparison, reproduced for the reason
+/// spelled out in [`super::process_stats::delete_old_data`]. What is kept is found
+/// by its instant, as the reads of those minutes do, however it is spelled.
+pub(super) fn delete_expired_minutes(
+  transaction: &NativeTransactionContext<'_, '_>,
+  table: &'static str,
+  cutoff: &DateTime<Utc>,
+  kept: &[(DateTime<Utc>, DateTime<Utc>)],
+) -> Result<u64, NativeDatabaseError> {
+  let mut sql = format!("DELETE FROM {table} WHERE \"timestamp\" < ?");
+  let mut bounds = vec![Value::Text(sqlite_timestamp_text(cutoff))];
+  for (start, end) in kept {
+    // Without an instant, no read finds it.
+    sql.push_str(
+      " AND NOT coalesce(__hv_timestamp_epoch_ms >= ? \
+       AND __hv_timestamp_epoch_ms < ?, false)",
+    );
+    bounds.extend([start, end].map(|bound| Value::BigInt(bound.timestamp_millis())));
+  }
+  let deleted = transaction
+    .connection()
+    .execute(&sql, params_from_iter(bounds))
+    .map_err(|error| NativeDatabaseError::duckdb("delete expired archive rows", error))?;
+  Ok(deleted as u64)
 }
 
 /// The local-date retention cutoff every cooling projection deletes against.

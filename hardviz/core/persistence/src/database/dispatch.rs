@@ -93,7 +93,7 @@
 //! scoped connection to record the selection, and is not this boundary's
 //! owner) simply calls `reobserve_authority()` next; nothing else is needed.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
 use super::archive_queries::{
   AmbientArchiveSeries, ArchiveBucketTimestamp, ArchiveSeriesError, ArchiveSeriesPoint,
@@ -2252,21 +2252,32 @@ pub mod data_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::hardware_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::data_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2565,21 +2576,32 @@ pub mod ambient_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::ambient_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::ambient_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2684,21 +2706,32 @@ pub mod fan_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::fan_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::fan_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -3813,6 +3846,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3823,6 +3857,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3832,7 +3867,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }
@@ -3864,6 +3899,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_delta_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedDeltaBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3874,6 +3910,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3883,7 +3920,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }

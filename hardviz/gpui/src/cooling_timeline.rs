@@ -1,7 +1,7 @@
 //! What was recorded about the temperature of the CPU and about what moves it,
 //! on one grid of times.
 
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use hardviz_persistence::{
   cooling_fan_trend::FanTrendSeries, cooling_rollup::DailyCoolingSummary,
 };
@@ -76,6 +76,8 @@ pub struct Fan {
 pub struct Timeline {
   /// When each column starts, in local time.
   pub times: Vec<NaiveDateTime>,
+  /// How long a column is. The local times do not tell where the clock is changed.
+  pub width: TimeDelta,
   pub temperature: Band,
   pub load: Load,
   /// Watts.
@@ -150,9 +152,21 @@ impl Timeline {
       || self.fans.iter().any(|fan| is_present(&fan.rpm))
   }
 
-  /// The first column of a day.
-  pub fn position(&self, date: NaiveDate) -> Option<usize> {
-    self.times.iter().position(|time| time.date() == date)
+  /// The column that a time falls into, or the first one of the day where the
+  /// time is not known or a column is a day.
+  pub fn position(&self, date: NaiveDate, time: Option<NaiveTime>) -> Option<usize> {
+    let Some(time) = time.filter(|_| !self.is_daily()) else {
+      return self.times.iter().position(|column| column.date() == date);
+    };
+    let moment = date.and_time(time);
+    let index = self.times.iter().rposition(|column| *column <= moment)?;
+    let is_last = index + 1 == self.times.len();
+    let start = self.times[index];
+    if is_last && moment - start >= self.width {
+      return None;
+    }
+    // Two columns start at the same time where the clock was put back.
+    self.times.iter().position(|column| *column == start)
   }
 
   /// The days up to and with `last`, also those without a summary.
@@ -178,6 +192,7 @@ impl Timeline {
         .iter()
         .map(|date| date.and_time(NaiveTime::MIN))
         .collect(),
+      width: TimeDelta::days(1),
       temperature: Band {
         average: read(average_temperature),
         range: days.iter().map(|day| temperature_range((*day)?)).collect(),
@@ -300,8 +315,8 @@ mod tests {
     assert!(timeline.power.is_empty());
     assert_eq!(timeline.fans[0].rpm, [None, None, Some(900.)]);
     assert_eq!(timeline.coverage, [Some(50.), None, Some(50.)]);
-    assert_eq!(timeline.position(date("2026-12-28")), Some(1));
-    assert_eq!(timeline.position(date("2026-12-30")), None);
+    assert_eq!(timeline.position(date("2026-12-28"), None), Some(1));
+    assert_eq!(timeline.position(date("2026-12-30"), None), None);
     assert!(!timeline.is_empty());
     assert!(Timeline::daily(&[], &[], 3, date("2026-12-29")).is_empty());
 
@@ -320,6 +335,45 @@ mod tests {
     let timeline = Timeline::daily(&[], &[old], 3, date("2026-12-29"));
     assert_eq!(timeline.fans.len(), 1);
     assert!(timeline.is_empty());
+  }
+
+  #[test]
+  fn a_time_is_placed_in_the_column_it_falls_into() {
+    let time = |text: &str| text.parse::<NaiveDateTime>().unwrap();
+    let mut timeline = Timeline {
+      times: vec![
+        time("2026-12-28T23:30:00"),
+        time("2026-12-29T00:30:00"),
+        time("2026-12-29T01:30:00"),
+      ],
+      width: TimeDelta::hours(1),
+      ..Timeline::default()
+    };
+    let place = |timeline: &Timeline, text| {
+      timeline.position(time(text).date(), Some(time(text).time()))
+    };
+    assert_eq!(place(&timeline, "2026-12-29T00:10:00"), Some(0));
+    assert_eq!(place(&timeline, "2026-12-29T01:29:00"), Some(1));
+    assert_eq!(place(&timeline, "2026-12-29T02:29:00"), Some(2));
+    assert_eq!(place(&timeline, "2026-12-29T02:30:00"), None);
+    assert_eq!(place(&timeline, "2026-12-28T23:29:00"), None);
+    let day = time("2026-12-29T00:00:00").date();
+    assert_eq!(timeline.position(day, None), Some(1));
+
+    // The first columns do not tell the width where the clock was put back or forward.
+    timeline.times = ["01:00", "01:00", "02:00"]
+      .map(|start| time(&format!("2026-11-01T{start}:00")))
+      .to_vec();
+    // A time that came twice is the first one, as where the day is divided.
+    assert_eq!(place(&timeline, "2026-11-01T01:30:00"), Some(0));
+    assert_eq!(place(&timeline, "2026-11-01T02:30:00"), Some(2));
+    timeline.times[0] = time("2026-10-31T23:00:00");
+    assert_eq!(place(&timeline, "2026-11-01T03:30:00"), None);
+
+    // A column of a daily timeline is the whole day.
+    timeline.times = vec![time("2026-12-28T00:00:00"), time("2026-12-29T00:00:00")];
+    timeline.coverage = vec![Some(50.); 2];
+    assert_eq!(place(&timeline, "2026-12-28T23:59:00"), Some(0));
   }
 
   #[test]

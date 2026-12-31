@@ -6,8 +6,9 @@
 //! configuration. For every CPU-load band it gives the mean over all days of
 //! the period, weighted by the recorded minutes.
 //!
-//! - The day of a change belongs to no period here, because it mixes both
-//!   configurations. The before/after comparison leaves it out as well.
+//! - The day of a change belongs to no period here, because its rollup row mixes
+//!   both configurations. The before/after comparison divides that day at the time
+//!   of the change; one more day hardly moves the mean of a whole period.
 //! - Only days inside the retention period are read. A pinned baseline exempts
 //!   a few older days from the cleanup, and those must not stand for a whole
 //!   period ([`PeriodTemperature::has_expired_days`]).

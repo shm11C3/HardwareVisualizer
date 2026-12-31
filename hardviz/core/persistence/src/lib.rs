@@ -22,6 +22,7 @@ pub mod archive_export;
 #[cfg(feature = "duckdb-archive")]
 pub mod backup;
 pub mod baseline_period;
+pub mod change_day;
 pub mod cooling_band_comparison;
 pub mod cooling_band_power_fan_rollup;
 pub mod cooling_baseline;

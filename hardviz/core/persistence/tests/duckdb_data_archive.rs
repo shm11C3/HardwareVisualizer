@@ -129,7 +129,7 @@ async fn the_native_data_archive_family_reproduces_the_sqlite_family() {
     "the Retention Period must bisect the fixture"
   );
   let deleted =
-    native_data_archive::delete_old_data(&database, NativeCancellation::new(), 7)
+    native_data_archive::delete_old_data(&database, NativeCancellation::new(), 7, &[])
       .await
       .unwrap();
   assert_eq!(i64::try_from(deleted).unwrap(), expected_deleted);

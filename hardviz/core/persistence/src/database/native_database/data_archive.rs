@@ -8,13 +8,12 @@
 //! the answers bit for bit.
 
 use chrono::{DateTime, Duration, Utc};
-use duckdb::params;
 use duckdb::types::Value;
 
 use super::NativeDatabaseError;
+use super::archive_sql::delete_expired_minutes;
 use super::binding::sqlite_real_binding;
 use super::cell::quote_identifier;
-use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
 use super::write_stamp::write_stamp;
@@ -226,26 +225,20 @@ fn reading_placeholder(
 ///
 /// The membership rule is SQLite's byte-wise text comparison, reproduced for
 /// the reason spelled out in [`super::process_stats::delete_old_data`].
+///
+/// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
   retention_days: u32,
+  kept: &[(DateTime<Utc>, DateTime<Utc>)],
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let cutoff = Utc::now() - Duration::days(i64::from(retention_days));
+  let kept = kept.to_vec();
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
-        let deleted = transaction
-          .connection()
-          .execute(
-            &format!("DELETE FROM {TABLE} WHERE \"timestamp\" < ?"),
-            params![bound.as_str()],
-          )
-          .map_err(|error| {
-            NativeDatabaseError::duckdb("delete expired hardware archive rows", error)
-          })?;
-        Ok(deleted as u64)
+        delete_expired_minutes(transaction, TABLE, &cutoff, &kept)
       })
     })
     .await

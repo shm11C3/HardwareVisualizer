@@ -342,10 +342,11 @@ pub async fn load_cooling_verdict()
   use crate::cooling_delta_baseline::resolve_delta_baseline_state;
   use crate::database::dispatch;
 
-  let period = crate::baseline_period::load_current().await?;
-  let summaries = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let summaries = current.rows(
     dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?,
     |day| day.date,
+    |own| own.summary.iter().cloned().collect(),
   );
   let idle: Vec<_> = summaries
     .iter()
@@ -355,13 +356,14 @@ pub async fn load_cooling_verdict()
       idle_sample_minutes: day.idle.sample_minutes,
     })
     .collect();
-  let baseline = resolve_baseline_state(period, &idle).await?;
-  let delta_days = period.retain(
+  let baseline = resolve_baseline_state(&current, &idle).await?;
+  let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
+    |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline = resolve_delta_baseline_state(period, &delta_days).await?;
+  let delta_baseline = resolve_delta_baseline_state(&current, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
   Ok(derive(
     &summaries,

@@ -20,7 +20,7 @@ use super::native_database::{
   NativeTimestampColumn,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 10;
+pub const NATIVE_SCHEMA_VERSION: u32 = 11;
 
 /// Every current domain table, ordered so a table is created and filled after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -217,6 +217,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     to: 10,
     sql: PROCESS_EXECUTABLES_SQL,
   },
+  NativeSchemaUpgrade {
+    from: 10,
+    to: 11,
+    sql: HARDWARE_CHANGE_TIME_SQL,
+  },
 ];
 
 /// Adds the cumulative host writes to Storage Health Records. Existing rows
@@ -381,6 +386,12 @@ CREATE TABLE process_executables (
   path VARCHAR NOT NULL
 );
 ";
+
+/// Version 11 (ADR 0034): the local time of a Hardware Change as `HH:MM`, which
+/// divides the change day between the two configurations. `NULL` when the user
+/// did not enter one, as for every record made before this version.
+const HARDWARE_CHANGE_TIME_SQL: &str =
+  "ALTER TABLE hardware_changes ADD COLUMN time VARCHAR;";
 
 pub fn get_native_schema() -> NativeSchemaDefinition {
   NativeSchemaDefinition {
