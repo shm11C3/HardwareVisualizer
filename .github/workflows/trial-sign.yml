@@ -9,6 +9,8 @@ permissions:
   contents: read
 env:
   R2_CACHE_ALLOWED: "true"
+  # As publish.yml sets it for the sensor service.
+  ENABLE_WINDOWS_SIGNING: "true"
 jobs:
   build:
     strategy:
