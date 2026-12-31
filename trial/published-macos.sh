@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Installs the .dmg over v1.14.0 and looks at the signature and the history.
+# Installs the .dmg over v1.15.0 and looks at the signature and the history.
 set -euo pipefail
 mkdir -p old result unpacked
 bundle=/Applications/HardwareVisualizer.app
-curl -fsSL -o old/app.dmg https://github.com/shm11C3/HardwareVisualizer/releases/download/v1.14.0/HardwareVisualizer_1.14.0_aarch64.dmg
+curl -fsSL -o old/app.dmg https://github.com/shm11C3/HardwareVisualizer/releases/download/v1.15.0/HardwareVisualizer_1.15.0_aarch64.dmg
 python3 -m venv venv
 venv/bin/pip install --quiet duckdb==2.0.1
 

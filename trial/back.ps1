@@ -1,4 +1,4 @@
-# After 2.x was uninstalled: installs v1.14.0 again and puts the history from before
+# After 2.x was uninstalled: installs v1.15.0 again and puts the history from before
 # the upgrade back. First with the marker file left in place, then without it.
 param([string]$Kind)
 $ErrorActionPreference = 'Stop'
@@ -25,7 +25,7 @@ else {
   $app = "$env:ProgramFiles\HardwareVisualizer\hardware-visualizer.exe"
   $p = Start-Process msiexec "/i `"$((Get-ChildItem old -Filter *.msi)[0].FullName)`" /qn /norestart" -PassThru -Wait
 }
-"v1.14.0 installed again: $($p.ExitCode)"
+"v1.15.0 installed again: $($p.ExitCode)"
 $works = $false
 foreach ($way in 'untouched', 'backup only', 'backup without the marker') {
   if ($way -ne 'untouched') {

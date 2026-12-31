@@ -1,7 +1,7 @@
 name: "Check the files of a release"
 
 # Installs the files of a release, or of a run of publish.yml before the release is
-# published, over v1.14.0 on machines that are thrown away. It builds, signs and
+# published, over v1.15.0 on machines that are thrown away. It builds, signs and
 # publishes nothing. Not for merging.
 on:
   push:
