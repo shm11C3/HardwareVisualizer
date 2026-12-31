@@ -73,19 +73,13 @@ Windows の `.exe` / `.msi` リリースインストーラーは、v1.9.0 以降
 Get-AuthenticodeSignature .\HardwareVisualizer_x.x.x_x64_en-US.msi | Format-List
 ```
 
-NSIS 形式のセットアップ実行ファイルを確認する場合:
-
-```powershell
-Get-AuthenticodeSignature .\HardwareVisualizer_x.x.x_x64-setup.exe | Format-List
-```
-
 成功している場合、出力に `Status: Valid` が表示されます。署名者証明書やタイムスタンプの詳細も
 同じ出力で確認できます。
 
 Windows SDK tools が入っている場合は、`signtool` でも同じポリシー検証を実行できます。
 
 ```powershell
-signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
+signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64_en-US.msi
 ```
 
 有効な署名が付いていても、発行元またはファイルの reputation が十分に確立するまでは

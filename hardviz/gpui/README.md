@@ -117,8 +117,6 @@ statistics:
   the backups that the app made itself are listed too; the restore then moves the old files the same way.
   For a history of a newer version it leads to the download page instead of trying again. A start at
   sign-in opens the window for this instead of staying in the tray. Insights leads back to it.
-- An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
-  again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next
   start or for good.
 
@@ -180,7 +178,7 @@ the app.
 
 ## Started by an installer
 
-On Windows the MSI and `setup.exe` start the app with these arguments. It then opens no window and ends
+On Windows the MSI starts the app with these arguments. It then opens no window and ends
 with an exit code.
 
 | Arguments                               | What it does                                                                                                                                               |
@@ -241,7 +239,6 @@ screen or end the app.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
 - `src/motion.rs`: whether the system asks for less motion.
-- `src/msi_notice.rs`: the advice to change from `setup.exe` to the MSI.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.

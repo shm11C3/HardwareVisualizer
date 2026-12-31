@@ -40,10 +40,6 @@ const PACKAGES: Package[] = [
     name: `HardwareVisualizer_${version}_x64_en-US.msi`,
     update: ["windows-x86_64", "windows-x86_64-msi"],
   },
-  {
-    name: `HardwareVisualizer_${version}_x64-setup.exe`,
-    update: ["windows-x86_64-nsis"],
-  },
   { name: `HardwareVisualizer_${version}_aarch64.dmg` },
   {
     name: `HardwareVisualizer_${version}_aarch64.app.tar.gz`,

@@ -1,4 +1,4 @@
-//! What the MSI and `setup.exe` start the app for: setting up PawnIO (ADR 0024),
+//! What the MSI starts the app for: setting up PawnIO (ADR 0024),
 //! replacing its outdated files after an upgrade (ADR 0026), and naming what
 //! an uninstall keeps. The arguments and the exit codes are those of 1.x.
 //!

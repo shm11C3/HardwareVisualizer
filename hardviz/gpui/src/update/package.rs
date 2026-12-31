@@ -8,8 +8,6 @@ use std::path::PathBuf;
 pub enum Package {
   #[cfg(windows)]
   Msi,
-  #[cfg(windows)]
-  Setup,
   #[cfg(target_os = "macos")]
   App,
   #[cfg(target_os = "linux")]
@@ -33,8 +31,6 @@ impl Package {
     match self {
       #[cfg(windows)]
       Self::Msi => "windows-x86_64-msi",
-      #[cfg(windows)]
-      Self::Setup => "windows-x86_64-nsis",
       #[cfg(target_os = "macos")]
       Self::App => "darwin-aarch64-app",
       #[cfg(target_os = "linux")]
@@ -54,12 +50,8 @@ impl Package {
   }
 
   #[cfg(windows)]
-  fn of(app: &Path) -> Option<Self> {
-    if crate::msi_notice::is_from_setup(app) {
-      Some(Self::Setup)
-    } else {
-      is_msi_installed().then_some(Self::Msi)
-    }
+  fn of(_: &Path) -> Option<Self> {
+    is_msi_installed().then_some(Self::Msi)
   }
 
   #[cfg(target_os = "macos")]
@@ -199,22 +191,12 @@ mod tests {
     assert_eq!(of("/usr/local/bin/hardware-visualizer"), None);
   }
 
-  #[cfg(windows)]
-  #[test]
-  fn setup_leaves_its_uninstaller_beside_the_app() {
-    let folder = tempfile::tempdir().unwrap();
-    let app = folder.path().join("hardware-visualizer.exe");
-    assert_ne!(Package::of(&app), Some(Package::Setup));
-    std::fs::write(folder.path().join("uninstall.exe"), "").unwrap();
-    assert_eq!(Package::of(&app), Some(Package::Setup));
-  }
-
   /// `release/files.ts` writes them, and an update is found only by the same key.
   #[test]
   fn a_release_has_a_file_for_each_package() {
     let script = include_str!("../../../../packager/release/files.ts");
     #[cfg(windows)]
-    let packages = [Package::Msi, Package::Setup];
+    let packages = [Package::Msi];
     #[cfg(target_os = "macos")]
     let packages = [Package::App];
     #[cfg(target_os = "linux")]

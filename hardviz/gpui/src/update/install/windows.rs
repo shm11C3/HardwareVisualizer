@@ -26,16 +26,10 @@ static INSTALLER: Mutex<Option<Installer>> = Mutex::new(None);
 /// app has closed its history: see [`start_installer`].
 pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let folder = folder()?;
-  let name = match package {
-    Package::Msi => "HardwareVisualizer.msi",
-    Package::Setup => "HardwareVisualizer-setup.exe",
-  };
-  let file = write(&folder, name, content)?;
+  let Package::Msi = package;
+  let file = write(&folder, "HardwareVisualizer.msi", content)?;
   let held = hold(&file, content).map_err(|error| error.to_string())?;
-  let (program, arguments) = match package {
-    Package::Msi => msi(&file),
-    Package::Setup => setup(file),
-  };
+  let (program, arguments) = msi(&file);
   // The installer reads it after this process has ended.
   let _ = folder.keep();
   *lock_unpoisoned(&INSTALLER) = Some(Installer {
@@ -74,10 +68,6 @@ fn msi(file: &Path) -> (PathBuf, OsString) {
 fn system(program: &str) -> PathBuf {
   let folder = std::env::var_os("SYSTEMROOT").unwrap_or("C:\\Windows".into());
   Path::new(&folder).join("System32").join(program)
-}
-
-fn setup(program: PathBuf) -> (PathBuf, OsString) {
-  (program, "/P /R /UPDATE".into())
 }
 
 /// Called at the end of the process. Does nothing without an update.
@@ -128,7 +118,7 @@ mod tests {
 
   /// `packager/windows/check-upgrade.ps1` tries the same arguments in CI.
   #[test]
-  fn the_installers_get_the_arguments_that_ci_has_tried() {
+  fn the_installer_gets_the_arguments_that_ci_has_tried() {
     let script = include_str!("../../../../../packager/windows/check-upgrade.ps1");
     let file = Path::new("C:\\a b\\new.msi");
     let (program, arguments) = msi(file);
@@ -136,9 +126,6 @@ mod tests {
     let arguments = arguments.to_str().unwrap();
     let after = arguments.strip_prefix("/i \"C:\\a b\\new.msi\" ").unwrap();
     assert!(script.contains(after), "{after}");
-    let arguments = setup(file.into()).1;
-    let arguments = arguments.to_str().unwrap();
-    assert!(script.contains(&format!("'{arguments}'")), "{arguments}");
   }
 
   #[test]
@@ -167,10 +154,10 @@ mod tests {
     let started = folder.path().join("started");
     // `exit` closes the window that `start` opens for it.
     std::fs::write(&app, "@echo x> \"%~dp0started\"\r\n@exit\r\n").unwrap();
-    // Held, like a setup.exe is when it starts.
+    // Held while it runs, which an MSI is not. The shell must not mind.
     let downloads = folder.path().join("50 %OS% & more");
     std::fs::create_dir(&downloads).unwrap();
-    let program = downloads.join("setup.exe");
+    let program = downloads.join("installer.exe");
     std::fs::copy(system("cmd.exe"), &program).unwrap();
     let content = std::fs::read(&program).unwrap();
     let run = |arguments: &str| {

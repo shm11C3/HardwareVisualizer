@@ -77,12 +77,6 @@ Verify the installer signature with PowerShell:
 Get-AuthenticodeSignature .\HardwareVisualizer_x.x.x_x64_en-US.msi | Format-List
 ```
 
-For the NSIS setup executable:
-
-```powershell
-Get-AuthenticodeSignature .\HardwareVisualizer_x.x.x_x64-setup.exe | Format-List
-```
-
 Successful output should report `Status: Valid`. You can also inspect the
 signer certificate and timestamp details in the command output.
 
@@ -90,7 +84,7 @@ If you have Windows SDK tools installed, `signtool` can perform the same policy
 check:
 
 ```powershell
-signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
+signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64_en-US.msi
 ```
 
 Windows SmartScreen may still show a reputation warning for a validly signed
