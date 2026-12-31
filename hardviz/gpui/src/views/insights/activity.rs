@@ -26,12 +26,12 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::Backend,
-  history_problem,
   insights::{
     activity::{self, Day, Driver, Hours, Key, Reach, Rule},
     history::{Band, History, Range, Read},
   },
   monitoring::live::Loadable,
+  notices::history_problem,
   saved::{
     settings::{self, Settings, TemperatureUnit},
     view_state::ViewState,

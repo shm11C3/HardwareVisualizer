@@ -15,7 +15,6 @@ use hardviz_core::models::MetricsSnapshot;
 use super::performance::{bar, gpu_choice, span};
 use crate::{
   appearance::theme::Palette,
-  main_window,
   monitoring::live::Live,
   saved::settings::{Load, Settings},
   text::{
@@ -28,6 +27,7 @@ use crate::{
     label::label,
     parts::{note, numeric},
   },
+  window::main_window,
 };
 
 /// From this width the text is large enough to read from a distance.

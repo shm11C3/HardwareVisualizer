@@ -7,7 +7,6 @@ use gpui::{
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
 use crate::{
-  main_window,
   text::i18n::{Language, Text, language, t},
   views::{
     settings::about::REPOSITORY,
@@ -16,6 +15,7 @@ use crate::{
       ToggleFullScreen,
     },
   },
+  window::main_window,
 };
 
 actions!(

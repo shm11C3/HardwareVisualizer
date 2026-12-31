@@ -94,7 +94,7 @@ fn full_screen_hides_the_closed_menu_and_is_there_after_a_restart(
 #[gpui::test]
 fn f11_works_while_a_question_is_open(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  app.window.update(crate::consent::ask);
+  app.window.update(crate::notices::consent::ask);
   app.settle();
   app.get("Button", "Share");
   app.press("f11");

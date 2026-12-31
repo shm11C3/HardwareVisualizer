@@ -22,7 +22,6 @@ use super::widget::Metric;
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
-  main_window,
   saved::folders::IDENTIFIER,
   text::i18n::{Text, t},
   ui::{
@@ -30,6 +29,7 @@ use crate::{
     label::named,
     parts::numeric,
   },
+  window::main_window,
 };
 
 /// Room for every reading.

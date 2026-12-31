@@ -8,8 +8,8 @@ use tempfile::tempdir;
 use super::*;
 use crate::{
   backend::{HistoryProblem, demo_sensors},
-  history_problem,
   monitoring::{live::Loadable, sensor_setup::SensorSetup},
+  notices::history_problem,
   saved::settings::ThemeChoice,
   text::i18n::Text,
   tray,

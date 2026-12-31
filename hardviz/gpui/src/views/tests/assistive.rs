@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 use gpui_component::WindowExt;
 
 use super::{drawn::recorded, *};
-use crate::{consent, text::i18n::Text, tray, ui::parts::load_failure, update};
+use crate::{notices::consent, text::i18n::Text, tray, ui::parts::load_failure, update};
 
 /// The colour picker of gpui-component answers the keyboard and the mouse only.
 const KEYBOARD_ONLY: [&str; 3] = [

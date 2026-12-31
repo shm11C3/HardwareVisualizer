@@ -27,9 +27,9 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
 /// Lets the new version take over.
 pub fn finish(cx: &mut App) {
   #[cfg(windows)]
-  crate::main_window::quit(cx);
+  crate::window::main_window::quit(cx);
   #[cfg(not(windows))]
-  crate::main_window::restart_app(cx);
+  crate::window::main_window::restart_app(cx);
 }
 
 /// Where the app is started from again. The system no longer knows the path of a

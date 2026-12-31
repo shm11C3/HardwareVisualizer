@@ -18,7 +18,7 @@ use super::row;
 use crate::{
   appearance::theme::Palette,
   backend::{Backend, UnusableBackup},
-  history_problem,
+  notices::history_problem,
   saved::{
     backup::{self, RestoreFailure},
     settings::Settings,
