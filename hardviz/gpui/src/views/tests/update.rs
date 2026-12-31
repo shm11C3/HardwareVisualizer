@@ -72,6 +72,17 @@ fn a_later_check_does_not_interrupt(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_open_dialog_offers_what_the_last_check_found(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  find(&mut app, Some("9.1.0"), true);
+  find(&mut app, Some("9.1.1"), false);
+  app.get("Label", "New version: v9.1.1");
+  app.activate("Button", "Later");
+  let mut app = come_back(app);
+  assert!(!is_told(&mut app));
+}
+
+#[gpui::test]
 fn it_waits_for_the_question_that_is_open(
   cx: &mut TestAppContext,
   other: &mut TestAppContext,

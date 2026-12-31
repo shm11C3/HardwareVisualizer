@@ -138,7 +138,8 @@ the key of the releases, for the version that was offered (`src/update/download.
 package (`src/update/install/`):
 
 - **Windows**: the app quits first, because the files of a running app cannot be replaced, and then starts the
-  installer, which starts the new version.
+  installer, which starts the new version. If the installer fails, or the user refuses it the rights, the app
+  starts again as it was.
 - **deb and rpm**: `apt-get`, `dnf` or `zypper` installs the package through `pkexec`, so that new dependencies are
   installed too.
 - **AppImage and macOS**: the file or the bundle is replaced. macOS asks for a password when the user may not
