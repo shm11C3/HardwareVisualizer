@@ -59,6 +59,8 @@ fn check(app: &mut Interface, place: &str) {
     let names = app.names(role);
     assert!(!names.contains(&String::new()), "{place}: {role} {names:?}");
   }
+  let outside = rows_outside_tables(&app.tree());
+  assert!(outside.is_empty(), "{place}: {outside:#?}");
   let nodes = app.nodes();
   let titles = nodes
     .iter()
@@ -187,8 +189,6 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
     app.pause(Duration::from_secs(1));
     app.wait(Duration::from_millis(300));
     check(&mut app, tab);
-    let outside = rows_outside_tables(&app.tree());
-    assert!(outside.is_empty(), "{tab}: {outside:#?}");
     let (opener, place) = match tab {
       "Cooling" => ("Record hardware change", "the form for a hardware change"),
       "Compare apps" => ("PC reading: CPU Temperature", "the menu of readings"),
