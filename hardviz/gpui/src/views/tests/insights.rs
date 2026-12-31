@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px, size};
 use tempfile::tempdir;
 
 use super::*;
@@ -160,6 +160,27 @@ fn a_late_answer_does_not_replace_a_newer_period(cx: &mut TestAppContext) {
   // Only what was on the charts is gone back to, and the week never was.
   app.activate("Button", "Back");
   assert!(app.get("Tab", "6h").is("selected"));
+}
+
+#[gpui::test]
+fn an_enlarged_chart_fits_the_window_whatever_is_above_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.resize(size(px(1000.), px(900.)));
+  app.activate("Button", "Enlarge CPU Usage");
+  let chart = |app: &mut Interface| {
+    app.tree();
+    app.window.debug_bounds("cpu").unwrap()
+  };
+  let alone = chart(&mut app);
+  assert!(
+    alone.bottom() < px(900.) && alone.bottom() > px(840.),
+    "{alone:?}"
+  );
+  app.activate("Button", "Save as CSV");
+  let below = chart(&mut app);
+  assert!(below.top() > alone.top());
+  assert_eq!(below.bottom(), alone.bottom());
 }
 
 #[gpui::test]

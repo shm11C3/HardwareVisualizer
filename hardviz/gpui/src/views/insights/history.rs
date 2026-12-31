@@ -56,8 +56,8 @@ const HOLD: Duration = Duration::from_millis(300);
 const GLIDE: Duration = Duration::from_millis(100);
 /// How much of the period one of them passes.
 const GLIDE_SHARE: f64 = 0.05;
-/// What is above and below an enlarged chart.
-const AROUND_ENLARGED: f32 = 250.;
+/// The title of the screen and the margins, which an enlarged chart leaves room for.
+const AROUND_TAB: f32 = 94.;
 
 #[derive(Debug, Clone, Copy)]
 struct Drag {
@@ -851,21 +851,21 @@ impl HistoryView {
         Wheel::WithKeys
       },
     };
-    let (columns, card_height) = if let Some(enlarged) = self.enlarged {
+    let columns = if let Some(enlarged) = self.enlarged {
       charts.retain(|metric| metric.id == enlarged);
       if charts.is_empty() {
         // Not every reading was recorded in every period.
         parts.push(self.all_charts(cx).into_any_element());
         parts.push(placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element());
       }
-      (1, (height - AROUND_ENLARGED).max(CHART_HEIGHT))
+      1
     } else {
-      (columns, CHART_HEIGHT)
+      columns
     };
     let mut charts = charts.into_iter().peekable();
     while charts.peek().is_some() {
       grid = grid.child(
-        div().flex().gap_3().children(
+        div().flex().flex_grow(1.).gap_3().children(
           charts
             .by_ref()
             .take(columns)
@@ -885,13 +885,24 @@ impl HistoryView {
                 cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
                 cx,
               );
-              card.h(px(card_height))
+              if self.enlarged.is_some() {
+                card.h_auto().min_h(px(CHART_HEIGHT))
+              } else {
+                card
+              }
             })
             .collect::<Vec<_>>(),
         ),
       );
     }
-    parts.push(grid.into_any_element());
+    if self.enlarged.is_some() {
+      // The chart takes what the rows above it leave of the window.
+      parts.push(grid.flex_grow(1.).into_any_element());
+      let filled = column(parts).min_h(px(height - AROUND_TAB));
+      parts = vec![filled.into_any_element()];
+    } else {
+      parts.push(grid.into_any_element());
+    }
     parts.push(self.apps.clone().into_any_element());
     parts
   }
