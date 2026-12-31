@@ -11,7 +11,7 @@
   "unconvertedBody": "Before you use this version, convert your data with version {{version}}. Nothing has been changed.",
   "convertDownload": "Download this file and open it:",
   "convertDownloadAny": "Install version {{version}} with the same kind of file you used for this version (.deb, .rpm, .AppImage or other):",
-  "convertInApp": "In version {{version}}, choose Convert Now under Settings > Insights.",
+  "convertInApp": "Open version {{version}} and choose Convert Now when it asks.",
   "convertReturn": "Install this version again.",
   "download": "Download",
   "openDownloads": "Show the files",

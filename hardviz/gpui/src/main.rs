@@ -336,7 +336,7 @@ fn main() -> Result<(), String> {
     Ok(Start::HandedOver) => {}
     Ok(Start::Unconverted(settings)) => {
       tracing::warn!("the history is still SQLite");
-      show_notice(settings, shown_again, px(420.), |_| Unconverted);
+      show_notice(settings, shown_again, px(420.), |_| Unconverted::new());
     }
     Err(problem) => {
       tracing::error!(%problem, "could not start");

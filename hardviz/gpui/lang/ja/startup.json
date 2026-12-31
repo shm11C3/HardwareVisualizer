@@ -11,7 +11,7 @@
   "unconvertedBody": "このバージョンを使う前に、バージョン {{version}} でデータを変換してください。今のデータは変更していません。",
   "convertDownload": "次のファイルをダウンロードして開きます。",
   "convertDownloadAny": "このバージョンと同じ種類のファイル（.deb、.rpm、.AppImage など）で、バージョン {{version}} をインストールします。",
-  "convertInApp": "バージョン {{version}} の「設定」>「インサイト」で「今すぐ変換」を押します。",
+  "convertInApp": "バージョン {{version}} を開き、変換の確認が表示されたら「今すぐ変換」を押します。",
   "convertReturn": "このバージョンをもう一度インストールします。",
   "download": "ダウンロード",
   "openDownloads": "ファイルを表示",
