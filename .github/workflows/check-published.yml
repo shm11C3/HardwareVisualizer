@@ -47,11 +47,11 @@ jobs:
           sha256sum --check --strict SHA256SUMS.txt
           sudo apt-get install -qy minisign
           key=$(grep -oP '(?<=PUBLIC_KEY: &str = ")[^"]+' ../hardviz/gpui/src/update/download.rs | base64 -d | tail -1)
-          for sig in *.sig; do
-            base64 -d "$sig" > /tmp/sig
-            minisign -V -P "$key" -x /tmp/sig -m "${sig%.sig}"
+          jq -r '.platforms[] | [.signature, .url] | @tsv' latest-v2.json | while read -r sig url; do
+            base64 -d <<< "$sig" > /tmp/sig
+            minisign -V -P "$key" -x /tmp/sig -m "${url##*/}"
           done
-          jq . latest-v2.json
+          jq 'del(.platforms[].signature)' latest-v2.json
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: files
