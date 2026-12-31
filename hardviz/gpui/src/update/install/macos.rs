@@ -1,8 +1,4 @@
-use std::{
-  cell::Cell,
-  path::{Path, PathBuf},
-  process::Command,
-};
+use std::{cell::Cell, io::ErrorKind, path::Path, process::Command};
 
 use hardviz_core::external_component_setup::sha256_hex;
 
@@ -21,10 +17,18 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
     is_denied.set(code == DENIED);
     code == 0
   });
-  if is_denied.get() {
+  if is_denied.get() && !is_read_only(bundle) {
     return run(&mut as_administrator(arguments), &folder, |code| code == 0);
   }
   end
+}
+
+/// As on the disk image of the app, or where macOS runs a downloaded app that was not
+/// moved to Applications. An administrator cannot write there either.
+fn is_read_only(bundle: &Path) -> bool {
+  let parent = bundle.parent().unwrap_or(Path::new("/"));
+  let file = tempfile::tempfile_in(parent);
+  file.is_err_and(|error| error.kind() == ErrorKind::ReadOnlyFilesystem)
 }
 
 /// The exit code of [`REPLACE`] when it may not change the folder of the app. Nothing
@@ -88,7 +92,7 @@ end run"#;
 
 #[cfg(test)]
 mod tests {
-  use std::os::unix::fs::PermissionsExt;
+  use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
   use super::*;
 
