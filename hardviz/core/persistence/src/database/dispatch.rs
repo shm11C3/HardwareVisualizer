@@ -489,6 +489,7 @@ mod boundary {
       let reopened =
         reobserve_authority_locked(&mut guard, config(), Expectation::Selected).await;
       let exchanged = exchanged?;
+      super::archive_export::count_replacement();
       // The files are exchanged, and the caller has to learn that to finish the
       // rest of the restore. The next start opens the database again.
       if !matches!(reopened, Ok(AuthorityState::NativeSelected)) {
@@ -1465,8 +1466,24 @@ pub mod process_executables {
 /// answers, and in builds without `duckdb-archive`, both reads answer
 /// [`NativeOnly::NeedsNativeDatabase`].
 pub(crate) mod archive_export {
+  use std::sync::atomic::{AtomicU64, Ordering};
+
   use super::*;
   use crate::archive_export::{ArchiveExportKind, ArchiveExportRow, RecordedStamps};
+
+  static REPLACED: AtomicU64 = AtomicU64::new(0);
+
+  /// Counts the restores of this process. Reads between two equal answers come from
+  /// one history.
+  pub(crate) fn times_replaced() -> u64 {
+    REPLACED.load(Ordering::SeqCst)
+  }
+
+  /// Only while no consumer can read, so that none reads the new history first.
+  #[cfg(feature = "duckdb-archive")]
+  pub(super) fn count_replacement() {
+    REPLACED.fetch_add(1, Ordering::SeqCst);
+  }
 
   pub(crate) async fn recorded_stamps(
     kind: ArchiveExportKind,

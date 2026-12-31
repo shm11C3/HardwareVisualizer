@@ -18,6 +18,7 @@ use hardviz_persistence::database::{
 };
 use hardviz_persistence::{
   archive_data::ProcessExecutable,
+  archive_export::{self, ArchiveExportKind},
   backup::{self, BackupError, BackupLabel, upgrade_with_backup},
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
@@ -636,6 +637,16 @@ pub async fn edit_hardware_changes(
     Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
     Err(error) => Err(error.to_string()),
   }
+}
+
+/// How many rows the file has.
+pub async fn export_csv(
+  kind: ArchiveExportKind,
+  range: Range,
+  file: &Path,
+) -> Result<u64, String> {
+  let export = archive_export::export_csv(kind, range.start, range.end, file).await;
+  Ok(native(export.map_err(|e| e.to_string())?)?.rows)
 }
 
 /// This app opens no other database, so anything else is a failure.

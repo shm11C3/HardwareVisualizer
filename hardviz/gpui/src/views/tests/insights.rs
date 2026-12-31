@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
-use crate::i18n::Text;
+use crate::{i18n::Text, views::insights::export::ExportForm};
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -281,6 +281,29 @@ fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
   assert!(enlarged.y >= top.y, "{enlarged:?} {top:?}");
   app.press("escape");
   assert_eq!(app.place("gpu"), scrolled);
+}
+
+#[gpui::test]
+fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  app.activate("Button", "Save as CSV");
+  app.activate("Button", "Processes…");
+  assert!(!app.get("Button", "Fans…").is_enabled());
+  app
+    .window
+    .simulate_new_path_selection(|_| Some("chosen.csv".into()));
+  app.settle();
+  assert!(app.get("Button", "Fans…").is_enabled());
+  let nodes = app.nodes();
+  assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
+  // Five processes a minute, of the period on screen.
+  let rows = app
+    .window
+    .update(|_, cx| ExportForm::shared(cx).read(cx).saved_rows());
+  assert_eq!(rows, Some(24 * 60 * 5));
 }
 
 #[gpui::test]

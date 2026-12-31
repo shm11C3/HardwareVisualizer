@@ -180,6 +180,7 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
       check(&mut app, "the activities of an app");
     }
   }
+  app.activate("Button", "Save as CSV");
   app.activate("Button", "Dates and times");
   check(&mut app, "the form for a period");
 }

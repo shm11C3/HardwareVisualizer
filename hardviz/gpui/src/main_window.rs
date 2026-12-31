@@ -843,6 +843,29 @@ mod tests {
   }
 
   #[gpui::test]
+  fn an_export_goes_on_in_the_next_window(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.press("secondary-3");
+    app.activate("Button", "Save as CSV");
+    app.activate("Button", "Fans…");
+    app.window.update(ask);
+    app.activate("Button", "Continue in background");
+    assert!(!app.is_open());
+    TestAppContext::update(&app.window, show);
+    app.settle();
+    let mut app = app.reopened();
+    app.press("secondary-3");
+    assert!(!app.get("Button", "Fans…").is_enabled());
+
+    app
+      .window
+      .simulate_new_path_selection(|_| Some("chosen.csv".into()));
+    app.settle();
+    assert!(app.get("Button", "Fans…").is_enabled());
+    app.get("Status", "Saved: chosen.csv");
+  }
+
+  #[gpui::test]
   fn a_backup_goes_on_in_the_next_window(cx: &mut TestAppContext) {
     let mut app = Interface::open(cx);
     app.press("secondary-,");

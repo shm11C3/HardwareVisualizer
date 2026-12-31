@@ -44,6 +44,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  archive_export::ArchiveExportKind,
   backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
@@ -58,7 +59,7 @@ use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
-  task::{JoinError, JoinHandle},
+  task::{AbortHandle, JoinError, JoinHandle},
 };
 
 use crate::{
@@ -98,6 +99,12 @@ impl<T> Fetch<T> {
   fn stop_when_dropped(mut self) -> Self {
     self.stops_when_dropped = true;
     self
+  }
+
+  /// To stop it and still learn whether it had finished: [`Self::settle`] then
+  /// returns either what came of it or an error.
+  pub fn abort_handle(&self) -> AbortHandle {
+    self.task.abort_handle()
   }
 
   pub async fn settle(mut self) -> Result<T, String> {
@@ -625,6 +632,21 @@ impl Backend {
         let _ = gate.await;
       }
       demo::history(range, gpu.as_deref())
+    })
+    .stop_when_dropped()
+  }
+
+  /// Writes the recorded minutes of `range` to `file` and returns how many rows it
+  /// has. The file appears only once it is complete, so this may be stopped.
+  pub fn export_csv(
+    &self,
+    kind: ArchiveExportKind,
+    range: Range,
+    file: PathBuf,
+  ) -> Fetch<u64> {
+    fetch!(self, |machine| machine.export_csv(kind, range, file), {
+      let _ = file;
+      demo::exported_rows(kind, range)
     })
     .stop_when_dropped()
   }
