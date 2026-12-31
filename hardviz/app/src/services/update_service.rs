@@ -146,10 +146,14 @@ struct PackageManager {
   explains_on_stdout: bool,
 }
 
+/// The updater before 1.15 ran `dpkg -i`, which leaves this package without a
+/// library it needs (1.14 replaced one of them). `apt-get` then refuses to
+/// install anything until that is fixed, even the version that fixes it.
+/// `--no-remove` keeps that repair from removing other packages.
 #[cfg(any(target_os = "linux", test))]
 static APT: PackageManager = PackageManager {
   program: "apt-get",
-  arguments: &["install", "-y"],
+  arguments: &["install", "-y", "--fix-broken", "--no-remove"],
   extension: "deb",
   installed_codes: &[],
   explains_on_stdout: false,
@@ -353,8 +357,11 @@ mod tests {
     };
 
     let installed = install_package(&APT, b"package", |arguments| {
-      let package = std::path::Path::new(arguments[3]);
-      assert_eq!(arguments[..3], ["apt-get", "install", "-y"]);
+      let package = std::path::Path::new(arguments[5]);
+      assert_eq!(
+        arguments[..5],
+        ["apt-get", "install", "-y", "--fix-broken", "--no-remove"]
+      );
       assert!(package.is_absolute());
       assert_eq!(package.extension().unwrap(), "deb");
       assert_eq!(std::fs::read(package).unwrap(), b"package");
