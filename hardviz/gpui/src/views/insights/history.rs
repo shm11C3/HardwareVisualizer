@@ -4,7 +4,7 @@
 
 use std::{mem, time::Duration};
 
-use chrono::{Local, Utc};
+use chrono::Local;
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
   MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
@@ -247,7 +247,9 @@ impl HistoryView {
     if self.hold.is_none() || self.is_refreshing {
       return;
     }
-    let selection = self.selection.glided(Utc::now(), share, self.period);
+    let selection = self
+      .selection
+      .glided(crate::clock::now(), share, self.period);
     if selection == self.selection {
       return;
     }
@@ -296,7 +298,7 @@ impl HistoryView {
     self.form = if self.form.is_some() {
       None
     } else {
-      let range = self.selection.resolve(Utc::now());
+      let range = self.selection.resolve(crate::clock::now());
       let form = cx.new(|cx| RangeForm::new(range, window, cx));
       let applied = cx.subscribe(&form, |this, _, Applied(selection), cx| {
         this.form = None;
@@ -327,7 +329,7 @@ impl HistoryView {
       cx.background_executor().timer(delay).await;
       let mut is_new = true;
       loop {
-        let range = selection.resolve(Utc::now());
+        let range = selection.resolve(crate::clock::now());
         let started = this.update(cx, |this, cx| {
           if !is_passing {
             this
@@ -434,11 +436,13 @@ impl HistoryView {
       ChartEvent::Zoom { at, factor } => {
         // The chart still shows the period from before the wheel was turned.
         let anchor = range.time_at(at);
-        let zoomed = self.selection.scaled(Utc::now(), anchor, factor.into());
+        let zoomed = self
+          .selection
+          .scaled(crate::clock::now(), anchor, factor.into());
         self.select(zoomed, cx);
       }
       ChartEvent::Pan(share) => {
-        self.select(self.selection.moved(Utc::now(), share.into()), cx);
+        self.select(self.selection.moved(crate::clock::now(), share.into()), cx);
       }
       ChartEvent::Release => {
         let Some(drag) = self.drag.take() else {
@@ -473,7 +477,7 @@ impl HistoryView {
         if this.has_glided && matches!(event, ClickEvent::Mouse(_)) {
           return;
         }
-        let now = Utc::now();
+        let now = crate::clock::now();
         let selection = if share < 0. {
           this.selection.older(now)
         } else {
@@ -514,7 +518,7 @@ impl HistoryView {
       .accessibility_label(t(cx, name))
       .tooltip(t(cx, name))
       .on_click(cx.listener(move |this, _, _, cx| {
-        let now = Utc::now();
+        let now = crate::clock::now();
         let range = this.selection.resolve(now);
         let middle = range.start + (range.end - range.start) / 2;
         let middle = middle.timestamp_millis();
@@ -546,7 +550,7 @@ impl HistoryView {
         }),
       )
     });
-    let range = self.selection.resolve(Utc::now());
+    let range = self.selection.resolve(crate::clock::now());
     let language = Settings::get(cx).language();
     div()
       .flex()
@@ -637,7 +641,7 @@ impl HistoryView {
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
-    let start = self.selection.resolve(Utc::now()).start;
+    let start = self.selection.resolve(crate::clock::now()).start;
     if let Some(since) = Settings::get(cx).history_kept_since()
       && start < since
     {

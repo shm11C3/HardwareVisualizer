@@ -448,7 +448,7 @@ impl Settings {
         settings.path = Some(path);
         settings.history_kept_since = settings
           .delete_after()
-          .and_then(|days| Utc::now().checked_sub_days(Days::new(days.into())));
+          .and_then(|days| crate::clock::now().checked_sub_days(Days::new(days.into())));
       }
       Err(error) => {
         tracing::error!(%error, "settings file is unreadable; leaving it untouched");
@@ -744,7 +744,7 @@ mod tests {
     let (_folder, path) = settings_file();
     let kept_days = |settings: &Settings| {
       let since = settings.history_kept_since()?;
-      Some((Utc::now() - since).num_days())
+      Some((crate::clock::now() - since).num_days())
     };
     cx.update(|cx| {
       cx.set_global(Settings::load(path.clone()));

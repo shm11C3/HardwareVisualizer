@@ -43,6 +43,10 @@ state and handler. `assistive.rs` checks this for the controls of every screen, 
 forms to it. It also compares the texts that the app draws with those in the accessibility tree, and
 fails when one is missing. It finds only what a test opens, so add new dialogs and pages too.
 
+In a test it is always noon of the same day, because the generated data depends on the time. Code asks
+`clock::now` or `clock::local_now` (`src/clock.rs`) and never chrono itself. To look for a test that
+fails at another time, set `HARDVIZ_TEST_TIME=2026-01-01T00:00:00`, and `TZ` for another time zone.
+
 A test must not press the switches that change the system, such as "Start when you sign in": generated
 data keeps them harmless, but [mutation testing](../../docs/development/mutation-testing.md) can turn
 that protection off.

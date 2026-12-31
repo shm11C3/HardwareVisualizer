@@ -321,7 +321,8 @@ fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   app.activate("Button", "Dates and times");
   app.focus("TextInput", "From");
   app.press("secondary-a");
-  app.type_text("2026-12-01 08:00");
+  let earlier = crate::clock::local_now() - chrono::Days::new(16);
+  app.type_text(&earlier.format("%Y-%m-%d 08:00").to_string());
   app.press("enter");
   app.pause(pause);
   assert!(app.get("Button", "Newer").is_enabled());
@@ -482,7 +483,7 @@ fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
   app.type_text("not a date");
   assert!(!app.get("Button", "Save").is_enabled());
   app.press("secondary-a");
-  let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+  let yesterday = crate::clock::local_now().date_naive() - chrono::Days::new(1);
   app.type_text(&yesterday.to_string());
   assert!(app.get("Button", "Save").is_enabled());
 
