@@ -128,6 +128,13 @@ fn is_suse(distribution: &[String]) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
+#[cfg_attr(
+  not(target_os = "linux"),
+  expect(
+    dead_code,
+    reason = "only Linux installs with it, tests elsewhere choose it"
+  )
+)]
 struct PackageManager {
   program: &'static str,
   /// What comes before the path of the package.
@@ -135,6 +142,8 @@ struct PackageManager {
   extension: &'static str,
   /// Exit codes besides 0 that also mean "installed".
   installed_codes: &'static [i32],
+  /// Whether it explains a missing library on its normal output.
+  explains_on_stdout: bool,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -143,6 +152,7 @@ static APT: PackageManager = PackageManager {
   arguments: &["install", "-y"],
   extension: "deb",
   installed_codes: &[],
+  explains_on_stdout: false,
 };
 
 #[cfg(any(target_os = "linux", test))]
@@ -151,6 +161,7 @@ static DNF: PackageManager = PackageManager {
   arguments: &["install", "-y"],
   extension: "rpm",
   installed_codes: &[],
+  explains_on_stdout: false,
 };
 
 /// `zypper` refuses a package without a GPG signature. The updater has verified
@@ -163,6 +174,7 @@ static ZYPPER: PackageManager = PackageManager {
   arguments: &["--non-interactive", "install", "--allow-unsigned-rpm"],
   extension: "rpm",
   installed_codes: &[102, 103, 106, 107],
+  explains_on_stdout: true,
 };
 
 /// Install a downloaded update whose signature was verified.
@@ -221,13 +233,13 @@ fn install_package(
   {
     return Ok(());
   }
-  // zypper explains a missing library on its normal output.
-  let errors = if output.stderr.trim_ascii().is_empty() {
-    &output.stdout
-  } else {
-    &output.stderr
-  };
-  let errors = String::from_utf8_lossy(errors);
+  let mut errors = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+  if manager.explains_on_stdout {
+    errors = format!(
+      "{}\n{errors}",
+      String::from_utf8_lossy(&output.stdout).trim()
+    );
+  }
   Err(format!(
     "{} {}: {}",
     manager.program,
@@ -372,11 +384,19 @@ mod tests {
           "--allow-unsigned-rpm"
         ]
       );
-      Ok(output(4, "Problem: nothing provides 'dmidecode'\n", "\n"))
+      Ok(output(
+        4,
+        "Problem: nothing provides 'dmidecode'\n",
+        "Some of the repositories have not been refreshed\n",
+      ))
     });
     assert_eq!(
       explained_on_stdout,
-      Err("zypper exit status: 4: Problem: nothing provides 'dmidecode'".into())
+      Err(
+        "zypper exit status: 4: Problem: nothing provides 'dmidecode'\n\
+         Some of the repositories have not been refreshed"
+          .into()
+      )
     );
   }
 
