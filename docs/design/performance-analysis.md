@@ -445,16 +445,21 @@ latency, is shown and compared, but not split.
 - **CPU time received:** how many logical processors the benchmark occupied on average.
 - **Work per unit of CPU time:** the score divided by that number.
 
-A [measurement with a known cause](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8250019031)
-showed the split with 7-Zip on one PC:
+Measurements with a known cause showed the split with two benchmarks on one PC,
+[7-Zip](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8250019031) and
+Cinebench ([lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8267699048),
+[competing program](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8268504661)):
 
-| Imposed cause         | Score | CPU time received | Work per unit of CPU time | CPU clock |
-| --------------------- | ----- | ----------------- | ------------------------- | --------- |
-| A competing program   | -59%  | -61%              | +7%                       | No change |
-| A lower maximum clock | -37%  | -5%               | -34%                      | -39%      |
+| Imposed cause         | Benchmark | Score | CPU time received | Work per unit of CPU time | CPU clock |
+| --------------------- | --------- | ----- | ----------------- | ------------------------- | --------- |
+| A competing program   | 7-Zip     | -59%  | -61%              | +7%                       | No change |
+| A competing program   | Cinebench | -27%  | -28%              | +2%                       | No change |
+| A lower maximum clock | 7-Zip     | -37%  | -5%               | -34%                      | -39%      |
+| A lower maximum clock | Cinebench | -38%  | -5%               | -35%                      | -39%      |
 
-Total CPU usage separated neither from a normal run in a useful way: it was slightly
-higher with the competing program, and the same with the lower clock.
+The competing load was not the same for the two benchmarks, so their sizes are not
+comparable. Total CPU usage was no help in any of these cases: it stayed close to that of a
+normal run.
 
 ### Benchmark hypotheses
 
@@ -470,6 +475,13 @@ higher with the competing program, and the same with the lower clock.
 - **Competition is judged on the processors that the benchmark could use.** Their busy
   time minus the CPU time of the benchmark is what the rest of the system used there.
   When it is not known, this hypothesis is undecided.
+- **Other programs include system processes.** During one Cinebench run, a virus scan used
+  half a processor on average. After another series, the Windows desktop compositor was
+  using a whole one. Neither was planned. The answer names the programs that used the
+  time. Time that no known process explains is shown as such.
+- **Another program can be active in only one of the repeated runs.** The run during the
+  virus scan scored 4% less than the other run of its side. Such a run is marked, and never
+  dropped silently.
 - **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
   limit all lower it. The reason is named only when a signal identifies it.
   Otherwise the answer is "a lower CPU clock, reason unknown".
@@ -488,11 +500,13 @@ higher with the competing program, and the same with the lower clock.
 - The start and end of the scored part. When the program does not report them, the user
   marks them. They are never guessed from the load, because preparation also loads the
   CPU
+- The priority of the benchmark process. Cinebench runs at below normal priority, so a
+  competing program took whole processors from it instead of a share
 - The number of threads, which processors the benchmark could use, and how much of
   its CPU time it spent on each kind of core
 - The busy time of each processor over the scored part
 - The memory speed
-- The CPU time of the benchmark and of other programs, the CPU clock and the limit
+- The CPU time of the benchmark and of every other process, the CPU clock and the limit
   flag over that time
 
 ### Open questions for benchmarks
@@ -507,7 +521,7 @@ higher with the competing program, and the same with the lower clock.
 - Which signal identifies a power or temperature limit of the CPU
 - The hypotheses for GPU and storage benchmarks. They have not been measured
 - Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
-  cores. Only 7-Zip on one CPU has been measured with a known cause
+  cores. Only 7-Zip and Cinebench on one CPU have been measured with a known cause
 
 ## Windows capture (proposed)
 
