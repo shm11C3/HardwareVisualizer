@@ -17,7 +17,7 @@ $backup = @(Get-ChildItem "$data\hv-database-before-upgrade-*.duckdb")
 if ($backup.Count -ne 1) { throw "$($backup.Count) backups" }
 Get-ChildItem $data | Format-Table Name, Length
 Get-Content "$data\hv-database.authority.json"
-if ($Kind -eq 'nsis') {
+if ($Kind -like '*-to-msi') {
   $app = "$env:LOCALAPPDATA\HardwareVisualizer\hardware-visualizer.exe"
   $p = Start-Process (Get-ChildItem old -Filter *-setup.exe)[0].FullName '/S' -PassThru -Wait
 }

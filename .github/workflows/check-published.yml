@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: ["msi", "msi-updater", "nsis"]
+        kind: ["msi", "msi-updater", "setup-to-msi", "folder-to-msi"]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
