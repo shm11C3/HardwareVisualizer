@@ -426,9 +426,13 @@ no cause.
    its settings, the selected device and the unit must be the same. If one differs or
    is unknown, say which, and do not compare the scores.
 2. **Check the difference against the run variability.** This needs repeated runs of
-   both sides. When the scores of the two sides overlap, the answer is "no measurable
-   difference", and there is no cause to explain. With too few runs, the answer is
-   indeterminate.
+   both sides. Compare a typical score of each side, such as the median, and give a range
+   for the difference that reflects the variability:
+   - The range excludes zero: there is a difference to explain.
+   - It contains zero and is narrow: "no measurable difference", and there is no cause
+     to explain.
+   - It contains zero and is wide, or there are too few runs to give one: the answer is
+     indeterminate.
 3. **Split the difference** into the two values below.
 4. **Judge each hypothesis** and give the certainty level, as for the frame rate goal.
    "Confirmed" still needs repeated runs with one change that the user made.
@@ -451,10 +455,10 @@ higher with the competing program, and the same with the lower clock.
 
 ### Benchmark hypotheses
 
-| Hypothesis                       | Needs                                                                                                | Evidence against it                  | Easily confused with                               | Experiment                                |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------- | ----------------------------------------- |
-| **Other programs took CPU time** | Clearly less CPU time received, clearly more CPU time used by other programs, and no free processors | Processors were free during the test | A test that used fewer threads                     | Close the program that used the CPU time  |
-| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                 | The same clock in both runs          | Slower memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
+| Hypothesis                       | Needs                                                                                                                                          | Evidence against it                                               | Easily confused with                               | Experiment                                |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| **Other programs took CPU time** | Clearly less CPU time received, clearly more CPU time used by other programs, and none of the processors that the benchmark could use was free | Processors that the benchmark could use were free during the test | A test that used fewer threads                     | Close the program that used the CPU time  |
+| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                                           | The same clock in both runs                                       | Slower memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
 
 - **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
   limit all lower it. The reason is named only when a signal identifies it.
@@ -473,12 +477,15 @@ higher with the competing program, and the same with the lower clock.
 - The start and end of the scored part. When the program does not report them, the user
   marks them. They are never guessed from the load, because preparation also loads the
   CPU
+- Which processors the benchmark could use. A free processor outside that set does not
+  rule out competition for the others
 - The CPU time of the benchmark and of other programs, the CPU clock and the limit
   flag over that time
 
 ### Open questions for benchmarks
 
-- How many repeated runs are enough. One [Cinebench CPU test](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8257901000) took
+- How many repeated runs are enough, and how narrow the range must be to say "no
+  measurable difference". One [Cinebench CPU test](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8257901000) took
   five minutes, so repeats cost the user real time
 - How to keep a slow drift, such as a warming PC, from looking like an
   effect
