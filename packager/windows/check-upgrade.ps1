@@ -140,7 +140,8 @@ function Use-Setup([string]$app) {
 # refuses the administrator rights.
 function Test-FailedInstallation([string]$oldFolder) {
   $before = Get-Installation
-  $files = @(Get-ChildItem $oldFolder -Recurse -File | Get-FileHash)
+  # The WebView of 1.x can still be closing its own files, which no installer touches.
+  $files = @(Get-ChildItem $oldFolder -Recurse -File | Where-Object FullName -NotLike "$oldFolder\EBWebView\*" | Get-FileHash)
   [void](New-Item $folder -ItemType File)
   $result = Install msiexec "/i `"$newPackage`" /qn /norestart $log\failed.log`""
   Remove-Item $folder
