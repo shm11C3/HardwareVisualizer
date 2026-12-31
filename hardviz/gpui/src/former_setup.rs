@@ -101,6 +101,12 @@ fn is_same(folder: Option<&Path>, other: &Path) -> bool {
   folder.is_some_and(|folder| folder.as_os_str().eq_ignore_ascii_case(&other))
 }
 
+/// Windows can write a path with short names, such as `RUNNER~1`.
+fn is_same_file(one: &Path, other: &Path) -> bool {
+  let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+  whole(one).as_os_str().eq_ignore_ascii_case(whole(other))
+}
+
 /// The entry in "Installed apps" goes last. While it is there, the next start tries
 /// again.
 fn replace(user: &Key, app: &Path) -> Result<(), String> {
@@ -218,9 +224,7 @@ fn end(app: &Path) {
   };
   system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
   for process in system.processes().values() {
-    let is_former = process
-      .exe()
-      .is_some_and(|exe| exe.as_os_str().eq_ignore_ascii_case(app));
+    let is_former = process.exe().is_some_and(|exe| is_same_file(exe, app));
     if is_former {
       process.kill();
     }
@@ -322,7 +326,7 @@ mod shortcuts {
       let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
       let saved: IPersistFile = link.cast()?;
       saved.Load(&path, STGM_READWRITE)?;
-      if !target(&link)?.as_os_str().eq_ignore_ascii_case(from) {
+      if !super::is_same_file(&target(&link)?, from) {
         return Ok(());
       }
       if delete {
@@ -494,7 +498,7 @@ mod tests {
     let folder = tempfile::tempdir().unwrap();
     let from = folder.path().join(EXECUTABLE);
     fs::write(&from, "").unwrap();
-    let to = folder.path().join("new").join(EXECUTABLE);
+    let to = Path::new(r"C:\new").join(EXECUTABLE);
     let file = folder.path().join("mine.lnk");
     // SAFETY: the thread of a test ends with it, and every pointer is valid.
     let targets = unsafe {
@@ -516,7 +520,8 @@ mod tests {
         shortcuts::target(&link).unwrap()
       })
     };
-    assert_eq!(targets, [from, to.clone()]);
+    assert!(is_same_file(&targets[0], &from), "{targets:?}");
+    assert_eq!(targets[1], to);
     shortcuts::change(&file, &to, &to, true).unwrap();
     assert!(!file.exists());
   }

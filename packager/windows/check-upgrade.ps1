@@ -128,6 +128,7 @@ function Use-Setup([string]$app) {
   $shortcut.TargetPath = $app
   $shortcut.Save()
   $root = if ($Kind -eq 'setup-to-msi') { 'HKCU:' } else { 'HKLM:' }
+  if (-not (Test-Path "$root\$run\Run")) { [void](New-Item "$root\$run\Run") }
   Set-ItemProperty "$root\$run\Run" HardwareVisualizer "$app "
   if ($Kind -eq 'setup-to-msi') {
     [void](New-Item $approved -Force)
