@@ -45,7 +45,7 @@ Assert ([int]$execute[$remove][1] -lt [int]$execute["LaunchApplication"][1]) "$r
 # + 0x400 in the script + 0x200 commit + 0x800 as LocalSystem, so only from Program Files.
 $move = "MoveMachineAutostart"
 Assert (($actions[$move] -join "|") -ceq "$(18 + 0x40 + 0x400 + 0x200 + 0x800)|Path|--replace-setup machine") "$move is '$($actions[$move] -join '|')'"
-Assert ($execute[$move][0] -ceq "HV_SETUP_ENTRY AND NOT REMOVE AND $isProtected") "$move has condition '$($execute[$move][0])'"
+Assert ($execute[$move][0] -ceq "HV_MACHINE_AUTOSTART AND NOT REMOVE AND $isProtected") "$move has condition '$($execute[$move][0])'"
 Assert ([int]$execute[$move][1] -lt [int]$execute["InstallFinalize"][1]) "$move is not part of the installation"
 
 # A folder that the user picks in the pages is kept, so the second one is only for an
@@ -65,10 +65,13 @@ foreach ($case in @(
 Assert (-not $execute.ContainsKey("SetInstallDirFromSetupUi")) "The action for the pages also runs without them"
 
 $secure = (Get-Rows "SELECT ``Property``, ``Value`` FROM ``Property`` WHERE ``Property`` = 'SecureCustomProperties'" 2)["SecureCustomProperties"]
-Assert (("$secure" -split ";") -ccontains "HV_SETUP_ENTRY") "HV_SETUP_ENTRY does not reach the elevated part of the installation"
+foreach ($property in "HV_SETUP_ENTRY", "HV_MACHINE_AUTOSTART") {
+  Assert (("$secure" -split ";") -ccontains $property) "$property does not reach the elevated part of the installation"
+}
 
 if ($failures.Count -gt 0) {
   foreach ($failure in $failures) { Write-Host "::error title=MSI replaces setup.exe::$failure" }
-  exit 1
+  # Not `exit 1`: the next command of a CI step would hide it.
+  throw "$($failures.Count) checks of $MsiPath failed"
 }
 Write-Host "MSI checks for replacing setup.exe passed: $MsiPath"

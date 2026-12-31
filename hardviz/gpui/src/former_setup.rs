@@ -14,6 +14,8 @@ use std::{
 
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
+use crate::update::package;
+
 /// The MSI starts the app with it, see `replace-setup.wxs`.
 const MODE: &str = "--replace-setup";
 
@@ -37,7 +39,7 @@ const ENTRY: &str =
 const PRODUCT: &str = r"Software\HardwareVisualizer\HardwareVisualizer";
 
 /// How long an app that was just ended can keep its file.
-const FILE_WAIT: Duration = Duration::from_secs(10);
+const FILE_WAIT: Duration = Duration::from_secs(5);
 
 /// For the user who runs the MSI (`user`), and for the entry that starts the app with the
 /// system for every user (`machine`), which takes the rights of the MSI.
@@ -56,7 +58,9 @@ pub fn handle(arguments: &[String]) -> Option<i32> {
         replace(CURRENT_USER, &app)
       }
       "machine" => {
-        move_autostart(LOCAL_MACHINE, None, &app).map_err(|error| error.to_string())
+        // Only `setup.exe` leaves its uninstaller beside the app.
+        let is_former = |program: &Path| program.with_file_name(UNINSTALLER).is_file();
+        move_autostart(LOCAL_MACHINE, is_former, &app).map_err(|error| error.to_string())
       }
       _ => Err(format!("unknown scope: {scope}")),
     });
@@ -74,25 +78,15 @@ pub fn remove_at_start() {
   let Ok(app) = std::env::current_exe() else {
     return;
   };
-  let former = former_folder(CURRENT_USER);
-  if former.is_none_or(|folder| is_same(app.parent(), &folder))
-    || !is_from_msi(CURRENT_USER, &app)
+  // A build of a developer must not remove the installed app.
+  if former_folder(CURRENT_USER).is_none()
+    || !package::msi_folder().is_some_and(|folder| is_same(app.parent(), &folder))
   {
     return;
   }
   if let Err(error) = replace(CURRENT_USER, &app) {
     tracing::warn!(%error, "could not remove what setup.exe has installed");
   }
-}
-
-/// A build of a developer must not remove the installed app.
-fn is_from_msi(user: &Key, app: &Path) -> bool {
-  let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
-  let chosen = user
-    .open(PRODUCT)
-    .and_then(|key| key.get_string("InstallDir"));
-  program_files.is_some_and(|folder| is_same(app.parent(), &folder.join(NAME)))
-    || chosen.is_ok_and(|folder| is_same(app.parent(), Path::new(&folder)))
 }
 
 fn is_same(folder: Option<&Path>, other: &Path) -> bool {
@@ -114,7 +108,8 @@ fn replace(user: &Key, app: &Path) -> Result<(), String> {
     return Ok(());
   };
   let former = folder.join(EXECUTABLE);
-  move_autostart(user, Some(&former), app).map_err(|error| error.to_string())?;
+  let is_former = |program: &Path| program.as_os_str().eq_ignore_ascii_case(&former);
+  move_autostart(user, is_former, app).map_err(|error| error.to_string())?;
   if has_raised_rights() {
     return Err("this is left to a start without administrator rights".to_owned());
   }
@@ -184,17 +179,16 @@ fn former_folder(user: &Key) -> Option<PathBuf> {
 }
 
 /// Whether the user has turned the entry off in Task Manager is kept elsewhere, and
-/// stays. Without `from` the entry can name any other installation, because Windows
-/// starts only one app of this name.
+/// stays.
 fn move_autostart(
   root: &Key,
-  from: Option<&Path>,
+  is_former: impl Fn(&Path) -> bool,
   to: &Path,
 ) -> windows_registry::Result<()> {
   let Ok(command) = root.open(RUN).and_then(|key| key.get_string(NAME)) else {
     return Ok(());
   };
-  let Some(moved) = moved_command(&command, from, to) else {
+  let Some(moved) = moved_command(&command, is_former, to) else {
     return Ok(());
   };
   root
@@ -205,16 +199,16 @@ fn move_autostart(
 }
 
 /// 1.x has not put its path in quotes, which the one in Program Files needs.
-fn moved_command(command: &str, from: Option<&Path>, to: &Path) -> Option<String> {
+fn moved_command(
+  command: &str,
+  is_former: impl Fn(&Path) -> bool,
+  to: &Path,
+) -> Option<String> {
   let end = command.to_ascii_lowercase().find(EXECUTABLE)? + EXECUTABLE.len();
   let (program, arguments) = command.split_at(end);
   let program = Path::new(program.trim_start_matches('"'));
-  let is_former = match from {
-    Some(from) => program.as_os_str().eq_ignore_ascii_case(from),
-    None => !program.as_os_str().eq_ignore_ascii_case(to),
-  };
   let arguments = arguments.trim_start_matches('"');
-  is_former.then(|| format!("\"{}\"{arguments}", to.display()))
+  is_former(program).then(|| format!("\"{}\"{arguments}", to.display()))
 }
 
 /// In the tray it would take over the start of the new version.
@@ -451,24 +445,11 @@ mod tests {
   }
 
   #[test]
-  fn only_the_copy_of_the_msi_removes_the_other_one() {
-    let (_guard, user) = User::new("msi");
-    let key = user.create(PRODUCT).unwrap();
-    key.set_string("InstallDir", r"D:\Apps\HV\").unwrap();
-    let is_from_msi = |app: &str| is_from_msi(&user, Path::new(app));
-    assert!(is_from_msi(r"d:\apps\hv\hardware-visualizer.exe"));
-    assert!(is_from_msi(
-      r"C:\Program Files\HardwareVisualizer\hardware-visualizer.exe"
-    ));
-    assert!(!is_from_msi(r"C:\code\target\debug\hardviz-gpui.exe"));
-  }
-
-  #[test]
   fn an_entry_for_another_program_is_not_changed() {
     let from =
       Path::new(r"C:\Users\Zoë\AppData\Local\HardwareVisualizer").join(EXECUTABLE);
     let to = Path::new(r"C:\Program Files\HardwareVisualizer\hardware-visualizer.exe");
-    let moved = |command: &str| moved_command(command, Some(&from), to);
+    let moved = |command: &str| moved_command(command, |program| program == from, to);
     let quoted = format!("\"{}\"", to.display());
     assert_eq!(moved(&from.display().to_string()), Some(quoted.clone()));
     assert_eq!(
@@ -477,9 +458,6 @@ mod tests {
     );
     assert_eq!(moved(r"D:\portable\hardware-visualizer.exe"), None);
     assert_eq!(moved(r"C:\Windows\notepad.exe"), None);
-    assert_eq!(moved_command(&quoted, None, to), None);
-    let machine = moved_command(&from.display().to_string(), None, to);
-    assert_eq!(machine, Some(quoted));
   }
 
   #[test]

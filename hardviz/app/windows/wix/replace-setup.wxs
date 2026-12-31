@@ -26,6 +26,10 @@
     <Property Id="HV_SETUP_FOLDER">
       <RegistrySearch Id="HvSetupFolder" Root="HKCU" Key="Software\HardwareVisualizer\HardwareVisualizer" Type="raw" />
     </Property>
+    <!-- Another user can have put it there, so it does not depend on the ones above. -->
+    <Property Id="HV_MACHINE_AUTOSTART" Secure="yes">
+      <RegistrySearch Id="HvMachineAutostart" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="HardwareVisualizer" Type="raw" Win64="yes" />
+    </Property>
     <SetProperty
       Id="HV_SETUP_FOLDER_DIR"
       Value="[HV_SETUP_FOLDER]\"
@@ -48,7 +52,8 @@
       After="SetHV_SETUP_FOLDER_DIR">NOT Installed AND UILevel &lt; 4 AND $(var.IsSetupFolder)</SetProperty>
 
     <!-- 1.x that ran as administrator starts with the system through an entry for
-         every user, which only the installer can change. -->
+         every user, which only the installer can change. The app changes it only if it
+         names an installation by setup.exe. -->
     <CustomAction
       Id="MoveMachineAutostart"
       FileKey="Path"
@@ -65,7 +70,7 @@
       Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="MoveMachineAutostart" After="RefreshExternalComponentFilesPawnio">HV_SETUP_ENTRY AND NOT REMOVE AND $(var.ProtectedInstallDir)</Custom>
+      <Custom Action="MoveMachineAutostart" After="RefreshExternalComponentFilesPawnio">HV_MACHINE_AUTOSTART AND NOT REMOVE AND $(var.ProtectedInstallDir)</Custom>
       <Custom Action="RemoveSetup" Before="LaunchApplication">HV_SETUP_ENTRY AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
   </Fragment>

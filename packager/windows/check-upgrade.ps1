@@ -290,8 +290,18 @@ elseif ($before) {
   Assert 'the shortcuts are the same' (($installed.Shortcuts -join "`n") -eq ($before.Shortcuts -join "`n")) ($installed.Shortcuts -join ', ')
 }
 
+if ($Kind -eq 'setup-to-msi') {
+  # For another user of the PC the app removes setup.exe when it starts.
+  $other = "$env:SystemDrive\Apps\Of another user"
+  [void](New-Item $other -ItemType Directory -Force)
+  'hardware-visualizer.exe', 'uninstall.exe', 'LICENSE' | ForEach-Object { Set-Content "$other\$_" 'old' }
+  $entry = "HKCU:\$run\Uninstall\HardwareVisualizer"
+  [void](New-Item $entry -Force)
+  Set-ItemProperty $entry InstallLocation "`"$other`""
+}
 $process = Start-Process $app -PassThru
 $shown = Wait-Until { $process.Refresh(); $process.HasExited -or $process.MainWindowHandle -ne 0 } 60
+if ($other) { Assert 'a start removes setup.exe of another user' (-not (Test-Path $other) -and -not (Test-Path $entry)) }
 # A history that cannot be opened is only logged, so a new minute has to arrive.
 Start-Sleep $(if ($before) { 130 } else { 15 })
 Save-Screen 'new'
