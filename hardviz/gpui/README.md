@@ -185,6 +185,8 @@ with an exit code.
 | `--external-component-setup pawnio`     | Installs PawnIO ([ADR 0024](../../docs/adr/0024-external-component-setup.md)). Needs administrator rights                                                  |
 | `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
+| `--replace-setup user`                  | Removes what `setup.exe` of 1.x has installed for this user, see `src/former_setup.rs`                                                                     |
+| `--replace-setup machine`               | Changes the entry that starts 1.x with the system for every user. Needs administrator rights                                                               |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
 installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
@@ -230,6 +232,7 @@ screen or end the app.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
 - `src/elevation.rs`: running as administrator on Windows.
 - `src/installer.rs`: the arguments an installer starts the app with.
+- `src/former_setup.rs`: takes over from `setup.exe` of 1.x after the MSI has installed the app.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.

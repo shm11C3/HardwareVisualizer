@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Takes over from setup.exe, the second installer of 1.x (#3531).
+
+  setup.exe installs for one user in %LOCALAPPDATA%\HardwareVisualizer or in a
+  folder of the user's choice, which is where the template would also put this
+  MSI. The app goes to Program Files instead, where no other program of the
+  user can exchange it, so that the sensor service and PawnIO can be set up.
+
+  Once the installation has succeeded, the installed app removes what setup.exe
+  has left (`former_setup.rs`). When the user refuses the rights, or anything
+  else fails before, the former app stays as it was.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define ProtectedInstallDir = ((INSTALLDIR ~<< ProgramFiles64Folder OR INSTALLDIR ~<< ProgramFilesFolder) AND NOT (INSTALLDIR >< "..")) ?>
+  <?define IsSetupFolder = (HV_SETUP_ENTRY AND (INSTALLDIR ~= HV_SETUP_FOLDER OR INSTALLDIR ~= HV_SETUP_FOLDER_DIR)) ?>
+  <Fragment>
+    <!-- The packager names it, so the linker pulls in this fragment. -->
+    <ComponentGroup Id="ReplaceSetup" />
+
+    <!-- The key of "Installed apps". An uninstall removes it, but not the folder below.
+         Both are of the user who starts the MSI. -->
+    <Property Id="HV_SETUP_ENTRY" Secure="yes">
+      <RegistrySearch Id="HvSetupEntry" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\HardwareVisualizer" Name="UninstallString" Type="raw" />
+    </Property>
+    <Property Id="HV_SETUP_FOLDER">
+      <RegistrySearch Id="HvSetupFolder" Root="HKCU" Key="Software\HardwareVisualizer\HardwareVisualizer" Type="raw" />
+    </Property>
+    <SetProperty
+      Id="HV_SETUP_FOLDER_DIR"
+      Value="[HV_SETUP_FOLDER]\"
+      Sequence="both"
+      After="AppSearch" />
+
+    <!-- As in external-component-setup.wxs: one before the page that asks for the
+         folder, one for an installation without pages. -->
+    <SetProperty
+      Id="INSTALLDIR"
+      Action="SetInstallDirFromSetupUi"
+      Value="[ProgramFiles64Folder]HardwareVisualizer\"
+      Sequence="ui"
+      After="SetHV_SETUP_FOLDER_DIR">NOT Installed AND $(var.IsSetupFolder)</SetProperty>
+    <SetProperty
+      Id="INSTALLDIR"
+      Action="SetInstallDirFromSetupExecute"
+      Value="[ProgramFiles64Folder]HardwareVisualizer\"
+      Sequence="execute"
+      After="SetHV_SETUP_FOLDER_DIR">NOT Installed AND UILevel &lt; 4 AND $(var.IsSetupFolder)</SetProperty>
+
+    <!-- 1.x that ran as administrator starts with the system through an entry for
+         every user, which only the installer can change. -->
+    <CustomAction
+      Id="MoveMachineAutostart"
+      FileKey="Path"
+      ExeCommand="--replace-setup machine"
+      Execute="commit"
+      Impersonate="no"
+      Return="ignore" />
+    <!-- Runs as the user, and before the new version starts. -->
+    <CustomAction
+      Id="RemoveSetup"
+      FileKey="Path"
+      ExeCommand="--replace-setup user"
+      Execute="immediate"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="MoveMachineAutostart" After="RefreshExternalComponentFilesPawnio">HV_SETUP_ENTRY AND NOT REMOVE AND $(var.ProtectedInstallDir)</Custom>
+      <Custom Action="RemoveSetup" Before="LaunchApplication">HV_SETUP_ENTRY AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

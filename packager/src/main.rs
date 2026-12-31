@@ -294,9 +294,10 @@ fn windows(repository: &Path, app: &Path) -> WindowsSettings {
       template: Some(wix.join("main.wxs")),
       fragment_paths: vec![
         wix.join("external-component-setup.wxs"),
+        wix.join("replace-setup.wxs"),
         wix.join("sensor-service.wxs"),
       ],
-      component_group_refs: vec!["ExternalComponentSetup".into()],
+      component_group_refs: vec!["ExternalComponentSetup".into(), "ReplaceSetup".into()],
       feature_refs: vec!["WindowsSensorService".into()],
       ..WixSettings::default()
     }),
