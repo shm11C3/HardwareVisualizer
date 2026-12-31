@@ -18,7 +18,9 @@ use gpui_component::{
 use super::{
   apps::AppsView,
   chart_card::{CHART_HEIGHT, Metric, Pointer},
-  column, moment,
+  column,
+  export::ExportForm,
+  moment,
   range_form::{Applied, RangeForm},
 };
 use crate::{
@@ -86,6 +88,8 @@ pub struct HistoryView {
   earlier: Vec<Selection>,
   /// Open while the user enters a period.
   form: Option<(Entity<RangeForm>, Subscription)>,
+  /// Goes on with a file while it is not shown.
+  export: Entity<ExportForm>,
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
@@ -153,6 +157,7 @@ impl HistoryView {
       shown: None,
       earlier: Vec::new(),
       form: None,
+      export: ExportForm::shared(cx),
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
@@ -573,6 +578,17 @@ impl HistoryView {
               .selected(self.form.is_some())
               .label(t(cx, Text::ExactPeriod))
               .on_click(cx.listener(|this, _, window, cx| this.toggle_form(window, cx))),
+          )
+          .child(
+            Button::new("export")
+              .outline()
+              .small()
+              .selected(self.export.read(cx).is_open())
+              .label(t(cx, Text::ExportCsv))
+              .on_click(cx.listener(|this, _, _, cx| {
+                this.export.update(cx, |form, _| form.toggle());
+                cx.notify();
+              })),
           ),
       )
       .child(
@@ -610,6 +626,13 @@ impl HistoryView {
     let mut parts = vec![self.controls(cx).into_any_element()];
     if let Some((form, _)) = &self.form {
       parts.push(form.clone().into_any_element());
+    }
+    if self.export.read(cx).is_open() {
+      let selection = self.selection;
+      self
+        .export
+        .update(cx, |form, _| form.set_selection(selection));
+      parts.push(self.export.clone().into_any_element());
     }
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
