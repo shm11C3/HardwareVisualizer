@@ -10,7 +10,7 @@ if [[ $1 == rpm ]]; then
   else
     zypper --non-interactive --quiet refresh
     zypper --non-interactive install --allow-unsigned-rpm old/*.rpm || [[ $? =~ ^10[2367]$ ]]
-    zypper --non-interactive install xvfb-run dbus-1 dbus-1-daemon polkit pkexec libvulkan_lvp procps || [[ $? =~ ^10[2367]$ ]]
+    zypper --non-interactive install xvfb-run dbus-1 dbus-1-daemon polkit pkexec libvulkan_lvp procps dejavu-fonts || [[ $? =~ ^10[2367]$ ]]
   fi
   mkdir -p /run/dbus
   dbus-daemon --system --fork
