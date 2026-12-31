@@ -388,6 +388,7 @@ mod tests {
         state: CaptureState::Recording,
         qpc_frequency: 1,
         frames: Vec::new(),
+        breaks: Vec::new(),
         remaining,
         loss: None,
         unidentified_rows: 0,

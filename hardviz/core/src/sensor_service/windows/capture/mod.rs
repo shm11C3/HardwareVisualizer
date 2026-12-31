@@ -7,7 +7,7 @@ mod recorder;
 mod session;
 mod target;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +30,8 @@ const POLL: Duration = Duration::from_millis(100);
 const MAX_DURATION: Duration = Duration::from_secs(30 * 60);
 /// Several seconds of a very fast application between two reads.
 const MAX_QUEUED_FRAMES: usize = 16_384;
+/// PresentMon's rows join up to the tick. This leaves room for rounding only.
+const ROW_JOIN_TOLERANCE: Duration = Duration::from_micros(2);
 /// PresentMon prints its own loss once per second.
 const RECORDER_STATUS_MAX_AGE: Duration = Duration::from_secs(5);
 
@@ -65,7 +67,7 @@ impl CaptureSlot {
     let (stop, stop_requested) = mpsc::channel();
     let (started, start_result) = oneshot::channel();
     let (ended, has_ended) = watch::channel(false);
-    let shared = Arc::new(Mutex::new(Shared::default()));
+    let shared = Arc::new(Mutex::new(Shared::new(target::qpc_frequency())));
 
     let state = Arc::clone(&shared);
     thread::Builder::new()
@@ -115,11 +117,15 @@ impl Capture {
   }
 }
 
-#[derive(Default)]
 struct Shared {
+  qpc_frequency: i64,
   end: Option<CaptureEnd>,
   ended_at: Option<Instant>,
-  frames: VecDeque<FrameSample>,
+  /// Each row, and whether it fails to join up with the one before it.
+  frames: VecDeque<(FrameSample, bool)>,
+  /// Where the last row of each process and swap chain ended. `None` when that
+  /// row had no length.
+  row_ends: HashMap<(u32, u64), Option<i64>>,
   etw: Option<EtwLoss>,
   overflowed: Option<(u64, Instant)>,
   unread: u64,
@@ -129,12 +135,40 @@ struct Shared {
 }
 
 impl Shared {
-  fn push(&mut self, frame: FrameSample) {
-    if self.frames.len() < MAX_QUEUED_FRAMES {
-      self.frames.push_back(frame);
-    } else {
-      self.unread += 1;
+  fn new(qpc_frequency: i64) -> Self {
+    Self {
+      qpc_frequency,
+      end: None,
+      ended_at: None,
+      frames: VecDeque::new(),
+      row_ends: HashMap::new(),
+      etw: None,
+      overflowed: None,
+      unread: 0,
+      unidentified: 0,
+      malformed: 0,
+      unknown_layout: false,
     }
+  }
+
+  fn push(&mut self, frame: FrameSample) {
+    if self.frames.len() >= MAX_QUEUED_FRAMES {
+      self.unread += 1;
+      return;
+    }
+    let ticks = |seconds: f64| (seconds * self.qpc_frequency as f64).round() as i64;
+    let end = frame
+      .frame_ms
+      .map(|ms| frame.start_qpc + ticks(f64::from(ms) / 1e3));
+    let previous = self
+      .row_ends
+      .insert((frame.process_id, frame.swap_chain), end);
+    let is_break = previous.is_some_and(|end| {
+      end.is_none_or(|end| {
+        frame.start_qpc.abs_diff(end) > ticks(ROW_JOIN_TOLERANCE.as_secs_f64()) as u64
+      })
+    });
+    self.frames.push_back((frame, is_break));
   }
 
   fn loss(&self) -> Option<FrameLoss> {
@@ -154,13 +188,19 @@ impl Shared {
 
   fn batch(&mut self) -> FrameBatch {
     let count = self.frames.len().min(MAX_BATCH_FRAMES);
-    let frames = self.frames.drain(..count).collect();
+    let (frames, is_break): (Vec<_>, Vec<_>) = self.frames.drain(..count).unzip();
+    let breaks = is_break
+      .iter()
+      .enumerate()
+      .filter_map(|(i, is_break)| is_break.then_some(i))
+      .collect();
     FrameBatch {
       state: self
         .end
         .map_or(CaptureState::Recording, CaptureState::Ended),
-      qpc_frequency: target::qpc_frequency(),
+      qpc_frequency: self.qpc_frequency,
       frames,
+      breaks,
       remaining: self.frames.len(),
       loss: self.loss(),
       unidentified_rows: self.unidentified,
@@ -300,7 +340,7 @@ mod tests {
     let mut shared = Shared {
       etw: Some(EtwLoss::default()),
       overflowed: Some((0, Instant::now())),
-      ..Shared::default()
+      ..Shared::new(10_000_000)
     };
     let recorded = MAX_QUEUED_FRAMES + 3;
     for i in 0..recorded {
@@ -320,9 +360,91 @@ mod tests {
     assert_eq!(read, (0..MAX_QUEUED_FRAMES as i64).collect::<Vec<_>>());
   }
 
+  /// A row of `swap_chain` that starts at `start` and lasts `ms` milliseconds.
+  fn row(swap_chain: u64, start: i64, ms: f32) -> FrameSample {
+    FrameSample {
+      swap_chain,
+      frame_ms: Some(ms),
+      ..frame(start)
+    }
+  }
+
+  fn breaks_after(rows: &[FrameSample]) -> Vec<usize> {
+    let mut shared = Shared::new(10_000_000);
+    for row in rows {
+      shared.push(*row);
+    }
+    shared.batch().breaks
+  }
+
+  #[test]
+  fn rows_that_join_up_have_no_break() {
+    let rows = [
+      row(1, 0, 10.0),
+      row(1, 100_000, 52.8724),
+      row(1, 628_724, 9.0),
+    ];
+    assert_eq!(breaks_after(&rows), Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_missing_or_repeated_row_is_a_break_at_the_next_row() {
+    let missing = [
+      row(1, 0, 10.0),
+      row(1, 200_000, 10.0),
+      row(1, 300_000, 10.0),
+    ];
+    assert_eq!(breaks_after(&missing), [1]);
+    let repeated = [row(1, 0, 10.0), row(1, 2_000, 10.0), row(1, 102_000, 10.0)];
+    assert_eq!(breaks_after(&repeated), [1]);
+  }
+
+  #[test]
+  fn each_swap_chain_joins_up_on_its_own() {
+    let rows = [
+      row(1, 0, 10.0),
+      row(2, 50_000, 10.0),
+      row(1, 100_000, 10.0),
+      row(2, 150_000, 10.0),
+    ];
+    assert_eq!(breaks_after(&rows), Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_row_after_one_of_unknown_length_is_a_break() {
+    let unknown = FrameSample {
+      frame_ms: None,
+      ..row(1, 0, 0.0)
+    };
+    assert_eq!(breaks_after(&[unknown, row(1, 100_000, 10.0)]), [1]);
+  }
+
+  #[test]
+  fn a_break_keeps_its_place_across_replies() {
+    let mut shared = Shared::new(10_000_000);
+    let gap = MAX_BATCH_FRAMES as i64 + 2;
+    for i in 0..gap + 3 {
+      let start = if i < gap { i } else { i + 1 };
+      shared.push(row(1, start * 100_000, 10.0));
+    }
+    assert_eq!(shared.batch().breaks, Vec::<usize>::new());
+    assert_eq!(shared.batch().breaks, [2]);
+  }
+
+  #[test]
+  fn a_row_after_dropped_ones_is_a_break() {
+    let mut shared = Shared::new(10_000_000);
+    for i in 0..MAX_QUEUED_FRAMES as i64 + 1 {
+      shared.push(row(1, i * 100_000, 10.0));
+    }
+    while shared.batch().remaining > 0 {}
+    shared.push(row(1, (MAX_QUEUED_FRAMES as i64 + 1) * 100_000, 10.0));
+    assert_eq!(shared.batch().breaks, [0]);
+  }
+
   #[test]
   fn loss_is_unknown_until_both_sources_reported_it() {
-    let mut shared = Shared::default();
+    let mut shared = Shared::new(10_000_000);
     assert_eq!(shared.batch().loss, None);
     shared.etw = Some(EtwLoss {
       events: 2,
@@ -349,7 +471,7 @@ mod tests {
       ended_at: Some(reported + ended_after),
       etw: Some(EtwLoss::default()),
       overflowed: Some((0, reported)),
-      ..Shared::default()
+      ..Shared::new(10_000_000)
     };
     assert!(shared(RECORDER_STATUS_MAX_AGE).loss().is_some());
     assert!(shared(RECORDER_STATUS_MAX_AGE * 2).loss().is_none());

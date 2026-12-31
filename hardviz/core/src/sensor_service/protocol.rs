@@ -225,6 +225,10 @@ pub struct FrameBatch {
   pub state: CaptureState,
   pub qpc_frequency: i64,
   pub frames: Vec<FrameSample>,
+  /// Positions in `frames` of rows that do not start where the previous row of
+  /// their swap chain ended. Rows are missing or repeated there, which the loss
+  /// counters do not always report.
+  pub breaks: Vec<usize>,
   /// Frames already recorded that did not fit this reply.
   pub remaining: usize,
   /// `None` while the loss is unknown, which is not the same as no loss.
@@ -484,6 +488,7 @@ mod tests {
         state: CaptureState::Ended(CaptureEnd::SystemSuspended),
         qpc_frequency: i64::MAX,
         frames: vec![frame; MAX_BATCH_FRAMES],
+        breaks: (0..MAX_BATCH_FRAMES).collect(),
         remaining: usize::MAX,
         loss: Some(FrameLoss {
           etw_events: u64::MAX,
