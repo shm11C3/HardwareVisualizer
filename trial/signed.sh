@@ -41,29 +41,28 @@ check "it is v1.15.0" "" test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShort
 check "the signature is whole" "" codesign --verify --deep --strict "$bundle"
 spctl -a -vv "$bundle" 2>&1 | tee result/spctl.txt
 check "Gatekeeper accepts it as notarized" "" grep -q "Notarized Developer ID" result/spctl.txt
-open "$bundle"
+# A download asks before its first start, and "open" waits for the answer.
+open "$bundle" &
 sleep 20
 screen 2-start
+if [[ $kind == dmg ]]; then
+  echo "asks before the first start:"; pgrep -fl CoreServicesUIAgent
+  # Nobody can answer here, so go on as after the answer "Open".
+  pkill -f MacOS/hardware-visualizer; pkill CoreServicesUIAgent; sleep 2
+  xattr -dr com.apple.quarantine "$bundle"
+  open "$bundle" &
+  sleep 20
+  screen 2-start-after-question
+fi
 check "v1.15.0 runs" "" running
 if [[ $from == sqlite ]]; then
-  cat >/tmp/press.applescript <<'A'
-tell application "System Events"
-  tell (first process whose name is "hardware-visualizer" or name is "HardwareVisualizer")
-    set frontmost to true
-    repeat with one in (entire contents of window 1)
-      try
-        if role of one is "AXButton" and (name of one is "Convert Now" or description of one is "Convert Now") then
-          click one
-          return "pressed"
-        end if
-      end try
-    end repeat
-  end tell
-end tell
-error "no such button"
-A
-  pressed() { for _ in 1 2 3 4; do osascript /tmp/press.applescript && return 0; sleep 8; done; return 1; }
-  check "the button \"Convert Now\" was pressed" "" pressed
+  # "Convert Now", by its place in the window: the title bar is 28 points high.
+  for y in 418 408 428 398 438; do
+    python3 trial/click.py 570 "$y"
+    sleep 6
+    screen "2-clicked-$y"
+    [[ -e "$data/hv-database.authority.json" ]] && break
+  done
   for _ in $(seq 60); do [[ -e "$data/hv-database.authority.json" ]] && break; sleep 2; done
   sleep 10
   screen 3-converted
@@ -80,4 +79,3 @@ ls -la "$data"
 cp -R "$HOME/Library/Logs/HardwareVisualizer" result/logs
 if ((failures)); then echo "$failures checks failed"; exit 1; fi
 echo ALL PASSED
-# Checked with the pins in actions.lock.

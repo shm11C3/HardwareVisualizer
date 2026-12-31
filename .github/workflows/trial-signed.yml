@@ -10,16 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest", "macos-latest"]
-        kind: ["msi", "nsis", "app", "dmg"]
-        from: ["sqlite", "native"]
-        exclude:
-          - { os: "windows-latest", kind: "app" }
-          - { os: "windows-latest", kind: "dmg" }
-          - { os: "macos-latest", kind: "msi" }
-          - { os: "macos-latest", kind: "nsis" }
+        # The others passed in run 52950489051.
+        include:
+          - { os: "macos-latest", kind: "app", from: "sqlite" }
+          - { os: "macos-latest", kind: "dmg", from: "sqlite" }
+          - { os: "macos-latest", kind: "dmg", from: "native" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 12
     permissions:
       # A draft can be read only with this permission. It is used for reading alone.
       contents: write
@@ -49,9 +46,9 @@ jobs:
           ./trial/signed.ps1 -Kind ${{ matrix.kind }} -From ${{ matrix.from }}
       - if: runner.os == 'macOS'
         run: |
-          python3 -m venv venv && . venv/bin/activate && pip install --quiet duckdb==2.0.1
+          python3 -m venv venv && . venv/bin/activate && pip install --quiet duckdb==2.0.1 pyobjc-framework-Quartz
           trial/signed.sh ${{ matrix.kind }} ${{ matrix.from }}
-      - if: ${{ !cancelled() }}
+      - if: ${{ always() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: signed-${{ matrix.kind }}-${{ matrix.from }}
