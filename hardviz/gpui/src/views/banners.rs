@@ -12,7 +12,11 @@ use hardviz_core::models::{
   ExternalComponent, ExternalComponentGuidanceCandidate, ExternalComponentUsage,
 };
 
-use super::{performance::View, sensors::Group, shell::ShowSensorSettings};
+use super::{
+  performance::View,
+  sensors::Group,
+  shell::{ShowCompatibilityReport, ShowSensorSettings},
+};
 use crate::{
   i18n::{Text, message, t},
   live::Live,
@@ -166,6 +170,12 @@ pub fn sensors(live: &Live, cx: &App) -> Option<AnyElement> {
     .on_click(|_, window, cx| {
       window.dispatch_action(Box::new(ShowSensorSettings), cx);
     });
+  let report = Button::new("open-compatibility-report")
+    .outline()
+    .label(t(cx, Text::CompatibilityReport))
+    .on_click(|_, window, cx| {
+      window.dispatch_action(Box::new(ShowCompatibilityReport), cx);
+    });
   let never = Button::new("never-show-sensor-notice")
     .ghost()
     .label(t(cx, Text::NeverShowAgain))
@@ -177,11 +187,12 @@ pub fn sensors(live: &Live, cx: &App) -> Option<AnyElement> {
       // Showing more readings would bring it back at once.
       hide(cx);
     });
+  let detail = message::sensors_missing_detail(cx, names.join(" / "));
   let banner = banner(
     "sensor-notice",
     Text::SensorsMissing,
-    message::sensors_missing_detail(cx, names.join(" / ")).into(),
-    [open, never],
+    format!("{detail}\n{}", t(cx, Text::SensorsMissingReport)).into(),
+    [open, report, never],
     Button::new("dismiss-sensor-notice").on_click(|_, _, cx| hide(cx)),
     cx,
   );

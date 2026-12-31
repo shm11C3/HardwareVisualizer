@@ -13,6 +13,7 @@
   "processesFailed": "プロセス一覧を読み込めませんでした。自動的に再試行します。",
   "gpuUnavailableHint": "利用不可、または計測中",
   "gpuTotalHint": "全 GPU・全エンジンの合計です。100% を超えることがあります",
+  "processCount_other": "{{count}} プロセス",
   "groupProcesses": "プロセス",
   "groupApps": "アプリ",
   "enlargeProcesses": "プロセス一覧を拡大",

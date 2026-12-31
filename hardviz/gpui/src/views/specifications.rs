@@ -2,9 +2,9 @@
 
 use chrono::{DateTime, Local};
 use gpui::{
-  AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-  ParentElement, Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px,
-  relative,
+  AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, FontWeight, Hsla,
+  IntoElement, ParentElement, Render, Role, SharedString, Styled, Task, Window, div,
+  prelude::*, px, relative,
 };
 use gpui_component::{
   Disableable, button::Button, checkbox::Checkbox, scroll::ScrollableElement,
@@ -19,7 +19,10 @@ use hardviz_core::{
 };
 use hardviz_product_analytics::{Capability, ProductEvent};
 
-use super::{drive_check, drive_warning::warning_text, network::link_speed};
+use super::{
+  drive_check, drive_warning::warning_text, network::link_speed,
+  settings::report::ReportPage,
+};
 use crate::{
   backend::{Backend, StorageHealth},
   format,
@@ -45,6 +48,7 @@ const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 type Fact = (Text, String);
 
 pub struct Specifications {
+  live: Entity<Live>,
   inventory: Entity<Inventory>,
   usage_sources: Vec<(String, Option<String>)>,
   copied: Option<Task<()>>,
@@ -53,6 +57,8 @@ pub struct Specifications {
   /// Whether a copy has the serial number and the addresses. Asked for each time
   /// the app runs.
   with_identifiers: bool,
+  /// The compatibility report, which takes the place of the screen.
+  report: Option<Entity<ReportPage>>,
 }
 
 /// Returns whether the clipboard has the text now. GPUI does not report a failure,
@@ -89,12 +95,31 @@ impl Specifications {
     .detach();
     cx.observe(&inventory, |_, _, cx| cx.notify()).detach();
     Self {
+      live: live.clone(),
       inventory,
       usage_sources: live.read(cx).usage_sources(),
       copied: None,
       failed_copies: 0,
       with_identifiers: false,
+      report: None,
     }
+  }
+
+  pub fn show_report(&mut self, cx: &mut Context<Self>) {
+    let page = ReportPage::new(&self.live, &self.inventory, cx);
+    let page = cx.new(|_| page);
+    cx.subscribe(&page, |this, _, _: &DismissEvent, cx| {
+      this.report = None;
+      cx.notify();
+    })
+    .detach();
+    self.report = Some(page);
+    cx.notify();
+  }
+
+  /// The screen opens on its own page again after another one was shown.
+  pub fn leave(&mut self) {
+    self.report = None;
   }
 
   fn copy(&mut self, cx: &mut Context<Self>) {
@@ -999,6 +1024,9 @@ fn adapters(adapters: &[NetworkInfo], columns: u16, cx: &App) -> AnyElement {
 
 impl Render for Specifications {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if let Some(report) = &self.report {
+      return report.clone().into_any_element();
+    }
     let palette = Palette::get(cx);
     let columns = columns(content_width(window, cx), FACT_WIDTH);
     let copied = self.copied.is_some();
@@ -1018,6 +1046,11 @@ impl Render for Specifications {
         },
       ))
       .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
+
+    let report = Button::new("compatibility-report")
+      .outline()
+      .label(t(cx, Text::CompatibilityReport))
+      .on_click(cx.listener(|this, _, _, cx| this.show_report(cx)));
 
     let with_identifiers = Checkbox::new("copy-identifiers")
       .label(t(cx, Text::CopyIdentifiers))
@@ -1129,7 +1162,8 @@ impl Render for Specifications {
               .justify_end()
               .gap_4()
               .child(with_identifiers)
-              .child(copy),
+              .child(copy)
+              .child(report),
           ),
       )
       .when(self.failed_copies > 0, |page| {
@@ -1185,6 +1219,7 @@ impl Render for Specifications {
           .child(network),
       )
       .overflow_y_scrollbar()
+      .into_any_element()
   }
 }
 

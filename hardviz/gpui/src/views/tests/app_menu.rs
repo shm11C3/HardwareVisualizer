@@ -131,6 +131,19 @@ fn the_menu_bar_shows_screens(cx: &mut TestAppContext) {
   app.is_at_about();
 }
 
+#[gpui::test]
+fn the_wheel_leaves_the_place_that_the_menu_bar_showed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.choose(ShowAbout);
+  let shown = app.window.debug_bounds("about").unwrap();
+  app.turn_wheel("about", 2.);
+  // What is read later draws the settings again.
+  app.window.update(|window, _| window.refresh());
+  app.settle();
+  let left = app.window.debug_bounds("about").unwrap();
+  assert!(left.top() > shown.top());
+}
+
 impl Interface {
   fn is_at_about(&mut self) {
     assert!(self.get("Tab", "Settings").is("selected"));
@@ -141,7 +154,7 @@ impl Interface {
     );
     let bounds = self.window.debug_bounds("about").unwrap();
     let window = self.window.update(|window, _| window.viewport_size());
-    assert!(bounds.top() >= px(0.) && bounds.top() < window.height);
+    assert!(bounds.top() >= px(0.) && bounds.bottom() <= window.height);
   }
 }
 

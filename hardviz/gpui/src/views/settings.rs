@@ -9,16 +9,17 @@ mod kept_histories;
 mod license;
 mod old_copy;
 mod percent_slider;
-mod report;
+pub mod report;
 mod retention;
 mod room_sensor;
 mod sensors;
 mod transparency;
 
 use gpui::{
-  Anchor, AnyView, App, ClickEvent, Context, DismissEvent, Div, DragMoveEvent, Entity,
-  EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement, Render, Role,
-  ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
+  Anchor, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, DispatchPhase, Div,
+  DragMoveEvent, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement,
+  ParentElement, Pixels, Render, Role, ScrollEvent, ScrollHandle, SharedString, Styled,
+  Window, canvas, div, prelude::*, px,
 };
 use gpui_base::ScrollBounce;
 use gpui_component::{
@@ -96,7 +97,8 @@ pub struct SettingsView {
   history_focus: FocusHandle,
   sensors_focus: FocusHandle,
   about_focus: FocusHandle,
-  /// Its place, until the next drawing, which knows where it is.
+  /// The place of that section, which stays at the top until the user does
+  /// something: what loads later above it would push it away.
   scrolls_to: Option<usize>,
   live: Entity<Live>,
   inventory: Entity<Inventory>,
@@ -189,6 +191,7 @@ impl SettingsView {
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
     self.page = None;
+    self.scrolls_to = None;
   }
 
   /// Goes to where backups are restored.
@@ -216,6 +219,19 @@ impl SettingsView {
     self.scrolls_to = Some(place);
     focus.focus(window, cx);
     cx.notify();
+  }
+
+  /// The page takes the wheel before an element around it could.
+  fn wheel_listener(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    let view = cx.weak_entity();
+    let listen = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+      window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+          let _ = view.update(cx, |view, _| view.scrolls_to = None);
+        }
+      });
+    };
+    canvas(|_, _, _| (), listen).absolute().size_0()
   }
 
   fn show_license(&mut self, cx: &mut Context<Self>) {
@@ -676,7 +692,7 @@ impl Render for SettingsView {
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));
 
-    if let Some(place) = self.scrolls_to.take() {
+    if let Some(place) = self.scrolls_to {
       self.scroll.scroll_to_top_of_item(place);
     }
     let settings = div()
@@ -777,6 +793,9 @@ impl Render for SettingsView {
       .flex_col()
       .size_full()
       .overflow_hidden()
+      .capture_any_mouse_down(cx.listener(|view, _, _, _| view.scrolls_to = None))
+      .capture_key_down(cx.listener(|view, _, _, _| view.scrolls_to = None))
+      .child(self.wheel_listener(cx))
       .child(ScrollBounce::new("settings-bounce", &self.scroll, settings))
       .vertical_scrollbar(&self.scroll)
       .into_any_element()

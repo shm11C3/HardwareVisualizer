@@ -145,7 +145,6 @@
   "setupStillRunning": "セットアップが時間内に終了せず、まだ実行中の可能性があります。タスク マネージャーで PawnIO_setup.exe が終了または停止していることを確認してから、アプリを再起動して再試行してください。",
   "setupFailed": "セットアップに失敗しました。",
   "about": "本ソフトウェアについて",
-  "aboutUnfinished": "開発中の HardwareVisualizer 2 です。1.x の機能の一部はまだありません。",
   "copyVersion": "バージョンをコピー",
   "author": "作者: {{name}}",
   "viewOnGitHub": "GitHub を開く",
