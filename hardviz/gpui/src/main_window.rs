@@ -93,7 +93,7 @@ pub fn start(
         #[cfg(windows)]
         Request::Icon(_) => show(cx),
         Request::Open => show(cx),
-        Request::Update => show_with(ShowUpdate, cx),
+        Request::Update => show_update(cx),
         Request::Quit => quit(cx),
       });
     }
@@ -202,6 +202,23 @@ pub fn show_with(action: impl Action, cx: &mut App) {
     pass_on(Box::new(action), window, cx);
   } else {
     then(action, cx);
+  }
+}
+
+/// Shows the window with the newer version. A dialog that is open keeps the action from
+/// the shell, so the wish is noted for when it closes.
+pub fn show_update(cx: &mut App) {
+  let mut has_dialog = false;
+  update(cx, |window, cx| {
+    has_dialog = window.has_active_dialog(cx);
+    if has_dialog {
+      crate::update::show(window, cx);
+    }
+  });
+  if has_dialog {
+    show(cx);
+  } else {
+    show_with(ShowUpdate, cx);
   }
 }
 

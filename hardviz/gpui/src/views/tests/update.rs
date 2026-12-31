@@ -5,7 +5,6 @@ use super::*;
 use crate::{
   consent,
   update::{self, Step},
-  views::shell::ShowUpdate,
 };
 
 const ENTRY: &str = "Update to v9.1.0";
@@ -100,7 +99,7 @@ fn a_wish_during_another_question_comes_after_it(cx: &mut TestAppContext) {
   app.activate("Button", "Later");
   app.window.update(consent::ask);
   app.settle();
-  app.window.update(update::show);
+  TestAppContext::update(&app.window, main_window::show_update);
   app.settle();
   assert!(!is_told(&mut app));
   app.activate("Button", "Share");
@@ -123,7 +122,7 @@ fn the_tray_leaves_the_mini_monitor_for_it(cx: &mut TestAppContext) {
   let mut app = app.reopened();
   find(&mut app, Some("9.1.0"), true);
   assert!(!is_told(&mut app));
-  TestAppContext::update(&app.window, |cx| main_window::show_with(ShowUpdate, cx));
+  TestAppContext::update(&app.window, main_window::show_update);
   app.settle();
   let mut app = app.reopened();
   assert!(is_told(&mut app));
