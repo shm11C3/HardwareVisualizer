@@ -7,7 +7,7 @@ use std::{
   time::Duration,
 };
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -204,7 +204,7 @@ impl Machine {
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
       let (started, parts) = (
-        Local::now().naive_local(),
+        crate::clock::local_now().naive_local(),
         reported_parts(Arc::clone(&history)),
       );
       workers.detection = Some(runtime.spawn(async move {
