@@ -67,6 +67,28 @@ fn check(app: &mut Interface, place: &str) {
   check_texts(app, place);
 }
 
+/// The rows that nothing tells to be a part of a table.
+fn rows_outside_tables(tree: &Value) -> Vec<String> {
+  let nodes = tree["nodes"].as_object().unwrap();
+  let role = |node: &Value| node["aria"]["role"].as_str().map(str::to_owned);
+  let mut open: Vec<_> = nodes.values().collect();
+  open.retain(|node| role(node).as_deref() == Some("Table"));
+  let mut inside = Vec::new();
+  while let Some(node) = open.pop() {
+    for child in node["children"].as_array().into_iter().flatten() {
+      let child = child.as_str().unwrap();
+      inside.push(child);
+      open.push(&nodes[child]);
+    }
+  }
+  let rows = nodes.iter().filter(|(id, node)| {
+    role(node).as_deref() == Some("Row") && !inside.contains(&id.as_str())
+  });
+  rows
+    .map(|(_, node)| node["aria"]["label"].to_string())
+    .collect()
+}
+
 /// Every text on screen is read, and once.
 fn check_texts(app: &mut Interface, place: &str) {
   let repeated = repeated(&app.tree());
@@ -165,6 +187,8 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
     app.pause(Duration::from_secs(1));
     app.wait(Duration::from_millis(300));
     check(&mut app, tab);
+    let outside = rows_outside_tables(&app.tree());
+    assert!(outside.is_empty(), "{tab}: {outside:#?}");
     let (opener, place) = match tab {
       "Cooling" => ("Record hardware change", "the form for a hardware change"),
       "Compare apps" => ("PC reading: CPU Temperature", "the menu of readings"),

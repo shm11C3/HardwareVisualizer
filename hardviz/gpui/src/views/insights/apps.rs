@@ -681,7 +681,7 @@ impl AppsView {
     })
   }
 
-  fn list(&self, cx: &mut Context<Self>) -> Div {
+  fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
     let columns = Column::shown(self.width);
     let header = self.header(&columns, cx);
     let body = if self.visible.is_empty() {
@@ -714,6 +714,9 @@ impl AppsView {
         .as_ref()
         .is_some_and(|opened| opened.is_outdated);
     div()
+      .id("app-table")
+      .role(Role::Table)
+      .aria_label(t(cx, Text::ProcessHistory))
       .flex()
       .flex_col()
       .flex_1()
@@ -745,7 +748,7 @@ impl Render for AppsView {
       .cleanable(true)
       .prefix(icon(Icon::Search, px(14.), gpui::hsla(0., 0., 0.55, 1.)));
     let body = match &self.apps {
-      Loadable::Loading => placeholder(t(cx, Text::Loading), cx),
+      Loadable::Loading => placeholder(t(cx, Text::Loading), cx).into_any_element(),
       Loadable::Failed => load_failure(
         "retry-apps",
         Text::LoadFailed,
@@ -755,11 +758,12 @@ impl Render for AppsView {
           }
         }),
         cx,
-      ),
+      )
+      .into_any_element(),
       Loadable::Ready(history) if history.apps.is_empty() => {
-        placeholder(t(cx, Text::NoProcessData), cx)
+        placeholder(t(cx, Text::NoProcessData), cx).into_any_element()
       }
-      Loadable::Ready(_) => self.list(cx),
+      Loadable::Ready(_) => self.list(cx).into_any_element(),
     };
     card(cx)
       .flex_none()

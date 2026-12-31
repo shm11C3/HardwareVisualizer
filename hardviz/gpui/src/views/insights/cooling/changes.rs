@@ -265,7 +265,11 @@ impl CoolingView {
       notes.push(message::change_withheld(cx, minutes, paired));
     }
     // Below the width of the table the rest is reached sideways.
-    let table = sideways("change-effect", &self.change_scroll, table(&readings, cx));
+    let table = table(&readings, cx)
+      .id("change-effect-table")
+      .role(Role::Table)
+      .aria_label(t(cx, Text::ChangeEffect));
+    let table = sideways("change-effect", &self.change_scroll, table);
     let notes = notes.into_iter().map(|text| note(text, cx));
     Some(body.child(table).children(notes))
   }
