@@ -544,7 +544,7 @@ pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String>
 
 /// One day in small steps, also where the timeline shows whole days.
 pub async fn cooling_day(date: NaiveDate) -> Result<Timeline, String> {
-  recent_timeline(Range::day(date, Utc::now())).await
+  recent_timeline(Range::day(date, crate::clock::now())).await
 }
 
 async fn daily_timeline(days: u32) -> Result<Timeline, String> {

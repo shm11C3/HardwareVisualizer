@@ -1116,7 +1116,7 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
 }
 
 pub fn cooling_day(date: chrono::NaiveDate) -> Timeline {
-  let range = Range::day(date, Utc::now());
+  let range = Range::day(date, crate::clock::now());
   let times = range.buckets().into_iter().map(local_time).collect();
   let width = chrono::Duration::milliseconds(range.bucket_ms);
   timeline(times, width, false)

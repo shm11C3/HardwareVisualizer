@@ -554,7 +554,7 @@ fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
   app.click_at("cooling-temperature", 0.9);
   let day = value(&mut app, "Date");
-  let today = chrono::Local::now().date_naive().to_string();
+  let today = crate::clock::local_now().date_naive().to_string();
   assert_ne!(day, today);
   assert_eq!(value(&mut app, "Time (optional)"), "");
   app.click_at("change-day", 0.5);
