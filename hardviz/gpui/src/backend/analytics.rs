@@ -7,7 +7,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::Utc;
 use hardviz_core::{
   collector::HistoryStore,
   event_bus::EventBus,
@@ -103,7 +102,7 @@ impl ConsentStore for Store {
 
   fn persist_decision(&self, decision: ProductAnalyticsDecision) -> Result<(), String> {
     let mut section = lock_unpoisoned(&self.section);
-    let today = Utc::now().date_naive();
+    let today = crate::clock::now().date_naive();
     match transition(&section, decision, today, generate_seed)? {
       Some(next) => self.write(&mut section, next),
       None => Ok(()),

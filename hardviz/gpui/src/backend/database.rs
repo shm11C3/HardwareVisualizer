@@ -139,7 +139,7 @@ pub enum SetAside {
 /// Moves the history that [`open`] failed for out of the way. Deletes nothing. Only
 /// after the user agreed.
 pub async fn set_aside(directory: &Path) -> Result<SetAside, String> {
-  match backup::set_history_aside(&paths(directory), Utc::now()).await {
+  match backup::set_history_aside(&paths(directory), crate::clock::now()).await {
     Ok(folder) => {
       tracing::info!(folder = %folder.display(), "the history was set aside");
       Ok(SetAside::Moved)
@@ -178,7 +178,7 @@ pub async fn restore_unopenable(
   directory: &Path,
   backup: &Path,
 ) -> Result<RestoreEnd, String> {
-  match backup::restore_unopenable(&paths(directory), backup, Utc::now()).await {
+  match backup::restore_unopenable(&paths(directory), backup, crate::clock::now()).await {
     Ok(restored) => {
       let folder = restored.previous.display();
       tracing::info!(%folder, "restored a backup and set the history aside");
@@ -235,7 +235,7 @@ pub async fn history(range: Range, gpu: Option<String>) -> History {
   );
   History {
     range,
-    read_at: Utc::now(),
+    read_at: crate::clock::now(),
     buckets: range.buckets(),
     cpu,
     memory,
@@ -474,7 +474,7 @@ pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
 }
 
 pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   // A stored period can reach back further than a date can.
   let since = today
     .checked_sub_days(chrono::Days::new(days.saturating_sub(1).into()))
@@ -486,7 +486,7 @@ pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
 }
 
 pub async fn volume_capacity(days: u32) -> Result<VolumeCapacity, String> {
-  let now = Utc::now();
+  let now = crate::clock::now();
   let today = now.with_timezone(&Local).date_naive();
   let range = VolumeCapacityHistoryRange::for_period(days, now, today);
   let history = dispatch::volume_capacity::history(range, trend_records_since(today))
@@ -535,7 +535,10 @@ pub async fn cooling() -> Result<Cooling, String> {
 pub async fn cooling_timeline(period: CoolingPeriod) -> Result<Timeline, String> {
   match period.days() {
     Some(days) => daily_timeline(days).await,
-    None => recent_timeline(Selection::Latest(period.period()).resolve(Utc::now())).await,
+    None => {
+      recent_timeline(Selection::Latest(period.period()).resolve(crate::clock::now()))
+        .await
+    }
   }
 }
 
@@ -559,7 +562,7 @@ async fn daily_timeline(days: u32) -> Result<Timeline, String> {
     async { hardware_change::list().await.map_err(|e| e.to_string()) },
   )?;
   // A day is summarized when it is over. A change of today is shown at once.
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let changed_today = native(changes)?.iter().any(|change| change.date == today);
   let last = if changed_today {
     today
@@ -814,7 +817,7 @@ mod tests {
   async fn a_hardware_change_is_recorded_moved_and_deleted() {
     let folder = tempfile::tempdir().unwrap();
     open(folder.path(), label()).await.unwrap();
-    let today = chrono::Local::now().date_naive();
+    let today = crate::clock::local_now().date_naive();
     let change = |days_ago| {
       let parts = HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap();
       HardwareChange::new(today - Duration::days(days_ago), parts, None)
@@ -828,8 +831,9 @@ mod tests {
       .await
       .unwrap();
     assert_eq!(list().await, [change(2)]);
-    // Refusing tomorrow is an answer, not a failure of the database.
-    assert!(edit(Edit::Record(change(-2))).await.is_err());
+    // Refusing the future is an answer, not a failure of the database, which goes by
+    // the real date.
+    assert!(edit(Edit::Record(change(-36_500))).await.is_err());
     edit(Edit::Delete(change(2).date)).await.unwrap();
     assert_eq!(list().await, []);
     dispatch::shutdown().await.unwrap();

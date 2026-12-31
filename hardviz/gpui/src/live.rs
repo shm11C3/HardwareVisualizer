@@ -664,7 +664,7 @@ impl Inventory {
     cx.spawn(async move |this, cx| {
       let result = fetch.settle().await;
       let _ = this.update(cx, |inventory, cx| {
-        let at = Local::now();
+        let at = crate::clock::local_now();
         let found = result.map(|count| Some(DrivesFound { count, at }));
         inventory.drive_refresh.settle(found, "drive refresh");
         inventory.outdated = inventory.pending.clone();
