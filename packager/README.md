@@ -87,7 +87,7 @@ On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNIN
 
 ## Checks
 
-`package.yml` also installs the packages over v1.14.0 and over an earlier prerelease of
+`package.yml` also installs the packages over v1.15.0 and over an earlier prerelease of
 the same version, starts the app and removes it.
 Both scripts change the system they run on, so they refuse to run outside a container
 or a GitHub runner.
