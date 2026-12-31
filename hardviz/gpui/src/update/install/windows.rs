@@ -1,6 +1,8 @@
 use std::{
   ffi::OsString,
-  os::windows::process::CommandExt,
+  fs::File,
+  io::Read,
+  os::windows::{fs::OpenOptionsExt, process::CommandExt},
   path::{Path, PathBuf},
   process::Command,
   sync::Mutex,
@@ -14,6 +16,8 @@ use super::{Package, folder, write};
 struct Installer {
   program: PathBuf,
   arguments: OsString,
+  /// See [`hold`].
+  file: File,
 }
 
 static INSTALLER: Mutex<Option<Installer>> = Mutex::new(None);
@@ -22,25 +26,48 @@ static INSTALLER: Mutex<Option<Installer>> = Mutex::new(None);
 /// app has closed its history: see [`start_installer`].
 pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let folder = folder()?;
-  let installer = match package {
-    Package::Msi => msi(&write(&folder, "HardwareVisualizer.msi", content)?),
-    Package::Setup => setup(write(&folder, "HardwareVisualizer-setup.exe", content)?),
+  let name = match package {
+    Package::Msi => "HardwareVisualizer.msi",
+    Package::Setup => "HardwareVisualizer-setup.exe",
+  };
+  let file = write(&folder, name, content)?;
+  let held = hold(&file, content).map_err(|error| error.to_string())?;
+  let (program, arguments) = match package {
+    Package::Msi => msi(&file),
+    Package::Setup => setup(file),
   };
   // The installer reads it after this process has ended.
   let _ = folder.keep();
-  *lock_unpoisoned(&INSTALLER) = Some(installer);
+  *lock_unpoisoned(&INSTALLER) = Some(Installer {
+    program,
+    arguments,
+    file: held,
+  });
   Ok(())
 }
 
+/// Other programs of this user must not exchange the file while Windows asks for
+/// administrator rights. As long as this handle is open, nobody can write, move or
+/// delete it.
+fn hold(file: &Path, content: &[u8]) -> std::io::Result<File> {
+  const FILE_SHARE_READ: u32 = 1;
+  let mut options = File::options();
+  let mut held = options.read(true).share_mode(FILE_SHARE_READ).open(file)?;
+  // Whatever happened before it was held.
+  let mut found = Vec::with_capacity(content.len());
+  held.read_to_end(&mut found)?;
+  if found != content {
+    return Err(std::io::Error::other("the update was changed on the disk"));
+  }
+  Ok(held)
+}
+
 /// Shows its progress without questions and starts the app at the end, like in 1.x.
-fn msi(file: &Path) -> Installer {
+fn msi(file: &Path) -> (PathBuf, OsString) {
   let mut arguments = OsString::from("/i \"");
   arguments.push(file);
   arguments.push("\" /passive /promptrestart AUTOLAUNCHAPP=True");
-  Installer {
-    program: system("msiexec.exe"),
-    arguments,
-  }
+  (system("msiexec.exe"), arguments)
 }
 
 /// Not whatever has this name beside the app.
@@ -49,11 +76,8 @@ fn system(program: &str) -> PathBuf {
   Path::new(&folder).join("System32").join(program)
 }
 
-fn setup(program: PathBuf) -> Installer {
-  Installer {
-    program,
-    arguments: "/P /R /UPDATE".into(),
-  }
+fn setup(program: PathBuf) -> (PathBuf, OsString) {
+  (program, "/P /R /UPDATE".into())
 }
 
 /// Called at the end of the process. Does nothing without an update.
@@ -62,7 +86,7 @@ pub fn start_installer() {
     return;
   };
   let started = std::env::current_exe().and_then(|app| {
-    let start = start(&installer, &app).spawn();
+    let start = start(installer, &app).spawn();
     start.or_else(|error| {
       tracing::error!(%error, "could not start the installer");
       Command::new(app).spawn()
@@ -76,7 +100,7 @@ pub fn start_installer() {
 /// Windows asks for administrator rights only after msiexec has started, so the answer
 /// comes when this process is gone. The shell waits for it, and starts the app as it
 /// was when there is no new version to do that.
-fn start(installer: &Installer, app: &Path) -> Command {
+fn start(installer: Installer, app: &Path) -> Command {
   let mut line = OsString::from("/d /s /c \"start \"\" /wait \"");
   line.push(&installer.program);
   line.push("\" ");
@@ -87,6 +111,8 @@ fn start(installer: &Installer, app: &Path) -> Command {
   let mut command = Command::new(system("cmd.exe"));
   command
     .raw_arg(line)
+    // The shell does not read it, but keeps it open until the installer has ended.
+    .stdin(installer.file)
     // Not the folder of the app, which the installer replaces.
     .current_dir(system(""))
     .creation_flags(CREATE_NO_WINDOW.0);
@@ -102,14 +128,33 @@ mod tests {
   fn the_installers_get_the_arguments_that_ci_has_tried() {
     let script = include_str!("../../../../../packager/windows/check-upgrade.ps1");
     let file = Path::new("C:\\a b\\new.msi");
-    let installer = msi(file);
-    assert!(installer.program.is_file());
-    let arguments = installer.arguments.to_str().unwrap();
+    let (program, arguments) = msi(file);
+    assert!(program.is_file());
+    let arguments = arguments.to_str().unwrap();
     let after = arguments.strip_prefix("/i \"C:\\a b\\new.msi\" ").unwrap();
     assert!(script.contains(after), "{after}");
-    let arguments = setup(file.into()).arguments;
+    let arguments = setup(file.into()).1;
     let arguments = arguments.to_str().unwrap();
     assert!(script.contains(&format!("'{arguments}'")), "{arguments}");
+  }
+
+  #[test]
+  fn nobody_can_exchange_the_file_while_it_is_held() {
+    let folder = tempfile::tempdir().unwrap();
+    let parent = folder.path().join("update");
+    std::fs::create_dir(&parent).unwrap();
+    let file = parent.join("new.msi");
+    std::fs::write(&file, "checked").unwrap();
+    hold(&file, b"something else").unwrap_err();
+
+    let held = hold(&file, b"checked").unwrap();
+    std::fs::write(&file, "exchanged").unwrap_err();
+    std::fs::remove_file(&file).unwrap_err();
+    std::fs::rename(&file, parent.join("away")).unwrap_err();
+    std::fs::rename(&parent, folder.path().join("away")).unwrap_err();
+    assert_eq!(std::fs::read(&file).unwrap(), b"checked");
+    drop(held);
+    std::fs::write(&file, "free again").unwrap();
   }
 
   #[test]
@@ -119,18 +164,23 @@ mod tests {
     let started = folder.path().join("started");
     // `exit` closes the window that `start` opens for it.
     std::fs::write(&app, "@echo x> \"%~dp0started\"\r\n@exit\r\n").unwrap();
-    let run = |program, arguments: &str| {
+    // Held, like a setup.exe is when it starts.
+    let program = folder.path().join("setup.exe");
+    std::fs::copy(system("cmd.exe"), &program).unwrap();
+    let content = std::fs::read(&program).unwrap();
+    let run = |arguments: &str| {
       let installer = Installer {
-        program,
+        file: hold(&program, &content).unwrap(),
+        program: program.clone(),
         arguments: arguments.into(),
       };
-      start(&installer, &app).status().unwrap();
+      start(installer, &app).status().unwrap();
     };
-    run(system("cmd.exe"), "/c exit 0");
+    run("/c exit 0");
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!started.exists());
 
-    run(system("cmd.exe"), "/c exit 3");
+    run("/c exit 3");
     for _ in 0..100 {
       if started.exists() {
         return;

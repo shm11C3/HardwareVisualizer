@@ -4,8 +4,23 @@ use std::{
   process::Command,
 };
 
+use hardviz_core::external_component_setup::sha256_hex;
+
 use super::{Package, folder, run, write};
 use crate::update::package::app_image;
+
+/// Runs as root. The arguments are the file, its digest, and the installer.
+const INSTALL_COPY: &str = r#"set -e
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+# apt-get reads it as a user of its own.
+chmod 755 "$folder"
+copy=$folder/${1##*/}
+cp "$1" "$copy"
+echo "$2  $copy" | sha256sum -c -
+shift 2
+"$@" "$copy"
+"#;
 
 pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let (name, installer): (_, &[&str]) = match package {
@@ -25,7 +40,10 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let folder = folder()?;
   let file = write(&folder, name, content)?;
   let mut command = Command::new("pkexec");
-  command.args(installer).arg(file);
+  command
+    .args(["/bin/sh", "-c", INSTALL_COPY, "sh"])
+    .args([&file, Path::new(&sha256_hex(content))])
+    .args(installer);
   run(&mut command, &folder, |code| is_success(installer[0], code))
 }
 
@@ -115,6 +133,37 @@ mod tests {
     assert_eq!(error, "exit status: 100\n6\n7\n8\n9\nE: broken");
     let error = run(&mut Command::new("/no/such"), &folder, |_| true).unwrap_err();
     assert!(error.starts_with("/no/such: "), "{error}");
+  }
+
+  /// Without `pkexec`, which asks for a password.
+  #[test]
+  fn root_installs_only_the_file_that_was_checked() {
+    let folder = folder().unwrap();
+    let file = write(&folder, "a package.deb", b"checked").unwrap();
+    let result = folder.path().join("installed");
+    let install = |code: &str| {
+      let mut command = Command::new("/bin/sh");
+      command
+        .args(["-c", INSTALL_COPY, "sh"])
+        .args([&file, Path::new(&sha256_hex(b"checked"))])
+        .args(["sh", "-c", "cp \"$2\" \"$0\"; echo \"$2\"; exit \"$1\""])
+        .args([&result, Path::new(code)]);
+      run(&mut command, &folder, |code| code == 0)
+    };
+    install("0").unwrap();
+    assert_eq!(std::fs::read(&result).unwrap(), b"checked");
+    // The installer got the copy, which is gone, and its own exit code counts.
+    let output = std::fs::read_to_string(folder.path().join("output")).unwrap();
+    let copy = Path::new(output.lines().last().unwrap());
+    assert!(copy.ends_with("a package.deb") && copy != file, "{output}");
+    assert!(!copy.parent().unwrap().exists());
+    let error = install("102").unwrap_err();
+    assert!(error.starts_with("exit status: 102\n"), "{error}");
+
+    std::fs::remove_file(&result).unwrap();
+    std::fs::write(&file, "exchanged").unwrap();
+    install("0").unwrap_err();
+    assert!(!result.exists());
   }
 
   #[test]
