@@ -72,6 +72,9 @@ workflows:
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/diagnostics-scripts.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/from-setup.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/install-script.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/mutants.yml':

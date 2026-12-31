@@ -6,6 +6,7 @@ name: "Check the files of a release"
 on:
   push:
     branches: ["test/in-app-update-trial"]
+    paths: ["trial/source.sh"]
 
 permissions:
   contents: read
