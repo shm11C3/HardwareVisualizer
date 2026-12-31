@@ -155,14 +155,10 @@ pub fn restart(handle: &tauri::AppHandle) {
       return;
     }
   };
-  // The restarted process waits for this one to exit (`cli::restart_args`):
+  // The restarted process waits for this one to exit (`cli::start_again`):
   // this process still holds the single-instance lock, so a child that ran
   // ahead would exit as a second instance and leave no app.
-  #[allow(clippy::zombie_processes)]
-  if let Err(e) = std::process::Command::new(exe_path)
-    .args(crate::cli::restart_args())
-    .spawn()
-  {
+  if let Err(e) = crate::cli::start_again(&exe_path) {
     show_error_dialog(handle, &format!("Failed to restart process: {e}"));
     handle.exit(1);
     return;
