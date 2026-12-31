@@ -4,6 +4,8 @@ use std::{
   process::Command,
 };
 
+use hardviz_core::external_component_setup::sha256_hex;
+
 use super::{Package, folder, run, write};
 
 pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
@@ -11,18 +13,18 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let Package::App = package;
   let bundle = Package::bundle(&app).ok_or("the app is in no bundle")?;
   let folder = folder()?;
-  let new = unpack(content, &folder)?;
+  let archive = write(&folder, "update.tar.gz", content)?;
+  let new = unpack(&archive, &folder)?;
   match replace(bundle, &new) {
     Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-      let mut command = as_administrator(bundle, &new, folder.path());
+      let mut command = as_administrator(bundle, &archive, &sha256_hex(content));
       run(&mut command, &folder, |code| code == 0)
     }
     end => end.map_err(|error| format!("{}: {error}", bundle.display())),
   }
 }
 
-fn unpack(content: &[u8], folder: &tempfile::TempDir) -> Result<PathBuf, String> {
-  let archive = write(folder, "update.tar.gz", content)?;
+fn unpack(archive: &Path, folder: &tempfile::TempDir) -> Result<PathBuf, String> {
   let unpacked = folder.path().join("new");
   std::fs::create_dir(&unpacked).map_err(|error| error.to_string())?;
   let mut command = Command::new("/usr/bin/tar");
@@ -65,19 +67,37 @@ fn replace(bundle: &Path, new: &Path) -> std::io::Result<()> {
   Ok(())
 }
 
+/// Runs as root. The arguments are the installed app, the archive and its digest.
+const REPLACE: &str = r#"set -e
+folder=$(mktemp -d /tmp/hardviz-update-XXXXXX)
+trap 'rm -rf "$folder"' EXIT
+copy=$folder/update.tar.gz
+cp "$2" "$copy"
+echo "$3  $copy" | shasum -a 256 -c -
+mkdir "$folder/new"
+tar -xzof "$copy" -C "$folder/new"
+mv "$1" "$folder/old.app"
+mv "$folder/new/"*.app "$1" || {
+  rm -rf "$1"
+  mv "$folder/old.app" "$1"
+  exit 1
+}
+touch "$1"
+"#;
+
 /// The same after the user has entered a password.
-fn as_administrator(bundle: &Path, new: &Path, folder: &Path) -> Command {
-  const SCRIPT: &str = r#"on run {bundle, new, old}
-  set {bundle, new, old} to {quoted form of bundle, quoted form of new, quoted form of old}
-  set move to "/bin/mv " & bundle & " " & old
-  set take to "/bin/cp -R " & new & " " & bundle
-  set restore to "(/bin/rm -rf " & bundle & "; /bin/mv " & old & " " & bundle & "; exit 1)"
-  do shell script move & " && { " & take & " || " & restore & "; }" with administrator privileges
+fn as_administrator(bundle: &Path, archive: &Path, digest: &str) -> Command {
+  const SCRIPT: &str = r#"on run theArguments
+  set theCommand to "/bin/sh -c"
+  repeat with theArgument in theArguments
+    set theCommand to theCommand & " " & quoted form of theArgument
+  end repeat
+  do shell script theCommand with administrator privileges
 end run"#;
   let mut command = Command::new("/usr/bin/osascript");
   command
-    .args(["-e", SCRIPT])
-    .args([bundle, new, &folder.join("old.app")]);
+    .args(["-e", SCRIPT, REPLACE, "sh"])
+    .args([bundle, archive, Path::new(digest)]);
   command
 }
 
@@ -92,24 +112,29 @@ mod tests {
     bundle
   }
 
-  #[test]
-  fn the_bundle_is_replaced_by_the_one_in_the_archive() {
-    let [source, target] = [(); 2].map(|()| folder().unwrap());
-    bundle(source.path(), "new");
-    let archive = source.path().join("archive");
+  fn pack(folder: &Path) -> PathBuf {
+    let archive = folder.join("it's packed");
     let packed = Command::new("/usr/bin/tar")
       .arg("-czf")
       .arg(&archive)
       .arg("-C")
-      .arg(source.path())
+      .arg(folder)
       .arg("Hardware.app")
       .status();
     assert!(packed.unwrap().success());
+    archive
+  }
+
+  #[test]
+  fn the_bundle_is_replaced_by_the_one_in_the_archive() {
+    let [source, target] = [(); 2].map(|()| folder().unwrap());
+    bundle(source.path(), "new");
+    let archive = pack(source.path());
     let installed = bundle(target.path(), "old");
     std::fs::write(installed.join("Contents/only-in-the-old-one"), "").unwrap();
 
     let work = folder().unwrap();
-    let new = unpack(&std::fs::read(&archive).unwrap(), &work).unwrap();
+    let new = unpack(&archive, &work).unwrap();
     replace(&installed, &new).unwrap();
     let version = std::fs::read_to_string(installed.join("Contents/version"));
     assert_eq!(version.unwrap(), "new");
@@ -118,23 +143,34 @@ mod tests {
 
     replace(&installed, &work.path().join("missing")).unwrap_err();
     assert!(installed.join("Contents/version").exists());
-    assert!(unpack(b"no archive", &folder().unwrap()).is_err());
+    std::fs::write(&archive, "no archive").unwrap();
+    assert!(unpack(&archive, &folder().unwrap()).is_err());
   }
 
   /// Without the password, which nobody can enter here.
   #[test]
-  fn the_script_for_the_administrator_is_correct() {
-    let folder = folder().unwrap();
-    let installed = bundle(folder.path(), "old");
-    let new = bundle(&folder.path().join("it's new"), "new");
-    let command = as_administrator(&installed, &new, folder.path());
-    let mut arguments: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
-    let script = arguments[1].to_str().unwrap();
-    let script = script.replace("with administrator privileges", "");
-    arguments[1] = script.into();
-    let mut command = Command::new(command.get_program());
-    run(command.args(arguments), &folder, |code| code == 0).unwrap();
-    let version = std::fs::read_to_string(installed.join("Contents/version"));
-    assert_eq!(version.unwrap(), "new");
+  fn the_administrator_installs_only_the_archive_that_was_checked() {
+    let [source, target] = [(); 2].map(|()| folder().unwrap());
+    bundle(source.path(), "new");
+    let archive = pack(source.path());
+    let digest = sha256_hex(&std::fs::read(&archive).unwrap());
+    let installed = bundle(&target.path().join("the user's"), "old");
+    let install = || {
+      let command = as_administrator(&installed, &archive, &digest);
+      let mut arguments: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
+      let script = arguments[1].to_str().unwrap();
+      let script = script.replace("with administrator privileges", "");
+      arguments[1] = script.into();
+      let mut command = Command::new(command.get_program());
+      run(command.args(arguments), &source, |code| code == 0)
+    };
+    let version = || std::fs::read_to_string(installed.join("Contents/version")).unwrap();
+    let checked = std::fs::read(&archive).unwrap();
+    std::fs::write(&archive, "exchanged").unwrap();
+    install().unwrap_err();
+    assert_eq!(version(), "old");
+    std::fs::write(&archive, checked).unwrap();
+    install().unwrap();
+    assert_eq!(version(), "new");
   }
 }
