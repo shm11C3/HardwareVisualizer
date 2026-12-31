@@ -849,6 +849,19 @@ mod tests {
     assert!(!app.settings(|s| s.values().close_to_tray_choice_made));
   }
 
+  #[gpui::test]
+  fn the_answer_to_closing_is_kept(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.window.update(ask);
+    app.activate("Button", "Quit app");
+    assert!(!app.is_open());
+    let values = TestAppContext::update(&app.window, |cx| {
+      let values = Settings::get(cx).values();
+      (values.close_to_tray_choice_made, values.close_to_tray)
+    });
+    assert_eq!(values, (true, false));
+  }
+
   /// Both questions at once would leave the window without a way to close it.
   #[gpui::test]
   fn closing_answers_the_question_about_sharing(cx: &mut TestAppContext) {

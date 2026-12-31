@@ -1,11 +1,19 @@
 use gpui::{TestAppContext, WindowVisibility, px};
-use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
+use hardviz_core::models::{
+  ConfigurationSequence, MotherboardNotAnswered, ProviderAttemptOutcome,
+};
 use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
 use crate::{
-  backend::HistoryProblem, history_problem, i18n::Text, settings::ThemeChoice, tray,
+  backend::{HistoryProblem, demo_sensors},
+  history_problem,
+  i18n::Text,
+  live::Loadable,
+  sensor_setup::SensorSetup,
+  settings::ThemeChoice,
+  tray,
 };
 
 fn saved(folder: &Path) -> Value {
@@ -342,6 +350,44 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   app.wait(Duration::from_secs(3));
   app.get("Button", "Restart the app");
   assert_eq!(app.find("Button", "Install PawnIO"), None);
+}
+
+/// Only a report of the chip can lead to support for it.
+#[gpui::test]
+fn an_unknown_motherboard_chip_can_be_reported(cx: &mut TestAppContext) {
+  const REPORT: &str = "Hardware Compatibility Report";
+  const ADVICE: &str = "A motherboard chip was detected but not recognized, \
+                        so its temperatures and fan speeds are not shown.";
+
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  // Without PawnIO nothing asked the chip.
+  app.window.update(|_, cx| {
+    let setup = cx.global_mut::<SensorSetup>();
+    setup.sensors = Loadable::Ready(demo_sensors(true));
+  });
+  let mut offers = |reason| {
+    app.window.update(|_, cx| {
+      main_window::live(cx).update(cx, |live, cx| {
+        live.stay_at(
+          |snapshot| {
+            snapshot.optional_sensor_providers.motherboard_sensors =
+              Some(ProviderAttemptOutcome::NotAnswered(reason));
+          },
+          cx,
+        );
+      });
+    });
+    app.settle();
+    let is_explained = app.names("Label").iter().any(|text| text == ADVICE);
+    let buttons = app.names("Button");
+    let reports = buttons.iter().filter(|name| *name == REPORT).count();
+    (is_explained, reports)
+  };
+  // The other one is always there, at the end of the page.
+  assert_eq!(offers(MotherboardNotAnswered::NoChip), (false, 1));
+  let unknown = MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite);
+  assert_eq!(offers(unknown), (true, 2));
 }
 
 #[gpui::test]
