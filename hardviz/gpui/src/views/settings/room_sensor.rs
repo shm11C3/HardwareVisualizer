@@ -14,7 +14,7 @@ use hardviz_core::providers::switchbot_meter::DiscoveredSensor;
 use super::row;
 use crate::{
   backend::Backend,
-  settings::Settings,
+  saved::settings::Settings,
   text::{
     format,
     i18n::{Text, t},

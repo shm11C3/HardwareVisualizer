@@ -171,7 +171,7 @@ fn the_keyboard_moves_a_panel(cx: &mut TestAppContext) {
   let order = app
     .window
     .update(|_, cx| ViewState::get(cx).panels().order());
-  use crate::panels::Panel::*;
+  use crate::monitoring::panels::Panel::*;
   assert_eq!(order[3..], [GpuClocks, Sensors, Cores, Network]);
 }
 

@@ -24,13 +24,18 @@ use super::{
   timeline::{AppIcons, driver_color, timeline},
 };
 use crate::{
-  activity::{self, Day, Driver, Hours, Key, Reach, Rule},
   appearance::theme::{Palette, color, metric},
   backend::Backend,
-  history::{Band, History, Range, Read},
   history_problem,
-  live::Loadable,
-  settings::{self, Settings, TemperatureUnit},
+  insights::{
+    activity::{self, Day, Driver, Hours, Key, Reach, Rule},
+    history::{Band, History, Range, Read},
+  },
+  monitoring::live::Loadable,
+  saved::{
+    settings::{self, Settings, TemperatureUnit},
+    view_state::ViewState,
+  },
   text::{
     format,
     i18n::{Language, Text, language, message, t},
@@ -45,7 +50,6 @@ use crate::{
       skeleton,
     },
   },
-  view_state::ViewState,
 };
 
 const TWO_COLUMNS: f32 = 860.;
@@ -950,7 +954,7 @@ mod tests {
   use chrono::TimeZone;
 
   use super::*;
-  use crate::{backend::demo, history::Selection};
+  use crate::{backend::demo, insights::history::Selection};
 
   #[test]
   fn an_activity_past_midnight_names_the_day_it_ended() {

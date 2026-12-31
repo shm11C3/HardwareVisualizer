@@ -8,8 +8,8 @@ use gpui::{
 use super::{moment, stretch, temperature_axis};
 use crate::{
   appearance::theme::Palette,
-  history::{Band, History, Read},
-  settings::{Settings, TemperatureUnit},
+  insights::history::{Band, History, Read},
+  saved::settings::{Settings, TemperatureUnit},
   text::{
     format,
     i18n::{Text, message, t},

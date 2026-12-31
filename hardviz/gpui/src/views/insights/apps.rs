@@ -20,9 +20,12 @@ use hardviz_persistence::process_usage::{AppProcessUsage, AppUsage, PeriodUsage}
 use crate::{
   appearance::theme::Palette,
   backend::{AppHistory, Backend},
-  history::Range,
-  live::Loadable,
-  settings::{Load, Settings},
+  insights::history::Range,
+  monitoring::live::Loadable,
+  saved::{
+    settings::{Load, Settings},
+    view_state,
+  },
   text::{
     format,
     i18n::{Text, message, t},
@@ -35,7 +38,6 @@ use crate::{
       reading_cell, sorted_header,
     },
   },
-  view_state,
 };
 
 const ROW_HEIGHT: f32 = 32.;

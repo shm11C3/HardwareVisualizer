@@ -10,8 +10,10 @@ use hardviz_core::models::hardware::NetworkInfo;
 
 use crate::{
   appearance::theme::Palette,
-  live::{Inventory, Loadable},
-  panels::Panel,
+  monitoring::{
+    live::{Inventory, Loadable},
+    panels::Panel,
+  },
   text::{
     format,
     i18n::{Text, t},

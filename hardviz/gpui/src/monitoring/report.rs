@@ -13,7 +13,7 @@ use hardviz_core::models::{
   SuperIoIdentification,
 };
 
-use crate::live::Inventory;
+use crate::monitoring::live::Inventory;
 
 /// What the providers found out so far, beside the snapshots. Asking for it does
 /// not read a sensor.
@@ -394,7 +394,7 @@ mod tests {
   };
 
   use super::*;
-  use crate::{backend::StorageHealth, live::Loadable};
+  use crate::{backend::StorageHealth, monitoring::live::Loadable};
 
   fn snapshot() -> MetricsSnapshot {
     MetricsSnapshot {

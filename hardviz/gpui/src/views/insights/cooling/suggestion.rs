@@ -20,7 +20,7 @@ use super::{
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
-  hardware_changes::HardwareChanges,
+  insights::hardware_changes::HardwareChanges,
   text::i18n::{Text, message, t},
   ui::{
     icon::Icon,

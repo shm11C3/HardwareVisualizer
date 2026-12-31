@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   appearance::theme,
-  settings::{Settings, Values},
+  saved::settings::{Settings, Values},
   text::i18n::Text,
 };
 

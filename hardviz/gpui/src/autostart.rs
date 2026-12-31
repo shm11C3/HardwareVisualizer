@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
-use crate::folders::IDENTIFIER;
+use crate::saved::folders::IDENTIFIER;
 
 /// Tells a start by the system from one by the user.
 pub const FLAG: &str = "--autostart";

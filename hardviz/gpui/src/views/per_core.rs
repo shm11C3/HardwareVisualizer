@@ -8,9 +8,14 @@ use gpui::{
 use super::performance::{bar, span};
 use crate::{
   appearance::theme::Palette,
-  live::{KEPT, Live},
-  panels::Panel,
-  settings::{Load, Settings},
+  monitoring::{
+    live::{KEPT, Live},
+    panels::Panel,
+  },
+  saved::{
+    settings::{Load, Settings},
+    view_state::ViewState,
+  },
   text::{
     format,
     i18n::{Text, message, t},
@@ -21,7 +26,6 @@ use crate::{
     panel::panel_heading,
     parts::{card, note, numeric, segmented},
   },
-  view_state::ViewState,
 };
 
 const CORE_WIDTH: f32 = 180.;

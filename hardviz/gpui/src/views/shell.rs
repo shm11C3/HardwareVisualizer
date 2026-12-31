@@ -28,9 +28,9 @@ use crate::{
     transparency,
   },
   backend::Backend,
-  live::{Inventory, Live},
   main_window,
-  settings::Settings,
+  monitoring::live::{Inventory, Live},
+  saved::{settings::Settings, view_state::ViewState},
   text::i18n::{Text, message, t},
   ui::{
     icon::{Icon, icon},
@@ -40,7 +40,6 @@ use crate::{
     parts::expander,
   },
   update,
-  view_state::ViewState,
 };
 
 actions!(

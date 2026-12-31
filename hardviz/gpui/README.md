@@ -236,11 +236,11 @@ screen or end the app.
 - `src/installer.rs`: the arguments an installer starts the app with.
 - `src/former_setup.rs`: takes over from `setup.exe` of 1.x after the MSI has installed the app.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
-- `src/live.rs`: live state shared by the screens.
+- `src/monitoring/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
 - `src/appearance/motion.rs`: whether the system asks for less motion.
-- `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
+- `src/monitoring/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.
 - `src/tray/flyout.rs`: the small window with the readings on Windows.

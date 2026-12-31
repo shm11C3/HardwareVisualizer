@@ -16,8 +16,11 @@ use super::{
 };
 use crate::{
   appearance::theme::Palette,
-  live::Live,
-  settings::{GraphMargin, Load, Settings},
+  monitoring::live::Live,
+  saved::{
+    settings::{GraphMargin, Load, Settings},
+    view_state::ViewState,
+  },
   text::{
     format,
     i18n::{Text, t},
@@ -27,7 +30,6 @@ use crate::{
     layout::{SCREEN_PADDING, content_width, is_compact},
     parts::{note, numeric, segmented},
   },
-  view_state::ViewState,
 };
 
 /// Height of the numbers, the height of what is beside them, and the width from

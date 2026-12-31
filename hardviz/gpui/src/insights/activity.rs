@@ -11,7 +11,7 @@ use hardviz_persistence::workload_period::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::history::{Period, Range, Selection};
+use crate::insights::history::{Period, Range, Selection};
 
 /// How far back the list goes. Shorter periods would rarely hold an activity,
 /// and longer ones take long to read. Saved in minutes, as 1.x does.

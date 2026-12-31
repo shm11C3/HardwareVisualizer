@@ -11,9 +11,8 @@ use hardviz_core::models::hardware::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  history::Period,
+  insights::{history::Period, trend},
   text::i18n::{Text, t},
-  trend,
 };
 
 /// How many of the newest days a projection follows.

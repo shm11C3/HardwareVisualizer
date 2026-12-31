@@ -19,13 +19,14 @@ use super::{
 };
 use crate::{
   appearance::theme::Palette,
-  live::Live,
-  panels::Panel,
-  sensor_setup::{Run, SensorSetup},
-  settings::Settings,
+  monitoring::{
+    live::Live,
+    panels::Panel,
+    sensor_setup::{Run, SensorSetup},
+  },
+  saved::{settings::Settings, view_state::ViewState},
   text::i18n::{Text, message, t},
   ui::icon::{Icon, icon},
-  view_state::ViewState,
 };
 
 /// Hidden until the next start.

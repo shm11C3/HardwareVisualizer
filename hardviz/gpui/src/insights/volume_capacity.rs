@@ -11,9 +11,8 @@ use hardviz_persistence::volume_capacity::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  history::Period,
+  insights::{history::Period, trend},
   text::i18n::{Text, t},
-  trend,
 };
 
 /// More points than this are not told apart on a chart.

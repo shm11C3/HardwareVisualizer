@@ -29,11 +29,13 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::{Backend, Cooling},
-  cooling_timeline::{CoolingPeriod, Timeline},
-  hardware_changes::HardwareChanges,
   history_problem,
-  live::{Live, Loadable},
-  settings::Settings,
+  insights::{
+    cooling_timeline::{CoolingPeriod, Timeline},
+    hardware_changes::HardwareChanges,
+  },
+  monitoring::live::{Live, Loadable},
+  saved::{settings::Settings, view_state::ViewState},
   text::{
     format,
     i18n::{Text, language, message, t},
@@ -42,7 +44,6 @@ use crate::{
     label::heading_label,
     parts::{card, load_failure, note, segmented, skeleton},
   },
-  view_state::ViewState,
 };
 
 /// In the order the Core lists them.

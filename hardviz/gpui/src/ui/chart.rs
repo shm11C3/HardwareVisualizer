@@ -15,7 +15,7 @@ use gpui::{
 
 use crate::{
   appearance::theme::Palette,
-  settings::{LineStyle, Settings},
+  saved::settings::{LineStyle, Settings},
 };
 
 const LEFT_GUTTER: f32 = 40.;

@@ -6,7 +6,7 @@ use gpui::{App, Bounds, DisplayId, Pixels, Size, WindowBounds, point, px, size};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{
+use crate::saved::{
   document,
   view_state::{Placement, ViewState},
 };

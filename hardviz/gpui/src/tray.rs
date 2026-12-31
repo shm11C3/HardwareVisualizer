@@ -20,9 +20,8 @@ use tray_icon::{
 };
 
 use crate::{
-  folders::IDENTIFIER,
-  live::Live,
-  settings::Settings,
+  monitoring::live::Live,
+  saved::{folders::IDENTIFIER, settings::Settings},
   text::i18n::{Text, message, t},
   update::{self, Update},
 };

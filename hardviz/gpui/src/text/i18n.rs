@@ -7,7 +7,7 @@ use gpui::App;
 use intl_pluralrules::PluralRules;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-use crate::{settings::Settings, text::plural};
+use crate::{saved::settings::Settings, text::plural};
 
 #[allow(clippy::match_single_binding)]
 mod generated {

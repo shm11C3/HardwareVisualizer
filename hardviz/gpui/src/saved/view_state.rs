@@ -8,17 +8,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-  activity::Reach,
-  cooling_timeline::CoolingPeriod,
-  document::{self, or_default},
-  history::Period,
-  panels,
-  storage_history::HealthPeriod,
+  insights::{
+    activity::Reach, cooling_timeline::CoolingPeriod, history::Period,
+    storage_history::HealthPeriod, volume_capacity::CapacityPeriod,
+  },
+  monitoring::panels,
+  saved::document::{self, or_default},
   views::{
     insights::Tab, monitor::PowerMode, performance::View, process_table::Sort,
     sensors::Group, shell::Screen,
   },
-  volume_capacity::CapacityPeriod,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -282,7 +281,7 @@ mod tests {
   use serde_json::{Value, json};
 
   use super::*;
-  use crate::panels::Panel;
+  use crate::monitoring::panels::Panel;
 
   #[test]
   fn the_view_state_of_1_x_is_used_and_the_rest_of_it_kept() {

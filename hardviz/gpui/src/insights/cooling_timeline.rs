@@ -7,7 +7,7 @@ use hardviz_persistence::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::history::{Band, Period};
+use crate::insights::history::{Band, Period};
 
 const MINUTES_PER_DAY: f32 = 1_440.;
 

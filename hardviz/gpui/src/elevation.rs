@@ -7,7 +7,7 @@ use hardviz_core::platform::{
   traits::{ElevationAvailability, ProcessIdentity},
 };
 
-use crate::settings::Settings;
+use crate::saved::settings::Settings;
 
 /// Followed by `<process id>:<creation time>` of the process that starts this
 /// one. It keeps the history until it ends.

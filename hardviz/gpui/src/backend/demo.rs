@@ -76,7 +76,7 @@ use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
   StorageCheck, StorageHealth,
 };
-use crate::{
+use crate::insights::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::HardwareChanges,
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
@@ -1617,7 +1617,7 @@ pub fn cooling() -> Cooling {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::Period;
+  use crate::insights::history::Period;
 
   #[test]
   fn generated_values_stay_in_range_all_day() {

@@ -13,13 +13,13 @@ use gpui_component::{
 
 use crate::{
   appearance::theme::Palette,
-  panels::{Layout, Panel},
+  monitoring::panels::{Layout, Panel},
+  saved::view_state::ViewState,
   text::i18n::{Text, message, t},
   ui::{
     icon::Icon,
     parts::{opener, pill},
   },
-  view_state::ViewState,
 };
 
 pub struct PanelMenu {

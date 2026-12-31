@@ -22,8 +22,8 @@ use super::widget::Metric;
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
-  folders::IDENTIFIER,
   main_window,
+  saved::folders::IDENTIFIER,
   text::i18n::{Text, t},
   ui::{
     icon::{Icon, icon},

@@ -4,7 +4,7 @@ use gpui::App;
 use hardviz_core::storage_health::StorageWarningReason;
 
 use crate::{
-  settings::Settings,
+  saved::settings::Settings,
   text::{
     format,
     i18n::{Text, message, t},
@@ -54,7 +54,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{settings::TemperatureUnit, text::i18n::Language};
+  use crate::{saved::settings::TemperatureUnit, text::i18n::Language};
 
   #[gpui::test]
   fn a_reason_is_told_in_the_language_and_unit_of_the_user(cx: &mut TestAppContext) {

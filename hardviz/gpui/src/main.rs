@@ -6,45 +6,32 @@
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
-mod activity;
 mod app_menu;
 mod appearance;
 mod autostart;
 mod backend;
-mod backup;
 mod clock;
 mod consent;
-mod cooling_timeline;
 mod crash;
-mod document;
 #[cfg(windows)]
 mod elevation;
-mod folders;
 #[cfg(windows)]
 mod former_setup;
-mod hardware_changes;
-mod history;
 mod history_problem;
+mod insights;
 #[cfg(windows)]
 mod installer;
 mod instance;
-mod live;
 mod logging;
 mod main_window;
-mod panels;
+mod monitoring;
 mod placement;
-mod report;
-mod sensor_setup;
-mod settings;
-mod storage_history;
+mod saved;
 mod text;
 mod tray;
-mod trend;
 mod ui;
 mod update;
-mod view_state;
 mod views;
-mod volume_capacity;
 
 use std::{
   fs::{File, TryLockError},
@@ -68,13 +55,16 @@ use tokio::{
 use crate::{
   appearance::{motion, pictures, theme},
   backend::{Backend, SharedBackend},
-  folders::{Folders, IDENTIFIER},
   instance::Launch,
-  live::Live,
-  settings::Settings,
+  monitoring::live::Live,
+  saved::{
+    backup,
+    folders::{Folders, IDENTIFIER},
+    settings::Settings,
+    view_state::ViewState,
+  },
   text::i18n::Text,
   ui::icon::Assets,
-  view_state::ViewState,
   views::{
     notice::{Problem, Unconverted},
     shell,

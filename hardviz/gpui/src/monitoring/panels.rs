@@ -8,8 +8,7 @@ use serde_json::Value;
 
 use crate::{
   appearance::theme::{Palette, color, metric},
-  document::or_default,
-  settings::Load,
+  saved::{document::or_default, settings::Load},
   text::i18n::Text,
   ui::icon::Icon,
 };

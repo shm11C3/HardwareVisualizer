@@ -7,7 +7,7 @@ use tempfile::tempdir;
 use super::*;
 use crate::{
   backend::{Cooling, demo},
-  hardware_changes::Edit,
+  insights::hardware_changes::Edit,
   text::i18n::Text,
   views::insights::export::ExportForm,
 };

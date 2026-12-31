@@ -18,7 +18,7 @@ use serde_json::json;
 use self::backdrop::{Gradient, Layer};
 use crate::{
   appearance::transparency,
-  settings::{GraphColors, Load, Settings, ThemeChoice},
+  saved::settings::{GraphColors, Load, Settings, ThemeChoice},
 };
 
 /// Card radius of the existing UI (`rounded-2xl` under `--radius: 1rem`).

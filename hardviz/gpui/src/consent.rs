@@ -15,10 +15,10 @@ use hardviz_product_analytics::settings::{
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
+  saved::view_state::ViewState,
   text::i18n::{Language, Text, language, t},
   ui::label::{heading_label, label},
   update,
-  view_state::ViewState,
   views::shell::Screen,
 };
 
