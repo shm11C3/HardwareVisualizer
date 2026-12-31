@@ -99,10 +99,15 @@ pub fn start_installer() {
 
 /// Windows asks for administrator rights only after msiexec has started, so the answer
 /// comes when this process is gone. The shell waits for it, and starts the app as it
-/// was when there is no new version to do that. The paths are in variables, because the
-/// shell would replace what looks like one in them.
+/// was when there is no new version to do that: after any code but 0 and 3010, which
+/// msiexec gives when Windows has to restart. `||` does not look at the code of what
+/// `start` has waited for. The paths are in variables that are expanded last, because
+/// the shell would replace what looks like a variable in them.
 fn start(installer: Installer, app: &Path) -> Command {
-  const LINE: &str = r#"/d /v:off /s /c "start "" /wait "%HARDVIZ_INSTALLER%" %HARDVIZ_ARGUMENTS% || start "" "%HARDVIZ_APP%"""#;
+  const LINE: &str = concat!(
+    r#"/d /v:on /s /c "start "" /wait "!HARDVIZ_INSTALLER!" !HARDVIZ_ARGUMENTS!"#,
+    r#" & if !errorlevel! neq 0 if !errorlevel! neq 3010 start "" "!HARDVIZ_APP!"""#,
+  );
   let mut command = Command::new(system("cmd.exe"));
   command
     .raw_arg(LINE)
@@ -177,6 +182,7 @@ mod tests {
       start(installer, &app).status().unwrap();
     };
     run("/c exit 0");
+    run("/c exit 3010");
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!started.exists());
 
