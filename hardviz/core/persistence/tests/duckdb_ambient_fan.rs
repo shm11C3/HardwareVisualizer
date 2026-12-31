@@ -560,6 +560,49 @@ async fn native_retention_takes_the_same_rows_as_sqlite() {
   owned.close().await;
 }
 
+/// The minutes to keep are found by their instant. SQLite's text order would put the
+/// second spelling before the day.
+#[tokio::test]
+async fn retention_keeps_minutes_however_they_are_spelled() {
+  let mut owned = Owned::open("kept.duckdb").await;
+  let native = owned.database();
+  native
+    .request_write(cancel(), |context| {
+      context
+        .connection()
+        .execute_batch(
+          "DELETE FROM FAN_ARCHIVE; \
+           INSERT INTO FAN_ARCHIVE \
+           SELECT id, 'fan', 900, text, epoch_ms(instant) FROM (VALUES \
+             (1, '2026-09-01T00:01:00+00:00', TIMESTAMP '2026-09-01 00:01:00'), \
+             (2, '2026-09-01 00:02:00', TIMESTAMP '2026-09-01 00:02:00'), \
+             (3, '2026-09-02 00:00:00', TIMESTAMP '2026-09-02 00:00:00'), \
+             (4, '2026-08-45', NULL) \
+           ) AS minutes (id, text, instant)",
+        )
+        .unwrap();
+      Ok(())
+    })
+    .await
+    .unwrap();
+  let start = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+  let day = (start, start + Duration::days(1));
+  let deleted = native_fan::delete_old_data(native, cancel(), 0, &[day]).await;
+  assert_eq!(deleted.unwrap(), 2);
+  let kept = native
+    .request_read(cancel(), |context| {
+      let connection = context.connection();
+      let mut rows = connection
+        .prepare("SELECT id FROM FAN_ARCHIVE ORDER BY id")
+        .unwrap();
+      let ids = rows.query_map([], |row| row.get::<_, i64>(0)).unwrap();
+      Ok(ids.map(Result::unwrap).collect::<Vec<_>>())
+    })
+    .await;
+  assert_eq!(kept.unwrap(), [1, 2]);
+  owned.close().await;
+}
+
 async fn count(native: &NativeDatabase, table: &'static str) -> u64 {
   let sql = format!("SELECT COUNT(*) FROM {table}");
   native

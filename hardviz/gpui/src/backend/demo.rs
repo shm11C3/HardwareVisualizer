@@ -1095,15 +1095,26 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
       .collect(),
     None => range.buckets().into_iter().map(local_time).collect(),
   };
-  timeline(times, is_daily)
+  let width = if is_daily {
+    chrono::Duration::days(1)
+  } else {
+    chrono::Duration::milliseconds(range.bucket_ms)
+  };
+  timeline(times, width, is_daily)
 }
 
 pub fn cooling_day(date: chrono::NaiveDate) -> Timeline {
-  let buckets = Range::day(date, Utc::now()).buckets();
-  timeline(buckets.into_iter().map(local_time).collect(), false)
+  let range = Range::day(date, Utc::now());
+  let times = range.buckets().into_iter().map(local_time).collect();
+  let width = chrono::Duration::milliseconds(range.bucket_ms);
+  timeline(times, width, false)
 }
 
-fn timeline(times: Vec<chrono::NaiveDateTime>, is_daily: bool) -> Timeline {
+fn timeline(
+  times: Vec<chrono::NaiveDateTime>,
+  width: chrono::Duration,
+  is_daily: bool,
+) -> Timeline {
   // Days before now, and `None` while nothing was recorded.
   let recorded: Vec<Option<f32>> = times
     .iter()
@@ -1156,6 +1167,7 @@ fn timeline(times: Vec<chrono::NaiveDateTime>, is_daily: bool) -> Timeline {
     above_room: recent(read(&|age| temperature(age) - room(age))),
     idle: daily(read(&|age| 39.5 + warm(age))),
     coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
+    width,
     times,
   }
 }

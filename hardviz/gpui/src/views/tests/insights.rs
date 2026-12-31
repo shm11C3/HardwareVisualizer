@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
-use crate::i18n::Text;
+use crate::{hardware_changes::Edit, i18n::Text};
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -454,6 +454,13 @@ fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
   assert_eq!(app.focused(), Some(note));
   app.activate("Button", "Save");
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
+  let backend = app.window.read(Backend::get);
+  let edits = backend.edits.lock().unwrap();
+  let [Edit::Record(saved)] = edits.as_slice() else {
+    panic!("{edits:?}");
+  };
+  assert_eq!(saved.date, yesterday);
+  assert_eq!(saved.time, chrono::NaiveTime::from_hms_opt(14, 30, 0));
 }
 
 #[gpui::test]

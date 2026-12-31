@@ -93,7 +93,7 @@
 //! scoped connection to record the selection, and is not this boundary's
 //! owner) simply calls `reobserve_authority()` next; nothing else is needed.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
 use super::archive_queries::{
   AmbientArchiveSeries, ArchiveBucketTimestamp, ArchiveSeriesError, ArchiveSeriesPoint,
@@ -3903,6 +3903,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3913,6 +3914,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3922,7 +3924,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }
@@ -3954,6 +3956,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_delta_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedDeltaBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3964,6 +3967,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3973,7 +3977,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }

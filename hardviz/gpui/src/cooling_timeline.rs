@@ -1,7 +1,7 @@
 //! What was recorded about the temperature of the CPU and about what moves it,
 //! on one grid of times.
 
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use hardviz_persistence::{
   cooling_fan_trend::FanTrendSeries, cooling_rollup::DailyCoolingSummary,
 };
@@ -76,6 +76,8 @@ pub struct Fan {
 pub struct Timeline {
   /// When each column starts, in local time.
   pub times: Vec<NaiveDateTime>,
+  /// How long a column is. The local times do not tell where the clock is changed.
+  pub width: TimeDelta,
   pub temperature: Band,
   pub load: Load,
   /// Watts.
@@ -157,9 +159,9 @@ impl Timeline {
       return self.times.iter().position(|column| column.date() == date);
     };
     let moment = date.and_time(time);
-    let width = *self.times.get(1)? - self.times[0];
     let index = self.times.iter().rposition(|column| *column <= moment)?;
-    (moment - self.times[index] < width).then_some(index)
+    let is_last = index + 1 == self.times.len();
+    (!is_last || moment - self.times[index] < self.width).then_some(index)
   }
 
   /// The days up to and with `last`, also those without a summary.
@@ -185,6 +187,7 @@ impl Timeline {
         .iter()
         .map(|date| date.and_time(NaiveTime::MIN))
         .collect(),
+      width: TimeDelta::days(1),
       temperature: Band {
         average: read(average_temperature),
         range: days.iter().map(|day| temperature_range((*day)?)).collect(),
@@ -338,6 +341,7 @@ mod tests {
         time("2026-12-29T00:30:00"),
         time("2026-12-29T01:30:00"),
       ],
+      width: TimeDelta::hours(1),
       ..Timeline::default()
     };
     let place = |timeline: &Timeline, text| {
@@ -350,6 +354,15 @@ mod tests {
     assert_eq!(place(&timeline, "2026-12-28T23:29:00"), None);
     let day = time("2026-12-29T00:00:00").date();
     assert_eq!(timeline.position(day, None), Some(1));
+
+    // The first columns do not tell the width where the clock was put back or forward.
+    timeline.times = ["01:00", "01:00", "02:00"]
+      .map(|start| time(&format!("2026-11-01T{start}:00")))
+      .to_vec();
+    assert_eq!(place(&timeline, "2026-11-01T01:30:00"), Some(1));
+    assert_eq!(place(&timeline, "2026-11-01T02:30:00"), Some(2));
+    timeline.times[0] = time("2026-10-31T23:00:00");
+    assert_eq!(place(&timeline, "2026-11-01T03:30:00"), None);
 
     // A column of a daily timeline is the whole day.
     timeline.times = vec![time("2026-12-28T00:00:00"), time("2026-12-29T00:00:00")];

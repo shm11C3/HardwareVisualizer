@@ -460,15 +460,14 @@ pub async fn load_cooling_baseline_delta()
     |own| own.summary.iter().cloned().collect(),
   );
   let days: Vec<_> = summaries.iter().map(to_idle_sample).collect();
-  let baseline_state = resolve_baseline_state(current.period, &days).await?;
+  let baseline_state = resolve_baseline_state(&current, &days).await?;
   let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
     |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline_state =
-    resolve_delta_baseline_state(current.period, &delta_days).await?;
+  let delta_baseline_state = resolve_delta_baseline_state(&current, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   Ok(derive_baseline_delta(

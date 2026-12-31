@@ -356,14 +356,14 @@ pub async fn load_cooling_verdict()
       idle_sample_minutes: day.idle.sample_minutes,
     })
     .collect();
-  let baseline = resolve_baseline_state(current.period, &idle).await?;
+  let baseline = resolve_baseline_state(&current, &idle).await?;
   let delta_days = current.rows(
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?,
     |day| day.date,
     |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline = resolve_delta_baseline_state(current.period, &delta_days).await?;
+  let delta_baseline = resolve_delta_baseline_state(&current, &delta_days).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
   Ok(derive(
     &summaries,

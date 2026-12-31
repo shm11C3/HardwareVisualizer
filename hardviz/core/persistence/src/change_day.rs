@@ -11,7 +11,7 @@
 //! A change day whose minutes had already expired when it was recorded has two
 //! empty parts, so it counts for neither configuration, as a day without a time.
 
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc};
 
 use crate::cooling_rollup::{
   DayRollup, fold_day, local_day_utc_bounds, local_naive_to_utc,
@@ -61,9 +61,15 @@ pub(crate) async fn load_after(
 
 fn moment_utc(change: &HardwareChange) -> Option<DateTime<Utc>> {
   let (start, end) = local_day_utc_bounds(change.date);
-  let moment = local_naive_to_utc(change.moment()?, &Local);
-  // A time that the clock skipped has no instant of its own.
-  Some(moment.clamp(start, end))
+  Some(to_utc(change.moment()?, &Local).clamp(start, end))
+}
+
+/// A time that the clock skipped, because it was put forward by an hour, is the
+/// instant it would have been without that.
+fn to_utc<Tz: TimeZone>(moment: NaiveDateTime, zone: &Tz) -> DateTime<Utc> {
+  let is_skipped = zone.from_local_datetime(&moment).earliest().is_none();
+  let shift = TimeDelta::hours(is_skipped.into());
+  local_naive_to_utc(moment + shift, zone)
 }
 
 /// The archived minutes that outlive the Retention Period: those of every change
@@ -75,4 +81,69 @@ pub(crate) fn minutes_to_keep(
     .iter()
     .map(|date| local_day_utc_bounds(*date))
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use chrono::{FixedOffset, LocalResult};
+
+  use super::*;
+
+  /// The clock of New York, put forward from 02:00 to 03:00 on 2026-03-08.
+  #[derive(Clone)]
+  struct NewYork;
+
+  impl NewYork {
+    fn offset(hours: i32) -> FixedOffset {
+      FixedOffset::west_opt(hours * 3_600).unwrap()
+    }
+  }
+
+  impl TimeZone for NewYork {
+    type Offset = FixedOffset;
+
+    fn from_offset(_: &FixedOffset) -> Self {
+      Self
+    }
+
+    fn offset_from_local_date(&self, date: &NaiveDate) -> LocalResult<FixedOffset> {
+      self.offset_from_local_datetime(&date.and_time(Default::default()))
+    }
+
+    fn offset_from_local_datetime(
+      &self,
+      local: &NaiveDateTime,
+    ) -> LocalResult<FixedOffset> {
+      if *local < time("02:00") {
+        LocalResult::Single(Self::offset(5))
+      } else if *local < time("03:00") {
+        LocalResult::None
+      } else {
+        LocalResult::Single(Self::offset(4))
+      }
+    }
+
+    fn offset_from_utc_date(&self, date: &NaiveDate) -> FixedOffset {
+      self.offset_from_utc_datetime(&date.and_time(Default::default()))
+    }
+
+    fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
+      Self::offset(if *utc < time("07:00") { 5 } else { 4 })
+    }
+  }
+
+  fn time(text: &str) -> NaiveDateTime {
+    format!("2026-03-08T{text}:00").parse().unwrap()
+  }
+
+  #[test]
+  fn a_time_that_the_clock_skipped_divides_the_day_where_it_was_put_forward() {
+    for (local, utc) in [("01:59", "06:59"), ("02:30", "07:30"), ("03:30", "07:30")] {
+      assert_eq!(
+        to_utc(time(local), &NewYork),
+        time(utc).and_utc(),
+        "{local}"
+      );
+    }
+  }
 }

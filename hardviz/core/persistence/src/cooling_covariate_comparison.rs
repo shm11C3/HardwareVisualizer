@@ -630,8 +630,7 @@ pub async fn load_cooling_covariate_comparison(
     |day| day.date,
     |own| own.thermal_deltas.clone(),
   );
-  let delta_baseline_state =
-    resolve_delta_baseline_state(current.period, &delta_days).await?;
+  let delta_baseline_state = resolve_delta_baseline_state(&current, &delta_days).await?;
   let covariate_days = current.rows(
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
       .await?,

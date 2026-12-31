@@ -56,8 +56,8 @@ fn decode_error(what: &str) -> NativeDatabaseError {
 
 const TIME_FORMAT: &str = "%H:%M";
 
-fn time_text(change: &HardwareChange) -> Option<String> {
-  change.time.map(|time| time.format(TIME_FORMAT).to_string())
+pub(super) fn time_text(time: Option<NaiveTime>) -> Option<String> {
+  time.map(|time| time.format(TIME_FORMAT).to_string())
 }
 
 /// A stored row as `(date, time, parts, note)` text.
@@ -145,7 +145,7 @@ fn insert(
       "INSERT INTO hardware_changes (date, time, parts, note) VALUES (?, ?, ?, ?)",
       params![
         date_key(change.date),
-        time_text(change),
+        time_text(change.time),
         parts_text(&change.parts),
         change.note.as_deref()
       ],
@@ -189,7 +189,7 @@ fn replace_content(
     .execute(
       "UPDATE hardware_changes SET time = ?, parts = ?, note = ? WHERE date = ?",
       params![
-        time_text(change),
+        time_text(change.time),
         parts_text(&change.parts),
         change.note.as_deref(),
         date
@@ -574,12 +574,22 @@ CREATE TABLE cooling_period_delta_baseline (
 
   /// Pin both baselines of the period after the change on `change_date`.
   async fn pin_period(database: &NativeDatabase, change_date: &str) {
+    pin_period_at(database, change_date, None).await;
+  }
+
+  /// [`pin_period`] with baselines derived while the change had `time`.
+  async fn pin_period_at(
+    database: &NativeDatabase,
+    change_date: &str,
+    time: Option<NaiveTime>,
+  ) {
     let start = day(change_date).succ_opt().unwrap();
     let end = start + chrono::Duration::days(6);
     cooling_period_baseline::insert_established_baseline(
       database,
       NativeCancellation::new(),
       day(change_date),
+      time,
       &crate::cooling_baseline::EstablishedBaseline {
         idle_temperature_avg: 38.0,
         window_start_date: start,
@@ -594,6 +604,7 @@ CREATE TABLE cooling_period_delta_baseline (
       database,
       NativeCancellation::new(),
       day(change_date),
+      time,
       &crate::cooling_delta_baseline::EstablishedDeltaBaseline {
         source: "Room sensor".to_owned(),
         delta_temperature_avg: 14.0,
@@ -642,6 +653,7 @@ CREATE TABLE cooling_period_delta_baseline (
       &database,
       NativeCancellation::new(),
       day("2026-10-24"),
+      None,
       &crate::cooling_baseline::EstablishedBaseline {
         idle_temperature_avg: 99.0,
         window_start_date: day("2026-11-01"),
@@ -744,6 +756,25 @@ CREATE TABLE cooling_period_delta_baseline (
     record_one(&database, change("2026-10-24", &[ThermalPaste], None)).await;
 
     // The boundary did not move, so the period keeps its baselines.
+    assert_eq!(pinned(&database, "2026-10-24").await, (true, true));
+    database.close().await.unwrap();
+  }
+
+  /// A read can derive a baseline while the user saves another time.
+  #[tokio::test]
+  async fn a_baseline_from_before_a_time_edit_is_not_pinned() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database(directory.path()).await;
+    let noon = NaiveTime::from_hms_opt(12, 0, 0);
+    let timed = change("2026-10-24", &[Cooler], None).at(noon);
+    record_one(&database, timed).await;
+
+    pin_period_at(&database, "2026-10-24", None).await;
+    let evening = NaiveTime::from_hms_opt(18, 0, 0);
+    pin_period_at(&database, "2026-10-24", evening).await;
+    assert_eq!(pinned(&database, "2026-10-24").await, (false, false));
+
+    pin_period_at(&database, "2026-10-24", noon).await;
     assert_eq!(pinned(&database, "2026-10-24").await, (true, true));
     database.close().await.unwrap();
   }
