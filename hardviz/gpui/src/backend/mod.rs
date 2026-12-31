@@ -265,6 +265,9 @@ pub struct Backend {
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
+  /// What the next read of the history waits for, for tests of a late answer.
+  #[cfg(test)]
+  pub history_gate: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 #[derive(Clone)]
@@ -297,6 +300,8 @@ impl Backend {
       analytics: Analytics::demo(),
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
@@ -327,6 +332,8 @@ impl Backend {
       analytics,
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
@@ -597,11 +604,15 @@ impl Backend {
   }
 
   pub fn history(&self, range: Range, gpu: Option<String>) -> Fetch<History> {
-    fetch!(
-      self,
-      |machine| machine.history(range, gpu),
+    #[cfg(test)]
+    let gate = self.history_gate.lock().unwrap().take();
+    fetch!(self, |machine| machine.history(range, gpu), {
+      #[cfg(test)]
+      if let Some(gate) = gate {
+        let _ = gate.await;
+      }
       demo::history(range, gpu.as_deref())
-    )
+    })
     .stop_when_dropped()
   }
 

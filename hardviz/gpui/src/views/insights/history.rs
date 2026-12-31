@@ -440,6 +440,8 @@ impl HistoryView {
           return;
         };
         if let Some(selection) = range.zoom(drag.from, drag.to) {
+          // It may have been released off the charts, which nothing tells later.
+          self.hover = None;
           self.select(selection, cx);
         }
       }

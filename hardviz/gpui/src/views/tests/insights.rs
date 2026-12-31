@@ -138,6 +138,31 @@ fn one_chart_is_enlarged_and_left_with_escape(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_late_answer_does_not_replace_a_newer_period(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "6h");
+  app.pause(pause);
+
+  let (answer, gate) = tokio::sync::oneshot::channel();
+  let backend = app.window.read(Backend::get);
+  *backend.history_gate.lock().unwrap() = Some(gate);
+  app.activate("Tab", "7d");
+  app.pause(pause);
+  assert!(backend.history_gate.lock().unwrap().is_none());
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  // Nobody may wait for it any more.
+  let _ = answer.send(());
+  app.settle();
+
+  // Only what was on the charts is gone back to, and the week never was.
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "6h").is("selected"));
+}
+
+#[gpui::test]
 fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
