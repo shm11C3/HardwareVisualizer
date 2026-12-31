@@ -116,6 +116,11 @@ fn tell(found: Option<Release>, may_interrupt: bool, cx: &mut App) {
   if may_interrupt {
     main_window::update(cx, offer);
   }
+  if std::env::var_os("HV_TRY").is_some()
+    && let Some(release) = available(cx).cloned()
+  {
+    begin(release, cx);
+  }
 }
 
 /// Shows the dialog for a version that it was not shown for, unless there is something

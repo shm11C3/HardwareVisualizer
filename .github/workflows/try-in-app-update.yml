@@ -1,0 +1,127 @@
+name: "Try the in-app update"
+# A trial on disposable machines, on this branch only. It publishes nothing and uses no
+# secret: the key is made in the job.
+on:
+  push:
+    branches: ["test/in-app-update-trial"]
+permissions:
+  contents: read
+env:
+  OLD: "2.0.0-10001"
+  NEW: "2.0.0-10002"
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - if: runner.os == 'Linux'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
+      - uses: $/.github/actions/setup-node
+        with:
+          install-deps: "false"
+          setup-safe-chain: "false"
+      - uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: gpui-package-ci
+      - name: Make a key
+        shell: bash
+        run: |
+          (cd "$RUNNER_TEMP" && npx --yes @tauri-apps/cli@2 signer generate --ci -p trial -w trial.key >/dev/null)
+          key=$(tr -d '\r\n' <"$RUNNER_TEMP/trial.key.pub")
+          perl -pi -e "s{^((pub )?const PUBLIC_KEY: &str = )\".*\";}{\$1\"$key\";}" \
+            packager/src/updates.rs hardviz/gpui/src/update/download.rs
+          grep -c "$key" packager/src/updates.rs hardviz/gpui/src/update/download.rs
+      - name: Build the sensor service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./hardviz/sensor-service/build-bundle.ps1 -BuildProfile ci
+      - run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp
+      - name: Make both versions
+        shell: pwsh
+        run: |
+          foreach ($which in 'old', 'new') {
+            $version = if ($which -eq 'old') { $env:OLD } else { $env:NEW }
+            node --experimental-strip-types packager/set-version.ts $version
+            cargo build -p hardviz-gpui --profile ci
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            cargo run --manifest-path packager/Cargo.toml -- target/ci
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($IsLinux) {
+              packager/linux/from-deb.sh (Get-Item target/ci/bundle/deb/*.deb).FullName https://example.com
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            New-Item -ItemType Directory $which | Out-Null
+            Get-ChildItem target/ci/bundle -Recurse -File |
+              Where-Object Name -Match '(\.msi|-setup\.exe|\.app\.tar\.gz|\.AppImage|\.rpm)$' | Copy-Item -Destination $which
+            Remove-Item target/ci/bundle -Recurse
+          }
+          Get-ChildItem old, new
+      - name: Sign the new one
+        shell: bash
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/trial.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=trial
+          cd new && cargo run --manifest-path ../packager/Cargo.toml -- sign *
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: trial-${{ runner.os }}
+          path: |
+            old
+            new
+          compression-level: 0
+          retention-days: 1
+  update:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: "windows-latest", system: "Windows", kind: "msi" }
+          - { os: "windows-latest", system: "Windows", kind: "nsis" }
+          - { os: "macos-latest", system: "macOS", kind: "app" }
+          - { os: "ubuntu-latest", system: "Linux", kind: "appimage" }
+          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", image: "fedora:latest" }
+          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", image: "opensuse/tumbleweed" }
+    runs-on: ${{ matrix.os }}
+    env:
+      HV_TRY: http://127.0.0.1:8765/latest-v2.json
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: trial-${{ matrix.system }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./trial/windows.ps1 -Kind ${{ matrix.kind }}
+      - if: runner.os == 'macOS'
+        run: |
+          node trial/serve.mjs darwin-aarch64-app new/*.app.tar.gz &
+          sleep 2
+          trial/macos.sh
+      - if: matrix.kind == 'appimage'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends xvfb xauth dbus mesa-vulkan-drivers fuse3
+          node trial/serve.mjs linux-x86_64-appimage new/*.AppImage &
+          sleep 2
+          trial/linux.sh appimage
+      - if: matrix.kind == 'rpm'
+        run: |
+          node trial/serve.mjs linux-x86_64-rpm new/*.rpm &
+          sleep 2
+          docker run --rm --network host -e HV_TRY -e NEW -v "$PWD":/work -w /work ${{ matrix.image }} trial/linux.sh rpm
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: seen-${{ matrix.kind }}-${{ matrix.system }}-${{ strategy.job-index }}
+          path: |
+            *.png
+            app.log
+          retention-days: 1

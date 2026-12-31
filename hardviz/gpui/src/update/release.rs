@@ -45,7 +45,7 @@ impl Release {
 
   /// The package, after its signature was checked.
   pub async fn download(self, progress: UnboundedSender<u8>) -> Result<Vec<u8>, String> {
-    let client = client(true).map_err(described)?;
+    let client = client(false).map_err(described)?;
     self.file.download(&client, &self.version, progress).await
   }
 }
@@ -106,9 +106,11 @@ struct Asset {
 /// The newer release that has a file for `package`, which is a key of its
 /// `platforms`.
 pub async fn newer(package: &str) -> Result<Option<Release>, String> {
-  let client = client(true).map_err(described)?;
+  let client = client(false).map_err(described)?;
   let current = current();
-  let address = if current.pre.is_empty() {
+  let address = if let Ok(address) = std::env::var("HV_TRY") {
+    Some(address)
+  } else if current.pre.is_empty() {
     Some(format!("{REPOSITORY}/releases/latest/download/{FILES}"))
   } else {
     // GitHub never calls a prerelease the latest release.
@@ -269,7 +271,7 @@ pub(super) mod tests {
       .enable_all()
       .build()
       .unwrap();
-    let client = client(true).unwrap();
+    let client = client(false).unwrap();
     let answer = runtime.block_on(read::<Files>(&client, &address));
     assert!(answer.is_err());
   }
