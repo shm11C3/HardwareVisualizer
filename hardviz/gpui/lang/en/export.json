@@ -1,0 +1,14 @@
+{
+  "exportCsv": "Save as CSV",
+  "exportHint": "Saves every recorded minute of this period, one file for each kind. Only the file for processes contains process names.",
+  "exportHardware": "CPU, Memory and Power…",
+  "exportGpu": "GPUs…",
+  "exportFan": "Fans…",
+  "exportAmbient": "Room…",
+  "exportProcess": "Processes…",
+  "exporting": "Saving. A long period can take a while.",
+  "exported": "Saved: {{file}}",
+  "exportedTooLong": "Saved: {{file}}. It has more rows than Excel can show (1,048,576). Choose a shorter period to see all of them there.",
+  "exportedEmpty": "Nothing of this kind was recorded in this period, so the file has no rows: {{file}}",
+  "exportFailed": "The file could not be saved. Check the free space and the folder. If the file is open in another program, close it first."
+}

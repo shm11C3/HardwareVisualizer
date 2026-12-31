@@ -136,7 +136,16 @@ fn readings_and_hints_can_be_read(cx: &mut TestAppContext) {
   app.get("Label", "Last 60 seconds");
   app.press("secondary-3");
   app.activate("Tab", "Activity");
+  app.activate("Tab", "7d");
   app.wait(Duration::from_millis(300));
+  // Only the newest day is open, and what it has depends on the time of the day.
+  if app.find("Heading", "python.exe").is_none() {
+    let mut nodes = app.nodes().into_iter();
+    nodes.find(|node| node.name.contains("python.exe")).unwrap();
+    let day = nodes.find(|node| node.role == "Button").unwrap();
+    app.activate("Button", &day.name);
+    app.wait(Duration::from_millis(300));
+  }
   app.get("Label", "Generic runtime: may combine several programs");
   app.get("Heading", "python.exe");
   app.press("secondary-,");
@@ -171,6 +180,7 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
       check(&mut app, "the activities of an app");
     }
   }
+  app.activate("Button", "Save as CSV");
   app.activate("Button", "Dates and times");
   check(&mut app, "the form for a period");
 }

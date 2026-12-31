@@ -296,7 +296,14 @@ fn table(rows: &[Row], cx: &App) -> Div {
                 .text_color(palette.muted_foreground),
             )
         })),
-        None => shown.child(note(missing, cx)),
+        // Starts where the values would, which a narrow window shows without scrolling.
+        None => shown.child(
+          note(missing, cx)
+            .flex_shrink(1.)
+            .flex_basis(px(4. * CELL_WIDTH))
+            .min_w(px(4. * CELL_MIN_WIDTH))
+            .pl_4(),
+        ),
       });
     let replaced = row.has_new_cpu.then(|| {
       line()
