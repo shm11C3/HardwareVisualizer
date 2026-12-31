@@ -13,18 +13,18 @@ use hardviz_persistence::database::{
     AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
     NativeState, create_empty_native_database, discard_interrupted_fresh_creation_work,
     inspect_authority, observe_authority, repair_authority_marker,
-    upgrade_selected_native_database,
   },
   native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema},
 };
 use hardviz_persistence::{
   archive_data::ProcessExecutable,
-  backup::{self, BackupError},
+  backup::{self, BackupError, BackupLabel, upgrade_with_backup},
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
+  period_temperature::load_period_temperatures,
   process_usage::{self, AppProcessUsage},
   volume_capacity::{VolumeCapacityHistoryRange, trend_records_since},
   workload_period::{self, WorkloadPeriods},
@@ -42,7 +42,7 @@ use crate::{
 /// Whether the PC reports a CPU temperature is judged by this many days.
 const COOLING_DAYS: u32 = 90;
 
-fn paths(directory: &Path) -> AuthorityPaths {
+pub fn paths(directory: &Path) -> AuthorityPaths {
   AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb")
 }
 
@@ -71,8 +71,8 @@ fn may_be_selected(native: &NativeMetadataFacts, marker: &MarkerFacts) -> bool {
 
 /// Open the database in `directory`, creating it on the first run. Anything
 /// other than an empty folder or a healthy native database is reported, never
-/// repaired by guessing.
-pub async fn open(directory: &Path) -> Result<(), String> {
+/// repaired by guessing. `label` is for the backup that an upgrade needs.
+pub async fn open(directory: &Path, label: BackupLabel) -> Result<(), String> {
   let paths = paths(directory);
   let version = NATIVE_SCHEMA_VERSION;
   let definition = get_native_schema();
@@ -91,7 +91,7 @@ pub async fn open(directory: &Path) -> Result<(), String> {
       .map_err(|e| e.to_string())?;
   } else {
     let prepare = paths.clone();
-    tokio::task::spawn_blocking(move || prepare_existing(&prepare))
+    tokio::task::spawn_blocking(move || prepare_existing(&prepare, &label))
       .await
       .map_err(|e| e.to_string())??;
   }
@@ -147,14 +147,53 @@ pub async fn set_aside(directory: &Path) -> Result<SetAside, String> {
     Err(BackupError::HistorySplit { folder, reason }) => {
       Ok(SetAside::Split { folder, reason })
     }
+    Err(error) => Err(why_not_moved(error)),
+  }
+}
+
+/// These errors speak of a backup file, and none is involved here.
+fn why_not_moved(error: BackupError) -> String {
+  match error {
+    BackupError::File(error) => error.to_string(),
+    BackupError::Unreadable(error) => error.to_string(),
+    error => error.to_string(),
+  }
+}
+
+/// How a restore ended. An error means that nothing has changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RestoreEnd {
+  /// With what the backup holds beside its history.
+  Restored(BackupLabel),
+  /// The history that [`open`] failed for can be opened by now, and is as it was.
+  HistoryUsable,
+  /// As [`SetAside::Split`].
+  Split { folder: PathBuf, reason: String },
+}
+
+/// Puts `backup` in the place of the history that [`open`] failed for, whose files
+/// are kept as [`set_aside`] keeps them. Only after the user agreed.
+pub async fn restore_unopenable(
+  directory: &Path,
+  backup: &Path,
+) -> Result<RestoreEnd, String> {
+  match backup::restore_unopenable(&paths(directory), backup, Utc::now()).await {
+    Ok(restored) => {
+      let folder = restored.previous.display();
+      tracing::info!(%folder, "restored a backup and set the history aside");
+      Ok(RestoreEnd::Restored(restored.contents.label))
+    }
+    Err(BackupError::HistoryUsable) => Ok(RestoreEnd::HistoryUsable),
+    Err(BackupError::HistorySplit { folder, reason }) => {
+      Ok(RestoreEnd::Split { folder, reason })
+    }
     Err(error) => Err(error.to_string()),
   }
 }
 
-fn prepare_existing(paths: &AuthorityPaths) -> Result<(), String> {
+fn prepare_existing(paths: &AuthorityPaths, label: &BackupLabel) -> Result<(), String> {
   let version = NATIVE_SCHEMA_VERSION;
-  upgrade_selected_native_database(paths, get_native_schema())
-    .map_err(|e| e.to_string())?;
+  upgrade_with_backup(paths, label).map_err(|e| e.to_string())?;
   let mut state = inspect_authority(&observe_authority(paths, version));
   if let AuthorityState::Inconsistent {
     recovery: AuthorityRecovery::RepairSelectionMarkerFromNativeMetadata,
@@ -475,6 +514,8 @@ pub async fn cooling() -> Result<Cooling, String> {
   let covariates = covariates.await.map_err(|e| e.to_string())?;
   let comparisons = load_hardware_change_comparisons().await;
   let comparisons = native(comparisons.map_err(|e| e.to_string())?)?;
+  let temperatures = load_period_temperatures().await;
+  let temperatures = native(temperatures.map_err(|e| e.to_string())?)?;
   let changes = HardwareChanges {
     list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
@@ -484,6 +525,7 @@ pub async fn cooling() -> Result<Cooling, String> {
     bands,
     covariates,
     comparisons,
+    temperatures,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
   })
@@ -597,7 +639,7 @@ pub async fn edit_hardware_changes(
 }
 
 /// This app opens no other database, so anything else is a failure.
-fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
+pub fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
   match answer {
     NativeOnly::Available(value) => Ok(value),
     NativeOnly::NeedsNativeDatabase => Err("the history is not converted".into()),
@@ -658,10 +700,14 @@ mod tests {
     }
   }
 
+  fn label() -> BackupLabel {
+    crate::backup::label(None, &Default::default())
+  }
+
   #[tokio::test]
   async fn what_was_recorded_is_read_back() {
     let folder = tempfile::tempdir().unwrap();
-    open(folder.path()).await.unwrap();
+    open(folder.path(), label()).await.unwrap();
     let now = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
     let range = Selection::Latest(Period::Hour).resolve(now);
     let recorded = now - Duration::minutes(30);
@@ -750,7 +796,7 @@ mod tests {
   #[tokio::test]
   async fn a_hardware_change_is_recorded_moved_and_deleted() {
     let folder = tempfile::tempdir().unwrap();
-    open(folder.path()).await.unwrap();
+    open(folder.path(), label()).await.unwrap();
     let today = chrono::Local::now().date_naive();
     let change = |days_ago| {
       let parts = HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap();
@@ -779,10 +825,10 @@ mod tests {
     create_empty_native_database(paths.clone(), get_native_schema())
       .await
       .unwrap();
-    prepare_existing(&paths).unwrap();
+    prepare_existing(&paths, &label()).unwrap();
     std::fs::write(&paths.native_database, "damaged").unwrap();
     let before = contents(folder.path());
-    let error = open(folder.path()).await.unwrap_err();
+    let error = open(folder.path(), label()).await.unwrap_err();
     assert!(!explain(folder.path(), error).is_newer);
     assert_eq!(contents(folder.path()), before);
   }
@@ -796,7 +842,7 @@ mod tests {
       .unwrap();
     assert_eq!(set_aside(folder.path()).await, Ok(SetAside::NotNeeded));
     std::fs::write(&paths.native_database, "damaged").unwrap();
-    assert!(open(folder.path()).await.is_err());
+    assert!(open(folder.path(), label()).await.is_err());
 
     assert_eq!(set_aside(folder.path()).await, Ok(SetAside::Moved));
     let kept: Vec<_> = std::fs::read_dir(folder.path())
@@ -805,7 +851,38 @@ mod tests {
       .filter_map(|file| std::fs::read(file).ok())
       .collect();
     assert_eq!(kept, [b"damaged"]);
-    open(folder.path()).await.unwrap();
+    open(folder.path(), label()).await.unwrap();
+  }
+
+  #[test]
+  fn a_failed_move_does_not_speak_of_a_backup() {
+    let error = std::io::Error::other("used by another process");
+    let reason = why_not_moved(BackupError::File(error));
+    assert_eq!(reason, "used by another process");
+  }
+
+  #[tokio::test]
+  async fn a_backup_takes_the_place_of_a_history_that_cannot_be_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chosen.hvbackup");
+    let data = folder.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    open(&data, label()).await.unwrap();
+    let made = backup::create_backup(label(), &file).await.unwrap();
+    native(made).unwrap();
+    dispatch::shutdown().await.unwrap();
+
+    let usable = restore_unopenable(&data, &file).await;
+    assert_eq!(usable, Ok(RestoreEnd::HistoryUsable));
+
+    let live = paths(&data).native_database;
+    std::fs::write(&live, "damaged").unwrap();
+    // The damaged file is no backup either.
+    assert!(restore_unopenable(&data, &live).await.is_err());
+    assert_eq!(std::fs::read(&live).unwrap(), b"damaged");
+    let restored = restore_unopenable(&data, &file).await.unwrap();
+    assert!(matches!(restored, RestoreEnd::Restored(_)), "{restored:?}");
+    prepare_existing(&paths(&data), &label()).unwrap();
   }
 
   #[tokio::test]
@@ -819,7 +896,7 @@ mod tests {
     create_empty_native_database(paths(folder.path()), newer)
       .await
       .unwrap();
-    let error = open(folder.path()).await.unwrap_err();
+    let error = open(folder.path(), label()).await.unwrap_err();
     assert!(explain(folder.path(), error).is_newer);
   }
 

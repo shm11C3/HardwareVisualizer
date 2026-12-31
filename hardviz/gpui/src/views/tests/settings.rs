@@ -4,7 +4,9 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{i18n::Text, settings::ThemeChoice, tray};
+use crate::{
+  backend::HistoryProblem, history_problem, i18n::Text, settings::ThemeChoice, tray,
+};
 
 fn saved(folder: &Path) -> Value {
   serde_json::from_slice(&std::fs::read(folder.join("settings.json")).unwrap()).unwrap()
@@ -226,6 +228,107 @@ fn history_is_kept_for_a_chosen_period_or_for_ever(cx: &mut TestAppContext) {
   app.activate("RadioButton", "Forever");
   assert_eq!(kept(&mut app), None);
   assert!(app.get("RadioButton", "Forever").is("selected"));
+}
+
+#[gpui::test]
+fn a_backup_is_saved_where_the_user_chooses(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  for is_chosen in [false, true] {
+    app.activate("Button", "Back Up Now…");
+    app.window.simulate_new_path_selection(|_| {
+      is_chosen.then(|| Path::new("chosen.hvbackup").to_path_buf())
+    });
+    app.settle();
+    let saved = app.find("Label", "Saved: chosen.hvbackup");
+    assert_eq!(saved.is_some(), is_chosen);
+    assert!(app.get("Button", "Back Up Now…").is_enabled());
+  }
+}
+
+/// The history is replaced only after the user has read what is in the backup.
+#[gpui::test]
+fn a_backup_is_restored_after_a_question(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  let choose = |app: &mut Interface| {
+    app.activate("Button", "Restore…");
+    app
+      .window
+      .simulate_path_prompt_response(|_| Some(vec!["chosen.hvbackup".into()]));
+    app.settle();
+  };
+  app.press("secondary-,");
+  choose(&mut app);
+  app.activate("Button", "Cancel");
+  assert_eq!(app.find("Button", "Replace and Restart"), None);
+  assert!(restart.try_recv().unwrap().is_none());
+
+  choose(&mut app);
+  app.activate("Button", "Replace and Restart");
+  assert!(restart.try_recv().unwrap().is_some());
+}
+
+/// It could not be opened, and the way back is a backup.
+#[gpui::test]
+fn a_history_problem_leads_to_the_backups(cx: &mut TestAppContext) {
+  let problem = HistoryProblem {
+    error: "damaged".to_owned(),
+    is_newer: false,
+  };
+  cx.update(|cx| history_problem::start(Some(problem), cx));
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  app.activate("Button", "Restore a backup…");
+  assert_eq!(app.find("Button", "Try again"), None);
+  assert!(app.get("Tab", "Settings").is("selected"));
+  let section = app.focused().unwrap();
+  assert_eq!(
+    (section.role.as_str(), section.name.as_str()),
+    ("Group", "History")
+  );
+  let (section, window) = (
+    app.window.debug_bounds("history-settings").unwrap(),
+    app.window.update(|window, _| window.viewport_size()),
+  );
+  assert!(section.top() >= px(0.) && section.top() < window.height / 2.);
+
+  app.activate("Button", "Restore…");
+  app
+    .window
+    .simulate_path_prompt_response(|_| Some(vec!["chosen.hvbackup".into()]));
+  app.settle();
+  assert!(restart.try_recv().unwrap().is_none());
+  app.activate("Button", "Replace and Restart");
+  assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui::test]
+fn an_earlier_history_is_restored_or_removed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  let earlier = |app: &mut Interface, action: &str| -> Vec<String> {
+    let mut names = app.names("Button");
+    names.retain(|name| name.starts_with(&format!("{action}… ")));
+    names
+  };
+  app.press("secondary-,");
+  let removable = earlier(&mut app, "Remove");
+  assert_eq!(removable.len(), 3);
+  // One that cannot be opened is no backup.
+  let restorable = earlier(&mut app, "Restore");
+  assert!(restorable.len() == 2 && restorable[0].contains("before a restore"));
+
+  for (answer, left) in [("Cancel", &removable[..]), ("Delete", &removable[1..])] {
+    app.activate("Button", &removable[0]);
+    app.activate("Button", answer);
+    assert_eq!(earlier(&mut app, "Remove"), left);
+  }
+
+  app.activate("Button", &restorable[1]);
+  assert!(restart.try_recv().unwrap().is_none());
+  app.activate("Button", "Replace and Restart");
+  assert!(restart.try_recv().unwrap().is_some());
 }
 
 #[gpui::test]

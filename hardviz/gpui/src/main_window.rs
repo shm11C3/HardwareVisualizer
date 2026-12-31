@@ -843,6 +843,29 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_backup_goes_on_in_the_next_window(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.press("secondary-,");
+    app.activate("Button", "Back Up Now…");
+    app.window.update(ask);
+    app.activate("Button", "Continue in background");
+    assert!(!app.is_open());
+    TestAppContext::update(&app.window, show);
+    app.settle();
+    let mut app = app.reopened();
+    app.press("secondary-,");
+    assert!(!app.get("Button", "Back Up Now…").is_enabled());
+    assert!(!app.get("Button", "Restore…").is_enabled());
+
+    app
+      .window
+      .simulate_new_path_selection(|_| Some("chosen.hvbackup".into()));
+    app.settle();
+    app.get("Label", "Saved: chosen.hvbackup");
+    assert!(app.get("Button", "Restore…").is_enabled());
+  }
+
+  #[gpui::test]
   fn the_answer_is_saved_and_the_window_opens_again(cx: &mut TestAppContext) {
     let mut app = Interface::open(cx);
     app.activate("ColumnHeader", "Memory");

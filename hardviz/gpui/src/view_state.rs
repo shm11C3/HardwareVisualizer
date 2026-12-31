@@ -1,6 +1,6 @@
 //! How the user left the app, in the `store.json` of HardwareVisualizer 1.x.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Global};
 use hardviz_product_analytics::PerformanceView;
@@ -138,13 +138,15 @@ impl Global for Saved {}
 
 impl ViewState {
   pub fn load(path: Option<PathBuf>, cx: &mut App) {
-    let state = path.as_deref().map_or_else(Self::default, |path| {
-      document::read(path).unwrap_or_else(|error| {
-        tracing::error!(%error, "could not read the view state");
-        Self::default()
-      })
-    });
+    let state = path.as_deref().map_or_else(Self::default, Self::read);
     cx.set_global(Saved { state, path });
+  }
+
+  pub fn read(path: &Path) -> Self {
+    document::read(path).unwrap_or_else(|error| {
+      tracing::error!(%error, "could not read the view state");
+      Self::default()
+    })
   }
 
   /// Calls `follow` now and after every change.
@@ -222,6 +224,14 @@ impl ViewState {
       change(&mut panels);
       state.panels = Some(panels);
     });
+  }
+
+  /// The panels of a backup.
+  pub fn restore_panels(panels: serde_json::Value, cx: &mut App) {
+    match serde_json::from_value(panels) {
+      Ok(panels) => Self::update(cx, |state| state.panels = Some(panels)),
+      Err(error) => tracing::warn!(%error, "could not use the panels of a backup"),
+    }
   }
 
   pub fn folded_sensors(&self) -> Vec<Group> {

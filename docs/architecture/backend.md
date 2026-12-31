@@ -654,12 +654,22 @@ replaces the chosen file only when the new one is complete. Process names are
 only in the process kind, which is its own file. The read is native-only,
 because the export arrives with v2.0.0.
 
-A Backup (#3314) is `hardviz-persistence`'s `backup` module: a copy of the native
-database with one more table for the settings document, the app version and the
-time. DuckDB makes the copy inside the live instance, on the read lane, so it is
+A Backup (#3314, [ADR 0042](../adr/0042-backup-and-restore-of-the-history.md)) is
+`hardviz-persistence`'s `backup` module: a copy of the native database with one more
+table for the settings document, the layout of the Performance panels, the app version
+and the time. DuckDB makes the copy inside the live instance, on the read lane, so it is
 one moment of the history, recording continues, and the screens wait. The
 instance may write to nothing but its spill directory, so the copy is made there
 and then moved to the chosen place.
+
+Before a schema upgrade at the start of `hardviz-gpui`, `upgrade_with_backup` keeps the database as a
+Backup beside it (`*-before-upgrade-*.duckdb`), because an older version cannot open
+the upgraded one. Nothing has the database open then, so this is a file copy. The
+newest one replaces the one before. When it cannot be made, the upgrade goes on, and
+after an upgrade that leaves the history as it was the new one is removed again and
+the upgrade tried once more, because the copy may have taken the room it needs. An
+upgrade that fails after its commit keeps both. The Tauri app upgrades without a
+Backup.
 
 A restore first copies the backup, brings the copy to the current schema and
 reads every value in it, so a damaged, foreign or newer file changes nothing. Then
@@ -675,6 +685,10 @@ same and puts a checked backup in their place. When a file cannot be moved, the
 others are put back. Both first try what a start does,
 the schema upgrade and the marker repair, and refuse a history that then opens or
 that 1.x has not converted yet.
+
+Nothing but their names records what these steps leave beside the live database, so
+`kept_histories` finds them by name, and `remove_kept_history` deletes only what it
+finds.
 
 The settings are the caller's to write. `settings_after_restore` takes them from
 the backup except for the keys that belong to one PC, such as the room sensor,

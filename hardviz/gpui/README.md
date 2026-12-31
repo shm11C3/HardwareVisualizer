@@ -54,7 +54,15 @@ is running, starting this one only brings its window forward. A debug build uses
 `HardwareVisualizerDev` folder, which it shares with `cargo tauri dev`.
 
 When the history format of `main` is newer than that of the installed app, a release build upgrades the
-history, and the installed app can no longer open it.
+history, and the installed app can no longer open it. The history from before stays beside it as
+`hv-database-before-upgrade-<time>.duckdb`, a backup that a restore can read. Only the newest one is kept.
+Without enough free space the history is upgraded without that backup, so copy it yourself first.
+
+Settings > History makes a backup and restores one. A restore replaces the history and most of the
+settings, starts the app again, and keeps the history from before as
+`hv-database-before-restore-<time>.duckdb`. These files, and the folders of histories that could not be
+opened (`hv-database-unopened-<time>`), are listed there and can be deleted. With `--demo` nothing is written or read, but the app does
+start again.
 
 `--data-dir <path>` uses another folder and starts beside the installed app. To try a build on a copy
 of real history, close the installed app and copy `hv-database.duckdb`, `hv-database.duckdb.wal` if
@@ -98,9 +106,10 @@ statistics:
 
 - When the history could not be opened, nothing is recorded, and the app says so (`history_problem.rs`).
   Try again restarts the app. Starting with an empty history asks once more and moves the old files to
-  `hv-database-unopened-<time>` in the data folder. For a history of a newer version it leads to the
-  download page instead of trying again. A start at sign-in opens the window for this instead of staying
-  in the tray. Insights leads back to it.
+  `hv-database-unopened-<time>` in the data folder. Restoring a backup leads to Settings > History, where
+  the backups that the app made itself are listed too; the restore then moves the old files the same way.
+  For a history of a newer version it leads to the download page instead of trying again. A start at
+  sign-in opens the window for this instead of staying in the tray. Insights leads back to it.
 - An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
   again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next

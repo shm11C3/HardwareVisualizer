@@ -22,6 +22,7 @@ use super::finalize::{
   open_database_with_storage_version, open_database_with_storage_version_under,
   require_no_wal,
 };
+use super::kept::{self, beside};
 use super::publish::publish_without_replacing;
 use super::runtime::{
   NativeCancellation, NativeDatabase, OpenClaim, opens, runtime_work,
@@ -34,9 +35,12 @@ use super::selection::{
 };
 use super::stored_text::datetime;
 use super::upgrade::{
-  NativeSchemaUpgradeError, apply_upgrade, upgrade_selected_native_database,
+  NativeSchemaUpgradeError, NativeSchemaUpgradeOutcome, apply_upgrade, needs_upgrade,
+  upgrade_selected_native_database, upgrade_selected_native_database_after,
 };
-use crate::backup::{BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored};
+use crate::backup::{
+  BackupContents, BackupError, BackupLabel, KeptReason, RecordedPeriod, Restored,
+};
 use crate::database::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
 
 const BACKUP_TABLE: &str = "__hv_backup";
@@ -156,15 +160,21 @@ fn write_label(
 ) -> Result<(), NativeDatabaseError> {
   let settings = serde_json::to_string(&label.settings)
     .map_err(worker("encode the settings of a backup"))?;
+  let panels = label.panels.as_ref().map(ToString::to_string);
   connection
     .execute_batch(&format!(
       "CREATE OR REPLACE TABLE {table} (app_version VARCHAR NOT NULL, \
-       created_at VARCHAR NOT NULL, settings VARCHAR NOT NULL)"
+       created_at VARCHAR NOT NULL, settings VARCHAR NOT NULL, panels VARCHAR)"
     ))
     .and_then(|()| {
       connection.execute(
-        &format!("INSERT INTO {table} VALUES (?, ?, ?)"),
-        params![label.app_version, label.created_at.to_rfc3339(), settings],
+        &format!("INSERT INTO {table} VALUES (?, ?, ?, ?)"),
+        params![
+          label.app_version,
+          label.created_at.to_rfc3339(),
+          settings,
+          panels
+        ],
       )
     })
     .map(|_| ())
@@ -214,15 +224,16 @@ fn read_contents(
 }
 
 fn read_label(connection: &Connection) -> Result<BackupLabel, NativeDatabaseError> {
-  let (app_version, created_at, settings) = connection
+  let (app_version, created_at, settings, panels) = connection
     .query_row(
-      &format!("SELECT app_version, created_at, settings FROM {BACKUP_TABLE}"),
+      &format!("SELECT app_version, created_at, settings, panels FROM {BACKUP_TABLE}"),
       [],
       |row| {
         Ok((
           row.get(0)?,
           row.get::<_, String>(1)?,
           row.get::<_, String>(2)?,
+          row.get::<_, Option<String>>(3)?,
         ))
       },
     )
@@ -232,6 +243,10 @@ fn read_label(connection: &Connection) -> Result<BackupLabel, NativeDatabaseErro
     created_at: datetime(BACKUP_TABLE, "created_at", &created_at)?,
     settings: serde_json::from_str(&settings)
       .map_err(worker("decode the settings of a backup"))?,
+    panels: panels
+      .map(|panels| serde_json::from_str(&panels))
+      .transpose()
+      .map_err(worker("decode the panels of a backup"))?,
   })
 }
 
@@ -270,6 +285,109 @@ fn recorded(
       })
     })
     .transpose()
+}
+
+pub(crate) fn upgrade_with_backup(
+  paths: &AuthorityPaths,
+  label: &BackupLabel,
+) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  let live = &paths.native_database;
+  let mut kept = None;
+  let upgraded =
+    upgrade_selected_native_database_after(paths, get_native_schema(), |claim| {
+      match keep_before_upgrade(claim, live, label) {
+        Ok(backup) => kept = Some(backup),
+        // Without room for a copy, the user would otherwise be left without a history.
+        Err(error) => log_warn!(
+          "upgrading the history without a backup of it",
+          "native_database::backup::upgrade_with_backup",
+          Some(error.to_string())
+        ),
+      }
+    });
+  let Some(kept) = kept else {
+    return upgraded;
+  };
+  let warn = |removed: io::Result<()>| {
+    if let Err(error) = removed {
+      log_warn!(
+        "could not remove a backup that is no longer needed",
+        "native_database::backup::upgrade_with_backup",
+        Some(error.to_string())
+      );
+    }
+  };
+  let Err(error) = upgraded else {
+    warn(remove_others(live, &kept));
+    return upgraded;
+  };
+  if !needs_upgrade(paths, &get_native_schema()) {
+    // The failure came after the commit, or the version is unknown.
+    return Err(error);
+  }
+  // The history is as it was. The older backup may be the one that is not damaged.
+  warn(fs::remove_file(&kept));
+  // The new one may have taken the room that the upgrade needed, and then every start
+  // would fail in the same way.
+  log_warn!(
+    "upgrading the history again without a backup of it",
+    "native_database::backup::upgrade_with_backup",
+    Some(error.to_string())
+  );
+  upgrade_selected_native_database(paths, get_native_schema())
+}
+
+fn keep_before_upgrade(
+  claim: &OpenClaim,
+  live: &Path,
+  label: &BackupLabel,
+) -> Result<PathBuf, NativeDatabaseError> {
+  // The next owner to open the database clears it, also after an interruption.
+  let folder = runtime_work(live)?;
+  let open = |claim: &OpenClaim, path: &Path| {
+    open_database_with_storage_version_under(
+      claim,
+      path,
+      AccessMode::ReadWrite,
+      folder.path(),
+    )
+  };
+  // What a crash left in the log has to be in the file that is copied.
+  open(claim, live)?
+    .execute_batch("CHECKPOINT")
+    .map_err(|error| NativeDatabaseError::duckdb("checkpoint before a copy", error))?;
+  require_no_wal(live)?;
+
+  let copy = folder.path().join("backup.duckdb");
+  fs::copy(live, &copy).map_err(worker("copy the database before an upgrade"))?;
+  {
+    let connection = open(&OpenClaim::acquire(&copy)?, &copy)?;
+    write_label(&connection, BACKUP_TABLE, label)?;
+    connection.execute_batch("CHECKPOINT").map_err(|error| {
+      NativeDatabaseError::duckdb("checkpoint the copy before an upgrade", error)
+    })?;
+  }
+  require_no_wal(&copy)?;
+  sync_file(&copy)?;
+  let kept = beside(live, KeptReason::Upgrade, label.created_at)?;
+  publish_without_replacing(&copy, &kept)
+    .map_err(worker("name the backup before an upgrade"))?;
+  // Or a power loss could undo the name after the upgrade is written.
+  if let Some(folder) = kept.parent() {
+    sync_directory(folder)?;
+  }
+  Ok(kept)
+}
+
+/// Only the newest backup from before an upgrade stays. One that cannot be removed
+/// is found again after the next upgrade.
+fn remove_others(live: &Path, newest: &Path) -> io::Result<()> {
+  for kept in kept::list(live)? {
+    if kept.reason == KeptReason::Upgrade && kept.path != newest {
+      fs::remove_file(&kept.path)?;
+    }
+  }
+  Ok(())
 }
 
 /// Read where the live database came from, for [`stage`].
@@ -440,7 +558,7 @@ pub(crate) fn exchange(
   require_no_wal(live)?;
   sync_file(live)?;
 
-  let previous = beside(live, "before-restore", label.created_at, ".duckdb")?;
+  let previous = beside(live, KeptReason::Restore, label.created_at)?;
   publish_without_replacing(live, &previous)
     .map_err(worker("keep the replaced database"))?;
   if let Err(error) = fs::rename(&staged.path, live) {
@@ -561,7 +679,7 @@ impl Aside {
       if let Err(stuck) = fs::rename(to, from) {
         return BackupError::HistorySplit {
           folder: self.folder,
-          reason: format!("{error}; {stuck}"),
+          reason: format!("{}; {stuck}", cause(&error)),
         };
       }
       if let Err(error) = self.sync() {
@@ -578,11 +696,20 @@ impl Aside {
   }
 }
 
+/// What went wrong, without the words of [`BackupError`] about a backup file: the one
+/// that could not be moved is the history.
+fn cause(error: &BackupError) -> String {
+  match error {
+    BackupError::File(error) => error.to_string(),
+    error => error.to_string(),
+  }
+}
+
 fn move_aside(paths: &AuthorityPaths, at: DateTime<Utc>) -> Result<Aside, BackupError> {
   let live = &paths.native_database;
   let _claim = claim_if_present(live).map_err(|_| BackupError::HistoryUsable)?;
 
-  let folder = beside(live, "unopened", at, "").map_err(BackupError::Unreadable)?;
+  let folder = beside(live, KeptReason::Unopened, at).map_err(BackupError::Unreadable)?;
   fs::create_dir(&folder)?;
   let mut aside = Aside {
     folder,
@@ -660,24 +787,6 @@ pub(crate) fn restore_unopenable(
   })
 }
 
-/// `<name of live>-<what>-<time><extension>` in the folder of `live`.
-fn beside(
-  live: &Path,
-  what: &str,
-  at: DateTime<Utc>,
-  extension: &str,
-) -> Result<PathBuf, NativeDatabaseError> {
-  let mut name = live
-    .file_stem()
-    .ok_or_else(|| NativeDatabaseError::Unavailable {
-      path: live.to_owned(),
-    })?
-    .to_owned();
-  let time = at.format("%Y%m%dT%H%M%S%3fZ");
-  name.push(format!("-{what}-{time}{extension}"));
-  Ok(live.with_file_name(name))
-}
-
 fn worker<E: std::fmt::Display>(
   context: &'static str,
 ) -> impl FnOnce(E) -> NativeDatabaseError {
@@ -705,9 +814,10 @@ mod tests {
     }
     fs::remove_file(folder.join("native")).unwrap();
 
-    let error = aside.undo(BackupError::HistoryUsable);
+    let error = aside.undo(io::Error::other("in use").into());
     assert!(
-      matches!(&error, BackupError::HistorySplit { folder: at, .. } if *at == folder),
+      matches!(&error, BackupError::HistorySplit { folder: at, reason }
+        if *at == folder && reason.starts_with("in use; ")),
       "{error:?}"
     );
     assert!(data.path().join("marker").exists());

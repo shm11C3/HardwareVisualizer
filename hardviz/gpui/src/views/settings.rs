@@ -3,7 +3,9 @@
 pub mod about;
 mod analytics;
 mod background;
+mod backups;
 mod graphs;
+mod kept_histories;
 mod license;
 mod old_copy;
 mod percent_slider;
@@ -29,7 +31,9 @@ use gpui_component::{
 pub use sensors::{Guide, guide_button};
 
 use background::BackgroundSettings;
+use backups::BackupSettings;
 use graphs::GraphSettings;
+use kept_histories::KeptHistories;
 use license::LicensePage;
 use old_copy::OldCopySetting;
 use percent_slider::percent;
@@ -78,6 +82,8 @@ pub struct SettingsView {
   offers_elevation: bool,
   /// Core listens for it on Windows only.
   room_sensor: Option<Entity<RoomSensor>>,
+  backups: Entity<BackupSettings>,
+  kept_histories: Entity<KeptHistories>,
   old_copy: Entity<OldCopySetting>,
   sensors: Entity<SensorSettings>,
   background: Entity<BackgroundSettings>,
@@ -87,6 +93,7 @@ pub struct SettingsView {
   page: Option<AnyView>,
   scroll: ScrollHandle,
   /// On a section when something outside this screen leads there.
+  history_focus: FocusHandle,
   sensors_focus: FocusHandle,
   about_focus: FocusHandle,
   /// Its place, until the next drawing, which knows where it is.
@@ -96,7 +103,9 @@ pub struct SettingsView {
   is_visible: bool,
 }
 
-/// Below the title, General, Appearance and History.
+/// Below the title, General and Appearance.
+const HISTORY_PLACE: usize = 3;
+/// Below those and History.
 const SENSORS_PLACE: usize = 4;
 /// Below those, Sensors and Privacy.
 const ABOUT_PLACE: usize = 6;
@@ -123,6 +132,7 @@ impl SettingsView {
       view.show_report(cx)
     })
     .detach();
+    let backups = BackupSettings::shared(cx);
     let mut view = Self {
       retention: cx.new(|cx| Retention::new(Kept::History, window, cx)),
       storage_health_retention: cx
@@ -135,6 +145,8 @@ impl SettingsView {
       #[cfg(windows)]
       offers_elevation: Settings::get(cx).values().elevated_startup_mode,
       room_sensor: cfg!(windows).then(|| cx.new(RoomSensor::new)),
+      kept_histories: cx.new(|cx| KeptHistories::new(backups.clone(), cx)),
+      backups,
       old_copy: cx.new(|_| OldCopySetting::new()),
       sensors,
       background: cx.new(BackgroundSettings::new),
@@ -142,6 +154,7 @@ impl SettingsView {
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
       page: None,
       scroll: ScrollHandle::new(),
+      history_focus: cx.focus_handle(),
       sensors_focus: cx.focus_handle(),
       about_focus: cx.focus_handle(),
       scrolls_to: None,
@@ -176,6 +189,11 @@ impl SettingsView {
   /// shown. A window that was hidden comes back as it was.
   pub fn leave(&mut self) {
     self.page = None;
+  }
+
+  /// Goes to where backups are restored.
+  pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.go_to(HISTORY_PLACE, &self.history_focus.clone(), window, cx);
   }
 
   /// Goes to where the sensor service and PawnIO are set up.
@@ -705,6 +723,11 @@ impl Render for SettingsView {
       )
       .child(
         section(Text::History, cx)
+          .id("history-settings")
+          .debug_selector(|| "history-settings".to_owned())
+          .role(Role::Group)
+          .aria_label(t(cx, Text::History))
+          .track_focus(&self.history_focus)
           .child(row(
             Text::RecordHistory,
             Some(Text::RecordHistoryHint),
@@ -713,6 +736,8 @@ impl Render for SettingsView {
           ))
           .child(self.retention.clone())
           .child(self.storage_health_retention.clone())
+          .child(self.backups.clone())
+          .child(self.kept_histories.clone())
           .child(self.old_copy.clone()),
       )
       .child(

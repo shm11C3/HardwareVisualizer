@@ -12,7 +12,7 @@ mod old_copy;
 mod sensors;
 
 pub use analytics::Analytics;
-pub use database::{HistoryProblem, SetAside, is_unconverted};
+pub use database::{HistoryProblem, RestoreEnd, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
@@ -20,10 +20,11 @@ pub use sensors::{Sensors, SetupEnd};
 
 use std::{
   collections::HashMap,
-  path::Path,
+  path::{Path, PathBuf},
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc,
   },
 };
 
@@ -43,11 +44,13 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
   hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
+  period_temperature::PeriodTemperatures,
   process_usage::{AppProcessUsage, AppUsage},
   workload_period::WorkloadPeriods,
 };
@@ -67,6 +70,14 @@ use crate::{
   storage_history::StorageHistory,
   volume_capacity::VolumeCapacity,
 };
+
+/// Why a file cannot be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusableBackup {
+  /// This version of the app made it.
+  Newer(String),
+  Unreadable,
+}
 
 /// A read running on the runtime.
 pub struct Fetch<T> {
@@ -182,6 +193,8 @@ pub struct Cooling {
   pub covariates: CoolingCovariateComparison,
   /// What each of the changes did.
   pub comparisons: Vec<HardwareChangeComparison>,
+  /// How hot the CPU normally is with each configuration.
+  pub temperatures: PeriodTemperatures,
   pub changes: HardwareChanges,
 }
 
@@ -253,6 +266,9 @@ pub struct Backend {
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
+  /// What the next read of the history waits for, for tests of a late answer.
+  #[cfg(test)]
+  pub history_gate: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 #[derive(Clone)]
@@ -285,20 +301,24 @@ impl Backend {
       analytics: Analytics::demo(),
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
 
-  /// Start reading this machine and recording into `directory`.
+  /// Start reading this machine and recording into `directory`. `label` is for the
+  /// backup that is kept when the history has to be upgraded first.
   pub fn machine(
     runtime: Handle,
     directory: &Path,
     settings: &mut Settings,
+    label: BackupLabel,
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
     let machine =
-      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings);
+      machine::Machine::start(runtime.clone(), bus.clone(), directory, settings, label);
     let analytics = Analytics::start(
       settings.file(),
       settings.values(),
@@ -313,6 +333,8 @@ impl Backend {
       analytics,
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
@@ -390,6 +412,66 @@ impl Backend {
     edit: Edit,
   ) -> Fetch<Result<(), HardwareChangeRejection>> {
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
+  }
+
+  /// Writes the history and `label` to `destination`, while recording continues.
+  pub fn back_up(&self, label: BackupLabel, destination: PathBuf) -> Fetch<()> {
+    fetch!(self, |machine| machine.back_up(label, destination), {
+      let _ = (label, destination);
+    })
+  }
+
+  pub fn read_backup(
+    &self,
+    backup: PathBuf,
+  ) -> Fetch<Result<BackupContents, UnusableBackup>> {
+    fetch!(self, |machine| machine.read_backup(backup), {
+      let _ = backup;
+      Ok(demo::backup_contents())
+    })
+  }
+
+  /// Replaces the history, also one that could not be opened, so only after the user
+  /// agreed. `current` labels the history that is kept, if it can be labelled.
+  /// `restored` also gets the label of the backup, for a caller that cannot await.
+  pub fn restore_backup(
+    &self,
+    backup: PathBuf,
+    current: BackupLabel,
+    restored: mpsc::Sender<BackupLabel>,
+  ) -> Fetch<RestoreEnd> {
+    let machine = match &self.source {
+      Source::Machine(machine) => Some(machine.restore_backup(backup, current.clone())),
+      Source::Demo(_) => None,
+    };
+    Fetch::new(self.runtime.spawn(async move {
+      let end = match machine {
+        Some(restoring) => restoring.await?,
+        None => RestoreEnd::Restored(current),
+      };
+      if let RestoreEnd::Restored(label) = &end {
+        let _ = restored.send(label.clone());
+      }
+      Ok(end)
+    }))
+  }
+
+  /// What a restore or an update replaced, the newest one first.
+  pub fn kept_histories(&self) -> Fetch<Vec<KeptHistory>> {
+    fetch!(
+      self,
+      |machine| machine.kept_histories(),
+      demo::kept_histories()
+    )
+  }
+
+  /// Deletes it for good, so only after the user agreed.
+  pub fn remove_kept_history(&self, path: PathBuf) -> Fetch<()> {
+    fetch!(
+      self,
+      |machine| machine.remove_kept_history(path),
+      drop(path)
+    )
   }
 
   /// The database that 1.x set aside when it converted the history.
@@ -535,11 +617,15 @@ impl Backend {
   }
 
   pub fn history(&self, range: Range, gpu: Option<String>) -> Fetch<History> {
-    fetch!(
-      self,
-      |machine| machine.history(range, gpu),
+    #[cfg(test)]
+    let gate = self.history_gate.lock().unwrap().take();
+    fetch!(self, |machine| machine.history(range, gpu), {
+      #[cfg(test)]
+      if let Some(gate) = gate {
+        let _ = gate.await;
+      }
       demo::history(range, gpu.as_deref())
-    )
+    })
     .stop_when_dropped()
   }
 

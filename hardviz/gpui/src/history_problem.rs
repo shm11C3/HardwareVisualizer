@@ -1,7 +1,7 @@
 //! What the user can do when the history could not be opened. The app works without
 //! it, but nothing is recorded.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{
   AnyElement, App, ClipboardItem, Global, IntoElement, ParentElement, Styled, Window,
@@ -22,6 +22,7 @@ use crate::{
   theme::Palette,
   ui::{label::label, parts::placeholder},
   view_state::ViewState,
+  views::shell::ShowHistorySettings,
 };
 
 const DOWNLOAD: &str = "https://hardviz.com/#download";
@@ -52,7 +53,7 @@ enum Step {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Split {
-  folder: std::path::PathBuf,
+  folder: PathBuf,
   reason: String,
 }
 
@@ -193,6 +194,15 @@ fn choices(
           window.close_dialog(cx);
           go_on(window, cx);
         }),
+      Button::new("go-to-backups")
+        .outline()
+        .label(t(cx, Text::RestoreInstead))
+        .on_click(|_, window, cx| {
+          window.close_dialog(cx);
+          cx.default_global::<State>().is_open = false;
+          // The other notices wait for the next window, as they would cover Settings.
+          cx.defer(|cx| main_window::show_with(ShowHistorySettings, cx));
+        }),
       Button::new("start-empty")
         .outline()
         .label(t(cx, Text::StartEmpty))
@@ -321,15 +331,22 @@ fn set_aside(_: &gpui::ClickEvent, _: &mut Window, cx: &mut App) {
 fn after(moved: Result<SetAside, String>) -> Option<Step> {
   match moved {
     Ok(SetAside::Moved | SetAside::NotNeeded) => None,
-    Ok(SetAside::Split { folder, reason }) => {
-      tracing::error!(folder = %folder.display(), %reason, "a part of the history is left");
-      Some(Step::Split(Split { folder, reason }))
-    }
+    Ok(SetAside::Split { folder, reason }) => Some(split(folder, reason)),
     Err(error) => {
       tracing::error!(%error, "the history was not set aside");
       Some(Step::Failed(error))
     }
   }
+}
+
+fn split(folder: PathBuf, reason: String) -> Step {
+  tracing::error!(folder = %folder.display(), %reason, "a part of the history is left");
+  Step::Split(Split { folder, reason })
+}
+
+/// A restore in Settings has moved only a part of the history.
+pub fn tell_split(folder: PathBuf, reason: String, cx: &mut App) {
+  tell(split(folder, reason), cx);
 }
 
 fn finish(moved: Result<SetAside, String>, cx: &mut App) {
@@ -339,6 +356,11 @@ fn finish(moved: Result<SetAside, String>, cx: &mut App) {
     main_window::restart_app(cx);
     return;
   };
+  tell(step, cx);
+}
+
+/// Shows it wherever the user is.
+fn tell(step: Step, cx: &mut App) {
   go_to(step, cx);
   let was_open = std::mem::replace(&mut cx.default_global::<State>().is_open, true);
   let is_seen = main_window::update(cx, |window, cx| {
@@ -483,6 +505,18 @@ mod tests {
     assert!(restart.try_recv().unwrap().is_none());
     app.activate("Button", START_EMPTY_NOW);
     assert!(restart.try_recv().unwrap().is_some());
+  }
+
+  #[gpui::test]
+  fn a_half_move_of_a_restore_is_told_over_settings(cx: &mut TestAppContext) {
+    let mut app = open(false, cx);
+    app.activate("Button", "Restore a backup…");
+    TestAppContext::update(&app.window, |cx| {
+      tell_split("aside".into(), "locked".to_owned(), cx);
+    });
+    app.settle();
+    app.get("Button", "Open the folder");
+    assert_eq!(app.find("Button", "Try again"), None);
   }
 
   #[gpui::test]
