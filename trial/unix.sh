@@ -17,7 +17,7 @@ wait_for() { # <seconds> <command>...
   return 1
 }
 root() { if [[ $(id -u) == 0 ]]; then "$@"; else sudo "$@"; fi; }
-python=python3
+python=${PYTHON:-python3}
 bundle=/Applications/HardwareVisualizer.app
 case $kind in
 app)
@@ -61,7 +61,8 @@ node trial/serve.mjs release result/requests.txt &
 server=$!
 if [[ $kind != app ]]; then
   Xvfb :77 -screen 0 1400x950x24 >/dev/null 2>&1 &
-  eval "$(dbus-launch --sh-syntax)"
+  DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
+  export DBUS_SESSION_BUS_ADDRESS
 fi
 sleep 2
 

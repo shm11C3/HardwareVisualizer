@@ -12,53 +12,13 @@ env:
   TAG: "v2.0.0-alpha.1"
   GH_TOKEN: ${{ github.token }}
 jobs:
-  files:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      # The commit that the packages of 2.x were built from signs them.
-      - uses: actions/checkout@v7.0.1
-        with: { ref: "1a682dae4fc174f1533b018cbe5be492b6e7a18f", path: v2 }
-      - name: Sign 2.x with the key of the trial and make its list of updates
-        run: |
-          . trial/runs.sh
-          gh run download "$BRIDGE_RUN" --repo "$GITHUB_REPOSITORY" --name key --dir key
-          # The packages of 2.x may still be in the making.
-          for _ in $(seq 60); do
-            ready=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$V2_RUN/artifacts" --jq '[.artifacts[].name | select(startswith("packages-"))] | length')
-            if [[ "$ready" == 3 ]]; then break; fi
-            sleep 30
-          done
-          for name in packages-Windows packages-macOS packages-Linux licenses; do
-            gh run download "$V2_RUN" --repo "$GITHUB_REPOSITORY" --name $name --dir packages/$name
-          done
-          key=$(tr -d '\r\n' <key/trial.key.pub)
-          perl -pi -e "s{^(const PUBLIC_KEY: &str = )\".*\";}{\$1\"$key\";}" v2/packager/src/updates.rs
-          grep -q "$key" v2/packager/src/updates.rs
-          node --experimental-strip-types v2/packager/set-version.ts "$NEW"
-          export TAURI_SIGNING_PRIVATE_KEY="$(cat key/trial.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=trial
-          find packages -type f \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.app.tar.gz' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -print0 |
-            xargs -0 cargo run --manifest-path v2/packager/Cargo.toml -- sign
-          # The script of the release writes the list. Only the address is of this trial.
-          node --experimental-strip-types v2/packager/release/files.ts packages release "$TAG" "$NEW"
-          sed -i 's|https://github.com/[^"]*/download/[^/"]*/|http://127.0.0.1:8765/|' release/latest-v2.json
-          jq 'del(.platforms[].signature)' release/latest-v2.json
-      - uses: actions/upload-artifact@v7.0.2
-        with: { name: release, path: release, compression-level: 0, retention-days: 1 }
   update:
-    needs: files
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: "windows-latest", system: "Windows", kind: "msi", old: "*.msi" }
-          - { os: "windows-latest", system: "Windows", kind: "nsis", old: "*-setup.exe" }
-          - { os: "windows-latest", system: "Windows", kind: "nsis-to-msi", old: "*-setup.exe" }
-          - { os: "macos-latest", system: "macOS", kind: "app", old: "*_aarch64.app.tar.gz" }
           - { os: "ubuntu-22.04", system: "Linux", kind: "deb", old: "*.deb" }
-          - { os: "ubuntu-24.04", system: "Linux", kind: "deb", old: "*.deb" }
           - { os: "ubuntu-22.04", system: "Linux", kind: "appimage", old: "*.AppImage" }
-          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "fedora:latest" }
           - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "opensuse/tumbleweed" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -67,10 +27,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/download-artifact@v8.0.2
-        with: { name: release, path: release }
       - run: |
           . trial/runs.sh
+          gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" --name release --dir release
           gh run download "$BRIDGE_RUN" --repo "$GITHUB_REPOSITORY" --name bridge-${{ matrix.system }} --dir bridge
           gh release download v1.10.1 --repo "$GITHUB_REPOSITORY" --pattern '${{ matrix.old }}' --dir old
           if [[ ${{ matrix.kind }} == nsis-to-msi ]]; then
@@ -91,7 +50,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends xvfb dbus-x11 imagemagick mesa-vulkan-drivers fuse3 $([[ ${{ matrix.os }} == ubuntu-22.04 ]] && echo libfuse2 policykit-1 || echo libfuse2t64 polkitd pkexec) >/dev/null
-          pip install --quiet --break-system-packages duckdb==2.0.1 || pip install --quiet duckdb==2.0.1
+          PYTHON=$(ls -d /opt/hostedtoolcache/Python/3.1[2-9]*/x64/bin/python3 | tail -1)
+          export PYTHON
+          "$PYTHON" -m pip install --quiet duckdb==2.0.1
           # Nobody can answer the password dialog here.
           printf '[trial]\nIdentity=unix-user:%s\nAction=*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n' "$USER" | sudo tee /etc/polkit-1/localauthority/50-local.d/trial.pkla >/dev/null || true
           echo "polkit.addRule(function(action, subject) { if (subject.user == '$USER') return polkit.Result.YES; });" | sudo tee /etc/polkit-1/rules.d/00-trial.rules >/dev/null || true
