@@ -16,7 +16,7 @@ use gpui_component::{
 use super::{position, row};
 use crate::{
   appearance::theme::{Palette, opaque},
-  settings::{GraphColors, LineStyle, Load, Settings},
+  saved::settings::{GraphColors, LineStyle, Load, Settings},
   text::i18n::{Text, t},
   ui::{
     chart::{Axis, Chart, Series},

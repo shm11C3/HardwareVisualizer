@@ -48,8 +48,11 @@ use crate::{
   appearance::{burn_in::Strength, theme::Palette},
   autostart,
   backend::Backend,
-  live::{Inventory, Live},
-  settings::{Settings, TemperatureUnit, ThemeChoice, Values, shows_screen_titles},
+  monitoring::live::{Inventory, Live},
+  saved::{
+    settings::{Settings, TemperatureUnit, ThemeChoice, Values, shows_screen_titles},
+    view_state::ViewState,
+  },
   text::i18n::{Language, Text, message, t},
   tray::{
     self,
@@ -61,7 +64,6 @@ use crate::{
     panel::Dragged,
     parts::{choice_menu, failure_note, note, screen_title, segmented},
   },
-  view_state::ViewState,
 };
 
 pub struct SettingsView {

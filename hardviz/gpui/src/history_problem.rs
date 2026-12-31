@@ -19,9 +19,9 @@ use crate::{
   appearance::theme::Palette,
   backend::{Backend, HistoryProblem, SetAside},
   consent, main_window,
+  saved::view_state::ViewState,
   text::i18n::{Text, t},
   ui::{label::label, parts::placeholder},
-  view_state::ViewState,
   views::shell::ShowHistorySettings,
 };
 
@@ -390,7 +390,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    settings::Settings,
+    saved::settings::Settings,
     tray,
     views::tests::{Interface, launch},
   };

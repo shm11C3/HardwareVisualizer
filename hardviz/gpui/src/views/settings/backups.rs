@@ -18,9 +18,11 @@ use super::row;
 use crate::{
   appearance::theme::Palette,
   backend::{Backend, UnusableBackup},
-  backup::{self, RestoreFailure},
   history_problem,
-  settings::Settings,
+  saved::{
+    backup::{self, RestoreFailure},
+    settings::Settings,
+  },
   text::{
     format,
     i18n::{Text, language, message, t},
@@ -341,7 +343,7 @@ mod tests {
   use serde_json::json;
 
   use super::*;
-  use crate::{backend::HistoryProblem, view_state::ViewState};
+  use crate::{backend::HistoryProblem, saved::view_state::ViewState};
 
   #[gpui::test]
   fn a_restore_warns_of_the_records_that_the_retention_deletes(cx: &mut TestAppContext) {

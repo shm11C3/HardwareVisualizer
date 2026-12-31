@@ -16,7 +16,7 @@ use hardviz_core::models::{
 use super::{ROW_WIDTH, rows};
 use crate::{
   appearance::theme::Palette,
-  settings::{Settings, TemperatureUnit},
+  saved::settings::{Settings, TemperatureUnit},
   text::{
     format,
     i18n::{Text, t},

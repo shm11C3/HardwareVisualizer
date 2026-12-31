@@ -16,10 +16,12 @@ use image::{Frame, RgbaImage};
 
 use super::activity::clock_span;
 use crate::{
-  activity::{Day, Driver, Hours, Rule},
   appearance::theme::Palette,
-  history::{Band, History},
-  settings::Load,
+  insights::{
+    activity::{Day, Driver, Hours, Rule},
+    history::{Band, History},
+  },
+  saved::settings::Load,
   text::i18n::{Text, language, t},
   ui::{
     chart::{Axis, Chart, Series},
@@ -242,7 +244,9 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{appearance::theme::color, settings::Settings, views::tests::Interface};
+  use crate::{
+    appearance::theme::color, saved::settings::Settings, views::tests::Interface,
+  };
 
   #[gpui::test]
   fn a_chosen_line_color_marks_what_kept_that_part_busy(cx: &mut TestAppContext) {

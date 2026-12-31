@@ -2,7 +2,7 @@
 
 use gpui::App;
 
-use crate::{settings::TemperatureUnit, text::i18n::message};
+use crate::{saved::settings::TemperatureUnit, text::i18n::message};
 
 /// Shown where a reading does not exist. A missing reading is never `0`.
 pub const MISSING: &str = "—";
@@ -157,7 +157,9 @@ pub fn short_gpu_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{history::Period, settings::Settings, text::i18n::Language};
+  use crate::{
+    insights::history::Period, saved::settings::Settings, text::i18n::Language,
+  };
 
   #[test]
   fn a_missing_reading_is_not_zero() {

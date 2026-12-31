@@ -21,7 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   appearance::theme::Palette,
-  settings::Settings,
+  saved::{
+    settings::Settings,
+    view_state::{self, ViewState},
+  },
   text::{
     format,
     i18n::{Language, Text, message, t},
@@ -31,7 +34,6 @@ use crate::{
     label::named,
     parts::{expander, numeric, placeholder, reading_cell, sorted_header},
   },
-  view_state::{self, ViewState},
 };
 
 const ROW_HEIGHT: f32 = 32.;

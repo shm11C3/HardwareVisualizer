@@ -13,7 +13,7 @@ use super::{CoolingView, comparison::load_name, dates, establishing};
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::Cooling,
-  settings::{Settings, TemperatureUnit},
+  saved::settings::{Settings, TemperatureUnit},
   text::{
     format,
     i18n::{Text, message, t},

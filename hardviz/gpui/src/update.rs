@@ -30,9 +30,9 @@ use crate::{
   appearance::theme::Palette,
   backend::Backend,
   main_window,
+  saved::view_state::ViewState,
   text::i18n::{Text, message, t},
   ui::{label::label, parts::announced_note},
-  view_state::ViewState,
 };
 
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);

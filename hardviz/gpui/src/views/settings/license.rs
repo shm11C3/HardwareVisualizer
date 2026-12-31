@@ -15,8 +15,8 @@ use gpui_component::{
 
 use super::page_title;
 use crate::{
-  folders,
-  live::Loadable,
+  monitoring::live::Loadable,
+  saved::folders,
   text::i18n::{Text, t},
   ui::{
     label::label,

@@ -27,7 +27,7 @@ use super::{
 use crate::{
   appearance::theme::Palette,
   backend::Cooling,
-  settings::{Settings, TemperatureUnit},
+  saved::settings::{Settings, TemperatureUnit},
   text::{
     format,
     i18n::{Text, message, t},

@@ -36,11 +36,11 @@ use tokio::{
 
 use crate::{
   backend::{Backend, SharedBackend},
-  live::Live,
-  main_window, placement,
-  settings::Settings,
+  main_window,
+  monitoring::live::Live,
+  placement,
+  saved::{settings::Settings, view_state::ViewState},
   text::i18n::Language,
-  view_state::ViewState,
 };
 
 /// More steps than any screen has controls.

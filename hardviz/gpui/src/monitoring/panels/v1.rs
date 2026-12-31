@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Known, Panel};
-use crate::{document::or_default, views::sensors::Group};
+use crate::{saved::document::or_default, views::sensors::Group};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

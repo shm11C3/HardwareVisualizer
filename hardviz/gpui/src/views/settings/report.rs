@@ -13,8 +13,10 @@ use gpui_component::{
 use super::page_title;
 use crate::{
   backend::Backend,
-  live::{Inventory, Live},
-  report,
+  monitoring::{
+    live::{Inventory, Live},
+    report,
+  },
   text::i18n::{Text, t},
   ui::{
     label::label,

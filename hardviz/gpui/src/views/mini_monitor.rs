@@ -15,9 +15,9 @@ use hardviz_core::models::MetricsSnapshot;
 use super::performance::{bar, gpu_choice, span};
 use crate::{
   appearance::theme::Palette,
-  live::Live,
   main_window,
-  settings::{Load, Settings},
+  monitoring::live::Live,
+  saved::settings::{Load, Settings},
   text::{
     format,
     i18n::{Text, t},

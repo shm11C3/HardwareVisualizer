@@ -13,10 +13,12 @@ use crate::{
     burn_in::Strength,
     transparency::{GlassBlur, WindowOpacity},
   },
-  document::{self, or_default},
+  saved::{
+    document::{self, or_default},
+    view_state::ViewState,
+  },
   text::i18n::{Language, Text},
   tray::widget::WidgetSettings,
-  view_state::ViewState,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

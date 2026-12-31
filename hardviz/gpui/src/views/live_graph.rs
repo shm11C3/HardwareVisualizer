@@ -7,9 +7,8 @@ use gpui::{
 
 use crate::{
   appearance::theme::{Palette, color, metric},
-  live::Live,
-  panels::Panel,
-  settings::{Load, PowerPart, Settings, Values},
+  monitoring::{live::Live, panels::Panel},
+  saved::settings::{Load, PowerPart, Settings, Values},
   text::{
     format,
     i18n::{Text, message, t},
@@ -330,8 +329,8 @@ mod tests {
 
   use super::*;
   use crate::{
-    live::tests::{gpu, snapshot},
-    settings::Settings,
+    monitoring::live::tests::{gpu, snapshot},
+    saved::settings::Settings,
     text::i18n::Language,
     views::tests::launch,
   };

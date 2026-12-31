@@ -9,9 +9,11 @@ use hardviz_core::models::SensorSupport;
 use super::performance::{seconds, span};
 use crate::{
   appearance::theme::{Palette, color, metric},
-  live::{KEPT, Live, Ring},
-  panels::Panel,
-  settings::{Load, Settings},
+  monitoring::{
+    live::{KEPT, Live, Ring},
+    panels::Panel,
+  },
+  saved::settings::{Load, Settings},
   text::{
     format,
     i18n::{Text, message, t},

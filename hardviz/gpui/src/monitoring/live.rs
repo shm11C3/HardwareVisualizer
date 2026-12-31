@@ -19,7 +19,7 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{
   backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, Processes, StorageHealth},
-  view_state::ViewState,
+  saved::view_state::ViewState,
 };
 
 /// Samples across a live chart, one per second.

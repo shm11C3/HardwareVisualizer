@@ -33,7 +33,7 @@ use hardviz_persistence::{
 };
 
 use super::{AppHistory, Cooling};
-use crate::{
+use crate::insights::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
   hardware_changes::{Edit, HardwareChanges},
   history::{Band, GpuHistory, History, PowerHistory, Range, Selection},
@@ -682,7 +682,7 @@ pub fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::history::{Period, Read, Selection};
+  use crate::insights::history::{Period, Read, Selection};
   use chrono::{Duration, TimeZone};
   use hardviz_persistence::{
     archive_data::{
@@ -734,7 +734,7 @@ mod tests {
   }
 
   fn label() -> BackupLabel {
-    crate::backup::label(None, &Default::default())
+    crate::saved::backup::label(None, &Default::default())
   }
 
   #[tokio::test]

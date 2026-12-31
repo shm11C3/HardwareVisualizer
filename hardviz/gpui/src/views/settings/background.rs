@@ -18,7 +18,7 @@ use crate::{
     pictures::{self, Failure, Picture, Pictures},
     theme::Palette,
   },
-  settings::{ImageOpacity, Settings},
+  saved::settings::{ImageOpacity, Settings},
   text::i18n::{Text, message, t},
   ui::{
     label::named,

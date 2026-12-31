@@ -57,13 +57,15 @@ use super::{
   old_copy::{self, OldCopy},
 };
 use crate::{
-  cooling_timeline::{CoolingPeriod, Timeline},
-  hardware_changes::Edit,
-  history::{History, Range},
-  report::{DeviceEvidence, Evidence},
-  settings::Settings,
-  storage_history::StorageHistory,
-  volume_capacity::VolumeCapacity,
+  insights::{
+    cooling_timeline::{CoolingPeriod, Timeline},
+    hardware_changes::Edit,
+    history::{History, Range},
+    storage_history::StorageHistory,
+    volume_capacity::VolumeCapacity,
+  },
+  monitoring::report::{DeviceEvidence, Evidence},
+  saved::settings::Settings,
 };
 
 const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(3);

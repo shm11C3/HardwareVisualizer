@@ -21,7 +21,7 @@ use super::{
 use crate::{
   appearance::theme::{CARD_RADIUS, Palette, numeric_font},
   backend::Backend,
-  settings::shows_screen_titles,
+  saved::settings::shows_screen_titles,
   text::i18n::{Text, t},
 };
 

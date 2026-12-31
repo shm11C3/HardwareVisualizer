@@ -11,8 +11,11 @@ use crate::{
   appearance::theme::Palette,
   backend::Backend,
   history_problem,
-  live::Loadable,
-  settings::Settings,
+  insights::volume_capacity::{
+    CapacityPeriod, LastRecorded, Times, Volume, VolumeCapacity,
+  },
+  monitoring::live::Loadable,
+  saved::{settings::Settings, view_state::ViewState},
   text::{
     format,
     i18n::{Language, Text, message, t},
@@ -25,8 +28,6 @@ use crate::{
       card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
     },
   },
-  view_state::ViewState,
-  volume_capacity::{CapacityPeriod, LastRecorded, Times, Volume, VolumeCapacity},
 };
 
 const CHART_HEIGHT: f32 = 210.;

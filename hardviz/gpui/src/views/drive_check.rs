@@ -12,7 +12,7 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color},
   backend::{Backend, StorageCheck, StorageHealth},
-  live::{DrivesFound, Inventory, Loadable},
+  monitoring::live::{DrivesFound, Inventory, Loadable},
   text::i18n::{Text, message, t},
   ui::{
     icon::icon,
@@ -226,7 +226,7 @@ mod tests {
     cx: &mut gpui::TestAppContext,
   ) {
     cx.update(|cx| {
-      cx.set_global(crate::settings::Settings::in_memory());
+      cx.set_global(crate::saved::settings::Settings::in_memory());
       let at = crate::clock::local_now();
       let text = |count| found_text(&DrivesFound { count, at }, cx);
       assert!(text(0).starts_with("Search finished, no drive read ("));

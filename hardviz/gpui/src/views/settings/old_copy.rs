@@ -13,7 +13,7 @@ use gpui_component::{
 use super::row;
 use crate::{
   backend::{Backend, OldCopy},
-  live::Loadable,
+  monitoring::live::Loadable,
   text::{
     format,
     i18n::{Text, language, message, t},
@@ -160,7 +160,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    settings::Settings,
+    saved::settings::Settings,
     views::tests::{launch, settle},
   };
 

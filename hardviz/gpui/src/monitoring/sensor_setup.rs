@@ -12,7 +12,7 @@ use hardviz_product_analytics::{Capability, ProductEvent};
 
 use crate::{
   backend::{Backend, Sensors, SetupEnd},
-  live::Loadable,
+  monitoring::live::Loadable,
 };
 
 #[derive(Default)]

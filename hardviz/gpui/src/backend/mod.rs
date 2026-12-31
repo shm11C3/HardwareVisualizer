@@ -64,17 +64,19 @@ use tokio::{
 };
 
 use crate::{
-  cooling_timeline::{CoolingPeriod, Timeline},
-  hardware_changes::{Edit, HardwareChanges},
-  history::{History, Range},
-  report::Evidence,
-  settings::{Settings, Values},
-  storage_history::StorageHistory,
+  insights::{
+    cooling_timeline::{CoolingPeriod, Timeline},
+    hardware_changes::{Edit, HardwareChanges},
+    history::{History, Range},
+    storage_history::StorageHistory,
+    volume_capacity::VolumeCapacity,
+  },
+  monitoring::report::Evidence,
+  saved::settings::{Settings, Values},
   update::{
     self, Package,
     release::{self, Release},
   },
-  volume_capacity::VolumeCapacity,
 };
 
 /// Why a file cannot be restored.
