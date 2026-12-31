@@ -37,6 +37,7 @@ use hardviz_core::{
   utils::formatter::SizeUnit,
 };
 use hardviz_persistence::{
+  archive_export::ArchiveExportKind,
   backup::{BackupContents, BackupLabel, KeptHistory, KeptReason, RecordedPeriod},
   baseline_period::{BaselinePeriod, PeriodBaseline},
   cooling_band_comparison::{
@@ -115,6 +116,18 @@ pub fn kept_histories() -> Vec<KeptHistory> {
     bytes,
   });
   kept.into()
+}
+
+/// The demo PC has no room sensor.
+pub fn exported_rows(kind: ArchiveExportKind, range: Range) -> u64 {
+  let minutes = (range.end - range.start).num_minutes().unsigned_abs();
+  minutes
+    * match kind {
+      ArchiveExportKind::Hardware => 1,
+      ArchiveExportKind::Gpu | ArchiveExportKind::Fan => 2,
+      ArchiveExportKind::Ambient => 0,
+      ArchiveExportKind::Process => 5,
+    }
 }
 
 const THREADS: usize = 16;

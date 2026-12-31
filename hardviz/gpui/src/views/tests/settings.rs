@@ -4,7 +4,9 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{i18n::Text, settings::ThemeChoice, tray};
+use crate::{
+  backend::HistoryProblem, history_problem, i18n::Text, settings::ThemeChoice, tray,
+};
 
 fn saved(folder: &Path) -> Value {
   serde_json::from_slice(&std::fs::read(folder.join("settings.json")).unwrap()).unwrap()
@@ -263,6 +265,40 @@ fn a_backup_is_restored_after_a_question(cx: &mut TestAppContext) {
   assert!(restart.try_recv().unwrap().is_none());
 
   choose(&mut app);
+  app.activate("Button", "Replace and Restart");
+  assert!(restart.try_recv().unwrap().is_some());
+}
+
+/// It could not be opened, and the way back is a backup.
+#[gpui::test]
+fn a_history_problem_leads_to_the_backups(cx: &mut TestAppContext) {
+  let problem = HistoryProblem {
+    error: "damaged".to_owned(),
+    is_newer: false,
+  };
+  cx.update(|cx| history_problem::start(Some(problem), cx));
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  app.activate("Button", "Restore a backup…");
+  assert_eq!(app.find("Button", "Try again"), None);
+  assert!(app.get("Tab", "Settings").is("selected"));
+  let section = app.focused().unwrap();
+  assert_eq!(
+    (section.role.as_str(), section.name.as_str()),
+    ("Group", "History")
+  );
+  let (section, window) = (
+    app.window.debug_bounds("history-settings").unwrap(),
+    app.window.update(|window, _| window.viewport_size()),
+  );
+  assert!(section.top() >= px(0.) && section.top() < window.height / 2.);
+
+  app.activate("Button", "Restore…");
+  app
+    .window
+    .simulate_path_prompt_response(|_| Some(vec!["chosen.hvbackup".into()]));
+  app.settle();
+  assert!(restart.try_recv().unwrap().is_none());
   app.activate("Button", "Replace and Restart");
   assert!(restart.try_recv().unwrap().is_some());
 }

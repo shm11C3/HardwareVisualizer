@@ -1,9 +1,10 @@
 {
   "historyProblemTitle": "履歴を開けませんでした",
   "historyProblemEffect": "現在の値はいつもどおり表示しますが、記録はしていません。データは削除していません。",
-  "historyMayBeInUse": "他のアプリが履歴のファイルを使っている可能性があります。そのアプリを閉じてから、もう一度試してください。HardwareVisualizer を再起動して試します。それでも開けないときは、空の履歴で始められます。古い履歴は残ります。",
+  "historyMayBeInUse": "他のアプリが履歴のファイルを使っている可能性があります。そのアプリを閉じてから、もう一度試してください。HardwareVisualizer を再起動して試します。それでも開けないときは、バックアップを復元するか、空の履歴で始められます。古い履歴は残ります。",
   "historyIsNewer": "この履歴は、新しいバージョンの HardwareVisualizer で使われています。開くには、最新のバージョンをインストールしてください。",
   "goOnWithoutHistory": "履歴なしで続ける",
+  "restoreInstead": "バックアップを復元…",
   "startEmpty": "空の履歴で始める…",
   "setAsideFailed": "ファイルを移動できませんでした。履歴は元のままです。",
   "startEmptyTitle": "空の履歴で始めますか？",

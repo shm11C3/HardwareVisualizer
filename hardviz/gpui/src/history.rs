@@ -305,7 +305,7 @@ impl Range {
 
   /// The time at a share of the chart's width.
   pub fn time_at(self, share: f32) -> i64 {
-    let last = self.position(self.end.timestamp_millis());
+    let last = self.last_position();
     self.bucket_start(0)
       + (f64::from(share) * (last as i64 * self.bucket_ms) as f64) as i64
   }
@@ -316,6 +316,20 @@ impl Range {
     let first = index(self.start.timestamp_millis());
     let last = index(self.end.timestamp_millis());
     (index(milliseconds).clamp(first, last) - first) as usize
+  }
+
+  /// How far across the chart a position is, from 0 to 1.
+  pub fn share_of(self, position: usize) -> f32 {
+    position as f32 / self.last_position().max(1) as f32
+  }
+
+  /// The chart position nearest to a share of the chart's width.
+  pub fn position_at(self, share: f32) -> usize {
+    (share * self.last_position() as f32).round() as usize
+  }
+
+  fn last_position(self) -> usize {
+    self.position(self.end.timestamp_millis())
   }
 
   /// The period from one bucket to another, both given by their start, or `None`
@@ -518,6 +532,23 @@ mod tests {
     assert_eq!(after.position(pressed), 9);
     // One that has left the chart is drawn at its edge.
     assert_eq!(after.position(before.bucket_start(0)), 0);
+  }
+
+  #[test]
+  fn another_period_has_a_position_at_the_same_place_of_the_chart() {
+    let range = |minutes: i64| {
+      let (start, end) = (at(-minutes), at(0));
+      Selection::Fixed { start, end }.resolve(at(0))
+    };
+    // 61 and 11 buckets of a minute.
+    let (hour, short) = (range(60), range(10));
+    let in_short = |position| short.position_at(hour.share_of(position));
+    assert_eq!([0, 2, 3, 30, 60].map(in_short), [0, 0, 1, 5, 10]);
+    for range in [hour, short, Selection::Latest(Period::Year).resolve(at(0))] {
+      for position in 0..range.buckets().len() {
+        assert_eq!(range.position_at(range.share_of(position)), position);
+      }
+    }
   }
 
   #[test]

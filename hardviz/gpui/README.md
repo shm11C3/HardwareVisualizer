@@ -106,9 +106,10 @@ statistics:
 
 - When the history could not be opened, nothing is recorded, and the app says so (`history_problem.rs`).
   Try again restarts the app. Starting with an empty history asks once more and moves the old files to
-  `hv-database-unopened-<time>` in the data folder. For a history of a newer version it leads to the
-  download page instead of trying again. A start at sign-in opens the window for this instead of staying
-  in the tray. Insights leads back to it.
+  `hv-database-unopened-<time>` in the data folder. Restoring a backup leads to Settings > History, where
+  the backups that the app made itself are listed too; the restore then moves the old files the same way.
+  For a history of a newer version it leads to the download page instead of trying again. A start at
+  sign-in opens the window for this instead of staying in the tray. Insights leads back to it.
 - An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
   again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next

@@ -7,6 +7,7 @@ mod chart_card;
 mod cooling;
 mod day_chart;
 mod drives;
+pub(super) mod export;
 mod hardware_change;
 mod help;
 mod history;

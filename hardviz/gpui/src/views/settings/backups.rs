@@ -18,7 +18,7 @@ use super::row;
 use crate::{
   backend::{Backend, UnusableBackup},
   backup::{self, RestoreFailure},
-  format,
+  format, history_problem,
   i18n::{Text, language, message, t},
   settings::Settings,
   theme::Palette,
@@ -78,7 +78,7 @@ impl BackupSettings {
     // A settings file that cannot be read is never written, so its values would not
     // fit the restored history.
     let has_settings = backend.is_demo() || Settings::get(cx).file().is_some();
-    self.work.is_none() && backend.has_archive() && has_settings
+    self.work.is_none() && has_settings
   }
 
   fn begin(&mut self, work: Work, cx: &mut Context<Self>) {
@@ -198,6 +198,8 @@ impl BackupSettings {
       let failure = match backup::restore(file, cx).await {
         Ok(()) => return,
         Err(RestoreFailure::History) => Text::RestoreFailed,
+        Err(RestoreFailure::HistoryUsable) => Text::RestoreNotNeeded,
+        Err(RestoreFailure::Split) => Text::HistorySplitTitle,
         Err(RestoreFailure::Settings) => Text::RestoredWithoutSettings,
       };
       let _ = view.update(cx, |view, cx| view.fail(failure, cx));
@@ -224,13 +226,18 @@ fn consequences(contents: &BackupContents, now: DateTime<Utc>, cx: &App) -> Stri
     Some(period) => message::restore_recorded(cx, date(period.first), date(period.last)),
     None => t(cx, Text::RestoreEmpty).to_owned(),
   });
-  parts.push(t(cx, Text::RestoreConsequence).to_owned());
-  let days = if made.settings.is_empty() {
-    // The current settings stay.
-    backup::retention(&backup::current_label(cx).settings)
+  let replaced = if history_problem::exists(cx) {
+    Text::RestoreKeepsUnopened
   } else {
-    backup::retention(&made.settings)
+    Text::RestoreKeepsCurrent
   };
+  let (settings, days) = if made.settings.is_empty() {
+    let current = backup::current_label(cx).settings;
+    (Text::RestoreNoSettings, backup::retention(&current))
+  } else {
+    (Text::RestoreSettings, backup::retention(&made.settings))
+  };
+  parts.extend([replaced, settings].map(|text| t(cx, text).to_owned()));
   // The first thing the app does after the restart.
   let deletes_before = days
     .and_then(|days| now.checked_sub_days(Days::new(days.into())))
@@ -336,7 +343,7 @@ mod tests {
   use serde_json::json;
 
   use super::*;
-  use crate::view_state::ViewState;
+  use crate::{backend::HistoryProblem, view_state::ViewState};
 
   #[gpui::test]
   fn a_restore_warns_of_the_records_that_the_retention_deletes(cx: &mut TestAppContext) {
@@ -361,19 +368,35 @@ mod tests {
     cx.update(|cx| {
       cx.set_global(Settings::load(file));
       ViewState::load(None, cx);
-      let warns =
-        |contents| consequences(&contents, now, cx).contains("retention period in this");
+      let warns = |contents| {
+        consequences(&contents, now, cx).contains("further than the retention period")
+      };
       assert!(warns(contents(91, days(90))));
       assert!(!warns(contents(89, days(90))));
       // Without settings in the backup, the 30 days of the current ones go on.
       assert!(warns(contents(31, json!({}))));
       assert!(!warns(contents(29, json!({}))));
+      let says_replaced =
+        |contents| consequences(&contents, now, cx).contains("settings are replaced too");
+      assert!(says_replaced(contents(1, days(90))));
+      assert!(!says_replaced(contents(1, json!({}))));
       let empty = BackupContents {
         recorded: None,
         ..contents(91, days(90))
       };
       let text = consequences(&empty, now, cx);
       assert!(text.contains("no recorded history") && !text.contains("deleted"));
+
+      // Its files cannot be a backup.
+      let kept = "stays in the data folder as a backup";
+      assert!(text.contains(kept));
+      let problem = HistoryProblem {
+        error: String::new(),
+        is_newer: false,
+      };
+      history_problem::start(Some(problem), cx);
+      let text = consequences(&empty, now, cx);
+      assert!(text.contains("hv-database-unopened") && !text.contains(kept));
     });
   }
 }

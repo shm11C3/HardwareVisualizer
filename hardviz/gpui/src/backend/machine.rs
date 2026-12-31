@@ -37,6 +37,7 @@ use hardviz_core::{
 use hardviz_persistence::{
   CoolingRollupController, StorageHealthCheckSink, StorageHealthController,
   archive::ArchiveController,
+  archive_export::ArchiveExportKind,
   backup::{self, BackupContents, BackupError, BackupLabel, KeptHistory},
   cleanup_old_data,
   database::{db, dispatch},
@@ -52,7 +53,7 @@ use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 use super::{
   AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
   StorageCheck, StorageHealth, Unread, UnusableBackup,
-  database::{self, HistoryProblem, SetAside},
+  database::{self, HistoryProblem, RestoreEnd, SetAside},
   old_copy::{self, OldCopy},
 };
 use crate::{
@@ -483,6 +484,19 @@ impl Machine {
     }
   }
 
+  pub fn export_csv(
+    &self,
+    kind: ArchiveExportKind,
+    range: Range,
+    file: PathBuf,
+  ) -> impl Future<Output = Result<u64, String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::export_csv(kind, range, &file).await
+    }
+  }
+
   pub fn storage_history(
     &self,
     days: u32,
@@ -650,14 +664,17 @@ impl Machine {
     &self,
     file: PathBuf,
     current: BackupLabel,
-  ) -> impl Future<Output = Result<BackupLabel, String>> + use<> {
-    let archive = self.require_archive();
+  ) -> impl Future<Output = Result<RestoreEnd, String>> + use<> {
+    let has_archive = self.has_archive();
+    let directory = self.directory.clone();
     async move {
-      archive?;
+      if !has_archive {
+        return database::restore_unopenable(&directory, &file).await;
+      }
       let restored = backup::restore_backup(&file, current).await;
       let restored = database::native(restored.map_err(|e| e.to_string())?)?;
       tracing::info!(previous = %restored.previous.display(), "restored a backup");
-      Ok(restored.contents.label)
+      Ok(RestoreEnd::Restored(restored.contents.label))
     }
   }
 
