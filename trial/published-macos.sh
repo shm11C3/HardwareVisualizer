@@ -46,9 +46,11 @@ if [[ -e new/SHA256SUMS.txt ]]; then
   xattr -w com.apple.quarantine "0081;00000000;Safari;" "$bundle"
   codesign --verify --deep --strict --verbose=2 "$bundle"
   codesign -dv --verbose=2 "$bundle" 2>&1 | grep -E "Authority|TeamIdentifier|flags"
-  spctl --assess --type execute --verbose=4 "$bundle"
-  xcrun stapler validate "$bundle"
-  xattr -d com.apple.quarantine "$bundle"
+  spctl --assess --type execute --verbose=4 "$bundle" 2>&1 | tee result/spctl.txt
+  grep -q "Notarized Developer ID" result/spctl.txt
+  # publish.yml does not wait for the notarization, so nothing is stapled.
+  xcrun stapler validate "$bundle" || true
+  xattr -dr com.apple.quarantine "$bundle"
   tar -xzf new/*.app.tar.gz -C unpacked
   codesign --verify --deep --strict unpacked/*.app
 fi
