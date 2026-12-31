@@ -80,3 +80,4 @@ ls -la "$data"
 cp -R "$HOME/Library/Logs/HardwareVisualizer" result/logs
 if ((failures)); then echo "$failures checks failed"; exit 1; fi
 echo ALL PASSED
+# Checked with the pins in actions.lock.
