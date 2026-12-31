@@ -1,6 +1,6 @@
 import type {
-  CoolingCovariateComparison,
-  CoolingFactorComparison,
+  CoolingCovariateComparison_Serialize as CoolingCovariateComparison,
+  CoolingFactorComparison_Serialize as CoolingFactorComparison,
   CoolingFactorJudgement,
   CoolingLeastSquaresFit,
   TemperatureUnit,

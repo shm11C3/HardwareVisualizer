@@ -328,9 +328,132 @@ fn retire_with(
   );
 }
 
+/// What is left on disk of a retired SQLite source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetiredSqliteCopy {
+  pub size_bytes: u64,
+  /// When SQLite last wrote to it. A rename leaves no date of its own.
+  pub last_modified: Option<std::time::SystemTime>,
+}
+
+/// The retired main file first: it is the one most likely to be refused, and a
+/// refusal there leaves the whole copy intact.
+fn retired_copy_files(source_database: &Path) -> Vec<std::path::PathBuf> {
+  retired_path(source_database).map_or_else(Vec::new, |retired| {
+    let write_ahead_log = sidecar_path(&retired, "-wal");
+    let shared_memory = sidecar_path(&retired, "-shm");
+    vec![retired, write_ahead_log, shared_memory]
+  })
+}
+
+/// Describe the retired copy, or `None` when nothing of it is left. Any one of
+/// its files counts, so an incomplete copy, or one whose removal stopped
+/// halfway, can still be seen and removed.
+pub fn inspect_retired_copy(
+  source_database: &Path,
+) -> std::io::Result<Option<RetiredSqliteCopy>> {
+  let mut copy: Option<RetiredSqliteCopy> = None;
+  for path in retired_copy_files(source_database) {
+    let metadata = match std::fs::metadata(&path) {
+      Ok(metadata) => metadata,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+      Err(error) => return Err(error),
+    };
+    let so_far = copy.get_or_insert(RetiredSqliteCopy {
+      size_bytes: 0,
+      last_modified: None,
+    });
+    so_far.size_bytes += metadata.len();
+    so_far.last_modified = so_far.last_modified.max(metadata.modified().ok());
+  }
+  Ok(copy)
+}
+
+/// Delete the retired copy for good. Only for an explicit user request, after
+/// the caller has confirmed that the native database is selected and works.
+///
+/// The names it deletes all derive from [`retired_path`], so it cannot reach
+/// the selected database. Nothing in the application opens them. On Windows a
+/// file another program has open refuses deletion, which is reported.
+pub fn remove_retired_copy(source_database: &Path) -> std::io::Result<()> {
+  for path in retired_copy_files(source_database) {
+    match std::fs::remove_file(&path) {
+      Ok(()) => {}
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+      Err(error) => {
+        return Err(std::io::Error::new(
+          error.kind(),
+          format!("{}: {error}", path.display()),
+        ));
+      }
+    }
+  }
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn there_is_no_retired_copy_before_retirement() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("hv-database.db");
+    std::fs::write(&source, b"history").unwrap();
+
+    assert_eq!(inspect_retired_copy(&source).unwrap(), None);
+  }
+
+  #[test]
+  fn removing_the_retired_copy_takes_its_companions_and_nothing_else() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("hv-database.db");
+    std::fs::write(&source, b"history").unwrap();
+    std::fs::write(directory.path().join("hv-database.db-wal"), b"wal").unwrap();
+    std::fs::write(directory.path().join("hv-database.db-shm"), b"sh").unwrap();
+    let native = directory.path().join("hv-database.duckdb");
+    std::fs::write(&native, b"native").unwrap();
+    retire_sqlite_source(&source);
+
+    let copy = inspect_retired_copy(&source).unwrap().unwrap();
+    assert_eq!(copy.size_bytes, 12);
+    assert!(copy.last_modified.is_some());
+
+    remove_retired_copy(&source).unwrap();
+
+    assert_eq!(inspect_retired_copy(&source).unwrap(), None);
+    let left = std::fs::read_dir(directory.path())
+      .unwrap()
+      .map(|entry| entry.unwrap().path())
+      .collect::<Vec<_>>();
+    assert_eq!(left, [native]);
+    remove_retired_copy(&source).unwrap();
+  }
+
+  #[test]
+  fn a_leftover_companion_still_counts_as_a_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("hv-database.db");
+    std::fs::write(directory.path().join("hv-database.db.retired-wal"), b"wal").unwrap();
+
+    let copy = inspect_retired_copy(&source).unwrap().unwrap();
+    assert_eq!(copy.size_bytes, 3);
+    remove_retired_copy(&source).unwrap();
+    assert_eq!(inspect_retired_copy(&source).unwrap(), None);
+  }
+
+  #[test]
+  fn a_refused_main_file_leaves_the_whole_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("hv-database.db");
+    // A directory cannot be removed as a file on any platform.
+    std::fs::create_dir(directory.path().join("hv-database.db.retired")).unwrap();
+    let write_ahead_log = directory.path().join("hv-database.db.retired-wal");
+    std::fs::write(&write_ahead_log, b"wal").unwrap();
+
+    assert!(remove_retired_copy(&source).is_err());
+    assert!(write_ahead_log.is_file());
+  }
 
   #[test]
   fn retiring_an_absent_source_is_a_silent_no_op() {
@@ -526,12 +649,9 @@ mod tests {
         .connect_with(options)
         .await
         .unwrap();
-      migrate::run_on_pool(
-        &pool,
-        crate::infrastructure::database::migration::get_migrations(),
-      )
-      .await
-      .unwrap();
+      migrate::run_on_pool(&pool, crate::database::migration::get_migrations())
+        .await
+        .unwrap();
       pool.close().await;
     }
 
@@ -544,22 +664,22 @@ mod tests {
       build_candidate_database(
         &paths.source_database,
         &candidate,
-        crate::infrastructure::database::migration::get_migrations(),
+        crate::database::migration::get_migrations(),
       )
       .await
       .unwrap();
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
       let (_report, verified) = reconcile_native_database(
         &paths.source_database,
         &paths.native_database,
-        crate::infrastructure::database::migration::get_migrations(),
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        crate::database::migration::get_migrations(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();
@@ -570,7 +690,7 @@ mod tests {
     }
 
     fn schema_version() -> u32 {
-      crate::infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION
     }
 
     fn assert_fresh(paths: &AuthorityPaths) {
@@ -607,14 +727,14 @@ mod tests {
       build_candidate_database(
         &paths.source_database,
         &candidate,
-        crate::infrastructure::database::migration::get_migrations(),
+        crate::database::migration::get_migrations(),
       )
       .await
       .unwrap();
       finalize_candidate_database(
         &candidate,
         &paths.native_database,
-        crate::infrastructure::database::native_schema::get_native_schema(),
+        hardviz_persistence::database::native_schema::get_native_schema(),
       )
       .await
       .unwrap();

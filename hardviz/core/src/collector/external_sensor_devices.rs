@@ -18,11 +18,11 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::log_warn;
 use crate::models::{
   ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration, SensorSupport,
 };
+use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::utils::sync::lock_unpoisoned;
 
 /// Minimum interval between collection passes. Calls inside the window

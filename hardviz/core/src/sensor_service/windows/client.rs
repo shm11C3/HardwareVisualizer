@@ -13,8 +13,8 @@ use super::{
 use crate::enums::error::PlatformError;
 use crate::models::{
   AttemptResult, CpuCcdTemperature, CpuCoreTemperature, CpuTemperatureNotAnswered,
-  MotherboardNotAnswered, MotherboardSensorCollection, TemperatureSample,
-  hardware::SuperIoChipIdDiagnostics,
+  MotherboardNotAnswered, MotherboardSensorCollection, SensorAvailability,
+  TemperatureSample, hardware::SuperIoChipIdDiagnostics,
 };
 use crate::sensor_service::protocol::*;
 use crate::utils::sync::lock_unpoisoned;
@@ -87,7 +87,7 @@ pub fn motherboard_result() -> Result<AttemptResult<MotherboardNotAnswered>, Sam
 }
 
 pub async fn cpu_core_temperatures() -> Result<Vec<CpuCoreTemperature>, PlatformError> {
-  use crate::infrastructure::providers::windows::pawn_io::cpu::core_temperature::supported_profile;
+  use crate::providers::windows::pawn_io::cpu::core_temperature::supported_profile;
 
   if supported_profile().is_none() {
     return Ok(Vec::new());
@@ -114,7 +114,7 @@ fn decode_cpu_core_temperature_response(
 }
 
 pub async fn cpu_ccd_temperatures() -> Result<Vec<CpuCcdTemperature>, PlatformError> {
-  use crate::infrastructure::providers::windows::pawn_io::cpu::ccd_temperature::is_supported_processor;
+  use crate::providers::windows::pawn_io::cpu::ccd_temperature::is_supported_processor;
 
   if !is_supported_processor() {
     return Ok(Vec::new());
@@ -298,12 +298,34 @@ async fn exchange(
   .map_err(|_| "Sensor service request timed out".to_string())?
 }
 
+/// Why the motherboard sensors are unavailable, when that differs from the last
+/// reason logged. The service keeps no log, so only this client can record it. A
+/// PC without a supported chip is not a failure.
+fn new_motherboard_failure(
+  logged: &mut Option<String>,
+  result: &AttemptResult<MotherboardNotAnswered>,
+  availability: &SensorAvailability,
+) -> Option<String> {
+  let AttemptResult::NotAnswered(_) = result else {
+    return None;
+  };
+  let SensorAvailability::Unavailable { reason } = availability else {
+    return None;
+  };
+  if logged.as_ref() == Some(reason) {
+    return None;
+  }
+  *logged = Some(reason.clone());
+  logged.clone()
+}
+
 /// Only collector ticks trigger sampling. The one-slot channel coalesces
 /// ticks while a request is in flight without delaying other monitor data.
 pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
   let mut connection = None;
   let mut retry_at = Instant::now();
   let mut backoff = Duration::from_secs(1);
+  let mut logged_failure = None;
 
   while ticks.recv().await.is_some() && !ticks.is_closed() {
     if Instant::now() < retry_at {
@@ -325,6 +347,17 @@ pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
     let mut state = lock_unpoisoned(&CLIENT);
     match result {
       Ok(snapshot) => {
+        if let Some(reason) = new_motherboard_failure(
+          &mut logged_failure,
+          &snapshot.motherboard_result.value,
+          &snapshot.motherboard.value.availability,
+        ) {
+          crate::log_warn!(
+            "motherboard_sensors_not_answered",
+            "sensor_service::client",
+            Some(reason)
+          );
+        }
         *state = State::Connected(snapshot);
         backoff = Duration::from_secs(1);
       }
@@ -352,6 +385,30 @@ pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_motherboard_failure_is_logged_once_per_reason() {
+    let failed = AttemptResult::NotAnswered(MotherboardNotAnswered::AccessFailed);
+    let denied = SensorAvailability::unavailable("access denied".to_string());
+    let timeout = SensorAvailability::unavailable("timed out".to_string());
+    let no_chip = AttemptResult::NotAnswered(MotherboardNotAnswered::NoChip);
+    let unsupported = SensorAvailability::unsupported("no chip".to_string());
+    let mut logged = None;
+    let mut next = |result: &_, availability: &_| {
+      new_motherboard_failure(&mut logged, result, availability)
+    };
+
+    assert_eq!(next(&no_chip, &unsupported), None);
+    assert_eq!(next(&failed, &denied).as_deref(), Some("access denied"));
+    assert_eq!(next(&failed, &denied), None);
+    assert_eq!(next(&AttemptResult::Pending, &timeout), None);
+    assert_eq!(
+      next(&AttemptResult::Answered, &SensorAvailability::Available),
+      None
+    );
+    assert_eq!(next(&failed, &denied), None);
+    assert_eq!(next(&failed, &timeout).as_deref(), Some("timed out"));
+  }
 
   fn core_response(acquired_at_ms: u64, value: Vec<CpuCoreTemperature>) -> Payload {
     Payload::CpuCoreTemperatures(Some(Reading {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
-import type { WorkloadPeriod } from "@/rspc/bindings";
+import type { WorkloadPeriod_Serialize as WorkloadPeriod } from "@/rspc/bindings";
 import {
+  averageCpuThreads,
   fillTimeline,
   groupPeriodsByDay,
   timelineBucketMs,
@@ -105,6 +106,17 @@ describe("activityDay", () => {
     expect(driver("fixture-game")).toBe("gpu");
   });
 
+  it("reads the average CPU usage as threads, and nothing as nothing", () => {
+    const using = (avg: number | null): WorkloadPeriod => ({
+      ...periods[0],
+      process_cpu_usage: { avg, max: avg, recorded_minutes: 60 },
+    });
+
+    expect(averageCpuThreads(using(6.25), rule)).toBe(1);
+    expect(averageCpuThreads(using(50), rule)).toBe(8);
+    expect(averageCpuThreads(using(null), rule)).toBeNull();
+  });
+
   it("does not let a brief GPU reading outweigh a period of CPU work", () => {
     const period = (gpuMinutes: number): WorkloadPeriod => ({
       ...periods[0],
@@ -115,5 +127,20 @@ describe("activityDay", () => {
 
     expect(workloadDriver(period(1), rule)).toBe("cpu");
     expect(workloadDriver(period(60), rule)).toBe("gpu");
+  });
+
+  it("does not let GPU usage under the rule outweigh one busy CPU thread", () => {
+    const using = (cpu: number, gpu: number): WorkloadPeriod => ({
+      ...periods[0],
+      high_load_minutes: 60,
+      process_cpu_usage: { avg: cpu, max: 7, recorded_minutes: 60 },
+      process_gpu_usage: { avg: gpu, max: gpu, recorded_minutes: 60 },
+    });
+
+    expect(workloadDriver(using(6.25, 10), rule)).toBe("cpu");
+    // The GPU meets the rule too, and is used more.
+    expect(workloadDriver(using(6.25, 40), rule)).toBe("gpu");
+    // The CPU only touched the rule; its average does not meet it.
+    expect(workloadDriver(using(3, 18), rule)).toBe("gpu");
   });
 });

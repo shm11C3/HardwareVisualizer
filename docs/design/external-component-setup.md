@@ -28,17 +28,17 @@ The maintainer's request is:
 
 ## Upstream facts the design relies on
 
-| Fact | Evidence |
-| --- | --- |
-| The runtime ships as `PawnIO_setup.exe` from the PawnIO.Setup GitHub release; the core install contains the runtime and tooling only, no sensor modules. | `docs/specs/sensors/pawnio-interface.md` (Installation and detection, Module blob distribution) |
-| The installer elevates itself and supports an unattended mode with `-install -silent`. In silent mode it returns Windows error codes; `ERROR_SUCCESS_REBOOT_REQUIRED` (3010) means the driver install needs a restart. | winget manifest `namazso.PawnIO` 2.2.0 (`InstallerSwitches.Silent`, `ElevationRequirement: elevatesSelf`); PawnIO.Setup 2.2.0 release notes |
-| Runtime 2.2.0 asset: `PawnIO_setup.exe`, 3,410,960 bytes, SHA-256 `1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032`. | Downloaded and hashed on 2026-09-13; matches the winget manifest digest |
-| Modules ship as one zip per release containing signed `*.bin` files and the LGPL `COPYING`. Release 0.2.11: `release_0_2_11.zip`, 69,582 bytes, SHA-256 `43608cb89bc84247fef1368a139013f7d043e17db6d6c8dfc9b46bf0905a81f4`. | Downloaded and listed on 2026-09-26; matches the GitHub release asset digest |
-| The sensor specification pins its IOCTL facts to PawnIO.Modules tag `0.2.11`. | `docs/specs/sensors/pawnio-interface.md`, source S5 |
-| The installed runtime is discovered through `InstallLocation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` with `%ProgramFiles%\PawnIO` as the fallback. | Same spec; `hardviz/core/src/infrastructure/providers/windows/pawn_io/client.rs` |
-| The provider opens and caches the shared module handle once per process. | `open_shared_intel_msr` in `pawn_io/client.rs` uses a `OnceLock` |
-| Tauri's MSI template uses `WixUI_InstallDir` and places fragment features under a hidden `External` feature; its NSIS template has no components page but exposes `NSIS_HOOK_PREINSTALL`, `POSTINSTALL`, `PREUNINSTALL`, and `POSTUNINSTALL` macros. | `crates/tauri-bundler/src/bundle/windows/msi/main.wxs` and `nsis/installer.nsi` at the pinned Tauri release |
-| The MSI already downloads the WebView2 bootstrapper at install time when it is missing. | `hardviz/app/tauri.conf.json` `webviewInstallMode: downloadBootstrapper` |
+| Fact                                                                                                                                                                                                                                                 | Evidence                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| The runtime ships as `PawnIO_setup.exe` from the PawnIO.Setup GitHub release; the core install contains the runtime and tooling only, no sensor modules.                                                                                             | `docs/specs/sensors/pawnio-interface.md` (Installation and detection, Module blob distribution)                                             |
+| The installer elevates itself and supports an unattended mode with `-install -silent`. In silent mode it returns Windows error codes; `ERROR_SUCCESS_REBOOT_REQUIRED` (3010) means the driver install needs a restart.                               | winget manifest `namazso.PawnIO` 2.2.0 (`InstallerSwitches.Silent`, `ElevationRequirement: elevatesSelf`); PawnIO.Setup 2.2.0 release notes |
+| Runtime 2.2.0 asset: `PawnIO_setup.exe`, 3,410,960 bytes, SHA-256 `1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032`.                                                                                                                | Downloaded and hashed on 2026-09-13; matches the winget manifest digest                                                                     |
+| Modules ship as one zip per release containing signed `*.bin` files and the LGPL `COPYING`. Release 0.2.11: `release_0_2_11.zip`, 69,582 bytes, SHA-256 `43608cb89bc84247fef1368a139013f7d043e17db6d6c8dfc9b46bf0905a81f4`.                          | Downloaded and listed on 2026-09-26; matches the GitHub release asset digest                                                                |
+| The sensor specification pins its IOCTL facts to PawnIO.Modules tag `0.2.11`.                                                                                                                                                                        | `docs/specs/sensors/pawnio-interface.md`, source S5                                                                                         |
+| The installed runtime is discovered through `InstallLocation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` with `%ProgramFiles%\PawnIO` as the fallback.                                                                  | Same spec; `hardviz/core/src/providers/windows/pawn_io/client.rs`                                                                           |
+| The provider opens and caches the shared module handle once per process.                                                                                                                                                                             | `open_shared_intel_msr` in `pawn_io/client.rs` uses a `OnceLock`                                                                            |
+| Tauri's MSI template uses `WixUI_InstallDir` and places fragment features under a hidden `External` feature; its NSIS template has no components page but exposes `NSIS_HOOK_PREINSTALL`, `POSTINSTALL`, `PREUNINSTALL`, and `POSTUNINSTALL` macros. | `crates/tauri-bundler/src/bundle/windows/msi/main.wxs` and `nsis/installer.nsi` at the pinned Tauri release                                 |
+| The MSI already downloads the WebView2 bootstrapper at install time when it is missing.                                                                                                                                                              | `hardviz/app/tauri.conf.json` `webviewInstallMode: downloadBootstrapper`                                                                    |
 
 ## Chosen approach
 
@@ -54,15 +54,15 @@ flowchart LR
 
 ### Ownership
 
-| Concern | Owner |
-| --- | --- |
-| Component catalog: pinned URLs, sizes, digests, module file list, installer switches, exit-code meaning | Core (`hardviz/core/src/external_component_setup`) |
-| Detection of the installed runtime and module files | `hardviz-component-setup` (`hardviz/core/component-setup`), Windows only |
-| Download, digest verification, running the runtime installer, extracting module files | `hardviz-component-setup`, Windows only ([ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md)) |
-| Launching the current executable elevated and waiting for it | Core Windows platform implementation, `ProcessElevationPlatform` (generalizes the existing relaunch path) |
-| Command-line dispatch of the setup mode and its exit code | App (`hardviz/app/src/cli`) |
-| Typed IPC, wire DTOs, Settings UI, restart prompt, copy | App and frontend |
-| Installer dialogs, properties, custom actions (#2118), uninstall notice (#2119) | App bundle configuration (`hardviz/app/windows/`, wired in `hardviz/app/tauri.conf.json`) |
+| Concern                                                                                                 | Owner                                                                                                        |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Component catalog: pinned URLs, sizes, digests, module file list, installer switches, exit-code meaning | Core (`hardviz/core/src/external_component_setup`)                                                           |
+| Detection of the installed runtime and module files                                                     | `hardviz-component-setup` (`hardviz/core/component-setup`), Windows only                                     |
+| Download, digest verification, running the runtime installer, extracting module files                   | `hardviz-component-setup`, Windows only ([ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md)) |
+| Launching the current executable elevated and waiting for it                                            | Core Windows platform implementation, `ProcessElevationPlatform` (generalizes the existing relaunch path)    |
+| Command-line dispatch of the setup mode and its exit code                                               | App (`hardviz/app/src/cli`)                                                                                  |
+| Typed IPC, wire DTOs, Settings UI, restart prompt, copy                                                 | App and frontend                                                                                             |
+| Installer dialogs, properties, custom actions (#2118), uninstall notice (#2119)                         | App bundle configuration (`hardviz/app/windows/`, wired in `hardviz/app/tauri.conf.json`)                    |
 
 Nothing in this feature touches the clean-room sensor files. The setup module
 reads the same registry value and module file names the provider documents,
@@ -143,36 +143,36 @@ These are the codes a caller of
 `hardware-visualizer.exe --external-component-setup <component>` can
 observe.
 
-| Code | Meaning |
-| --- | --- |
-| `0` | Installed, or already installed |
-| `3010` | Installed; the runtime installer asked for a restart (`ERROR_SUCCESS_REBOOT_REQUIRED`) |
-| `1` | Failed without a more specific stage |
-| `2` | Invalid command line: an unknown component or notice, a flag without its value, or an invalid `--wait-for-parent` identity. The process exits before any mode runs |
-| `10` | Runtime state could not be read |
-| `11` | Staging directory could not be created |
-| `12` | Runtime installer download failed |
-| `13` | Runtime installer failed size or SHA-256 verification |
-| `14` | Runtime installer could not be started |
-| `15` | Runtime installer exited with a failure code |
-| `16` | Modules archive download failed |
-| `17` | Modules archive failed size or SHA-256 verification |
-| `18` | Verified archive does not contain a required module file |
-| `19` | Module files could not be placed or replaced, or a file is still outdated after a refresh |
-| `20` | Every step ran, but the component is still not complete |
-| `21` | Unsupported platform |
-| `22` | The setup process panicked; the message went to its stderr only |
-| `23` | Runtime installer did not exit within its time limit (`INSTALLER_TIMEOUT`, five minutes) and was terminated; the runtime may be partially installed |
-| `24` | Runtime installer did not exit within its time limit and could not be confirmed terminated within `TERMINATION_CONFIRM_TIMEOUT`, so it may still be running and the staging directory was left in place for it; also reported, before anything is staged, when an installer from a previous run is still executing from such a staging directory |
+| Code   | Meaning                                                                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`    | Installed, or already installed                                                                                                                                                                                                                                                                                                                  |
+| `3010` | Installed; the runtime installer asked for a restart (`ERROR_SUCCESS_REBOOT_REQUIRED`)                                                                                                                                                                                                                                                           |
+| `1`    | Failed without a more specific stage                                                                                                                                                                                                                                                                                                             |
+| `2`    | Invalid command line: an unknown component or notice, a flag without its value, or an invalid `--wait-for-parent` identity. The process exits before any mode runs                                                                                                                                                                               |
+| `10`   | Runtime state could not be read                                                                                                                                                                                                                                                                                                                  |
+| `11`   | Staging directory could not be created                                                                                                                                                                                                                                                                                                           |
+| `12`   | Runtime installer download failed                                                                                                                                                                                                                                                                                                                |
+| `13`   | Runtime installer failed size or SHA-256 verification                                                                                                                                                                                                                                                                                            |
+| `14`   | Runtime installer could not be started                                                                                                                                                                                                                                                                                                           |
+| `15`   | Runtime installer exited with a failure code                                                                                                                                                                                                                                                                                                     |
+| `16`   | Modules archive download failed                                                                                                                                                                                                                                                                                                                  |
+| `17`   | Modules archive failed size or SHA-256 verification                                                                                                                                                                                                                                                                                              |
+| `18`   | Verified archive does not contain a required module file                                                                                                                                                                                                                                                                                         |
+| `19`   | Module files could not be placed or replaced, or a file is still outdated after a refresh                                                                                                                                                                                                                                                        |
+| `20`   | Every step ran, but the component is still not complete                                                                                                                                                                                                                                                                                          |
+| `21`   | Unsupported platform                                                                                                                                                                                                                                                                                                                             |
+| `22`   | The setup process panicked; the message went to its stderr only                                                                                                                                                                                                                                                                                  |
+| `23`   | Runtime installer did not exit within its time limit (`INSTALLER_TIMEOUT`, five minutes) and was terminated; the runtime may be partially installed                                                                                                                                                                                              |
+| `24`   | Runtime installer did not exit within its time limit and could not be confirmed terminated within `TERMINATION_CONFIRM_TIMEOUT`, so it may still be running and the staging directory was left in place for it; also reported, before anything is staged, when an installer from a previous run is still executing from such a staging directory |
 
 The caller maps an exit code it does not recognize, and a process that
 exited without one, to the generic failure (`1`).
 
 #### Process-wide launch codes
 
-| Code | Meaning |
-| --- | --- |
-| `3` | Elevated relaunch handoff failed: the child could not observe its parent and refused to start (see the handoff note under Entry points) |
+| Code | Meaning                                                                                                                                 |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `3`  | Elevated relaunch handoff failed: the child could not observe its parent and refused to start (see the handoff note under Entry points) |
 
 Code `3` applies only to a normal app or restart launch that carries a
 `--wait-for-parent` argument, never to the setup mode: the Settings action
@@ -211,7 +211,7 @@ installed and its fallbacks unchanged.
   the installer it could not confirm stopped may still be running from the
   abandoned staging directory.
 
-  *Unprotected install folders (#2216).* The action elevates `current_exe()`
+  _Unprotected install folders (#2216)._ The action elevates `current_exe()`
   through `ShellExecuteExW` with `runas`, like "restart as administrator" and
   Elevated Startup Mode. When the executable's folder is writable without
   elevation (the NSIS per-user install, or an MSI installed outside Program
@@ -224,7 +224,7 @@ installed and its fallbacks unchanged.
   Planting a DLL next to the executable is closed separately by linking with
   `/DEPENDENTLOADFLAG:0x800`, and #2215 recommends the MSI to NSIS users.
 
-  *Elevated relaunch handoff (#2216 follow-up).* "Restart as administrator"
+  _Elevated relaunch handoff (#2216 follow-up)._ "Restart as administrator"
   and Elevated Startup Mode launch the elevated child before anything stops,
   so a declined UAC prompt or a failed launch returns an error while every
   worker keeps running, and the Settings toggle rolls back. The child is
@@ -245,7 +245,7 @@ installed and its fallbacks unchanged.
   restart (Settings, or Reset and Restart) passes the same handoff, since
   the restarted process has the same lock and database to wait for.
 
-  *Over-the-shoulder elevation.* When a standard user answers the UAC prompt
+  _Over-the-shoulder elevation._ When a standard user answers the UAC prompt
   with another administrator's credentials, the elevated child runs as that
   account, and the parent's default DACL refuses it `SYNCHRONIZE`. The child
   then enables `SeDebugPrivilege`, which a full administrator token holds and
@@ -292,11 +292,13 @@ installed and its fallbacks unchanged.
   the existing Settings path; NSIS users set PawnIO up from Settings. The
   `.exe` installer is kept for compatibility and almost all Windows users
   install the MSI, so the MSI is where the installer option matters.
-- **Installer verification.** CI (`test-windows-installer`) builds both
-  packages when `hardviz/app/windows/**`, `tauri.conf.json`, or the CI workflow
-  changes or a Tauri dependency moves, and asserts the MSI tables with
+- **Installer verification.** CI (`package.yml`) builds both
+  packages when `hardviz/app/windows/**`, `packager/**` or the workflow changes,
+  and asserts the MSI tables with
   `hardviz/app/windows/wix/check-external-component-setup.ps1`, which sits next
-  to the fragment it checks. The interactive
+  to the fragment it checks. The MSI template is a copy of Tauri's
+  (`hardviz/app/windows/wix/main.wxs`); `check-main-template.ps1` fails when it
+  drifts from the `tauri-bundler` that builds the installer. The interactive
   behaviour needs a manual run on Windows whenever the Tauri bundler templates
   change: the dialog appears pre-selected, opting out runs nothing, the MSI
   setup runs without a second prompt, silent installs run nothing, and a

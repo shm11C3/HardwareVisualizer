@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import type { ClientSettings } from "@/rspc/bindings";
+import type { ClientSettings_Serialize as ClientSettings } from "@/rspc/bindings";
 
 export const BurnInShiftIdleCheckbox = ({
   settings,

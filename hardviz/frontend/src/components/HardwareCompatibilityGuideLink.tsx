@@ -12,7 +12,7 @@ export const HardwareCompatibilityGuideLink = () => {
     setFailed(false);
     try {
       await openURL(
-        "https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/hardware-compatibility.md",
+        "https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/hardware-compatibility.md",
       );
     } catch {
       setFailed(true);

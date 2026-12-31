@@ -17,7 +17,9 @@
 //!   exactly the behavior it had.
 //! - [`BaselinePeriod::AfterChange`] covers the days after one Hardware
 //!   Change, up to the next. The change day itself mixes both
-//!   configurations, so it belongs to the period before. Its pinned baselines
+//!   configurations: its rollup row belongs to the period before, and the part
+//!   of it after the change, if the time is known, to this one
+//!   ([`CurrentPeriod`]). Its pinned baselines
 //!   are native-only rows keyed by the change's date (ADR 0030 decision 3).
 //!
 //! Every recorded change starts a period; there is no per-record choice. A
@@ -26,8 +28,10 @@
 //! period before it. The native Hardware Change writes enforce both in the
 //! same transaction as the record itself.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 
+use crate::change_day;
+use crate::cooling_rollup::DayRollup;
 use crate::database::dispatch::{DispatchError, NativeOnly};
 
 /// Where a baseline period starts.
@@ -69,12 +73,6 @@ impl BaselinePeriod {
   pub fn retain<T>(self, mut rows: Vec<T>, date: impl Fn(&T) -> NaiveDate) -> Vec<T> {
     rows.retain(|row| self.admits(date(row)));
     rows
-  }
-
-  /// The first day of this period: the day after its change, or `None` for
-  /// the period from the start of history.
-  pub fn first_day(self) -> Option<NaiveDate> {
-    self.change_date().and_then(|change| change.succ_opt())
   }
 
   /// The date of the Hardware Change that started this period, if any.
@@ -125,6 +123,61 @@ pub async fn load_current() -> Result<BaselinePeriod, DispatchError> {
       BaselinePeriod::current(changes.iter().map(|change| change.date), today)
     }
     NativeOnly::NeedsNativeDatabase => BaselinePeriod::FromHistoryStart,
+  })
+}
+
+/// The current period with what belongs to it of the day its change was made on.
+#[derive(Debug, Clone)]
+pub struct CurrentPeriod {
+  pub period: BaselinePeriod,
+  /// The time that divides the change day here. A baseline is pinned only while
+  /// the change still has it.
+  pub(crate) change_time: Option<NaiveTime>,
+  change_day: DayRollup,
+}
+
+impl CurrentPeriod {
+  /// The rows of this period, oldest first. `rows` are those of the whole
+  /// history, and `own` picks the same kind from the change day.
+  pub fn rows<T>(
+    &self,
+    rows: Vec<T>,
+    date: impl Fn(&T) -> NaiveDate,
+    own: impl FnOnce(&DayRollup) -> Vec<T>,
+  ) -> Vec<T> {
+    let mut all = own(&self.change_day);
+    all.extend(self.period.retain(rows, date));
+    all
+  }
+
+  /// The first day that can have a row in this period, or `None` for the
+  /// period from the start of history.
+  pub fn first_day(&self) -> Option<NaiveDate> {
+    let change = self.period.change_date()?;
+    match self.change_day.summary {
+      Some(_) => Some(change),
+      None => change.succ_opt(),
+    }
+  }
+}
+
+/// [`load_current`] with its part of the change day, for whoever reads rows.
+pub(crate) async fn load_current_period() -> Result<CurrentPeriod, DispatchError> {
+  let period = load_current().await?;
+  let change = match (period, crate::hardware_change::list().await?) {
+    (BaselinePeriod::AfterChange(date), NativeOnly::Available(changes)) => {
+      changes.into_iter().find(|change| change.date == date)
+    }
+    _ => None,
+  };
+  let change_day = match &change {
+    Some(change) => change_day::load_after(change).await?,
+    None => DayRollup::default(),
+  };
+  Ok(CurrentPeriod {
+    period,
+    change_time: change.and_then(|change| change.time),
+    change_day,
   })
 }
 
@@ -191,12 +244,49 @@ mod tests {
   }
 
   #[test]
-  fn a_period_after_a_change_starts_the_next_day() {
-    assert_eq!(BaselinePeriod::FromHistoryStart.first_day(), None);
-    assert_eq!(
-      BaselinePeriod::AfterChange(day("2026-10-24")).first_day(),
-      Some(day("2026-10-25"))
+  fn a_period_starts_on_the_change_day_if_a_part_of_it_was_recorded_after_the_change() {
+    let period = |period, change_day| CurrentPeriod {
+      period,
+      change_time: None,
+      change_day,
+    };
+    let whole = period(BaselinePeriod::FromHistoryStart, DayRollup::default());
+    assert_eq!(whole.first_day(), None);
+    let change = BaselinePeriod::AfterChange(day("2026-10-24"));
+    let without = period(change, DayRollup::default());
+    assert_eq!(without.first_day(), Some(day("2026-10-25")));
+
+    let summary = crate::cooling_rollup::DailyCoolingSummary {
+      date: day("2026-10-24"),
+      coverage_minutes: 90,
+      idle: Default::default(),
+      low: Default::default(),
+      mid: Default::default(),
+      high: Default::default(),
+      power: Default::default(),
+    };
+    let own = DayRollup {
+      summary: Some(summary),
+      ..DayRollup::default()
+    };
+    let with = period(change, own);
+    assert_eq!(with.first_day(), Some(day("2026-10-24")));
+    let rows = vec![
+      (day("2026-10-23"), 1440),
+      (day("2026-10-24"), 1440),
+      (day("2026-10-25"), 1440),
+    ];
+    let rows = with.rows(
+      rows,
+      |row| row.0,
+      |own| {
+        let summary = own.summary.iter();
+        summary
+          .map(|day| (day.date, day.coverage_minutes))
+          .collect()
+      },
     );
+    assert_eq!(rows, [(day("2026-10-24"), 90), (day("2026-10-25"), 1440)]);
   }
 
   #[test]
@@ -236,7 +326,7 @@ mod tests {
   }
 
   #[test]
-  fn the_change_day_belongs_to_the_period_before() {
+  fn the_row_of_the_change_day_belongs_to_the_period_before() {
     let period = BaselinePeriod::AfterChange(day("2026-10-24"));
 
     assert!(!period.admits(day("2026-10-23")));

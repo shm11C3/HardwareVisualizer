@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 3,
+  "consentVersion": 3,
+  "batchId": "a7d09e35-6c12-4f8b-8e50-94b1c7f2d368",
+  "appVersion": "1.14.0",
+  "osFamily": "macos",
+  "cpuArch": "aarch64",
+  "cohortMonth": "2026-12",
+  "installation": {
+    "day": "2026-12-10",
+    "dayToken": "5555555555555555eeeeeeeeeeeeeeee",
+    "month": "2026-12"
+  },
+  "flags": [
+    "feature_on.tray_widget",
+    "navigation.classic",
+    "view.performance.compact",
+    "hardware.cpu_vendor.apple",
+    "hardware.gpu_vendor.apple",
+    "database.duckdb"
+  ],
+  "counters": [
+    {
+      "day": "2026-12-10",
+      "name": "screen_view.performance",
+      "count": 4
+    }
+  ]
+}

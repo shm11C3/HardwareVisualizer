@@ -20,12 +20,12 @@ risk. Users should verify the domain before downloading.
 
 ## Current signing status
 
-| Platform      | Signing status                 | Verification                               |
-| ------------- | ------------------------------ | ------------------------------------------ |
-| Windows       | Signed (v1.9.0+ installers)    | Authenticode, Winget, SHA-256, attestation |
-| macOS         | Signed and notarized           | Gatekeeper, codesign, SHA-256, attestation |
-| Linux         | Unsigned packages              | SHA-256, attestation                       |
-| Tauri updater | Signed updater assets          | Update-path only                           |
+| Platform      | Signing status              | Verification                               |
+| ------------- | --------------------------- | ------------------------------------------ |
+| Windows       | Signed (v1.9.0+ installers) | Authenticode, Winget, SHA-256, attestation |
+| macOS         | Signed and notarized        | Gatekeeper, codesign, SHA-256, attestation |
+| Linux         | Unsigned packages           | SHA-256, attestation                       |
+| Tauri updater | Signed updater assets       | Update-path only                           |
 
 Windows release installers are Authenticode signed starting with v1.9.0.
 Earlier Windows releases may be unsigned. For all platforms, use official

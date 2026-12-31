@@ -11,8 +11,12 @@
 #   Changes are decided with the maintainer before they are written, so neither triage
 #   nor the level asks for a second approval; the gate keeps it where the final diff
 #   itself needs a maintainer's look.
+#   Three things ask for it whatever the paths: a large change (require_human_above), which
+#   usually carries design decisions, a review that could not read the whole diff, and a
+#   failed triage at a level without a reviewer (L0, L1), so that a change nobody has read
+#   does not pass while the models are unavailable.
 #
-# Enforced: the review-gate check reports success, pending or action_required, and develop
+# Enforced: the review-gate check reports success, pending or action_required, and main
 # requires it. The orchestrator starts CodeRabbit (with the `coderabbit-review` label) only
 # where a strategy asks for it; CodeRabbit's own automatic review stays off
 # (.coderabbit.yml). Downgrade classes stay in shadow until the report supports trusting
@@ -32,6 +36,12 @@ paths:
     - "e2e-native/**"
     - "hardviz/frontend/src/e2e/**"
   lockfiles: ["Cargo.lock", "package-lock.json"]
+
+# Added plus deleted lines; lock files never count. The level and the reviewers stay the
+# same, and each push needs a new approval.
+require_human_above:
+  changed_lines: 1000
+  exclude: ["docs/**", "**/*.md", "hardviz/frontend/src/rspc/bindings.ts"]
 
 rules:
   # Includes the clean-room sensor specs (docs/specs/sensors/**): spec-only PRs need no
@@ -73,13 +83,13 @@ rules:
   # Clean-room native sensor implementation: implementation reviewers need the clean-room
   # attestation, so a maintainer must approve.
   - name: clean-room-implementation
-    paths: ["hardviz/core/src/infrastructure/providers/windows/pawn_io/**"]
+    paths: ["hardviz/core/src/providers/windows/pawn_io/**"]
     level: L2
     floor: L2
     require_human: true
   # Opt-in Product Analytics is the one recorded exception to "no outbound telemetry".
   - name: analytics
-    paths: ["hardviz/app/src/analytics/**"]
+    paths: ["hardviz/app/src/analytics/**", "hardviz/core/product-analytics/**"]
     level: L2
     floor: L2
     require_human: true
@@ -142,14 +152,15 @@ triage:
       reviews they skip. Judge those like code: L2 inside an existing procedure, L3 when
       a procedure's conditions change. Wording that leaves what agents do unchanged stays L1.
 
-# Claude reviews first to save CodeRabbit quota. Every Claude call uses Opus, with the
-# effort rising with the level (#3094): L2 gets a medium-effort review; at L3 CodeRabbit runs
-# only when the high-effort review reports a high or critical finding or is unavailable. L4
-# changes the design itself, so the high-effort review and CodeRabbit both run. The reviewer
-# names carry the effort, so `report` keeps their precision apart from the earlier Haiku and
-# Sonnet reviewers. The Claude reviewers authenticate through GitHub OIDC (see the workflow);
-# without a token they are unavailable, which hands L2 and L3 to CodeRabbit. They post their
-# review on the pull request. CI and Codex's own review cover L0 and L1.
+# L2 gets a medium-effort Claude Sonnet review. At L3 and L4 CodeRabbit gives the first
+# review alone, because it currently finds more than the Claude review does. At L3 a
+# high-effort Claude Sonnet review (on trial) covers later pushes, and stands in when
+# CodeRabbit is rate limited, fails or stays silent. At L4 CodeRabbit is asked on every push,
+# and a medium-effort Claude Opus review only stands in. The models and efforts are kept
+# modest to limit cost. The reviewer names carry both, so `report` keeps their precision
+# apart. The Claude reviewers authenticate through GitHub OIDC (see the workflow); without a
+# token they are unavailable, which hands L2 to CodeRabbit. They post their review on the
+# pull request. CI and Codex's own review cover L0 and L1.
 strategies:
   L0: { type: skip }
   L1: { type: skip }
@@ -157,33 +168,48 @@ strategies:
   # the head commit (or a new commit gets a clean review).
   L2:
     type: review
-    reviewers: [claude-opus-medium]
+    reviewers: [claude-sonnet-medium]
     fallback: coderabbit
     block_on: { min_severity: high }
+  # handoff: with two reviewers, the first reviews the pull request once and the second takes
+  # over. With one and a fallback, the first is asked on every push.
+  # Waiting keeps the run alive, so the workflow's timeout-minutes must cover it.
   L3:
-    type: cascade
-    reviewers: [claude-opus-high, coderabbit]
-    escalate_on: { min_severity: high }
-    fallback: coderabbit
+    type: handoff
+    reviewers: [coderabbit, claude-sonnet-high]
+    wait_minutes: 15
     block_on: { min_severity: high }
-    # CodeRabbit also reviews a fixed 30% of L3 pull requests (chosen per PR, stable across
-    # pushes), so `report` can show what the Opus review misses. An unavailable sample never
-    # blocks; a CodeRabbit finding Opus did not report flags review-miss:candidate.
-    sample: { reviewers: [coderabbit], rate: 0.3 }
   L4:
-    type: review
-    reviewers: [claude-opus-high, coderabbit]
+    type: handoff
+    reviewers: [coderabbit]
+    fallback: claude-opus-medium
+    wait_minutes: 15
     block_on: { min_severity: high }
 
 reviewers:
+  claude-sonnet-medium:
+    adapter: anthropic
+    model: claude-sonnet-5-6
+    effort: medium
+  claude-sonnet-high:
+    adapter: anthropic
+    model: claude-sonnet-5-6
+    effort: high
+    # Above this many characters the rest of the diff is not in the message; Claude reads it
+    # with a tool, and a maintainer is asked when it could not read everything. The default
+    # is 200000.
+    max_patch_chars: 400000
   claude-opus-medium:
     adapter: anthropic
     model: claude-opus-5-6
     effort: medium
+    max_patch_chars: 400000
+  # Not used by a strategy.
   claude-opus-high:
     adapter: anthropic
     model: claude-opus-5-6
     effort: high
+    max_patch_chars: 400000
   # Started with the `coderabbit-review` label (see .coderabbit.yml): CodeRabbit did not act
   # on an `@coderabbitai review` comment posted by github-actions[bot].
   coderabbit:
@@ -227,9 +253,9 @@ downgrade:
 # optional. Trade-off: anything that can comment as the maintainer, including a coding
 # agent running under the maintainer's account, can approve the maintainer's own pull
 # requests. Other maintainers' comments still never approve policy changes.
-# bot: once review-gate passes, github-actions[bot] approves the head commit, and dismisses
-# that approval when a new commit is pushed or the requirements stop being met. This needs
-# "Allow GitHub Actions to create and approve pull requests" (enabled).
+# bot: once review-gate passes, the review App (app-slug in the workflow) approves the head
+# commit, and dismisses that approval when a new commit is pushed or the requirements stop
+# being met.
 # bot_approves_policy_changes: the bot also approves a policy-self change, but only after
 # the maintainer has approved that head commit (policy-self requires it), so such a change
 # merges without bypassing the branch rules.

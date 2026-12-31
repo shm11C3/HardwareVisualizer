@@ -1,11 +1,16 @@
 use crate::enums;
-use crate::infrastructure;
+use crate::identity;
+use crate::identity::data_dir;
 use crate::models;
 use crate::services::external_component_guidance_service::normalize_external_component_guidance_key;
 use crate::utils;
 use crate::{log_error, log_info};
 use hardviz_core::settings::CoreSettings;
 use hardviz_core::utils::sync::lock_unpoisoned;
+use hardviz_product_analytics::settings::{
+  UTC_DAY_FORMAT, UTC_MONTH_FORMAT, generate_seed,
+  normalize as normalize_product_analytics, transition as product_analytics_transition,
+};
 use std::io::Write;
 use std::path::Path;
 
@@ -16,12 +21,6 @@ const MAX_WINDOW_OPACITY: u8 = 100;
 const MIN_GLASS_BLUR: u8 = 0;
 const MAX_GLASS_BLUR: u8 = 30;
 const MAX_GRAPH_MARGIN_PX: u32 = 200;
-/// Analytics Consent version. From version 2 consent covers the public
-/// contract's Data Categories, so it rises only when a category is added or
-/// made finer, or the never-sent list or flag storage rules change. A bump
-/// asks granted installations again (ADR 0028).
-pub const CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION: u32 = 2;
-const PRODUCT_ANALYTICS_SEED_BYTES: usize = 32;
 
 /// Load the Core-owned settings from `settings_path` at startup, generating
 /// the Storage Health identity key on the first startup that has none.
@@ -169,7 +168,7 @@ pub trait SettingActions {
 
 impl SettingActions for models::settings::Settings {
   fn write_file(&self) -> Result<(), String> {
-    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = data_dir::get_app_data_dir(SETTINGS_FILENAME);
     update_settings_file(&config_file, |document| {
       merge_app_settings_into_document(self, document)
     })
@@ -183,7 +182,7 @@ impl SettingActions for models::settings::Settings {
   }
 
   fn read_file(&mut self) -> Result<(), String> {
-    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = data_dir::get_app_data_dir(SETTINGS_FILENAME);
 
     let input = std::fs::read_to_string(config_file).map_err(|e| {
       log_error!(
@@ -327,7 +326,7 @@ impl models::settings::Settings {
   }
 
   pub fn new() -> Self {
-    let config_file = infrastructure::app_data_dir::get_app_data_dir(SETTINGS_FILENAME);
+    let config_file = data_dir::get_app_data_dir(SETTINGS_FILENAME);
 
     let mut settings = Self::default();
 
@@ -341,7 +340,7 @@ impl models::settings::Settings {
     }
 
     // Update version and persist new fields added by app updates
-    let current_version = infrastructure::app_identity::get_app_version();
+    let current_version = identity::get_app_version();
     if settings.version != current_version {
       settings.version = current_version;
       if let Err(e) = settings.write_file() {
@@ -770,7 +769,7 @@ impl models::settings::Settings {
     self.set_product_analytics_consent_with(
       decision,
       chrono::Utc::now().date_naive(),
-      generate_product_analytics_seed,
+      generate_seed,
       |settings| settings.write_file(),
     )
   }
@@ -852,110 +851,6 @@ impl models::settings::Settings {
   }
 }
 
-/// The section a decision leads to, or `None` when it changes nothing.
-///
-/// A grant from `undecided` or `declined` starts a new seed and Consent
-/// Cohort, so the installation counts as new. A grant while already
-/// granted at an older contract version is a renewal: the installation did
-/// not change, only what it shares, so the seed, cohort, and reported
-/// periods are kept. A decline clears everything but the version.
-fn product_analytics_transition<G>(
-  current: &models::settings::ProductAnalyticsSettings,
-  decision: models::settings::ProductAnalyticsDecision,
-  today: chrono::NaiveDate,
-  generate_seed: G,
-) -> Result<Option<models::settings::ProductAnalyticsSettings>, String>
-where
-  G: FnOnce() -> Result<String, String>,
-{
-  use models::settings::{
-    ProductAnalyticsConsent as Consent, ProductAnalyticsDecision as Decision,
-    ProductAnalyticsSettings,
-  };
-
-  let at_current_version =
-    current.consent_version >= CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
-  match (decision, current.consent) {
-    (Decision::Granted, Consent::Granted) if at_current_version => Ok(None),
-    (Decision::Declined, Consent::Declined) if at_current_version => Ok(None),
-    (Decision::Granted, Consent::Granted) => Ok(Some(ProductAnalyticsSettings {
-      consent_version: CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION,
-      ..current.clone()
-    })),
-    (Decision::Granted, Consent::Undecided | Consent::Declined) => {
-      Ok(Some(ProductAnalyticsSettings {
-        consent: Consent::Granted,
-        consent_version: CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION,
-        seed: Some(generate_seed()?),
-        cohort_month: Some(today.format(UTC_MONTH_FORMAT).to_string()),
-        reported_day: None,
-        reported_month: None,
-      }))
-    }
-    (Decision::Declined, _) => Ok(Some(ProductAnalyticsSettings {
-      consent: Consent::Declined,
-      consent_version: CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION,
-      ..ProductAnalyticsSettings::default()
-    })),
-  }
-}
-
-fn generate_product_analytics_seed() -> Result<String, String> {
-  let mut seed = [0u8; PRODUCT_ANALYTICS_SEED_BYTES];
-  getrandom::fill(&mut seed)
-    .map_err(|e| format!("Failed to generate product analytics seed: {e}"))?;
-  Ok(seed.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-const UTC_DAY_FORMAT: &str = "%Y-%m-%d";
-const UTC_MONTH_FORMAT: &str = "%Y-%m";
-
-/// Recovers a persisted section that no transition could have written.
-///
-/// A granted section with any invalid value recovers to `undecided`, never
-/// to a partially granted state: tokens need the seed, every batch needs
-/// the cohort, and a lost reported day would re-send a day's flags.
-fn normalize_product_analytics(section: &mut models::settings::ProductAnalyticsSettings) {
-  use models::settings::{ProductAnalyticsConsent as Consent, ProductAnalyticsSettings};
-
-  *section = match section.consent {
-    Consent::Undecided => ProductAnalyticsSettings::default(),
-    Consent::Declined => ProductAnalyticsSettings {
-      consent: Consent::Declined,
-      consent_version: section.consent_version,
-      ..ProductAnalyticsSettings::default()
-    },
-    Consent::Granted if is_valid_granted_section(section) => return,
-    Consent::Granted => ProductAnalyticsSettings::default(),
-  };
-}
-
-fn is_valid_granted_section(
-  section: &models::settings::ProductAnalyticsSettings,
-) -> bool {
-  section.consent_version > 0
-    && section.seed.as_deref().is_some_and(is_valid_seed)
-    && section.cohort_month.as_deref().is_some_and(is_utc_month)
-    && section.reported_day.as_deref().is_none_or(is_utc_day)
-    && section.reported_month.as_deref().is_none_or(is_utc_month)
-}
-
-fn is_valid_seed(seed: &str) -> bool {
-  seed.len() == PRODUCT_ANALYTICS_SEED_BYTES * 2
-    && seed
-      .bytes()
-      .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn is_utc_day(value: &str) -> bool {
-  chrono::NaiveDate::parse_from_str(value, UTC_DAY_FORMAT)
-    .is_ok_and(|day| day.format(UTC_DAY_FORMAT).to_string() == value)
-}
-
-fn is_utc_month(value: &str) -> bool {
-  is_utc_day(&format!("{value}-01"))
-}
-
 fn clamp_loaded_settings(settings: &mut models::settings::Settings) {
   settings.window_opacity = settings
     .window_opacity
@@ -967,6 +862,7 @@ fn clamp_loaded_settings(settings: &mut models::settings::Settings) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use hardviz_product_analytics::settings::CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION;
   use tempfile::TempDir;
 
   #[test]
@@ -1417,6 +1313,7 @@ mod tests {
 
   mod product_analytics {
     use super::*;
+    use hardviz_product_analytics::settings::is_valid_seed;
     use models::settings::{
       ProductAnalyticsConsent as Consent, ProductAnalyticsDecision as Decision,
       ProductAnalyticsSettings,
@@ -1846,8 +1743,8 @@ mod tests {
 
     #[test]
     fn generated_seeds_are_valid_and_distinct() {
-      let first = generate_product_analytics_seed().unwrap();
-      let second = generate_product_analytics_seed().unwrap();
+      let first = generate_seed().unwrap();
+      let second = generate_seed().unwrap();
 
       assert!(is_valid_seed(&first));
       assert!(is_valid_seed(&second));

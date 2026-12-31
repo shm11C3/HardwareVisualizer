@@ -8,9 +8,7 @@ use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, AuthorityState,
 };
-use native_support::app_native_schema;
-
-mod native_support;
+use hardviz_persistence::database::native_schema;
 
 #[tokio::test]
 async fn expecting_selected_refuses_consumers_when_sqlite_is_observed() {
@@ -23,10 +21,7 @@ async fn expecting_selected_refuses_consumers_when_sqlite_is_observed() {
     native_database: directory.path().join("hv-database.duckdb"),
     marker: directory.path().join(AUTHORITY_MARKER_FILE_NAME),
   };
-  assert!(dispatch::init(
-    paths,
-    app_native_schema::NATIVE_SCHEMA_VERSION
-  ));
+  assert!(dispatch::init(paths, native_schema::NATIVE_SCHEMA_VERSION));
 
   assert_eq!(
     dispatch::reobserve_expecting_selected().await.unwrap(),

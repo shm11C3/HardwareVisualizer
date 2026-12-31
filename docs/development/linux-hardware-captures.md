@@ -29,13 +29,13 @@ invoking user.
 
 ## What it writes
 
-| Path | Content |
-| --- | --- |
-| `sys/` | `/sys/class/{hwmon,drm,net,dmi}`, the devices and drivers of `/sys/bus/{pci,platform,hid,wmi,i2c}`, and the devices, drivers and modules they link to. Symlinks keep their relative targets. |
-| `proc/meminfo` | `/proc/meminfo` |
-| `dev-names.txt` | The names in `/dev`, which `smart.rs` filters for disks |
+| Path                              | Content                                                                                                                                                                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sys/`                            | `/sys/class/{hwmon,drm,net,dmi}`, the devices and drivers of `/sys/bus/{pci,platform,hid,wmi,i2c}`, and the devices, drivers and modules they link to. Symlinks keep their relative targets.                               |
+| `proc/meminfo`                    | `/proc/meminfo`                                                                                                                                                                                                            |
+| `dev-names.txt`                   | The names in `/dev`, which `smart.rs` filters for disks                                                                                                                                                                    |
 | `commands/<id>.stdout`, `.stderr` | `lspci -vmm -D`, `ip addr`, `ip route`, `ip -6 route`, and as root `dmidecode --type memory --type 127`, `smartctl --scan-open -j` and `smartctl -a -j [-d TYPE] DEVICE` for each scanned device and each `/dev` candidate |
-| `manifest.json` | Versions, commands, unreadable attributes and masking rules |
+| `manifest.json`                   | Versions, commands, unreadable attributes and masking rules                                                                                                                                                                |
 
 Each sysfs attribute is read at most once, with a 2-second timeout and at most
 64 KiB; one that times out or fails is not read again.
@@ -78,22 +78,22 @@ Archive it on the Linux machine, then convert the archive on any platform:
 ```sh
 tar czf linux-dump.tar.gz -C tmp linux-dump-<UTC time>
 node scripts/diagnostics/linux-capture-to-fixture.mjs linux-dump.tar.gz \
-  hardviz/core/src/infrastructure/providers/linux/testdata/captures/<machine>
+  hardviz/core/src/providers/linux/testdata/captures/<machine>
 ```
 
 [`linux-capture-to-fixture.mjs`](../../scripts/diagnostics/linux-capture-to-fixture.mjs)
 reads the archive without extracting it and writes:
 
-| Path | Content |
-| --- | --- |
-| `capture.json` | `/sys/class/{drm,hwmon,net,dmi}` and the devices they link to, the identity files of every PCI function, and `/proc/meminfo`, as text keyed by path; the symlinks among them with their relative targets; the `/dev` names; and each command's argv, status and exit code |
-| `commands/<id>.stdout`, `.stderr` | The command outputs; an empty stream is left out |
+| Path                              | Content                                                                                                                                                                                                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capture.json`                    | `/sys/class/{drm,hwmon,net,dmi}` and the devices they link to, the identity files of every PCI function, and `/proc/meminfo`, as text keyed by path; the symlinks among them with their relative targets; the `/dev` names; and each command's argv, status and exit code |
+| `commands/<id>.stdout`, `.stderr` | The command outputs; an empty stream is left out                                                                                                                                                                                                                          |
 
 A binary attribute the capture did not keep empty is left out and listed in
 `binary_left_out`. The script selects and masks nothing more, so read the
 result before committing it, as for the capture itself.
 
 Tests load a fixture with
-`crate::infrastructure::providers::linux::captured::Capture::load`, which
+`crate::providers::linux::captured::Capture::load`, which
 rebuilds `sys/`, `proc/` and `dev/` in a temporary directory, and pass its
 paths and recorded command outputs to a provider's real entry.

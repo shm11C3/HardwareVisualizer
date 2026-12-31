@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AmbientSensorCandidate } from "@/rspc/bindings";
+import type { AmbientSensorCandidate_Serialize as AmbientSensorCandidate } from "@/rspc/bindings";
 import { AmbientSensorPicker } from "./AmbientSensorPicker";
 
 const mocks = vi.hoisted(() => ({

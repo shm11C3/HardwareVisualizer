@@ -1,11 +1,11 @@
 import type {
   ArchiveBucketTimestamp,
-  ArchiveSeriesPoint,
-  ProcessGpuStats,
+  ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
+  ProcessGpuStats_Serialize as ProcessGpuStats,
   ProcessStatRecord,
-  WorkloadMetricSummary,
-  WorkloadPeriod,
-  WorkloadPeriods,
+  WorkloadMetricSummary_Serialize as WorkloadMetricSummary,
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriods_Serialize as WorkloadPeriods,
 } from "@/rspc/bindings";
 
 export type ArchiveSeriesOptions = {
@@ -241,7 +241,8 @@ const withRecordedMinutes = (period: WorkloadPeriod): WorkloadPeriod => {
 /**
  * Workload Periods for the range ending at `endAt`: a long GPU-bound game, a
  * streaming encoder that overlaps it, a CPU-bound compile, and a Java program
- * whose name is a generic runtime, recorded before GPU recording began.
+ * that keeps about one of the 16 threads busy, whose name is a generic runtime,
+ * recorded before GPU recording began.
  */
 export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
   const game = workloadPeriod(endAt, 3, 150, {
@@ -250,8 +251,11 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
   return {
     kind: "available",
     rule: {
-      cpu_percent: 25,
+      cpu_percent: 5.625,
+      logical_processors: 16,
       gpu_percent: 20,
+      heavy_cpu_percent: 25,
+      heavy_gpu_percent: 50,
       max_gap_minutes: 5,
       min_high_load_minutes: 5,
     },
@@ -260,7 +264,7 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
         process_name: "javaw.exe",
         generic_runtime: true,
         gpu_usage_recorded: false,
-        process_cpu_usage: summary(27.5, 35.0),
+        process_cpu_usage: summary(6.4, 8.1),
         process_gpu_usage: notRecorded,
         system: {
           ...game.system,
@@ -281,10 +285,24 @@ export const buildWorkloadPeriods = (endAt: string): WorkloadPeriods => {
       game,
       workloadPeriod(endAt, 3.5, 60, {
         process_name: "fixture-encoder",
-        process_cpu_usage: summary(12.0, 22.0),
+        process_cpu_usage: summary(3.1, 4.8),
         process_gpu_usage: summary(24.0, 31.0),
         overlapping_process_names: ["fixture-game"],
       }),
     ].map(withRecordedMinutes),
   };
 };
+
+const fixtureIcon = (color: string) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="${color}"/><circle cx="12" cy="12" r="5" fill="white"/></svg>`,
+  )}`;
+
+/** Icons for two of the fixture applications; the others have none recorded. */
+export const buildProcessIcons = (names: string[]): Record<string, string> =>
+  Object.fromEntries(
+    [
+      ["fixture-game", fixtureIcon("#7c3aed")],
+      ["javaw.exe", fixtureIcon("#ea580c")],
+    ].filter(([name]) => names.includes(name)),
+  );

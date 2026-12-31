@@ -10,6 +10,10 @@ Amended for contract version 2
 ([#3148](https://github.com/shm11C3/HardwareVisualizer/issues/3148)):
 consent covers published Data Categories (decision 2), and sensor provider
 outcomes carry a closed not-answered reason class (decisions 3 and 4).
+Amended for contract version 3: a Data Category names the database in use, so
+the retirement of SQLite
+([ADR 0025](0025-retire-sqlite-conversion-path-in-v2.md)) can be timed from the
+share still on it (decision 3).
 
 This record is the public decision and advance notice the RFC asks for. The
 merge date of the pull request that added this file is **T0**: 2026-11-03,
@@ -74,8 +78,9 @@ publicly reviewed exception rather than an implementation detail.
    per-UTC-month Installation Tokens, enumerated Product Event counters, and
    enumerated true-only daily State Flags (features switched on, navigation
    layout, Performance View, CPU and GPU vendor class, sensor provider
-   availability, and from contract version 2 the closed reason class of a
-   sensor provider attempt that did not answer). It never carries names,
+   availability, from contract version 2 the closed reason class of a
+   sensor provider attempt that did not answer, and from contract version 3
+   the database in use). It never carries names,
    hostnames, account identifiers, IP as a payload field, MAC addresses,
    serial numbers, device IDs, model names, process or window names, paths,
    logs, stack traces, free-form text, raw hardware readings, exact

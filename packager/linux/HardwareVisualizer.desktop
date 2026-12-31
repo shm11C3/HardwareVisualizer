@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories={{categories}}
+StartupWMClass=HardwareVisualizer
+Terminal=false

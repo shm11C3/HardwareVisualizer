@@ -27,6 +27,46 @@ disk does not lock the user out of the application, and the next launch asks
 again. An unconverted archive can therefore still exist when v2.0.0 ships, and
 the updater split and the detector below stay necessary.
 
+Status update (2026-12-27): the required step above never shipped in a stable
+release and moves to a later 1.x release, so it is announced first. A
+conversion needs free space of about three times the database, and demanding
+that without notice is unfair to the users with the most history. Until then,
+an install still on SQLite is reminded after each app update and a week after
+its last answer. The reminder states the space needed and can be put off. An
+earlier "Later" does not silence it. The "Later" precondition below is open
+again until the required step ships.
+
+Amended by [ADR 0038](0038-replace-tauri-and-react-with-gpui.md) (2026-12-29):
+the six-month window in Decision 3 no longer applies, and v2.0.0 is planned for
+February to March 2027, a target that may move. The window was measured in time
+because adoption could not be measured. That has changed: since v1.14.0, product
+analytics reports which database an installation uses ([ADR
+0028](0028-opt-in-product-analytics.md), contract version 3). The maintainer
+decides from the share still on SQLite when conversion becomes required and when
+the bridge release and v2.0.0 ship. The required step and the bridge release are
+on hold until then.
+
+The share covers only installations on v1.14.0 or later that opted in, so older
+versions, which are the least likely to have converted, are missing from it. It
+therefore does not replace the safeguards. The split update endpoints in
+Decision 4 keep the in-app updater from moving an unconverted archive to 2.x,
+and the detector in Decision 5 stops a 2.x that was installed by hand or by a
+package manager. All preconditions below still have to be met first. If a fix is
+needed while users still wait for 2.x, a later 1.x release that contains the
+conversion takes over as the bridge release, and the existing endpoint serves
+that one.
+
+Status update (2026-12-30): the maintainer plans the bridge release, v1.15.0, for
+January 5 to 8, 2027, and v2.0.0 about two weeks later, on WinGet too. The old URL is
+pinned by its content: every stable 2.x release carries the bridge release's
+`latest.json`, and 2.x is published in `latest-v2.json` beside it. 2.x can then be
+GitHub's latest release, so download links and the install script lead to it. The second
+endpoint, which the bridge release has to know, is
+`releases/latest/download/latest-v2.json`. It does not exist before v2.0.0, and the
+bridge release has to read that as "no update". A 1.x release after v2.0.0
+is never marked as the latest one, and reaches older versions through the next 2.x. The
+preconditions are unchanged.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are
@@ -124,17 +164,17 @@ Removal waits for each of these, all in 1.x:
 
 - A fresh install creates a native database directly
   ([#2191](https://github.com/shm11C3/HardwareVisualizer/issues/2191)).
-- The "Later" path is closed: conversion is required in a 1.x release (see the
-  2026-12-26 status update above).
+- The "Later" path is closed: conversion is required in a 1.x release. Open;
+  see the 2026-12-27 status update above.
 - An explicit **Remove recovery copy** action for the `.retired` SQLite file has
-  shipped, because v2.0.0 will no longer explain where that file came from.
+  shipped, because v2.0.0 will no longer explain where that file came from
+  ([#2195](https://github.com/shm11C3/HardwareVisualizer/issues/2195)).
 - The release process names the bridge release and protects it from deletion.
 - The two-endpoint distribution exists and has been exercised before v2.0.0:
   the old URL still resolves to the bridge release after a 2.x release is
   published, and the bridge release updates to 2.x from the new one. How the
-  old URL is pinned is a release-engineering choice; the simplest is never
-  marking a 2.x release as GitHub's latest, which also leaves the repository's
-  "Latest release" badge on the bridge release.
+  old URL is pinned is a release-engineering choice, made in the status update of
+  2026-12-30 above.
 - A test installs the bridge release over a v2.0.0 that stopped at the detector
   and converts from there.
 
@@ -143,13 +183,13 @@ Replacing the SQLite epoch oracle is a separate decision. Until it is made,
 
 ## Alternatives and trade-offs
 
-| Alternative | Why not selected |
-| --- | --- |
-| Remove in a 1.x minor once most users have converted | "Most" cannot be measured without telemetry, and the updater can move an unconverted install straight onto that release. |
-| Keep both engines indefinitely | Every new family is implemented twice and proven bit-identical forever, and it turns the temporary topology ADR 0022 accepted into the permanent split it rejected. |
-| Convert silently at startup in a late 1.x, then remove | A multi-gigabyte conversion needs disk space, time and a visible failure path; starting it without the user's choice breaks DP-06. Requiring conversion remains possible, but as an explicit step. |
-| Keep a read-only SQLite importer in 2.x | An importer is the candidate builder, finalization and reconciliation under another name, so most of the machinery and its tests would stay. |
-| Keep one updater endpoint and rely on the detector alone | Every unconverted install that updates lands on v2.0.0, and the only remedy is installing 1.x over it: a downgrade nobody tested, as the routine path for an unknown number of users. |
+| Alternative                                              | Why not selected                                                                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remove in a 1.x minor once most users have converted     | "Most" cannot be measured without telemetry, and the updater can move an unconverted install straight onto that release.                                                                           |
+| Keep both engines indefinitely                           | Every new family is implemented twice and proven bit-identical forever, and it turns the temporary topology ADR 0022 accepted into the permanent split it rejected.                                |
+| Convert silently at startup in a late 1.x, then remove   | A multi-gigabyte conversion needs disk space, time and a visible failure path; starting it without the user's choice breaks DP-06. Requiring conversion remains possible, but as an explicit step. |
+| Keep a read-only SQLite importer in 2.x                  | An importer is the candidate builder, finalization and reconciliation under another name, so most of the machinery and its tests would stay.                                                       |
+| Keep one updater endpoint and rely on the detector alone | Every unconverted install that updates lands on v2.0.0, and the only remedy is installing 1.x over it: a downgrade nobody tested, as the routine path for an unknown number of users.              |
 
 ## Consequences
 
@@ -163,5 +203,4 @@ updates again, with their data untouched throughout. Downgrading from 2.x to 1.x
 otherwise stays unsupported, as
 [#2052](https://github.com/shm11C3/HardwareVisualizer/issues/2052) already
 deferred it. The bridge release, the second updater endpoint and the pinned old
-URL become permanent release-engineering obligations, and visitors to the
-repository see the bridge release labelled as the latest one.
+URL become permanent release-engineering obligations.

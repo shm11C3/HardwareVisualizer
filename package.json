@@ -32,7 +32,7 @@
     "gen:licenses:tmp": "node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@playwright/test": "^1.65.2",
     "@rolldown/plugin-babel": "^0.3.2",
     "@tailwindcss/vite": "^4.3.4",
@@ -54,7 +54,7 @@
     "rollup-plugin-visualizer": "^7.3.0",
     "selenium-webdriver": "^4.54.0",
     "tailwindcss": "^4.1.17",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.2",
     "vitest": "^5.0.3"
   },
@@ -96,8 +96,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-error-boundary": "^6.1.7",
-    "react-hook-form": "^7.93.0",
-    "react-i18next": "^18.0.3",
+    "react-hook-form": "^7.94.0",
+    "react-i18next": "^18.0.4",
     "recharts": "^3.11.3",
     "tailwind-merge": "^3.7.3",
     "tailwind-variants": "^4.1.0",

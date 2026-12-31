@@ -104,7 +104,7 @@ reading. Free and used space come from the one-shot `getHardwareInfo` fetch,
 not the 1 Hz update stream, so presenting them next to live metrics would
 claim a liveness the data does not have. They also belong with the daily
 Storage Health record and the drive facts they describe. What belongs on the
-Performance side is disk *activity* (throughput, busy time), which the backend
+Performance side is disk _activity_ (throughput, busy time), which the backend
 does not collect yet; when it does, it joins the Compact rows and the panel
 stack as a live metric. A capacity reading may only appear on a Performance
 surface if it is labelled as a snapshot with its own timestamp instead of
@@ -166,6 +166,136 @@ when the reasons are not supported and shows nothing while support is unknown.
 The reasons are live only. A per-minute share of time limited is not archived,
 because one sample a second misses limits that come and go within it; a history
 would need the driver's own time counters.
+
+## Revision: the GPU instrument shows only clock limits worth attention
+
+Reason: the driver reports limits during normal operation too. A GeForce RTX
+5080 at 0 to 2% usage and 322 to 660 MHz, far below its power limit and at
+33 °C, reported a reliability limit in all of 15 samples taken a second apart.
+Shown as a clock limit, that reads as a fault and explains nothing.
+
+Decision: this replaces what #2982 decided to show. The GPU instrument names
+only the power limit, the temperature limit and a hardware slowdown. It shows no
+line for any other reason, when no reason is active, or when the GPU's reasons
+cannot be read. It does not say "no limit" in those cases, because the driver
+may be reporting one. Core still collects every reason, and the reasons stay
+live only. The clocks keep saying when they are unsupported.
+
+## Revision: live graphs move at a constant speed in v2.0.0
+
+Reason: in 1.x a graph jumps once a second, and the Soft line style draws a peak of one
+second at 100% as about 67%.
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)):
+
+- The graphs move at a constant speed. Their right edge is two seconds behind the
+  numbers, because the curve into a reading depends on the reading after it.
+- Every line passes through the real readings. There is no Soft style.
+- When animations are turned off in the system, the graphs step once a second.
+
+## Revision: the CPU card shows the live clock of the fastest core in v2.0.0
+
+Reason: the clock in 1.x is read once and is the nominal clock on many PCs, although it
+stands beside live readings.
+
+The maintainer decided on 2026-12-29 that the clock is live, and on 2026-12-30 that it is
+the one of the fastest core and not an average
+([#3313](https://github.com/shm11C3/HardwareVisualizer/issues/3313)):
+
+- The label says that it is the fastest core. An average can be a clock that no core
+  has, on a CPU with different kinds of cores.
+- Without a trustworthy source there is no live clock, and the static value never
+  passes for one.
+- Windows reports a base clock, so the card shows it there under that name while there
+  is no live clock. The maintainer decided this on 2026-12-30, after #3454 was built
+  this way. 1.x always shows this number, and leaving it out would take it away from
+  users of Windows 10, which probably has no source for the live clock yet.
+
+A choice of the implementation (#3454): on Linux and macOS the static value is the speed
+of one core at the start. The card and the System Specifications sheet leave it out there.
+
+## Revision: the sheet shows every drive at once in v2.0.0
+
+Reason: 1.x shows the health of one drive at a time, so a drive in a worse state can be
+hidden behind the selected one
+([ADR 0008](0008-selected-storage-device-overrides-focus.md)).
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) that System
+Specifications shows every drive at once, each with its own status. No drive is
+selected there.
+
+## Revision: a Panels menu replaces the edit mode in v2.0.0
+
+Reason: v2.0.0 rebuilds this screen with GPUI
+([ADR 0038](0038-replace-tauri-and-react-with-gpui.md)). In 1.x, showing or
+moving a panel takes entering a mode, and the number on its button does not say
+what is new. This revision applies to v2.0.0 only; 1.x keeps the decisions above.
+
+Decision:
+
+- A Panels menu lists every panel with a checkbox, and with buttons that move it up
+  or down. It also restores the default layout. There is no edit mode and no strip
+  of hidden panels.
+- A panel is moved at any time by dragging its heading onto another panel, whose
+  place it takes. The buttons in the menu do the same with the keyboard.
+- The width of the window decides between one and two columns. The stored column
+  count is not used, and a single column in a wide window goes away.
+- One Sensors panel replaces Motherboard Sensors, Cooling and Power Devices and the
+  core temperatures below Per-core Usage. Its groups are folded one by one, and a
+  folded group is not read. One Power panel shows the current watts and the graph
+  together.
+- A new installation shows every panel. A panel that an update adds arrives hidden
+  and is marked as new in the menu, and the button carries a mark until the menu has
+  been opened.
+- The order and the hidden panels of 1.x carry over. The Sensors panel takes the
+  place of the first of its three sources that was on screen, and the groups of the
+  others start folded, so that nothing is read that the user had hidden. v2.0.0
+  saves its own layout beside the one of 1.x and never changes that one.
+
+A hidden panel still costs nothing: it is not drawn, and what only it shows is not
+read. The exception is the amount of memory in use, which the RAM card shows. It is
+read without the process list while the Live Process Table is hidden.
+
+## Revision: Monitor shows the values and holds its options in v2.0.0
+
+Reason: Monitor is read from a distance, but in 1.x it showed the numbers only in a
+tooltip, and its options were spread over the graph settings, where some worked only
+together with others.
+
+Decision:
+
+- The current usage of CPU, RAM and GPU is always above the graph in large type, with
+  the temperature, the watts and the memory in use beside it. The axes are always
+  drawn. There is no Monitor without numbers.
+- The large numbers are the legend: a click on one hides or shows its line. While the
+  pointer is on the graph, they stay at the current values, and the values of that
+  second are below the graph.
+- One graph or one for each line, the power graph and the margin are changed in
+  Monitor. The margin no longer depends on the setting that fits graphs to the window,
+  because they always fit.
+- A window that is too small for the cards shows the readings only in Panels. Monitor
+  keeps its numbers and its graph there, and leaves out its options.
+- The keys of 1.x are kept: `performanceLayoutPreset`, `performanceMonitorPowerMode`
+  and `graphMarginPx`.
+
+## Revision: a mini monitor replaces Compact in v2.0.0
+
+Reason: Compact was useful only in a small window, so the user had to choose the view,
+expand it and make the window smaller, and undo all of it afterwards.
+
+Decision:
+
+- A button on Performance opens the mini monitor: a window with only the readings of
+  CPU, RAM and GPU, which remembers its own size and place. The usual window closes
+  meanwhile and returns where it was, with the button in the mini monitor, Escape or a
+  shortcut to another screen.
+- It is open again after a restart, as the expanded Compact of 1.x was, under the same
+  key `performanceCompactExpanded`. A stored Compact view that was not expanded opens
+  Panels.
+- The usual window still shows the same readings when it is made too small for the
+  cards. It has no button there, because making it larger is enough.
 
 ## Consequences
 

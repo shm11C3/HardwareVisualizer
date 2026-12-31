@@ -21,9 +21,13 @@ pub mod memory;
 #[cfg(feature = "full")]
 pub mod motherboard;
 #[cfg(feature = "full")]
+mod motherboard_sensor_blocker;
+#[cfg(feature = "full")]
 pub mod network;
 #[cfg(feature = "full")]
 pub mod process_elevation;
+#[cfg(feature = "full")]
+pub(crate) mod process_executable;
 pub(crate) mod protected_path;
 pub mod sensors;
 
@@ -115,6 +119,10 @@ impl SuperIoPlatform for WindowsPlatform {
 #[cfg(feature = "full")]
 #[async_trait]
 impl SensorPlatform for WindowsPlatform {
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    crate::providers::pdh_provider::sample_fastest_core_clock_mhz()
+  }
+
   async fn sensor_service_status(&self) -> bool {
     crate::sensor_service::windows::status().await
   }
@@ -139,10 +147,17 @@ impl SensorPlatform for WindowsPlatform {
     sensors::sample_motherboard_sensors()
   }
 
+  fn motherboard_sensor_blocker(
+    &self,
+  ) -> Option<crate::models::MotherboardSensorBlocker> {
+    motherboard_sensor_blocker::find()
+  }
+
   fn external_sensor_device_providers(
     &self,
-  ) -> Vec<Box<dyn crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider>>{
-    use crate::infrastructure::providers::nzxt_kraken_elite_hid::NzxtKrakenEliteHidProvider;
+  ) -> Vec<Box<dyn crate::providers::external_sensor_device::ExternalSensorDeviceProvider>>
+  {
+    use crate::providers::nzxt_kraken_elite_hid::NzxtKrakenEliteHidProvider;
     vec![Box::new(NzxtKrakenEliteHidProvider::new())]
   }
 }

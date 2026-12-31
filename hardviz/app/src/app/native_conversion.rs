@@ -6,7 +6,7 @@
 //! [`finalize_candidate_database`], [`reconcile_native_database`],
 //! [`select_native_database`]) and the invariants documented on them; this
 //! module is the one place in the App that calls them in order, on the
-//! paths [`crate::infrastructure::database::native_paths`] resolves, and
+//! paths [`crate::database::native_paths`] resolves, and
 //! that pauses and resumes the App's own database producers around the step
 //! that requires them quiesced.
 //!
@@ -41,9 +41,8 @@
 //! separate file, so nothing needs to pause for them.
 
 // No caller drives this yet: #2136 adds the explicit user-triggered flow
-// that invokes `run_conversion`, the same way `native_schema`'s definition
-// waits for the finalizer that reads it. The driver is fully exercised by
-// this module's own integration tests in the meantime - see the module for
+// that invokes `run_conversion`. The driver is fully exercised by this
+// module's own integration tests in the meantime - see the module for
 // why testing it does not, by itself, satisfy the plain (non-test) build's
 // dead-code analysis: `app` is a private module tree, so nothing here is
 // externally reachable either.
@@ -58,6 +57,7 @@ use hardviz_persistence::database::native_database::{
   finalize_candidate_database, plan_conversion_space, reconcile_native_database,
   select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::{
   ArchiveController, CoolingRollupController, StorageHealthController,
 };
@@ -66,7 +66,7 @@ use crate::app::native_lifecycle::{
   ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   inspect_startup_authority,
 };
-use crate::infrastructure::database::{migration, native_schema};
+use crate::database::migration;
 use crate::workers::WorkersState;
 use crate::{log_error, log_info};
 
@@ -100,24 +100,8 @@ pub(crate) const WORK_DEBRIS_PREFIX: &str = ".hardwarevisualizer-duckdb-";
 /// `app::native_maintenance::discard_native_authority_files`, which matches
 /// the same [`WORK_DEBRIS_PREFIX`] with its own fail-stop sweep rather than
 /// calling this function.
-fn discard_stale_conversion_work(workspace: &Path) {
-  let Ok(entries) = std::fs::read_dir(workspace) else {
-    return;
-  };
-  for entry in entries.filter_map(Result::ok) {
-    let file_name = entry.file_name();
-    let Some(file_name) = file_name.to_str() else {
-      continue;
-    };
-    if !file_name.starts_with(WORK_DEBRIS_PREFIX)
-      || file_name.starts_with(LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX)
-    {
-      continue;
-    }
-    if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-      continue;
-    }
-    let path = entry.path();
+pub(crate) fn discard_stale_conversion_work(workspace: &Path) {
+  for path in stale_conversion_work(workspace) {
     match std::fs::remove_dir_all(&path) {
       Ok(()) => log_info!(
         "discarded stale conversion work directory before starting a new attempt",
@@ -131,6 +115,46 @@ fn discard_stale_conversion_work(workspace: &Path) {
       ),
     }
   }
+}
+
+/// The directories [`discard_stale_conversion_work`] removes.
+fn stale_conversion_work(workspace: &Path) -> Vec<PathBuf> {
+  let Ok(entries) = std::fs::read_dir(workspace) else {
+    return Vec::new();
+  };
+  entries
+    .filter_map(Result::ok)
+    .filter(|entry| {
+      entry.file_name().to_str().is_some_and(|name| {
+        name.starts_with(WORK_DEBRIS_PREFIX)
+          && !name.starts_with(LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX)
+      }) && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    })
+    .map(|entry| entry.path())
+    .collect()
+}
+
+/// The space a new attempt frees before its preflight, by removing what
+/// [`discard_stale_conversion_work`] matches.
+pub(crate) fn stale_conversion_work_bytes(workspace: &Path) -> u64 {
+  fn directory_bytes(directory: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+      return 0;
+    };
+    entries
+      .filter_map(Result::ok)
+      .map(|entry| match entry.metadata() {
+        Ok(metadata) if metadata.is_dir() => directory_bytes(&entry.path()),
+        Ok(metadata) => metadata.len(),
+        Err(_) => 0,
+      })
+      .sum()
+  }
+
+  stale_conversion_work(workspace)
+    .iter()
+    .map(|directory| directory_bytes(directory))
+    .sum()
 }
 
 /// A one-shot, driver-wide cancellation flag, checked between steps.
@@ -540,11 +564,11 @@ pub fn build_producer_resumers(
           );
           let runtime = runtime.clone();
           Some(Box::new(move || {
-            let sink: hardviz_persistence::ExternalComponentGuidanceSink =
-              std::sync::Arc::new(move |candidates| {
-                guidance_state.record_candidates(candidates);
+            let sink: hardviz_persistence::StorageHealthCheckSink =
+              std::sync::Arc::new(move |check| {
+                guidance_state.record_candidates(check.guidance_candidates.clone());
               });
-            StorageHealthController::setup_with_guidance_sink(
+            StorageHealthController::setup_with_check_sink(
               runtime,
               retention_days,
               identity_hash_key,
@@ -574,7 +598,7 @@ pub fn build_producer_resumers(
 }
 
 /// Which databases one conversion works on. App resolves all three
-/// ([`crate::infrastructure::database::native_paths`] and
+/// ([`crate::database::native_paths`] and
 /// [`native_schema::NATIVE_SCHEMA_VERSION`]); they travel together so a test
 /// can point the whole driver at a temporary directory.
 pub struct ConversionTarget {
@@ -661,8 +685,8 @@ impl std::error::Error for ConversionError {}
 /// every database producer, reconcile, select, resume every producer.
 ///
 /// `paths` and `workspace` are the caller's resolved
-/// [`crate::infrastructure::database::native_paths::authority_paths`] and
-/// [`crate::infrastructure::database::native_paths::database_directory`] -
+/// [`crate::database::native_paths::authority_paths`] and
+/// [`crate::database::native_paths::database_directory`] -
 /// taken as parameters, not resolved here, so this function never depends on
 /// the real app-data directory and a test can point it at a temporary one.
 ///
@@ -2587,13 +2611,17 @@ mod tests {
 
     std::fs::create_dir(&stale_driver).unwrap();
     std::fs::write(stale_driver.join("candidate.duckdb"), b"partial").unwrap();
-    std::fs::create_dir(&stale_finalize).unwrap();
+    std::fs::create_dir_all(stale_finalize.join("spill")).unwrap();
+    std::fs::write(stale_finalize.join("spill").join("block"), b"temp").unwrap();
     std::fs::create_dir(&unrelated_dir).unwrap();
     std::fs::create_dir(&legacy_runtime_spill).unwrap();
     std::fs::write(&unrelated_file, b"not a directory, must survive").unwrap();
 
+    assert_eq!(stale_conversion_work_bytes(directory.path()), 11);
+
     discard_stale_conversion_work(directory.path());
 
+    assert_eq!(stale_conversion_work_bytes(directory.path()), 0);
     assert!(!stale_driver.exists());
     assert!(!stale_finalize.exists());
     assert!(legacy_runtime_spill.is_dir());

@@ -3,6 +3,7 @@ import { DatabaseConversionSettings } from "./DatabaseConversionSettings";
 import { DataRetentionSettings } from "./DataRetentionSettings";
 import { InsightsTitle } from "./InsightsTitle";
 import { InsightsToggle } from "./InsightsToggle";
+import { SqliteRecoveryCopySettings } from "./SqliteRecoveryCopySettings";
 
 export const InsightsSettings = () => {
   return (
@@ -14,6 +15,7 @@ export const InsightsSettings = () => {
           <DataRetentionSettings />
           <AmbientSensorToggle />
           <DatabaseConversionSettings />
+          <SqliteRecoveryCopySettings />
         </div>
       </div>
     </div>

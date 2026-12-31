@@ -93,7 +93,7 @@
 //! scoped connection to record the selection, and is not this boundary's
 //! owner) simply calls `reobserve_authority()` next; nothing else is needed.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
 use super::archive_queries::{
   AmbientArchiveSeries, ArchiveBucketTimestamp, ArchiveSeriesError, ArchiveSeriesPoint,
@@ -152,6 +152,7 @@ pub enum DispatchError {
 
 #[cfg(feature = "duckdb-archive")]
 mod boundary {
+  use std::path::Path;
   use std::sync::{Arc, OnceLock};
 
   use tokio::sync::RwLock;
@@ -448,6 +449,62 @@ mod boundary {
       close_or_refuse(&mut guard, database).await?;
     }
     Ok(())
+  }
+
+  /// The path of the native database this boundary owns.
+  pub(super) fn native_path() -> &'static Path {
+    &config().paths.native_database
+  }
+
+  /// Close the live native owner, let `exchange` replace its file, and open what
+  /// is there afterwards, also when `exchange` failed. An error means that
+  /// `exchange` did not replace it.
+  ///
+  /// Detached like [`reobserve_authority`], so dropping the caller cannot leave
+  /// the boundary without an owner. Consumers wait for the lock meanwhile.
+  pub(super) async fn exchange_native<T: Send + 'static>(
+    exchange: impl FnOnce(&Path) -> Result<T, NativeDatabaseError> + Send + 'static,
+  ) -> Result<T, DispatchError> {
+    let active = active();
+    tokio::spawn(async move {
+      let mut guard = active.write().await;
+      if let Backend::Sqlite = backend_from_active(&guard)? {
+        return Err(DispatchError::NativeUnavailable {
+          reason: "the native database is no longer selected".to_owned(),
+        });
+      }
+      let reason = "the history is being replaced".to_owned();
+      if let Active::Native(database) =
+        std::mem::replace(&mut *guard, Active::Unavailable(reason))
+      {
+        close_or_refuse(&mut guard, database).await?;
+      }
+      let exchanged = tokio::task::spawn_blocking(|| exchange(native_path()))
+        .await
+        .unwrap_or_else(|error| {
+          Err(NativeDatabaseError::Worker {
+            message: error.to_string(),
+          })
+        });
+      let reopened =
+        reobserve_authority_locked(&mut guard, config(), Expectation::Selected).await;
+      let exchanged = exchanged?;
+      super::archive_export::count_replacement();
+      // The files are exchanged, and the caller has to learn that to finish the
+      // rest of the restore. The next start opens the database again.
+      if !matches!(reopened, Ok(AuthorityState::NativeSelected)) {
+        hardviz_core::log_warn!(
+          "the replaced database could not be opened again",
+          "dispatch::exchange_native",
+          Some(format!("{reopened:?}"))
+        );
+      }
+      Ok(exchanged)
+    })
+    .await
+    .map_err(|error| DispatchError::NativeUnavailable {
+      reason: format!("the native database exchange task failed: {error}"),
+    })?
   }
 
   /// Guards every dispatch-routed write that is not one of the producers
@@ -1335,6 +1392,261 @@ pub mod process_gpu_stats {
   }
 }
 
+/// Executable paths by process name, native-only (ADR 0030):
+/// `super::native_database::process_executables` is its only engine. While
+/// SQLite answers, and in builds without `duckdb-archive`, writes and cleanup
+/// are no-ops and the read answers [`NativeOnly::NeedsNativeDatabase`].
+///
+/// Its writer is the archive producer, as for [`process_gpu_stats`], so no
+/// write permit is taken here.
+pub mod process_executables {
+  use super::*;
+  use crate::archive_data::ProcessExecutable;
+
+  pub async fn record(executables: Vec<ProcessExecutable>) -> Result<(), DispatchError> {
+    if executables.is_empty() {
+      return Ok(());
+    }
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::record(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          executables,
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  /// Delete the names no longer in the Process Stats family.
+  pub async fn delete_unarchived() -> Result<(), DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(()),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::delete_unarchived(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn select_all() -> Result<NativeOnly<Vec<ProcessExecutable>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_executables::select_all(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+}
+
+/// The reads behind an Archive Export (#3314), native-only because the export
+/// arrives with v2.0.0, which has no SQLite archive (ADR 0025). While SQLite
+/// answers, and in builds without `duckdb-archive`, both reads answer
+/// [`NativeOnly::NeedsNativeDatabase`].
+pub(crate) mod archive_export {
+  use std::sync::atomic::{AtomicU64, Ordering};
+
+  use super::*;
+  use crate::archive_export::{ArchiveExportKind, ArchiveExportRow, RecordedStamps};
+
+  static REPLACED: AtomicU64 = AtomicU64::new(0);
+
+  /// Counts the restores of this process. Reads between two equal answers come from
+  /// one history.
+  pub(crate) fn times_replaced() -> u64 {
+    REPLACED.load(Ordering::SeqCst)
+  }
+
+  /// Only while no consumer can read, so that none reads the new history first.
+  #[cfg(feature = "duckdb-archive")]
+  pub(super) fn count_replacement() {
+    REPLACED.fetch_add(1, Ordering::SeqCst);
+  }
+
+  pub(crate) async fn recorded_stamps(
+    kind: ArchiveExportKind,
+    start: String,
+    end: String,
+  ) -> Result<NativeOnly<Option<RecordedStamps>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::archive_export::recorded_stamps(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          kind,
+          start,
+          end,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (kind, start, end);
+        match never {}
+      }
+    }
+  }
+
+  pub(crate) async fn select_rows(
+    kind: ArchiveExportKind,
+    from: String,
+    to: String,
+  ) -> Result<NativeOnly<Vec<ArchiveExportRow>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::archive_export::select_rows(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          kind,
+          from,
+          to,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (kind, from, to);
+        match never {}
+      }
+    }
+  }
+}
+
+/// Backup and restore of the whole native database (#3314). There is none to back
+/// up while SQLite answers.
+#[cfg(feature = "duckdb-archive")]
+pub(crate) mod backup {
+  use std::path::PathBuf;
+
+  use super::super::native_database::backup::{self, Origin, Snapshot, StagedRestore};
+  use super::{DispatchError, NativeOnly, boundary, native_only_backend};
+  use crate::backup::BackupLabel;
+
+  pub(crate) async fn snapshot(
+    label: BackupLabel,
+  ) -> Result<NativeOnly<Snapshot>, DispatchError> {
+    Ok(match native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
+      NativeOnly::Available(database) => {
+        NativeOnly::Available(backup::snapshot(&database, label).await?)
+      }
+    })
+  }
+
+  /// The path of the live database and what it records about its origin.
+  pub(crate) async fn live_origin() -> Result<NativeOnly<(PathBuf, Origin)>, DispatchError>
+  {
+    Ok(match native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
+      NativeOnly::Available(database) => NativeOnly::Available((
+        boundary::native_path().to_owned(),
+        backup::origin(&database).await?,
+      )),
+    })
+  }
+
+  /// Replace the live database and return where the replaced one is kept.
+  pub(crate) async fn exchange(
+    staged: StagedRestore,
+    label: BackupLabel,
+  ) -> Result<PathBuf, DispatchError> {
+    boundary::exchange_native(move |live| backup::exchange(staged, live, &label)).await
+  }
+}
+
+/// The use of apps and their processes over a period (#3312), derived on read
+/// from the Process Stats and per-process GPU families and native-only for the
+/// reason the GPU family is (ADR 0030). While SQLite answers, and in builds without
+/// `duckdb-archive`, both reads answer [`NativeOnly::NeedsNativeDatabase`].
+pub(crate) mod process_usage {
+  use super::*;
+  use crate::process_usage::UsageTotals;
+
+  pub(crate) async fn select_app_totals(
+    from: String,
+    to: String,
+  ) -> Result<NativeOnly<Vec<(String, UsageTotals)>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_usage::select_app_totals(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          from,
+          to,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (from, to);
+        match never {}
+      }
+    }
+  }
+
+  pub(crate) async fn select_process_totals(
+    process_name: String,
+    from: String,
+    to: String,
+  ) -> Result<NativeOnly<Vec<(i64, UsageTotals)>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::process_usage::select_process_totals(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          process_name,
+          from,
+          to,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (process_name, from, to);
+        match never {}
+      }
+    }
+  }
+}
+
 /// Workload Periods (#3162), derived on read from the Process Stats and
 /// per-process GPU families and native-only for the reason the GPU family is
 /// (ADR 0030): `super::native_database::workload_period` is its only engine.
@@ -1347,6 +1659,7 @@ pub mod workload_period {
   pub async fn select_workload_periods(
     start: String,
     end: String,
+    logical_processors: usize,
   ) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
     match super::native_only_backend().await? {
       NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
@@ -1357,6 +1670,7 @@ pub mod workload_period {
           super::super::native_database::NativeCancellation::new(),
           start,
           end,
+          logical_processors,
         )
         .await
         .map(NativeOnly::Available)
@@ -1364,7 +1678,7 @@ pub mod workload_period {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (start, end);
+        let _ = (start, end, logical_processors);
         match never {}
       }
     }
@@ -1382,6 +1696,7 @@ pub mod workload_period {
         select_workload_periods(
           "2026-09-01T00:00:00+00:00".to_owned(),
           "2026-09-02T00:00:00+00:00".to_owned(),
+          16,
         )
         .await
         .unwrap(),
@@ -1688,6 +2003,80 @@ pub mod cooling_band_power_fan_daily_summary {
   }
 }
 
+/// The parts this PC last reported, native-only (ADR 0030):
+/// `super::native_database::detected_hardware` is its only engine.
+pub mod detected_hardware {
+  use super::*;
+  use crate::detected_hardware::{DetectedChange, ReportedPart};
+  use chrono::NaiveDateTime;
+
+  pub async fn observe(
+    parts: Vec<ReportedPart>,
+    now: NaiveDateTime,
+  ) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::observe(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          parts,
+          now,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = (parts, now);
+        match never {}
+      }
+    }
+  }
+
+  pub async fn list() -> Result<NativeOnly<Vec<DetectedChange>>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::list(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => match never {},
+    }
+  }
+
+  pub async fn dismiss(moment: NaiveDateTime) -> Result<NativeOnly<()>, DispatchError> {
+    match super::native_only_backend().await? {
+      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
+      #[cfg(feature = "duckdb-archive")]
+      NativeOnly::Available(database) => {
+        super::super::native_database::detected_hardware::dismiss(
+          &database,
+          super::super::native_database::NativeCancellation::new(),
+          moment,
+        )
+        .await
+        .map(NativeOnly::Available)
+        .map_err(DispatchError::from)
+      }
+      #[cfg(not(feature = "duckdb-archive"))]
+      NativeOnly::Available(never) => {
+        let _ = moment;
+        match never {}
+      }
+    }
+  }
+}
+
 /// Hardware Change records (#2543), native-only (ADR 0030):
 /// `super::native_database::hardware_change` is its only engine. While SQLite
 /// answers, and in builds without `duckdb-archive`, every call answers
@@ -1937,21 +2326,32 @@ pub mod data_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::hardware_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::data_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2250,21 +2650,32 @@ pub mod ambient_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::ambient_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::ambient_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -2369,21 +2780,32 @@ pub mod fan_archive {
     }
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(not(feature = "duckdb-archive"))]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    _kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     super::super::fan_archive::delete_old_data(retention_days)
       .await
       .map_err(DispatchError::from)
   }
 
+  /// `kept` outlives the Retention Period. While SQLite is authoritative there
+  /// is no Hardware Change, so nothing is kept there.
   #[cfg(feature = "duckdb-archive")]
-  pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
+  pub async fn delete_old_data(
+    retention_days: u32,
+    kept: &[(DateTime<Utc>, DateTime<Utc>)],
+  ) -> Result<(), DispatchError> {
     match super::boundary::resolve_backend().await? {
       super::boundary::Backend::Native(database) => {
         super::super::native_database::fan_archive::delete_old_data(
           &database,
           super::super::native_database::NativeCancellation::new(),
           retention_days,
+          kept,
         )
         .await
         .map(|_deleted| ())
@@ -3498,6 +3920,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3508,6 +3931,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3517,7 +3941,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }
@@ -3549,6 +3973,7 @@ pub mod cooling_period_baseline {
 
   pub async fn insert_established_delta_baseline(
     change_date: NaiveDate,
+    change_time: Option<NaiveTime>,
     baseline: &EstablishedDeltaBaseline,
   ) -> Result<NativeOnly<()>, DispatchError> {
     match super::native_only_backend().await? {
@@ -3559,6 +3984,7 @@ pub mod cooling_period_baseline {
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
+          change_time,
           baseline,
           Utc::now(),
         )
@@ -3568,7 +3994,7 @@ pub mod cooling_period_baseline {
       }
       #[cfg(not(feature = "duckdb-archive"))]
       NativeOnly::Available(never) => {
-        let _ = (change_date, baseline);
+        let _ = (change_date, change_time, baseline);
         match never {}
       }
     }

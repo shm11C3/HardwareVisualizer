@@ -8,12 +8,16 @@ import { SelectPeriod } from "@/features/hardware/insights/components/SelectPeri
 import { useArchivePeriodOptions } from "@/features/hardware/insights/hooks/useArchivePeriodOptions";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import { useTauriStore } from "@/hooks/tauri/useTauriStore";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 import { ActivityHistory } from "./components/ActivityHistory";
 import { NeedsNativeDatabaseNotice } from "./components/NeedsNativeDatabaseNotice";
 import { WorkloadGpuSelect } from "./components/WorkloadGpuSelect";
 import { WorkloadMetricSelect } from "./components/WorkloadMetricSelect";
 import { WorkloadTable } from "./components/WorkloadTable";
+import { useProcessIcons } from "./hooks/useProcessIcons";
 import { useWorkloadPeriods } from "./hooks/useWorkloadPeriods";
 import {
   defaultWorkloadSort,
@@ -161,6 +165,7 @@ const WorkloadPeriodsView = ({
       });
   };
 
+  const icons = useProcessIcons(periods);
   const gpuNames = useMemo(() => workloadGpuNames(periods), [periods]);
   const gpuName = useMemo(
     () => resolveWorkloadGpuName(periods, chosenGpuName),
@@ -189,8 +194,10 @@ const WorkloadPeriodsView = ({
         </p>
         <p className="text-sm text-muted-foreground">
           {t("pages.insights.workload.rule", {
-            cpu: rule.cpu_percent,
+            cpu: rule.cpu_percent.toFixed(1),
             gpu: rule.gpu_percent,
+            heavyCpu: Math.round(rule.heavy_cpu_percent),
+            heavyGpu: Math.round(rule.heavy_gpu_percent),
             minutes: rule.min_high_load_minutes,
             gap: rule.max_gap_minutes,
           })}
@@ -233,6 +240,7 @@ const WorkloadPeriodsView = ({
       ) : view === "history" ? (
         <ActivityHistory
           periods={periods}
+          icons={icons}
           rule={rule}
           gpuName={gpuName}
           onOpenInSnapshot={onOpenInSnapshot}
@@ -240,6 +248,7 @@ const WorkloadPeriodsView = ({
       ) : (
         <WorkloadTable
           applications={applications}
+          icons={icons}
           metric={metric}
           gpuName={gpuName}
           sort={sort}

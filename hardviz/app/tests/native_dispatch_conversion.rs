@@ -28,6 +28,7 @@ use hardviz_persistence::database::migrate;
 use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths,
 };
+use hardviz_persistence::database::native_schema;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,
@@ -35,7 +36,7 @@ use hardware_monitor_lib::app::native_conversion::{
 use hardware_monitor_lib::app::native_lifecycle::{
   DatabaseLifecycleState, NativeLifecycleOwner,
 };
-use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
+use hardware_monitor_lib::database::migration;
 use hardware_monitor_lib::workers::WorkersState;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -125,7 +126,9 @@ async fn converted_and_selected_database_answers_dispatch_consumers() {
   // Drive the App's real conversion path: preflight, candidate, finalize,
   // pause producers (none running here), reconcile, select, and - still
   // inside the paused block - the hand-over to the dispatch boundary.
-  let owner = NativeLifecycleOwner::new();
+  let owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::SqliteAuthoritative)
+      .await;
   let workers = WorkersState::default();
   let outcome = native_conversion::run_conversion(
     ConversionTarget {

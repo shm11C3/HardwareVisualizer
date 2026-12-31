@@ -3,7 +3,7 @@ import { SettingWriteFailure } from "@/components/SettingWriteFailure";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { ClientSettings } from "@/rspc/bindings";
+import type { ClientSettings_Serialize as ClientSettings } from "@/rspc/bindings";
 
 export const GraphStyleToggle = ({
   type,

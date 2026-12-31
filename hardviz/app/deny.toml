@@ -119,11 +119,19 @@ exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-core" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-persistence" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-component-setup" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-product-analytics" },
     { allow = ["GPL-3.0-or-later"], crate = "hardware_visualizer" },
     { allow = ["GPL-3.0-or-later"], crate = "hardviz-sensor-service" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-gpui" },
+    { allow = ["GPL-3.0-or-later"], crate = "hardviz-mcp" },
     # DuckDB's Arrow dependency reaches tiny-keccak through const-random. CC0
     # is accepted only for this crate rather than for every dependency.
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # gpui-component watches files through notify.
+    { allow = ["CC0-1.0"], crate = "notify" },
+    # The tray icon on Linux. A public domain dedication that the FSF lists as
+    # compatible with the GPL (#3303).
+    { allow = ["Unlicense"], crate = "ksni" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

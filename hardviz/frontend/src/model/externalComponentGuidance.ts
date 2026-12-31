@@ -1,10 +1,10 @@
-import type { ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
+import type { ExternalComponentGuidanceCandidate_Serialize as ExternalComponentGuidanceCandidate } from "@/rspc/bindings";
 
 export const EXTERNAL_COMPONENT_DOCS_BASE_URL =
-  "https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md";
+  "https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md";
 
 const EXTERNAL_COMPONENT_DOCS_JA_URL =
-  "https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.ja.md";
+  "https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.ja.md";
 
 const EXTERNAL_COMPONENT_DOCS_ANCHORS: Record<string, string> = {
   "pawnio:cpu-package-temperature:v1": "#pawnio",

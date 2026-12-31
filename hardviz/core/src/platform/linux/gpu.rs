@@ -3,12 +3,10 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::drm_sys::{self, GpuVendor};
-use crate::infrastructure::providers::nvml_provider::{
-  self, NvidiaReadings, NvmlNotInstalled,
-};
-use crate::infrastructure::providers::{hwmon, lspci};
 use crate::models::{self, GpuClockLimits, GpuClocks};
+use crate::providers::drm_sys::{self, GpuVendor};
+use crate::providers::nvml_provider::{self, NvidiaReadings, NvmlNotInstalled};
+use crate::providers::{hwmon, lspci};
 
 /// The sysfs mount the public entries read. Each passes it to an `_at`
 /// function that takes the sysfs root, so tests and captured trees can
@@ -92,7 +90,7 @@ async fn get_gpu_usage_at(
     .map_err(PlatformError::fault)?;
 
   for card in cards {
-    // TODO Also handle Vendor ID detection in infrastructure layer
+    // TODO Also handle Vendor ID detection in the provider
     match card.vendor_id.as_str() {
       "0x1002" => {
         if let Ok(usage) = drm_sys::get_amd_gpu_usage_at(sys, card.id).await {
@@ -746,9 +744,9 @@ fn resolve_card_identity(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::infrastructure::providers::drm_sys::GpuVendor;
-  use crate::infrastructure::providers::drm_sys::test_sysfs::*;
   use crate::models::GpuClockLimitReason;
+  use crate::providers::drm_sys::GpuVendor;
+  use crate::providers::drm_sys::test_sysfs::*;
   use std::path::PathBuf;
   use std::sync::{Arc, Mutex};
 
@@ -1453,7 +1451,7 @@ Device:\tAD107 [GeForce RTX 4060]
 
   #[test]
   fn pci_only_nvidia_preserves_full_identity_and_partial_or_missing_readings() {
-    use crate::infrastructure::providers::nvml_provider::NvidiaReadings;
+    use crate::providers::nvml_provider::NvidiaReadings;
 
     let card = |id, address: &str| DrmCard {
       id,
@@ -1651,9 +1649,7 @@ Device:\tAD107 [GeForce RTX 4060]
   /// `card1`, with one `edge` sensor in its amdgpu hwmon.
   #[tokio::test]
   async fn a_captured_renoir_apu_is_read_as_card1() {
-    use crate::infrastructure::providers::linux::captured::{
-      Capture, DELL_INSPIRON_5405,
-    };
+    use crate::providers::linux::captured::{Capture, DELL_INSPIRON_5405};
 
     let capture = Capture::load(DELL_INSPIRON_5405);
     let sys = capture.sys();

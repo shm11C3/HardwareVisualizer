@@ -74,10 +74,10 @@ hardviz/app/src/
 ├── webview_recovery.rs   ← Windows WebView2 browser-crash restart
 ├── workers/              ← WorkersState — holds Core controller / adapter handles
 ├── tray/                 ← tray widget windows, surface helpers, and UI policy
-├── infrastructure/       ← App identity, app data directory, and App-only DB code
-│   ├── app_identity.rs     bundle identifier, product name, and version per build flavor
-│   ├── app_data_dir.rs     app data directory for the current identity
-│   └── database/migration.rs   SQL migration definitions (run by Core's migrator)
+├── identity/             ← bundle identifier, product name, and version per build flavor
+│   └── data_dir.rs         app data directory for the current identity
+├── database/             ← App-only DB code
+│   └── migration.rs        SQL migration definitions (run by Core's migrator)
 ├── models/               ← App-side DTOs (HardwareMonitorUpdate, settings, storage health, …)
 ├── enums/                ← App-side enums (TemperatureUnit, hardware, settings, …)
 ├── utils/                ← Domain-neutral helpers (color, logger setup)
@@ -125,17 +125,16 @@ Within the App crate, the layering follows the existing
 
 ```text
 Commands → Services → (Core API)         ─ App-owned
-                    ↘ (Core: Platform → Infrastructure → OS APIs)
+                    ↘ (Core: Platform → Providers → OS APIs)
 ```
 
-The `platform/` and `infrastructure/providers/` directories that the
-architecture document references now live in [`hardviz/core/src/`](../core); the
-App crate's `infrastructure/` keeps only App-specific code: the App's identity
-and data directory (`app_identity.rs`, `app_data_dir.rs`) and `database/`
-(the ordered schema migration definitions, executed at startup by Core's
-migrator in `hardviz_persistence::database::migrate`). The native
-database's own dispatch boundary, schema, and single-owner runtime live in
-Core (`hardviz_persistence::database::{dispatch, native_database}`);
+The platform layer and the providers that the architecture document references
+live in [`hardviz/core/src/`](../core). The App crate keeps only the App's own
+identity and data directory (`identity/`) and `database/` (the ordered schema
+migration definitions, executed at startup by Core's migrator in
+`hardviz_persistence::database::migrate`). The native database's own dispatch
+boundary, schema, and single-owner runtime live in Core
+(`hardviz_persistence::database::{dispatch, native_database}`);
 `app/native_lifecycle.rs`, `native_conversion.rs`, and `native_maintenance.rs`
 own only the App-side decision of which engine is authoritative and the
 explicit, user-triggered conversion between them.
@@ -175,7 +174,7 @@ workspace root and operate on the full workspace, including `hardviz-core`.
 ## References
 
 - Epic: [#1402 — split backend into Tauri-independent Core and thin App
-  adapters][issue-1402]
+adapters][issue-1402]
 - Backend architecture: [`docs/architecture/backend.md`](../../docs/architecture/backend.md)
 - Core crate: [`hardviz/core/README.md`](../core/README.md)
 - Top-level user-facing README: [`README.md`](../../README.md)

@@ -1,0 +1,140 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Returns the CPU, memory, GPUs, motherboard and drives of this PC. It has no serial numbers, addresses or user names.",
+  "inputSchema": {
+    "properties": {},
+    "type": "object"
+  },
+  "name": "get_hardware_info",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "cpu": {
+        "properties": {
+          "core_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "vendor": {
+            "maxLength": 128,
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "vendor", "core_count"],
+        "type": ["object", "null"]
+      },
+      "drives": {
+        "items": {
+          "properties": {
+            "free_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer", "null"]
+            },
+            "kind": {
+              "enum": ["ssd", "hdd", "unknown"],
+              "type": "string"
+            },
+            "size_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer", "null"]
+            }
+          },
+          "required": ["kind", "size_bytes", "free_bytes"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "gpus": {
+        "items": {
+          "properties": {
+            "dedicated_memory_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer", "null"]
+            },
+            "name": {
+              "description": "The current readings of a GPU match this entry only if the name occurs\nonce here and once there. GPUs with the same name cannot be told apart.",
+              "maxLength": 128,
+              "type": "string"
+            },
+            "vendor": {
+              "maxLength": 128,
+              "type": ["string", "null"]
+            }
+          },
+          "required": ["name", "vendor", "dedicated_memory_bytes"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "memory": {
+        "properties": {
+          "clock_megahertz": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "memory_type": {
+            "description": "Such as \"DDR5\".",
+            "maxLength": 128,
+            "type": ["string", "null"]
+          },
+          "module_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "slot_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          }
+        },
+        "required": [
+          "total_bytes",
+          "memory_type",
+          "clock_megahertz",
+          "module_count",
+          "slot_count"
+        ],
+        "type": ["object", "null"]
+      },
+      "motherboard": {
+        "properties": {
+          "bios_version": {
+            "maxLength": 128,
+            "type": ["string", "null"]
+          },
+          "manufacturer": {
+            "maxLength": 128,
+            "type": ["string", "null"]
+          },
+          "product": {
+            "maxLength": 128,
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["manufacturer", "product", "bios_version"],
+        "type": ["object", "null"]
+      }
+    },
+    "required": ["cpu", "memory", "gpus", "motherboard", "drives"],
+    "type": "object"
+  },
+  "title": "Get hardware info"
+}

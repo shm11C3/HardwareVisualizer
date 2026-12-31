@@ -6,7 +6,9 @@
 //! of - their SQLite counterparts until App lifecycle selection is implemented.
 
 pub mod ambient_archive;
+pub mod archive_export;
 mod archive_sql;
+pub(crate) mod backup;
 mod binding;
 mod cell;
 mod compatibility;
@@ -21,16 +23,20 @@ pub mod cooling_period_baseline;
 pub mod cooling_rollup;
 pub mod cooling_thermal_delta_daily_summary;
 pub mod data_archive;
+pub mod detected_hardware;
 mod epoch;
 mod error;
 pub mod fan_archive;
 mod finalize;
 pub mod gpu_archive;
 pub mod hardware_change;
+pub(crate) mod kept;
 mod paging;
 mod preflight;
+pub mod process_executables;
 pub mod process_gpu_stats;
 pub mod process_stats;
+pub mod process_usage;
 pub(crate) mod publish;
 mod reconcile;
 mod runtime;
@@ -53,7 +59,7 @@ use duckdb::Connection;
 pub const LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX: &str =
   ".hardwarevisualizer-duckdb-runtime-";
 
-pub use cooling_rollup::DayRollup;
+pub use crate::cooling_rollup::DayRollup;
 pub use error::NativeDatabaseError;
 pub use finalize::{
   NativeFinalizationReport, NativeTableReport, finalize_candidate_database,
@@ -68,6 +74,7 @@ pub use reconcile::{
 pub use runtime::{
   NativeCancellation, NativeConnectionContext, NativeDatabase, NativeDatabaseOptions,
   NativeTransactionContext, archive_unselected_native_for_rebuild,
+  archive_unselected_native_for_rebuild_blocking,
 };
 pub use schema::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,

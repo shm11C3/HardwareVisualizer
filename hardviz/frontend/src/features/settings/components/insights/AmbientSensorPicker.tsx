@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { type AmbientSensorCandidate, commands } from "@/rspc/bindings";
+import {
+  type AmbientSensorCandidate_Serialize as AmbientSensorCandidate,
+  commands,
+} from "@/rspc/bindings";
 import { isError } from "@/types/result";
 
 /** How often the list refreshes while the settings screen is open. */

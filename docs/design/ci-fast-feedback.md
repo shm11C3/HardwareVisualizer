@@ -58,7 +58,7 @@ Keep test identities, coverage generation, and Merge Gate membership unchanged.
 For the cancellation probe, start a PR run and confirm CI and CodeQL are
 in progress before pushing one small documentation-only update. Record both
 run IDs: superseded PR runs should end as cancelled, the newest PR runs should
-complete, and a develop push run should keep its distinct run-id group and
+complete, and a main push run should keep its distinct run-id group and
 remain unaffected.
 
 The temporary timing workflow omits the production coverage-comment action so

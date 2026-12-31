@@ -18,7 +18,11 @@ pub mod database;
 
 pub mod archive;
 pub mod archive_data;
+pub mod archive_export;
+#[cfg(feature = "duckdb-archive")]
+pub mod backup;
 pub mod baseline_period;
+pub mod change_day;
 pub mod cooling_band_comparison;
 pub mod cooling_band_power_fan_rollup;
 pub mod cooling_baseline;
@@ -33,9 +37,13 @@ pub mod cooling_load_temperature_explorer;
 pub mod cooling_rollup;
 pub mod cooling_thermal_delta_rollup;
 pub mod cooling_trend;
+pub mod cooling_verdict;
+pub mod detected_hardware;
 pub mod hardware_change;
 pub mod hardware_change_comparison;
+pub mod period_temperature;
 pub mod preflight;
+pub mod process_usage;
 pub mod storage_health;
 pub mod volume_capacity;
 pub mod workload_period;
@@ -45,7 +53,7 @@ pub use archive::{
 };
 pub use cooling_rollup::CoolingRollupController;
 pub use storage_health::{
-  ExternalComponentGuidanceSink, StorageHealthController,
-  local_storage_health_date_string, refresh_storage_health_for_date,
+  StorageHealthCheckSink, StorageHealthController, local_storage_health_date_string,
+  refresh_storage_health_for_date,
 };
 pub use volume_capacity::record_volume_capacity;

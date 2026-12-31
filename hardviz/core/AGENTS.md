@@ -23,7 +23,7 @@ These instructions add to the repository root `AGENTS.md` for work under
 - Core publishes raw facts; `hardviz/app` adapters own presentation conversion and
   Tauri delivery.
 - Shared hardware access belongs behind `hardviz/core/src/platform/**`. Low-level OS or
-  vendor access belongs under `hardviz/core/src/infrastructure/providers/**`.
+  vendor access belongs under `hardviz/core/src/providers/**`.
 - `hardviz/core/src/utils/**` holds domain-neutral helpers only; its
   [`AGENTS.md`](src/utils/AGENTS.md) says where hardware knowledge goes instead.
 - Use `PlatformFactory`; do not instantiate an OS platform from App code.

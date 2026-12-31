@@ -630,6 +630,15 @@ fn injected_checkpoint_error() -> duckdb::Error {
   )
 }
 
+/// Whether [`NativeDatabase::open`] would work, or is refused only because the file
+/// is open in this process already.
+pub(super) fn opens(path: &Path, expected_version: u32) -> bool {
+  match OpenClaim::acquire(path) {
+    Ok(claim) => open_connections(&claim, path, expected_version).is_ok(),
+    Err(_) => true,
+  }
+}
+
 fn open_connections(
   claim: &OpenClaim,
   path: &Path,
@@ -677,6 +686,9 @@ fn open_connections(
 /// second owner in this process. The operation refuses selected databases,
 /// unreadable metadata, a present marker, and a missing SQLite source. A
 /// backup is kept even if a later verification or conversion step fails.
+///
+/// App startup calls [`archive_unselected_native_for_rebuild_blocking`], since
+/// it runs before any async runtime exists.
 pub async fn archive_unselected_native_for_rebuild(
   paths: &AuthorityPaths,
 ) -> Result<PathBuf, NativeDatabaseError> {
@@ -690,7 +702,8 @@ pub async fn archive_unselected_native_for_rebuild(
   })?
 }
 
-fn archive_unselected_native_for_rebuild_blocking(
+/// The synchronous form of [`archive_unselected_native_for_rebuild`].
+pub fn archive_unselected_native_for_rebuild_blocking(
   paths: &AuthorityPaths,
 ) -> Result<PathBuf, NativeDatabaseError> {
   let parent = paths
@@ -1015,6 +1028,22 @@ fn runtime_spill_parent(
   Ok(spill_parent)
 }
 
+/// A work directory in the spill scope of `database`, which the next owner to open
+/// that database clears.
+pub(super) fn runtime_work(database: &Path) -> Result<TempDir, NativeDatabaseError> {
+  let (Some(parent), Some(name)) = (database.parent(), database.file_name()) else {
+    return Err(NativeDatabaseError::Unavailable {
+      path: database.to_owned(),
+    });
+  };
+  tempfile::Builder::new()
+    .prefix(RUNTIME_SPILL_ENTRY_PREFIX)
+    .tempdir_in(runtime_spill_parent(parent, name)?)
+    .map_err(|error| NativeDatabaseError::Worker {
+      message: format!("failed to create a native work directory: {error}"),
+    })
+}
+
 fn ensure_normal_directory(path: &Path) -> Result<(), NativeDatabaseError> {
   match fs::symlink_metadata(path) {
     Ok(metadata) if is_normal_directory(&metadata) => Ok(()),
@@ -1247,7 +1276,7 @@ static OPEN_NATIVE_DATABASES: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 /// This process's claim on one native database file, released on drop.
-pub(super) struct OpenClaim {
+pub(crate) struct OpenClaim {
   identity: FileIdentity,
 }
 

@@ -6,9 +6,9 @@ use crate::services::motherboard_service;
 use crate::{log_error, log_warn};
 use hardviz_core::collector::HistoryStore;
 use hardviz_core::enums::error::PlatformError;
-use hardviz_core::infrastructure::providers::sysinfo_provider;
 use hardviz_core::models::{CpuCcdTemperature, CpuCoreTemperature};
 use hardviz_core::platform::factory::PlatformFactory;
+use hardviz_core::providers::sysinfo_provider;
 use hardviz_core::utils::sync::lock_unpoisoned;
 use std::sync::Arc;
 
@@ -276,7 +276,7 @@ pub async fn refresh_storage_devices(
   retention_days: u32,
   identity_hash_key: [u8; hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
   collector: Option<std::sync::Arc<hardviz_core::collector::LiveStorageHealthCollector>>,
-  guidance_sink: Option<hardviz_persistence::ExternalComponentGuidanceSink>,
+  guidance_sink: Option<hardviz_persistence::StorageHealthCheckSink>,
 ) -> Result<Vec<hardviz_core::models::hardware::StorageHealthRecord>, String> {
   let Some(collector) = collector else {
     return Err("Storage device re-detection is unavailable".to_string());

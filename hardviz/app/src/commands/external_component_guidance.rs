@@ -9,7 +9,6 @@ use hardviz_core::utils::sync::lock_unpoisoned;
 use tauri::command;
 
 #[command]
-#[specta::specta]
 pub async fn get_external_component_guidance_candidates(
   state: tauri::State<'_, settings::AppState>,
   guidance_state: tauri::State<'_, Arc<ExternalComponentGuidanceState>>,
@@ -32,7 +31,6 @@ pub async fn get_external_component_guidance_candidates(
 }
 
 #[command]
-#[specta::specta]
 pub async fn defer_external_component_guidance_for_session(
   key: String,
   guidance_state: tauri::State<'_, Arc<ExternalComponentGuidanceState>>,

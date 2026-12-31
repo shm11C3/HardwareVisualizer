@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 use chrono::{Duration, NaiveDate};
 
-use crate::baseline_period::BaselinePeriod;
+use crate::baseline_period::{BaselinePeriod, CurrentPeriod};
 
 /// Minimum idle-band sample minutes a completed local day must carry
 /// before it counts toward the baseline (a "qualifying day").
@@ -109,6 +109,16 @@ pub struct DailyIdleSample {
   pub date: NaiveDate,
   pub idle_temperature_avg: Option<f32>,
   pub idle_sample_minutes: u32,
+}
+
+impl From<&crate::cooling_rollup::DailyCoolingSummary> for DailyIdleSample {
+  fn from(day: &crate::cooling_rollup::DailyCoolingSummary) -> Self {
+    Self {
+      date: day.date,
+      idle_temperature_avg: day.idle.avg,
+      idle_sample_minutes: day.idle.sample_minutes,
+    }
+  }
 }
 
 impl DailyIdleSample {
@@ -347,12 +357,10 @@ pub(crate) fn weighted_average<'a>(
     sample_minutes += day.sample_minutes as u64;
   }
 
-  (sample_minutes > 0).then(|| {
-    (
-      (weighted_sum / sample_minutes as f64) as f32,
-      sample_minutes as u32,
-    )
-  })
+  (sample_minutes > 0).then_some((
+    (weighted_sum / sample_minutes as f64) as f32,
+    sample_minutes as u32,
+  ))
 }
 
 /// Establish the idle cooling baseline from the first
@@ -551,19 +559,19 @@ pub(crate) async fn resolve_baseline_state_from_pool(
 /// one of them must go through a resolver rather than
 /// [`derive_baseline_state`] directly.
 ///
-/// `days` must already be `period`'s days ([`BaselinePeriod::retain`]): the
+/// `days` must already be `current`'s days ([`BaselinePeriod::retain`]): the
 /// period's baseline establishes from the days after the Hardware Change
 /// that started it, and never from the configuration before it. The period
 /// before the first change pins into `cooling_baseline`; every later period
 /// pins its own row, so deleting a change hands the present back to the
 /// period before it with the baseline it already had.
 pub(crate) async fn resolve_baseline_state(
-  period: BaselinePeriod,
+  current: &CurrentPeriod,
   days: &[DailyIdleSample],
 ) -> Result<BaselineState, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match select_pinned_baseline(period).await? {
+  match select_pinned_baseline(current.period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_baseline_state(days);
@@ -587,7 +595,7 @@ pub(crate) async fn resolve_baseline_state(
         if let Some(_permit) = dispatch::acquire_write_permit().await {
           // Same write-once, retry-on-failure bookkeeping as the
           // `_from_pool` resolver above.
-          if let Err(e) = pin_baseline(period, &baseline).await {
+          if let Err(e) = pin_baseline(current, &baseline).await {
             hardviz_core::log_error!(
               "Failed to pin the established cooling baseline; retrying on the next resolution",
               "persistence::cooling_baseline::resolve_baseline_state",
@@ -625,18 +633,19 @@ async fn select_pinned_baseline(
 
 /// Pin `baseline` as `period`'s, unless the period already has one.
 async fn pin_baseline(
-  period: BaselinePeriod,
+  current: &CurrentPeriod,
   baseline: &EstablishedBaseline,
 ) -> Result<(), crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match period {
+  match current.period {
     BaselinePeriod::FromHistoryStart => {
       dispatch::cooling_baseline::insert_established_baseline(baseline).await
     }
     BaselinePeriod::AfterChange(change_date) => {
       dispatch::cooling_period_baseline::insert_established_baseline(
         change_date,
+        current.change_time,
         baseline,
       )
       .await
@@ -686,16 +695,17 @@ pub async fn load_cooling_baseline()
   use crate::database::dispatch;
 
   let today = chrono::Local::now().date_naive();
-  let period = crate::baseline_period::load_current().await?;
-  let days = period.retain(
+  let current = crate::baseline_period::load_current_period().await?;
+  let days = current.rows(
     dispatch::cooling_daily_summary::select_daily_idle_samples().await?,
     |day| day.date,
+    |own| own.summary.iter().map(DailyIdleSample::from).collect(),
   );
   // The rollup only ever summarizes completed local days, so the newest day
   // that can carry a row is yesterday - see `load_cooling_baseline_from_pool`
   // for why the recent window ends there rather than at the newest row.
   let recent = summarize_recent_idle(&days, today - Duration::days(1));
-  let state = resolve_baseline_state(period, &days).await?;
+  let state = resolve_baseline_state(&current, &days).await?;
 
   Ok(CoolingBaseline { state, recent })
 }
@@ -1119,7 +1129,7 @@ mod tests {
   /// was already taken. This test cannot drive `resolve_baseline_state`
   /// itself (it is routed through Core's process-wide pool via the
   /// dispatch boundary, which is `OnceLock`-configured once per process -
-  /// see `infrastructure::database::db::init`'s own doc), so it exercises
+  /// see `crate::database::db::init`'s own doc), so it exercises
   /// the same select/derive/permit/insert shape directly against an
   /// isolated pool, using the real, shared `dispatch` write gate the
   /// production resolver reads.

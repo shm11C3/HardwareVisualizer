@@ -9,7 +9,6 @@ use crate::services::background_image_service;
 /// - `file_id`: Image file ID
 ///
 #[command]
-#[specta::specta]
 pub async fn get_background_image(file_id: String) -> Result<String, String> {
   background_image_service::get_background_image(&file_id).await
 }
@@ -18,7 +17,6 @@ pub async fn get_background_image(file_id: String) -> Result<String, String> {
 /// Get list of background images in BG_IMG_DIR_NAME directory
 ///
 #[command]
-#[specta::specta]
 pub async fn get_background_images() -> Result<Vec<BackgroundImage>, String> {
   background_image_service::get_background_images().await
 }
@@ -35,7 +33,6 @@ pub async fn get_background_images() -> Result<Vec<BackgroundImage>, String> {
 ///
 ///
 #[command]
-#[specta::specta]
 pub async fn save_background_image(image_data: String) -> Result<String, String> {
   background_image_service::save_background_image(&image_data).await
 }
@@ -45,7 +42,6 @@ pub async fn save_background_image(image_data: String) -> Result<String, String>
 /// - `file_id`: Image file ID
 ///
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_background_image(file_id: String) -> Result<(), String> {
   background_image_service::delete_background_image(&file_id).await
 }

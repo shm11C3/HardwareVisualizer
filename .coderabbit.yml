@@ -8,10 +8,14 @@ reviews:
     enabled: false
     labels:
       - "coderabbit-review"
-    auto_incremental_review: false
+    # At L4 every push goes to CodeRabbit first. With false it skips later pushes even when the
+    # label is added again. review-orchestrator removes the label after the first review at the
+    # other levels, so that CodeRabbit does not review their later pushes too.
+    auto_incremental_review: true
     drafts: false
     base_branches:
-      - "develop"
+      - "main"
+      - "^v1\\.x$"
     # No ignore_usernames: CodeRabbit applies that author filter before label matching, so it
     # would silently skip the labelled reviews review-orchestrator requests on Dependabot or
     # app-authored PRs (e.g. a dependency update that triage raises to L3). With automatic review off, nothing is

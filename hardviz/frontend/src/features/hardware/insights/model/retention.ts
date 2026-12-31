@@ -1,4 +1,4 @@
-import type { HardwareArchiveSettings } from "@/rspc/bindings";
+import type { HardwareArchiveSettings_Serialize as HardwareArchiveSettings } from "@/rspc/bindings";
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -11,10 +11,9 @@ const MINUTES_PER_DAY = 24 * 60;
  */
 export const periodExceedsRetention = (
   periodMinutes: number,
-  hardwareArchive: Pick<
-    HardwareArchiveSettings,
-    "scheduledDataDeletion" | "retentionDays"
-  >,
+  hardwareArchive: Pick<HardwareArchiveSettings, "scheduledDataDeletion"> & {
+    retentionDays?: number;
+  },
 ): boolean => {
   const { scheduledDataDeletion, retentionDays } = hardwareArchive;
   if (!scheduledDataDeletion || retentionDays == null) {

@@ -74,6 +74,7 @@ pub async fn collect_snapshot(
     &sensors.motherboard.guidance_candidates,
   );
   snapshot.optional_sensor_providers = sensors.optional_sensor_providers;
+  snapshot.cpu_fastest_core_clock_mhz = sensors.cpu_fastest_core_clock_mhz;
   snapshot.process_gpu_collected_seconds = process_gpu_collected_seconds;
   Some(snapshot)
 }
@@ -95,6 +96,7 @@ async fn run_blocking<T: Send + 'static>(
 struct PlatformSensorSample {
   power_draw: PowerDraw,
   cpu_power_support: crate::models::SensorSupport,
+  cpu_fastest_core_clock_mhz: Option<u32>,
   temperature: TemperatureSample,
   motherboard: MotherboardSensorCollection,
   optional_sensor_providers: OptionalSensorProviderOutcomes,
@@ -107,6 +109,7 @@ fn sample_platform_sensors(platform: &PlatformHandle) -> PlatformSensorSample {
     Ok(platform) => PlatformSensorSample {
       power_draw: platform.sample_power_draw(),
       cpu_power_support: platform.cpu_power_support(),
+      cpu_fastest_core_clock_mhz: platform.sample_cpu_fastest_core_clock_mhz(),
       temperature: platform.sample_temperatures(),
       motherboard: platform.sample_motherboard_sensors(),
       optional_sensor_providers: platform.optional_sensor_provider_outcomes(),
@@ -114,6 +117,7 @@ fn sample_platform_sensors(platform: &PlatformHandle) -> PlatformSensorSample {
     Err(error) => PlatformSensorSample {
       power_draw: PowerDraw::default(),
       cpu_power_support: crate::models::SensorSupport::Unknown,
+      cpu_fastest_core_clock_mhz: None,
       temperature: TemperatureSample::unavailable(error.to_string()),
       motherboard: MotherboardSensorCollection::unavailable(error.to_string()),
       optional_sensor_providers: OptionalSensorProviderOutcomes::default(),
@@ -188,6 +192,7 @@ pub fn sample_system(
     let processes: Vec<ProcessSample> = sys
       .processes()
       .iter()
+      .filter(|(_, process)| !is_user_thread(process.thread_kind()))
       .map(|(pid, process)| ProcessSample {
         pid: pid.as_u32(),
         name: process.name().to_string_lossy().into_owned(),
@@ -200,9 +205,11 @@ pub fn sample_system(
       })
       .collect();
 
-    let process_history_input: Vec<_> = processes
+    // The live process list still shows every entry, threads included.
+    let process_history_input: Vec<_> = sys
+      .processes()
       .iter()
-      .map(|p| (sysinfo::Pid::from_u32(p.pid), p.cpu_usage, p.memory_kb))
+      .map(|(pid, process)| (*pid, process.cpu_usage(), process.memory() as f32 / 1024.0))
       .collect();
 
     (
@@ -224,6 +231,12 @@ pub fn sample_system(
     processors_usage,
     processes,
   })
+}
+
+/// sysinfo lists the threads of a Linux process beside it, each with the memory
+/// of the whole process. The process's own entry already includes them.
+fn is_user_thread(kind: Option<sysinfo::ThreadKind>) -> bool {
+  kind == Some(sysinfo::ThreadKind::Userland)
 }
 
 fn calculate_average_cpu_usage(cpus: &[sysinfo::Cpu]) -> f32 {
@@ -290,6 +303,7 @@ pub fn build_metrics_snapshot(
     gpus: build_gpu_metrics(gpu_samples),
     power_draw,
     cpu_power_support,
+    cpu_fastest_core_clock_mhz: None,
     processes: system_sample.processes,
     process_gpu_collected_seconds: 0.0,
     cpu_temperature: temperature_sample.cpu_temperature.map(|t| t.round()),
@@ -329,7 +343,6 @@ mod tests {
   use super::*;
   use crate::collector::ExternalSensorDeviceCollector;
   use crate::enums::error::PlatformError;
-  use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use crate::models::hardware::{
     GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NameValue, NetworkInfo,
     SuperIoChipIdDiagnostics,
@@ -345,6 +358,7 @@ mod tests {
     MotherboardPlatform, NetworkPlatform, ProcessElevationPlatform, ProcessExitWait,
     ProcessIdentity, SensorPlatform, SuperIoPlatform,
   };
+  use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
   use async_trait::async_trait;
   use std::sync::Arc;
 
@@ -448,6 +462,10 @@ mod tests {
 
   #[async_trait]
   impl SensorPlatform for FakePlatform {
+    fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+      Some(4_860)
+    }
+
     fn sample_temperatures(&self) -> TemperatureSample {
       self.reads.lock().unwrap().push("temperatures");
       TemperatureSample {
@@ -551,6 +569,7 @@ mod tests {
     assert_eq!(snapshot.gpus[0].gpu_usage, Some(12.0));
     assert_eq!(snapshot.gpus[0].gpu_temperature, Some(56.0));
     assert_eq!(snapshot.cpu_temperature, Some(42.0));
+    assert_eq!(snapshot.cpu_fastest_core_clock_mhz, Some(4_860));
     assert_eq!(snapshot.power_draw.package_watts, Some(4.0));
     assert_eq!(
       snapshot.cpu_power_support,
@@ -624,6 +643,7 @@ mod tests {
     assert!(snapshot.gpus.is_empty());
     assert_eq!(snapshot.power_draw, PowerDraw::default());
     assert_eq!(snapshot.cpu_temperature, None);
+    assert_eq!(snapshot.cpu_fastest_core_clock_mhz, None);
     assert_eq!(
       snapshot.cpu_power_support,
       crate::models::SensorSupport::Unknown
@@ -845,6 +865,50 @@ mod tests {
         ((SENTINEL_MEMORY_KB + process_sample.memory_kb) / 2.0) / 1024.0
       )
     );
+  }
+
+  #[test]
+  fn only_user_threads_are_left_out_of_the_process_samples() {
+    assert!(is_user_thread(Some(sysinfo::ThreadKind::Userland)));
+    assert!(!is_user_thread(Some(sysinfo::ThreadKind::Kernel)));
+    assert!(!is_user_thread(None));
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn sample_system_leaves_threads_to_the_live_list() {
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || stopped.recv());
+    let own_pid = std::process::id();
+    let thread_ids: Vec<u32> = std::fs::read_dir("/proc/self/task")
+      .unwrap()
+      .map(|entry| {
+        entry
+          .unwrap()
+          .file_name()
+          .to_str()
+          .unwrap()
+          .parse()
+          .unwrap()
+      })
+      .filter(|tid| *tid != own_pid)
+      .collect();
+    assert!(!thread_ids.is_empty());
+
+    let store = HistoryStore::new();
+    let sample = sample_system(&store, &ProcessGpuUsage::new()).unwrap();
+    let live = store.process_list();
+    drop(stop);
+    let _ = thread.join();
+
+    assert!(sample.processes.iter().any(|p| p.pid == own_pid));
+    assert!(
+      sample
+        .processes
+        .iter()
+        .all(|p| !thread_ids.contains(&p.pid))
+    );
+    assert!(live.iter().any(|p| thread_ids.contains(&(p.pid as u32))));
   }
 
   // ── build_gpu_metrics ──

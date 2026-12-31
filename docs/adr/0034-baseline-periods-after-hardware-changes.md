@@ -52,6 +52,57 @@ side to it. The only way out was to delete the history.
    as it already did for the first period, because any period can become
    current again.
 
+## Revision: one verdict judges the cooling in v2.0.0
+
+Reason: the observation strip of 1.x compares idle temperatures only. A warmer room
+then looks the same as dust or old thermal paste, and a day on which the PC was off
+ends a rise that is still there.
+
+The maintainer decided on 2026-12-29
+([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)):
+
+- The Cooling tab answers one question: has the cooling become worse?
+- With a room temperature sensor, the difference to the room is judged, once it has a
+  baseline and enough recent readings of its own.
+- Otherwise the idle temperature is judged. The verdict is then never the most serious
+  one, and it says that a warmer room can be the reason. With a year of history, the
+  same weeks a year ago are compared too, within one Baseline Period.
+- Idle temperature is compared with the idle baseline only.
+- A day without a recording does not end a rise.
+
+The Baseline Periods and the rules by which a baseline is established stay as decided
+above. The numbers are choices of the implementation: the thresholds of 5 °C, 10 °C and
+three days are those of 1.x, and "the same weeks" means 364 days back with 7 days to
+each side. A break in the recordings of 30 days or more does end a rise, because what
+was recorded before it is not recent. [Backend Architecture](../architecture/backend.md) describes them.
+
+## Revision: the time of a change divides its day
+
+Reason: a change day that belongs to no configuration costs one recorded day on each
+side, and on the day of a CPU cooler swap the user sees no effect of it at all.
+
+The maintainer asked on 2026-12-31 for a time on the record, so that the change day is
+no longer left out:
+
+- A Hardware Change has an optional local time, to the minute (native schema version
+  11). Existing records have none.
+- With a time, the change day is divided at it. The minutes before it count for the
+  period before the change, and those after it start the new Baseline Period. Both parts
+  follow the rules for any other day, so a part with too few idle minutes does not
+  qualify.
+- Without a time, nobody knows which minutes belong to which configuration, so the change
+  day stays out of both, as decided above.
+- The two parts are folded from the one-minute archive when they are read. No rollup
+  table gains a second row for a day, and correcting the time needs no repair. For that,
+  the retention cleanup keeps the archived minutes of every change day. The rollup does not
+  read them again once the daily rows of that day have expired.
+- The application may suggest a change it can detect itself, such as another CPU. The
+  suggestion starts no period and is never recorded without the user, because a record is
+  the user's statement that the configuration changed.
+- Editing the time of the latest change re-derives the baselines of the period it starts,
+  like moving the change to another date does. An earlier period keeps the baselines it
+  pinned: only the current period derives any, and a part of one day moves them little.
+
 ## Consequences
 
 - A user who records a cooler swap sees the observation strip and the
@@ -67,9 +118,9 @@ side to it. The only way out was to delete the history.
 
 ## Alternatives Considered
 
-| Alternative | Why not selected |
-| --- | --- |
-| Let the user choose per record whether to start over | Adds a state to every record, and allows a strip that compares today against a configuration the user said is gone. |
-| Overwrite the one pinned row at each change | Deleting a change could then only re-derive the previous baseline from rows that may have aged out, so the restored reference could differ from the one the user had. |
-| Add a period key column to `cooling_baseline` | ADR 0030 decision 3: an existing SQLite-sourced table gains no native-only column before v2.0.0. |
-| Keep using the Insights data reset | Deletes the history the user may still want. |
+| Alternative                                          | Why not selected                                                                                                                                                      |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Let the user choose per record whether to start over | Adds a state to every record, and allows a strip that compares today against a configuration the user said is gone.                                                   |
+| Overwrite the one pinned row at each change          | Deleting a change could then only re-derive the previous baseline from rows that may have aged out, so the restored reference could differ from the one the user had. |
+| Add a period key column to `cooling_baseline`        | ADR 0030 decision 3: an existing SQLite-sourced table gains no native-only column before v2.0.0.                                                                      |
+| Keep using the Insights data reset                   | Deletes the history the user may still want.                                                                                                                          |

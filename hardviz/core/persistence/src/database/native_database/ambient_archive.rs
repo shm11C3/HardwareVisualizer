@@ -10,9 +10,10 @@ use chrono::{DateTime, Duration, Utc};
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::{AMBIENT_EPOCH_MS, DATA_EPOCH_MS, bucket_of_epoch, minute_key};
+use super::archive_sql::{
+  AMBIENT_EPOCH_MS, DATA_EPOCH_MS, bucket_of_epoch, delete_expired_minutes, minute_key,
+};
 use super::binding::{required_real, sqlite_real_binding};
-use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::write_stamp::write_stamp;
 use crate::archive_data::AmbientData;
@@ -82,26 +83,20 @@ pub async fn insert(
 /// The same byte-wise rule as every other raw archive retention: SQLite
 /// compares the rendered bound against the stored text under the BINARY
 /// collation, and DuckDB's VARCHAR comparison is the same byte order.
+///
+/// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
   retention_days: u32,
+  kept: &[(DateTime<Utc>, DateTime<Utc>)],
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let cutoff = Utc::now() - Duration::days(i64::from(retention_days));
+  let kept = kept.to_vec();
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
-        let deleted = transaction
-          .connection()
-          .execute(
-            "DELETE FROM AMBIENT_ARCHIVE WHERE timestamp < ?",
-            params![bound.as_str()],
-          )
-          .map_err(|error| {
-            NativeDatabaseError::duckdb("delete expired ambient archive rows", error)
-          })?;
-        Ok(deleted as u64)
+        delete_expired_minutes(transaction, TABLE, &cutoff, &kept)
       })
     })
     .await

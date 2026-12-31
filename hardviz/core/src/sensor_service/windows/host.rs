@@ -49,6 +49,10 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
   STATUS.store(handle.0 as usize, Ordering::Release);
   status(SERVICE_START_PENDING, 0);
 
+  // The service starts with Windows, so it normally gets here before a monitor
+  // that a user starts.
+  crate::providers::windows::pawn_io::client::hold_shared_mutexes();
+
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(2)
     .max_blocking_threads(16)

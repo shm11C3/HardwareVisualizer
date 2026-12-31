@@ -165,9 +165,9 @@ impl HourAccumulator {
     let count = self.count as f64;
     HourlyCoolingSummary {
       hour_start,
-      cpu_usage_avg: (self.count > 0).then(|| (self.usage_sum / count) as f32),
+      cpu_usage_avg: (self.count > 0).then_some((self.usage_sum / count) as f32),
       cpu_temperature_avg: (self.count > 0)
-        .then(|| (self.temperature_sum / count) as f32),
+        .then_some((self.temperature_sum / count) as f32),
       sample_minutes: self.count,
     }
   }

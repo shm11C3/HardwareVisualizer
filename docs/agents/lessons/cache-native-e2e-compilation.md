@@ -27,5 +27,5 @@ See `docs/development/benchmarks/native-e2e-ci-2026-10-11.json` for raw metrics.
 Keep the native scenario on frontend changes: a cached whole application would
 contain the old embedded frontend. Binding consumers do not change the generated
 contract; gate regeneration on producers and the generated file, while retaining
-unknown-input and develop-push safeguards. The CI policy test enforces these
+unknown-input and main-push safeguards. The CI policy test enforces these
 boundaries without duplicating the unchanged paths-filter implementation.

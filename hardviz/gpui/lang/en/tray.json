@@ -1,0 +1,20 @@
+{
+  "trayOpen": "Open",
+  "trayQuit": "Quit",
+  "keepRunningTitle": "Keep HardwareVisualizer running?",
+  "keepRunningBody": "HardwareVisualizer can keep monitoring in the background after you close the window. You can change this later in Settings.",
+  "keepRunning": "Continue in background",
+  "quitApp": "Quit app",
+  "closeToTray": "Close to tray instead of quitting",
+  "closeToTrayHint": "Monitoring continues when the window is closed.",
+  "closeToTrayUnavailable": "This desktop does not show tray icons, so closing the window quits the app.",
+  "trayWidget": "Tray widget",
+  "trayWidgetHint": "Shows live readings at the icon in the system tray or menu bar.",
+  "trayMetrics": "Readings",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "updateInterval": "Update interval",
+  "seconds": "{{seconds}} s",
+  "openMainWindow": "Open main window",
+  "close": "Close"
+}

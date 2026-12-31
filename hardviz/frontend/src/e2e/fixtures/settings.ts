@@ -53,6 +53,7 @@ export const settingsFixture: ClientSettings_Serialize = {
   },
   environmentalSensors: {
     switchbotMeterEnabled: false,
+    switchbotMeterDevice: null,
   },
   burnInShift: false,
   burnInShiftMode: "jump",
@@ -77,7 +78,7 @@ export const settingsFixture: ClientSettings_Serialize = {
   // `?productAnalytics=undecided` opts in to it (installTauriMocks.ts).
   productAnalytics: {
     consent: "declined",
-    consentVersion: 2,
-    currentConsentVersion: 2,
+    consentVersion: 3,
+    currentConsentVersion: 3,
   },
 };

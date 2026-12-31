@@ -13,6 +13,7 @@ documentation.
 - [Performance Analysis Design Doc](design/performance-analysis.md)
 - [Backend architecture](architecture/backend.md)
 - [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
+- [App code by feature (proposed)](adr/0037-group-app-code-by-feature.md)
 - [External components](user/external-components.md) /
   [Japanese](user/external-components.ja.md)
 - [Hardware Compatibility Reports](user/hardware-compatibility.md)
@@ -30,6 +31,11 @@ documentation.
 - [Performance capture in the sensor service (proposed)](adr/0036-performance-capture-in-the-sensor-service.md)
 - [Windows sensor service Design Doc](design/windows-sensor-service.md)
 - [External sensor devices Design Doc](design/external-sensor-devices.md)
+- [HardvizAPI and local MCP server decision](adr/0039-hardviz-api-and-local-mcp-server.md)
+- [HardvizAPI and MCP server Design Doc](design/hardviz-api.md)
+- [Classic Navigation retirement decision](adr/0040-retire-classic-navigation-in-v2.md)
+- [Insights history period decision](adr/0041-one-period-for-insights-history.md)
+- [Backup and restore decision](adr/0042-backup-and-restore-of-the-history.md)
 - [Storage Insight Design Doc (proposal)](design/storage-insight.md)
 - [Windows sensor service release-note copy](release/windows-sensor-service.md) /
   [Japanese](release/windows-sensor-service.ja.md)
@@ -101,10 +107,10 @@ docs/
 - Documentation directories and handwritten Markdown files should use
   lowercase kebab-case. Generated legal notice files named
   `THIRD_PARTY_NOTICES.md` are the current exception.
-- `tmp/` is ignored scratch output. `publish.yml` generates
-  `tmp/THIRD_PARTY_NOTICES.md` and bundles it only in release builds, so
-  development and source builds show the Third-party notices tab as
-  unavailable.
+- `tmp/` is ignored scratch output. The workflows generate
+  `tmp/THIRD_PARTY_NOTICES.md` and [`packager/`](../packager/README.md) puts it
+  in every package, so only builds started from source show the third-party
+  notices as unavailable.
 
 ## Root-Level Documents
 

@@ -1,5 +1,5 @@
 import { atom } from "jotai";
-import type { UpdateMetadata } from "@/rspc/bindings";
+import type { UpdateMetadata_Serialize as UpdateMetadata } from "@/rspc/bindings";
 
 /** The release the latest update check found, or null when none is known. */
 export const availableUpdateAtom = atom<UpdateMetadata | null>(null);

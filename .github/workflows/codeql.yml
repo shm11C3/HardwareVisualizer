@@ -13,11 +13,14 @@ name: "CodeQL Advanced"
 
 on:
   push:
-    branches: ["develop", "develop-v*", "master"]
+    branches: ["main", "v1.x"]
   pull_request:
-    branches: ["develop", "develop-v*", "master"]
+    branches: ["main", "v1.x"]
   schedule:
     - cron: "17 16 * * 2"
+  # Analyses are stored per branch, so the renamed branch has none to compare pull
+  # requests with until this workflow runs on it.
+  workflow_dispatch:
 
 # Only superseded PR runs share a group. Push/scheduled runs keep warming caches.
 concurrency:
@@ -45,7 +48,7 @@ jobs:
     # queries" and "Finalizing" phase durations with the x64 numbers (252 s and
     # 45 s). The first run is cold for rust-cache and sccache, which are
     # architecture-specific.
-    runs-on: ${{ matrix.language == 'rust' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.language == 'rust' && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
     permissions:
       # required for all workflows
       security-events: write
@@ -60,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The develop ruleset compares every CodeQL category with each pull
+        # The main ruleset compares every CodeQL category with each pull
         # request. Keep Rust present even when a pull request changes no Rust.
         language: [actions, javascript-typescript, rust]
         build-mode: [none]
@@ -77,7 +80,7 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       # Reuse the base branch's Rust analysis when a pull request changes no Rust
-      # input. The develop ruleset has a code_scanning rule that requires a
+      # input. The main ruleset has a code_scanning rule that requires a
       # `/language:rust` analysis on every pull request's merge commit, and a path
       # filter would omit the category and break that comparison (see
       # docs/agents/lessons/keep-required-codeql-configurations-on-pull-requests.md).
@@ -135,7 +138,7 @@ jobs:
           if ! git fetch --depth=1 origin "$sha"; then
             decision="full analysis (the analysed commit could not be fetched)"
             reuse=false
-          elif git diff --quiet "$sha" HEAD -- hardviz/core hardviz/sensor-service hardviz/app Cargo.toml Cargo.lock rust-toolchain.toml .cargo \
+          elif git diff --quiet "$sha" HEAD -- hardviz/core hardviz/sensor-service hardviz/mcp hardviz/app hardviz/gpui Cargo.toml Cargo.lock rust-toolchain.toml .cargo \
               .github/workflows/codeql.yml .github/actions/setup-rust .github/actions/setup-rust-toolchain \
               .github/actions/cache-sccache; then
             decision="reuse the base analysis (Rust inputs are identical)"

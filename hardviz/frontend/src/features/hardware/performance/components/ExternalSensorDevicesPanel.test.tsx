@@ -11,8 +11,8 @@ import { externalSensorDevicesFixture } from "@/e2e/fixtures/hardware";
 import en from "@/lang/en.json";
 import {
   commands,
-  type ExternalSensorDevice,
-  type ExternalSensorDeviceCollection,
+  type ExternalSensorDevice_Serialize as ExternalSensorDevice,
+  type ExternalSensorDeviceCollection_Serialize as ExternalSensorDeviceCollection,
 } from "@/rspc/bindings";
 import { ExternalSensorDevicesPanel } from "./ExternalSensorDevicesPanel";
 

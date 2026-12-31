@@ -25,18 +25,18 @@ the current investigation and work breakdown.
 
 ## Decision inventory
 
-| Previously open question | Recommended resolution | Remaining gate |
-| --- | --- | --- |
-| Layout and family scope | Relational tail plus immutable family batches; Process Stats mandatory; derived/daily tables preserved directly | G1 measures every family; G2 freezes bytes |
-| Codec and chunk limits | Columnar batches, local dictionaries, lossless integer/float encoding; one-hour, row, and byte caps as first experiment | G1 compares alternatives; no claimed compression ratio |
-| Query equivalence | Exact membership/discrete results; bounded floating arithmetic tolerance only | G1 freezes differential oracles for actual consumers |
-| Later and ongoing writes | Legacy stays authoritative until selection; Later starts no work | G5 UI and runtime evidence |
-| Capture and catch-up | Immutable archive prefixes plus transactional mutable-key reconciliation | G5 concurrent mutation and resume proof |
-| Cutover and restart | Drain access leases; seal destination; commit selected generation durably | G6 fault injection on supported OSes |
-| Progress and cancellation | Validated per-batch cursors; cancellation invalidates the attempt | G5 interruption tests |
-| Disk and recovery-copy removal | Conservative preflight; continuous reserve checks; explicit removal after verified startup | G1 peak estimates, G6/G7 failure tests |
-| Maintenance | Bounded Core worker; compaction independent of deletion preference | G7 long-session throughput and rollup ordering |
-| Downgrade/export | Deferred under ADR 0019 | Separate decision, not a #2052 dependency |
+| Previously open question       | Recommended resolution                                                                                                  | Remaining gate                                         |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Layout and family scope        | Relational tail plus immutable family batches; Process Stats mandatory; derived/daily tables preserved directly         | G1 measures every family; G2 freezes bytes             |
+| Codec and chunk limits         | Columnar batches, local dictionaries, lossless integer/float encoding; one-hour, row, and byte caps as first experiment | G1 compares alternatives; no claimed compression ratio |
+| Query equivalence              | Exact membership/discrete results; bounded floating arithmetic tolerance only                                           | G1 freezes differential oracles for actual consumers   |
+| Later and ongoing writes       | Legacy stays authoritative until selection; Later starts no work                                                        | G5 UI and runtime evidence                             |
+| Capture and catch-up           | Immutable archive prefixes plus transactional mutable-key reconciliation                                                | G5 concurrent mutation and resume proof                |
+| Cutover and restart            | Drain access leases; seal destination; commit selected generation durably                                               | G6 fault injection on supported OSes                   |
+| Progress and cancellation      | Validated per-batch cursors; cancellation invalidates the attempt                                                       | G5 interruption tests                                  |
+| Disk and recovery-copy removal | Conservative preflight; continuous reserve checks; explicit removal after verified startup                              | G1 peak estimates, G6/G7 failure tests                 |
+| Maintenance                    | Bounded Core worker; compaction independent of deletion preference                                                      | G7 long-session throughput and rollup ordering         |
+| Downgrade/export               | Deferred under ADR 0019                                                                                                 | Separate decision, not a #2052 dependency              |
 
 ## Verified baseline and ownership
 
@@ -45,22 +45,22 @@ migration set ends at version 22. Refresh after the current #1666 scope. The
 in-flight [#2070](https://github.com/shm11C3/HardwareVisualizer/pull/2070) changes
 summary schema and consumers; its covariate table is not counted as present.
 
-| Current tables | Format/copy decision | Contract to preserve |
-| --- | --- | --- |
-| `PROCESS_STATS` | Required chunk conversion | `id`, `(pid, process_name)`, CPU/memory, execution seconds, timestamp, multiplicity |
-| `DATA_ARCHIVE` | Preferred chunk conversion | Each nullable metric/statistic independently |
-| `GPU_DATA_ARCHIVE` | Preferred chunk conversion | Name, nullable opaque GPU ID, already-combined same-name records, all statistics |
-| `AMBIENT_ARCHIVE` | Preferred chunk conversion | Environmental Sensor Source Label, temperature, nullable humidity, actual timestamp, absent intervals |
-| `FAN_ARCHIVE` | Preferred chunk conversion | `source` from live fan `name`; real zero RPM remains a record |
-| `cooling_daily_summary`, `cooling_hourly_summary` | Keep relational | Mutable keyed summaries, independent retention, baseline-protected rows |
-| `cooling_fan_daily_summary`, `cooling_thermal_delta_daily_summary` | Keep relational | `(date, source)`, counts/statistics; no cross-source blending |
-| `cooling_baseline`, `cooling_delta_baseline` | Keep relational | Fixed values, dates, counts, and Thermal Delta source |
-| `storage_devices`, `storage_health_daily_records` | Keep relational | Device IDs, foreign keys, activity changes, same-day updates |
-| `_sqlx_migrations`, `sqlite_sequence`, schema objects | Preserve applicable metadata; append real migrations | Original checksums and sequence high-water marks; no fabricated migration success |
+| Current tables                                                     | Format/copy decision                                 | Contract to preserve                                                                                  |
+| ------------------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `PROCESS_STATS`                                                    | Required chunk conversion                            | `id`, `(pid, process_name)`, CPU/memory, execution seconds, timestamp, multiplicity                   |
+| `DATA_ARCHIVE`                                                     | Preferred chunk conversion                           | Each nullable metric/statistic independently                                                          |
+| `GPU_DATA_ARCHIVE`                                                 | Preferred chunk conversion                           | Name, nullable opaque GPU ID, already-combined same-name records, all statistics                      |
+| `AMBIENT_ARCHIVE`                                                  | Preferred chunk conversion                           | Environmental Sensor Source Label, temperature, nullable humidity, actual timestamp, absent intervals |
+| `FAN_ARCHIVE`                                                      | Preferred chunk conversion                           | `source` from live fan `name`; real zero RPM remains a record                                         |
+| `cooling_daily_summary`, `cooling_hourly_summary`                  | Keep relational                                      | Mutable keyed summaries, independent retention, baseline-protected rows                               |
+| `cooling_fan_daily_summary`, `cooling_thermal_delta_daily_summary` | Keep relational                                      | `(date, source)`, counts/statistics; no cross-source blending                                         |
+| `cooling_baseline`, `cooling_delta_baseline`                       | Keep relational                                      | Fixed values, dates, counts, and Thermal Delta source                                                 |
+| `storage_devices`, `storage_health_daily_records`                  | Keep relational                                      | Device IDs, foreign keys, activity changes, same-day updates                                          |
+| `_sqlx_migrations`, `sqlite_sequence`, schema objects              | Preserve applicable metadata; append real migrations | Original checksums and sequence high-water marks; no fabricated migration success                     |
 
 Sources: [archive producer](../../hardviz/core/persistence/src/archive.rs),
 [database writers/readers](../../hardviz/core/persistence/src/database/), and
-[App migrations](../../hardviz/app/src/infrastructure/database/migration.rs).
+[App migrations](../../hardviz/app/src/database/migration.rs).
 GPU namespaces remain as recorded in [ADR 0019](../adr/0019-lossless-chunked-hardware-archive.md)
 and [ADR 0016](../adr/0016-gpu-attribution-on-the-performance-screen.md).
 Dictionary references are local compression keys, never new device identities.
@@ -73,12 +73,12 @@ source usable; it is not permission to omit data. Extend the reviewed inventory
 to support a new schema. Preserve summaries even when all their raw inputs have
 expired; do not regenerate them as a copying shortcut.
 
-| Owner | Required change |
-| --- | --- |
+| Owner               | Required change                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
 | Core database owner | Lease access to one generation; own pools, codecs, queries, capture, migration execution, maintenance |
-| Core collection | Preserve EventBus independence and sampling/ranking; database work cannot block collection |
-| App | Resolve paths, supply ordered migrations, orchestrate lifecycle, expose typed progress/result DTOs |
-| Frontend | Optimization interaction, paging, incomplete-history notices and gaps; no storage-format routing |
+| Core collection     | Preserve EventBus independence and sampling/ranking; database work cannot block collection            |
+| App                 | Resolve paths, supply ordered migrations, orchestrate lifecycle, expose typed progress/result DTOs    |
+| Frontend            | Optimization interaction, paging, incomplete-history notices and gaps; no storage-format routing      |
 
 Today's `db::get_pool()` opens pools on demand against a `OnceLock` path. All
 callers, including Cooling and Storage Health, need generation leases before
@@ -166,12 +166,12 @@ payload verification. Preserve unreadable payloads for recovery.
 Use current Core queries and Cooling read owners as differential oracles;
 freeze each endpoint's actual semantics, which are not uniform:
 
-| Boundary | Contract |
-| --- | --- |
-| System/GPU series | Inclusive TEXT `BETWEEN` under App normalization; metric-specific `AVG`/`MAX`/`MIN`; start/end bucket placement; existing 10,000-point limit |
-| Process Insight / Insight Snapshot | Inclusive range; `(pid, process_name)` groups; CPU/memory averages; `MAX(execution_sec)` and latest timestamp; CPU-descending order where requested |
-| Fan/ambient series | Existing epoch-millisecond membership and bucket rules, source grouping where present, null gaps and empty-source behavior |
-| Cooling inputs | Existing half-open ranges, minute pairing, source separation, load bands, coverage counts, baseline protection |
+| Boundary                                    | Contract                                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| System/GPU series                           | Inclusive TEXT `BETWEEN` under App normalization; metric-specific `AVG`/`MAX`/`MIN`; start/end bucket placement; existing 10,000-point limit            |
+| Process Insight / Insight Snapshot          | Inclusive range; `(pid, process_name)` groups; CPU/memory averages; `MAX(execution_sec)` and latest timestamp; CPU-descending order where requested     |
+| Fan/ambient series                          | Existing epoch-millisecond membership and bucket rules, source grouping where present, null gaps and empty-source behavior                              |
+| Cooling inputs                              | Existing half-open ranges, minute pairing, source separation, load bands, coverage counts, baseline protection                                          |
 | Ambient timeline versus daily Thermal Delta | Timeline reduces both sides per minute; the daily reader joins each hardware record to ambient averaged per `(minute, source)`; preserve each weighting |
 
 Do not unify mixed timestamp predicates in this performance change. Preserve
@@ -341,15 +341,15 @@ platform-tested protocol. Then commit destination selection in control and
 reopen it through the Core owner. This is ordered durable publication, not an
 atomic transaction spanning files.
 
-| Failure boundary | Authority and recovery |
-| --- | --- |
-| Capture/copy/catch-up/drain failure | Source; resume verified progress or abandon candidate |
-| Sealed destination, no selection commit | Source; revalidate changes if source resumed before retry |
-| Interrupted control commit | Recover SQLite control state; obey its source/destination selection |
-| Destination selected, reopen fails | Destination; preserve both files and show recovery; no automatic fallback |
-| New destination writes exist | Destination; source is an older recovery copy |
+| Failure boundary                                    | Authority and recovery                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------- |
+| Capture/copy/catch-up/drain failure                 | Source; resume verified progress or abandon candidate                     |
+| Sealed destination, no selection commit             | Source; revalidate changes if source resumed before retry                 |
+| Interrupted control commit                          | Recover SQLite control state; obey its source/destination selection       |
+| Destination selected, reopen fails                  | Destination; preserve both files and show recovery; no automatic fallback |
+| New destination writes exist                        | Destination; source is an older recovery copy                             |
 | Control corrupt/missing beside generation artifacts | Recovery error; never initialize empty data or silently choose old source |
-| Recovery-copy removal interrupted | Destination; retry removal using recorded source identity only |
+| Recovery-copy removal interrupted                   | Destination; retry removal using recorded source identity only            |
 
 Legacy-path initialization is allowed only when no control/generation artifacts
 exist. Unsupported control/format versions are compatibility errors. Selection
@@ -425,17 +425,17 @@ These are **proposed engineering budgets**, not results of this documentation
 PR. G1 must ratify or revise them with evidence before selecting a format.
 Do not loosen product guarantees or present estimates as measured savings.
 
-| Dimension | Initial acceptance criterion |
-| --- | --- |
-| Correctness | Zero sample/schema/identity loss; exact discrete query contracts and the separate floating tolerance |
-| Active DB disk | At least 50% lower Process Stats footprint including indexes; at least 30% lower total representative DB for 30-day/1-year workloads; report preserved families separately |
-| Small histories | Explain any total DB growth over 5% on 24-hour data, including fixed metadata cost |
-| Queries | Warm p95 no worse than `max(1.2 * baseline, baseline + 20 ms)` for existing ranges; ratify separate ten-year paged/aggregate latency budgets |
-| Append/visibility | No missed archive interval; p99 append transaction below 100 ms with concurrent workload |
-| Steady background CPU | Additional maintenance averages at most 1% of one logical CPU over 30 minutes; report reference hardware and absolute CPU |
-| Working memory | At most 64 MiB extra steady-state; 256 MiB extra for migration/query aggregation, independent of history length |
-| Migration | Catch-up faster than ingestion, bounded buffers, measured disk peak below preflight allowance; ten-year migration finishes without reset/shortened retention |
-| Cutover | Target 5 seconds; no extra archive interval lost under supported workload and no loss of validated old history |
+| Dimension             | Initial acceptance criterion                                                                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Correctness           | Zero sample/schema/identity loss; exact discrete query contracts and the separate floating tolerance                                                                       |
+| Active DB disk        | At least 50% lower Process Stats footprint including indexes; at least 30% lower total representative DB for 30-day/1-year workloads; report preserved families separately |
+| Small histories       | Explain any total DB growth over 5% on 24-hour data, including fixed metadata cost                                                                                         |
+| Queries               | Warm p95 no worse than `max(1.2 * baseline, baseline + 20 ms)` for existing ranges; ratify separate ten-year paged/aggregate latency budgets                               |
+| Append/visibility     | No missed archive interval; p99 append transaction below 100 ms with concurrent workload                                                                                   |
+| Steady background CPU | Additional maintenance averages at most 1% of one logical CPU over 30 minutes; report reference hardware and absolute CPU                                                  |
+| Working memory        | At most 64 MiB extra steady-state; 256 MiB extra for migration/query aggregation, independent of history length                                                            |
+| Migration             | Catch-up faster than ingestion, bounded buffers, measured disk peak below preflight allowance; ten-year migration finishes without reset/shortened retention               |
+| Cutover               | Target 5 seconds; no extra archive interval lost under supported workload and no loss of validated old history                                                             |
 
 Measure 24 hours, 30 days, one year, and ten years. Cover realistic process
 ranking and high PID/name churn, same-name GPUs, ambient changes, many fans,

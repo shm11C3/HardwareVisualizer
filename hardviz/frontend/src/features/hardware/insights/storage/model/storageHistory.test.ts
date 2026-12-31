@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
-  StorageHealthDeviceHistory,
-  StorageHealthRecord,
+  StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
 } from "@/rspc/bindings";
 import {
   chooseSubjectDeviceId,

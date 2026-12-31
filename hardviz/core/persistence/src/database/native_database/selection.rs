@@ -651,7 +651,7 @@ fn path_exists(path: &Path) -> bool {
   fs::symlink_metadata(path).is_ok()
 }
 
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
   let mut sidecar = path.as_os_str().to_os_string();
   sidecar.push(suffix);
   PathBuf::from(sidecar)
@@ -822,7 +822,7 @@ pub(super) fn sync_file(path: &Path) -> Result<(), NativeDatabaseError> {
 /// Renames are only durable once the directory entry itself is synced. Windows
 /// has no directory handle to sync, and its rename is already ordered, so the
 /// call is skipped rather than faked.
-fn sync_directory(directory: &Path) -> Result<(), NativeDatabaseError> {
+pub(super) fn sync_directory(directory: &Path) -> Result<(), NativeDatabaseError> {
   match File::open(directory).and_then(|handle| handle.sync_all()) {
     Ok(()) => Ok(()),
     Err(_) if cfg!(windows) => Ok(()),
@@ -907,6 +907,13 @@ fn work_directory_present(native_database: &Path) -> bool {
 pub(super) fn conversion_work_directory_present(
   directory: &Path,
 ) -> Result<bool, NativeDatabaseError> {
+  Ok(conversion_work_directory(directory)?.is_some())
+}
+
+/// The first directory that [`conversion_work_directory_present`] finds.
+pub(super) fn conversion_work_directory(
+  directory: &Path,
+) -> Result<Option<PathBuf>, NativeDatabaseError> {
   let entries =
     fs::read_dir(directory).map_err(|error| NativeDatabaseError::Verification {
       message: format!(
@@ -930,7 +937,7 @@ pub(super) fn conversion_work_directory_present(
         }
       })?;
       if metadata.is_dir() {
-        return Ok(true);
+        return Ok(Some(entry.path()));
       }
       if metadata.file_type().is_symlink() {
         return Err(NativeDatabaseError::Verification {
@@ -941,7 +948,7 @@ pub(super) fn conversion_work_directory_present(
       }
     }
   }
-  Ok(false)
+  Ok(None)
 }
 
 fn observe_marker(path: &Path) -> MarkerFacts {

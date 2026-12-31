@@ -36,7 +36,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   commands,
-  type HardwareChange,
+  type HardwareChange_Serialize as HardwareChange,
   type HardwareChangePart,
   type HardwareChangeWriteOutcome,
 } from "@/rspc/bindings";

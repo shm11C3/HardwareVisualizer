@@ -13,9 +13,17 @@ crates:
 - `hardviz/core/component-setup/` (`hardviz-component-setup`): External
   Component Setup status, download, installation and refresh. It depends on
   `hardviz-core`, and only the App depends on it.
+- `hardviz/core/product-analytics/` (`hardviz-product-analytics`): Product
+  Analytics consent, counters, State Flags, batches and upload. It depends on
+  `hardviz-core`, and only the App depends on it.
+- `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
+  types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
+  on no other workspace crate. Nothing depends on it yet.
 - `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
   services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
   runtime wiring.
+- `hardviz/gpui/` (`hardviz-gpui`): the interface rebuilt with GPUI. It calls
+  the Core crates directly, does not depend on the App, and is not shipped yet.
 
 [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md) splits a part
 of Core into a feature crate at `hardviz/core/<name>/` only when its
@@ -27,7 +35,10 @@ Use this document together with:
 - [`hardviz/core/README.md`](../../hardviz/core/README.md)
 - [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
+- [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
+- [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
 - [`hardviz/app/README.md`](../../hardviz/app/README.md)
+- [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
 
 ## High-Level Flow
 
@@ -61,11 +72,10 @@ hardviz/core/src/
 ├── collector/             # Sampling loop, history store, monitor controller
 ├── enums/                 # Core-level error, hardware, and settings enums
 ├── event_bus.rs           # In-process broadcast bus for MetricsSnapshot
-├── infrastructure/
-│   └── providers/         # OS / vendor / system providers
 ├── models/                # Core data models, including MetricsSnapshot
 ├── monitoring/            # Monitoring state types
 ├── platform/              # Platform traits, factory, and OS implementations
+├── providers/             # OS / vendor / system providers
 ├── settings/              # Core-consumed settings subset
 ├── storage_health.rs      # Storage Health device identity and SMART values
 └── utils/                 # Core helpers and logging macros
@@ -79,8 +89,9 @@ hardviz/app/src/
 ├── adapters/              # Core EventBus subscribers -> Tauri event/tray output
 ├── app/                   # App startup helpers
 ├── commands/              # Tauri command handlers and tauri-specta bindings
+├── database/              # Ordered schema migration definitions and DB paths
 ├── enums/                 # App-side enums exposed at the Tauri boundary
-├── infrastructure/        # App-owned infrastructure, including SQL migrations
+├── identity/              # App identifier, product name, version and data directory
 ├── lifecycle.rs           # Window close / second instance / run event handling
 ├── models/                # App-side DTOs with specta/tauri-specta types
 ├── services/              # App-side business logic and Core API wrappers
@@ -99,7 +110,7 @@ Core owns code that does not need a Tauri context:
 - keeping realtime history in `collector::HistoryStore`;
 - publishing `MetricsSnapshot` values through `event_bus::EventBus`;
 - defining platform traits and OS-specific platform implementations;
-- using infrastructure providers for OS, vendor, kernel, and system data;
+- using providers for OS, vendor, kernel, and system data;
 - reading settings that affect Core behavior, and merging them into the
   document the App writes.
 
@@ -124,6 +135,15 @@ The plan, the status and result types and the module-file classification stay
 in `hardviz-core`, because the PawnIO provider checks module files against the
 same catalog. Only the App depends on this crate, so the download stack
 (`reqwest`, `rustls`, `zip`) stays out of the sensor service.
+
+### `hardviz-product-analytics` (`hardviz/core/product-analytics/`)
+
+Product Analytics ([ADR 0028](../adr/0028-opt-in-product-analytics.md)) records
+nothing without consent. This crate holds the consent rules, the vocabulary of
+events and flags, the daily counters and State Flags, the sealed batches and
+the upload. Each interface of the product supplies its settings and
+hardware facts through the ports of `AnalyticsService`. The upload stack
+(`reqwest`, `rustls`) stays out of the sensor service.
 
 ### `hardware_visualizer` (`hardviz/app/`)
 
@@ -235,16 +255,15 @@ Responsibilities:
 - define common hardware access traits in `traits.rs`;
 - create the current OS implementation through `PlatformFactory`;
 - keep OS-specific differences under `windows/`, `linux/`, and `macos/`;
-- call infrastructure providers or OS APIs as needed.
+- call providers or OS APIs as needed.
 
 Current platform traits include memory, GPU, network, and motherboard access.
 
-### Core Infrastructure (`hardviz/core/src/infrastructure/`)
+### Core Providers (`hardviz/core/src/providers/`)
 
-Core infrastructure contains lower-level external access used by Core:
-
-- `providers/`: OS, vendor, and system data providers. See
-  [`hardviz/core/README.md`](../../hardviz/core/README.md) for Core-specific provider details.
+Providers are the lower-level OS, vendor, and system data access used by Core.
+See [`hardviz/core/README.md`](../../hardviz/core/README.md) for provider
+details.
 
 Database access lives in the persistence crate under
 `hardviz/core/persistence/src/database/`.
@@ -253,7 +272,7 @@ Windows sensor providers that depend on external runtime components, such as
 PawnIO and its CPU-specific module blobs, are documented in
 [`windows-sensor-external-components.md`](windows-sensor-external-components.md).
 
-### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/infrastructure/`)
+### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/database/`)
 
 This section describes the current persistence implementation, which now runs
 against one of two engines behind a single dispatch boundary.
@@ -275,8 +294,8 @@ feature backed by such a family reports that it needs the native database,
 instead of returning empty data: its dispatch function answers
 `dispatch::NativeOnly::NeedsNativeDatabase`, as every build without
 `duckdb-archive` does.
-`duckdb-archive` is a default Cargo feature on `develop`, so release builds
-built from `develop` compile with it today (PR #2224, merged); the latest
+`duckdb-archive` is a default Cargo feature on `main`, so release builds
+built from `main` compile with it today (PR #2224, merged); the latest
 published release, v1.10.1, predates that change and does not include it.
 
 Persistence is split:
@@ -304,14 +323,19 @@ Persistence is split:
 - Core owns the database pool and executes the App-supplied migration set
   through `hardviz_persistence::database::migrate` when SQLite is
   still authoritative.
-- The native schema follows the same split. App owns the ordered definition
-  (`hardviz/app/src/infrastructure/database/native_schema_definitions.rs`):
+- Core owns the native schema definition
+  (`hardviz/core/persistence/src/database/native_schema.rs`), so that every
+  interface that opens the database uses one definition:
   `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL, the SQLite-sourced
   tables, the native-only tables (ADR 0030) and the ordered upgrade steps
-  after the baseline. Core (`native_database`) executes it: fresh creation
+  after the baseline. `native_database` executes it: fresh creation
   and conversion run the baseline and then every step, so all three paths
   produce one schema, and conversion creates native-only tables empty and
   leaves them out of the copy, the reconciliation and the row counts.
+- The `v1.x` branch has its own copy of the native schema definition, which a
+  change on `main` does not update. Both versions open the same database, so a
+  schema version must mean the same step on both branches: cherry-pick the step
+  with its number, in order, and never use a number for something else.
 
 Startup flow:
 
@@ -336,8 +360,12 @@ Startup flow:
    planned, the native default applies even if it failed. A failed upgrade
    rolls back and is reported as action required. The upgrade is one-way: a
    build that predates it stops on the upgraded database with the existing
-   version-mismatch report, and the data is kept. App then inspects the
-   durable selection record.
+   version-mismatch report, and the data is kept. If an earlier
+   build finished a conversion file but never selected it, and this build has
+   raised the schema version since, App moves that file to a
+   `hardwarevisualizer-native-backup-*` folder, so SQLite is authoritative
+   again and the conversion starts over. App then inspects the durable
+   selection record.
 2. On a genuinely fresh install (no source, native database, or marker file
    exists yet), App creates and durably selects a native database directly;
    a fresh install never starts on SQLite.
@@ -347,7 +375,9 @@ Startup flow:
    compatible.
 4. App tells Core's dispatch boundary which engine is authoritative
    (`dispatch::init` then `dispatch::reobserve_authority`), so every
-   consumer answers consistently from that point on.
+   consumer answers consistently from that point on. The same decision is
+   managed on the App's lifecycle owner before Tauri creates a window, so a
+   command never reports an engine startup did not decide (#3316).
 5. DB-dependent Core workers start only when startup preflight (SQLite path)
    or the dispatch boundary (native path) allows it. When SQLite preflight
    fails and the user continues anyway, those workers stay stopped and
@@ -355,18 +385,20 @@ Startup flow:
    from a schema this build could not verify (#2269).
 6. On a later boot that finds the native database already authoritative and
    verified, App retires the SQLite source in place (renamed with a
-   `.retired` suffix) rather than deleting it.
+   `.retired` suffix) rather than deleting it. Only the user removes that
+   copy, from Settings, and App refuses unless the native database is selected
+   and still answers.
 
 ### Converting an existing SQLite archive to native
 
 Converting an existing SQLite-backed install to the native database is driven
 by an App-owned lifecycle owner (`hardviz/app/src/app/native_conversion.rs`,
-on `develop`) and is never started automatically; it begins only when the user
-starts it through its Tauri commands (#2136). The step is required: while SQLite
-is authoritative, a dialog covers the main window at launch until the user
-converts, and only a conversion that failed or could not start can be passed for
-that launch ([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
-Settings offers the same action after that. The lifecycle owner tracks one
+on `main`) and is never started automatically; it begins only when the user
+starts it through its Tauri commands (#2136). While SQLite is authoritative, a
+dialog after each app update, and a week after the last answer, announces that a
+later 1.x release will require the conversion and states the free space it needs
+([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
+Settings offers the same action at any time. The lifecycle owner tracks one
 of five states while a conversion is in flight: SQLite still authoritative,
 a previous attempt left recoverable state, a conversion actively running
 (itself stepping through preflight, candidate build, finalize, pause writers,
@@ -403,7 +435,7 @@ Ambient Temperature Readings are archived beside those rows in
 `AMBIENT_ARCHIVE`, one row per ambient Sensor Source Label per minute, so more
 than one environmental sensor can contribute to the same minute. Core owns the
 `EnvironmentalSensorProvider` abstraction
-(`hardviz/core/src/infrastructure/providers/environmental.rs`) and knows nothing about
+(`hardviz/core/src/providers/environmental.rs`) and knows nothing about
 any vendor or transport: a provider caches whatever its transport last
 delivered, and the archive tick polls that cache without blocking. The Ambient
 Reading Freshness Window is five minutes
@@ -436,7 +468,7 @@ one. No signal-strength rule is involved, and none is needed.
 `getAmbientArchiveSeries`
 (`archive_queries::select_ambient_archive_series`) reads that archive back for
 Cooling Insight's short-window timeline, bucketed on the same grid as the CPU,
-power and fan series. Each bucket carries the ambient average *and* the paired
+power and fan series. Each bucket carries the ambient average _and_ the paired
 Thermal Delta, because the pairing rule below is normative and a caller handed
 only the two averages could not obey it: two CTEs collapse each side to one
 value per archived minute before the join, and the outer query averages the
@@ -467,7 +499,7 @@ Transport-specific causes such as an unavailable radio or a stopped scan stay
 inside the concrete provider and surface only as readings that stop arriving.
 
 The first concrete provider is the SwitchBot Meter
-(`hardviz/core/src/infrastructure/providers/switchbot_meter/`). It is split so only the
+(`hardviz/core/src/providers/switchbot_meter/`). It is split so only the
 radio is platform-gated: `advertisement` decodes service-data bytes into a
 reading, `provider` caches the newest one and answers the polling contract, and
 both are portable and unit-tested from fixed byte strings on every platform.
@@ -527,6 +559,36 @@ process observations. It is not a complete process audit log, and persistence
 code should preserve that expectation unless a new feature explicitly changes
 the product contract.
 
+Each minute the archive ranks apps, not processes (#3312). It adds up the
+processes of one exact name and takes the top five names each by CPU, memory and
+GPU. Of a chosen name it stores the largest processes until they hold 95% of its
+use, up to 1000 for CPU and GPU and up to five for memory. Only a parallel build
+comes near 1000: Activity adds up these rows, so a low limit would hide a build
+of many short compilers. CPU usage, and memory for the ranking, are averaged
+over the whole minute, not only over the part in which the process ran, so the
+short-lived processes of a build do not add up to more than the machine used.
+The stored memory is the average while the process ran. The sum of a name's
+stored memory is therefore not its use: it leaves out the processes after the
+fifth, and it counts processes that ran one after another as if they had run
+together. Linux threads are left out, because
+their process already includes them. `PROCESS_STATS.execution_sec` is 0 when the
+running time could not be read; a view shows that as unknown. Minutes archived
+before this change were ranked per process, also by running time, and leave out
+processes that ran for more than 30 days.
+
+The `process_usage` module of `hardviz-persistence` answers which app used the PC
+over a period (#3312): one record per name, and on request one per PID of a name.
+It adds up each minute first and then the minutes. An app is ordered by its CPU
+use added up over the period, given in minutes of the whole CPU, so three hours
+at 40% come before one minute at 60%. Averages cover only the minutes in which the
+app was recorded, and the record says how many those are. An app's memory in a
+minute is the sum of the stored processes that had run for at least a minute,
+because those were there together, or the largest single process if that is more.
+GPU use counts as 0 only in a minute with a `PROCESS_GPU_COVERAGE` row and is
+otherwise left out. It reads one day at a time, as an Archive Export does, because
+the grouping of a year does not fit into the memory limit of the native
+connection. The read is native-only.
+
 Per-process GPU usage is the first native-only family (ADR 0030, #2720),
 added by native schema version 2. `PROCESS_GPU_STATS` holds one row per
 archived process that had GPU readings in an archive minute, written in the
@@ -558,8 +620,18 @@ Workload Periods (#3162) are derived on read and stored nowhere.
 `hardviz-persistence`'s `workload_period` module owns the rule: per archive
 minute it sums the `PROCESS_STATS` CPU usage and the coverage-weighted
 `PROCESS_GPU_STATS` usage of each process name, counts the minutes above the
-fixed thresholds, and joins one name's counted minutes across short gaps.
-That count averages GPU usage over the whole minute, so a few seconds of use do
+thresholds, and joins one name's counted minutes across short gaps. The GPU
+threshold is a fixed share. The CPU threshold is about one logical processor's
+worth of time, because a fixed share of the whole CPU hides a program bound to
+one thread of a many-thread CPU. The App passes the processor count from
+`HistoryStore`, the one that normalizes process usage; the archive does not
+record it, so minutes from before a CPU change are read with the new count.
+A run is kept at five counted minutes, or at one heavy minute, because a fast
+machine finishes a benchmark or a build in less. A heavy minute uses half of a
+GPU, or reaches the heavy CPU threshold: 90% of one logical processor times the
+processor count clamped to 1-4, and never less than 25% of the whole CPU. That
+is 90% with up to four logical processors, 45% with eight and 25% from fifteen.
+Both tests average GPU usage over the whole minute, so a few seconds of use do
 not make a busy minute, but a period shows its own GPU usage the way Process
 Insight does: averaged over the seconds the readings covered, leaving out a
 minute without a reading instead of counting it as zero. The
@@ -573,18 +645,82 @@ recorded and, from the first `PROCESS_GPU_COVERAGE` row on, when it has no
 coverage row; minutes archived before coverage existed keep the earlier rule,
 under which every minute from the first GPU row on is known. A period inherits Process
 Insight's limits: it is an observation at minute resolution, not a process
-lifetime, and the summed usage covers only the archived top processes.
+lifetime, and the summed usage covers only the archived processes.
+
+An Archive Export (#3314) is `hardviz-persistence`'s `archive_export` module: it
+writes the recorded minutes of a period to a CSV file. It reads one day at a
+time on the read lane, so a long period does not hold back the screens, and
+replaces the chosen file only when the new one is complete. Process names are
+only in the process kind, which is its own file. The read is native-only,
+because the export arrives with v2.0.0. The user starts it on the History tab of the
+Insights Screen, for the period on screen. Stopping it leaves no file.
+
+A Backup (#3314, [ADR 0042](../adr/0042-backup-and-restore-of-the-history.md)) is
+`hardviz-persistence`'s `backup` module: a copy of the native database with one more
+table for the settings document, the layout of the Performance panels, the app version
+and the time. DuckDB makes the copy inside the live instance, on the read lane, so it is
+one moment of the history, recording continues, and the screens wait. The
+instance may write to nothing but its spill directory, so the copy is made there
+and then moved to the chosen place.
+
+Before a schema upgrade at the start of `hardviz-gpui`, `upgrade_with_backup` keeps the database as a
+Backup beside it (`*-before-upgrade-*.duckdb`), because an older version cannot open
+the upgraded one. Nothing has the database open then, so this is a file copy. The
+newest one replaces the one before. When it cannot be made, the upgrade goes on, and
+after an upgrade that leaves the history as it was the new one is removed again and
+the upgrade tried once more, because the copy may have taken the room it needs. An
+upgrade that fails after its commit keeps both. The Tauri app upgrades without a
+Backup.
+
+A restore first copies the backup, brings the copy to the current schema and
+reads every value in it, so a damaged, foreign or newer file changes nothing. Then
+the dispatch boundary closes the live owner, the database gets a backup label and
+a second name (`*-before-restore-*.duckdb`), and the restored file is renamed over
+the live name. That rename is the only step that decides which history is live.
+The restored file takes over the origin the live metadata records (source schema
+hash and row count), so the authority marker stays valid without being rewritten.
+A history that cannot be opened has no live owner and cannot be labelled. For it,
+`set_history_aside` moves its files, the marker last, into a folder beside them
+(`*-unopened-*`) so that the app can start empty, and `restore_unopenable` does the
+same and puts a checked backup in their place. When a file cannot be moved, the
+others are put back. Both first try what a start does,
+the schema upgrade and the marker repair, and refuse a history that then opens or
+that 1.x has not converted yet.
+
+Nothing but their names records what these steps leave beside the live database, so
+`kept_histories` finds them by name, and `remove_kept_history` deletes only what it
+finds.
+
+The settings are the caller's to write. `settings_after_restore` takes them from
+the backup except for the keys that belong to one PC, such as the room sensor,
+elevated start and Product Analytics. The Storage Health identity key does come
+from the backup: the drives in the restored history are recorded under it. The
+app has to restart afterwards, because running workers hold the old settings.
+
+`process_executables` (native schema version 10, #3283) holds the executable path last
+seen for each archived process name, native-only like the reads that use it, so
+a Workload Period can show the icon of a program that no longer runs. The
+archive cycle that records a process looks up its path
+(`hardviz_core::platform::process_executable`, Windows only for now) and writes
+it only when it changed. The path describes a name, not a process record: the
+Process identity ADR 0019 keeps is unchanged, and programs that share a name
+share a path. It can contain the user name, so it stays in the local database
+and is never logged or sent to the frontend, which receives only the icon. The
+startup expiry pass deletes a path once `PROCESS_STATS` holds no record of its
+name. The App reads the icon from the file when the Activity tab asks, so a
+program that was uninstalled falls back to the generic icon.
 
 Hardware Change records (#2543) are native-only too, added by native schema
 version 5. `hardware_changes` holds at most one row per local calendar date:
-the changed parts as comma-joined keys and an optional note. The date is the
+the changed parts as comma-joined keys, an optional note and, since version 11,
+an optional local time as `HH:MM`. The date is the
 key because one marker per day is what Cooling Insight can draw, so a second
-record on a recorded date adds its parts to that row and replaces its note
-(`hardware_change::record`), and an edit cannot move a row onto another
+record on a recorded date adds its parts to that row and replaces its note and
+time (`hardware_change::record`), and an edit cannot move a row onto another
 row's date (`HardwareChangeRejection::DateTaken`). Moving a row to a free date
 deletes and re-inserts it in one transaction. A date is recordable from the
 oldest day `cooling_daily_summary` keeps (`COOLING_DAILY_SUMMARY_RETENTION_DAYS`)
-to today, so a record never points at a day no Cooling Insight period can
+to now, so a record never points at a day no Cooling Insight period can
 show. The rows are user-entered, so no retention cleanup removes them, and
 writes take the write permit like every other write: during a conversion they
 answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
@@ -593,20 +729,53 @@ answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
 Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
 are native-only too, added by native schema version 7. Each Hardware Change
 starts a period, and the cooling baseline and the Thermal Delta Baseline
-establish again from the days after it by the same rule. Every loader that
+establish again from what follows it by the same rule. Every loader that
 reads a baseline first filters its rows to the current period
-(`baseline_period::load_current`, `BaselinePeriod::retain`), so neither a
-baseline nor a recent window reaches back across the latest change. The period
+(`baseline_period::load_current_period`, `CurrentPeriod::rows`), so neither a
+baseline nor a recent window reaches back across the latest change. The row of
+the change day covers the whole day, so it is replaced by the part after the
+change, or left out when the time is not recorded. The period
 before the first change keeps the single-row `cooling_baseline` and
 `cooling_delta_baseline`; each later period pins its own row in
 `cooling_period_baseline` and `cooling_period_delta_baseline`, keyed by the
-change's date and written once like the single rows. Moving a change deletes
-its rows in the same transaction, so its period re-derives from the new date;
+change's date and written once like the single rows. Moving a change, or editing
+the time of the latest one, deletes its rows in the same transaction, so its
+period re-derives from the new moment. Editing the time of an earlier change
+keeps its rows, because only the current period derives baselines;
 deleting a change deletes its rows, and the period before takes over the
 present with the baselines it pinned. The retention cleanup exempts every
 period's pinned windows and every period's per-source first qualifying days.
 While SQLite is authoritative there are no Hardware Changes, so every day
 belongs to the first period.
+
+The two parts of a change day are not stored. `change_day.rs` folds them from
+the one-minute archive on every read, with the fold that writes the daily rows
+(`cooling_rollup::fold_day`), so correcting a time needs no repair. The
+retention cleanup therefore keeps the `DATA_ARCHIVE`, `FAN_ARCHIVE` and
+`AMBIENT_ARCHIVE` minutes of every change day, also of one without a time, which
+the user can still add. A change recorded after its minutes expired has two
+empty parts, so its day counts for neither configuration. The part after a
+change of today is used from tomorrow on, like any other day.
+
+`period_temperature::load_period_temperatures` (#3459) reads the same periods as
+a whole: the mean CPU temperature of each load band, weighted by minutes, and the
+Thermal Delta from one ambient source for all periods. It leaves out the day of
+each change and every day before the retention period, including the days the
+cleanup exempts, and it reads no baseline. It is for the GPUI app; 1.x has no such
+table.
+
+Detected Changes are native-only too. `detected_hardware` (native schema version
+12) keeps the name each part last reported: the processor brand string and the
+baseboard's manufacturer and product, on macOS the model name. At every start
+`detected_hardware::observe` compares them. A different name is kept with the one
+before it and the time of that start, which is when recording with the new part
+began. It is then suggested in Cooling Insight until the user records or
+dismisses it. The first start only stores the names, a part that could not be
+read is skipped, and a part that returns to its former name withdraws the
+suggestion. While one waits, a further part only replaces the new name, and one
+that the user recorded by hand is settled at the next start. The GPU is not
+compared: it is no part of a Hardware Change, and an adapter can be missing for
+reasons other than a replacement. Serial numbers are not stored.
 
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean
@@ -671,7 +840,7 @@ one.
 Row-per-source is not a convenience; it is what keeps the ΔT honest. The rollup
 briefly averaged every source into one per-minute ambient value, and that
 collapse is wrong for the same reason the pairing rule exists: which sensor a
-ΔT was measured against *is* the measurement. Three sensors in one room were
+ΔT was measured against _is_ the measurement. Three sensors in one room were
 observed about 2 K apart, close to half the 5 K rise Cooling Insight reports as
 a mild sustained rise, so a per-day number that blends two placements is a ΔT no sensor
 observed - and once the user switches the chosen sensor, a source-blind row
@@ -681,7 +850,7 @@ the row means a sensor change can never mix two placements into one baseline,
 and a day with no paired minute for a source simply has no row for that source.
 
 The two gates nest. A minute contributes to a source's ΔT band only when it
-carries a classifiable CPU reading *and* that source's ambient pair, so per-band
+carries a classifiable CPU reading _and_ that source's ambient pair, so per-band
 ΔT sample minutes are always a subset of the absolute band's own. Coverage is
 counted outside that nesting, the way power already is: whether the room's air
 was readable is independent of whether the CPU's sensors were, so a machine
@@ -709,7 +878,7 @@ That one recent window is defined in one place,
 `cooling_baseline::recent_window_start`, and every comparison derives it from
 there: the idle baseline card, the band comparison, the baseline delta and the
 ambient-adjusted and co-variate readings beside them. It is the most recent
-`COOLING_BASELINE_RECENT_WINDOW_DAYS` (7) *recorded* days - days carrying a
+`COOLING_BASELINE_RECENT_WINDOW_DAYS` (7) _recorded_ days - days carrying a
 `cooling_daily_summary` row - ending at the last completed local day
 (yesterday), looked for no further back than
 `COOLING_BASELINE_RECENT_WINDOW_MAX_CALENDAR_DAYS` (30, the default
@@ -729,7 +898,7 @@ recorded day, and every panel of one response must describe the same stretch
 of days. Only the load-temperature explorer keeps a recent length of its own,
 because there the user chooses it.
 
-The idle band's baseline side is exactly the pinned window - that window *is*
+The idle band's baseline side is exactly the pinned window - that window _is_
 the idle baseline's value. The low, mid and high bands start from the same
 window but are not what qualified its days, so a machine that idled through
 its first week can hold a dozen high-band minutes in a window that never
@@ -755,12 +924,30 @@ sensor's minutes may no more carry a band over the threshold than enter its
 average. The Explorer's baseline medians and the co-variate comparison keep
 reading the pinned windows unchanged.
 
+**One verdict answers "has cooling got worse"** in the v2 app:
+`cooling_verdict::load_cooling_verdict`. It reads the same baselines and the
+same thresholds as `cooling_baseline_delta` (5 °C, 10 °C and three days), which
+stays for the 1.x app, and it changes how a rise is judged:
+
+- With an established ΔT baseline and a comparable recent window, the idle ΔT
+  is judged. Otherwise the idle temperature is, and then the verdict is never
+  `LargeRise`: without a room sensor a hot summer looks the same as a clogged
+  cooler.
+- A rise is counted in recorded days. A day the PC was off neither adds to it
+  nor ends it.
+- Without a room sensor, a rise that is less than 5 °C above the same weeks a
+  year ago (364 days back, 7 days to each side) is `Seasonal`, if the temperature
+  came back down in between. The year-ago days must be in the current Baseline
+  Period.
+- The recent window ends at the last recorded day, so a PC that was off
+  yesterday still gets an answer.
+
 **The ΔT baseline establishes independently of the absolute one**, over its own
 window, from one ambient source, and is pinned into its own single-row
 `cooling_delta_baseline` table together with that source.
 This is the one place the ambient reading deviates from the absolute baseline's
 design, and it is not an optimization - anchoring ΔT to the absolute baseline's
-window is simply wrong. Ambient collection commonly begins *after* that window
+window is simply wrong. Ambient collection commonly begins _after_ that window
 has passed: a user adds a sensor, or the feature ships to an install with months
 of history. The absolute window is then a stretch of past days with no ambient
 readings, and the archive cannot grow them retroactively - so that machine would
@@ -793,10 +980,10 @@ refuses a file recorded under any other `NATIVE_SCHEMA_VERSION` - so it could
 not ship as a bugfix. ADR 0030 has since added the startup upgrade path (see
 "Startup flow" above); revisiting this shape is a separate decision.
 
-Both baselines run the *same* establishment rule (`derive_baseline_window`,
+Both baselines run the _same_ establishment rule (`derive_baseline_window`,
 shared so they cannot drift apart on what "established" means); they differ only
 in which projection of a day they read - idle temperature versus idle ΔT - and
-in the qualifying-minute bar, which for ΔT counts minutes that needed *both*
+in the qualifying-minute bar, which for ΔT counts minutes that needed _both_
 archives to produce a reading.
 
 The two get separate tables rather than columns on one row. Pinning is
@@ -831,7 +1018,7 @@ over the same window.
 
 Backfill follows the lag-aware cursor precedent set by the power columns: the
 catch-up claims the ΔT table is behind only when the ambient archive holds a
-completed day's *pairable* reading later than any row it holds. A machine with
+completed day's _pairable_ reading later than any row it holds. A machine with
 no ambient sensor has neither side and so never rewinds, and an ambient row
 whose minute has no hardware row is excluded because re-rolling its day could
 never turn it into a row.
@@ -851,7 +1038,7 @@ has no row - so a stopped fan is never confused with an unreadable one. There
 is no hourly fan projection, because no view reads a fan axis at that
 resolution.
 
-`get_cooling_fan_trend` answers with the summarized series *and* whether the
+`get_cooling_fan_trend` answers with the summarized series _and_ whether the
 one-minute fan archive holds any reading. An empty series alone cannot tell
 "this machine has no readable fan" from "the rollup has not summarized a
 completed day yet" - the state every install is in for up to a day after the
@@ -868,7 +1055,7 @@ sufficient statistics of a least-squares fit of ΔT against CPU package power
 (`n, Σx, Σy, Σxy, Σx², Σy²`) beside the day's medians of power, ΔT, ambient and
 the band's share of the day; `cooling_fan_covariate_daily_summary` keeps the
 same six sums for ΔT against each fan's speed, with the day's median rpm. The
-sums, not the minutes, are what is stored: slope, intercept and Pearson *r* are
+sums, not the minutes, are what is stored: slope, intercept and Pearson _r_ are
 all functions of those six numbers, and the numbers add across days, so a
 window's fit is the fit over every paired minute in it without keeping a single
 minute past the Hardware Archive's own retention. Each pair inside a minute is
@@ -966,7 +1153,7 @@ When adding a setting:
 
 1. Add or update the relevant Core platform trait if the capability is shared.
 2. Implement OS-specific behavior under `hardviz/core/src/platform/{windows,linux,macos}`.
-3. Add provider code under `hardviz/core/src/infrastructure/providers/` if low-level OS
+3. Add provider code under `hardviz/core/src/providers/` if low-level OS
    or vendor access is needed.
 4. Surface the data through Core models and collector snapshots if it is
    realtime, or if a background consumer needs a fact the collector samples
@@ -1025,7 +1212,10 @@ Sensor candidates travel with the current `HardwareMonitorUpdate` event.
 The window adapter applies App-owned acknowledged/session-deferred suppression
 without changing Core-produced keys. The frontend retains only the stable key,
 component and usage used by a single nonmodal sensor notice. Recovery sends an
-empty candidate list, clearing the collection-gap notice. There is no separate
+empty candidate list, clearing the collection-gap notice. Core withholds the
+candidate for the first 90 seconds of a failure on a path that has already answered,
+because a lost bus wait or a dropped service connection recovers by itself; a
+path that never answered produces it at once. There is no separate
 sensor-guidance query, service-status poll or startup display state machine.
 Settings owns explicit service status and repair. Release notes and the existing
 elevated-startup setting explain the privilege change; an enabled preference
@@ -1044,14 +1234,14 @@ exists.
 
 ### Add or Change Persisted Data
 
-1. Keep the App-owned ordered migration definitions in
-   `hardviz/app/src/infrastructure/database/`.
+1. Keep the App-owned ordered SQLite migration definitions in
+   `hardviz/app/src/database/`.
 2. Keep Tauri-independent persistence code in `hardviz/core/persistence/src/`,
    with database access under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
 4. Add tests for migration or preflight behavior where practical.
 5. A new family is native-only (ADR 0030): append one step to `UPGRADES` in
-   `native_schema_definitions.rs` that creates its table, raise
+   `native_schema.rs` that creates its table, raise
    `NATIVE_SCHEMA_VERSION` to the step's `to`, list the table in
    `NATIVE_ONLY_TABLES` (and a `NativeIdentityMode::NativeOnly` identity if it
    allocates ids), and answer its dispatch functions with

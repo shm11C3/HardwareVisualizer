@@ -52,14 +52,18 @@ hardviz/core/persistence/src/
 ├── lib.rs
 ├── archive.rs             ← Hardware Archive writer and cleanup
 ├── archive_data.rs        ← archive row mapping helpers
+├── archive_export.rs      ← Archive Export: a period of the archive as CSV
+├── backup.rs              ← Backup and restore of the history and settings
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── preflight.rs           ← SQLite schema-version compatibility check
+├── process_usage.rs       ← use of each app and its processes over a period
 ├── storage_health.rs      ← daily Storage Health Record worker
 └── database/              ← dispatch boundary, SQLite and native DuckDB access
     ├── dispatch.rs          selection-record routing for every consumer
     ├── migrate.rs           runs the App-supplied migration set
     ├── candidate_database/  SQLite-to-native conversion candidate builder
-    └── native_database/     native DuckDB runtime, schema and families
+    ├── native_database/     native DuckDB runtime and families
+    └── native_schema.rs     the native schema: version, tables, upgrade steps
 ```
 
 ## Build & test
@@ -90,7 +94,7 @@ These tests take most of the Core test time, so they run in their own CI job,
 `hardviz-core` module it imports, or a shared Rust input such as `Cargo.lock`
 changes; the `persistence` filter in `.github/workflows/ci.yml` lists them.
 Modules those imports use in turn are not listed, so a change there is tested
-only on the push to `develop`. When this crate starts importing another
+only on the push to `main`. When this crate starts importing another
 `hardviz-core` module, add it to the filter:
 `.github/scripts/ci/test-e2e-ci-policy.mjs` fails until it is listed.
 `lint-core` still compiles this crate on every Core change.

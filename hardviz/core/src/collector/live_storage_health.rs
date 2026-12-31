@@ -26,7 +26,7 @@ use crate::storage_health::{attr_value_f32, attr_value_u64, storage_device_id};
 use crate::utils::sync::lock_unpoisoned;
 
 #[cfg(target_os = "windows")]
-use crate::infrastructure::providers::windows::device_io::{self, NvmeHealthLogReader};
+use crate::providers::windows::device_io::{self, NvmeHealthLogReader};
 
 /// Minimum interval between live collection passes. Calls inside the
 /// window return the cached reading instead of issuing device queries.
@@ -272,6 +272,7 @@ fn live_signal_from_disk(
   LiveStorageHealth {
     device_id: storage_device_id(disk, identity_hash_key),
     display_name,
+    smart_health_status: disk.health_status.clone(),
     temperature_celsius: disk.temperature_celsius.map(|v| v as f32),
     available_spare_percent: attr_value_f32(disk, None, "Available Spare"),
     percentage_used: attr_value_f32(disk, None, "Percentage Used"),
@@ -488,6 +489,7 @@ mod tests {
       storage_device_id(&disk, &TEST_IDENTITY_HASH_KEY)
     );
     assert_eq!(signal.display_name, "Example NVMe");
+    assert_eq!(signal.smart_health_status, SmartHealthStatus::Passed);
     assert_eq!(signal.temperature_celsius, Some(42.0));
     assert_eq!(signal.available_spare_percent, Some(97.0));
     assert_eq!(signal.percentage_used, Some(8.0));

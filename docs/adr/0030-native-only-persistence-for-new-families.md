@@ -33,8 +33,8 @@ Two facts limit who an engine-specific feature reaches:
 - A fresh install creates and selects a native database directly and never
   starts on SQLite.
 - An existing install stays on SQLite until its user starts the conversion
-  (#2136). Nothing converts it automatically. Since 2026-12-26 the application
-  requires that step at launch (ADR 0025).
+  (#2136). Nothing converts it automatically. The application reminds the user
+  and will require that step in a later 1.x release (ADR 0025).
 
 ## Decision
 
@@ -86,7 +86,7 @@ Two facts limit who an engine-specific feature reaches:
   schema upgrade (decision 7) and the conversion change (decision 5). Later
   native-only tables reuse both.
 - Existing installs that have not converted do not get native-only features
-  until their user converts, from the required launch dialog or from Settings.
+  until their user converts, from the reminder dialog or from Settings.
   The unavailable state should say why the feature is missing and where to
   convert.
 - New features become a reason to convert. That supports ADR 0025's removal plan
@@ -100,9 +100,9 @@ Two facts limit who an engine-specific feature reaches:
 
 ## Alternatives Considered
 
-| Alternative | Why not selected |
-| --- | --- |
-| Keep both engines for every new family (ADR 0025 as written) | Doubles the persistence work of every 1.x feature for an engine that is already scheduled for removal. |
-| Remove the SQLite backend in the next minor release | ADR 0025's reasons still hold: the updater can move an unconverted archive onto a release that cannot read it. |
-| Give SQLite a reduced fallback for each new feature | It is still a second implementation to write and test, and its results would differ by engine. |
-| Convert automatically so every install gets new features | ADR 0025 rejects silent conversion: it needs disk space, time and a visible failure path, and it overrides the user's choice (DP-06). |
+| Alternative                                                  | Why not selected                                                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep both engines for every new family (ADR 0025 as written) | Doubles the persistence work of every 1.x feature for an engine that is already scheduled for removal.                                |
+| Remove the SQLite backend in the next minor release          | ADR 0025's reasons still hold: the updater can move an unconverted archive onto a release that cannot read it.                        |
+| Give SQLite a reduced fallback for each new feature          | It is still a second implementation to write and test, and its results would differ by engine.                                        |
+| Convert automatically so every install gets new features     | ADR 0025 rejects silent conversion: it needs disk space, time and a visible failure path, and it overrides the user's choice (DP-06). |

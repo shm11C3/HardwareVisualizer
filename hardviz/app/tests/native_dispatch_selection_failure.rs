@@ -22,6 +22,7 @@ use hardviz_persistence::database::migrate;
 use hardviz_persistence::database::native_database::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityPaths,
 };
+use hardviz_persistence::database::native_schema;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,
@@ -29,7 +30,7 @@ use hardware_monitor_lib::app::native_conversion::{
 use hardware_monitor_lib::app::native_lifecycle::{
   DatabaseLifecycleState, NativeLifecycleOwner,
 };
-use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
+use hardware_monitor_lib::database::migration;
 use hardware_monitor_lib::resolve_native_authority;
 use hardware_monitor_lib::workers::WorkersState;
 use sqlx::ConnectOptions;
@@ -96,7 +97,9 @@ fn a_failure_after_the_selection_commit_loses_no_row_across_a_restart() {
       native_schema::NATIVE_SCHEMA_VERSION
     ));
 
-    let owner = NativeLifecycleOwner::new();
+    let owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::SqliteAuthoritative)
+      .await;
     let workers = WorkersState::default();
     let runtime = tokio::runtime::Handle::current();
     let outcome = native_conversion::run_conversion(

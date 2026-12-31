@@ -11,7 +11,6 @@ pub fn init(app: &mut App) {
 /// Set window decoration state
 ///
 #[tauri::command]
-#[specta::specta]
 pub fn set_decoration(
   window: tauri::WebviewWindow,
   is_decorated: bool,

@@ -75,8 +75,14 @@ day. When the daily limit is reached, keep finished spec work in its agent
 worktree until the next day. Do not refill research lanes while finished
 but unpublished spec work is waiting.
 
-Each Issue has at most one active lane. One PR covers one scope item
-(one specification or one implementation layer). Stack dependent PRs.
+Each Issue has at most one active lane. Stack dependent PRs.
+
+- A specification PR may cover several related specifications: ones that
+  share an Issue, a hardware family or a sensor class, so that one review can
+  judge them together. Keep unrelated specifications in separate PRs. Each
+  document must pass the specification gate on its own. If one is held up in
+  review, move it to its own PR instead of delaying the others.
+- An implementation PR covers one implementation layer.
 
 ## Worktrees
 
@@ -87,7 +93,7 @@ reject Edit and Write calls on any worktree other than the session's own.
 Run `git fetch origin` before any step below that reads an `origin/` ref.
 
 1. Before spawning, put the orchestrator's worktree on a branch at
-   `origin/develop`, because isolated worktrees fork from its HEAD.
+   `origin/main`, because isolated worktrees fork from its HEAD.
 2. Launch every agent that writes files with isolated worktrees. A worktree
    the orchestrator creates with `git worktree add` is not writable by a
    subagent.
@@ -112,7 +118,8 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    PRs with their checks and threads, running agents, and every implementable
    specification that has no implementation lane yet, not only the ones whose
    PRs merged since the last tick. Also collect finished work that has no open
-   PR: commits ahead of `origin` in agent worktrees (`git worktree list`),
+   PR (work already included in a grouped specification PR has one): commits
+   ahead of `origin` in agent worktrees (`git worktree list`),
    uncommitted changes left in an agent worktree whose agent has stopped
    (for a spec, commit them yourself after the harvest checks pass, as
    Worktrees rule 4 says; for an implementation, resume the owning
@@ -122,21 +129,25 @@ Run `git fetch origin` before any step below that reads an `origin/` ref.
    agent can attest to it), and pushed branches without a PR. Skip a candidate only when its change itself is already merged,
    judged per change rather than per branch: a commit is merged when its
    branch PR merged with no later commits (`gh pr list --state merged --head
-   <branch>`) or the same change is already on `origin/develop`, and
+   <branch>`) or the same change is already on `origin/main`, and
    uncommitted changes are merged only when that diff is already on
-   `origin/develop`. Squash-merged commits still look ahead of `origin`, and
+   `origin/main`. Squash-merged commits still look ahead of `origin`, and
    new work on a merged branch must still be harvested: rebuild it on a new
-   branch from the current `origin/develop` with only the later work
+   branch from the current `origin/main` with only the later work
    (cherry-pick its later commits), never from the merged branch. Harvest the rest in
    step 2 when the daily documentation PR limit or the implementation lane
    limit allows, before refilling any lane.
 2. **Harvest finished agents.**
-   - For a spec: run `git diff --check`, check that there are no
+   - For each spec: run `git diff --check`, check that there are no
      `TODO(provenance)` markers, check that the status, revision history and
      README rows were updated together, and run
      `node .agents/tooling/check-agent-guidance.mjs`.
    - For an implementation: rerun the CI-equivalent fmt, clippy with
      `--all-targets`, and the focused tests.
+   - To group related specs from several agents, cherry-pick their commits onto
+     one new branch from the current `origin/main`, keep every agent's rows
+     in the specs README, and rerun the spec checks on the result. Send later
+     fixes to a spec-author agent launched from that branch.
    - Push, then open a PR. Spec PRs use the standard template and list the
      points that need maintainer review. Implementation PRs use
      `.github/PULL_REQUEST_TEMPLATE/clean-room-sensor-implementation.md` with

@@ -75,11 +75,15 @@ A historical view for archived cooling-related metrics. Its initial display is C
 _Avoid_: CPU/Memory Insight, live sensor panel, cooling dashboard
 
 **Hardware Change**:
-A user-entered record that parts of the PC changed on a local calendar date, such as the CPU cooler, thermal paste, or fans, with an optional note. Cooling Insight marks it on the timeline and compares each CPU-load band over the recorded days just before it with those just after it, leaving out the change day itself. One date holds at most one Hardware Change; parts recorded later for the same date are added to it.
+A user-entered record that parts of the PC changed on a local calendar date, such as the CPU cooler, thermal paste, or fans, with an optional time and note. Cooling Insight marks it on the timeline and compares each CPU-load band over the recorded days just before it with those just after it. The time divides the change day between the two; without it, that day is left out. One date holds at most one Hardware Change; parts recorded later for the same date are added to it.
 _Avoid_: Maintenance log, configuration change, hardware event, upgrade
 
+**Detected Change**:
+A suggestion that a part of the PC was replaced, made when the CPU or the motherboard reports another name at the start of the application than at the start before. It waits until the user records it as a Hardware Change or dismisses it, and it changes nothing by itself.
+_Avoid_: Automatic hardware change, hardware event
+
 **Baseline Period**:
-The stretch of days one configuration of the PC covers, from the start of history or from the day after a Hardware Change up to the next one. The cooling baseline and the Thermal Delta Baseline each establish once per period from that period's own days, and Cooling Insight compares the present only with the current period's baselines.
+The stretch of days one configuration of the PC covers, from the start of history or from a Hardware Change up to the next one. A change day whose time is not recorded belongs to no period. The cooling baseline and the Thermal Delta Baseline each establish once per period from that period's own days, and Cooling Insight compares the present only with the current period's baselines.
 _Avoid_: Baseline reset, re-baseline, calibration period, epoch
 
 **Process Insight**:
@@ -87,8 +91,12 @@ A historical view of notable processes from the Hardware Archive.
 _Avoid_: Live process table, task manager
 
 **Workload Period**:
-A stretch of archived minutes in which the processes of one name, summed, kept the CPU or GPU above a fixed share, joined across short quiet gaps and process restarts. It is read from the Hardware Archive at minute resolution and is an observation, not a record of when a program ran; a generic runtime name such as `javaw.exe` can stand for several programs. The Insights Screen shows Workload Periods to users as "Activity history" on its Activity tab.
+A stretch of archived minutes in which the processes of one name, summed, used about one CPU thread's worth of processing or a fixed share of the GPU, joined across short quiet gaps and process restarts. It lasts at least five such minutes, or one minute of heavy load. It is read from the Hardware Archive at minute resolution and is an observation, not a record of when a program ran; a generic runtime name such as `javaw.exe` can stand for several programs. The Insights Screen shows Workload Periods to users as "Activity history" on its Activity tab.
 _Avoid_: Session, play time, run history, game log
+
+**Archive Export**:
+A CSV file with the minutes the Hardware Archive recorded in a chosen period, for a spreadsheet or another tool. One file holds one kind of record: the machine, its GPUs, its fans, the room temperature, or processes. It cannot be read back into the app.
+_Avoid_: Hardware Report, backup, data export, dump
 
 **Storage Insight**:
 A historical view on the Insights Screen of Storage Health Records and volume capacity history.
@@ -140,6 +148,12 @@ uncertainty and competing explanations; detecting a limit signal alone does
 not establish the impact on the goal.
 _Avoid_: Root cause, confirmed fault, upgrade recommendation
 
+**Certainty Level**:
+How far Performance Evidence supports the answer about a performance limitation:
+confirmed, likely, possible or indeterminate. The kind of evidence decides it.
+Only a Run Comparison can lead to confirmed.
+_Avoid_: Confidence score, probability, accuracy percentage
+
 **Run Comparison**:
 An evaluation of equivalent Analysis Runs under a recorded baseline and one
 user-controlled change, comparing the observed outcome and its variability
@@ -156,6 +170,10 @@ _Avoid_: Storage health history, live history, dashboard state, settings archive
 The length of time a persisted history is kept before old records are eligible for deletion.
 _Avoid_: Retention, refresh interval, cleanup schedule
 
+**Backup**:
+One file with the whole persisted history and the settings of one PC at one moment, for moving to a new PC or going back after a problem. The user makes it, and the app makes one by itself only before an update changes the format of the history. Restoring it replaces the history, and the replaced history is kept as a Backup of its own. It contains process names and drive information.
+_Avoid_: Archive Export, retired SQLite copy, sync, snapshot
+
 ### Preferences And App Behavior
 
 **Application Preference**:
@@ -163,7 +181,7 @@ A user-facing choice that users reasonably expect to persist as part of the app 
 _Avoid_: UI cache, transient state, local selection
 
 **Classic Navigation**:
-The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default. Once Performance Analysis is delivered, it gains the same peer destination without replacing those entries.
+The opt-out navigation layout that preserves the previous five flat entries and their user-visible behavior while grouped navigation is the default. It exists in 1.x only and is retired in v2.0.0.
 _Avoid_: legacy screen, old dashboard, fallback mode
 
 **UI-local State**:
@@ -299,6 +317,20 @@ _Avoid_: Auto-install, bundled driver, dependency bootstrap, silent install, fir
 **External Component Refresh**:
 The maintenance step that replaces files of an already installed external component that match an older upstream release with the pinned release, and changes nothing else. See ADR 0026 for when it runs.
 _Avoid_: Auto-update, driver update, silent setup, module sync
+
+### External Access
+
+**External Access**:
+The Application Preference that lets AI clients of the same operating-system user read HardwareVisualizer's data through the MCP Server. It is off by default and planned. See ADR 0039.
+_Avoid_: remote access, sharing, sync, cloud connection
+
+**HardvizAPI**:
+The planned read-only query boundary of the running application. In v2.0.0 it is internal and serves only the MCP Server; opening it to other programs is later work.
+_Avoid_: REST API, MCP server, web API, SDK
+
+**MCP Server**:
+The planned process that an AI client starts to reach HardvizAPI over the Model Context Protocol. It holds no data.
+_Avoid_: HardvizAPI, AI assistant, agent, plugin
 
 ### Product Analytics
 

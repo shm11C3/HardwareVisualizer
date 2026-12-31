@@ -3,7 +3,6 @@ use hardviz_core::platform::factory::PlatformFactory;
 use hardviz_core::utils::sync::lock_unpoisoned;
 
 #[tauri::command]
-#[specta::specta]
 pub async fn get_sensor_service_status() -> Result<bool, String> {
   let platform = PlatformFactory::shared().map_err(|e| e.to_string())?;
   Ok(platform.sensor_service_status().await)
@@ -12,7 +11,6 @@ pub async fn get_sensor_service_status() -> Result<bool, String> {
 /// Whether the latest monitor sample recorded that a Super I/O chip answered
 /// but matched no profile. Reads the cached sample only; it probes nothing.
 #[tauri::command]
-#[specta::specta]
 pub async fn is_motherboard_chip_unrecognized(
   workers: tauri::State<'_, crate::workers::WorkersState>,
 ) -> Result<bool, String> {

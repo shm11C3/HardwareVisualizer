@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { LiveStorageHealth, StorageHealthRecord } from "@/rspc/bindings";
+import type {
+  LiveStorageHealth_Serialize as LiveStorageHealth,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
+} from "@/rspc/bindings";
 import {
   buildStorageHealthSummary,
   formatStorageDeviceProtocolLabel,
@@ -38,6 +41,7 @@ const liveSignal = (
 ): LiveStorageHealth => ({
   deviceId: "storage:disk-a",
   displayName: "Disk A",
+  smartHealthStatus: "passed",
   temperatureCelsius: 45,
   availableSparePercent: 99,
   percentageUsed: 2,

@@ -1,8 +1,8 @@
 //! Shared fixture for the native DuckDB backend tests.
 //!
 //! Everything goes through the real path: App's ordered SQLite migrations,
-//! Core's migrator, the #2088 candidate builder, and finalization against App's
-//! own stable schema definition. Nothing here hand-writes a native file, so a
+//! Core's migrator, the #2088 candidate builder, and finalization against the
+//! production schema definition. Nothing here hand-writes a native file, so a
 //! test can only pass if the production conversion produced it.
 
 #![allow(dead_code)]
@@ -19,6 +19,7 @@ use hardviz_persistence::database::native_database::{
   NativeReconciliationReport, VerifiedNativeDatabase, finalize_candidate_database,
   inspect_authority, observe_authority, reconcile_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use sha2::{Digest, Sha256};
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{
@@ -26,11 +27,8 @@ use sqlx::sqlite::{
 };
 use tempfile::TempDir;
 
-#[path = "../../../../app/src/infrastructure/database/migration_definitions.rs"]
+#[path = "../../../../app/src/database/migration_definitions.rs"]
 pub mod app_migrations;
-
-#[path = "../../../../app/src/infrastructure/database/native_schema_definitions.rs"]
-pub mod app_native_schema;
 
 /// A SQLite source, the candidate copied from it, and the finalized native
 /// database, all inside one temporary directory.
@@ -88,7 +86,7 @@ impl NativeFixture {
     finalize_candidate_database(
       &self.candidate,
       &self.finalized,
-      app_native_schema::get_native_schema(),
+      native_schema::get_native_schema(),
     )
     .await
   }
@@ -109,13 +107,9 @@ impl NativeFixture {
     build_candidate_database(&self.source, candidate, app_migrations::get_migrations())
       .await
       .unwrap();
-    finalize_candidate_database(
-      candidate,
-      finalized,
-      app_native_schema::get_native_schema(),
-    )
-    .await
-    .unwrap()
+    finalize_candidate_database(candidate, finalized, native_schema::get_native_schema())
+      .await
+      .unwrap()
   }
 
   /// The report and the proof reconciliation mints, which is the only thing
@@ -128,7 +122,7 @@ impl NativeFixture {
       &self.source,
       &self.finalized,
       app_migrations::get_migrations(),
-      app_native_schema::get_native_schema(),
+      native_schema::get_native_schema(),
     )
     .await
   }
@@ -144,7 +138,7 @@ impl NativeFixture {
   pub fn authority_state(&self) -> AuthorityState {
     inspect_authority(&observe_authority(
       &self.authority_paths(),
-      app_native_schema::NATIVE_SCHEMA_VERSION,
+      native_schema::NATIVE_SCHEMA_VERSION,
     ))
   }
 
@@ -161,7 +155,7 @@ impl NativeFixture {
 
   pub async fn open(&self) -> NativeDatabase {
     self
-      .try_open(app_native_schema::NATIVE_SCHEMA_VERSION)
+      .try_open(native_schema::NATIVE_SCHEMA_VERSION)
       .await
       .unwrap()
   }

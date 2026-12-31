@@ -75,40 +75,43 @@ impl<'de> Deserialize<'de> for HardwareArchiveSettings {
   where
     D: Deserializer<'de>,
   {
-    #[derive(Deserialize)]
+    #[derive(Default, Deserialize)]
     #[serde(default, rename_all = "camelCase")]
     struct WireSettings {
-      enabled: bool,
-      scheduled_data_deletion: bool,
+      #[serde(deserialize_with = "valid")]
+      enabled: Option<bool>,
+      #[serde(deserialize_with = "valid")]
+      scheduled_data_deletion: Option<bool>,
+      #[serde(deserialize_with = "valid")]
       retention_days: Option<u32>,
+      #[serde(deserialize_with = "valid")]
       refresh_interval_days: Option<u32>,
     }
 
-    impl Default for WireSettings {
-      fn default() -> Self {
-        let defaults = HardwareArchiveSettings::default();
-        Self {
-          enabled: defaults.enabled,
-          scheduled_data_deletion: defaults.scheduled_data_deletion,
-          retention_days: None,
-          refresh_interval_days: None,
-        }
-      }
-    }
-
     let wire = WireSettings::deserialize(deserializer)?;
+    let defaults = Self::default();
     Ok(Self {
-      enabled: wire.enabled,
-      scheduled_data_deletion: wire.scheduled_data_deletion,
+      enabled: wire.enabled.unwrap_or(defaults.enabled),
+      scheduled_data_deletion: wire
+        .scheduled_data_deletion
+        .unwrap_or(defaults.scheduled_data_deletion),
       retention_days: wire
         .retention_days
         .or(wire.refresh_interval_days)
-        .map_or_else(
-          || HardwareArchiveSettings::default().retention_days,
-          RetentionDays::Chosen,
-        ),
+        .map_or(defaults.retention_days, RetentionDays::Chosen),
     })
   }
+}
+
+/// `None` for a value of the wrong type. An invalid period must not turn
+/// scheduled deletion back on with the rest of the defaults.
+fn valid<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+  D: Deserializer<'de>,
+  T: serde::de::DeserializeOwned,
+{
+  let value = serde_json::Value::deserialize(deserializer)?;
+  Ok(serde_json::from_value(value).ok())
 }
 
 #[cfg(test)]
@@ -130,6 +133,17 @@ mod tests {
     assert!(!s.enabled);
     // Missing fields preserve defaults thanks to #[serde(default)]
     assert!(s.scheduled_data_deletion);
+    assert_eq!(s.retention_days, RetentionDays::Default(30));
+  }
+
+  #[test]
+  fn an_invalid_field_does_not_reset_the_others() {
+    let s: HardwareArchiveSettings = serde_json::from_str(
+      r#"{"enabled": "yes", "scheduledDataDeletion": false, "retentionDays": -1}"#,
+    )
+    .unwrap();
+    assert!(s.enabled);
+    assert!(!s.scheduled_data_deletion);
     assert_eq!(s.retention_days, RetentionDays::Default(30));
   }
 

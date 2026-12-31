@@ -3,34 +3,16 @@
 [English](README.md) | [日本語](README.ja.md)
 
 [![Release](https://img.shields.io/github/v/release/shm11C3/HardwareVisualizer?&display_name=release)](https://github.com/shm11C3/HardwareVisualizer/releases)
-[![CI develop](https://github.com/shm11C3/HardwareVisualizer/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/shm11C3/HardwareVisualizer/actions/workflows/ci.yml)
+[![CI main](https://github.com/shm11C3/HardwareVisualizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shm11C3/HardwareVisualizer/actions/workflows/ci.yml)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20MacOS-blue)
 ![Downloads](https://img.shields.io/github/downloads/shm11C3/HardwareVisualizer/total?link=https%3A%2F%2Fgithub.com%2Fshm11C3%2FHardwareVisualizer%2Freleases%2Flatest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/shm11C3/HardwareVisualizer/badge)](https://scorecard.dev/viewer/?uri=github.com/shm11C3/HardwareVisualizer)
 
 ![image](https://github.com/user-attachments/assets/c474a132-5768-4046-9703-766e74ee3e66)
 
 HardwareVisualizer is a desktop app for monitoring your computer's hardware in real time and looking back at how it behaved over days and months. It combines live performance views, a system specifications sheet, and Insights built from a hardware history that stays on your computer.
 
 Web: <https://hardviz.com/>
-
-> [!NOTE]
->
-> ## Official downloads & security notice
->
-> HardwareVisualizer is officially distributed **only** through the channels below:
->
-> - GitHub Releases: https://github.com/shm11C3/HardwareVisualizer/releases
-> - Official website: https://hardviz.com/
->
-> Any other distribution (e.g. third-party mirrors or listings on download sites such as
-> SourceForge) is **not affiliated** with this project.
->
-> In particular, the SourceForge project named `Hardware Visualizer`
-> (`https://sourceforge.net/projects/hardware-visualizer/`) was created without my
-> involvement. I cannot verify the authenticity or safety of the ZIP archives
-> published there. Use them at your own risk.
 
 ## Table of Contents
 
@@ -208,20 +190,20 @@ After launching the app:
 
 ### Platform Support
 
-| Feature                           | Windows                           | Linux               | macOS                                     |
-| --------------------------------- | --------------------------------- | ------------------- | ----------------------------------------- |
-| CPU / memory usage, processes     | ✅                                | ✅                  | ✅                                        |
-| GPU usage                         | ✅ NVIDIA, AMD, others via PDH    | ✅ AMD, Intel, NVIDIA ¹ | ✅                                     |
-| GPU temperature                   | ✅ NVIDIA, AMD                    | ✅ AMD, NVIDIA ¹    | —                                         |
-| CPU temperature                   | ✅ PawnIO ² or ACPI thermal zones | —                   | —                                         |
-| Power draw                        | ✅ CPU package ²                  | —                   | ✅ CPU, GPU, ANE, package (Apple Silicon) |
-| Motherboard temperatures and fans | ✅ Supported Super I/O chips ²    | ✅ Scoped MSI profiles ⁵ | —                                    |
-| DIMM temperature                  | —                                 | ✅ Scoped ODROID-H4 profile ⁵ | —                                 |
-| Storage Health (SMART)            | ✅                                | ✅ via `smartctl` ³ | ✅ via `smartctl` ³                       |
-| Network interface details         | ✅                                | ✅                  | ✅                                        |
-| Ambient temperature (SwitchBot)   | ✅                                | —                   | —                                         |
-| Cooling Insight                   | ✅ ⁴                              | —                   | —                                         |
-| Tray widget                       | ✅ Flyout                         | ✅ Tray title       | ✅ Menu bar                               |
+| Feature                           | Windows                           | Linux                         | macOS                                     |
+| --------------------------------- | --------------------------------- | ----------------------------- | ----------------------------------------- |
+| CPU / memory usage, processes     | ✅                                | ✅                            | ✅                                        |
+| GPU usage                         | ✅ NVIDIA, AMD, others via PDH    | ✅ AMD, Intel, NVIDIA ¹       | ✅                                        |
+| GPU temperature                   | ✅ NVIDIA, AMD                    | ✅ AMD, NVIDIA ¹              | —                                         |
+| CPU temperature                   | ✅ PawnIO ² or ACPI thermal zones | —                             | —                                         |
+| Power draw                        | ✅ CPU package ²                  | —                             | ✅ CPU, GPU, ANE, package (Apple Silicon) |
+| Motherboard temperatures and fans | ✅ Supported Super I/O chips ²    | ✅ Scoped MSI profiles ⁵      | —                                         |
+| DIMM temperature                  | —                                 | ✅ Scoped ODROID-H4 profile ⁵ | —                                         |
+| Storage Health (SMART)            | ✅                                | ✅ via `smartctl` ³           | ✅ via `smartctl` ³                       |
+| Network interface details         | ✅                                | ✅                            | ✅                                        |
+| Ambient temperature (SwitchBot)   | ✅                                | —                             | —                                         |
+| Cooling Insight                   | ✅ ⁴                              | —                             | —                                         |
+| Tray widget                       | ✅ Flyout                         | ✅ Tray title                 | ✅ Menu bar                               |
 
 1. Linux NVIDIA GPU usage, temperature, and dedicated VRAM usage require a detected DRM adapter and the system NVIDIA driver's NVML library. Metrics depend on the GPU and driver. Intel GPU usage requires `intel_gpu_top` and usually root privileges.
 2. PawnIO readings require PawnIO and the Windows sensor service bundled with the MSI installer. Setup requires administrator approval. See the [compatibility table](docs/user/hardware-compatibility.md#compatibility-table) for the CPU and motherboard profiles.
@@ -266,13 +248,13 @@ Checks whether CPU temperature is rising above its own baseline under similar lo
 To share which sensors work on your machine, review and export a
 [Hardware Compatibility Report](docs/user/hardware-compatibility.md).
 
-| Context                        | Reason                                                             |
-| ------------------------------ | ------------------------------------------------------------------ |
-| Windows WMI                    | Memory, system, and storage details, ACPI thermal zones            |
-| Windows PDH                    | GPU engine utilization                                             |
-| Windows sensor service (SYSTEM, included with protected MSI) | CPU temperature and power, motherboard temperatures and fans       |
-| Windows Bluetooth              | SwitchBot Meter readings, only when turned on in Settings          |
-| Linux polkit (`pkexec`)        | Detailed memory information through `dmidecode`                    |
+| Context                                                      | Reason                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------ |
+| Windows WMI                                                  | Memory, system, and storage details, ACPI thermal zones      |
+| Windows PDH                                                  | GPU engine utilization                                       |
+| Windows sensor service (SYSTEM, included with protected MSI) | CPU temperature and power, motherboard temperatures and fans |
+| Windows Bluetooth                                            | SwitchBot Meter readings, only when turned on in Settings    |
+| Linux polkit (`pkexec`)                                      | Detailed memory information through `dmidecode`              |
 
 Your hardware data stays on your computer. From v1.13.0 the app offers opt-in product analytics: aggregate counts of which screens and features are used, with no hardware readings, device model names, or persistent identifiers. It is off by default, and nothing is sent unless you turn it on; what it contains and how to turn it off are documented in [Product analytics and privacy](docs/user/product-analytics.md). Apart from that opt-in, the app connects to the internet only to check GitHub Releases for updates and, when you choose to set it up, to download PawnIO from its official GitHub releases.
 

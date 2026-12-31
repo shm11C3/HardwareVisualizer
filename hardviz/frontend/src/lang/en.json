@@ -183,11 +183,17 @@
     }
   },
   "databaseConversionPrompt": {
-    "title": "Database update required",
-    "description": "HardwareVisualizer now uses a more efficient database. Convert your existing data to continue. Your history, archive preferences and retention settings are kept. This can take a while if you have a lot of history.",
+    "title": "Your database will need an update soon",
+    "description": "HardwareVisualizer is moving to a more efficient database, and support for the current one is ending. An upcoming version will require you to convert your data before you can continue. You can convert now. Your history, archive preferences and retention settings are kept. This can take a while if you have a lot of history.",
+    "space": {
+      "loading": "Checking the disk space needed…",
+      "failed": "Could not check the disk space needed. It is checked again before converting.",
+      "summary": "Free space needed to convert: {{required}} (available: {{available}})",
+      "insufficient": "There is not enough free space. Free up disk space before converting."
+    },
     "completedTitle": "Database updated",
     "completedDescription": "Your history, archive preferences and retention settings were kept.",
-    "continueForNow": "Continue for Now",
+    "later": "Later",
     "done": "Done"
   },
   "hardwareCompatibilityReport": {
@@ -281,6 +287,7 @@
       "settings": "Which features are switched on, and which navigation and Performance view you use",
       "hardware": "CPU and GPU vendor class",
       "sensors": "On Windows, whether each sensor provider works and, if not, which step failed",
+      "database": "Which database keeps your history: SQLite, DuckDB, or neither when none is available",
       "installation": "App version, OS family, CPU architecture, the month you turned this on, and tokens that change every day and every month"
     },
     "scope": "You are asked again before any new kind of data, more detailed data, or a change to what is never sent. New items of the same kinds, such as a new screen, are only listed in the data contract's changelog before they are sent.",
@@ -478,17 +485,10 @@
         "gpuMemoryClock": "memory {{value}} MHz",
         "gpuClockUnsupported": "clocks not supported",
         "gpuClockLimit": "clock limit: {{reasons}}",
-        "gpuClockLimitNone": "no clock limit",
-        "gpuClockLimitUnsupported": "clock limit reasons not supported",
         "gpuClockLimitReasons": {
           "powerLimit": "power limit",
           "thermal": "temperature limit",
-          "hardwareSlowdown": "hardware slowdown",
-          "voltageReliability": "voltage/reliability limit",
-          "clockSetting": "clock setting",
-          "syncBoost": "sync boost",
-          "idle": "idle",
-          "other": "other"
+          "hardwareSlowdown": "hardware slowdown"
         }
       }
     },
@@ -685,7 +685,7 @@
             "metrics": [
               {
                 "term": "Activity",
-                "meaning": "At least 5 minutes in total in which one app used 25% or more of the CPU, or 20% or more of the GPU. Pauses of up to 5 minutes count as the same activity."
+                "meaning": "At least 5 minutes in total in which one app used about one CPU thread's worth of processing or more, or 20% or more of the GPU. A heavy load, such as a benchmark that uses most of the CPU or GPU, needs only 1 minute. Pauses of up to 5 minutes count as the same activity."
               },
               {
                 "term": "Time under load",
@@ -698,6 +698,8 @@
             ],
             "limits": [
               "An app with low CPU usage can be listed because it used the GPU. Check its App GPU usage.",
+              "One CPU thread is a small part of a CPU with many threads: about 6% of a 16-thread CPU. So an app that works on one thread is listed at a low percentage.",
+              "A short load on a few CPU threads is not listed, because updates and virus scans look the same.",
               "The same app appears once for each separate time in History.",
               "It is not a record of when an app was started or closed.",
               "Activity history needs the native database."
@@ -1115,7 +1117,7 @@
         "title": "Activity",
         "heading": "Activity history",
         "description": "Look back at the apps that kept using the CPU or GPU, and when. Open a time to see its usage and temperature graphs.",
-        "rule": "An app is listed once it used at least {{cpu}}% of the CPU or {{gpu}}% of the GPU for {{minutes}} minutes in total. Pauses of up to {{gap}} minutes count as the same activity.",
+        "rule": "An app is listed once it used at least about one CPU thread ({{cpu}}% of this PC's CPU) or {{gpu}}% of the GPU for {{minutes}} minutes in total. For a heavy load, at least {{heavyCpu}}% of the CPU or {{heavyGpu}}% of the GPU, 1 minute is enough. Pauses of up to {{gap}} minutes count as the same activity.",
         "view": {
           "history": "History",
           "applications": "Compare apps"
@@ -1127,6 +1129,7 @@
         },
         "machine": "PC readings at the time",
         "averageAndPeak": "Avg {{average}} / Max {{peak}}",
+        "averageThreads": "Equal to about {{threads}} CPU threads on average",
         "metric": "PC reading to show",
         "gpu": "GPU",
         "metrics": {
@@ -1408,6 +1411,19 @@
             "keep": "Keep Current Setting",
             "footnote": "This notice appears only once. You can change the Hardware Archive Retention Period under Insights at any time."
           }
+        },
+        "sqliteRecoveryCopy": {
+          "title": "Old Database Copy",
+          "description": "This is your history from before the database was converted. The app no longer uses it, but keeps it in case something goes wrong. Once you have checked that your history looks right, you can remove it to free disk space.",
+          "size": "Size: {{size}}",
+          "lastUsed": "Last used: {{date}}",
+          "remove": "Remove Old Copy…",
+          "confirmTitle": "Remove the old database copy?",
+          "confirmDescription": "This permanently deletes the {{size}} copy and cannot be undone. The history shown in the app is not affected.",
+          "cancel": "Cancel",
+          "confirm": "Remove",
+          "removing": "Removing…",
+          "failed": "The old copy could not be removed completely."
         }
       },
       "about": {

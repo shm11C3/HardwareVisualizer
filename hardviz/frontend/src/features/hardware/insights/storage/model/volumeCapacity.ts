@@ -4,7 +4,7 @@
  * is missing.
  */
 import type {
-  VolumeCapacityHistory,
+  VolumeCapacityHistory_Serialize as VolumeCapacityHistory,
   VolumeCapacityRecord,
   VolumeCapacitySample,
 } from "@/rspc/bindings";

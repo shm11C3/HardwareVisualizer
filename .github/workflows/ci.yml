@@ -4,7 +4,8 @@ on:
   pull_request:
   push:
     branches:
-      - develop
+      - main
+      - v1.x
 
 # Only superseded PR runs share a group. Push/scheduled runs keep warming caches.
 concurrency:
@@ -28,16 +29,18 @@ jobs:
     outputs:
       is-push: ${{ steps.meta.outputs.is_push }}
       frontend-changed: ${{ steps.changes.outputs.frontend }}
+      docs-format-changed: ${{ steps.changes.outputs.docs-format }}
       bindings-changed: ${{ steps.changes.outputs.bindings }}
       backend-changed: ${{ steps.changes.outputs.backend }}
       core-changed: ${{ steps.changes.outputs.core }}
       persistence-changed: ${{ steps.changes.outputs.persistence }}
       tauri-changed: ${{ steps.changes.outputs.tauri }}
+      gpui-changed: ${{ steps.changes.outputs.gpui }}
       frontend-deps-changed: ${{ steps.changes.outputs.frontend-deps }}
       backend-deps-changed: ${{ steps.changes.outputs.backend-deps }}
       cargo-license-config-changed: ${{ steps.changes.outputs.cargo-license-config }}
       tauri-deps-changed: ${{ steps.tauri-deps.outputs.changed }}
-      windows-installer-changed: ${{ steps.changes.outputs.windows-installer }}
+      packages-changed: ${{ steps.changes.outputs.packages }}
       actions-changed: ${{ steps.changes.outputs.actions }}
       unclassified-changed: ${{ steps.unclassified.outputs.unclassified }}
     steps:
@@ -76,12 +79,20 @@ jobs:
               - '.github/actions/**'
               - '.github/scripts/**'
               - '!**/*.md'
+            # Biome also formats Markdown and YAML, which the code filters leave
+            # out, so a docs-only or workflow-only change still runs lint:ci.
+            docs-format:
+              - '**/*.md'
+              - '**/*.yml'
+              - '**/*.yaml'
             bindings:
               - 'hardviz/frontend/src/rspc/bindings.ts'
             backend:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'hardviz/mcp/**'
               - 'hardviz/app/**'
+              - 'hardviz/gpui/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -91,6 +102,7 @@ jobs:
             core:
               - 'hardviz/core/**'
               - 'hardviz/sensor-service/**'
+              - 'hardviz/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -102,18 +114,20 @@ jobs:
             # crate, a base-crate module it imports, or a shared Rust input
             # changes. test-e2e-ci-policy.mjs fails when the crate imports a
             # module this list misses. Modules those imports use in turn are
-            # left out; pushes to develop still run every test.
+            # left out; pushes to main still run every test.
             persistence:
               - 'hardviz/core/persistence/**'
               - 'hardviz/core/Cargo.toml'
               - 'hardviz/core/src/lib.rs'
               - 'hardviz/core/src/collector/**'
               - 'hardviz/core/src/event_bus.rs'
-              - 'hardviz/core/src/infrastructure/providers/environmental.rs'
-              - 'hardviz/core/src/infrastructure/providers/*/smart.rs'
-              - 'hardviz/core/src/infrastructure/providers/sysinfo_provider.rs'
+              - 'hardviz/core/src/providers/environmental.rs'
+              - 'hardviz/core/src/providers/*/smart.rs'
+              - 'hardviz/core/src/providers/sysinfo_provider.rs'
               - 'hardviz/core/src/models/**'
               - 'hardviz/core/src/platform/linux/gpu_archive_name.rs'
+              - 'hardviz/core/src/platform/process_executable.rs'
+              - 'hardviz/core/src/platform/windows/process_executable.rs'
               - 'hardviz/core/src/settings/**'
               - 'hardviz/core/src/storage_health.rs'
               - 'hardviz/core/src/utils/logger.rs'
@@ -140,6 +154,14 @@ jobs:
               - '!hardviz/**/*.md'
               - '!e2e-native/**/*.md'
               - '!.github/**/*.md'
+            gpui:
+              - 'hardviz/gpui/**'
+              - 'Cargo.*'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '!**/*.md'
             frontend-deps:
               - 'package*.json'
               - '.github/actions/**'
@@ -148,9 +170,11 @@ jobs:
               - '!**/*.md'
             backend-deps:
               - 'hardviz/sensor-service/Cargo.toml'
+              - 'hardviz/mcp/Cargo.toml'
               - 'hardviz/core/Cargo.toml'
               - 'hardviz/core/*/Cargo.toml'
               - 'hardviz/app/Cargo.toml'
+              - 'hardviz/gpui/Cargo.toml'
               - 'Cargo.*'
               - '.cargo/**'
               - '.github/actions/**'
@@ -171,15 +195,20 @@ jobs:
               - 'scripts/licenses/check-duckdb-license-version.ts'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
-            windows-installer:
+            packages:
+              - 'packager/**'
               - 'hardviz/sensor-service/**'
               - 'hardviz/app/windows/**'
-              - 'hardviz/app/tauri.conf.json'
-              - '.github/actions/setup-windows-tauri-cli/**'
+              - 'hardviz/app/icons/**'
+              - 'hardviz/app/assets/linux/**'
+              - 'hardviz/gpui/Cargo.toml'
+              - 'hardviz/gpui/build.rs'
+              - 'scripts/licenses/**'
+              - 'docs/licenses/manual/**'
               - '.github/scripts/release/sign-codesigntool.ps1'
               - '.github/scripts/release/test-sign-codesigntool.ps1'
+              - '.github/workflows/package.yml'
               - '.github/workflows/ci.yml'
-              - '!**/*.md'
             actions:
               - '.github/workflows/**'
               - '.github/actions/**'
@@ -222,7 +251,10 @@ jobs:
               - '!hardviz/frontend/tsconfig*.json'
               - '!hardviz/core/**'
               - '!hardviz/sensor-service/**'
+              - '!hardviz/mcp/**'
               - '!hardviz/app/**'
+              - '!hardviz/gpui/**'
+              - '!packager/**'
               - '!Cargo.*'
               - '!.cargo/**'
               - '!rust-toolchain*'
@@ -316,7 +348,7 @@ jobs:
           persist-credentials: false
 
       - name: Install gh-actions-lock
-        run: gh extension install github/gh-actions-lock --pin v0.4.0
+        run: gh extension install github/gh-actions-lock --pin v0.5.1
         shell: bash
 
       - name: Verify actions.lock
@@ -357,7 +389,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -367,7 +399,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -386,7 +418,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Check Core clippy
-        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-sensor-service --all-targets -- -D warnings
+        run: cargo clippy -p hardviz-core -p hardviz-persistence -p hardviz-component-setup -p hardviz-product-analytics -p hardviz-sensor-service -p hardviz-mcp --all-targets -- -D warnings
 
       - name: Check Core clippy (feature-off, Windows sensor-service surface)
         if: matrix.platform == 'windows-latest'
@@ -407,7 +439,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -417,7 +449,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -426,7 +458,7 @@ jobs:
           components: ""
           cache-key: core-test
 
-      # Neither crate depends on DuckDB, so there is no C++ build to expect.
+      # None of these crates depends on DuckDB, so there is no C++ build to expect.
       - name: Cache sccache (R2)
         if: env.R2_CACHE_ALLOWED == 'true'
         uses: $/.github/actions/cache-sccache
@@ -437,13 +469,13 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.3
+        uses: taiki-e/install-action@v2.91.6
         with:
           tool: cargo-nextest
 
       # Scheduling rules live in .config/nextest.toml.
       - name: Run Core tests
-        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-sensor-service --profile ci
+        run: cargo nextest run -p hardviz-core -p hardviz-component-setup -p hardviz-product-analytics -p hardviz-sensor-service -p hardviz-mcp --profile ci
 
   #
   # hardviz-persistence tests (SQLite and DuckDB)
@@ -463,7 +495,7 @@ jobs:
             partition: "1/2"
           - platform: windows-latest
             partition: "2/2"
-          - platform: ubuntu-22.04
+          - platform: ubuntu-26.04
             partition: "1/1"
           - platform: macos-latest
             partition: "1/1"
@@ -476,7 +508,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -496,7 +528,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.3
+        uses: taiki-e/install-action@v2.91.6
         with:
           tool: cargo-nextest
 
@@ -509,15 +541,15 @@ jobs:
         run: cargo nextest run -p hardviz-persistence --profile ci --partition count:${{ matrix.partition }}
 
   #
-  # Tauri lint and clippy
+  # GPUI interface: lint. It calls Core directly, so a Core change runs it too.
   #
-  lint-tauri:
+  lint-gpui:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.gpui-changed == 'true' || needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -527,7 +559,118 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-key: gpui-lint
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          # As in test-tauri, the rustc command line is too long for sccache on
+          # Windows.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Check GPUI clippy
+        run: cargo clippy -p hardviz-gpui --all-targets -- -D warnings
+
+  #
+  # GPUI interface: tests, and a start of the real executable
+  #
+  test-gpui:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.gpui-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-26.04'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev imagemagick libegl1 libgl1-mesa-dri mesa-vulkan-drivers xvfb"
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: gpui-test
+
+      - name: Cache sccache (R2)
+        if: env.R2_CACHE_ALLOWED == 'true'
+        uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          # As in test-tauri, the rustc command line is too long for sccache on
+          # Windows.
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2.91.6
+        with:
+          tool: cargo-nextest
+
+      - name: Run GPUI tests
+        # The instance test needs a session bus on Linux.
+        run: ${{ matrix.platform == 'ubuntu-26.04' && 'dbus-run-session --' || '' }} cargo nextest run -p hardviz-gpui --profile ci
+
+      - name: Start the executable and check that it draws
+        shell: bash
+        run: |
+          ${{ matrix.platform == 'ubuntu-26.04' && 'xvfb-run -a -s "-screen 0 1400x950x24"' || '' }} \
+            cargo nextest run -p hardviz-gpui --test start --run-ignored only
+
+      - name: Keep the picture of the first screen
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gpui-start-${{ matrix.platform }}
+          path: target/tmp/start.png
+          retention-days: 7
+
+  #
+  # Tauri lint and clippy
+  #
+  lint-tauri:
+    needs: change-detection
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Start CI telemetry
+        uses: $/.github/actions/ci-telemetry
+
+      - name: Setup Linux dependencies
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -566,7 +709,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -576,7 +719,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -601,13 +744,13 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.3
+        uses: taiki-e/install-action@v2.91.6
         with:
           tool: cargo-nextest
 
       - name: Install cargo-llvm-cov
-        if: matrix.platform == 'ubuntu-22.04'
-        uses: taiki-e/install-action@v2.91.3
+        if: matrix.platform == 'ubuntu-26.04'
+        uses: taiki-e/install-action@v2.91.6
         with:
           tool: cargo-llvm-cov
 
@@ -619,15 +762,15 @@ jobs:
       # a default feature, so the DuckDB integration tests need no --features
       # flag. Scheduling rules live in .config/nextest.toml.
       - name: Run Tauri tests with coverage
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         run: cargo llvm-cov nextest -p hardware_visualizer --no-report --profile ci
 
       - name: Run Tauri tests
-        if: matrix.platform != 'ubuntu-22.04'
+        if: matrix.platform != 'ubuntu-26.04'
         run: cargo nextest run -p hardware_visualizer --profile ci
 
       - name: Generate coverage report
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         id: coverage-report
         run: |
           {
@@ -639,7 +782,7 @@ jobs:
 
       # Same-repo PRs only: fork PRs get a read-only token and cannot comment.
       - name: Report Rust coverage
-        if: matrix.platform == 'ubuntu-22.04' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: matrix.platform == 'ubuntu-26.04' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: marocchino/sticky-pull-request-comment@v4.0.2
         with:
           header: rust-coverage
@@ -664,7 +807,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -674,7 +817,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -716,7 +859,7 @@ jobs:
     # Frontend consumers do not change exported Rust types. Check both the
     # generated file and its producers, including attempts to hand-edit it.
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.bindings-changed == 'true' || needs.change-detection.outputs.core-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true' || needs.change-detection.outputs.actions-changed == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -764,6 +907,9 @@ jobs:
     needs: change-detection
     # Tauri dependency updates use the Tauri CLI build path to keep npm/Cargo version consistency checks.
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true' || needs.change-detection.outputs.tauri-deps-changed == 'true'
+    # Linux stays on ubuntu-22.04, the runner package.yml builds the released
+    # packages on: they need at least the glibc of the runner, so a newer one
+    # would drop Ubuntu 22.04 and Debian 12.
     strategy:
       fail-fast: false
       matrix:
@@ -854,12 +1000,12 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          # Pull requests build the `ci` profile and develop pushes the `release`
+          # Pull requests build the `ci` profile and main pushes the `release`
           # profile, and each profile has its own target/ subdirectory. With one
           # key, whichever job saved first decided which profile the entry held
-          # for every later run, so the other kind rebuilt everything: develop's
+          # for every later run, so the other kind rebuilt everything: main's
           # Windows release build recompiled 324 crates on every push against an
-          # entry test-windows-installer had saved with the `ci` profile only.
+          # entry another job had saved with the `ci` profile only.
           # tauri-build-ci is saved by warm-tauri-build-ci-cache below.
           cache-key: ${{ github.event_name == 'pull_request' && 'tauri-build-ci' || 'tauri-build-release' }}
 
@@ -895,7 +1041,7 @@ jobs:
 
       - name: Build with Tauri (version consistency for Tauri dependency PR)
         if: ${{ github.event_name == 'pull_request' && needs.change-detection.outputs.tauri-deps-changed == 'true' }}
-        uses: tauri-apps/tauri-action@v1.0.0
+        uses: tauri-apps/tauri-action@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -903,100 +1049,29 @@ jobs:
 
       - name: Build with Tauri (Release profile for push)
         if: github.event_name != 'pull_request'
-        uses: tauri-apps/tauri-action@v1.0.0
+        uses: tauri-apps/tauri-action@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: --no-bundle
 
-  # test-build never bundles, so installer fragments and hooks are only
-  # exercised here: when they change, and when a Tauri update may have
-  # changed the bundler templates they hook into (#2118).
-  test-windows-installer:
+  # test-gpui does not make packages, so installer fragments, hooks and the
+  # license list are only exercised here, when they change.
+  package:
     needs: change-detection
-    if: needs.change-detection.outputs.windows-installer-changed == 'true' || needs.change-detection.outputs.tauri-deps-changed == 'true'
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+    if: needs.change-detection.outputs.packages-changed == 'true'
+    uses: ./.github/workflows/package.yml
+    secrets: inherit
 
-      - name: Start CI telemetry
-        uses: $/.github/actions/ci-telemetry
-
-      - name: Test CodeSignTool wrapper
-        shell: pwsh
-        run: ./.github/scripts/release/test-sign-codesigntool.ps1
-
-      - name: Cache WiX binary
-        background: true
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~\AppData\Local\tauri\WixTools
-          key: tauri-wix-314
-
-      - name: Setup Node.js
-        background: true
-        uses: $/.github/actions/setup-node
-
-      - name: Setup Rust
-        background: true
-        uses: $/.github/actions/setup-rust
-        with:
-          components: ""
-          # Builds the `ci` profile like test-build does on pull requests.
-          cache-key: tauri-build-ci
-
-      - name: Wait for toolchain setup
-        wait-all: true
-
-      # Build with the CLI the release uses for these installers.
-      - name: Setup the Windows Tauri CLI
-        uses: $/.github/actions/setup-windows-tauri-cli
-
-      - name: Cache sccache (R2)
-        if: env.R2_CACHE_ALLOWED == 'true'
-        uses: $/.github/actions/cache-sccache
-        with:
-          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
-          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          # duckdb-archive is a default feature, so tauri build now compiles
-          # bundled DuckDB; route the MSVC C/C++ invocations through sccache
-          # like the other feature jobs.
-          expect-cpp: "true"
-          # The App library's rustc command line is too long for sccache on
-          # Windows; see the wrap-rustc input of cache-sccache.
-          wrap-rustc: "false"
-
-      # pwsh, not bash: cache-sccache's expect-cpp initialises the MSVC
-      # environment (VCINSTALLDIR), after which rustc takes `link.exe` from PATH,
-      # and Git Bash puts its own /usr/bin/link.exe (GNU coreutils) first.
-      - name: Build MSI and NSIS installers
-        shell: pwsh
-        env:
-          CARGO_INCREMENTAL: "0"
-          HARDVIZ_SENSOR_SERVICE_PROFILE: ci
-        run: npx tauri build --bundles msi,nsis -- --profile ci
-
-      - name: Check installer outputs
-        shell: pwsh
-        run: |
-          if (-not (Get-ChildItem target/ci/bundle/nsis/*-setup.exe)) { throw "No NSIS installer was produced" }
-          $msi = Get-ChildItem target/ci/bundle/msi/*.msi | Select-Object -First 1
-          if (-not $msi) { throw "No MSI was produced" }
-          ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
-          ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
-
-  # Only develop saves rust-cache entries, and develop's test-build builds the
+  # Only main saves rust-cache entries, and main's test-build builds the
   # `release` profile, so without this job nothing would save the `ci` profile
-  # that test-build and test-windows-installer compile on pull requests.
-  # test-windows-installer runs on develop only for some changes; this job runs
-  # on every push and repeats test-build's pull-request build. It is not a gate:
+  # that test-build compiles on pull requests. This job runs on every push and
+  # repeats test-build's pull-request build. It is not a gate:
   # a failure here also fails test-build on the pull request that caused it.
   warm-tauri-build-ci-cache:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push == 'true'
+    # Only the default branch saves caches (setup-rust), so a push to v1.x skips this.
+    if: needs.change-detection.outputs.is-push == 'true' && github.ref_name == github.event.repository.default_branch
     strategy:
       fail-fast: false
       matrix:
@@ -1051,7 +1126,7 @@ jobs:
   #
   lint-frontend:
     needs: change-detection
-    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.frontend-changed == 'true'
+    if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.frontend-changed == 'true' || needs.change-detection.outputs.docs-format-changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -1242,7 +1317,7 @@ jobs:
   test-e2e-native:
     needs: change-detection
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.frontend-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.frontend-deps-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -1261,7 +1336,7 @@ jobs:
       - name: Setup Linux dependencies
         uses: $/.github/actions/setup-linux-deps
         with:
-          extra-packages: webkit2gtk-driver xvfb libayatana-appindicator3-dev
+          extra-packages: webkitgtk-webdriver xvfb libayatana-appindicator3-dev
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -1273,7 +1348,7 @@ jobs:
           cache-targets: "false"
 
       - name: Install tauri-driver
-        run: cargo install tauri-driver --locked --version 2.0.6
+        run: cargo install tauri-driver --locked --version 2.2.0
 
       - name: Cache sccache (R2)
         if: env.R2_CACHE_ALLOWED == 'true'
@@ -1329,7 +1404,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["windows-latest", "ubuntu-22.04", "macos-latest"]
+        platform: ["windows-latest", "ubuntu-26.04", "macos-latest"]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository
@@ -1339,7 +1414,7 @@ jobs:
         uses: $/.github/actions/ci-telemetry
 
       - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
@@ -1350,13 +1425,13 @@ jobs:
           cache-targets: "false"
 
       - name: Install cargo-deny
-        run: cargo install cargo-deny --version 0.19.4 --locked
+        run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Check DuckDB license notice version
         run: node --experimental-strip-types scripts/licenses/check-duckdb-license-version.ts
 
       - name: Check Rust licenses
-        run: cargo deny --manifest-path Cargo.toml --features duckdb-archive check --config hardviz/app/deny.toml licenses
+        run: cargo deny --manifest-path Cargo.toml --config hardviz/app/deny.toml --features duckdb-archive check licenses
 
   #
   # Final merge gate: Strict checks for required jobs = success, unnecessary jobs = skipped
@@ -1374,12 +1449,14 @@ jobs:
       - lint-core
       - test-core
       - test-persistence
+      - lint-gpui
+      - test-gpui
       - lint-tauri
       - test-tauri
       - check-core-tauri-integration
       - check-tauri-bindings
       - test-build
-      - test-windows-installer
+      - package
       - lint-frontend
       - check-frontend
       - test-e2e-web
@@ -1390,7 +1467,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
 
       - name: Gate (fail on failure/cancelled)
         env:

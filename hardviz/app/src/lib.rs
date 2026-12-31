@@ -19,8 +19,9 @@ mod analytics;
 pub mod app;
 pub mod cli;
 mod commands;
+pub mod database;
 mod enums;
-pub mod infrastructure;
+mod identity;
 mod lifecycle;
 mod models;
 mod services;
@@ -53,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri::Wry;
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 #[cfg(debug_assertions)]
 use specta_typescript::Typescript;
@@ -77,7 +78,7 @@ const TYPED_ERROR_IMPL: &str = r#"async function typedError<T, E>(result: Promis
 /// the same pattern the DB preflight uses. [`db::init`] must have been
 /// called first so Core can resolve the database file.
 fn apply_pending_migrations() -> Result<(), String> {
-  let migrations = infrastructure::database::migration::get_migrations();
+  let migrations = database::migration::get_migrations();
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()
@@ -179,7 +180,7 @@ pub fn prepare_startup_profile(
 ) -> StartupProfile {
   let native_startup = app::native_lifecycle::prepare_native_startup(
     authority_paths,
-    infrastructure::database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   );
   let core_settings = services::settings_service::load_core_settings(
     settings_path,
@@ -189,7 +190,7 @@ pub fn prepare_startup_profile(
     native_startup.schema_upgrade,
     resolve_native_authority_from_inspected(
       authority_paths,
-      infrastructure::database::native_schema::NATIVE_SCHEMA_VERSION,
+      hardviz_persistence::database::native_schema::NATIVE_SCHEMA_VERSION,
       native_startup.inspected_state,
     ),
   );
@@ -197,6 +198,31 @@ pub fn prepare_startup_profile(
     core_settings,
     native_lifecycle_state,
   }
+}
+
+/// Manage what startup decided about the database, before the builder can
+/// create a window.
+///
+/// Tauri creates the configured windows before it runs the `setup` closure, so
+/// the page can call a command while `setup` is still running. Recording these
+/// facts there let the page read a state startup had not decided (#3316).
+#[cfg(feature = "duckdb-archive")]
+fn manage_database_state<R: tauri::Runtime>(
+  builder: tauri::Builder<R>,
+  state: app::native_lifecycle::DatabaseLifecycleState,
+  db_error: Option<&hardviz_persistence::preflight::DbStartupError>,
+) -> tauri::Builder<R> {
+  let conversion_runtime = app::native_conversion::ConversionRuntime::default();
+  // #2269: a SQLite source this build could not verify must never be
+  // converted, even after the user continues past the startup dialog.
+  if let Some(db_error) = db_error {
+    conversion_runtime.refuse_for_unverified_sqlite_source(format!("{db_error:?}"));
+  }
+  builder
+    .manage(tauri::async_runtime::block_on(
+      app::native_lifecycle::NativeLifecycleOwner::with_startup_state(state),
+    ))
+    .manage(conversion_runtime)
 }
 
 #[cfg(feature = "duckdb-archive")]
@@ -325,7 +351,7 @@ fn create_fresh_native_authority(
   };
   match runtime.block_on(create_empty_native_database(
     paths.clone(),
-    infrastructure::database::native_schema::get_native_schema(),
+    hardviz_persistence::database::native_schema::get_native_schema(),
   )) {
     Ok(marker) if marker.schema_version == expected_schema_version => {
       DatabaseLifecycleState::NativeAuthoritative
@@ -377,6 +403,10 @@ fn path_exists(path: &std::path::Path) -> bool {
 
 fn build_specta_builder() -> Builder<Wry> {
   Builder::<Wry>::new()
+    .error_handling(ErrorHandlingMode::Result)
+    // The 64-bit values on the wire are timestamps, byte counts, ids and
+    // intervals, all far below 2^53, so `number` holds them exactly.
+    .dangerously_cast_bigints_to_number()
     .events(collect_events![models::hardware::HardwareMonitorUpdate,])
     .commands(collect_commands![
       app_updates::fetch_update,
@@ -417,6 +447,7 @@ fn build_specta_builder() -> Builder<Wry> {
       hardware::get_process_gpu_stats,
       hardware::get_process_stats_in_period,
       hardware::get_workload_periods,
+      hardware::get_process_icons,
       hardware::get_gpu_archive_names,
       cooling_insight::get_cooling_trend,
       cooling_insight::get_cooling_fan_trend,
@@ -431,6 +462,9 @@ fn build_specta_builder() -> Builder<Wry> {
       cooling_insight::update_hardware_change,
       cooling_insight::delete_hardware_change,
       database_conversion::get_database_conversion_state,
+      database_conversion::get_database_conversion_space,
+      database_conversion::get_sqlite_recovery_copy,
+      database_conversion::remove_sqlite_recovery_copy,
       database_conversion::start_database_conversion,
       database_conversion::rebuild_native_database_from_sqlite,
       database_conversion::cancel_database_conversion,
@@ -529,11 +563,9 @@ pub(crate) fn setup_environmental_sensors(
   app: &tauri::AppHandle,
   core_settings: &hardviz_core::settings::CoreSettings,
   runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
-  use hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry;
-  use hardviz_core::infrastructure::providers::switchbot_meter::{
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
+  use hardviz_core::providers::environmental::EnvironmentalSensorRegistry;
+  use hardviz_core::providers::switchbot_meter::{
     SwitchBotMeterProvider, SwitchBotScanController,
   };
 
@@ -575,9 +607,7 @@ pub(crate) fn setup_environmental_sensors(
   _app: &tauri::AppHandle,
   _core_settings: &hardviz_core::settings::CoreSettings,
   _runtime: &tokio::runtime::Handle,
-) -> Arc<
-  hardviz_core::infrastructure::providers::environmental::EnvironmentalSensorRegistry,
-> {
+) -> Arc<hardviz_core::providers::environmental::EnvironmentalSensorRegistry> {
   Arc::default()
 }
 
@@ -609,7 +639,8 @@ fn setup_product_analytics(
   runtime: &tokio::runtime::Handle,
 ) {
   let latest_providers = Arc::new(Mutex::new(None));
-  let transport = analytics::build_transport();
+  let app_version = identity::get_app_version();
+  let transport = analytics::build_transport(&app_version);
   let service = Arc::new(analytics::AnalyticsService::new(analytics::Ports {
     store: Arc::new(analytics::AppConsentStore {
       app: app.handle().clone(),
@@ -624,6 +655,7 @@ fn setup_product_analytics(
       .clone()
       .unwrap_or_else(|_| Arc::new(analytics::LoggingTransport)),
     clock: Arc::new(analytics::SystemClock),
+    app_version,
   }));
   app.manage(Arc::clone(&service));
 
@@ -680,16 +712,15 @@ pub fn run() {
   // launch only signals the first process and exits, so it cannot open another
   // database owner while the existing app is hidden in the tray.
   #[cfg(target_os = "windows")]
-  let activation_event = match windows_activation::claim_or_forward(
-    &infrastructure::app_identity::get_identifier(),
-  ) {
-    Ok(windows_activation::StartupInstance::Primary(event)) => event,
-    Ok(windows_activation::StartupInstance::Forwarded) => return,
-    Err(error) => {
-      windows_activation::report_startup_error(&error);
-      std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
-    }
-  };
+  let activation_event =
+    match windows_activation::claim_or_forward(&identity::get_identifier()) {
+      Ok(windows_activation::StartupInstance::Primary(event)) => event,
+      Ok(windows_activation::StartupInstance::Forwarded) => return,
+      Err(error) => {
+        windows_activation::report_startup_error(&error);
+        std::process::exit(windows_activation::ACTIVATION_FAILED_EXIT_CODE);
+      }
+    };
 
   let builder = build_specta_builder();
 
@@ -700,7 +731,7 @@ pub fn run() {
   #[cfg(debug_assertions)]
   export_typescript_bindings(&builder);
 
-  let db_path = infrastructure::app_data_dir::get_app_data_dir("hv-database.db");
+  let db_path = identity::data_dir::get_app_data_dir("hv-database.db");
   // Initialize Core's DB pool location once at process start. Core
   // can't resolve the bundle identifier on its own, so App owns path
   // resolution and hands the file path to
@@ -710,9 +741,8 @@ pub fn run() {
   // so it is safe before authority inspection below.
   let _ = hardviz_persistence::database::db::init(db_path.clone());
 
-  let settings_path = infrastructure::app_data_dir::get_app_data_dir(
-    services::settings_service::SETTINGS_FILENAME,
-  );
+  let settings_path =
+    identity::data_dir::get_app_data_dir(services::settings_service::SETTINGS_FILENAME);
 
   // Elevated Startup Mode hands off before the database below is opened or
   // upgraded and before Tauri starts, so a relaunching process exits with
@@ -754,10 +784,7 @@ pub fn run() {
   let StartupProfile {
     core_settings: loaded_core_settings,
     native_lifecycle_state,
-  } = prepare_startup_profile(
-    &settings_path,
-    &infrastructure::database::native_paths::authority_paths(),
-  );
+  } = prepare_startup_profile(&settings_path, &database::native_paths::authority_paths());
   #[cfg(not(feature = "duckdb-archive"))]
   let loaded_core_settings = services::settings_service::load_core_settings(
     &settings_path,
@@ -811,7 +838,7 @@ pub fn run() {
   // authoritative the SQLite file is only a recovery copy: an unreadable or
   // newer-schema copy must not set `db_error` and keep the dispatch-backed
   // producers from starting on a native database that opened fine.
-  let app_max_version = infrastructure::database::migration::get_max_migration_version();
+  let app_max_version = database::migration::get_max_migration_version();
   let mut db_error = if sqlite_source_is_authoritative {
     hardviz_persistence::preflight::check_db_compatibility(&db_path, app_max_version)
   } else {
@@ -842,7 +869,15 @@ pub fn run() {
   let store_for_setup = Arc::clone(&history_store);
   let guidance_for_setup = Arc::clone(&external_component_guidance_state);
 
-  let tauri_builder = tauri::Builder::<Wry>::default()
+  let tauri_builder = tauri::Builder::<Wry>::default();
+  #[cfg(feature = "duckdb-archive")]
+  let tauri_builder = manage_database_state(
+    tauri_builder,
+    native_lifecycle_state.clone(),
+    db_error.as_ref(),
+  );
+
+  let tauri_builder = tauri_builder
     .invoke_handler(builder.invoke_handler())
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       lifecycle::on_second_instance(app);
@@ -870,7 +905,7 @@ pub fn run() {
 
       // Initialize UI and real-time monitoring (independent of DB)
       commands::ui::init(app);
-      builder.mount_events(app);
+      builder.mount_events(app)?;
 
       // Match native opacity and vibrancy to the saved transparency preference.
       services::window_appearance_service::apply(app.handle());
@@ -958,30 +993,6 @@ pub fn run() {
 
       setup_product_analytics(app, &bus, &runtime_handle);
 
-      // Record the startup authority decision on the App's single lifecycle
-      // owner before anything else reads it — including the `is_db_ok`
-      // branch below, so `ActionRequired` is recorded even when `db_error`
-      // is also set and the branch that used to record it is skipped.
-      // `set_state` is `async` since #2271 (it keeps Core's dispatch write
-      // gate in step); this `.setup` closure is synchronous, so run it to
-      // completion on the same runtime handle the rest of this closure
-      // already uses to bridge into async Core calls.
-      #[cfg(feature = "duckdb-archive")]
-      runtime_handle.block_on(
-        app
-          .state::<app::native_lifecycle::NativeLifecycleOwner>()
-          .set_state(native_lifecycle_state.clone()),
-      );
-
-      // #2269: a SQLite source this build could not verify must never be
-      // converted, even after the user continues past the startup dialog.
-      #[cfg(feature = "duckdb-archive")]
-      if let Some(db_err) = &db_error {
-        app
-          .state::<app::native_conversion::ConversionRuntime>()
-          .refuse_for_unverified_sqlite_source(format!("{db_err:?}"));
-      }
-
       if is_db_ok {
         // Retire the SQLite source (rename in place; decided 2026-09-13,
         // Design Doc) on a startup that finds native authority *already*
@@ -1001,7 +1012,7 @@ pub fn run() {
           app::native_lifecycle::DatabaseLifecycleState::NativeAuthoritative
         ) {
           let source_database_path =
-            infrastructure::database::native_paths::authority_paths().source_database;
+            database::native_paths::authority_paths().source_database;
           app::native_maintenance::retire_sqlite_source(&source_database_path);
         }
 
@@ -1061,12 +1072,12 @@ pub fn run() {
             Ok(identity_hash_key) => {
               let storage_guidance_state = Arc::clone(&guidance_for_setup);
               let storage_guidance_sink:
-                hardviz_persistence::ExternalComponentGuidanceSink =
-                Arc::new(move |candidates| {
-                  storage_guidance_state.record_candidates(candidates);
+                hardviz_persistence::StorageHealthCheckSink =
+                Arc::new(move |check| {
+                  storage_guidance_state.record_candidates(check.guidance_candidates.clone());
                 });
               let storage_health =
-                hardviz_persistence::StorageHealthController::setup_with_guidance_sink(
+                hardviz_persistence::StorageHealthController::setup_with_check_sink(
                   runtime_handle.clone(),
                   core_settings.storage_health.retention_days,
                   identity_hash_key,
@@ -1167,8 +1178,8 @@ pub fn run() {
 
         // `is_db_ok` is false and `db_error` is `None` only when the native
         // authority decision was `ActionRequired` — see how `is_db_ok` is
-        // computed above. The owner's state was already recorded before the
-        // `is_db_ok` branch, above; nothing further to set here.
+        // computed above. The owner already holds that state since
+        // `manage_database_state`; nothing further to set here.
         #[cfg(feature = "duckdb-archive")]
         if db_error.is_none()
           && let app::native_lifecycle::DatabaseLifecycleState::ActionRequired(issue) =
@@ -1260,16 +1271,72 @@ pub fn run() {
     .manage(workers::WorkersState::default())
     .manage(app_updates::PendingUpdate(Mutex::new(None)));
 
-  #[cfg(feature = "duckdb-archive")]
-  let tauri_builder = tauri_builder
-    .manage(app::native_lifecycle::NativeLifecycleOwner::new())
-    .manage(app::native_conversion::ConversionRuntime::default());
-
   let mut context = tauri::generate_context!();
-  infrastructure::app_identity::apply_runtime_config(context.config_mut());
+  identity::apply_runtime_config(context.config_mut());
 
   tauri_builder
     .build(context)
     .expect("error while building tauri application")
     .run(lifecycle::on_run_event);
+}
+
+#[cfg(all(test, feature = "duckdb-archive"))]
+mod tests {
+  use super::*;
+  use crate::app::native_conversion::ConversionRuntime;
+  use crate::app::native_lifecycle::{DatabaseLifecycleState, NativeLifecycleOwner};
+  use crate::models::database_conversion::{
+    DatabaseConversionState, conversion_state_for,
+  };
+  use hardviz_persistence::preflight::DbStartupError;
+
+  /// What the page would be told right after `build`. Tauri creates the
+  /// configured windows later, so no command can run before this moment.
+  fn conversion_state_before_any_window(
+    state: DatabaseLifecycleState,
+    db_error: Option<DbStartupError>,
+  ) -> DatabaseConversionState {
+    let app =
+      manage_database_state(tauri::test::mock_builder(), state, db_error.as_ref())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    assert!(app.webview_windows().is_empty());
+    conversion_state_for(
+      app.state::<NativeLifecycleOwner>().state(),
+      app.state::<ConversionRuntime>().unverified_sqlite_source(),
+    )
+  }
+
+  /// #3316: a DuckDB installation was offered the conversion because the page
+  /// asked before `setup` had recorded the startup decision.
+  #[test]
+  fn the_startup_decision_is_managed_before_any_window_exists() {
+    assert_eq!(
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::NativeAuthoritative,
+        None
+      ),
+      DatabaseConversionState::NativeAuthoritative
+    );
+    assert_eq!(
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::SqliteAuthoritative,
+        None
+      ),
+      DatabaseConversionState::SqliteAuthoritative
+    );
+  }
+
+  #[test]
+  fn an_unverified_sqlite_source_is_known_before_any_window_exists() {
+    let DatabaseConversionState::ActionRequired { reason, .. } =
+      conversion_state_before_any_window(
+        DatabaseLifecycleState::SqliteAuthoritative,
+        Some(DbStartupError::Other("migration failed".to_owned())),
+      )
+    else {
+      panic!("expected ActionRequired");
+    };
+    assert_eq!(reason, "sqliteSourceUnverified");
+  }
 }

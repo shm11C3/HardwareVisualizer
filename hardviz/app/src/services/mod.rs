@@ -11,6 +11,7 @@ pub mod language_service;
 pub mod memory_service;
 pub mod motherboard_service;
 pub mod network_service;
+pub mod process_icon_service;
 pub mod settings_service;
 pub mod system_service;
 pub mod ui_service;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type CoolingCovariateComparison,
+  type CoolingCovariateComparison_Serialize as CoolingCovariateComparison,
   type CoolingLoadBand,
   commands,
 } from "@/rspc/bindings";

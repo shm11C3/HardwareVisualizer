@@ -1,0 +1,20 @@
+{
+  "trayOpen": "開く",
+  "trayQuit": "終了",
+  "keepRunningTitle": "HardwareVisualizer を起動したままにしますか？",
+  "keepRunningBody": "ウィンドウを閉じたあとも、HardwareVisualizer はバックグラウンドで監視を続けられます。この設定はあとから設定画面で変更できます。",
+  "keepRunning": "バックグラウンドで継続",
+  "quitApp": "アプリを終了",
+  "closeToTray": "閉じるボタンで終了せずトレイに格納する",
+  "closeToTrayHint": "ウィンドウを閉じても、監視を続けます。",
+  "closeToTrayUnavailable": "このデスクトップ環境はトレイアイコンを表示しないため、ウィンドウを閉じるとアプリが終了します。",
+  "trayWidget": "トレイウィジェット",
+  "trayWidgetHint": "システムトレイまたはメニューバーのアイコンに現在の値を表示します。",
+  "trayMetrics": "表示する値",
+  "moveUp": "上へ移動",
+  "moveDown": "下へ移動",
+  "updateInterval": "更新間隔",
+  "seconds": "{{seconds}} 秒",
+  "openMainWindow": "メインウィンドウを開く",
+  "close": "閉じる"
+}

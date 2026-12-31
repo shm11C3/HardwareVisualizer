@@ -1,0 +1,12 @@
+{
+  "memorySize": "Объем памяти",
+  "freeSpace": "свободно {{size}}",
+  "ipv6Gateway": "Шлюз IPv6",
+  "loadMemoryDetails": "Загрузить подробную информацию",
+  "refreshMemoryDetails": "Обновить сведения о памяти",
+  "memoryDetailsFailed": "Не удалось загрузить сведения о памяти.",
+  "dimmTemperature": "Температура DIMM при последнем считывании",
+  "dimmTemperatureUnavailable": "Не удалось прочитать температуру модулей памяти.",
+  "copyIdentifiers": "Включить серийный номер и адреса",
+  "copyFailed": "Не удалось скопировать в буфер обмена."
+}

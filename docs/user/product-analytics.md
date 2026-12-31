@@ -56,17 +56,17 @@ Each batch is one small JSON document, sent over HTTPS to a service the project
 runs on Cloudflare. A batch is sent about a minute after start, then about
 every six hours while the app runs, and once right after you turn analytics on.
 
-| Field | Example | Purpose |
-| --- | --- | --- |
-| Schema and consent version | `1`, `1` | So the service and this page can say exactly which contract a batch follows |
-| App version | `1.13.0` | Adoption of new versions |
-| OS family | `windows`, `macos`, `linux` | Platform split |
-| CPU architecture | `x86_64`, `aarch64` | Platform split |
-| Consent month | `2026-11` | The month you turned analytics on; used to compute how many installations from that month are still active later |
-| Day token and month token | 32 hex characters each | The day token is in every batch; the month token only in the first batch of each month. Together they count your installation once per UTC day and once per UTC month; see below |
-| Batch id | random UUID | Lets the service ignore a batch it already received if the response was lost |
-| Product Event counters | `screen_view.performance: 12` | How often each screen or capability was used, per UTC day |
-| State Flags | `feature_on.tray_widget` | Which features were on, which layout and view were in use, CPU and GPU vendor class, and whether a sensor provider was available, in the first batch of each UTC day |
+| Field                      | Example                       | Purpose                                                                                                                                                                          |
+| -------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schema and consent version | `1`, `1`                      | So the service and this page can say exactly which contract a batch follows                                                                                                      |
+| App version                | `1.13.0`                      | Adoption of new versions                                                                                                                                                         |
+| OS family                  | `windows`, `macos`, `linux`   | Platform split                                                                                                                                                                   |
+| CPU architecture           | `x86_64`, `aarch64`           | Platform split                                                                                                                                                                   |
+| Consent month              | `2026-11`                     | The month you turned analytics on; used to compute how many installations from that month are still active later                                                                 |
+| Day token and month token  | 32 hex characters each        | The day token is in every batch; the month token only in the first batch of each month. Together they count your installation once per UTC day and once per UTC month; see below |
+| Batch id                   | random UUID                   | Lets the service ignore a batch it already received if the response was lost                                                                                                     |
+| Product Event counters     | `screen_view.performance: 12` | How often each screen or capability was used, per UTC day                                                                                                                        |
+| State Flags                | `feature_on.tray_widget`      | Which features were on, which layout and view were in use, CPU and GPU vendor class, and whether a sensor provider was available, in the first batch of each UTC day             |
 
 ### Product Events
 
@@ -119,13 +119,13 @@ stored changes. A new value inside a category, such as a new screen or a new
 sensor provider, is listed in the [changelog](#changelog) before any
 release sends it, without asking again.
 
-| Category | What it covers |
-| --- | --- |
-| Installation counting | Versions, OS family, CPU architecture, consent month, day and month tokens, batch id |
-| Screen and capability use | Product Event counters |
-| Settings in use | `feature_on.*`, `navigation.*`, `view.performance.*` |
-| Hardware vendor class | `hardware.cpu_vendor.*`, `hardware.gpu_vendor.*` |
-| Sensor provider outcome | `provider_available.*` and `provider_not_answered.*` |
+| Category                  | What it covers                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| Installation counting     | Versions, OS family, CPU architecture, consent month, day and month tokens, batch id |
+| Screen and capability use | Product Event counters                                                               |
+| Settings in use           | `feature_on.*`, `navigation.*`, `view.performance.*`                                 |
+| Hardware vendor class     | `hardware.cpu_vendor.*`, `hardware.gpu_vendor.*`                                     |
+| Sensor provider outcome   | `provider_available.*` and `provider_not_answered.*`                                 |
 
 "More detailed" means a new kind of value, such as a model name, a version
 number, an identifier, a number, free text, a new field, or a combination of
@@ -161,6 +161,31 @@ such batch carries schema version 1, so its flags still land in one total
 per flag, day, and OS family, and nothing new is recorded about them. It
 adds no installation record and no combination of flags, and no figure is
 published per schema version.
+
+## Contract version 3
+
+A release that sends version 3 asks installations that agreed to an earlier
+version again, and sends nothing until they agree. A version 3 batch carries
+`3` as its schema and consent version and everything listed for version 2
+above. Version 3 adds one data category, so the app asks again.
+
+| Category        | What it covers |
+| --------------- | -------------- |
+| Database in use | `database.*`   |
+
+HardwareVisualizer is moving your history from SQLite to DuckDB, and support
+for SQLite will end. The maintainer needs to know how many installations have
+not moved yet before that happens. Every daily flag set therefore holds
+exactly one of these, on every OS family:
+
+- `database.sqlite`: the app keeps its history in SQLite
+- `database.duckdb`: the app keeps its history in DuckDB
+- `database.unavailable`: neither is available, and the app is asking you to
+  act
+
+Nothing else about the database is sent: not its size, its path, its contents,
+or why it is unavailable. The [never-sent list](#what-is-never-sent) does not
+change.
 
 ## What is never sent
 
@@ -264,7 +289,7 @@ never as a count of its users.
 
 ## Where to look
 
-- Client source: `hardviz/app/src/analytics/` in the
+- Client source: `hardviz/core/product-analytics/` in the
   HardwareVisualizer repository.
 - Decision record: [ADR 0028](../adr/0028-opt-in-product-analytics.md).
 - Design: [`docs/design/product-analytics.md`](../design/product-analytics.md).
@@ -279,3 +304,6 @@ never as a count of its users.
   data category, a not-answered reason for each Windows sensor provider, and
   the `capability.insight_opened.workload` Product Event for the Insights
   Activity tab; see [Contract version 2](#contract-version-2).
+- **Contract version 3** (not sent by v1.13.2 or earlier): a new data category
+  for the database in use, `database.sqlite`, `database.duckdb`, or
+  `database.unavailable`; see [Contract version 3](#contract-version-3).

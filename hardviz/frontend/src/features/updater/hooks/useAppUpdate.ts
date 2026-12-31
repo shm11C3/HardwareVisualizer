@@ -6,7 +6,7 @@ import {
 } from "@/hooks/updater/useAppUpdateState";
 import {
   commands,
-  type DownloadEvent,
+  type DownloadEvent_Serialize as DownloadEvent,
   type UpdaterError,
 } from "@/rspc/bindings";
 import { isOk } from "@/types/result";

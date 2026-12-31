@@ -7,9 +7,9 @@
 暫定的なアプリ内詳細リンク:
 
 - PawnIO:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.ja.md#pawnio`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.ja.md#pawnio`
 - smartctl:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.ja.md#smartctl`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.ja.md#smartctl`
 
 HardwareVisualizer は、多くのハードウェア情報を任意の外部コンポーネントなしで取得できます。一部のより深いセンサー経路では、別途インストールされるツールやドライバーに依存します。HardwareVisualizer は、それらのコンポーネントを自動でインストール、同梱、有効化することはありません。Windows では、設定画面から求めた場合に限り External Component Setup が PawnIO をインストールできます。[HardwareVisualizer から PawnIO をインストールする](#hardwarevisualizer-から-pawnio-をインストールする) を参照してください。
 
@@ -63,7 +63,8 @@ MSIでPawnIOを選ぶか、**設定 → 高度な設定 → 任意コンポー�
 
 センサーの案内は、実際の取得失敗により現在の画面で必要な値が不足した場合に、
 操作を妨げない画面内の案内として表示します。通常のセンサー更新に従い、復旧すると
-消えます。導入ダイアログ、起動後の時間制限、案内専用の定期確認はありません。
+消えます。取得できていたセンサーが途切れた場合は、90 秒続いたときにだけ表示するため、
+一時的な途切れでは表示しません。導入ダイアログ、起動後の時間制限、案内専用の定期確認はありません。
 閉じる場合も「今後表示しない」を選ぶ場合も、今回の起動中はセンサーの案内を再表示しません。
 「今後表示しない」は、そのとき案内している取得不足だけを次回以降の非表示対象として保存します。
 設定から状態を再確認でき、サービスを利用できない場合は導入・修復手順を開けます。

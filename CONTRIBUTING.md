@@ -52,6 +52,35 @@ When submitting a Pull Request (PR), please:
 - Link any related Issue (if applicable)
 - Ensure CI checks pass
 
+## Branches And Releases
+
+| Branch           | Holds                                                                                                        | Releases                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `main` (default) | v2.0.0 ([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) and everything 1.x and 2.x share | `v2.*` tags                                                                                                                |
+| `v1.x`           | The shipped Tauri application                                                                                | Every further `v1.*` tag, including the bridge release of [ADR 0025](docs/adr/0025-retire-sqlite-conversion-path-in-v2.md) |
+
+Choose the base branch by the code the change touches:
+
+- **Shared code** (`hardviz/core/`, `hardviz/sensor-service/`, the Windows
+  installer): open the PR against `main`. If 1.x needs it too, cherry-pick it to
+  `v1.x` before the next 1.x release.
+- **Only in 1.x** (the React interface, the Tauri App, the SQLite conversion):
+  open the PR against `v1.x`. Do not port it to `main`. If v2.0.0 has to behave
+  the same way, record that in #3303.
+- **Only in v2.0.0**, ADRs, design documents and sensor specifications: `main`.
+- **User documentation** (`docs/user/`): the branch whose application it
+  describes. The 1.x application opens the pages on `v1.x`.
+
+Collect the cherry-picks for a release in one `chore/<version>-backports` branch
+made from `v1.x`, use `git cherry-pick -x`, and merge that PR with a merge commit so
+that each fix stays its own commit. Never merge `main` into `v1.x` or `v1.x`
+into `main`.
+
+`develop` was renamed to `main`. Never create a branch with that name again:
+released versions link to `blob/develop/...`, and GitHub redirects those links
+only while no branch has it. The app on `v1.x` links to `blob/v1.x/...`, so
+`v1.x` is never deleted.
+
 ## Development Guide
 
 Project documentation is indexed in [docs/README.md](docs/README.md).
@@ -97,7 +126,7 @@ npm run tauri build
 If there are errors in linting, formatting, or tests, the PR cannot be merged.  
 Run these before opening a PR:
 
-For JavaScript/TypeScript:
+For JavaScript/TypeScript, YAML, and Markdown (Biome skips Markdown written for AI agents):
 
 ```bash
 npm run lint

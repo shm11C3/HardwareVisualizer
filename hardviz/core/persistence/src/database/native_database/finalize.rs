@@ -3,7 +3,7 @@
 //! The candidate represents the SQLite source honestly but not usefully: its
 //! column types follow whatever storage classes the snapshot happened to
 //! contain, and it carries snapshot-validation metadata rather than domain
-//! constraints. Finalization copies it once into the App-supplied stable schema
+//! constraints. Finalization copies it once into the stable schema
 //! ([`NativeSchemaDefinition`]), fills the derived timestamp keys, and imports
 //! the identity high-water state.
 //!
@@ -300,7 +300,7 @@ fn finalize(
 /// Refuse a candidate that carries a domain table the stable schema never
 /// declared.
 ///
-/// [`copy_table`] walks the App-declared table list, so a table the list forgot
+/// [`copy_table`] walks the declared table list, so a table the list forgot
 /// would simply not be copied - the table-level form of the missing-column
 /// failure [`plan_columns`] already refuses, and just as silent a loss of
 /// history. Checked before anything is written, so a schema definition that has

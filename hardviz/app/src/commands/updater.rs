@@ -80,7 +80,6 @@ pub mod app_updates {
   /// Fetch available update metadata
   ///
   #[tauri::command]
-  #[specta::specta]
   pub async fn fetch_update(
     app: tauri::AppHandle,
     pending: tauri::State<'_, PendingUpdate>,
@@ -121,7 +120,6 @@ pub mod app_updates {
   /// Install the pending update
   ///
   #[tauri::command]
-  #[specta::specta]
   pub async fn install_update(
     _app_handle: tauri::AppHandle,
     pending_update: tauri::State<'_, PendingUpdate>,

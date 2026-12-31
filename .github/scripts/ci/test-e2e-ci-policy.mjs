@@ -272,7 +272,7 @@ test("test-persistence runs every shard of each platform's partition", () => {
   }
   assert.deepEqual([...shards.keys()].sort(), [
     "macos-latest",
-    "ubuntu-22.04",
+    "ubuntu-26.04",
     "windows-latest",
   ]);
   for (const [platform, { total, seen }] of shards) {
@@ -302,9 +302,7 @@ test("native acceleration keeps the existing driver cache and credential trust g
 test("sensor-service is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
   assert.ok(filterMatches("core", "hardviz/sensor-service/src/main.rs"));
   assert.ok(filterMatches("tauri", "hardviz/sensor-service/src/main.rs"));
-  assert.ok(
-    filterMatches("windows-installer", "hardviz/sensor-service/src/main.rs"),
-  );
+  assert.ok(filterMatches("packages", "hardviz/sensor-service/src/main.rs"));
   assert.equal(
     filterMatches("unclassified", "hardviz/sensor-service/src/main.rs"),
     false,
@@ -327,10 +325,60 @@ test("sensor-service is covered by CodeQL, CI lint/test, and excluded from uncla
   );
 });
 
+test("the GPUI interface is linted, tested and started, and excluded from unclassified", () => {
+  const source = "hardviz/gpui/src/main.rs";
+  for (const name of ["backend", "gpui"]) {
+    assert.ok(filterMatches(name, source), name);
+  }
+  assert.equal(filterMatches("unclassified", source), false);
+  assert.equal(filterMatches("tauri", source), false);
+  // Core has no compatibility promise, so its changes must compile here.
+  assert.equal(runs("lint-gpui", ["core-changed"]), true);
+  for (const name of ["lint-gpui", "test-gpui"]) {
+    for (const output of ["gpui-changed", "backend-deps-changed", "is-push"]) {
+      assert.equal(runs(name, [output]), true, `${name}: ${output}`);
+    }
+    assert.match(block("merge-gate"), new RegExp(`^ {6}- ${name}$`, "m"));
+  }
+  assert.match(block("test-gpui"), /--test start --run-ignored only/);
+});
+
+test("changes to the packages build them, and the gate waits for it", () => {
+  for (const file of [
+    "packager/src/main.rs",
+    "packager/linux/from-deb.sh",
+    "hardviz/app/windows/wix/main.wxs",
+    "scripts/licenses/generate-licenses.ts",
+    "docs/licenses/manual/phosphor-icons.md",
+    ".github/workflows/package.yml",
+  ]) {
+    assert.ok(filterMatches("packages", file), file);
+    assert.equal(filterMatches("unclassified", file), false, file);
+  }
+  assert.ok(runs("package", ["packages-changed"]));
+  assert.match(block("merge-gate"), /^ {6}- package$/m);
+});
+
+test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
+  assert.ok(filterMatches("core", "hardviz/mcp/src/server.rs"));
+  assert.equal(
+    filterMatches("unclassified", "hardviz/mcp/src/server.rs"),
+    false,
+  );
+  assert.match(block("lint-core"), /-p hardviz-mcp\b/);
+  assert.match(block("test-core"), /-p hardviz-mcp\b/);
+
+  const codeql = readFileSync(
+    new URL("../../workflows/codeql.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(codeql, /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/mcp\b/);
+});
+
 test("check-core-tauri-integration checks Windows, Linux, and macOS", () => {
   const integration = block("check-core-tauri-integration");
   assert.match(
     integration,
-    /platform:\s*\["windows-latest",\s*"ubuntu-22\.04",\s*"macos-latest"\]/,
+    /platform:\s*\["windows-latest",\s*"ubuntu-26\.04",\s*"macos-latest"\]/,
   );
 });

@@ -12,8 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::{FAN_EPOCH_MS, bucket_of_epoch};
-use super::process_stats::sqlite_timestamp_text;
+use super::archive_sql::{FAN_EPOCH_MS, bucket_of_epoch, delete_expired_minutes};
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::stored_text;
 use super::write_stamp::write_stamp;
@@ -77,26 +76,20 @@ pub async fn insert(
 
 /// Delete rows older than the Retention Period, returning how many went. Same
 /// byte-wise bound as [`super::ambient_archive::delete_old_data`].
+///
+/// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
   retention_days: u32,
+  kept: &[(DateTime<Utc>, DateTime<Utc>)],
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let cutoff = Utc::now() - Duration::days(i64::from(retention_days));
+  let kept = kept.to_vec();
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
-        let deleted = transaction
-          .connection()
-          .execute(
-            "DELETE FROM FAN_ARCHIVE WHERE timestamp < ?",
-            params![bound.as_str()],
-          )
-          .map_err(|error| {
-            NativeDatabaseError::duckdb("delete expired fan archive rows", error)
-          })?;
-        Ok(deleted as u64)
+        delete_expired_minutes(transaction, "FAN_ARCHIVE", &cutoff, &kept)
       })
     })
     .await

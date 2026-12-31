@@ -1,4 +1,4 @@
-//! On-disk shapes consumed by `core::infrastructure::database` writers.
+//! On-disk shapes consumed by `crate::database` writers.
 //!
 //! These structs are intentionally Tauri-independent and free of
 //! `specta::Type` / `serde` derives — the wire format used by the
@@ -78,6 +78,7 @@ pub struct ProcessStatData {
   pub process_name: String,
   pub cpu_usage: f32,
   pub memory_usage: i32,
+  /// How long the process had been running. 0 means unknown.
   pub execution_sec: i32,
 }
 
@@ -95,6 +96,13 @@ pub struct ProcessGpuStatData {
   pub process_name: String,
   pub gpu_usage: f64,
   pub covered_seconds: f64,
+}
+
+/// The executable last seen running under a process name (native only, ADR 0030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessExecutable {
+  pub process_name: String,
+  pub path: String,
 }
 
 /// One volume's capacity at one instant, keyed by its volume id (native only,

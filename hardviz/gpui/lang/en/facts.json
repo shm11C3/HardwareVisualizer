@@ -1,0 +1,12 @@
+{
+  "memorySize": "Memory Size",
+  "freeSpace": "{{size}} free",
+  "ipv6Gateway": "IPv6 Gateway",
+  "loadMemoryDetails": "Load detailed info",
+  "refreshMemoryDetails": "Refresh memory details",
+  "memoryDetailsFailed": "Could not load the memory details.",
+  "dimmTemperature": "DIMM temperature at last read",
+  "dimmTemperatureUnavailable": "The temperature of the memory modules could not be read.",
+  "copyIdentifiers": "Include serial number and addresses",
+  "copyFailed": "Couldn't copy to the clipboard."
+}

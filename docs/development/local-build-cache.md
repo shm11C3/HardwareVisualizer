@@ -50,11 +50,11 @@ Measured on 2026-09-23 on Windows, `cargo build -p hardviz-core --tests`
 pass `--no-default-features` to measure the SQLite-only fallback instead),
 same worktree, before and after:
 
-| Artifact                          | `debug = true` | after     |
-| --------------------------------- | -------------- | --------- |
-| `liblibduckdb_sys-*.rlib`         | 2206 MiB       | 674 MiB   |
-| `libhardviz_core-*.rlib`          | 404 MiB        | 104 MiB   |
-| `hardviz_core-*.pdb` (lib tests)  | 522 MiB        | 136 MiB   |
+| Artifact                         | `debug = true` | after   |
+| -------------------------------- | -------------- | ------- |
+| `liblibduckdb_sys-*.rlib`        | 2206 MiB       | 674 MiB |
+| `libhardviz_core-*.rlib`         | 404 MiB        | 104 MiB |
+| `hardviz_core-*.pdb` (lib tests) | 522 MiB        | 136 MiB |
 
 CI builds tests with the same `dev` profile, so its `target/` caches shrink by
 the same ratio.
@@ -80,7 +80,7 @@ runs, so on GitHub-hosted runners the stock layout applies whatever any Cargo
 configuration says. rust-cache saves and prunes only the workspace `target/`
 directories it is told about; it does not read `build.build-dir`. While the
 repository still set the shared `build-dir` described above, CI run
-34850128330 (`test-core`, windows-latest) restored a 697 MB `develop` entry
+34850128330 (`test-core`, windows-latest) restored a 697 MB `main` entry
 whose "Cache Paths" were `$CARGO_HOME` registry/git/bin plus `target/`, then
 compiled all 249 crates into
 `C:\Users\runneradmin\.cargo\build\shared\...\debug\deps` in 13 m 53 s: the
@@ -94,19 +94,19 @@ The action reads the pinned channel from `rust-toolchain.toml` before invoking
 `dtolnay/rust-toolchain`; the workflow does not carry a second version that
 can drift from the toolchain Cargo actually selects. It also takes a required
 `cache-key` input, one per job kind
-(`core-test`, `tauri-lint`, ...). Only `develop` saves, and the first job to
+(`core-test`, `tauri-lint`, ...). Only `main` saves, and the first job to
 finish with a given key is the only one that saves it, so a key shared by a
 `clippy` job and a `test` job stores whichever finished first, which the other
 cannot reuse. Per-kind keys cost one entry per kind, platform, and lockfile
 hash. rust-cache does not hash the virtual workspace's root `Cargo.toml`, so
 the action exports `RUST_CACHE_CARGO_PROFILES`, a hash of that file's
 `[profile.*]` tables, into rust-cache's environment hash. Without it a profile
-change kept the old key, `develop` never saved the rebuilt `target/`, and every
+change kept the old key, `main` never saved the rebuilt `target/`, and every
 later job recompiled what the change touched. The repository cache limit is
 configured to 64 GB (GitHub's default is 10 GB) so one complete platform/job
 generation fits without eviction churn.
 Pull requests remain restore-only because their merge-ref caches cannot serve
-`develop` or sibling pull requests.
+`main` or sibling pull requests.
 
 Every restore writes the shared key, exact-hit result, target-cache setting,
 and restore duration to the job summary and emits the same fields as a notice.
@@ -117,21 +117,20 @@ duration as separate signals: an exact hit proves the intended entry survived,
 but runner disk, linking, and test execution can still make a hit slow.
 
 `publish.yml` runs on tag pushes and manual `workflow_dispatch`; save-if is
-false for a tag push (not a branch ref) but a manual dispatch on `develop`
-does satisfy it. Either way its rust-cache step reuses `tauri-build-release`
-(populated by `ci.yml`'s `test-build` job on `develop`, which builds the same
-`release` profile) instead of a job-specific key that a tag-triggered run could
-never save to.
+false for a tag push (not a branch ref) but a manual dispatch on `main`
+does satisfy it. It builds through `package.yml` with the `release` profile and
+the key `gpui-package-release`, so a tag starts from what the last manual
+dispatch on `main` saved, if there was one.
 
 A key also has to stay with one Cargo profile, because each profile compiles
 into its own `target/` subdirectory. `test-build` used to share `tauri-build`
-between pull requests (`ci` profile) and `develop` pushes (`release` profile),
-and `test-windows-installer` (`ci` profile) used it too. Whichever finished
+between pull requests (`ci` profile) and `main` pushes (`release` profile),
+and a Windows installer job (`ci` profile) used it too. Whichever finished
 first decided the profile the entry held; later runs got an exact hit and never
-saved again. In CI run 48710403452 `develop`'s Windows release build restored
+saved again. In CI run 48710403452 `main`'s Windows release build restored
 an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s. Pull
-requests and `test-windows-installer` now use `tauri-build-ci` and `develop`
-pushes use `tauri-build-release`. Because only `develop` saves, the
+requests now use `tauri-build-ci` and `main`
+pushes use `tauri-build-release`. Because only `main` saves, the
 `warm-tauri-build-ci-cache` job repeats the pull-request build there on every
 push so that `tauri-build-ci` has an entry to restore.
 
@@ -161,7 +160,7 @@ units, about 9 minutes of the 13 to 14 minute cold build in run
 three `duckdb-archive` jobs. Non-incremental Rust dependency crates are
 cached the same way in every job that wires this action in, DuckDB feature
 or not; workspace crates are passed through. The exception is the Windows
-legs of `test-tauri`, `test-build` and `test-windows-installer`, which set
+legs of `test-tauri`, `test-build`, `test-gpui` and `package.yml`, which set
 the action's `wrap-rustc: false`: the App library's rustc command line
 carries one `-L dependency=` per dependency, exceeds Windows' 32,767-character
 limit, and sccache fails to spawn rustc from the argfile Cargo hands it
@@ -204,7 +203,7 @@ is already fresh in `target/`, which is the case rust-cache already covers.
    open; a 2023 attempt at the fix,
    [mozilla/sccache#1700](https://github.com/mozilla/sccache/pull/1700), was
    closed unmerged for conflicts). GitHub rate-limits writes to that service
-   per *workflow run*, shared across every job in it, and sccache's GHA
+   per _workflow run_, shared across every job in it, and sccache's GHA
    backend installs no retry layer, so a rate-limited write is dropped, not
    retried. This repository runs `duckdb-archive` in three job kinds across
    three platforms, up to nine concurrent writers in one workflow run.
@@ -224,7 +223,7 @@ is already fresh in `target/`, which is the case rust-cache already covers.
    pointed at a dedicated Cloudflare R2 bucket provisioned by
    [`infra/cloudflare-r2-cache/`](../../infra/cloudflare-r2-cache/). This
    removes GitHub's Actions Cache Service from the path entirely: no
-   per-write rate limit *from that service*, no storage budget shared with
+   per-write rate limit _from that service_, no storage budget shared with
    unrelated caches, and R2 has zero egress fees for the read-heavy
    pattern CI produces. R2 itself still enforces its own provider limit of
    one write per second to the same object key
@@ -259,12 +258,11 @@ a fork or Dependabot does not use the repository's R2 credentials. The CI
 and CodeQL callers skip the R2 action for those `pull_request` runs, and the
 action itself also skips when any of its four R2 inputs is missing. They
 therefore build without the compiler cache rather than configuring an empty
-S3 backend. Same-repository branches and `develop` can use R2 when the bucket,
+S3 backend. Same-repository branches and `main` can use R2 when the bucket,
 endpoint, and both credentials are configured. The action runs after
 rust-cache on purpose: rust-cache folds `RUST*` environment variables into
 its key, so exporting `RUSTC_WRAPPER` earlier would split the rust-cache key
 between jobs that use sccache and jobs that do not.
-
 
 ## Keeping disk usage bounded
 

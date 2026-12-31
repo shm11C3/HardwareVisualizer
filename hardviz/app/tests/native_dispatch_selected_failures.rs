@@ -17,6 +17,7 @@ use hardviz_persistence::database::native_database::{
   NativeDatabaseError, NativeDatabaseOptions, finalize_candidate_database,
   reconcile_native_database, select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardware_monitor_lib::app::native_conversion::{
   self, ConversionCancellation, ConversionOutcome, ConversionTarget, ProducerResumers,
   SelectionHandoff,
@@ -24,7 +25,7 @@ use hardware_monitor_lib::app::native_conversion::{
 use hardware_monitor_lib::app::native_lifecycle::{
   DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
 };
-use hardware_monitor_lib::infrastructure::database::{migration, native_schema};
+use hardware_monitor_lib::database::migration;
 use hardware_monitor_lib::workers::WorkersState;
 use sqlx::ConnectOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -163,7 +164,9 @@ async fn selected_open_and_dispatch_handoff_failures_refuse_sqlite_consumers() {
   std::fs::set_permissions(&paths.native_database, read_only_permissions).unwrap();
 
   let workers = WorkersState::default();
-  let retry_owner = NativeLifecycleOwner::new();
+  let retry_owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::SqliteAuthoritative)
+      .await;
   let open_outcome = native_conversion::run_conversion(
     target(&paths, directory.path()),
     &retry_owner,
@@ -193,10 +196,9 @@ async fn selected_open_and_dispatch_handoff_failures_refuse_sqlite_consumers() {
     .await
     .unwrap();
 
-  let handoff_owner = NativeLifecycleOwner::new();
-  handoff_owner
-    .set_state(DatabaseLifecycleState::NativeAuthoritative)
-    .await;
+  let handoff_owner =
+    NativeLifecycleOwner::with_startup_state(DatabaseLifecycleState::NativeAuthoritative)
+      .await;
   handoff_owner.set_selected_database(
     NativeDatabase::open(
       &paths.native_database,

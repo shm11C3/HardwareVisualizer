@@ -14,21 +14,23 @@ mod native_support;
 
 use chrono::{DateTime, Utc};
 use hardviz_persistence::archive_data::{
-  ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
+  ProcessExecutable, ProcessGpuStatData, ProcessStatData, VolumeCapacitySampleRow,
 };
 use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityState, select_native_database,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
 use hardviz_persistence::hardware_change_comparison;
+use hardviz_persistence::period_temperature;
 use hardviz_persistence::volume_capacity::{
   VolumeCapacityHistory, VolumeCapacityHistoryRange,
 };
-use native_support::{NativeFixture, app_native_schema};
+use native_support::NativeFixture;
 
 fn at(text: &str) -> DateTime<Utc> {
   text.parse().unwrap()
@@ -92,6 +94,13 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     select_gpu().await,
     dispatch::NativeOnly::NeedsNativeDatabase
   );
+  dispatch::process_executables::record(vec![executable("sqlite-proc")])
+    .await
+    .unwrap();
+  assert_eq!(
+    dispatch::process_executables::select_all().await.unwrap(),
+    dispatch::NativeOnly::NeedsNativeDatabase
+  );
   dispatch::volume_capacity::record_samples(
     vec![volume(400)],
     at("2026-09-01T00:00:00Z"),
@@ -114,7 +123,7 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   let paths = fixture.authority_paths();
   assert!(dispatch::init(
     paths.clone(),
-    app_native_schema::NATIVE_SCHEMA_VERSION
+    native_schema::NATIVE_SCHEMA_VERSION
   ));
 
   // --- The window while selection is being recorded: the marker and the
@@ -184,6 +193,21 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   assert_eq!(stats.records.len(), 1);
   assert_eq!(stats.records[0].process_name, "native-proc");
   assert_eq!(stats.records[0].avg_gpu_usage, 40.0);
+
+  // An executable path lives as long as its name has process records.
+  dispatch::process_executables::record(vec![
+    executable("native-proc"),
+    executable("never-archived"),
+  ])
+  .await
+  .unwrap();
+  dispatch::process_executables::delete_unarchived()
+    .await
+    .unwrap();
+  assert_eq!(
+    dispatch::process_executables::select_all().await.unwrap(),
+    dispatch::NativeOnly::Available(vec![executable("native-proc")])
+  );
 
   // The volume capacity family writes to the production tables once native
   // answers. The sample written while SQLite answered was dropped.
@@ -270,6 +294,17 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
     comparisons[0].state,
     hardware_change_comparison::ChangeComparisonState::Collecting { .. }
   ));
+  // The same record starts the period whose temperatures are current.
+  let dispatch::NativeOnly::Available(temperatures) =
+    period_temperature::load_period_temperatures()
+      .await
+      .unwrap()
+  else {
+    panic!("the selected native database answers the period temperatures");
+  };
+  let current = temperatures.periods.last().unwrap();
+  assert_eq!(current.period.change_date(), Some(today));
+  assert_eq!(current.recorded_days, 0);
   dispatch::shutdown().await.unwrap();
   let native = native_support::read_only(&fixture.finalized);
   assert_eq!(
@@ -312,6 +347,13 @@ fn volume(used_bytes: u64) -> VolumeCapacitySampleRow {
     mount_point: "/".to_owned(),
     total_bytes: 1_000,
     used_bytes,
+  }
+}
+
+fn executable(name: &str) -> ProcessExecutable {
+  ProcessExecutable {
+    process_name: name.to_owned(),
+    path: format!("C:\\Apps\\{name}"),
   }
 }
 

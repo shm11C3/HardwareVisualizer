@@ -35,21 +35,34 @@ jobs:
   # The Claude reviewers call the Claude API through GitHub OIDC (Anthropic workload
   # identity federation), with no stored API key. The federation rule trusts only the
   # subject repo:shm11C3/HardwareVisualizer:environment:review-orchestrator; that
-  # environment's deployment branches are limited to develop, and its variables hold the
-  # rule and organization IDs. No secrets are passed.
+  # environment's deployment branches are limited to main, and its variables hold the
+  # rule and organization IDs.
+  #
+  # Reviews, comments and review-gate come from this repository's own review App, not from
+  # github-actions[bot]: its API budget is not shared with the other workflows. The key is a
+  # repository secret because the job that re-evaluates on reviews has no environment. The
+  # App has only the permissions the review needs. It is not the App that opens the
+  # auto-update pull requests, because an App cannot approve its own.
   #
   # Pinned by commit SHA: actions.lock pins actions, not a job-level reusable workflow.
   review:
-    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@69ca05cb156da18563ca42167738ff5a52d0ba4b # v0.13.1
+    uses: shm11C3/review-orchestrator/.github/workflows/review.yml@b2c7115f895676906f21c335e04766c1055210e6 # v0.17.0
     permissions:
       contents: read
       pull-requests: write
       checks: write
       issues: write
-      # review-gate is also published as a commit status: the develop ruleset requires it,
-      # and a check run made with the workflow token is not always seen by branch rules.
+      # review-gate is also published as a commit status: the main ruleset requires it,
+      # and a commit status is matched by name whichever check suite the check run is in.
       statuses: write
       id-token: write
     with:
       environment: review-orchestrator
+      # At L3 and L4 a run can wait 15 minutes for CodeRabbit before Claude stands in, on
+      # top of the 3-minute debounce and the Claude review itself.
+      timeout-minutes: 30
       check-claude-auth: ${{ inputs.check-claude-auth || false }}
+      app-id: "6454137"
+      app-slug: hwv-reviewer
+    secrets:
+      REVIEW_APP_PRIVATE_KEY: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}

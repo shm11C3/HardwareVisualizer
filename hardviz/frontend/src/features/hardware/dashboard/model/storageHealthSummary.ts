@@ -1,6 +1,6 @@
 import type {
-  LiveStorageHealth,
-  StorageHealthRecord,
+  LiveStorageHealth_Serialize as LiveStorageHealth,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
   StorageHealthStatus,
 } from "@/rspc/bindings";
 

@@ -19,8 +19,8 @@ import {
   coolingInsightPeriodHydratedAtom,
 } from "@/features/hardware/store/coolingPeriod";
 import type {
-  CoolingBaselineDelta,
-  CoolingDailyTrendPoint,
+  CoolingBaselineDelta_Serialize as CoolingBaselineDelta,
+  CoolingDailyTrendPoint_Serialize as CoolingDailyTrendPoint,
   CoolingFanTrend,
 } from "@/rspc/bindings";
 import { CoverageStrip } from "./CoverageStrip";

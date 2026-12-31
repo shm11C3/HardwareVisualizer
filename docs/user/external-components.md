@@ -10,9 +10,9 @@ and the app can switch to that website URL when it exists.
 Temporary in-app detail links:
 
 - PawnIO:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md#pawnio`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md#pawnio`
 - smartctl:
-  `https://github.com/shm11C3/HardwareVisualizer/blob/develop/docs/user/external-components.md#smartctl`
+  `https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/user/external-components.md#smartctl`
 
 HardwareVisualizer can collect many hardware signals without optional external
 components. Some deeper sensor paths depend on tools or drivers that are
@@ -82,7 +82,9 @@ setup section. Existing guidance dismissals are respected.
 
 Sensor guidance appears as a nonmodal notice when actual collection failures
 leave readings on the current screen unavailable. It follows the normal sensor
-updates and disappears on recovery; there is no setup dialog, startup deadline
+updates and disappears on recovery. If a sensor that was working stops
+answering, the notice waits for 90 seconds, so a brief interruption does not show
+it. There is no setup dialog, startup deadline
 or separate periodic sensor-guidance check. Both closing it and **Never show
 again** keep sensor guidance quiet for this launch. **Never show again** also
 remembers only the currently shown collection gaps for later launches. Settings always

@@ -8,7 +8,7 @@ import {
 import type { DataStats } from "@/features/hardware/types/hardwareDataType";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import {
-  type ArchiveSeriesPoint,
+  type ArchiveSeriesPoint_Serialize as ArchiveSeriesPoint,
   commands,
   type DataArchiveHardwareType,
   type HardwareType,

@@ -1,6 +1,6 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::models;
+use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use async_trait::async_trait;
 
 /// Return type for [`GpuPlatform::get_gpu_usage`]: `(percentage, source_name)`.
@@ -112,6 +112,13 @@ pub trait SensorPlatform: Send + Sync {
     false
   }
 
+  /// The other program that denies this one the lock the motherboard sensors
+  /// need. It may search every open handle of the PC, so call it off the async
+  /// runtime and only while the readings are missing.
+  fn motherboard_sensor_blocker(&self) -> Option<models::MotherboardSensorBlocker> {
+    None
+  }
+
   /// Request current physical-core readings in raw degrees Celsius. Unsupported
   /// platforms may return an empty set. Transport failures are errors.
   async fn cpu_core_temperatures(
@@ -125,6 +132,15 @@ pub trait SensorPlatform: Send + Sync {
     &self,
   ) -> Result<Vec<models::CpuCcdTemperature>, PlatformError> {
     Ok(Vec::new())
+  }
+
+  /// Sample the live clock of the fastest CPU core in MHz. `None` when this
+  /// platform has no trustworthy live source or it did not answer. The
+  /// collector is the only caller, because some sources average over the time
+  /// since the previous call. May block, so make the call off the async
+  /// runtime, as the collector does.
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    None
   }
 
   /// Sample CPU and named temperature sensors, always in raw degrees Celsius.

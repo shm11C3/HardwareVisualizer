@@ -1,0 +1,17 @@
+{
+  "appCpuUse": "CPU use",
+  "appGpuUse": "GPU use",
+  "appCpuUseHint": "CPU use added up over the period: 30 minutes at 50% count as 15 minutes.",
+  "appGpuUseHint": "Summed across all GPUs and engines; can exceed 100% and may differ from Task Manager",
+  "recordedTime": "Recorded",
+  "appLastSeen": "Last seen",
+  "searchApp": "Search by name",
+  "noMatchingApp": "No matching app.",
+  "processId": "PID {{pid}}",
+  "appGpuNotRecorded": "No GPU usage was recorded for this app in this period",
+  "appGpuNotRecordedYet": "No GPU usage has been recorded yet.",
+  "appGpuRecordedSince": "GPU usage has been recorded since {{date}}, so the earlier part of this period has no GPU values.",
+  "appFootnote": "Processes with the same name are one app. Only the apps with the most use are recorded each minute, so a value can be lower than the real use.",
+  "appCount_one": "{{count}} app",
+  "appCount_other": "{{count}} apps"
+}

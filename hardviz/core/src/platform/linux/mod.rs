@@ -1,5 +1,4 @@
 use crate::enums::error::PlatformError;
-use crate::infrastructure::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use crate::models::hardware::{
   GpuMemoryUsage, GraphicInfo, MemoryDetails, MemoryInfo, NetworkInfo,
   SuperIoChipIdDiagnostics,
@@ -9,6 +8,7 @@ use crate::platform::traits::{
   MotherboardPlatform, NetworkPlatform, Platform, ProcessElevationPlatform,
   ProcessExitWait, ProcessIdentity, SensorPlatform, SuperIoPlatform,
 };
+use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use async_trait::async_trait;
 
 pub mod cache;
@@ -91,6 +91,10 @@ impl SuperIoPlatform for LinuxPlatform {
 
 #[async_trait]
 impl SensorPlatform for LinuxPlatform {
+  fn sample_cpu_fastest_core_clock_mhz(&self) -> Option<u32> {
+    crate::providers::cpufreq_sysfs::sample_fastest_core_clock_mhz()
+  }
+
   fn sample_temperatures(&self) -> crate::models::TemperatureSample {
     crate::models::TemperatureSample::unsupported(
       "CPU and named sensor temperature sampling is not implemented for LinuxPlatform",
@@ -98,9 +102,7 @@ impl SensorPlatform for LinuxPlatform {
   }
 
   fn sample_motherboard_sensors(&self) -> crate::models::MotherboardSensorCollection {
-    use crate::infrastructure::providers::{
-      asus_ec_hwmon, gigabyte_wmi_hwmon, nct6687_hwmon,
-    };
+    use crate::providers::{asus_ec_hwmon, gigabyte_wmi_hwmon, nct6687_hwmon};
     sample_motherboard_providers(&[
       gigabyte_wmi_hwmon::sample,
       nct6687_hwmon::sample,
@@ -111,8 +113,8 @@ impl SensorPlatform for LinuxPlatform {
   fn external_sensor_device_providers(
     &self,
   ) -> Vec<Box<dyn ExternalSensorDeviceProvider>> {
-    use crate::infrastructure::providers::corsair_psu_hwmon::CorsairPsuHwmon;
-    use crate::infrastructure::providers::nzxt_kraken2_hwmon;
+    use crate::providers::corsair_psu_hwmon::CorsairPsuHwmon;
+    use crate::providers::nzxt_kraken2_hwmon;
     vec![
       Box::new(nzxt_kraken2_hwmon::NzxtKraken2HwmonProvider::new()),
       Box::new(CorsairPsuHwmon::new()),

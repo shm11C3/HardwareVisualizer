@@ -253,6 +253,15 @@ impl HistoryStore {
     (total / cpus.len() as f32).round() as i32
   }
 
+  /// How many logical processors the whole-CPU process usage is a share of.
+  /// Never zero: it is the divisor `normalize_process_cpu` applies, so a
+  /// process that keeps one thread busy reads as 100 % divided by this.
+  pub fn logical_processor_count(&self) -> usize {
+    self
+      .system()
+      .map_or(1, |system| lock_unpoisoned(system).cpus().len().max(1))
+  }
+
   /// Per-processor CPU usage (%) from the most recent sysinfo sample,
   /// without rounding.
   pub fn current_cpu_usage_per_processor(&self) -> Vec<f32> {

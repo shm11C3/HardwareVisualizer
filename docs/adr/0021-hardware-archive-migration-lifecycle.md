@@ -100,16 +100,16 @@ or export facility.
 
 ## Alternatives and consequences
 
-| Alternative | Why it is not recommended |
-| --- | --- |
-| Offline conversion | Multi-GB histories would create a migration-long archive gap. |
-| One long read snapshot | It can pin source WAL throughout conversion. Short prefix reads plus mutable-key reconciliation avoid that lifetime. |
-| Destructive in-place rewrite | Failed conversion threatens the only copy of years of history. |
-| Copy only archive tables | Retained summaries, baselines, and concurrent Storage Health changes would be lost. |
-| Permanent dual writes or a generic replication framework | Neither is needed after conversion; both add continuing consistency cost. |
-| Two renames or automatic fallback to an old DB | Neither identifies authority after interruption or new destination writes. |
-| Source plus a full snapshot plus destination | A simpler comparison baseline, but requires another whole-DB copy. Revisit if the selected capture protocol cannot pass correctness tests. |
-| Automatic recovery-copy expiry | Elapsed time does not prove recovery or user acceptance of removing the copy. |
+| Alternative                                              | Why it is not recommended                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Offline conversion                                       | Multi-GB histories would create a migration-long archive gap.                                                                              |
+| One long read snapshot                                   | It can pin source WAL throughout conversion. Short prefix reads plus mutable-key reconciliation avoid that lifetime.                       |
+| Destructive in-place rewrite                             | Failed conversion threatens the only copy of years of history.                                                                             |
+| Copy only archive tables                                 | Retained summaries, baselines, and concurrent Storage Health changes would be lost.                                                        |
+| Permanent dual writes or a generic replication framework | Neither is needed after conversion; both add continuing consistency cost.                                                                  |
+| Two renames or automatic fallback to an old DB           | Neither identifies authority after interruption or new destination writes.                                                                 |
+| Source plus a full snapshot plus destination             | A simpler comparison baseline, but requires another whole-DB copy. Revisit if the selected capture protocol cannot pass correctness tests. |
+| Automatic recovery-copy expiry                           | Elapsed time does not prove recovery or user acceptance of removing the copy.                                                              |
 
 The access owner, temporary capture, durable selector, and coverage-aware query
 results are required by online conversion and honest partial reads. This work
@@ -133,6 +133,6 @@ scope of #1666 before implementation.
 ## References
 
 - [Current database access](../../hardviz/core/persistence/src/database/db.rs)
-- [Migration definitions](../../hardviz/app/src/infrastructure/database/migration.rs)
+- [Migration definitions](../../hardviz/app/src/database/migration.rs)
 - [SQLite WAL concurrency](https://sqlite.org/wal.html#concurrency)
 - [SQLite durability policies](https://sqlite.org/pragma.html#pragma_synchronous)

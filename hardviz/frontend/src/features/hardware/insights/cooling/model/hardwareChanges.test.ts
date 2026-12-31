@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type {
   CoolingLoadBand,
-  HardwareChange,
-  HardwareChangeBandComparison,
-  HardwareChangeBandDeltaComparison,
-  HardwareChangeBandMetricComparison,
-  HardwareChangeComparison,
+  HardwareChange_Serialize as HardwareChange,
+  HardwareChangeBandComparison_Serialize as HardwareChangeBandComparison,
+  HardwareChangeBandDeltaComparison_Serialize as HardwareChangeBandDeltaComparison,
+  HardwareChangeBandMetricComparison_Serialize as HardwareChangeBandMetricComparison,
+  HardwareChangeComparison_Serialize as HardwareChangeComparison,
   HardwareChangePart,
 } from "@/rspc/bindings";
 import {

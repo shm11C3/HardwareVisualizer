@@ -1,5 +1,9 @@
 import { atom } from "jotai";
-import type { DimmTemperature, NetworkInfo, SysInfo } from "@/rspc/bindings";
+import type {
+  DimmTemperature,
+  NetworkInfo_Serialize as NetworkInfo,
+  SysInfo_Serialize as SysInfo,
+} from "@/rspc/bindings";
 
 export const hardInfoAtom = atom<SysInfo>({
   cpu: null,

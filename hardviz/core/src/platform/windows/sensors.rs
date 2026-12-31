@@ -1,11 +1,7 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use crate::infrastructure::providers::windows::pawn_io::cpu::temperature::{
-  CpuPackageTemperature, CpuPackageTemperatureError, CpuTemperatureSource,
-};
-use crate::infrastructure::providers::windows::pawn_io::super_io::motherboard::{
-  MotherboardSensorError, MotherboardSensorReadout,
-};
 use crate::log_warn;
 use crate::models::{
   AttemptResult, CpuTemperatureNotAnswered, ExternalComponentGuidanceCandidate,
@@ -13,13 +9,80 @@ use crate::models::{
   PowerDraw, ProviderAttemptOutcome, SensorAvailability, SensorSupport,
   SensorTemperature, TemperatureSample,
 };
+use crate::providers::windows::pawn_io::cpu::temperature::{
+  CpuPackageTemperature, CpuPackageTemperatureError, CpuTemperatureSource,
+};
+use crate::providers::windows::pawn_io::super_io::motherboard::{
+  MotherboardSensorError, MotherboardSensorReadout,
+};
 use crate::sensor_service::windows::SampleError;
+use crate::utils::sync::lock_unpoisoned;
 
 static MOTHERBOARD_SENSOR_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
+/// How long a path that has answered must keep failing before its guidance is
+/// offered. The service client retries about 1, 3, 7, 15, 31 and 61 s after the
+/// first failure, later when requests time out, so this covers the attempt
+/// that follows its longest (30 s) backoff.
+const INTERRUPTION_GRACE: Duration = Duration::from_secs(90);
+
+static MOTHERBOARD_GUIDANCE: Mutex<GuidanceGate> = Mutex::new(GuidanceGate::new());
+#[cfg(feature = "full")]
+static TEMPERATURE_GUIDANCE: Mutex<GuidanceGate> = Mutex::new(GuidanceGate::new());
+
+/// Withholds a path's guidance while a failure may be a brief interruption.
+///
+/// A lost ISA mutex wait or a dropped service connection recovers by itself,
+/// and a path that has answered shows its component is installed, so setup
+/// guidance would be wrong. A path that never answered is offered at once.
+struct GuidanceGate {
+  answered: bool,
+  failing_since: Option<Instant>,
+}
+
+impl GuidanceGate {
+  const fn new() -> Self {
+    Self {
+      answered: false,
+      failing_since: None,
+    }
+  }
+
+  /// Record one sample and drop its guidance during the grace period. The
+  /// period starts at the first failure, not the last answer, so the time a
+  /// suspended machine spent asleep does not count.
+  fn apply(
+    &mut self,
+    now: Instant,
+    availability: &SensorAvailability,
+    guidance: &mut Vec<ExternalComponentGuidanceCandidate>,
+  ) {
+    if matches!(availability, SensorAvailability::Available) {
+      self.answered = true;
+      self.failing_since = None;
+      return;
+    }
+    // Without guidance the sample is pending or unsupported, not a failure.
+    if guidance.is_empty() {
+      return;
+    }
+
+    let failing_since = *self.failing_since.get_or_insert(now);
+    if self.answered && now.duration_since(failing_since) < INTERRUPTION_GRACE {
+      guidance.clear();
+    }
+  }
+}
+
 pub fn sample_motherboard_sensors() -> MotherboardSensorCollection {
-  crate::sensor_service::windows::motherboard()
-    .unwrap_or_else(motherboard_service_failure)
+  let mut sample = crate::sensor_service::windows::motherboard()
+    .unwrap_or_else(motherboard_service_failure);
+  lock_unpoisoned(&MOTHERBOARD_GUIDANCE).apply(
+    Instant::now(),
+    &sample.availability,
+    &mut sample.guidance_candidates,
+  );
+  sample
 }
 
 fn motherboard_service_failure(error: SampleError) -> MotherboardSensorCollection {
@@ -104,13 +167,31 @@ fn motherboard_guidance_candidates(
 /// exists, otherwise the hottest zone.
 #[cfg(feature = "full")]
 pub fn sample_temperatures() -> TemperatureSample {
-  use crate::infrastructure::providers::windows::thermal_zone;
+  use crate::providers::windows::thermal_zone;
 
   thermal_zone::init_thermal_zone_sampler();
   let sensor_temperatures = thermal_zone::read_thermal_zones_cached();
   let service = crate::sensor_service::windows::temperature()
     .unwrap_or_else(temperature_service_failure);
-  merge_service_and_acpi(service, sensor_temperatures)
+  gate_and_merge_temperatures(
+    &mut lock_unpoisoned(&TEMPERATURE_GUIDANCE),
+    Instant::now(),
+    service,
+    sensor_temperatures,
+  )
+}
+
+/// Gate the service sample before ACPI fills it, because an ACPI reading does
+/// not show that the PawnIO path has ever answered.
+#[cfg(any(feature = "full", test))]
+fn gate_and_merge_temperatures(
+  gate: &mut GuidanceGate,
+  now: Instant,
+  mut service: TemperatureSample,
+  acpi: Vec<SensorTemperature>,
+) -> TemperatureSample {
+  gate.apply(now, &service.availability, &mut service.guidance_candidates);
+  merge_service_and_acpi(service, acpi)
 }
 
 #[cfg(any(feature = "full", test))]
@@ -120,7 +201,7 @@ fn merge_service_and_acpi(
 ) -> TemperatureSample {
   if sample.cpu_temperature.is_none() {
     sample.cpu_temperature =
-      crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(&acpi);
+      crate::providers::acpi_thermal_zone::select_cpu_temperature(&acpi);
     if sample.cpu_temperature.is_some() {
       sample.availability = SensorAvailability::Available;
       sample.guidance_candidates.clear();
@@ -246,9 +327,7 @@ pub(crate) fn build_temperature_sample(
       let unsupported =
         matches!(&pawnio_error, CpuPackageTemperatureError::Unsupported(_));
       let cpu_temperature =
-        crate::infrastructure::providers::acpi_thermal_zone::select_cpu_temperature(
-          &sensor_temperatures,
-        );
+        crate::providers::acpi_thermal_zone::select_cpu_temperature(&sensor_temperatures);
       let availability = if cpu_temperature.is_none() {
         let reason = match &pawnio_error {
           CpuPackageTemperatureError::Unsupported(_) => format!(
@@ -314,13 +393,11 @@ mod tests {
   use super::*;
   use crate::models::CpuPackageThermalStatus;
 
-  use crate::infrastructure::providers::windows::pawn_io::client::{
-    ACCESS_ISABUS_MUTEX, MutexError,
-  };
-  use crate::infrastructure::providers::windows::pawn_io::cpu::temperature::{
+  use crate::models::{ConfigurationSequence, MotherboardSensorSample};
+  use crate::providers::windows::pawn_io::client::{ACCESS_ISABUS_MUTEX, MutexError};
+  use crate::providers::windows::pawn_io::cpu::temperature::{
     CpuTemperatureFailureCause, CpuTemperatureFallbackReason,
   };
-  use crate::models::{ConfigurationSequence, MotherboardSensorSample};
 
   /// The attempt classification before reasons existed, from the visible
   /// availability: answered exactly when it is available.
@@ -557,6 +634,113 @@ mod tests {
     assert!(fallback.guidance_candidates.is_empty());
   }
 
+  /// Feed one service result through the gate and report whether it still
+  /// offers guidance.
+  fn offers_guidance(
+    gate: &mut GuidanceGate,
+    now: Instant,
+    result: Result<MotherboardSensorCollection, SampleError>,
+  ) -> bool {
+    let mut sample = result.unwrap_or_else(motherboard_service_failure);
+    gate.apply(now, &sample.availability, &mut sample.guidance_candidates);
+    !sample.guidance_candidates.is_empty()
+  }
+
+  fn answered() -> Result<MotherboardSensorCollection, SampleError> {
+    Ok(motherboard_collection_from_readout(
+      MotherboardSensorReadout {
+        sample: Ok(MotherboardSensorSample::default()),
+        fan_support: SensorSupport::Supported,
+      },
+    ))
+  }
+
+  fn lost_isa_mutex() -> Result<MotherboardSensorCollection, SampleError> {
+    Ok(motherboard_collection_from_readout(
+      MotherboardSensorReadout {
+        sample: Err(MotherboardSensorError::from(MutexError::Timeout {
+          name: ACCESS_ISABUS_MUTEX,
+        })),
+        fan_support: SensorSupport::Supported,
+      },
+    ))
+  }
+
+  fn dropped_connection() -> Result<MotherboardSensorCollection, SampleError> {
+    Err(SampleError::Unavailable("The pipe is being closed".into()))
+  }
+
+  #[test]
+  fn a_brief_interruption_after_an_answer_offers_no_guidance() {
+    let start = Instant::now();
+    let second = Duration::from_secs(1);
+
+    for failure in [lost_isa_mutex, dropped_connection] {
+      let mut gate = GuidanceGate::new();
+      assert!(!offers_guidance(&mut gate, start, answered()));
+      assert!(!offers_guidance(&mut gate, start + second, failure()));
+      assert!(!offers_guidance(&mut gate, start + second * 2, answered()));
+      // The recovery restarts the grace period, so a later interruption is
+      // not added to the earlier one.
+      let later = start + INTERRUPTION_GRACE * 2;
+      assert!(!offers_guidance(&mut gate, later, failure()));
+    }
+  }
+
+  #[test]
+  fn a_failure_that_outlasts_the_grace_period_offers_guidance() {
+    let start = Instant::now();
+    let mut gate = GuidanceGate::new();
+    offers_guidance(&mut gate, start, answered());
+
+    assert!(!offers_guidance(&mut gate, start, dropped_connection()));
+    let last_held = start + INTERRUPTION_GRACE - Duration::from_millis(1);
+    // A pending sample in between is no answer and keeps the period running.
+    assert!(!offers_guidance(
+      &mut gate,
+      last_held,
+      Err(SampleError::Connecting)
+    ));
+    assert!(!offers_guidance(&mut gate, last_held, lost_isa_mutex()));
+    assert!(offers_guidance(
+      &mut gate,
+      start + INTERRUPTION_GRACE,
+      dropped_connection()
+    ));
+  }
+
+  #[test]
+  fn a_path_that_never_answered_offers_guidance_at_once() {
+    let start = Instant::now();
+    let mut gate = GuidanceGate::new();
+
+    assert!(!offers_guidance(
+      &mut gate,
+      start,
+      Err(SampleError::Connecting)
+    ));
+    assert!(offers_guidance(&mut gate, start, dropped_connection()));
+  }
+
+  #[test]
+  fn an_acpi_reading_is_not_an_answer_of_the_pawnio_path() {
+    let now = Instant::now();
+    let failed =
+      || temperature_service_failure(SampleError::Unavailable("not installed".into()));
+    let zone = vec![SensorTemperature {
+      name: "CPU".into(),
+      temperature: 45.0,
+    }];
+    let mut gate = GuidanceGate::new();
+
+    let filled = gate_and_merge_temperatures(&mut gate, now, failed(), zone);
+    assert_eq!(filled.availability, SensorAvailability::Available);
+    assert!(filled.guidance_candidates.is_empty());
+
+    let unfilled = gate_and_merge_temperatures(&mut gate, now, failed(), Vec::new());
+    assert_eq!(unfilled.guidance_candidates.len(), 1);
+  }
+
   #[test]
   fn power_draw_maps_only_cpu_watts() {
     assert_eq!(
@@ -699,9 +883,9 @@ mod tests {
   fn temperature_sample_prefers_pawnio_cpu_package() {
     let sample = build_temperature_sample(
       Ok(
-        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuPackageTemperature {
+        crate::providers::windows::pawn_io::cpu::temperature::CpuPackageTemperature {
           temperature_celsius: 61.25,
-          source: crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureSource::IntelDtsPackageMsr,
+          source: crate::providers::windows::pawn_io::cpu::temperature::CpuTemperatureSource::IntelDtsPackageMsr,
           thermal_status: Some(crate::models::CpuPackageThermalStatus {
             thermal_status: true,
             prochot_or_forcepr_asserted: false,
@@ -915,7 +1099,7 @@ mod tests {
   fn temperature_sample_suppresses_guidance_for_unsupported_cpu_path() {
     let sample = build_temperature_sample(
       Err(CpuPackageTemperatureError::Unsupported(
-        crate::infrastructure::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x0f),
+        crate::providers::windows::pawn_io::cpu::temperature::CpuTemperatureFallbackReason::AmdFamilyUnsupported(0x0f),
       )),
       Vec::new(),
     );

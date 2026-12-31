@@ -6,17 +6,17 @@ workflows:
     '.github/workflows/agent-guidance.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/auto-merge.yml':
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/auto-update-cargo.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'peter-evans/create-pull-request@v8.1.4'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/auto-update-licenses.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
@@ -25,17 +25,17 @@ workflows:
     '.github/workflows/auto-update-npm.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'actions/setup-node@v7.2.0'
         - 'peter-evans/create-pull-request@v8.1.4'
     '.github/workflows/auto-update-safe-chain.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'peter-evans/create-pull-request@v8.1.4'
     '.github/workflows/auto-update-tauri.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
         - 'actions/setup-node@v7.2.0'
         - 'peter-evans/create-pull-request@v8.1.4'
         - 'swatinem/rust-cache@v2.9.3'
@@ -58,8 +58,8 @@ workflows:
         - 'marocchino/sticky-pull-request-comment@v4.0.2'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'taiki-e/install-action@v2.91.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
+        - 'taiki-e/install-action@v2.91.6'
+        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.7'
@@ -76,13 +76,22 @@ workflows:
         - 'ilammy/msvc-dev-cmd@v1.13.0'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'taiki-e/install-action@v2.91.3'
+        - 'taiki-e/install-action@v2.91.6'
     '.github/workflows/osv-scan.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'google/osv-scanner-action@v2.7.1'
+        - 'google/osv-scanner-action@v2.8.1'
+    '.github/workflows/package.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'ilammy/msvc-dev-cmd@v1.13.0'
+        - 'mozilla-actions/sccache-action@v0.0.11'
+        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/perf-test.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -90,7 +99,7 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
+        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/pr-branch-name.yml': []
     '.github/workflows/pr-labeler.yml':
         - 'actions/labeler@v7.0.0'
@@ -98,15 +107,14 @@ workflows:
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-node@v7.2.0'
-        - 'swatinem/rust-cache@v2.9.3'
-        - 'tauri-apps/tauri-action@v1.0.0'
-    '.github/workflows/review-orchestrator.yml': []
-    '.github/workflows/scorecard.yml':
-        - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
-        - 'github/codeql-action@v4.39.7'
-        - 'ossf/scorecard-action@v2.6.0'
+    '.github/workflows/review-evaluation.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/review-orchestrator.yml': []
     '.github/workflows/winget.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -136,9 +144,9 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.4.0':
-        ref: 'v3.4.0'
-        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
+    'actions/create-github-app-token@v3.5.0':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'actions/download-artifact@v8.0.2':
@@ -191,9 +199,9 @@ dependencies:
         commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
-    'google/osv-scanner-action@v2.7.1':
-        ref: 'v2.7.1'
-        commit: 'sha1-32d3cd482bdadfb38b186c0ad1b031902d55d932'
+    'google/osv-scanner-action@v2.8.1':
+        ref: 'v2.8.1'
+        commit: 'sha1-b063649de1d90608953d3544d68935524358a428'
         owner_id: 1342004
         repo_id: 736073144
     'ilammy/msvc-dev-cmd@v1.13.0':
@@ -211,11 +219,6 @@ dependencies:
         commit: 'sha1-fc920bf0ec8de6ee65d409111f7ec508035751ba'
         owner_id: 127126567
         repo_id: 586802280
-    'ossf/scorecard-action@v2.6.0':
-        ref: 'v2.6.0'
-        commit: 'sha1-23f22cd43608bae7a1f1fa2603d7314dee9538a5'
-        owner_id: 67707773
-        repo_id: 421101922
     'peter-evans/create-pull-request@v8.1.4':
         ref: 'v8.1.4'
         commit: 'sha1-197560e40247a4a511e4a792e6dbcfbcabd37b03'
@@ -226,13 +229,13 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@v2.91.3':
-        ref: 'v2.91.3'
-        commit: 'sha1-501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c'
+    'taiki-e/install-action@v2.91.6':
+        ref: 'v2.91.6'
+        commit: 'sha1-cb21635faa06ceaf680d847699fdb2eecaf38b39'
         owner_id: 43724913
         repo_id: 442947557
-    'tauri-apps/tauri-action@v1.0.0':
-        ref: 'v1.0.0'
-        commit: 'sha1-1deb371b0cd8bd54025b384f1cd735e725c4060f'
+    'tauri-apps/tauri-action@v1.0.1':
+        ref: 'v1.0.1'
+        commit: 'sha1-2bdb93444bec41549fade7826d20ae1631b599eb'
         owner_id: 54536011
         repo_id: 277927923

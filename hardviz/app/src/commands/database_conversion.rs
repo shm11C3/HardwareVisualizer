@@ -16,21 +16,42 @@
 
 use tauri::command;
 
-use crate::models::database_conversion::DatabaseConversionState;
+use crate::models::database_conversion::{
+  DatabaseConversionSpace, DatabaseConversionState, SqliteRecoveryCopy,
+};
 
 #[command]
-#[specta::specta]
 pub async fn get_database_conversion_state(
   app: tauri::AppHandle,
 ) -> DatabaseConversionState {
   imp::get_database_conversion_state(app).await
 }
 
+/// The free space a conversion started now would need, by the same estimate its
+/// preflight enforces, so a user can see it before deciding to convert.
+#[command]
+pub async fn get_database_conversion_space(
+  app: tauri::AppHandle,
+) -> Result<DatabaseConversionSpace, String> {
+  imp::get_database_conversion_space(app).await
+}
+
+/// The SQLite recovery copy still on disk, or `null` when there is none.
+#[command]
+pub async fn get_sqlite_recovery_copy() -> Result<Option<SqliteRecoveryCopy>, String> {
+  imp::get_sqlite_recovery_copy().await
+}
+
+/// Permanently delete the SQLite recovery copy. Refuses unless the native database is selected and working.
+#[command]
+pub async fn remove_sqlite_recovery_copy(app: tauri::AppHandle) -> Result<(), String> {
+  imp::remove_sqlite_recovery_copy(app).await
+}
+
 /// Start a conversion attempt if one is not already running. Returns
 /// immediately; the frontend polls [`get_database_conversion_state`] for
 /// progress, the same state vocabulary a startup recovery reads.
 #[command]
-#[specta::specta]
 pub async fn start_database_conversion(app: tauri::AppHandle) -> Result<(), String> {
   imp::start_database_conversion(app).await
 }
@@ -40,7 +61,6 @@ pub async fn start_database_conversion(app: tauri::AppHandle) -> Result<(), Stri
 /// Move it to a retained backup and start conversion only when those checks
 /// pass; otherwise leave the database files in place.
 #[command]
-#[specta::specta]
 pub async fn rebuild_native_database_from_sqlite(
   app: tauri::AppHandle,
 ) -> Result<(), String> {
@@ -51,7 +71,6 @@ pub async fn rebuild_native_database_from_sqlite(
 /// A no-op (not an error) if nothing is running: cancellation racing
 /// completion is expected, not exceptional.
 #[command]
-#[specta::specta]
 pub async fn cancel_database_conversion(app: tauri::AppHandle) -> Result<(), String> {
   imp::cancel_database_conversion(app).await
 }
@@ -64,18 +83,24 @@ mod imp {
     AttemptClaim, ClaimedStart, ConversionCancellation, ConversionError,
     ConversionOutcome, ConversionRuntime, ConversionTarget, ProducerResumers,
     SelectionHandoff, await_conversion_task, build_producer_resumers, run_conversion,
+    stale_conversion_work_bytes,
   };
   use crate::app::native_lifecycle::{
     ConversionProgress, DatabaseLifecycleState, LifecycleIssue, NativeLifecycleOwner,
   };
-  use crate::infrastructure::database::{native_paths, native_schema};
-  use crate::models::database_conversion::DatabaseConversionState;
+  use crate::app::native_maintenance;
+  use crate::database::native_paths;
+  use crate::models::database_conversion::{
+    DatabaseConversionSpace, DatabaseConversionState, SqliteRecoveryCopy,
+  };
   use crate::workers::WorkersState;
   use crate::{log_error, log_info};
   use hardviz_persistence::database::candidate_database::verify_source_schema;
   use hardviz_persistence::database::native_database::{
-    NativeDatabaseError, archive_unselected_native_for_rebuild, plan_conversion_space,
+    ConversionSpacePlan, NativeDatabaseError, archive_unselected_native_for_rebuild,
+    plan_conversion_space,
   };
+  use hardviz_persistence::database::native_schema;
 
   pub(super) async fn get_database_conversion_state(
     app: tauri::AppHandle,
@@ -84,6 +109,136 @@ mod imp {
       app.state::<NativeLifecycleOwner>().state(),
       app.state::<ConversionRuntime>().unverified_sqlite_source(),
     )
+  }
+
+  pub(super) async fn get_database_conversion_space(
+    app: tauri::AppHandle,
+  ) -> Result<DatabaseConversionSpace, String> {
+    let state = app.state::<NativeLifecycleOwner>().state();
+    tauri::async_runtime::spawn_blocking(move || {
+      let workspace = native_paths::database_directory();
+      let paths = native_paths::authority_paths();
+      let plan = plan_conversion_space(
+        &paths.source_database,
+        &workspace,
+        None,
+        finalized_already_exists(&state, &paths.native_database),
+      );
+      conversion_space(plan, stale_conversion_work_bytes(&workspace))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+  }
+
+  /// Whether a conversion started from `state` resumes from the finalized
+  /// native file instead of writing another one.
+  ///
+  /// An attempt that stopped before selection keeps no record of that file in
+  /// `state`, so the disk answers. Only the file's presence is read: opening
+  /// the database here could collide with a retry that is starting.
+  fn finalized_already_exists(
+    state: &DatabaseLifecycleState,
+    native_database: &std::path::Path,
+  ) -> bool {
+    match state {
+      DatabaseLifecycleState::ConversionRecoverable { resumable } => *resumable,
+      DatabaseLifecycleState::ActionRequired(
+        LifecycleIssue::ConversionFailed { .. }
+        | LifecycleIssue::ConversionCancelled { .. },
+      ) => native_database.is_file(),
+      _ => false,
+    }
+  }
+
+  /// Too little space is an answer here, not a failure. `reclaimable_bytes` is
+  /// what a conversion deletes before it checks for space itself.
+  fn conversion_space(
+    plan: Result<ConversionSpacePlan, NativeDatabaseError>,
+    reclaimable_bytes: u64,
+  ) -> Result<DatabaseConversionSpace, String> {
+    match plan {
+      Ok(ConversionSpacePlan {
+        required_bytes,
+        available_bytes,
+        ..
+      })
+      | Err(NativeDatabaseError::InsufficientWorkspace {
+        required_bytes,
+        available_bytes,
+        ..
+      }) => Ok(DatabaseConversionSpace {
+        required_bytes,
+        available_bytes: available_bytes.saturating_add(reclaimable_bytes),
+      }),
+      Err(error) => Err(error.to_string()),
+    }
+  }
+
+  pub(super) async fn get_sqlite_recovery_copy()
+  -> Result<Option<SqliteRecoveryCopy>, String> {
+    let source = native_paths::authority_paths().source_database;
+    let copy = tauri::async_runtime::spawn_blocking(move || {
+      native_maintenance::inspect_retired_copy(&source)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    Ok(copy.map(|copy| {
+      SqliteRecoveryCopy {
+        size_bytes: copy.size_bytes,
+        last_modified_ms: copy
+          .last_modified
+          .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+          .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok()),
+      }
+    }))
+  }
+
+  pub(super) async fn remove_sqlite_recovery_copy(
+    app: tauri::AppHandle,
+  ) -> Result<(), String> {
+    let state = app.state::<NativeLifecycleOwner>().state();
+    let source = native_paths::authority_paths().source_database;
+    // The checkpoint goes through the live database, so it fails when the
+    // history the copy backs up cannot actually be reached.
+    remove_recovery_copy_when_native_works(
+      &state,
+      hardviz_persistence::database::dispatch::checkpoint(),
+      source,
+    )
+    .await
+    .inspect_err(|error| {
+      log_error!(
+        "the SQLite recovery copy was not removed",
+        "commands::database_conversion::remove_sqlite_recovery_copy",
+        Some(error.clone())
+      );
+    })?;
+    log_info!(
+      "removed the SQLite recovery copy at the user's request",
+      "commands::database_conversion::remove_sqlite_recovery_copy",
+      None::<&str>
+    );
+    Ok(())
+  }
+
+  async fn remove_recovery_copy_when_native_works<E: std::fmt::Display>(
+    state: &DatabaseLifecycleState,
+    native_check: impl Future<Output = Result<(), E>>,
+    source: std::path::PathBuf,
+  ) -> Result<(), String> {
+    if !matches!(state, DatabaseLifecycleState::NativeAuthoritative) {
+      return Err("the native database is not selected".to_owned());
+    }
+    native_check
+      .await
+      .map_err(|error| format!("the native database could not be used: {error}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+      native_maintenance::remove_retired_copy(&source)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
   }
 
   pub(super) async fn start_database_conversion(
@@ -268,7 +423,7 @@ mod imp {
           .map_err(|error| error.to_string())?;
         verify_source_schema(
           &paths.source_database,
-          crate::infrastructure::database::migration::get_migrations(),
+          crate::database::migration::get_migrations(),
         )
         .await
         .map_err(|error| format!("SQLite source schema preflight failed: {error}"))
@@ -457,6 +612,82 @@ mod imp {
   mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn the_recovery_copy_goes_only_when_the_native_database_works() {
+      let directory = tempfile::tempdir().unwrap();
+      let source = directory.path().join("hv-database.db");
+      let retired = directory.path().join("hv-database.db.retired");
+      std::fs::write(&retired, b"history").unwrap();
+      let native = DatabaseLifecycleState::NativeAuthoritative;
+      let works = || std::future::ready(Ok::<(), String>(()));
+
+      for (state, check) in [
+        (&DatabaseLifecycleState::SqliteAuthoritative, Ok(())),
+        (&native, Err("cannot be opened".to_owned())),
+      ] {
+        assert!(
+          remove_recovery_copy_when_native_works(
+            state,
+            std::future::ready(check),
+            source.clone(),
+          )
+          .await
+          .is_err()
+        );
+        assert!(retired.is_file());
+      }
+
+      remove_recovery_copy_when_native_works(&native, works(), source)
+        .await
+        .unwrap();
+      assert!(!retired.exists());
+    }
+
+    #[test]
+    fn a_volume_too_full_to_convert_still_reports_both_numbers() {
+      assert_eq!(
+        conversion_space(
+          Err(NativeDatabaseError::InsufficientWorkspace {
+            path: std::path::PathBuf::new(),
+            required_bytes: 3_000,
+            available_bytes: 1_000,
+          }),
+          500,
+        ),
+        Ok(DatabaseConversionSpace {
+          required_bytes: 3_000,
+          available_bytes: 1_500,
+        })
+      );
+    }
+
+    #[test]
+    fn a_stopped_attempt_counts_the_finalized_file_it_left() {
+      let directory = tempfile::tempdir().unwrap();
+      let native = directory.path().join("native.duckdb");
+      let stopped = [
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionCancelled {
+          step: ConversionProgress::Reconciling,
+        }),
+        DatabaseLifecycleState::ActionRequired(LifecycleIssue::ConversionFailed {
+          step: ConversionProgress::Reconciling,
+          message: "stopped".to_owned(),
+        }),
+      ];
+
+      for state in &stopped {
+        assert!(!finalized_already_exists(state, &native));
+      }
+      std::fs::write(&native, b"finalized").unwrap();
+      for state in &stopped {
+        assert!(finalized_already_exists(state, &native));
+      }
+      assert!(!finalized_already_exists(
+        &DatabaseLifecycleState::SqliteAuthoritative,
+        &native
+      ));
+    }
+
     #[test]
     fn restart_after_retry_only_when_a_startup_blocking_issue_recovers() {
       use hardviz_persistence::database::native_database::AuthorityInconsistency;
@@ -517,12 +748,31 @@ mod imp {
 
 #[cfg(not(feature = "duckdb-archive"))]
 mod imp {
-  use crate::models::database_conversion::DatabaseConversionState;
+  use crate::models::database_conversion::{
+    DatabaseConversionSpace, DatabaseConversionState, SqliteRecoveryCopy,
+  };
 
   pub(super) async fn get_database_conversion_state(
     _app: tauri::AppHandle,
   ) -> DatabaseConversionState {
     DatabaseConversionState::NotSupported
+  }
+
+  pub(super) async fn get_database_conversion_space(
+    _app: tauri::AppHandle,
+  ) -> Result<DatabaseConversionSpace, String> {
+    Err("this build does not include the native database conversion feature".to_string())
+  }
+
+  pub(super) async fn get_sqlite_recovery_copy()
+  -> Result<Option<SqliteRecoveryCopy>, String> {
+    Ok(None)
+  }
+
+  pub(super) async fn remove_sqlite_recovery_copy(
+    _app: tauri::AppHandle,
+  ) -> Result<(), String> {
+    Err("this build does not include the native database conversion feature".to_string())
   }
 
   pub(super) async fn start_database_conversion(

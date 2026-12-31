@@ -25,6 +25,15 @@ pub enum ConversionStep {
   ResumingProducers,
 }
 
+/// The SQLite database kept after a conversion, as history from before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteRecoveryCopy {
+  pub size_bytes: u64,
+  /// Unix milliseconds of the last write to it, or `null` when unknown.
+  pub last_modified_ms: Option<u64>,
+}
+
 #[cfg(feature = "duckdb-archive")]
 impl From<crate::app::native_lifecycle::ConversionProgress> for ConversionStep {
   fn from(value: crate::app::native_lifecycle::ConversionProgress) -> Self {
@@ -68,6 +77,14 @@ pub enum DatabaseConversionState {
   /// normal flows, diagnostics stay reachable for the cases that need
   /// them).
   ActionRequired { reason: String, diagnostic: String },
+}
+
+/// The free disk space a conversion needs and what the database volume has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseConversionSpace {
+  pub required_bytes: u64,
+  pub available_bytes: u64,
 }
 
 #[cfg(feature = "duckdb-archive")]

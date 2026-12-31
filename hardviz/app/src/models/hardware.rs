@@ -25,6 +25,7 @@ pub enum DimmTemperature {
   Unavailable,
   Available {
     locator: String,
+    #[specta(type = super::FiniteNumber)]
     temperature: f32,
     temperature_unit: crate::enums::settings::TemperatureUnit,
   },
@@ -79,6 +80,7 @@ pub struct HardwareMonitorUpdate {
   pub cpu_usage: f32,
   pub memory_usage: f32,
   pub gpus: Vec<GpuMonitorData>,
+  #[specta(type = Vec<super::FiniteNumber>)]
   pub processors_usage: Vec<f32>,
   pub cpu_power_watts: Option<f32>,
   pub gpu_power_watts: Option<f32>,

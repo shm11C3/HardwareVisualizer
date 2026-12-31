@@ -4,7 +4,7 @@ inputs:
   node-version:
     description: "Node.js version to install"
     required: false
-    default: "24"
+    default: "26"
   install-deps:
     description: "Whether to install dependencies"
     required: false
@@ -44,7 +44,14 @@ runs:
       if: inputs.setup-safe-chain == 'true'
       uses: $/.github/actions/setup-safe-chain
 
+    # safe-chain wraps npm with npm.cmd on Windows, which bash does not resolve.
+    # The check and the install share pwsh so that the check covers the install.
+    - name: Verify that safe-chain wraps npm
+      if: inputs.setup-safe-chain == 'true' && inputs.install-deps == 'true'
+      run: npm safe-chain-verify
+      shell: pwsh
+
     - name: Install dependencies
       if: inputs.install-deps == 'true'
       run: npm ci
-      shell: bash
+      shell: pwsh

@@ -9,11 +9,15 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/lib/i18n";
-import { buildWorkloadPeriods } from "@/e2e/fixtures/archive";
+import {
+  buildProcessIcons,
+  buildWorkloadPeriods,
+} from "@/e2e/fixtures/archive";
 import { WorkloadInsight } from "./WorkloadInsight";
 
 const mocks = vi.hoisted(() => ({
   getWorkloadPeriods: vi.fn(),
+  getProcessIcons: vi.fn(),
   getDataArchiveSeries: vi.fn(),
   getGpuArchiveSeries: vi.fn(),
   setStore: vi.fn(),
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/rspc/bindings", () => ({
   commands: {
     getWorkloadPeriods: mocks.getWorkloadPeriods,
+    getProcessIcons: mocks.getProcessIcons,
     getDataArchiveSeries: mocks.getDataArchiveSeries,
     getGpuArchiveSeries: mocks.getGpuArchiveSeries,
   },
@@ -98,6 +103,11 @@ const compareApps = () =>
 describe("WorkloadInsight", () => {
   beforeEach(() => {
     mocks.getWorkloadPeriods.mockReset();
+    mocks.getProcessIcons.mockReset();
+    mocks.getProcessIcons.mockImplementation(async (names: string[]) => ({
+      status: "ok",
+      data: buildProcessIcons(names),
+    }));
     mocks.setStore.mockReset();
     mocks.getDataArchiveSeries.mockReset();
     mocks.getDataArchiveSeries.mockResolvedValue({ status: "ok", data: [] });
@@ -126,17 +136,88 @@ describe("WorkloadInsight", () => {
     ).toHaveLength(2);
   });
 
+  it("shows each application's icon, or a generic one when none is recorded", async () => {
+    await renderReady();
+
+    const [encoder, game] = screen.getAllByTestId("activity-card");
+    expect(
+      (await within(game).findByTestId("process-icon")).getAttribute("src"),
+    ).toBe(buildProcessIcons(["fixture-game"])["fixture-game"]);
+    expect(within(encoder).getByTestId("process-icon-generic")).toBeDefined();
+    // Every name is asked for once, however many periods it has.
+    expect(mocks.getProcessIcons).toHaveBeenCalledTimes(1);
+    expect(new Set(mocks.getProcessIcons.mock.calls[0][0]).size).toBe(
+      mocks.getProcessIcons.mock.calls[0][0].length,
+    );
+
+    compareApps();
+    const rows = screen.getAllByTestId("workload-application-row");
+    expect(within(rows[3]).getByTestId("process-icon")).toBeDefined();
+  });
+
+  it("gives a name shared with an Object member the generic icon", async () => {
+    const workload = buildWorkloadPeriods(END_AT);
+    if (workload.kind !== "available") {
+      throw new Error("the fixture has periods");
+    }
+    mocks.getWorkloadPeriods.mockResolvedValue({
+      status: "ok",
+      data: {
+        ...workload,
+        periods: workload.periods.map((period) => ({
+          ...period,
+          process_name: "constructor",
+        })),
+      },
+    });
+    render(<WorkloadInsight onOpenInSnapshot={vi.fn()} />);
+
+    const [card] = await screen.findAllByTestId("activity-card");
+    expect(within(card).getByTestId("process-icon-generic")).toBeDefined();
+  });
+
+  it("keeps the history when the icons cannot be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.getProcessIcons.mockResolvedValue({ status: "error", error: "no" });
+    await renderReady();
+
+    await waitFor(() => expect(logged).toHaveBeenCalled());
+    expect(screen.getAllByTestId("activity-card")).toHaveLength(2);
+    expect(screen.queryByTestId("process-icon")).toBeNull();
+    logged.mockRestore();
+  });
+
   it("shows the GPU usage that lists an app whose CPU usage is low", async () => {
     await renderReady();
 
     // The encoder's CPU usage stays under the rule; its GPU usage does not.
     const [encoder] = screen.getAllByTestId("activity-card");
-    expect(encoder.textContent).toContain("Avg 12.0 % / Max 22.0 %");
+    expect(encoder.textContent).toContain("Avg 3.1 % / Max 4.8 %");
     expect(encoder.textContent).toContain("Avg 24.0 % / Max 31.0 %");
     expect(encoder.textContent).toContain("Mainly GPU");
+    expect(encoder.textContent).not.toContain("CPU threads on average");
     expect(
-      screen.getByText(/at least 25% of the CPU or 20% of the GPU/),
+      screen.getByText(
+        /about one CPU thread \(5\.6% of this PC's CPU\) or 20% of the GPU/,
+      ),
     ).toBeTruthy();
+    expect(
+      screen.getByText(/at least 25% of the CPU or 50% of the GPU, 1 minute/),
+    ).toBeTruthy();
+  });
+
+  it("explains a low CPU percentage as the threads it amounts to", async () => {
+    await renderReady();
+
+    fireEvent.click(screen.getByRole("button", { name: /javaw\.exe/ }));
+
+    const card = screen
+      .getAllByTestId("activity-card")
+      .find((candidate) => candidate.textContent?.includes("javaw.exe"));
+    expect(card?.textContent).toContain("Avg 6.4 % / Max 8.1 %");
+    expect(card?.textContent).toContain(
+      "Equal to about 1.0 CPU threads on average",
+    );
   });
 
   it("reads a day's load only once the day is open", async () => {

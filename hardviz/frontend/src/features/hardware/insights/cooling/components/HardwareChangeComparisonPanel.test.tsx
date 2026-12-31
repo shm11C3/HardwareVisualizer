@@ -8,13 +8,13 @@ import {
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  HardwareChange,
-  HardwareChangeAmbientReading,
-  HardwareChangeBandComparison,
-  HardwareChangeComparison,
-  HardwareChangeComparisons,
-  HardwareChangeComparisonWindow,
-  HardwareChanges,
+  HardwareChange_Serialize as HardwareChange,
+  HardwareChangeAmbientReading_Serialize as HardwareChangeAmbientReading,
+  HardwareChangeBandComparison_Serialize as HardwareChangeBandComparison,
+  HardwareChangeComparison_Serialize as HardwareChangeComparison,
+  HardwareChangeComparisons_Serialize as HardwareChangeComparisons,
+  HardwareChangeComparisonWindow_Serialize as HardwareChangeComparisonWindow,
+  HardwareChanges_Serialize as HardwareChanges,
 } from "@/rspc/bindings";
 import { HardwareChangeComparisonPanel } from "./HardwareChangeComparisonPanel";
 

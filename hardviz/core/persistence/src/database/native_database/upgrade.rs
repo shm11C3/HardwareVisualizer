@@ -3,7 +3,7 @@
 //!
 //! A selected database is the authority, so it cannot be rebuilt from SQLite
 //! the way an unselected one can; a new native-only table has to be added to
-//! it in place. The App supplies the ordered steps
+//! it in place. [`crate::database::native_schema`] defines the ordered steps
 //! ([`NativeSchemaDefinition::upgrades`]); this module runs the ones a
 //! database still needs.
 //!
@@ -66,8 +66,8 @@ use super::schema::{
 use super::selection::{
   AuthorityFacts, AuthorityMarker, AuthorityPaths, AuthorityRecovery, AuthorityState,
   MARKER_VERSION, NativeMetadataFacts, NativeState, file_name_of, inspect_authority,
-  observe_authority_under, read_metadata_row, selection_spill, sync_file,
-  write_marker_atomically,
+  observe_authority, observe_authority_under, read_metadata_row, selection_spill,
+  sync_file, write_marker_atomically,
 };
 
 /// What [`upgrade_selected_native_database`] did.
@@ -122,12 +122,42 @@ pub fn upgrade_selected_native_database(
   upgrade_selected_native_database_and_observe(paths, schema).0
 }
 
+/// [`upgrade_selected_native_database`] that calls `before` when there is an
+/// upgrade to do, with the database still as it was and the claim held.
+pub(super) fn upgrade_selected_native_database_after(
+  paths: &AuthorityPaths,
+  schema: NativeSchemaDefinition,
+  before: impl FnOnce(&OpenClaim),
+) -> Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError> {
+  upgrade(paths, schema, before).0
+}
+
+/// Whether the history is still at an older version, for after an upgrade that
+/// failed: it can also fail once its commit is done. `false` when it cannot be told.
+pub(super) fn needs_upgrade(
+  paths: &AuthorityPaths,
+  schema: &NativeSchemaDefinition,
+) -> bool {
+  plan_upgrade(&observe_authority(paths, schema.version), schema).is_some()
+}
+
 /// [`upgrade_selected_native_database`] paired with the [`AuthorityFacts`]
 /// already observed when no upgrade was needed, so startup does not open the
 /// native database a second time just to inspect the same metadata.
 pub fn upgrade_selected_native_database_and_observe(
   paths: &AuthorityPaths,
   schema: NativeSchemaDefinition,
+) -> (
+  Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError>,
+  Option<AuthorityFacts>,
+) {
+  upgrade(paths, schema, |_| {})
+}
+
+fn upgrade(
+  paths: &AuthorityPaths,
+  schema: NativeSchemaDefinition,
+  before: impl FnOnce(&OpenClaim),
 ) -> (
   Result<NativeSchemaUpgradeOutcome, NativeSchemaUpgradeError>,
   Option<AuthorityFacts>,
@@ -146,6 +176,7 @@ pub fn upgrade_selected_native_database_and_observe(
   let Some(plan) = plan_upgrade(&facts, &schema) else {
     return (Ok(NativeSchemaUpgradeOutcome::NotNeeded), Some(facts));
   };
+  before(&claim);
   match run_upgrade(&claim, paths, &schema, &plan) {
     Ok(()) => (
       Ok(NativeSchemaUpgradeOutcome::Upgraded {
@@ -307,7 +338,7 @@ fn require_metadata_unchanged(
 }
 
 /// Everything inside the upgrade transaction.
-fn apply_upgrade(
+pub(super) fn apply_upgrade(
   connection: &Connection,
   schema: &NativeSchemaDefinition,
   steps: &[NativeSchemaUpgrade],

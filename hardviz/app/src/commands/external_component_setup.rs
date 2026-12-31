@@ -12,7 +12,6 @@ use crate::services::external_component_setup_service;
 /// Components that HardwareVisualizer can set up on the user's request, in
 /// display order.
 #[command]
-#[specta::specta]
 pub fn get_external_component_setup_components() -> Vec<ExternalComponent> {
   hardviz_core::external_component_setup::components_with_setup()
     .into_iter()
@@ -21,7 +20,6 @@ pub fn get_external_component_setup_components() -> Vec<ExternalComponent> {
 }
 
 #[command]
-#[specta::specta]
 pub async fn get_external_component_setup_status(
   component: ExternalComponent,
 ) -> Result<ExternalComponentSetupStatus, String> {
@@ -38,7 +36,6 @@ pub async fn get_external_component_setup_status(
 /// A successful run also defers the component's External Component Guidance
 /// for the session (see `external_component_setup_service::run`).
 #[command]
-#[specta::specta]
 pub async fn run_external_component_setup(
   component: ExternalComponent,
   guidance_state: tauri::State<'_, Arc<ExternalComponentGuidanceState>>,

@@ -1,14 +1,12 @@
 #![cfg(feature = "duckdb-archive")]
-//! Workload Periods (#3162) read from a native database built from App's own
-//! schema and written by the production archive writers.
+//! Workload Periods (#3162) read from a native database built from the
+//! production schema and written by the production archive writers.
 //!
 //! The joining rules themselves are unit-tested beside
 //! `hardviz_persistence::workload_period`; this proves the reads: per-name
 //! summing across processes, the coverage-weighted GPU minute, the start of
 //! GPU recording, the minutes GPU collection did not cover (#3169), and the machine-wide readings selected by each period's own
 //! stored stamps.
-
-mod native_support;
 
 use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{
@@ -19,13 +17,15 @@ use hardviz_persistence::database::native_database::{
   NativeDatabaseOptions, create_empty_native_database, data_archive, gpu_archive,
   process_gpu_stats, process_stats, workload_period,
 };
+use hardviz_persistence::database::native_schema;
 use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriods};
-use native_support::app_native_schema;
 
 /// A stamp with a fractional second, as the archive's ticks carry.
 const BASE: &str = "2026-12-01T20:00:00.250Z";
 const RANGE_START: &str = "2026-12-01T19:00:00.000Z";
 const RANGE_END: &str = "2026-12-01T22:00:00.000Z";
+/// One busy thread is 6.25 % of this CPU.
+const LOGICAL_PROCESSORS: usize = 16;
 
 fn minute(offset: i64) -> DateTime<Utc> {
   BASE.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(offset)
@@ -98,12 +98,12 @@ async fn open_database(directory: &std::path::Path) -> NativeDatabase {
     native_database: directory.join("hv-database.duckdb"),
     marker: directory.join(AUTHORITY_MARKER_FILE_NAME),
   };
-  create_empty_native_database(paths.clone(), app_native_schema::get_native_schema())
+  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
     .await
     .unwrap();
   NativeDatabase::open(
     &paths.native_database,
-    NativeDatabaseOptions::new(app_native_schema::NATIVE_SCHEMA_VERSION),
+    NativeDatabaseOptions::new(native_schema::NATIVE_SCHEMA_VERSION),
   )
   .await
   .unwrap()
@@ -147,6 +147,7 @@ async fn select(database: &NativeDatabase) -> WorkloadPeriods {
     NativeCancellation::new(),
     RANGE_START.to_owned(),
     RANGE_END.to_owned(),
+    LOGICAL_PROCESSORS,
   )
   .await
   .unwrap()
@@ -191,7 +192,7 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   // A parallel compile: no single rustc passes the CPU threshold, their sum
   // does. It pauses at minute 23, a quiet minute inside the period.
   for offset in 20..27 {
-    let cpu_usage = if offset == 23 { 2.0 } else { 15.0 };
+    let cpu_usage = if offset == 23 { 2.0 } else { 4.0 };
     write_minute(
       &database,
       offset,
@@ -257,8 +258,8 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   assert_eq!(
     compile.process_cpu_usage,
     MetricSummary {
-      avg: Some(30.0),
-      max: Some(30.0),
+      avg: Some(8.0),
+      max: Some(8.0),
       recorded_minutes: 6,
     }
   );
@@ -267,6 +268,30 @@ async fn periods_are_detected_per_name_with_their_machine_wide_readings() {
   // rather than a figure of zero.
   assert!(compile.gpu_usage_recorded);
   assert_eq!(compile.process_gpu_usage, MetricSummary::default());
+  database.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_benchmark_that_ends_within_a_minute_is_a_period() {
+  let directory = tempfile::tempdir().unwrap();
+  let database = open_database(directory.path()).await;
+  write_minute(
+    &database,
+    0,
+    vec![process(100, "benchmark", 60.0), process(7, "updater", 12.0)],
+    Vec::new(),
+    60.0,
+  )
+  .await;
+
+  let periods = select(&database).await;
+
+  // The updater's one minute is high load but not heavy.
+  assert_eq!(periods.periods.len(), 1);
+  let benchmark = &periods.periods[0];
+  assert_eq!(benchmark.process_name, "benchmark");
+  assert_eq!((benchmark.start, benchmark.end), (minute(-1), minute(0)));
+  assert_eq!(benchmark.system.cpu_temperature.recorded_minutes, 1);
   database.close().await.unwrap();
 }
 

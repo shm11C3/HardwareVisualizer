@@ -27,6 +27,7 @@ import { cpuTempAtom } from "@/features/hardware/store/sensors";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
 import { useWindowSize } from "@/hooks/window/useWindowSize";
 import { cn } from "@/lib/utils";
+import type { GpuClockLimitReason } from "@/rspc/bindings";
 import { GpuAdapterSelector } from "./GpuAdapterSelector";
 import { Sparkline } from "./Sparkline";
 
@@ -49,6 +50,17 @@ export const formatTemperature = (
 };
 
 type Substat = { key: string; text: string };
+
+/**
+ * The limit reasons worth a line. The driver also reports reasons that say
+ * nothing about a problem: a GeForce RTX 5080 reports a reliability limit
+ * continuously while nearly idle, far below its maximum clock.
+ */
+const SHOWN_CLOCK_LIMIT_REASONS = [
+  "powerLimit",
+  "thermal",
+  "hardwareSlowdown",
+] as const satisfies readonly GpuClockLimitReason[];
 
 /**
  * A metric's card icon. Memoized because the instruments re-render with every
@@ -254,27 +266,19 @@ export const InstrumentStrip = ({ className }: { className?: string }) => {
         text: t("pages.performance.substats.gpuClockUnsupported"),
       });
     }
-    if (gpuClockLimits?.support === "supported") {
+    const clockLimitReasons = SHOWN_CLOCK_LIMIT_REASONS.filter((reason) =>
+      gpuClockLimits?.reasons.includes(reason),
+    );
+    if (clockLimitReasons.length > 0) {
       substats.push({
         key: "clockLimit",
-        text:
-          gpuClockLimits.reasons.length > 0
-            ? t("pages.performance.substats.gpuClockLimit", {
-                reasons: gpuClockLimits.reasons
-                  .map((reason) =>
-                    t(
-                      `pages.performance.substats.gpuClockLimitReasons.${reason}`,
-                    ),
-                  )
-                  .join(", "),
-              })
-            : t("pages.performance.substats.gpuClockLimitNone"),
-      });
-    }
-    if (gpuClockLimits?.support === "unsupported") {
-      substats.push({
-        key: "clockLimitUnsupported",
-        text: t("pages.performance.substats.gpuClockLimitUnsupported"),
+        text: t("pages.performance.substats.gpuClockLimit", {
+          reasons: clockLimitReasons
+            .map((reason) =>
+              t(`pages.performance.substats.gpuClockLimitReasons.${reason}`),
+            )
+            .join(", "),
+        }),
       });
     }
     // Both readings are the effective adapter's own, and null when there is

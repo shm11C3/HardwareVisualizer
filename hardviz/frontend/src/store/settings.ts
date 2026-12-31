@@ -1,6 +1,6 @@
 import { atom, type Store } from "jotai";
 import { defaultColorRGB } from "@/consts/chart";
-import type { ClientSettings } from "@/rspc/bindings";
+import type { ClientSettings_Serialize as ClientSettings } from "@/rspc/bindings";
 
 export const settingsAtom = atom<ClientSettings>({
   version: "0.0.0",
@@ -43,6 +43,7 @@ export const settingsAtom = atom<ClientSettings>({
   },
   environmentalSensors: {
     switchbotMeterEnabled: false,
+    switchbotMeterDevice: null,
   },
   burnInShift: false,
   burnInShiftPreset: "aggressive",

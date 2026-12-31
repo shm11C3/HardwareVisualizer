@@ -1,0 +1,13 @@
+{
+  "updateTo": "{{version}} に更新",
+  "updateTitle": "新しいバージョンがあります",
+  "newVersion": "新しいバージョン：{{version}}",
+  "currentVersion": "現在のバージョン：{{version}}",
+  "updateLater": "あとで",
+  "updateNow": "更新する",
+  "releaseNotes": "リリースノート",
+  "updateRestarts": "更新が終わると、アプリは自動で再起動します。",
+  "downloadingUpdate": "アップデートをダウンロード中…",
+  "installingUpdate": "アップデートをインストール中…",
+  "updateFailed": "アップデートに失敗しました：{{message}}"
+}

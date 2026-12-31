@@ -1,352 +1,175 @@
 name: "Publish"
 
+# A tag builds, signs and checks the packages of 2.x and puts them in a draft
+# release, which a person publishes. Started by hand it does the same without a
+# release and keeps the files as an artifact. 1.x is released from its own branch.
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to build the files for, such as v2.0.0-alpha.1. It does not have to exist, and no release is made."
+        type: string
+        required: true
+      sign:
+        description: "Sign the files, which uses the signing accounts"
+        type: boolean
+        default: false
 
-permissions: read-all
+permissions:
+  contents: read
 
 concurrency:
-  group: publish-${{ github.ref_name }}
+  group: publish-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # The last 1.x release (ADR 0025), which is the only update older versions get.
+  # They ask the newest release for latest.json, so each stable 2.x release carries
+  # the one of this tag.
+  BRIDGE_TAG: v1.15.0
+
 jobs:
-  prepare-release:
-    permissions:
-      contents: write
+  version:
     runs-on: ubuntu-slim
     outputs:
-      release-id: ${{ steps.release.outputs.release_id }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Create or find draft release
-        id: release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
+      - name: Refuse to sign what is not on main
+        if: inputs.sign && github.ref != 'refs/heads/main'
         run: |
-          set -euo pipefail
+          echo "Only main is signed by hand. Start it there, or without sign." >&2
+          exit 1
 
-          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
-            echo "This workflow must be run on a tag ref." >&2
-            exit 1
-          fi
-
-          release_tag="${GITHUB_REF_NAME}"
-          is_prerelease=false
-          if [[ "$release_tag" == *-* ]]; then
-            is_prerelease=true
-          fi
-
-          echo "Looking for release with tag ${release_tag}..."
-          release_id="$(
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
-              --jq ".[] | select(.tag_name == \"${release_tag}\") | .id" \
-              | head -n 1
-          )"
-
-          if [ -z "$release_id" ]; then
-            echo "No release found. Creating draft release ${release_tag}..."
-            release_id="$(
-              gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
-                -f tag_name="$release_tag" \
-                -f name="$release_tag" \
-                -F draft=true \
-                -F prerelease="$is_prerelease" \
-                -F generate_release_notes=true \
-                --jq ".id"
-            )"
-          else
-            echo "Using existing release ${release_id}."
-          fi
-
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
-
-  publish-tauri:
-    needs: prepare-release
-    permissions:
-      contents: write
-    env:
-      # Toggle Windows code signing via the repository variable of the same name
-      # (Settings → Secrets and variables → Actions → Variables). Defaults to off.
-      ENABLE_WINDOWS_SIGNING: ${{ vars.ENABLE_WINDOWS_SIGNING || 'false' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: "windows-latest"
-            args: ""
-            os-name: "windows"
-          - platform: "ubuntu-22.04"
-            args: ""
-            os-name: "linux"
-          - platform: "macos-latest"
-            args: "--target aarch64-apple-darwin --skip-stapling"
-            os-name: "macos-aarch64"
-            rust-targets: "aarch64-apple-darwin x86_64-apple-darwin"
-          - platform: "macos-latest"
-            args: "--target x86_64-apple-darwin --skip-stapling"
-            os-name: "macos-x64"
-            rust-targets: "aarch64-apple-darwin x86_64-apple-darwin"
-
-    runs-on: ${{ matrix.platform }}
-    steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
-
-      - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        uses: $/.github/actions/setup-linux-deps
-        with:
-          extra-packages: "libfuse2 libayatana-appindicator3-dev patchelf"
-
-      - name: Fix linuxdeploy permissions
-        if: matrix.platform == 'ubuntu-22.04'
-        run: chmod +x ./hardviz/app/target/release/bundle/appimage/linuxdeploy-*.AppImage || true
-
-      - name: Unset problematic env vars
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          unset GTK_PATH
-          unset LD_LIBRARY_PATH
 
       - name: Setup Node.js
         uses: $/.github/actions/setup-node
         with:
-          setup-safe-chain: false
+          install-deps: "false"
+          setup-safe-chain: "false"
 
-      - name: Setup the Windows Tauri CLI
-        if: matrix.platform == 'windows-latest'
-        uses: $/.github/actions/setup-windows-tauri-cli
-
-      - name: Setup Rust
-        uses: $/.github/actions/setup-rust
-        with:
-          components: ""
-          targets: ${{ matrix.rust-targets || '' }}
-          # Reuse the key ci.yml's test-build job populates on develop pushes,
-          # which build the same `release` profile.
-          # publish.yml only runs on tag pushes (see the `on:` block above), so
-          # save-if (default-branch only) is always false here: a dedicated
-          # `publish` key could never be saved to and would restore nothing,
-          # and since these jobs never save, sharing tauri-build-release
-          # read-only cannot cause the matrix legs to overwrite each other's entry.
-          cache-key: tauri-build-release
-
-      - name: Generate licenses.json
-        run: npx license-checker --production --json > licenses.json
-
-      - name: Check licenses
-        run: node --experimental-strip-types scripts/licenses/check-licenses.ts licenses.json
-
-      - name: Export VERSION for later steps
+      - name: Read the version from the tag
+        id: version
         shell: bash
         run: |
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          version=$(node --experimental-strip-types packager/release/version.ts "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Update tauri.conf.json using Node.js script
+      - name: Refuse a stable release before the bridge release
+        if: ${{ !contains(env.TAG, '-') && (github.event_name == 'push' || inputs.sign) }}
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"      # v1.x.x
-
-          if [ "${{ env.ENABLE_WINDOWS_SIGNING }}" = "true" ] && [ "${{ matrix.platform }}" = "windows-latest" ]; then
-            # Use forward slashes so the path is safe inside the JSON signCommand.
-            WS="${GITHUB_WORKSPACE//\\//}"
-            node .github/scripts/release/update-tauri-config.ts \
-            --tag "$TAG" \
-            --sign "pwsh -NoProfile -ExecutionPolicy Bypass -File ${WS}/.github/scripts/release/sign-codesigntool.ps1 %1"
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            node .github/scripts/release/update-tauri-config.ts \
-            --tag "$TAG" \
-            --sign ""
-          else
-            node .github/scripts/release/update-tauri-config.ts \
-            --tag "$TAG"
+          # A draft is not found here.
+          prerelease=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BRIDGE_TAG" --jq .prerelease || true)
+          if [[ "$prerelease" != false ]]; then
+            echo "$BRIDGE_TAG is not published, so older versions would not find an update any more." >&2
+            exit 1
           fi
 
-      - name: Setup CodeSignTool (SSL.com eSigner)
-        if: ${{ env.ENABLE_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows-latest' }}
-        shell: pwsh
-        run: |
-          # Windows build bundles its own JRE, so no separate Java setup is needed.
-          $version = "v1.3.2"
-          # SHA256 of the official CodeSignTool-v1.3.2-windows.zip asset, pinned for supply-chain integrity.
-          $expectedSha256 = "4afc32e8b7f79bbe1de7e4e7049aaad4e0f754357613b9bbec0e3052f06fd36b"
-          $url = "https://github.com/SSLcom/CodeSignTool/releases/download/$version/CodeSignTool-$version-windows.zip"
-          $zip = Join-Path $env:RUNNER_TEMP "codesigntool.zip"
-          $dest = Join-Path $env:RUNNER_TEMP "codesigntool"
-          Write-Host "Downloading CodeSignTool $version ..."
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          $actualSha256 = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualSha256 -ne $expectedSha256) {
-            throw "CodeSignTool checksum mismatch: expected $expectedSha256, got $actualSha256"
-          }
-          Expand-Archive -Path $zip -DestinationPath $dest -Force
-          $bat = Get-ChildItem -Path $dest -Recurse -Filter "CodeSignTool.bat" | Select-Object -First 1
-          if (-not $bat) { throw "CodeSignTool.bat not found after extracting $url" }
-          "CODESIGNTOOL_DIR=$($bat.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "CODESIGNTOOL_DIR=$($bat.Directory.FullName)"
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      profile: release
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      sign: ${{ github.event_name == 'push' || inputs.sign }}
+    secrets: inherit
 
-      - name: Setup Apple API Key for notarization
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          KEY_DIR="${RUNNER_TEMP}/private_keys"
-          mkdir -p "$KEY_DIR"
-          APPLE_API_KEY_PATH="$KEY_DIR/AuthKey_${{ secrets.APPLE_API_KEY }}.p8"
-          printf '%s' "${{ secrets.APPLE_API_KEY_CONTENT }}" > "$APPLE_API_KEY_PATH"
-          chmod 600 "$APPLE_API_KEY_PATH"
-          echo "APPLE_API_KEY_PATH=$APPLE_API_KEY_PATH" >> "$GITHUB_ENV"
+  files:
+    needs: [version, package]
+    # Without signatures there is nothing for the updater.
+    if: github.event_name == 'push' || inputs.sign
+    runs-on: ubuntu-slim
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
 
-      # Generate THIRD_PARTY_NOTICES.md for the Tauri bundle. update-tauri-config.ts
-      # added it to bundle.resources above, so `tauri build` fails if it is missing.
-      - name: Install cargo-license
-        run: cargo install cargo-license
-
-      # Keep this feature set aligned with the release build: duckdb-archive
-      # is a default Cargo feature, so `tauri build` includes it and the
-      # notices bundled here must cover the DuckDB tree too.
-      - name: Generate THIRD_PARTY_NOTICES
-        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp duckdb-archive
-
-      - uses: tauri-apps/tauri-action@v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ES_USERNAME: ${{ env.ENABLE_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows-latest' && secrets.ES_USERNAME || '' }}
-          ES_PASSWORD: ${{ env.ENABLE_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows-latest' && secrets.ES_PASSWORD || '' }}
-          ES_TOTP_SECRET: ${{ env.ENABLE_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows-latest' && secrets.ES_TOTP_SECRET || '' }}
-          CREDENTIAL_ID: ${{ env.ENABLE_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows-latest' && secrets.CREDENTIAL_ID || '' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PATH: ${{ env.APPLE_API_KEY_PATH }}
+      - name: Setup Node.js
+        uses: $/.github/actions/setup-node
         with:
-          releaseId: ${{ needs.prepare-release.outputs.release-id }}
-          tagName: ${{ github.ref_name }}
-          args: ${{ matrix.args }}
+          install-deps: "false"
+          setup-safe-chain: "false"
 
-      # tauri-action does not upload the pacman bundle.
-      - name: Upload the pacman package
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Download the packages
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: "{packages-*,licenses}"
+          path: packages
+
+      - name: Collect the files of the release
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cd target/release/bundle/pacman
-          gh release upload "$GITHUB_REF_NAME" PKGBUILD ./*.tar.gz --clobber
+          node --experimental-strip-types packager/release/files.ts packages dist "$TAG" "$VERSION"
+          # A prerelease is never the newest release for GitHub.
+          if [[ "$TAG" != *-* ]]; then
+            gh release download "$BRIDGE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir dist
+            jq --exit-status --arg version "${BRIDGE_TAG#v}" '.version == $version' dist/latest.json
+          fi
+          bash .github/scripts/release/generate-release-checksums.sh dist
 
-      - name: Upload THIRD_PARTY_NOTICES.md
-        run: |
-          mv ./tmp/THIRD_PARTY_NOTICES.md ./tmp/THIRD_PARTY_NOTICES_${{ matrix.os-name }}.md
-          gh release upload "${{ github.ref_name }}" ./tmp/THIRD_PARTY_NOTICES_${{ matrix.os-name }}.md --clobber
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
+      - name: Keep the files of the release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-files
+          path: dist
+          if-no-files-found: error
+          compression-level: 0
 
-      - name: Cleanup Apple API Key
-        if: ${{ always() && runner.os == 'macOS' }}
-        shell: bash
-        run: rm -rf "${RUNNER_TEMP}/private_keys"
-
-  release-provenance:
-    needs: publish-tauri
+  draft-release:
+    needs: files
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     permissions:
       contents: write
       id-token: write
       attestations: write
     runs-on: ubuntu-slim
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      # Attach the Linux installer before the assets are downloaded, so
-      # SHA256SUMS.txt and the provenance attestation below cover it.
-      - name: Upload install.sh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: gh release upload "${{ github.ref_name }}" scripts/install/install.sh --clobber
-
-      - name: Download release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          rm -rf dist
-          mkdir -p dist
-
-          for attempt in 1 2 3 4 5; do
-            if gh release download "${{ github.ref_name }}" --dir dist --clobber; then
-              break
-            fi
-
-            if [ "${attempt}" -eq 5 ]; then
-              echo "Failed to download release assets after ${attempt} attempts." >&2
-              exit 1
-            fi
-
-            sleep "$((attempt * 5))"
-          done
-
-          rm -f dist/SHA256SUMS.txt
-
-      - name: Check release asset inventory
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          gh release view "${{ github.ref_name }}" \
-            --json assets \
-            --jq '.assets[].name' \
-            | awk '$0 != "SHA256SUMS.txt"' \
-            | LC_ALL=C sort > "${RUNNER_TEMP}/expected-release-assets.txt"
-
-          find dist -maxdepth 1 -type f ! -name "SHA256SUMS.txt" -exec basename {} \; \
-            | LC_ALL=C sort > "${RUNNER_TEMP}/downloaded-release-assets.txt"
-
-          if [ ! -s "${RUNNER_TEMP}/expected-release-assets.txt" ]; then
-            echo "No release assets found on the draft release." >&2
-            exit 1
-          fi
-
-          if ! diff -u "${RUNNER_TEMP}/expected-release-assets.txt" "${RUNNER_TEMP}/downloaded-release-assets.txt"; then
-            echo "Downloaded assets do not match the draft release asset inventory." >&2
-            exit 1
-          fi
-
-      - name: Generate SHA256SUMS.txt
-        shell: bash
-        run: bash .github/scripts/release/generate-release-checksums.sh dist
-
-      - name: Check checksum coverage
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          sed -E 's/^[0-9a-f]{64}  //' dist/SHA256SUMS.txt \
-            | LC_ALL=C sort > "${RUNNER_TEMP}/checksummed-release-assets.txt"
-
-          if ! diff -u "${RUNNER_TEMP}/downloaded-release-assets.txt" "${RUNNER_TEMP}/checksummed-release-assets.txt"; then
-            echo "SHA256SUMS.txt does not cover every downloaded release asset." >&2
-            exit 1
-          fi
-
-      - name: Upload SHA256SUMS.txt
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: gh release upload "${{ github.ref_name }}" dist/SHA256SUMS.txt --clobber
+      - name: Download the files of the release
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-files
+          path: dist
 
       - name: Generate build provenance attestations
         uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: dist/*
+
+      - name: Put the files in a draft release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          prerelease=false
+          if [[ "$TAG" == *-* ]]; then
+            prerelease=true
+          fi
+
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          if [[ -z "$releases" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$TAG" \
+              -f name="$TAG" \
+              -F draft=true \
+              -F prerelease="$prerelease" \
+              -F generate_release_notes=true \
+              --jq .html_url
+          elif [[ "$releases" != true ]]; then
+            echo "$TAG is already published. Its files stay as they are." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

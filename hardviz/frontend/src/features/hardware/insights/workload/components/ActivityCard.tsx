@@ -2,6 +2,7 @@ import { CpuIcon, GraphicsCardIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import type { SnapshotPeriod } from "@/features/hardware/insights/snapshot/types/snapshotType";
 import {
+  averageCpuThreads,
   type WorkloadDriver,
   workloadDriver,
 } from "@/features/hardware/insights/workload/model/activityDay";
@@ -12,8 +13,12 @@ import {
   workloadMetricSummary,
 } from "@/features/hardware/insights/workload/model/workloadPeriod";
 import { useSettingsAtom } from "@/hooks/settings/useSettingsAtom";
-import type { WorkloadPeriod, WorkloadPeriodRule } from "@/rspc/bindings";
+import type {
+  WorkloadPeriod_Serialize as WorkloadPeriod,
+  WorkloadPeriodRule,
+} from "@/rspc/bindings";
 import { OpenInSnapshot, PeriodNotes } from "./PeriodDetails";
+import { ProcessIcon } from "./ProcessIcon";
 
 /** The machine readings a card shows the peak of, when they were recorded. */
 const cardMetrics: readonly MachineMetric[] = [
@@ -26,11 +31,13 @@ const cardMetrics: readonly MachineMetric[] = [
 /** One Workload Period: what ran when, how hard, and what the machine did. */
 export const ActivityCard = ({
   period,
+  icon,
   rule,
   gpuName,
   onOpenInSnapshot,
 }: {
   period: WorkloadPeriod;
+  icon: string | undefined;
   rule: WorkloadPeriodRule;
   gpuName: string | null;
   onOpenInSnapshot: (period: SnapshotPeriod) => Promise<void>;
@@ -38,6 +45,9 @@ export const ActivityCard = ({
   const { t } = useTranslation();
   const { settings } = useSettingsAtom();
   const driver = workloadDriver(period, rule);
+  // One busy thread is a few percent of a many-thread CPU, so the percentage
+  // alone does not show why a period is listed for its CPU usage.
+  const cpuThreads = averageCpuThreads(period, rule);
   const DriverIcon = driver === "cpu" ? CpuIcon : GraphicsCardIcon;
   const machine = cardMetrics.flatMap((metric) => {
     const value = formatWorkloadValue(
@@ -54,12 +64,7 @@ export const ActivityCard = ({
       data-testid="activity-card"
     >
       <div className="flex items-start gap-3">
-        <DriverIcon
-          className="mt-0.5 shrink-0"
-          size={24}
-          color={`rgb(${settings.lineGraphColor[driver]})`}
-          aria-hidden="true"
-        />
+        <ProcessIcon src={icon} size={24} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium" title={period.process_name}>
             {period.process_name}
@@ -72,13 +77,25 @@ export const ActivityCard = ({
               minutes: period.high_load_minutes,
             })}
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+            <DriverIcon
+              size={14}
+              color={`rgb(${settings.lineGraphColor[driver]})`}
+              aria-hidden="true"
+            />
             {t(`pages.insights.workload.driver.${driver}`)}
           </div>
         </div>
       </div>
       <div className="space-y-2">
         <UsageBar resource="cpu" period={period} />
+        {driver === "cpu" && cpuThreads != null && (
+          <div className="text-xs text-muted-foreground tabular-nums">
+            {t("pages.insights.workload.averageThreads", {
+              threads: cpuThreads.toFixed(1),
+            })}
+          </div>
+        )}
         <UsageBar resource="gpu" period={period} />
       </div>
       {machine.length > 0 && (

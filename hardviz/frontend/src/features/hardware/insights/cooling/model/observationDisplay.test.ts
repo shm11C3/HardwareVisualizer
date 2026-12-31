@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CoolingAmbientAdjustedBaselineDelta } from "@/rspc/bindings";
+import type { CoolingAmbientAdjustedBaselineDelta_Serialize as CoolingAmbientAdjustedBaselineDelta } from "@/rspc/bindings";
 import {
   daysInclusive,
   resolveAmbientAdjustedDisplay,

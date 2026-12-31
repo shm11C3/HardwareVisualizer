@@ -1,0 +1,13 @@
+{
+  "updateTo": "Update to {{version}}",
+  "updateTitle": "A new version is available",
+  "newVersion": "New version: {{version}}",
+  "currentVersion": "Current version: {{version}}",
+  "updateLater": "Later",
+  "updateNow": "Update now",
+  "releaseNotes": "Release notes",
+  "updateRestarts": "The app starts again after the update.",
+  "downloadingUpdate": "Downloading the update…",
+  "installingUpdate": "Installing the update…",
+  "updateFailed": "The update failed: {{message}}"
+}

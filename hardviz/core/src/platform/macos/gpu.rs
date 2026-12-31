@@ -1,7 +1,7 @@
 use crate::{
   enums::error::PlatformError,
-  infrastructure::providers::macos::{gpu, gpu_info, io_kit::iokit_info},
   models,
+  providers::macos::{gpu, gpu_info, io_kit::iokit_info},
 };
 
 pub async fn get_gpu_usage() -> Result<(f32, String), PlatformError> {

@@ -1,14 +1,14 @@
 import type {
-  ExternalSensorChannel,
-  ExternalSensorDevice,
-  ExternalSensorDeviceCollection,
-  HardwareMonitorUpdate,
+  ExternalSensorChannel_Serialize as ExternalSensorChannel,
+  ExternalSensorDevice_Serialize as ExternalSensorDevice,
+  ExternalSensorDeviceCollection_Serialize as ExternalSensorDeviceCollection,
+  HardwareMonitorUpdate_Serialize as HardwareMonitorUpdate,
   ProcessInfo_Serialize,
-  StorageHealthDeviceHistory,
-  StorageHealthRecord,
+  StorageHealthDeviceHistory_Serialize as StorageHealthDeviceHistory,
+  StorageHealthRecord_Serialize as StorageHealthRecord,
   StorageInfo,
-  SysInfo,
-  VolumeCapacityHistory,
+  SysInfo_Serialize as SysInfo,
+  VolumeCapacityHistory_Serialize as VolumeCapacityHistory,
   VolumeCapacityRecord,
 } from "@/rspc/bindings";
 

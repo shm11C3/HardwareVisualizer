@@ -18,7 +18,7 @@ jobs:
             runs-on: windows-latest
 
           - platform: linux
-            runs-on: ubuntu-22.04
+            runs-on: ubuntu-26.04
 
           - platform: macos
             runs-on: macos-latest
@@ -31,6 +31,9 @@ jobs:
 
       - name: Setup Node.js
         uses: $/.github/actions/setup-node
+        with:
+          install-deps: "false"
+          setup-safe-chain: "false"
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -39,14 +42,8 @@ jobs:
           cache-key: cargo-license
           cache-targets: "false"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install cargo-license
-        run: cargo install cargo-license
-
       - name: Generate licenses
-        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts ${{ matrix.platform }} duckdb-archive
+        run: node --experimental-strip-types scripts/licenses/generate-licenses.ts ${{ matrix.platform }}
 
       - name: Upload license artifacts
         uses: actions/upload-artifact@v7.0.2
@@ -60,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/create-github-app-token@v3.4.0
+      - uses: actions/create-github-app-token@v3.5.0
         id: generate-token
         with:
           app-id: ${{ secrets.APP_ID }}
