@@ -33,6 +33,42 @@ The packages are in `target/release/bundle/`. Installing one replaces the instal
 HardwareVisualizer. Their version is that of `hardviz/gpui/Cargo.toml`, and
 `set-version.ts` changes it before the app is built.
 
+## Release
+
+`.github/workflows/publish.yml` runs `package.yml` with the release profile and with
+signatures, collects the files and puts them in a draft release when a tag is pushed.
+Started by hand it keeps the files as an artifact and makes no release.
+
+- `release/version.ts` turns the tag into a version that an MSI can have.
+- `packager sign <file>...` signs what an installed version downloads as an update. It
+  checks each signature with the key that 1.x has built in.
+- `release/files.ts` names the files, stops when one is missing and writes
+  `latest-v2.json`, in which 2.x and the last 1.x look for an update.
+- Older versions look in the `latest.json` of the newest release, and may only update to
+  the last 1.x, the bridge release of
+  [ADR 0025](../docs/adr/0025-retire-sqlite-conversion-path-in-v2.md). A stable 2.x
+  release therefore carries the `latest.json` of the bridge release, named by
+  `BRIDGE_TAG` in `publish.yml`, and is not built before that one is published.
+
+The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update to a
+prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits the MSI
+to WinGet, but not for a prerelease.
+
+GitHub never calls a prerelease the latest one, so the published bridge release does not
+find it. The trial needs a build of the bridge release with `HARDVIZ_V2_UPDATE_ENDPOINT`
+set to the `latest-v2.json` of the prerelease, by its tag, when it is compiled.
+
+A published release cannot be changed here (immutable releases), so both update files
+have to be in the draft. The bridge release must never be deleted: its `latest.json` names
+the files by their number.
+
+A 1.x release after v2.0.0 must not become GitHub's latest release, because it has no
+`latest-v2.json` and would stop the updates of 2.x. To hand it out, set `BRIDGE_TAG` to
+it and publish the next 2.x.
+
+On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNING` or
+`APPLE_SIGNING_IDENTITY` is set.
+
 ## Checks
 
 `package.yml` also installs the packages over v1.14.0, starts the app and removes it.

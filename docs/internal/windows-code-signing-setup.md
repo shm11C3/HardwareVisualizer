@@ -3,7 +3,7 @@
 このドキュメントでは、GitHub Actions で Windows 向けビルドに SSL.com eSigner の
 クラウド署名 (CodeSignTool) を適用するための手順を説明します。
 
-署名は Tauri の `bundle.windows.signCommand` に CodeSignTool を据える方式で行います。
+署名は `packager/` が `tauri-bundler` に渡す署名コマンドに CodeSignTool を据える方式で行います。
 これにより NSIS (`.exe`) / MSI、およびインストーラ内部にネストされたバイナリが、
 単一の経路で署名されます。
 
@@ -63,26 +63,20 @@ GitHub リポジトリの **Settings > Secrets and variables > Actions** で以�
   (`v1.3.2`、JRE 同梱のため別途 Java 不要) を GitHub Releases から固定バージョンで
   ダウンロードし、SHA256 を検証してから展開し、`CODESIGNTOOL_DIR` を後続ステップへ
   公開します。
-- `update-tauri-config.ts --sign` が `tauri.conf.json` の
-  `bundle.windows.signCommand` に署名ラッパー
-  (`pwsh ... .github/scripts/release/sign-codesigntool.ps1 %1`) を注入します。
-- Tauri はビルド成果物ごとにこのラッパーを呼び出します。CodeSignTool は in-place
+- `packager/` は、環境変数 `ENABLE_WINDOWS_SIGNING` が `true` のとき、署名ラッパー
+  (`pwsh ... .github/scripts/release/sign-codesigntool.ps1 %1`) を署名コマンドとして
+  `tauri-bundler` に渡します。
+- `tauri-bundler` はビルド成果物ごとにこのラッパーを呼び出します。CodeSignTool は in-place
   署名ではなく出力ディレクトリへ署名するため、ラッパーは一時ディレクトリへ署名した
   うえで元のパスへ署名済みファイルを戻します。
-- この経路により、`tauri-action` のビルドで生成される NSIS (`.exe`) / MSI が
-  署名されます。
-- CodeSignTool はクラウド署名時に RFC 3161 タイムスタンプを自動付与します
-  （`tauri.conf.json` の `timestampUrl` は空のままで問題ありません）。
+- この経路により、NSIS (`.exe`) / MSI とその中の実行ファイルが署名されます。
+- CodeSignTool はクラウド署名時に RFC 3161 タイムスタンプを自動付与します。
 
 ## 5. 動作確認
 
-alpha または beta タグをプッシュして、`publish-tauri` の Windows ジョブが正常に
-完了することを確認します。
-
-```bash
-git tag v1.0.0-alpha.1
-git push origin v1.0.0-alpha.1
-```
+GitHub の **Actions → Publish → Run workflow** で、タグ名（例: `v2.0.0-alpha.1`、
+作成は不要）を入れ、`sign` を有効にして実行します。リリースは作られず、署名済みの
+ファイルは成果物 `release-files` に残ります。
 
 GitHub Actions のログで以下を確認します。
 
@@ -114,9 +108,9 @@ signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
   出る場合は、eSigner がそのファイルを malware と判定して署名を拒否している
   （`sign` コマンドでも判定される）。CodeSignTool は終了コード 0 を返すため、
   ログの本文で確認する。再実行では直らない。
-- Tauri CLI 2.13 が同梱する NSIS プラグイン `nsis_tauri_utils` 0.6.1 は、
-  `v1.14.0-alpha.1` でこの判定を受けた。そのため Windows installer だけ
-  CLI 2.12.6 でビルドしている（`.github/actions/setup-windows-tauri-cli`）。
+- `tauri-bundler` 2.11 以降が同梱する NSIS プラグイン `nsis_tauri_utils` 0.6.1 は、
+  `v1.14.0-alpha.1` でこの判定を受けた。そのため `packager/Cargo.toml` は
+  `tauri-bundler` を 2.10.6 に固定している。
 
 ## ポリシー更新
 

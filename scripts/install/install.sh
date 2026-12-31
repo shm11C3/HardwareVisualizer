@@ -166,9 +166,10 @@ main() {
   # apt reads local packages as its unprivileged _apt user.
   chmod 755 "$tmp"
 
-  fetch "${RELEASES}/latest/download/latest.json" "${tmp}/latest.json"
-  version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${tmp}/latest.json" | head -n 1)
-  [ -n "$version" ] || die "could not read the latest version from latest.json"
+  # Not from latest.json: releases of 2.x carry that of the last 1.x (ADR 0025).
+  fetch "${RELEASES}/latest/download/SHA256SUMS.txt" "${tmp}/SHA256SUMS.txt"
+  version=$(sed -n 's/^.*  HardwareVisualizer_\(.*\)_amd64\.deb$/\1/p' "${tmp}/SHA256SUMS.txt")
+  [ -n "$version" ] || die "could not read the latest version from SHA256SUMS.txt"
 
   kind=$(detect_package_kind)
   if [ "$kind" = pacman ] && [ "$(id -u)" -eq 0 ]; then
@@ -183,7 +184,6 @@ main() {
 
   say "Installing HardwareVisualizer ${version} (${asset})"
   base="${RELEASES}/download/v${version}"
-  fetch "${base}/SHA256SUMS.txt" "${tmp}/SHA256SUMS.txt"
   fetch "${base}/${asset}" "${tmp}/${asset}"
   verify_checksum "$tmp" "$asset"
   if [ "$kind" = pacman ]; then

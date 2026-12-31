@@ -1,15 +1,17 @@
 //! Makes the packages of the GPUI app from an executable that is already built.
 //! See `README.md`.
 
+mod updates;
+
 use std::{
   error::Error,
   path::{Path, PathBuf},
 };
 
 use tauri_bundler::{
-  AppCategory, BundleBinary, BundleSettings, DebianSettings, MacOsSettings, NsisSettings,
-  PackageSettings, PackageType, PlistKind, RpmSettings, SettingsBuilder, WindowsSettings,
-  WixSettings, bundle_project,
+  AppCategory, BundleBinary, BundleSettings, CustomSignCommandSettings, DebianSettings,
+  MacOsSettings, NsisSettings, PackageSettings, PackageType, PlistKind, RpmSettings,
+  SettingsBuilder, UpdaterSettings, WindowsSettings, WixSettings, bundle_project,
 };
 use tauri_utils::config::WebviewInstallMode;
 
@@ -95,31 +97,39 @@ fn main() -> Result<()> {
   env_logger::Builder::new()
     .filter_level(log::LevelFilter::Info)
     .init();
-  let mut arguments = std::env::args_os().skip(1);
-  let (Some(folder), None) = (arguments.next(), arguments.next()) else {
-    return Err("usage: packager <folder with the built executable>".into());
-  };
-  let folder = std::path::absolute(folder)?;
   let repository = std::path::absolute(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))?;
+  let arguments: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+  match arguments.as_slice() {
+    [command, files @ ..] if command == Path::new("sign") && !files.is_empty() => {
+      updates::sign(&version(&repository)?, files)
+    }
+    [folder] => package(&repository, &std::path::absolute(folder)?),
+    _ => Err(
+      "usage: packager <folder with the built executable>\n       packager sign <file>..."
+        .into(),
+    ),
+  }
+}
 
+fn package(repository: &Path, folder: &Path) -> Result<()> {
   let suffix = std::env::consts::EXE_SUFFIX;
   let built = folder.join(format!("{CRATE}{suffix}"));
   std::fs::copy(&built, folder.join(format!("{EXECUTABLE}{suffix}")))
     .map_err(|e| format!("{}: {e}", built.display()))?;
 
   let settings = SettingsBuilder::new()
-    .project_out_directory(&folder)
+    .project_out_directory(folder)
     .package_types(package_types())
     .package_settings(PackageSettings {
       product_name: NAME.into(),
-      version: version(&repository)?,
+      version: version(repository)?,
       description: DESCRIPTION.into(),
       homepage: Some(HOMEPAGE.into()),
       authors: Some(vec!["shm11C3".into()]),
       default_run: None,
     })
     .binaries(vec![BundleBinary::new(EXECUTABLE.into(), true)])
-    .bundle_settings(bundle_settings(&repository)?)
+    .bundle_settings(bundle_settings(repository)?)
     // It writes the package type into a marker of Tauri's updater.
     .binary_patching(false)
     .log_level(log::Level::Info)
@@ -165,9 +175,19 @@ fn bundle_settings(repository: &Path) -> Result<BundleSettings> {
     deb: deb(repository, &app),
     rpm: rpm(repository, &app),
     macos: macos(repository)?,
-    windows: windows(&app),
+    windows: windows(repository, &app),
+    // It makes the archive that an update on macOS downloads. The other packages
+    // are downloaded as they are.
+    updater: Some(UpdaterSettings::default()),
     ..BundleSettings::default()
   })
+}
+
+/// GitHub passes a secret that does not exist as empty text.
+fn set(variable: &str) -> Option<String> {
+  std::env::var(variable)
+    .ok()
+    .filter(|value| !value.is_empty())
 }
 
 fn text(path: &Path) -> String {
@@ -235,6 +255,12 @@ fn macos(repository: &Path) -> Result<MacOsSettings> {
     // What GPUI builds its shaders for (ADR 0038).
     minimum_system_version: Some("12.0".into()),
     hardened_runtime: true,
+    // The bundler takes the certificate and the key for Apple's check from
+    // `APPLE_*` by itself.
+    signing_identity: set("APPLE_SIGNING_IDENTITY"),
+    // Apple's check can take hours, and macOS asks Apple when the result is not in
+    // the app.
+    skip_stapling: true,
     info_plist: Some(PlistKind::Plist(info.into())),
     ..MacOsSettings::default()
   })
@@ -242,12 +268,14 @@ fn macos(repository: &Path) -> Result<MacOsSettings> {
 
 // Without `icon_path` the bundler looks in the current folder instead of `ICONS`.
 #[allow(deprecated)]
-fn windows(app: &Path) -> WindowsSettings {
+fn windows(repository: &Path, app: &Path) -> WindowsSettings {
   let wix = app.join("windows/wix");
   WindowsSettings {
     icon_path: PathBuf::new(),
     // The app has no WebView.
     webview_install_mode: WebviewInstallMode::Skip,
+    sign_command: (set("ENABLE_WINDOWS_SIGNING").as_deref() == Some("true"))
+      .then(|| sign_command(repository)),
     wix: Some(WixSettings {
       template: Some(wix.join("main.wxs")),
       fragment_paths: vec![
@@ -263,5 +291,15 @@ fn windows(app: &Path) -> WindowsSettings {
       ..NsisSettings::default()
     }),
     ..WindowsSettings::default()
+  }
+}
+
+fn sign_command(repository: &Path) -> CustomSignCommandSettings {
+  let script = text(&repository.join(".github/scripts/release/sign-codesigntool.ps1"));
+  CustomSignCommandSettings {
+    cmd: "pwsh".into(),
+    args: ["-NoProfile", "-File", &script, "%1"]
+      .map(str::to_owned)
+      .into(),
   }
 }

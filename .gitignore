@@ -29,8 +29,8 @@ test-results
 *.sw?
 .mcp.json
 
-# Scratch output, including the release THIRD_PARTY_NOTICES.md that publish.yml
-# generates and bundles
+# Scratch output, including the THIRD_PARTY_NOTICES.md that
+# package.yml generates and packages
 /tmp/
 
 # Rust files

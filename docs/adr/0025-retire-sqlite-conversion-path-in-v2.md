@@ -56,6 +56,17 @@ needed while users still wait for 2.x, a later 1.x release that contains the
 conversion takes over as the bridge release, and the existing endpoint serves
 that one.
 
+Status update (2026-12-30): the maintainer plans the bridge release, v1.15.0, for
+January 5 to 8, 2027, and v2.0.0 about two weeks later, on WinGet too. The old URL is
+pinned by its content: every stable 2.x release carries the bridge release's
+`latest.json`, and 2.x is published in `latest-v2.json` beside it. 2.x can then be
+GitHub's latest release, so download links and the install script lead to it. The second
+endpoint, which the bridge release has to know, is
+`releases/latest/download/latest-v2.json`. It does not exist before v2.0.0, and the
+bridge release has to read that as "no update". A 1.x release after v2.0.0
+is never marked as the latest one, and reaches older versions through the next 2.x. The
+preconditions are unchanged.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are
@@ -162,9 +173,8 @@ Removal waits for each of these, all in 1.x:
 - The two-endpoint distribution exists and has been exercised before v2.0.0:
   the old URL still resolves to the bridge release after a 2.x release is
   published, and the bridge release updates to 2.x from the new one. How the
-  old URL is pinned is a release-engineering choice; the simplest is never
-  marking a 2.x release as GitHub's latest, which also leaves the repository's
-  "Latest release" badge on the bridge release.
+  old URL is pinned is a release-engineering choice, made in the status update of
+  2026-12-30 above.
 - A test installs the bridge release over a v2.0.0 that stopped at the detector
   and converts from there.
 
@@ -193,5 +203,4 @@ updates again, with their data untouched throughout. Downgrading from 2.x to 1.x
 otherwise stays unsupported, as
 [#2052](https://github.com/shm11C3/HardwareVisualizer/issues/2052) already
 deferred it. The bridge release, the second updater endpoint and the pinned old
-URL become permanent release-engineering obligations, and visitors to the
-repository see the bridge release labelled as the latest one.
+URL become permanent release-engineering obligations.

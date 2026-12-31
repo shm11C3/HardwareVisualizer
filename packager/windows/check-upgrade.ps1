@@ -4,7 +4,7 @@
 #
 # msi          the upgrade a user starts, with PawnIO files from an older release
 # msi-updater  the upgrade the updater of 1.x starts
-# nsis         the same for setup.exe
+# nsis         the same with setup.exe
 # msi-fresh    no 1.x, with the PawnIO option of the MSI, and a SQLite history
 param(
   [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'msi-fresh')][string]$Kind,
@@ -164,13 +164,13 @@ else {
   $result = switch ($Kind) {
     'msi' { Install msiexec "/i `"$newPackage`" /qn /norestart $log\new.log`"" }
     'msi-updater' { Install msiexec "/i `"$newPackage`" /passive /promptrestart AUTOLAUNCHAPP=True $log\new.log`"" }
-    'nsis' { Install $newPackage '/S /UPDATE' }
+    'nsis' { Install $newPackage '/P /R /UPDATE' }
   }
   Assert 'the upgrade ends by itself' ($result -in 'exit 0', 'exit 3010') $result
   if ($Kind -eq 'msi') {
     Assert 'the upgrade replaces the older PawnIO file' ((Get-FileHash $module).Hash -eq $currentModule)
   }
-  if ($Kind -eq 'msi-updater') {
+  if ($Kind -ne 'msi') {
     Assert 'the new version starts after the update' (Wait-Until { Get-Process hardware-visualizer -ErrorAction SilentlyContinue } 30)
     Stop-App
   }

@@ -1,12 +1,12 @@
 name: "Package"
 
 # Builds the packages of the GPUI app on each system, checks them, keeps them as
-# artifacts and installs them over 1.x. It does not sign or publish anything.
+# artifacts and installs them over 1.x. It does not publish anything.
 on:
   workflow_call:
     inputs:
       profile:
-        description: "The Cargo profile to build with"
+        description: "The Cargo profile to build with, ci or release"
         type: string
         default: "ci"
       version:
@@ -14,6 +14,14 @@ on:
         type: string
         # Newer than every 1.x, so that a package replaces it.
         default: "2.0.0"
+      tag:
+        description: "The release that the package for pacman is downloaded from"
+        type: string
+        default: "v2.0.0"
+      sign:
+        description: "Sign the packages, and the files that an update downloads"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +41,8 @@ jobs:
     runs-on: ${{ matrix.platform }}
     env:
       PROFILE: ${{ inputs.profile }}
+      # The repository variable turns the signing on Windows on.
+      ENABLE_WINDOWS_SIGNING: ${{ inputs.sign && vars.ENABLE_WINDOWS_SIGNING || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -73,7 +83,7 @@ jobs:
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
         with:
-          components: ""
+          components: ${{ runner.os == 'Linux' && 'rustfmt clippy' || '' }}
           cache-key: gpui-package-${{ inputs.profile }}
 
       - name: Cache sccache (R2)
@@ -89,6 +99,15 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
+      - name: Test the packager
+        if: runner.os == 'Linux'
+        working-directory: packager
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          node release/test.mjs
+
       # The Windows steps use PowerShell. cache-sccache sets up the MSVC
       # environment, after which rustc takes `link.exe` from PATH, and Git Bash
       # puts its own /usr/bin/link.exe (GNU coreutils) first.
@@ -96,23 +115,99 @@ jobs:
         shell: pwsh
         run: cargo build --locked -p hardviz-gpui --profile $env:PROFILE
 
+      - name: Setup CodeSignTool (SSL.com eSigner)
+        if: runner.os == 'Windows' && env.ENABLE_WINDOWS_SIGNING == 'true'
+        shell: pwsh
+        run: |
+          # Windows build bundles its own JRE, so no separate Java setup is needed.
+          $version = "v1.3.2"
+          # SHA256 of the official CodeSignTool-v1.3.2-windows.zip asset, pinned for supply-chain integrity.
+          $expectedSha256 = "4afc32e8b7f79bbe1de7e4e7049aaad4e0f754357613b9bbec0e3052f06fd36b"
+          $url = "https://github.com/SSLcom/CodeSignTool/releases/download/$version/CodeSignTool-$version-windows.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "codesigntool.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "codesigntool"
+          Write-Host "Downloading CodeSignTool $version ..."
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actualSha256 = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "CodeSignTool checksum mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $bat = Get-ChildItem -Path $dest -Recurse -Filter "CodeSignTool.bat" | Select-Object -First 1
+          if (-not $bat) { throw "CodeSignTool.bat not found after extracting $url" }
+          "CODESIGNTOOL_DIR=$($bat.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "CODESIGNTOOL_DIR=$($bat.Directory.FullName)"
+
       - name: Build the sensor service
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          ES_USERNAME: ${{ inputs.sign && secrets.ES_USERNAME || '' }}
+          ES_PASSWORD: ${{ inputs.sign && secrets.ES_PASSWORD || '' }}
+          ES_TOTP_SECRET: ${{ inputs.sign && secrets.ES_TOTP_SECRET || '' }}
+          CREDENTIAL_ID: ${{ inputs.sign && secrets.CREDENTIAL_ID || '' }}
         run: ./hardviz/sensor-service/build-bundle.ps1 -BuildProfile $env:PROFILE
 
       - name: List the licenses
         run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp
 
       - name: Make the packages
+        if: ${{ !inputs.sign }}
         shell: pwsh
         run: cargo run --locked --manifest-path packager/Cargo.toml -- target/$env:PROFILE
 
+      - name: Write the key for Apple's check
+        if: inputs.sign && runner.os == 'macOS'
+        env:
+          KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          KEY: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          path="$RUNNER_TEMP/private_keys/AuthKey_$KEY_ID.p8"
+          mkdir -p "$(dirname "$path")"
+          (umask 077 && printf '%s' "$KEY" > "$path")
+          echo "APPLE_API_KEY_PATH=$path" >> "$GITHUB_ENV"
+
+      # A step of its own, because the bundler takes empty APPLE_* variables for a
+      # broken certificate.
+      - name: Make the signed packages
+        if: inputs.sign
+        shell: pwsh
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          CREDENTIAL_ID: ${{ secrets.CREDENTIAL_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: cargo run --locked --manifest-path packager/Cargo.toml -- target/$env:PROFILE
+
+      - name: Remove the key for Apple's check
+        if: ${{ always() && inputs.sign && runner.os == 'macOS' }}
+        run: rm -rf "$RUNNER_TEMP/private_keys"
+
       - name: Make the AppImage and the package for pacman
         if: runner.os == 'Linux'
+        env:
+          TAG: ${{ inputs.tag }}
         run: >-
           packager/linux/from-deb.sh "target/$PROFILE"/bundle/deb/*.deb
-          "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+
+      # The rest of a release has no update to download.
+      - name: Sign the updates
+        if: inputs.sign
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          shopt -s nullglob
+          cd "target/$PROFILE/bundle"
+          cargo run --locked --manifest-path "$GITHUB_WORKSPACE/packager/Cargo.toml" -- sign \
+            msi/*.msi nsis/*-setup.exe macos/*.app.tar.gz appimage/*.AppImage deb/*.deb rpm/*.rpm
 
       - name: Check the Windows installers
         if: runner.os == 'Windows'
@@ -134,15 +229,26 @@ jobs:
         with:
           name: packages-${{ runner.os }}
           path: |
-            target/${{ inputs.profile }}/bundle/msi/*.msi
-            target/${{ inputs.profile }}/bundle/nsis/*-setup.exe
+            target/${{ inputs.profile }}/bundle/msi/*.msi*
+            target/${{ inputs.profile }}/bundle/nsis/*-setup.exe*
             target/${{ inputs.profile }}/bundle/dmg/*.dmg
-            target/${{ inputs.profile }}/bundle/deb/*.deb
-            target/${{ inputs.profile }}/bundle/rpm/*.rpm
-            target/${{ inputs.profile }}/bundle/appimage/*.AppImage
+            target/${{ inputs.profile }}/bundle/macos/*.app.tar.gz*
+            target/${{ inputs.profile }}/bundle/deb/*.deb*
+            target/${{ inputs.profile }}/bundle/rpm/*.rpm*
+            target/${{ inputs.profile }}/bundle/appimage/*.AppImage*
             target/${{ inputs.profile }}/bundle/pacman/*
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      # The same list for every system.
+      - name: Keep the list of licenses
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: licenses
+          path: tmp/THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
           retention-days: 7
 
   install-on-linux:

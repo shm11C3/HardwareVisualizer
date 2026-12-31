@@ -907,7 +907,7 @@ jobs:
     needs: change-detection
     # Tauri dependency updates use the Tauri CLI build path to keep npm/Cargo version consistency checks.
     if: needs.change-detection.outputs.is-push == 'true' || needs.change-detection.outputs.unclassified-changed == 'true' || needs.change-detection.outputs.tauri-changed == 'true' || needs.change-detection.outputs.backend-deps-changed == 'true' || needs.change-detection.outputs.tauri-deps-changed == 'true'
-    # Linux stays on ubuntu-22.04, the runner publish.yml builds the released
+    # Linux stays on ubuntu-22.04, the runner package.yml builds the released
     # packages on: they need at least the glibc of the runner, so a newer one
     # would drop Ubuntu 22.04 and Debian 12.
     strategy:

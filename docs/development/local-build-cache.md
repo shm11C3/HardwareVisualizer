@@ -118,10 +118,9 @@ but runner disk, linking, and test execution can still make a hit slow.
 
 `publish.yml` runs on tag pushes and manual `workflow_dispatch`; save-if is
 false for a tag push (not a branch ref) but a manual dispatch on `main`
-does satisfy it. Either way its rust-cache step reuses `tauri-build-release`
-(populated by `ci.yml`'s `test-build` job on `main`, which builds the same
-`release` profile) instead of a job-specific key that a tag-triggered run could
-never save to.
+does satisfy it. It builds through `package.yml` with the `release` profile and
+the key `gpui-package-release`, so a tag starts from what the last manual
+dispatch on `main` saved, if there was one.
 
 A key also has to stay with one Cargo profile, because each profile compiles
 into its own `target/` subdirectory. `test-build` used to share `tauri-build`

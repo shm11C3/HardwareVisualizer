@@ -38,7 +38,7 @@ to its test.
 - `cache/`: Actions cache inventory, for `ci.yml` and `cache-health.yml`.
 - `ci-telemetry/`: CI telemetry aggregation, its shared schema, and its test,
   for `ci-telemetry.yml` and the `ci-telemetry` action.
-- `release/`: release checksums, Tauri config and signing, WinGet license
+- `release/`: release checksums and signing, WinGet license
   correction, and release vulnerability evaluation, for `publish.yml`,
   `winget.yml`, `osv-scan.yml`, and `ci.yml`.
 
@@ -66,8 +66,7 @@ Tests for composite actions live next to the action
 | `ci-telemetry/schema.mts`                           | CI telemetry scripts                               |
 | `ci-telemetry/test-ci-telemetry-aggregate.mts`      | `ci.yml`, `ci-telemetry.yml`                       |
 | `release/generate-release-checksums.sh`             | `publish.yml`                                      |
-| `release/update-tauri-config.ts`                    | `publish.yml`                                      |
-| `release/sign-codesigntool.ps1`                     | `publish.yml` (Tauri `signCommand`)                |
+| `release/sign-codesigntool.ps1`                     | `package.yml` (through `packager/`)                |
 | `release/test-sign-codesigntool.ps1`                | `package.yml`                                      |
 | `release/update-winget-license.mjs`                 | `winget.yml`                                       |
 | `release/test-update-winget-license.mjs`            | `ci.yml`                                           |

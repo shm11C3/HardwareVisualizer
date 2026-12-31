@@ -27,7 +27,7 @@ const FALLBACK_APP_VERSION: &str = "0.0.0";
 /// Maps an app version onto the contract's
 /// `^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`.
 ///
-/// A prerelease build (`1.14.0-30001`, see `update-tauri-config.ts`) reports
+/// A prerelease build (`1.14.0-30001`, see `packager/release/version.ts`) reports
 /// its release core, because the service rejects any suffix and would drop
 /// every batch from it. Anything else that does not fit becomes `0.0.0`.
 fn contract_app_version(version: &str) -> String {
