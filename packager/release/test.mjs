@@ -101,7 +101,10 @@ test("the files of a prerelease have names that GitHub keeps", () => {
   assert.ok(files.includes("HardwareVisualizer_2.0.0-10001_amd64.deb"));
   assert.ok(files.includes("HardwareVisualizer-2.0.0-10001-1.x86_64.rpm"));
   assert.ok(files.every((name) => !name.includes("~")));
-  assert.match(latest.platforms["linux-x86_64-deb"].url, /_2\.0\.0-10001_amd64/);
+  assert.match(
+    latest.platforms["linux-x86_64-deb"].url,
+    /_2\.0\.0-10001_amd64/,
+  );
 });
 
 test("latest.json has what the updater of 1.x reads", () => {
