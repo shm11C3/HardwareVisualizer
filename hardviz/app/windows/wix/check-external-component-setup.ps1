@@ -239,6 +239,7 @@ foreach ($link in @(
 
 if ($failures.Count -gt 0) {
   foreach ($failure in $failures) { Write-Host "::error title=MSI External Component Setup::$failure" }
-  exit 1
+  # Not `exit 1`: the next command of a CI step would hide it.
+  throw "$($failures.Count) checks of $MsiPath failed"
 }
 Write-Host "MSI External Component Setup checks passed: $MsiPath"

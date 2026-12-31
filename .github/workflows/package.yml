@@ -231,6 +231,7 @@ jobs:
           if (-not $msi) { throw "No MSI was produced" }
           ./hardviz/app/windows/wix/check-main-template.ps1 $msi.FullName
           ./hardviz/app/windows/wix/check-external-component-setup.ps1 $msi.FullName
+          ./hardviz/app/windows/wix/check-replace-setup.ps1 $msi.FullName
           ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
 
       - name: Check the macOS app
@@ -326,7 +327,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: ${{ fromJSON(inputs.sign && '["msi", "msi-updater", "nsis", "msi-fresh"]' || '["msi", "msi-updater", "nsis", "msi-fresh", "msi-prerelease"]') }}
+        kind: ${{ fromJSON(inputs.sign && '["msi", "msi-updater", "nsis", "setup-to-msi", "folder-to-msi", "msi-fresh"]' || '["msi", "msi-updater", "nsis", "setup-to-msi", "folder-to-msi", "msi-fresh", "msi-prerelease"]') }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository

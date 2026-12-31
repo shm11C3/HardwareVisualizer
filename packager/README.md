@@ -96,7 +96,18 @@ or a GitHub runner.
   has to come with the package, and the app and the AppImage have to keep running.
 - `windows/check-upgrade.ps1`: MSI, the MSI as the updater of 1.x starts it, and
   `setup.exe`. Settings and history have to survive the upgrade and the uninstall. It
-  also covers the PawnIO option of the MSI and the replacement of outdated PawnIO files.
+  also covers the PawnIO option of the MSI and the replacement of outdated PawnIO files,
+  and the MSI over a 1.x that `setup.exe` has installed.
+
+## The MSI over setup.exe
+
+1.x also has `setup.exe`, which installs for one user in `%LOCALAPPDATA%`. The MSI does
+not take over that folder. It installs in Program Files, and then the installed app
+removes the files, the shortcuts and the entry in "Installed apps" of the former one
+and lets the system start the new one, if it started the former one. Turned off in Task
+Manager, it stays off. An installation that fails changes nothing. What cannot be
+removed is tried again at the next start. See `replace-setup.wxs` and
+`hardviz/gpui/src/former_setup.rs`.
 
 Installing on macOS is not checked.
 

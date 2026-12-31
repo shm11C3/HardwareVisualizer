@@ -112,6 +112,41 @@ fn app_image_of(app: &Path, contents: &Path, file: PathBuf) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn is_msi_installed() -> bool {
+  msi_product().is_some()
+}
+
+/// Where the MSI has put the app. The same for every user of the PC.
+#[cfg(windows)]
+pub fn msi_folder() -> Option<std::path::PathBuf> {
+  use windows::{
+    Win32::{
+      Foundation::ERROR_SUCCESS,
+      System::ApplicationInstallationAndServicing::{
+        INSTALLPROPERTY_INSTALLLOCATION, MsiGetProductInfoW,
+      },
+    },
+    core::{HSTRING, PWSTR},
+  };
+
+  let product = HSTRING::from(msi_product()?);
+  let mut folder = [0; 1024];
+  let mut length = folder.len() as u32;
+  // SAFETY: the call writes at most `length` characters and changes it to their number.
+  let answer = unsafe {
+    MsiGetProductInfoW(
+      &product,
+      INSTALLPROPERTY_INSTALLLOCATION,
+      Some(PWSTR(folder.as_mut_ptr())),
+      Some(&mut length),
+    )
+  };
+  let folder = String::from_utf16_lossy(folder.get(..length as usize)?);
+  (answer == ERROR_SUCCESS.0 && !folder.is_empty()).then(|| folder.into())
+}
+
+/// The code of the installed version.
+#[cfg(windows)]
+fn msi_product() -> Option<String> {
   use windows::{
     Win32::{
       Foundation::ERROR_SUCCESS,
@@ -128,7 +163,7 @@ fn is_msi_installed() -> bool {
   let answer = unsafe {
     MsiEnumRelatedProductsW(upgrade_code, None, 0, PWSTR(product.as_mut_ptr()))
   };
-  answer == ERROR_SUCCESS.0
+  (answer == ERROR_SUCCESS.0).then(|| String::from_utf16_lossy(&product[..38]))
 }
 
 #[cfg(test)]

@@ -5,10 +5,12 @@
 # msi          the upgrade a user starts, with PawnIO files from an older release
 # msi-updater  the upgrade the updater of 1.x starts
 # nsis         the same with setup.exe
+# setup-to-msi    the MSI replaces setup.exe of 1.x, started by the updater of 1.x
+# folder-to-msi   the same by hand, from a folder of the user's choice, while 1.x runs
 # msi-fresh    no 1.x, with the PawnIO option of the MSI, and a SQLite history
 # msi-prerelease  the update of an earlier prerelease, which is in $Old
 param(
-  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'msi-fresh', 'msi-prerelease')][string]$Kind,
+  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'setup-to-msi', 'folder-to-msi', 'msi-fresh', 'msi-prerelease')][string]$Kind,
   # Folders with one MSI and one setup.exe each.
   [Parameter(Mandatory)][string]$Old,
   [Parameter(Mandatory)][string]$New,
@@ -96,8 +98,8 @@ function Get-RecordedMinutes {
   return [int]$count
 }
 
-function Get-Package([string]$folder) {
-  $filter = if ($Kind -eq 'nsis') { '*-setup.exe' } else { '*.msi' }
+function Get-Package([string]$folder, [bool]$isSetup = $false) {
+  $filter = if ($isSetup) { '*-setup.exe' } else { '*.msi' }
   $files = @(Get-ChildItem $folder -Recurse -Filter $filter)
   if ($files.Count -ne 1) { throw "$folder has $($files.Count) of $filter" }
   return $files[0].FullName
@@ -109,9 +111,74 @@ function Test-PawnIo {
   Assert 'the PawnIO files are there' ((Get-ChildItem $pawnIo -Filter '*.bin' -ErrorAction SilentlyContinue).Count -ge 5)
 }
 
+# Of 1.x, and with `-Root` the entry for every user.
+function Get-Autostart([string]$root = 'HKCU:') {
+  (Get-ItemProperty "$root\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).HardwareVisualizer
+}
+
+$run = 'Software\Microsoft\Windows\CurrentVersion'
+$approved = "HKCU:\$run\Explorer\StartupApproved\Run"
+# What Task Manager writes when the user turns the entry off.
+$turnedOff = [byte[]](3, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0xDA, 1)
+$ownShortcut = "$env:USERPROFILE\Desktop\My monitor.lnk"
+
+# The user makes a shortcut and lets 1.x start with the system.
+function Use-Setup([string]$app) {
+  $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($ownShortcut)
+  $shortcut.TargetPath = $app
+  $shortcut.Save()
+  $root = if ($Kind -eq 'setup-to-msi') { 'HKCU:' } else { 'HKLM:' }
+  if (-not (Test-Path "$root\$run\Run")) { [void](New-Item "$root\$run\Run") }
+  Set-ItemProperty "$root\$run\Run" HardwareVisualizer "$app "
+  if ($Kind -eq 'setup-to-msi') {
+    [void](New-Item $approved -Force)
+    Set-ItemProperty $approved HardwareVisualizer $turnedOff -Type Binary
+  }
+}
+
+# A file in the place of its folder makes the MSI fail, as it does when the user
+# refuses the administrator rights.
+function Test-FailedInstallation([string]$oldFolder) {
+  $before = Get-Installation
+  $files = @(Get-ChildItem $oldFolder -Recurse -File | Get-FileHash)
+  [void](New-Item $folder -ItemType File)
+  $result = Install msiexec "/i `"$newPackage`" /qn /norestart $log\failed.log`""
+  Remove-Item $folder
+  $now = Get-Installation
+  $changed = @($files | Where-Object { -not (Test-Path $_.Path) -or (Get-FileHash $_.Path).Hash -ne $_.Hash })
+  Assert 'an installation that fails leaves setup.exe alone' ($result -ne 'exit 0' -and $changed.Count -eq 0 -and
+    $now.Entries.Count -eq 1 -and $now.Entries[0].DisplayVersion -eq $before.Entries[0].DisplayVersion -and
+    ($now.Shortcuts -join "`n") -eq ($before.Shortcuts -join "`n") -and (Get-Autostart) -notlike "*$folder*") "$result $($changed.Path)"
+}
+
+function Test-FormerSetup([string]$oldFolder) {
+  # 1.x keeps its logs and the data of its WebView there, whatever has installed it.
+  $left = @(Get-ChildItem $oldFolder -ErrorAction SilentlyContinue | Where-Object Name -NotIn logs, EBWebView)
+  Assert 'nothing of setup.exe is left' ($left.Count -eq 0) ($left.FullName -join ', ')
+  $product = Get-ItemProperty HKCU:\Software\HardwareVisualizer\HardwareVisualizer
+  Assert 'only the folder of the MSI is remembered' ($null -eq $product.'(default)' -and $product.InstallDir -eq "$folder\") "$($product.'(default)') $($product.InstallDir)"
+  $target = (New-Object -ComObject WScript.Shell).CreateShortcut($ownShortcut).TargetPath
+  Assert 'the shortcut of the user starts the new version' ($target -eq $app) $target
+  if ($Kind -eq 'setup-to-msi') {
+    Assert 'starting with the system names the new version' ((Get-Autostart) -like "`"$app`"*") (Get-Autostart)
+    $mark = (Get-ItemProperty $approved).HardwareVisualizer
+    Assert 'and stays turned off' (($mark -join ' ') -eq ($turnedOff -join ' ')) "$mark"
+  }
+  else {
+    Assert 'the entry for every user names the new version' ((Get-Autostart HKLM:) -like "`"$app`"*") (Get-Autostart HKLM:)
+  }
+}
+
+$fromSetup = $Kind -in 'nsis', 'setup-to-msi', 'folder-to-msi'
 $folder = if ($Kind -eq 'nsis') { "$env:LOCALAPPDATA\HardwareVisualizer" } else { "$env:ProgramFiles\HardwareVisualizer" }
 $app = "$folder\hardware-visualizer.exe"
-$newPackage = Get-Package $New
+$oldFolder = switch ($Kind) {
+  'setup-to-msi' { "$env:LOCALAPPDATA\HardwareVisualizer" }
+  'folder-to-msi' { "$env:SystemDrive\Apps\Hardware Visualizer" }
+  default { $folder }
+}
+$oldApp = "$oldFolder\hardware-visualizer.exe"
+$newPackage = Get-Package $New ($Kind -eq 'nsis')
 $log = "/l*v `"$out"
 
 if ($Kind -eq 'msi-fresh') {
@@ -150,20 +217,20 @@ elseif ($Kind -eq 'msi-prerelease') {
   Stop-App
 }
 else {
-  $oldPackage = Get-Package $Old
-  $result = if ($Kind -eq 'nsis') { Install $oldPackage '/S' } else { Install msiexec "/i `"$oldPackage`" /qn /norestart EXTERNAL_COMPONENT_PAWNIO=1 $log\old.log`"" }
+  $oldPackage = Get-Package $Old $fromSetup
+  $result = if ($Kind -eq 'folder-to-msi') { Install $oldPackage "/S /D=$oldFolder" } elseif ($fromSetup) { Install $oldPackage '/S' } else { Install msiexec "/i `"$oldPackage`" /qn /norestart EXTERNAL_COMPONENT_PAWNIO=1 $log\old.log`"" }
   $before = Get-Installation
   Assert '1.x installs' ($before.Entries.Count -eq 1) $result
 
   # It writes the first minute of history after about a minute.
-  Start-Process $app
+  Start-Process $oldApp
   [void](Wait-Until { Test-Path $database } 60)
   Start-Sleep 130
   Save-Screen 'old'
   Stop-App
   $minutes = Get-RecordedMinutes
   Assert '1.x recorded history' ($minutes -gt 0) "$minutes minutes"
-  $oldHash = (Get-FileHash $app).Hash
+  $oldHash = (Get-FileHash $oldApp).Hash
   $data = Get-DataHashes
 
   if ($Kind -eq 'msi') {
@@ -176,16 +243,27 @@ else {
     Assert 'an older PawnIO file is in place' ((Get-FileHash $module).Hash -ne $currentModule)
   }
 
+  if ($oldFolder -ne $folder) {
+    Use-Setup $oldApp
+    Test-FailedInstallation $oldFolder
+    if ($Kind -eq 'folder-to-msi') { Start-Process $oldApp; Start-Sleep 10 }
+  }
+
   $result = switch ($Kind) {
     'msi' { Install msiexec "/i `"$newPackage`" /qn /norestart $log\new.log`"" }
-    'msi-updater' { Install msiexec "/i `"$newPackage`" /passive /promptrestart AUTOLAUNCHAPP=True $log\new.log`"" }
+    'folder-to-msi' { Install msiexec "/i `"$newPackage`" /qn /norestart $log\new.log`"" }
+    { $_ -in 'msi-updater', 'setup-to-msi' } { Install msiexec "/i `"$newPackage`" /passive /promptrestart AUTOLAUNCHAPP=True $log\new.log`"" }
     'nsis' { Install $newPackage '/P /R /UPDATE' }
   }
   Assert 'the upgrade ends by itself' ($result -in 'exit 0', 'exit 3010') $result
   if ($Kind -eq 'msi') {
     Assert 'the upgrade replaces the older PawnIO file' ((Get-FileHash $module).Hash -eq $currentModule)
   }
-  if ($Kind -ne 'msi') {
+  if ($oldFolder -ne $folder) { Test-FormerSetup $oldFolder }
+  if ($Kind -eq 'folder-to-msi') {
+    Assert 'the running 1.x was ended' (-not (Get-Process hardware-visualizer -ErrorAction SilentlyContinue))
+  }
+  elseif ($Kind -ne 'msi') {
     Assert 'the new version starts after the update' (Wait-Until { Get-Process hardware-visualizer -ErrorAction SilentlyContinue } 30)
     Stop-App
   }
@@ -205,12 +283,26 @@ Assert 'only setup.exe adds uninstall.exe' ((Test-Path "$folder\uninstall.exe") 
 if ($Kind -ne 'nsis') {
   Assert 'the sensor service runs from its folder' ($installed.Service.State -eq 'Running' -and $installed.Service.PathName -like "*$folder*") "$($installed.Service.State) $($installed.Service.PathName)"
 }
-if ($before) {
+if ($oldFolder -ne $folder) {
+  $broken = @($installed.Shortcuts | Where-Object { $_ -notlike "* -> $app" })
+  Assert 'every shortcut starts the new version' ($installed.Shortcuts.Count -ge 1 -and $broken.Count -eq 0) ($installed.Shortcuts -join ', ')
+}
+elseif ($before) {
   Assert 'the shortcuts are the same' (($installed.Shortcuts -join "`n") -eq ($before.Shortcuts -join "`n")) ($installed.Shortcuts -join ', ')
 }
 
+if ($Kind -eq 'setup-to-msi') {
+  # For another user of the PC the app removes setup.exe when it starts.
+  $other = "$env:SystemDrive\Apps\Of another user"
+  [void](New-Item $other -ItemType Directory -Force)
+  'hardware-visualizer.exe', 'uninstall.exe', 'LICENSE' | ForEach-Object { Set-Content "$other\$_" 'old' }
+  $entry = "HKCU:\$run\Uninstall\HardwareVisualizer"
+  [void](New-Item $entry -Force)
+  Set-ItemProperty $entry InstallLocation "`"$other`""
+}
 $process = Start-Process $app -PassThru
 $shown = Wait-Until { $process.Refresh(); $process.HasExited -or $process.MainWindowHandle -ne 0 } 60
+if ($other) { Assert 'a start removes setup.exe of another user' (-not (Test-Path $other) -and -not (Test-Path $entry)) }
 # A history that cannot be opened is only logged, so a new minute has to arrive.
 Start-Sleep $(if ($before) { 130 } else { 15 })
 Save-Screen 'new'
