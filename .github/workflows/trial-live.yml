@@ -1,0 +1,32 @@
+name: "Trial: update 1.14.0 from the live release"
+# On disposable machines and this branch only, not for merging. It publishes nothing.
+on:
+  push:
+    branches: ["test/bridge-to-v2-trial"]
+    paths: ["trial/live.ps1"]
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ["msi", "nsis"]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.14.0 --repo $env:GITHUB_REPOSITORY --dir old/v1.14.0 --pattern '*.msi' --pattern '*-setup.exe'
+          ./trial/live.ps1 -Kind ${{ matrix.kind }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: live-${{ matrix.kind }}
+          path: result
+          retention-days: 3
