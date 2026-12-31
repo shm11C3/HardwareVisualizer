@@ -265,6 +265,9 @@ pub struct Backend {
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
+  /// What was saved. The generated data does not change by it.
+  #[cfg(test)]
+  pub edits: std::sync::Mutex<Vec<Edit>>,
 }
 
 #[derive(Clone)]
@@ -297,6 +300,8 @@ impl Backend {
       analytics: Analytics::demo(),
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      edits: Default::default(),
     };
     (backend, receiver)
   }
@@ -327,6 +332,8 @@ impl Backend {
       analytics,
       #[cfg(test)]
       reads: Default::default(),
+      #[cfg(test)]
+      edits: Default::default(),
     };
     (backend, receiver)
   }
@@ -403,6 +410,8 @@ impl Backend {
     &self,
     edit: Edit,
   ) -> Fetch<Result<(), HardwareChangeRejection>> {
+    #[cfg(test)]
+    self.edits.lock().unwrap().push(edit.clone());
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
   }
 

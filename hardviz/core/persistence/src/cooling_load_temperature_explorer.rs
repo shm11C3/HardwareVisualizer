@@ -369,7 +369,7 @@ pub async fn load_cooling_load_temperature_explorer(
     |day| day.date,
     |own| own.summary.iter().map(DailyIdleSample::from).collect(),
   );
-  let baseline_state = resolve_baseline_state(current.period, &idle_samples).await?;
+  let baseline_state = resolve_baseline_state(&current, &idle_samples).await?;
   let yesterday = chrono::Local::now().date_naive() - Duration::days(1);
 
   let BaselineState::Established {
