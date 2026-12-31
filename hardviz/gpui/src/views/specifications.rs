@@ -806,7 +806,7 @@ fn health(health: &StorageHealth, columns: u16, cx: &App) -> Div {
 
 fn current_drives(health: &StorageHealth, cx: &App) -> Vec<Drive> {
   let unit = Settings::get(cx).values().temperature_unit;
-  drives(health, chrono::Local::now().date_naive(), unit)
+  drives(health, crate::clock::local_now().date_naive(), unit)
 }
 
 fn drive_card(index: usize, drive: &Drive, cx: &App) -> Div {

@@ -71,7 +71,7 @@ pub fn init(folder: Option<PathBuf>) {
 fn create(folder: &Path) -> io::Result<File> {
   fs::create_dir_all(folder)?;
   delete_old(folder)?;
-  let now = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+  let now = crate::clock::local_now().format("%Y-%m-%d_%H-%M-%S");
   // Two starts within a second share the file.
   File::options()
     .append(true)

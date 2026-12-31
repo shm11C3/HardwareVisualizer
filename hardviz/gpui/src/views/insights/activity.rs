@@ -212,7 +212,7 @@ impl ActivityView {
       let load = Load {
         range,
         gpu: gpu.clone(),
-        read_at: Some(Utc::now()),
+        read_at: Some(crate::clock::now()),
         history: known.and_then(|load| load.history),
         _reading: reading,
       };
@@ -271,7 +271,7 @@ impl ActivityView {
     let Some(period) = activity.find(&graphs.of) else {
       return;
     };
-    let range = activity::graph_range(period, Utc::now());
+    let range = activity::graph_range(period, crate::clock::now());
     let gpu = activity.gpu(cx);
     if graphs.gpu != gpu {
       graphs.gpu = gpu.clone();
@@ -300,7 +300,7 @@ impl ActivityView {
     if !backend.has_archive() {
       return;
     }
-    let end = Utc::now();
+    let end = crate::clock::now();
     let start = end - ViewState::get(cx).activity_reach.length();
     let fetch = backend.workload_periods(start, end);
     self.reading = Some(cx.spawn(async move |this, cx| {
@@ -963,7 +963,7 @@ mod tests {
 
   #[test]
   fn a_load_that_could_not_be_read_keeps_what_was_known() {
-    let end = Utc::now();
+    let end = crate::clock::now();
     let start = end - chrono::Duration::hours(3);
     let range = Selection::Fixed { start, end }.resolve(end);
     let gpu = demo::gpu_names().into_iter().next();
