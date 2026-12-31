@@ -6,8 +6,9 @@
 # msi-updater  the upgrade the updater of 1.x starts
 # nsis         the same with setup.exe
 # msi-fresh    no 1.x, with the PawnIO option of the MSI, and a SQLite history
+# msi-prerelease  the update of an earlier prerelease, which is in $Old
 param(
-  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'msi-fresh')][string]$Kind,
+  [Parameter(Mandatory)][ValidateSet('msi', 'msi-updater', 'nsis', 'msi-fresh', 'msi-prerelease')][string]$Kind,
   # Folders with one MSI and one setup.exe each.
   [Parameter(Mandatory)][string]$Old,
   [Parameter(Mandatory)][string]$New,
@@ -133,6 +134,20 @@ if ($Kind -eq 'msi-fresh') {
   $now = Get-DataHashes
   Assert 'the SQLite history is left alone, and nothing is added' ($now.Count -eq 1 -and $now[$sqlite] -eq $data[$sqlite]) ($now.Keys -join ', ')
   Remove-Item $settings -Recurse
+}
+elseif ($Kind -eq 'msi-prerelease') {
+  # Windows compares three numbers only, so both have the same version, as do the files
+  # in them. It must not leave out a file that it then removes with the old version.
+  function Get-Files { @(Get-ChildItem $folder -Recurse -File | ForEach-Object FullName | Sort-Object) }
+  $result = Install msiexec "/i `"$(Get-Package $Old)`" /qn /norestart $log\old.log`""
+  $files = Get-Files
+  Assert 'the prerelease installs' ($files -contains $app) $result
+  $result = Install msiexec "/i `"$newPackage`" /passive /promptrestart AUTOLAUNCHAPP=True $log\new.log`""
+  Assert 'the update ends by itself' ($result -in 'exit 0', 'exit 3010') $result
+  $missing = @($files | Where-Object { -not (Test-Path $_) })
+  Assert 'the update keeps every file' ($missing.Count -eq 0) ($missing -join ', ')
+  Assert 'the new version starts after the update' (Wait-Until { Get-Process hardware-visualizer -ErrorAction SilentlyContinue } 30)
+  Stop-App
 }
 else {
   $oldPackage = Get-Package $Old

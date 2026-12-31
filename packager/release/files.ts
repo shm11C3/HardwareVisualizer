@@ -22,6 +22,9 @@ if (!version)
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 const downloads = `https://github.com/shm11C3/HardwareVisualizer/releases/download/${tag}`;
 
+// The packager explains the tilde. GitHub would put a dot in its place.
+const linuxVersion = version.replace("-", "~");
+
 interface Package {
   name: string;
   // The name it is built with, where the release has another one.
@@ -53,10 +56,12 @@ const PACKAGES: Package[] = [
   },
   {
     name: `HardwareVisualizer_${version}_amd64.deb`,
+    built: `HardwareVisualizer_${linuxVersion}_amd64.deb`,
     update: ["linux-x86_64-deb"],
   },
   {
     name: `HardwareVisualizer-${version}-1.x86_64.rpm`,
+    built: `HardwareVisualizer-${linuxVersion}-1.x86_64.rpm`,
     update: ["linux-x86_64-rpm"],
   },
   { name: `HardwareVisualizer_${version}_x86_64.tar.gz` },
