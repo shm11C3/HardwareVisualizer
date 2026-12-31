@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -230,11 +231,12 @@ impl Drop for ProcessGuard {
 
 pub fn run_monitor(
   binary_path: &Path,
+  arguments: &[OsString],
   timing: &Timing,
 ) -> Result<MonitorRun, Box<dyn std::error::Error>> {
   let preexisting_webview_pids = collect_preexisting_webview_pids()?;
 
-  let guard = launch_process(binary_path)?;
+  let guard = launch_process(binary_path, arguments)?;
   let pid = Pid::from_u32(guard.child.id());
   let mut session = Session {
     guard,
@@ -746,8 +748,10 @@ fn compact_token(token: &str) -> String {
 
 fn launch_process(
   binary_path: &Path,
+  arguments: &[OsString],
 ) -> Result<ProcessGuard, Box<dyn std::error::Error>> {
   let child = Command::new(binary_path)
+    .args(arguments)
     .env(main_window::CLOSE_TO_BACKGROUND_ENV, "1")
     .stderr(Stdio::piped())
     .spawn()?;
