@@ -28,7 +28,7 @@ use std::{
   },
 };
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use gpui::{App, Global};
 use hardviz_core::{
   event_bus::EventBus,
@@ -49,6 +49,7 @@ use hardviz_persistence::{
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
   cooling_verdict::CoolingVerdict,
+  detected_hardware::DetectedChange,
   hardware_change::HardwareChangeRejection,
   hardware_change_comparison::HardwareChangeComparison,
   period_temperature::PeriodTemperatures,
@@ -203,6 +204,8 @@ pub struct Cooling {
   /// How hot the CPU normally is with each configuration.
   pub temperatures: PeriodTemperatures,
   pub changes: HardwareChanges,
+  /// Replaced parts that the user has not recorded.
+  pub detected: Vec<DetectedChange>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -262,8 +265,15 @@ impl StorageCheck {
 
 pub enum Source {
   Machine(Box<machine::Machine>),
-  /// With whether PawnIO was "installed" since the start.
-  Demo(Arc<AtomicBool>),
+  Demo(Arc<DemoState>),
+}
+
+/// What the user did with the generated data since the start.
+#[derive(Default)]
+pub struct DemoState {
+  /// PawnIO was "installed".
+  has_pawnio: AtomicBool,
+  has_dismissed_change: AtomicBool,
 }
 
 pub struct Backend {
@@ -430,6 +440,14 @@ impl Backend {
     fetch!(self, |machine| machine.edit_hardware_changes(edit), Ok(()))
   }
 
+  /// Stops suggesting a change, because it was recorded or was none.
+  pub fn dismiss_detected_change(&self, moment: NaiveDateTime) -> Fetch<()> {
+    if let Source::Demo(state) = &self.source {
+      state.has_dismissed_change.store(true, Ordering::Relaxed);
+    }
+    fetch!(self, |machine| machine.dismiss_detected_change(moment), ())
+  }
+
   /// Writes the history and `label` to `destination`, while recording continues.
   pub fn back_up(&self, label: BackupLabel, destination: PathBuf) -> Fetch<()> {
     fetch!(self, |machine| machine.back_up(label, destination), {
@@ -511,7 +529,7 @@ impl Backend {
   }
 
   fn is_demo_installed(&self) -> bool {
-    matches!(&self.source, Source::Demo(done) if done.load(Ordering::Relaxed))
+    matches!(&self.source, Source::Demo(done) if done.has_pawnio.load(Ordering::Relaxed))
   }
 
   /// Windows asks the user first. Only after the user agreed to an installation.
@@ -522,7 +540,7 @@ impl Backend {
     };
     fetch!(self, |_machine| sensors::set_up(), {
       demo::set_up_pawnio().await;
-      done.store(true, Ordering::Relaxed);
+      done.has_pawnio.store(true, Ordering::Relaxed);
       SetupEnd::Installed
     })
   }
@@ -714,7 +732,15 @@ impl Backend {
   }
 
   pub fn cooling(&self) -> Fetch<Cooling> {
-    fetch!(self, |machine| machine.cooling(), demo::cooling())
+    let has_suggestion = !matches!(
+      &self.source,
+      Source::Demo(state) if state.has_dismissed_change.load(Ordering::Relaxed)
+    );
+    fetch!(self, |machine| machine.cooling(), {
+      let mut cooling = demo::cooling();
+      cooling.detected.retain(|_| has_suggestion);
+      cooling
+    })
   }
 
   pub fn cooling_timeline(&self, period: CoolingPeriod) -> Fetch<Timeline> {

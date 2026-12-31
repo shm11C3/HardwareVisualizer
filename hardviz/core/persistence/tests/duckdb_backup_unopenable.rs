@@ -37,8 +37,8 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 /// A part of the newest upgrade step, and the SQL that takes the step back.
-const NEWEST_STEP: &str = "hardware_changes ADD COLUMN time";
-const UNDO_NEWEST_STEP: &str = "ALTER TABLE hardware_changes DROP COLUMN time";
+const NEWEST_STEP: &str = "CREATE TABLE detected_hardware";
+const UNDO_NEWEST_STEP: &str = "DROP TABLE detected_hardware";
 
 /// Without the shared dispatch boundary, so it can run beside the other test.
 #[tokio::test]

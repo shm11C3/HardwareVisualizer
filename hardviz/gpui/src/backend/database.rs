@@ -23,6 +23,7 @@ use hardviz_persistence::{
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
+  detected_hardware,
   hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
   hardware_change_comparison::load_hardware_change_comparisons,
   period_temperature::load_period_temperatures,
@@ -527,6 +528,11 @@ pub async fn cooling() -> Result<Cooling, String> {
     covariates,
     comparisons,
     temperatures,
+    detected: native(
+      detected_hardware::detected_changes()
+        .await
+        .map_err(|e| e.to_string())?,
+    )?,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
   })
@@ -646,6 +652,13 @@ pub async fn edit_hardware_changes(
     Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
     Err(error) => Err(error.to_string()),
   }
+}
+
+pub async fn dismiss_detected_change(
+  moment: chrono::NaiveDateTime,
+) -> Result<(), String> {
+  let dismissed = detected_hardware::dismiss(moment).await;
+  native(dismissed.map_err(|e| e.to_string())?)
 }
 
 /// How many rows the file has.

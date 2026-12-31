@@ -574,6 +574,28 @@ fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_detected_change_waits_for_the_user(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  app.activate("Button", "Review and record");
+  app.get("Dialog", "Record hardware change");
+  assert!(app.get("CheckBox", "CPU").is("toggled"));
+  assert!(!app.get("CheckBox", "Motherboard").is("toggled"));
+  assert_eq!(
+    app.get("TextInput", "Time (optional)").aria["value"],
+    "18:20"
+  );
+
+  // Looking at it decides nothing.
+  app.press("escape");
+  app.wait(Duration::from_secs(1));
+  app.activate("Button", "Not a change");
+  assert_eq!(app.find("Button", "Not a change"), None);
+  assert_eq!(app.find("Button", "Review and record"), None);
+}
+
+#[gpui::test]
 fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

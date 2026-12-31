@@ -7,7 +7,7 @@ use std::{
   time::Duration,
 };
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use hardviz_core::{
   collector::{
     ExternalSensorDeviceCollector, HistoryStore, LiveStorageHealthCollector,
@@ -41,7 +41,8 @@ use hardviz_persistence::{
   backup::{self, BackupContents, BackupError, BackupLabel, KeptHistory},
   cleanup_old_data,
   database::{db, dispatch},
-  hardware_change::HardwareChangeRejection,
+  detected_hardware::{self, ReportedPart},
+  hardware_change::{HardwareChangePart, HardwareChangeRejection},
   local_storage_health_date_string,
   process_usage::AppProcessUsage,
   record_volume_capacity, refresh_storage_health_for_date,
@@ -76,6 +77,8 @@ struct Workers {
   cooling: Option<CoolingRollupController>,
   storage: Option<StorageHealthController>,
   cleanup: Option<JoinHandle<()>>,
+  /// Compares the parts of this PC with those of the last start.
+  detection: Option<JoinHandle<()>>,
 }
 
 /// A worker that runs while it is switched on.
@@ -200,6 +203,15 @@ impl Machine {
       workers.room_scan = room_scan(&runtime, &room_sensor);
       let (cooling, first_rollup) = CoolingRollupController::setup(runtime.clone());
       workers.cooling = Some(cooling);
+      let (started, parts) = (
+        crate::clock::local_now().naive_local(),
+        reported_parts(Arc::clone(&history)),
+      );
+      workers.detection = Some(runtime.spawn(async move {
+        if let Err(error) = detected_hardware::observe(parts.await, started).await {
+          tracing::warn!(%error, "the parts of this PC were not compared");
+        }
+      }));
       workers.cleanup = settings.delete_after().map(|days| {
         runtime.spawn(async move {
           // Days that were not rolled up yet must be read before they are deleted.
@@ -336,6 +348,11 @@ impl Machine {
       }
       if let Some(storage) = workers.storage {
         storage.terminate().await;
+      }
+      if let Some(detection) = workers.detection {
+        // The next start compares again.
+        detection.abort();
+        let _ = detection.await;
       }
       if let Some(cleanup) = workers.cleanup {
         let _ = cleanup.await;
@@ -603,6 +620,17 @@ impl Machine {
     }
   }
 
+  pub fn dismiss_detected_change(
+    &self,
+    moment: NaiveDateTime,
+  ) -> impl Future<Output = Result<(), String>> + use<> {
+    let archive = self.require_archive();
+    async move {
+      archive?;
+      database::dismiss_detected_change(moment).await
+    }
+  }
+
   pub fn back_up(
     &self,
     label: BackupLabel,
@@ -741,6 +769,32 @@ pub async fn cpu(history: Arc<HistoryStore>) -> Result<Cpu, String> {
     Ok(Cpu { info, threads })
   })
   .await
+}
+
+/// The parts of this PC that say what they are. One that does not answer is left
+/// out, because that is no sign of another part.
+async fn reported_parts(history: Arc<HistoryStore>) -> Vec<ReportedPart> {
+  let (cpu, board) = tokio::join!(cpu(history), motherboard());
+  let cpu = cpu.map(|cpu| cpu.info.name);
+  let board = board.map(|board| {
+    if board.product.trim().is_empty() {
+      return String::new();
+    }
+    format!("{} {}", board.manufacturer.trim(), board.product.trim())
+  });
+  [
+    (HardwareChangePart::Cpu, cpu),
+    (HardwareChangePart::Motherboard, board),
+  ]
+  .into_iter()
+  .filter_map(|(part, name)| {
+    let name = name
+      .inspect_err(|error| tracing::debug!(%error, ?part, "a part has no name"))
+      .ok()?;
+    let name = name.trim().to_owned();
+    (!name.is_empty()).then_some(ReportedPart { part, name })
+  })
+  .collect()
 }
 
 pub async fn cpu_temperatures() -> Result<CpuTemperatures, String> {

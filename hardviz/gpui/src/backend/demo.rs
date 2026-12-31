@@ -52,6 +52,7 @@ use hardviz_persistence::{
   cooling_delta_baseline::DeltaBaselineState,
   cooling_rollup::CpuLoadBand,
   cooling_verdict::{CoolingVerdict, Level, Reading, Window},
+  detected_hardware::{DetectedChange, ReplacedPart},
   hardware_change::{HardwareChange, HardwareChangePart, HardwareChangeParts},
   hardware_change_comparison::{
     ChangeAmbientReading, ChangeBandComparison, ChangeBandDeltaComparison,
@@ -1572,7 +1573,17 @@ pub fn cooling() -> Cooling {
     (BaselinePeriod::AfterChange(day(68)), None),
     (BaselinePeriod::AfterChange(day(60)), Some(baseline)),
   ];
+  let replaced = ReplacedPart {
+    part: HardwareChangePart::Cpu,
+    before: "AMD Ryzen 5 7600 6-Core Processor".into(),
+    after: cpu().info.name,
+  };
+  let detected = day(2).and_hms_opt(18, 20, 0).map(|moment| DetectedChange {
+    moment,
+    parts: vec![replaced],
+  });
   Cooling {
+    detected: detected.into_iter().collect(),
     has_no_temperature: false,
     bands: cooling_bands(),
     covariates: cooling_covariates(),
