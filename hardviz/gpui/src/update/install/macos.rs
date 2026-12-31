@@ -1,5 +1,5 @@
 use std::{
-  io::ErrorKind,
+  cell::Cell,
   path::{Path, PathBuf},
   process::Command,
 };
@@ -14,79 +14,66 @@ pub fn install(package: Package, content: &[u8]) -> Result<(), String> {
   let bundle = Package::bundle(&app).ok_or("the app is in no bundle")?;
   let folder = folder()?;
   let archive = write(&folder, "update.tar.gz", content)?;
-  let new = unpack(&archive, &folder)?;
-  match replace(bundle, &new) {
-    Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-      let mut command = as_administrator(bundle, &archive, &sha256_hex(content));
-      run(&mut command, &folder, |code| code == 0)
-    }
-    end => end.map_err(|error| format!("{}: {error}", bundle.display())),
+  let digest = sha256_hex(content);
+  let arguments = [bundle, &archive, Path::new(&digest)];
+  let is_denied = Cell::new(false);
+  let end = run(&mut as_user(arguments), &folder, |code| {
+    is_denied.set(code == DENIED);
+    code == 0
+  });
+  if is_denied.get() {
+    return run(&mut as_administrator(arguments), &folder, |code| code == 0);
   }
+  end
 }
 
-fn unpack(archive: &Path, folder: &tempfile::TempDir) -> Result<PathBuf, String> {
-  let unpacked = folder.path().join("new");
-  std::fs::create_dir(&unpacked).map_err(|error| error.to_string())?;
-  let mut command = Command::new("/usr/bin/tar");
-  command.arg("-xzf").arg(archive).arg("-C").arg(&unpacked);
-  run(&mut command, folder, |code| code == 0)?;
-  let entries = std::fs::read_dir(&unpacked).map_err(|error| error.to_string())?;
-  let mut bundles = entries
-    .filter_map(|entry| Some(entry.ok()?.path()))
-    .filter(|path| path.extension().is_some_and(|name| name == "app"));
-  bundles
-    .next()
-    .ok_or_else(|| "the update has no app".to_owned())
-}
+/// The exit code of [`REPLACE`] when it may not change the folder of the app. Nothing
+/// has changed then.
+const DENIED: i32 = 77;
 
-/// Puts the old one back when the new one does not get to its place.
-fn replace(bundle: &Path, new: &Path) -> std::io::Result<()> {
-  let parent = bundle.parent().unwrap_or(Path::new("/"));
-  // On the same volume, where a folder is moved in one step.
-  let beside = tempfile::Builder::new()
-    .prefix(".hardviz-update-")
-    .tempdir_in(parent)?;
-  let ready = beside.path().join("new.app");
-  let old = beside.path().join("old.app");
-  let copied = Command::new("/bin/cp")
-    .arg("-R")
-    .arg(new)
-    .arg(&ready)
-    .status()?;
-  if !copied.success() {
-    return Err(std::io::Error::other("could not copy the new version"));
-  }
-  std::fs::rename(bundle, &old)?;
-  if let Err(error) = std::fs::rename(&ready, bundle) {
-    std::fs::rename(&old, bundle)?;
-    return Err(error);
-  }
-  // Finder and the Dock look at the bundle again.
-  let _ = std::fs::File::open(bundle)
-    .and_then(|bundle| bundle.set_modified(std::time::SystemTime::now()));
-  Ok(())
-}
-
-/// Runs as root. The arguments are the installed app, the archive and its digest.
+/// The arguments are the installed app, the archive and its digest. Other programs of
+/// the user can change the archive, so root uses a copy of its own. The versions are
+/// exchanged beside the app, on the same volume, where a folder is moved in one step.
 const REPLACE: &str = r#"set -e
-folder=$(mktemp -d /tmp/hardviz-update-XXXXXX)
-trap 'rm -rf "$folder"' EXIT
-copy=$folder/update.tar.gz
-cp "$2" "$copy"
-echo "$3  $copy" | shasum -a 256 -c -
-mkdir "$folder/new"
-tar -xzof "$copy" -C "$folder/new"
-mv "$1" "$folder/old.app"
-mv "$folder/new/"*.app "$1" || {
-  rm -rf "$1"
-  mv "$folder/old.app" "$1"
+checked=$(mktemp -d /tmp/hardviz-update-XXXXXX)
+trap 'rm -rf "$checked"' EXIT
+cp "$2" "$checked/update.tar.gz"
+echo "$3  $checked/update.tar.gz" | shasum -a 256 -c -
+beside=$(mktemp -d "$(dirname "$1")/.hardviz-update-XXXXXX") || exit 77
+if ! { mkdir "$beside/new" && tar -xzof "$checked/update.tar.gz" -C "$beside/new"; }; then
+  rm -rf "$beside"
   exit 1
-}
+fi
+if ! mv "$1" "$beside/old.app"; then
+  rm -rf "$beside"
+  exit 77
+fi
+if ! mv "$beside/new/"*.app "$1"; then
+  # Without a way back, the old version stays where it is.
+  mv "$beside/old.app" "$1" || {
+    echo "The old version is in $beside" >&2
+    exit 1
+  }
+  rm -rf "$beside"
+  exit 1
+fi
+rm -rf "$beside" || true
+# Finder and the Dock look at the app again.
 touch "$1"
 "#;
 
+fn as_user(arguments: [&Path; 3]) -> Command {
+  let mut command = Command::new("/bin/sh");
+  command
+    .args(["-c", REPLACE, "sh"])
+    .args(arguments)
+    // The programs of the system, like for the administrator.
+    .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+  command
+}
+
 /// The same after the user has entered a password.
-fn as_administrator(bundle: &Path, archive: &Path, digest: &str) -> Command {
+fn as_administrator(arguments: [&Path; 3]) -> Command {
   const SCRIPT: &str = r#"on run theArguments
   set theCommand to "/bin/sh -c"
   repeat with theArgument in theArguments
@@ -95,82 +82,145 @@ fn as_administrator(bundle: &Path, archive: &Path, digest: &str) -> Command {
   do shell script theCommand with administrator privileges
 end run"#;
   let mut command = Command::new("/usr/bin/osascript");
-  command
-    .args(["-e", SCRIPT, REPLACE, "sh"])
-    .args([bundle, archive, Path::new(digest)]);
+  command.args(["-e", SCRIPT, REPLACE, "sh"]).args(arguments);
   command
 }
 
 #[cfg(test)]
 mod tests {
+  use std::os::unix::fs::PermissionsExt;
+
   use super::*;
+
+  struct Update {
+    folder: tempfile::TempDir,
+    installed: PathBuf,
+    archive: PathBuf,
+    digest: String,
+  }
+
+  impl Update {
+    fn new() -> Self {
+      let folder = folder().unwrap();
+      let new = bundle(&folder.path().join("new"), "new");
+      let archive = folder.path().join("it's packed");
+      let packed = Command::new("/usr/bin/tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(new.parent().unwrap())
+        .arg("Hardware.app")
+        .status();
+      assert!(packed.unwrap().success());
+      let installed = bundle(&folder.path().join("the user's"), "old");
+      std::fs::write(installed.join("only-in-the-old-one"), "").unwrap();
+      let digest = sha256_hex(&std::fs::read(&archive).unwrap());
+      Self {
+        folder,
+        installed,
+        archive,
+        digest,
+      }
+    }
+
+    fn arguments(&self) -> [&Path; 3] {
+      [&self.installed, &self.archive, Path::new(&self.digest)]
+    }
+
+    fn run(&self, command: &mut Command) -> Result<(), String> {
+      run(command, &self.folder, |code| code == 0)
+    }
+
+    fn version(&self) -> String {
+      std::fs::read_to_string(self.installed.join("version")).unwrap()
+    }
+
+    /// Nothing is left beside the app.
+    fn is_alone(&self) -> bool {
+      let folder = std::fs::read_dir(self.installed.parent().unwrap());
+      folder.unwrap().count() == 1
+    }
+  }
 
   fn bundle(folder: &Path, version: &str) -> PathBuf {
     let bundle = folder.join("Hardware.app");
-    std::fs::create_dir_all(bundle.join("Contents")).unwrap();
-    std::fs::write(bundle.join("Contents/version"), version).unwrap();
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("version"), version).unwrap();
     bundle
   }
 
-  fn pack(folder: &Path) -> PathBuf {
-    let archive = folder.join("it's packed");
-    let packed = Command::new("/usr/bin/tar")
-      .arg("-czf")
-      .arg(&archive)
-      .arg("-C")
-      .arg(folder)
-      .arg("Hardware.app")
-      .status();
-    assert!(packed.unwrap().success());
-    archive
+  #[test]
+  fn the_app_is_replaced_by_the_one_in_the_archive() {
+    let update = Update::new();
+    update.run(&mut as_user(update.arguments())).unwrap();
+    assert_eq!(update.version(), "new");
+    assert!(!update.installed.join("only-in-the-old-one").exists());
+    assert!(update.is_alone());
   }
 
   #[test]
-  fn the_bundle_is_replaced_by_the_one_in_the_archive() {
-    let [source, target] = [(); 2].map(|()| folder().unwrap());
-    bundle(source.path(), "new");
-    let archive = pack(source.path());
-    let installed = bundle(target.path(), "old");
-    std::fs::write(installed.join("Contents/only-in-the-old-one"), "").unwrap();
-
-    let work = folder().unwrap();
-    let new = unpack(&archive, &work).unwrap();
-    replace(&installed, &new).unwrap();
-    let version = std::fs::read_to_string(installed.join("Contents/version"));
-    assert_eq!(version.unwrap(), "new");
-    assert!(!installed.join("Contents/only-in-the-old-one").exists());
-    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 1);
-
-    replace(&installed, &work.path().join("missing")).unwrap_err();
-    assert!(installed.join("Contents/version").exists());
-    std::fs::write(&archive, "no archive").unwrap();
-    assert!(unpack(&archive, &folder().unwrap()).is_err());
+  fn an_archive_that_was_exchanged_is_not_installed() {
+    let update = Update::new();
+    std::fs::write(&update.archive, "exchanged").unwrap();
+    let error = update.run(&mut as_user(update.arguments())).unwrap_err();
+    assert!(error.contains("FAILED"), "{error}");
+    assert_eq!(update.version(), "old");
+    assert!(update.is_alone());
   }
 
   /// Without the password, which nobody can enter here.
   #[test]
-  fn the_administrator_installs_only_the_archive_that_was_checked() {
-    let [source, target] = [(); 2].map(|()| folder().unwrap());
-    bundle(source.path(), "new");
-    let archive = pack(source.path());
-    let digest = sha256_hex(&std::fs::read(&archive).unwrap());
-    let installed = bundle(&target.path().join("the user's"), "old");
-    let install = || {
-      let command = as_administrator(&installed, &archive, &digest);
-      let mut arguments: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
-      let script = arguments[1].to_str().unwrap();
-      let script = script.replace("with administrator privileges", "");
-      arguments[1] = script.into();
-      let mut command = Command::new(command.get_program());
-      run(command.args(arguments), &source, |code| code == 0)
+  fn the_administrator_gets_the_same_commands() {
+    let update = Update::new();
+    let command = as_administrator(update.arguments());
+    let mut arguments: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
+    let script = arguments[1].to_str().unwrap();
+    let script = script.replace("with administrator privileges", "");
+    arguments[1] = script.into();
+    let mut command = Command::new(command.get_program());
+    update.run(command.args(arguments)).unwrap();
+    assert_eq!(update.version(), "new");
+  }
+
+  #[test]
+  fn a_folder_that_the_user_may_not_change_needs_the_administrator() {
+    let update = Update::new();
+    let folder = update.installed.parent().unwrap();
+    let allow = |mode| {
+      std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
     };
-    let version = || std::fs::read_to_string(installed.join("Contents/version")).unwrap();
-    let checked = std::fs::read(&archive).unwrap();
-    std::fs::write(&archive, "exchanged").unwrap();
-    install().unwrap_err();
-    assert_eq!(version(), "old");
-    std::fs::write(&archive, checked).unwrap();
-    install().unwrap();
-    assert_eq!(version(), "new");
+    allow(0o555);
+    let status = as_user(update.arguments()).status().unwrap();
+    allow(0o755);
+    assert_eq!(status.code(), Some(DENIED));
+    assert_eq!(update.version(), "old");
+    assert!(update.is_alone());
+  }
+
+  #[test]
+  fn the_old_version_is_never_lost() {
+    let update = Update::new();
+    // A program that moves only to the places that match.
+    let run = |places: &str| {
+      let programs = update.folder.path().join("programs");
+      std::fs::create_dir_all(&programs).unwrap();
+      let program = programs.join("mv");
+      let script = format!(
+        "#!/bin/sh\ncase \"$1 $2\" in {places}) exec /bin/mv \"$@\";; esac\nexit 1\n"
+      );
+      std::fs::write(&program, script).unwrap();
+      std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+      let path = format!("{}:/usr/bin:/bin", programs.display());
+      let mut command = as_user(update.arguments());
+      update.run(command.env("PATH", path)).unwrap_err()
+    };
+    run("*old.app*");
+    assert_eq!(update.version(), "old");
+    assert!(update.is_alone());
+
+    let error = run("*/old.app");
+    let (_, beside) = error.split_once("The old version is in ").unwrap();
+    let kept = Path::new(beside).join("old.app/version");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "old");
   }
 }
