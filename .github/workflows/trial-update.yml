@@ -3,7 +3,8 @@ name: "Trial: update the bridge release to 2.x"
 on:
   push:
     branches: ["test/bridge-to-v2-trial"]
-    paths: ["trial/*.sh", "trial/*.ps1", "trial/serve.mjs", "trial/minutes.py", ".github/workflows/trial-update.yml"]
+    # Only when a new build of the bridge is named there.
+    paths: ["trial/runs.sh"]
 permissions:
   contents: read
   actions: read
@@ -17,8 +18,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { os: "windows-latest", system: "Windows", kind: "msi", old: "*.msi" }
+          - { os: "windows-latest", system: "Windows", kind: "nsis", old: "*-setup.exe" }
           - { os: "macos-latest", system: "macOS", kind: "app", old: "*_aarch64.app.tar.gz" }
+          - { os: "ubuntu-22.04", system: "Linux", kind: "deb", old: "*.deb" }
+          - { os: "ubuntu-24.04", system: "Linux", kind: "deb", old: "*.deb" }
+          - { os: "ubuntu-22.04", system: "Linux", kind: "appimage", old: "*.AppImage" }
+          - { os: "ubuntu-24.04", system: "Linux", kind: "appimage", old: "*.AppImage" }
           - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "fedora:latest" }
+          - { os: "ubuntu-latest", system: "Linux", kind: "rpm", old: "*.rpm", image: "opensuse/tumbleweed" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -48,7 +56,7 @@ jobs:
       - if: runner.os == 'Linux' && matrix.kind != 'rpm'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends xvfb dbus-x11 imagemagick mesa-vulkan-drivers fuse3 $([[ ${{ matrix.os }} == ubuntu-22.04 ]] && echo libfuse2 policykit-1 || echo libfuse2t64 polkitd pkexec) >/dev/null
+          sudo apt-get install -qy --no-install-recommends xvfb dbus-x11 imagemagick mesa-vulkan-drivers libegl1 fuse3 $([[ ${{ matrix.os }} == ubuntu-22.04 ]] && echo libfuse2 policykit-1 || echo libfuse2t64 polkitd pkexec) >/dev/null
           PYTHON=$(ls -d /opt/hostedtoolcache/Python/3.1[2-9]*/x64/bin/python3 | tail -1)
           export PYTHON
           "$PYTHON" -m pip install --quiet duckdb==2.0.1

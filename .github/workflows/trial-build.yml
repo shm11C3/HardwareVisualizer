@@ -8,13 +8,17 @@ on:
     paths: ["hardviz/**", "trial/configure.mjs", ".github/workflows/trial-build.yml"]
 permissions:
   contents: read
+  actions: read
 env:
   R2_CACHE_ALLOWED: "true"
 jobs:
   key:
     runs-on: ubuntu-latest
     steps:
-      - run: npx --yes @tauri-apps/cli@2 signer generate --ci -p trial -w trial.key >/dev/null
+      # The key of the first trial build, which also signed the files of 2.x.
+      - run: gh run download 52922686533 --repo "$GITHUB_REPOSITORY" --name key
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: key

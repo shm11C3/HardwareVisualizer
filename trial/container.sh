@@ -8,7 +8,7 @@ if command -v dnf; then
 else
   ok() { "$@" || [[ $? =~ ^10[2367]$ ]]; }
   ok zypper --non-interactive --quiet refresh
-  ok zypper --non-interactive install xorg-x11-server-Xvfb dbus-1 dbus-1-daemon polkit pkexec libvulkan_lvp procps ImageMagick nodejs-default python3-pip findutils \
+  ok zypper --non-interactive install xorg-x11-server-Xvfb dbus-1 dbus-1-daemon polkit pkexec libvulkan_lvp procps ImageMagick nodejs-default python3 python3-pip findutils \
     libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 dmidecode dejavu-fonts
 fi
 python3 -m pip install --quiet --break-system-packages duckdb==2.0.1
