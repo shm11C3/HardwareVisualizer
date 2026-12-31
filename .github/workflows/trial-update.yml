@@ -76,6 +76,7 @@ jobs:
           if [[ ${{ matrix.kind }} == nsis-to-msi ]]; then
             jq 'del(.platforms["windows-x86_64-nsis"])' release/latest-v2.json >list && mv list release/latest-v2.json
           fi
+          rm -f bridge/linuxdeploy*
           ls -l bridge old release
       - if: runner.os == 'Windows'
         shell: pwsh
