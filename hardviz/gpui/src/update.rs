@@ -50,6 +50,8 @@ pub struct Update {
   /// A window that closes to the tray takes the dialog along, and the next window
   /// shows it again.
   is_open: bool,
+  /// The user asked for the dialog while another one was open.
+  is_requested: bool,
 }
 
 impl Global for Update {}
@@ -79,13 +81,12 @@ pub fn start(cx: &mut App) {
       return;
     };
     cx.update(|cx| cx.default_global::<Update>().package = Some(package));
-    let mut has_found_out = false;
+    let mut is_first = true;
     loop {
       let check = cx.update(|cx| Backend::get(cx).newer_release(package.key()));
       let pause = match check.settle().await {
         Ok(found) => {
-          cx.update(|cx| tell(found, !has_found_out, cx));
-          has_found_out = true;
+          cx.update(|cx| tell(found, is_first, cx));
           INTERVAL
         }
         Err(error) => {
@@ -93,6 +94,7 @@ pub fn start(cx: &mut App) {
           RETRY
         }
       };
+      is_first = false;
       cx.background_executor().timer(pause).await;
     }
   })
@@ -123,8 +125,9 @@ pub fn offer(window: &mut Window, cx: &mut App) {
     return;
   };
   let is_new = ViewState::get(cx).announced_update.as_ref() != Some(&tag);
-  let was_open = cx.global::<Update>().is_open;
-  if (is_new || was_open) && !ViewState::get(cx).is_mini() {
+  let update = cx.global::<Update>();
+  let is_due = is_new || update.is_open || update.is_requested;
+  if is_due && !ViewState::get(cx).is_mini() {
     show(window, cx);
   }
 }
@@ -133,10 +136,13 @@ pub fn show(window: &mut Window, cx: &mut App) {
   let Some(release) = available(cx).cloned() else {
     return;
   };
-  if window.has_active_dialog(cx) {
+  let is_other_open = window.has_active_dialog(cx);
+  let update = cx.global_mut::<Update>();
+  update.is_requested = is_other_open && !update.is_open;
+  if is_other_open {
     return;
   }
-  cx.global_mut::<Update>().is_open = true;
+  update.is_open = true;
   window.open_dialog(cx, move |dialog, _, cx| {
     let step = cx.global::<Update>().step.clone();
     let is_installing = matches!(step, Step::Installing);

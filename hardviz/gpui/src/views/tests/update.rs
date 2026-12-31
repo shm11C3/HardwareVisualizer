@@ -92,6 +92,27 @@ fn it_waits_for_the_question_that_is_open(
   }
 }
 
+/// The version was announced before, so only the wish brings the dialog back.
+#[gpui::test]
+fn a_wish_during_another_question_comes_after_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  find(&mut app, Some("9.1.0"), true);
+  app.activate("Button", "Later");
+  app.window.update(consent::ask);
+  app.settle();
+  app.window.update(update::show);
+  app.settle();
+  assert!(!is_told(&mut app));
+  app.activate("Button", "Share");
+  assert!(is_told(&mut app));
+  // Asking for what is open already is no further wish.
+  app.window.update(update::show);
+  app.press("escape");
+  app.window.update(update::offer);
+  app.settle();
+  assert!(!is_told(&mut app));
+}
+
 #[gpui::test]
 fn the_tray_leaves_the_mini_monitor_for_it(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);

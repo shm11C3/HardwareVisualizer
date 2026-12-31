@@ -55,11 +55,11 @@ impl Package {
 
   #[cfg(windows)]
   fn of(app: &Path) -> Option<Self> {
-    Some(if crate::msi_notice::is_from_setup(app) {
-      Self::Setup
+    if crate::msi_notice::is_from_setup(app) {
+      Some(Self::Setup)
     } else {
-      Self::Msi
-    })
+      is_msi_installed().then_some(Self::Msi)
+    }
   }
 
   #[cfg(target_os = "macos")]
@@ -110,6 +110,27 @@ fn app_image_of(app: &Path, contents: &Path, file: PathBuf) -> Option<PathBuf> {
   app.starts_with(contents).then_some(file)
 }
 
+#[cfg(windows)]
+fn is_msi_installed() -> bool {
+  use windows::{
+    Win32::{
+      Foundation::ERROR_SUCCESS,
+      System::ApplicationInstallationAndServicing::MsiEnumRelatedProductsW,
+    },
+    core::{PWSTR, w},
+  };
+
+  // Every MSI since 1.x has it. `tauri-bundler` derives it from the name of the app.
+  let upgrade_code = w!("{A0A00AB1-C865-5819-98C8-8DE58296157A}");
+  // The length of a product code with the zero at its end.
+  let mut product = [0; 39];
+  // SAFETY: the call writes at most that many characters.
+  let answer = unsafe {
+    MsiEnumRelatedProductsW(upgrade_code, None, 0, PWSTR(product.as_mut_ptr()))
+  };
+  answer == ERROR_SUCCESS.0
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -148,7 +169,7 @@ mod tests {
   fn setup_leaves_its_uninstaller_beside_the_app() {
     let folder = tempfile::tempdir().unwrap();
     let app = folder.path().join("hardware-visualizer.exe");
-    assert_eq!(Package::of(&app), Some(Package::Msi));
+    assert_ne!(Package::of(&app), Some(Package::Setup));
     std::fs::write(folder.path().join("uninstall.exe"), "").unwrap();
     assert_eq!(Package::of(&app), Some(Package::Setup));
   }
