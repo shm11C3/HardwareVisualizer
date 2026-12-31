@@ -5,7 +5,7 @@ name: "Try the MSI over setup.exe of 1.15.0"
 on:
   push:
     branches: ["test/in-app-update-trial"]
-    paths: ["trial/setup.sh"]
+    paths: ["trial/setup.sh", "trial/check.ps1"]
 
 permissions:
   contents: read
@@ -20,24 +20,30 @@ jobs:
       fail-fast: false
       matrix:
         kind: ["setup-to-msi", "folder-to-msi"]
+        old: ["1.14.0", "1.15.0"]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Download
         shell: bash
+        env:
+          FROM: ${{ matrix.old }}
         run: |
-          # NEW=<run of ci.yml or publish.yml>, OLD=<run of trial-build.yml>, SOURCE=<commit>, VERSION
+          # NEW=<run of ci.yml or publish.yml>, OLD=<run of trial-build.yml>, VERSION
           . trial/setup.sh
           gh run download "$NEW" --repo "$GITHUB_REPOSITORY" --name packages-Windows --dir new
-          gh run download "$OLD" --repo "$GITHUB_REPOSITORY" --name bridge-Windows --dir old
-          gh api "repos/$GITHUB_REPOSITORY/contents/packager/windows/check-upgrade.ps1?ref=$SOURCE" -H "Accept: application/vnd.github.raw" > check.ps1
+          if [[ "$FROM" == 1.15.0 ]]; then
+            gh run download "$OLD" --repo "$GITHUB_REPOSITORY" --name bridge-Windows --dir old
+          else
+            packager/download-1x.sh old
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           find old new -type f
-      - name: Install over 1.15.0, start and remove
+      - name: Install over 1.x, start and remove
         shell: pwsh
         run: |
           python -m pip install --quiet --disable-pip-version-check duckdb==2.0.1
-          ./check.ps1 -Kind ${{ matrix.kind }} -Old old -New new -Version $env:VERSION
+          ./trial/check.ps1 -Kind ${{ matrix.kind }} -Old old -New new -Version $env:VERSION
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
-        with: { name: "from-setup-${{ matrix.kind }}", path: result, retention-days: 7 }
+        with: { name: "from-setup-${{ matrix.old }}-${{ matrix.kind }}", path: result, retention-days: 7 }
