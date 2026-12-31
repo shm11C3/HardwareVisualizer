@@ -71,8 +71,8 @@ fn as_administrator(bundle: &Path, new: &Path, folder: &Path) -> Command {
   set {bundle, new, old} to {quoted form of bundle, quoted form of new, quoted form of old}
   set move to "/bin/mv " & bundle & " " & old
   set take to "/bin/cp -R " & new & " " & bundle
-  set back to "(/bin/rm -rf " & bundle & "; /bin/mv " & old & " " & bundle & "; exit 1)"
-  do shell script move & " && { " & take & " || " & back & "; }" with administrator privileges
+  set restore to "(/bin/rm -rf " & bundle & "; /bin/mv " & old & " " & bundle & "; exit 1)"
+  do shell script move & " && { " & take & " || " & restore & "; }" with administrator privileges
 end run"#;
   let mut command = Command::new("/usr/bin/osascript");
   command
