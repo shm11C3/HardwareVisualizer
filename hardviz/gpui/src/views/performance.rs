@@ -43,8 +43,8 @@ use crate::{
     layout::{content_width, is_compact, is_narrow},
     panel::panel_heading,
     parts::{
-      CARD_PADDING, card, expander, heading, note, pill, placeholder, screen_title,
-      segmented, skeleton,
+      CARD_PADDING, card, expander, failure_placeholder, heading, note, pill,
+      placeholder, screen_title, segmented, skeleton,
     },
   },
   view_state::ViewState,
@@ -567,9 +567,10 @@ impl Performance {
   fn processes(&self, live: &Live, window: &Window, cx: &Context<Self>) -> Div {
     let body = match &live.processes {
       Loadable::Loading => skeleton(200.),
-      Loadable::Failed => placeholder(t(cx, Text::ProcessesFailed), cx)
-        .text_color(Palette::get(cx).danger)
-        .into_any_element(),
+      Loadable::Failed => {
+        failure_placeholder("processes-failure", Text::ProcessesFailed, cx)
+          .into_any_element()
+      }
       // Reused while the charts move, because nothing in it changed. GPUI does not
       // report what it reuses to assistive technology.
       Loadable::Ready(_) => cached_unless_a11y(

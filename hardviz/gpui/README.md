@@ -38,6 +38,9 @@ Neither a test nor a screen reader can see a plain string. Text that stands on i
 `heading_label` (`src/ui/label.rs`), as `note`, `numeric` and `pill` already are. When the name of a
 row or a control repeats the text inside it, wrap that in `named`, or it is read twice.
 
+Text that appears while the user is elsewhere is not read out either, whatever its role. Use
+`announced_note` for the outcome of an action and `failure_note` for a failure (`src/ui/parts.rs`).
+
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
 forms to it. It also compares the texts that the app draws with those in the accessibility tree, and

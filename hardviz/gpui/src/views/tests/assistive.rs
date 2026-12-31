@@ -3,9 +3,10 @@
 //! keyboard can still be out of its reach.
 
 use gpui::TestAppContext;
+use gpui_component::WindowExt;
 
 use super::{drawn::recorded, *};
-use crate::{consent, msi_notice, tray, update};
+use crate::{consent, i18n::Text, msi_notice, tray, ui::parts::load_failure, update};
 
 /// The colour picker of gpui-component answers the keyboard and the mouse only.
 const KEYBOARD_ONLY: [&str; 3] = [
@@ -285,4 +286,30 @@ fn settings_can_be_used(cx: &mut TestAppContext) {
     check(&mut app, page);
     app.activate("Button", "Back");
   }
+}
+
+/// The user looks for the result of a press where the press was, but a screen reader
+/// is still at the button.
+#[gpui::test]
+fn failures_are_announced(cx: &mut TestAppContext) {
+  let mut app = Interface::open(&mut recorded(cx));
+  app.window.update(|window, cx| {
+    window.open_dialog(cx, |dialog, _, cx| {
+      let failure = load_failure("retry-test", Text::LoadFailed, |_, _, _| {}, cx);
+      dialog.title("Test").child(failure)
+    });
+  });
+  app.settle();
+  app.get("Status", "Could not load the data.");
+  app.get("Button", "Try again");
+  check_texts(&mut app, "a failed read");
+  app.press("escape");
+
+  app.press("secondary-3");
+  app.activate("Button", "Dates and times");
+  app.type_text("tomorrow");
+  app.press("enter");
+  let failures = app.names("Status");
+  let is_told = |name: &String| name.starts_with("Enter a date and a time such as");
+  assert!(failures.iter().any(is_told), "{failures:?}");
 }

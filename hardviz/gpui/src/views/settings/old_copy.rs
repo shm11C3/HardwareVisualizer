@@ -16,8 +16,7 @@ use crate::{
   format,
   i18n::{Text, language, message, t},
   live::Loadable,
-  theme::Palette,
-  ui::parts::{load_failure, note},
+  ui::parts::{failure_note, load_failure, note},
 };
 
 /// Shown only while there is one.
@@ -147,9 +146,7 @@ impl Render for OldCopySetting {
       .child(note(facts, cx).w_full())
       .when(self.has_failed, |row| {
         row.child(
-          note(t(cx, Text::OldCopyRemoveFailed), cx)
-            .w_full()
-            .text_color(Palette::get(cx).danger),
+          failure_note("old-copy-failure", t(cx, Text::OldCopyRemoveFailed), cx).w_full(),
         )
       })
   }

@@ -11,6 +11,7 @@ use gpui_component::{
   Disableable, WindowExt,
   button::{Button, ButtonVariants},
   dialog::{Dialog, DialogFooter},
+  live_region::LiveRegion,
   scroll::ScrollableElement,
 };
 
@@ -178,9 +179,8 @@ fn choices(
         .child(label(t(cx, reason)))
         .when(failure.is_some(), |body| {
           body.child(
-            div()
-              .text_color(Palette::get(cx).danger)
-              .child(label(t(cx, Text::SetAsideFailed))),
+            LiveRegion::new("set-aside-failure", t(cx, Text::SetAsideFailed))
+              .text_color(Palette::get(cx).danger),
           )
         })
         .child(details(failure.unwrap_or(&problem.error), cx)),
