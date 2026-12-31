@@ -157,7 +157,7 @@ fn the_specs_are_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppCont
     .read_from_clipboard()
     .and_then(|item| item.text());
   // The day of the record, and the temperature a drive has now.
-  let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+  let today = crate::clock::local_now().format("%Y-%m-%d").to_string();
   let copied = copied.unwrap().replace(&today, "TODAY");
   let is_live = |line: &&str| line.contains(", Temp: ");
   assert_eq!(copied.lines().filter(is_live).count(), 1);

@@ -161,7 +161,8 @@ impl RangeForm {
       Some(moment(time, |time| time.and_local_timezone(Local))?.with_timezone(&Utc))
     };
     let period = time(&self.start).zip(time(&self.end));
-    let result = period.map(|(start, end)| Selection::between(start, end, Utc::now()));
+    let result =
+      period.map(|(start, end)| Selection::between(start, end, crate::clock::now()));
     self.failure = match result {
       Some(Ok(selection)) => {
         cx.emit(Applied(selection));
@@ -174,7 +175,7 @@ impl RangeForm {
       Some(Err(RangeError::InFuture)) => Some(t(cx, Text::RangeInFuture).into()),
       None => {
         let pattern = pattern(language(cx));
-        let example = Local::now().format(&pattern);
+        let example = crate::clock::local_now().format(&pattern);
         Some(message::range_not_a_date(cx, example).into())
       }
     };
@@ -245,7 +246,7 @@ fn parse(text: &str, language: Language) -> Option<NaiveDateTime> {
 
 impl Render for RangeForm {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let zone = Local::now().format("UTC%:z").to_string();
+    let zone = crate::clock::local_now().format("UTC%:z").to_string();
     let parts = [End::Start, End::End].map(|end| self.part(end, cx));
     div()
       .flex()

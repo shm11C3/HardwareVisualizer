@@ -161,7 +161,12 @@ impl Timeline {
     let moment = date.and_time(time);
     let index = self.times.iter().rposition(|column| *column <= moment)?;
     let is_last = index + 1 == self.times.len();
-    (!is_last || moment - self.times[index] < self.width).then_some(index)
+    let start = self.times[index];
+    if is_last && moment - start >= self.width {
+      return None;
+    }
+    // Two columns start at the same time where the clock was put back.
+    self.times.iter().position(|column| *column == start)
   }
 
   /// The days up to and with `last`, also those without a summary.
@@ -359,7 +364,8 @@ mod tests {
     timeline.times = ["01:00", "01:00", "02:00"]
       .map(|start| time(&format!("2026-11-01T{start}:00")))
       .to_vec();
-    assert_eq!(place(&timeline, "2026-11-01T01:30:00"), Some(1));
+    // A time that came twice is the first one, as where the day is divided.
+    assert_eq!(place(&timeline, "2026-11-01T01:30:00"), Some(0));
     assert_eq!(place(&timeline, "2026-11-01T02:30:00"), Some(2));
     timeline.times[0] = time("2026-10-31T23:00:00");
     assert_eq!(place(&timeline, "2026-11-01T03:30:00"), None);

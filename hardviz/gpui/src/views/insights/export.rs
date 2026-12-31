@@ -109,7 +109,7 @@ impl ExportForm {
   }
 
   fn save(&mut self, kind: ArchiveExportKind, cx: &mut Context<Self>) {
-    let range = self.selection.resolve(Utc::now());
+    let range = self.selection.resolve(crate::clock::now());
     let folder = std::env::home_dir().unwrap_or_default();
     let chosen = cx.prompt_for_new_path(&folder, Some(&file_name(kind, range)));
     self.outcome = None;

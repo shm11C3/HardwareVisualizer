@@ -102,7 +102,7 @@ impl BackupSettings {
     let folder = std::env::home_dir().unwrap_or_default();
     let name = format!(
       "HardwareVisualizer-{}.hvbackup",
-      Local::now().format("%Y-%m-%d")
+      crate::clock::local_now().format("%Y-%m-%d")
     );
     let chosen = cx.prompt_for_new_path(&folder, Some(&name));
     cx.spawn(async move |view, cx| {
@@ -255,7 +255,7 @@ fn confirm(
   window: &mut Window,
   cx: &mut App,
 ) {
-  let consequences = consequences(contents, Utc::now(), cx);
+  let consequences = consequences(contents, crate::clock::now(), cx);
   window.open_alert_dialog(cx, move |dialog, _, cx| {
     let (view, file) = (view.clone(), file.clone());
     dialog
@@ -351,7 +351,7 @@ mod tests {
     let file = folder.path().join("settings.json");
     let days = |days: u32| json!({ "hardwareArchive": { "retentionDays": days } });
     std::fs::write(&file, days(30).to_string()).unwrap();
-    let now = Utc::now();
+    let now = crate::clock::now();
     let contents = |days_recorded, settings| BackupContents {
       label: BackupLabel {
         app_version: "2.0.0".into(),

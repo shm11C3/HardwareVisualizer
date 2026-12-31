@@ -306,7 +306,7 @@ impl Machine {
   }
 
   pub fn room_sensors(&self) -> Vec<DiscoveredSensor> {
-    self.room_sensor.discovered_sensors(chrono::Utc::now())
+    self.room_sensor.discovered_sensors(crate::clock::now())
   }
 
   pub fn report_evidence(&self) -> Evidence {

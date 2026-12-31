@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, rc::Rc};
 
-use chrono::{Datelike, Local, NaiveDate, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use gpui::{
   App, Context, Div, Entity, Focusable, FontWeight, IntoElement, ParentElement, Render,
   Styled, Subscription, Window, div, prelude::*, px,
@@ -248,7 +248,7 @@ impl ChangeForm {
   ) {
     let date = original
       .as_ref()
-      .map_or(Local::now().date_naive(), |change| change.date);
+      .map_or(crate::clock::local_now().date_naive(), |change| change.date);
     self.parts = original
       .iter()
       .flat_map(|change| change.parts.iter())
@@ -321,7 +321,7 @@ impl ChangeForm {
     let time = NaiveTime::parse_from_str(text, TIME_PATTERN)
       .map_err(|_| Text::ChangeTimeInvalid)?;
     let moment = self.date(cx).map(|date| date.and_time(time));
-    if moment.is_some_and(|moment| moment > Local::now().naive_local()) {
+    if moment.is_some_and(|moment| moment > crate::clock::local_now().naive_local()) {
       return Err(Text::ChangeTimeInFuture);
     }
     Ok(Some(time))
@@ -772,7 +772,7 @@ mod tests {
   }
 
   fn day(days_ago: u64) -> NaiveDate {
-    Local::now().date_naive() - Days::new(days_ago)
+    crate::clock::local_now().date_naive() - Days::new(days_ago)
   }
 
   /// Saving replaces the note of the change it adds to, so losing one takes the

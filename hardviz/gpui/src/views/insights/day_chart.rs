@@ -1,6 +1,6 @@
 //! The temperature of one day, to find the time of a hardware change in it.
 
-use chrono::{Local, NaiveDate, NaiveTime, Timelike};
+use chrono::{NaiveDate, NaiveTime, Timelike};
 use gpui::{
   Context, Div, EventEmitter, IntoElement, ParentElement, Render, Role, SharedString,
   Styled, Task, Window, div, prelude::*, px,
@@ -191,7 +191,7 @@ impl Render for DayChart {
         .into_any_element(),
       // The minutes of today are still being recorded.
       Loadable::Ready(timeline)
-        if timeline.is_empty() && *date == Local::now().date_naive() =>
+        if timeline.is_empty() && *date == crate::clock::local_now().date_naive() =>
       {
         div().into_any_element()
       }
@@ -211,7 +211,7 @@ mod tests {
 
   #[test]
   fn the_title_names_what_the_chart_shows() {
-    let yesterday = Local::now().date_naive().pred_opt().unwrap();
+    let yesterday = crate::clock::local_now().date_naive().pred_opt().unwrap();
     let mut timeline = demo::cooling_day(yesterday);
     assert!(matches!(title(&timeline), Text::ChangeDay));
     timeline.temperature = Band::default();

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px, size};
 use tempfile::tempdir;
 
 use super::*;
@@ -163,6 +163,27 @@ fn a_late_answer_does_not_replace_a_newer_period(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_enlarged_chart_fits_the_window_whatever_is_above_it(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.resize(size(px(1000.), px(900.)));
+  app.activate("Button", "Enlarge CPU Usage");
+  let chart = |app: &mut Interface| {
+    app.tree();
+    app.window.debug_bounds("cpu").unwrap()
+  };
+  let alone = chart(&mut app);
+  assert!(
+    alone.bottom() < px(900.) && alone.bottom() > px(840.),
+    "{alone:?}"
+  );
+  app.activate("Button", "Save as CSV");
+  let below = chart(&mut app);
+  assert!(below.top() > alone.top());
+  assert_eq!(below.bottom(), alone.bottom());
+}
+
+#[gpui::test]
 fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
@@ -321,7 +342,8 @@ fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   app.activate("Button", "Dates and times");
   app.focus("TextInput", "From");
   app.press("secondary-a");
-  app.type_text("2026-12-01 08:00");
+  let earlier = crate::clock::local_now() - chrono::Days::new(16);
+  app.type_text(&earlier.format("%Y-%m-%d 08:00").to_string());
   app.press("enter");
   app.pause(pause);
   assert!(app.get("Button", "Newer").is_enabled());
@@ -482,7 +504,7 @@ fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
   app.type_text("not a date");
   assert!(!app.get("Button", "Save").is_enabled());
   app.press("secondary-a");
-  let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+  let yesterday = crate::clock::local_now().date_naive() - chrono::Days::new(1);
   app.type_text(&yesterday.to_string());
   assert!(app.get("Button", "Save").is_enabled());
 
@@ -532,7 +554,7 @@ fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
   assert_eq!(app.names("Dialog"), Vec::<String>::new());
   app.click_at("cooling-temperature", 0.9);
   let day = value(&mut app, "Date");
-  let today = chrono::Local::now().date_naive().to_string();
+  let today = crate::clock::local_now().date_naive().to_string();
   assert_ne!(day, today);
   assert_eq!(value(&mut app, "Time (optional)"), "");
   app.click_at("change-day", 0.5);
