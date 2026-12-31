@@ -534,6 +534,46 @@ fn a_hardware_change_needs_a_part_and_a_date_that_can_be_recorded(
 }
 
 #[gpui::test]
+fn a_hardware_change_is_picked_in_the_charts(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "Cooling");
+  let value = |app: &mut Interface, name| {
+    let field = app.get("TextInput", name);
+    field.aria["value"].as_str().unwrap_or_default().to_owned()
+  };
+
+  // A column of the longer periods is a day, so the time is still open.
+  app.click_at("cooling-temperature", 0.9);
+  app.get("Dialog", "Record hardware change");
+  // The keyboard goes on in the dialog, not behind it.
+  let date = app.get("TextInput", "Date");
+  assert_eq!(app.focused(), Some(date));
+  app.press("escape");
+  app.wait(Duration::from_secs(1));
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
+  app.click_at("cooling-temperature", 0.9);
+  let day = value(&mut app, "Date");
+  let today = crate::clock::local_now().date_naive().to_string();
+  assert_ne!(day, today);
+  assert_eq!(value(&mut app, "Time (optional)"), "");
+  app.click_at("change-day", 0.5);
+  let time = value(&mut app, "Time (optional)");
+  let hour: u32 = time.split(':').next().unwrap().parse().unwrap();
+  assert!((9..=13).contains(&hour), "{time}");
+  assert_eq!(value(&mut app, "Date"), day);
+  app.press("escape");
+  app.wait(Duration::from_secs(1));
+  assert_eq!(app.names("Dialog"), Vec::<String>::new());
+
+  // The shorter ones have times.
+  app.activate("Tab", "24h");
+  app.click_at("cooling-temperature", 0.5);
+  app.get("Dialog", "Record hardware change");
+  assert_ne!(value(&mut app, "Time (optional)"), "");
+}
+
+#[gpui::test]
 fn deleting_a_hardware_change_asks_first(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");

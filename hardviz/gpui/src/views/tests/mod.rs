@@ -270,6 +270,20 @@ impl Interface {
     self.settle();
   }
 
+  /// Clicks at a share of the width of what has this selector. Only for what
+  /// also has another way, such as a chart beside a field.
+  fn click_at(&mut self, selector: &'static str, across: f32) {
+    self.tree();
+    let bounds = self.window.debug_bounds(selector).unwrap();
+    let at = point(
+      bounds.left() + bounds.size.width * across,
+      bounds.center().y,
+    );
+    self.window.simulate_mouse_move(at, None, Modifiers::none());
+    self.window.simulate_click(at, Modifiers::none());
+    self.settle();
+  }
+
   fn type_text(&mut self, text: &str) {
     self.window.simulate_input(text);
     self.settle();

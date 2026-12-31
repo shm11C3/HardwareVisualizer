@@ -21,7 +21,8 @@ use hardviz_persistence::{
 };
 
 use super::{
-  CoolingView, LOADS, comparison::load_name, dates, day, open_change, part_names, when,
+  CoolingView, LOADS, Subject, comparison::load_name, dates, day, open_change,
+  part_names, when,
 };
 use crate::{
   backend::Cooling,
@@ -116,7 +117,7 @@ impl CoolingView {
               .outline()
               .small()
               .label(t(cx, Text::ChangeRecord))
-              .on_click(open_change(changes, None, cx)),
+              .on_click(open_change(changes, Subject::New, cx)),
           ),
       )
       .children(self.configurations(cooling, cx))
@@ -141,7 +142,11 @@ impl CoolingView {
       .small()
       .label(t(cx, Text::Edit))
       .accessibility_label(format!("{}: {date}", t(cx, Text::Edit)))
-      .on_click(open_change(&cooling.changes, Some(change.clone()), cx));
+      .on_click(open_change(
+        &cooling.changes,
+        Subject::Edit(change.clone()),
+        cx,
+      ));
     let next = if is_open {
       OpenChange::Nothing
     } else {

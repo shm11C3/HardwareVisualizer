@@ -24,6 +24,7 @@ use hardviz_persistence::hardware_change::{
 };
 use jiff::civil;
 
+use super::day_chart::{DayChart, Picked};
 use crate::{
   backend::Backend,
   hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
@@ -67,16 +68,25 @@ pub fn when(change: &HardwareChange, cx: &App) -> String {
   }
 }
 
-/// `change` is the one to edit, `None` to record a new one. `on_saved` runs after
-/// something was written.
+/// What the dialog opens with.
+#[derive(Debug, Clone)]
+pub enum Subject {
+  New,
+  /// A new change at a time that was picked, or only on a day.
+  On(NaiveDate, Option<NaiveTime>),
+  Edit(HardwareChange),
+}
+
+/// `on_saved` runs after something was written.
 pub fn open(
   changes: HardwareChanges,
-  change: Option<HardwareChange>,
+  subject: Subject,
   on_saved: impl Fn(&mut App) + 'static,
   window: &mut Window,
   cx: &mut App,
 ) {
-  let form = cx.new(|cx| ChangeForm::new(changes, change, Rc::new(on_saved), window, cx));
+  let form =
+    cx.new(|cx| ChangeForm::new(changes, subject, Rc::new(on_saved), window, cx));
   let shown = form.clone();
   let dialog = window.open_dialog(cx, move |dialog, _, cx| {
     let title = if shown.read(cx).original.is_some() {
@@ -98,6 +108,8 @@ pub fn open(
 struct ChangeForm {
   changes: HardwareChanges,
   original: Option<HardwareChange>,
+  /// The time that was picked before the dialog opened, and its day.
+  picked: Option<(NaiveDate, NaiveTime)>,
   on_saved: Rc<dyn Fn(&mut App)>,
   dialog: Option<DialogId>,
 
@@ -107,6 +119,7 @@ struct ChangeForm {
   filled_time: String,
   calendar: Entity<CalendarState>,
   is_calendar_open: bool,
+  day_chart: Entity<DayChart>,
   parts: BTreeSet<HardwareChangePart>,
   note_field: Entity<TextareaState>,
   /// The note that was filled in for the user. Anything else is their own.
@@ -115,13 +128,13 @@ struct ChangeForm {
   is_writing: bool,
   is_confirming: bool,
   failure: Option<Text>,
-  _changed: [Subscription; 3],
+  _changed: [Subscription; 4],
 }
 
 impl ChangeForm {
   fn new(
     changes: HardwareChanges,
-    original: Option<HardwareChange>,
+    subject: Subject,
     on_saved: Rc<dyn Fn(&mut App)>,
     window: &mut Window,
     cx: &mut Context<Self>,
@@ -159,10 +172,7 @@ impl ChangeForm {
       &time_field,
       window,
       |this, _, event: &InputEvent, window, cx| match event {
-        InputEvent::Change => {
-          this.failure = None;
-          cx.notify();
-        }
+        InputEvent::Change => this.time_changed(cx),
         InputEvent::PressEnter { .. } => this.save(window, cx),
         _ => {}
       },
@@ -179,9 +189,16 @@ impl ChangeForm {
         this.date_field.focus_handle(cx).focus(window, cx);
       },
     );
+    let day_chart = cx.new(|_| DayChart::default());
+    let time_picked =
+      cx.subscribe_in(&day_chart, window, |this, _, Picked(time), window, cx| {
+        this.show_time(Some(*time), window, cx);
+        this.time_changed(cx);
+      });
     let mut form = Self {
       changes,
       original: None,
+      picked: None,
       on_saved,
       dialog: None,
       date_field,
@@ -189,15 +206,25 @@ impl ChangeForm {
       filled_time: String::new(),
       calendar,
       is_calendar_open: false,
+      day_chart,
       parts: BTreeSet::new(),
       note_field,
       filled_note: String::new(),
       is_writing: false,
       is_confirming: false,
       failure: None,
-      _changed: [typed, time_typed, picked],
+      _changed: [typed, time_typed, time_picked, picked],
     };
-    form.load(original, window, cx);
+    match subject {
+      Subject::New => form.load(None, window, cx),
+      Subject::On(date, time) => {
+        form.picked = time.map(|time| (date, time));
+        form.load(None, window, cx);
+        form.show_date(date, window, cx);
+        form.date_changed(window, cx);
+      }
+      Subject::Edit(change) => form.load(Some(change), window, cx),
+    }
     form
   }
 
@@ -236,12 +263,27 @@ impl ChangeForm {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
+    self.show_time(time, window, cx);
+    self.filled_time = self.time_field.read(cx).value().to_string();
+  }
+
+  fn show_time(
+    &mut self,
+    time: Option<NaiveTime>,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     let text = time.map(|time| time.format(TIME_PATTERN).to_string());
-    let text = text.unwrap_or_default();
-    self.filled_time.clone_from(&text);
-    self
-      .time_field
-      .update(cx, |field, cx| field.set_value(text, window, cx));
+    self.time_field.update(cx, |field, cx| {
+      field.set_value(text.unwrap_or_default(), window, cx);
+    });
+  }
+
+  fn time_changed(&mut self, cx: &mut Context<Self>) {
+    self.failure = None;
+    let time = self.time(cx).ok().flatten();
+    self.day_chart.update(cx, |chart, cx| chart.mark(time, cx));
+    cx.notify();
   }
 
   fn show_date(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,9 +332,11 @@ impl ChangeForm {
     // Saving replaces the note and the time of a change that this one is added
     // to, so they are shown and kept unless the user writes others.
     if self.original.is_none() {
+      let picked = self.picked.filter(|(day, _)| self.date(cx) == Some(*day));
+      let picked = picked.map(|(_, time)| time);
       let (note, time) = match self.on_date(cx) {
-        OnDate::Adds(change) => (change.note.clone(), change.time),
-        _ => (None, None),
+        OnDate::Adds(change) => (change.note.clone(), change.time.or(picked)),
+        _ => (None, picked),
       };
       if self.note_field.read(cx).value() == self.filled_note {
         self.fill_note(note.unwrap_or_default(), window, cx);
@@ -301,7 +345,12 @@ impl ChangeForm {
         self.fill_time(time, window, cx);
       }
     }
-    cx.notify();
+    let day = match self.on_date(cx) {
+      OnDate::OutOfRange(_) => None,
+      _ => self.date(cx),
+    };
+    self.day_chart.update(cx, |chart, cx| chart.show(day, cx));
+    self.time_changed(cx);
   }
 
   /// The note that saving would replace without the user having seen it.
@@ -475,6 +524,7 @@ impl ChangeForm {
         )
       }))
       .child(time_note)
+      .child(self.day_chart.clone())
   }
 
   fn parts_part(&self, cx: &mut Context<Self>) -> Div {
@@ -696,13 +746,15 @@ mod tests {
       list: vec![cooler],
       periods: Vec::new(),
     };
-    let original = (!is_new).then(|| {
+    let subject = if is_new {
+      Subject::New
+    } else {
       changes.list.push(fans.clone());
-      fans
-    });
+      Subject::Edit(fans)
+    };
     let window = cx.windows()[0];
     let form = cx.update_window(window, |_, window, cx| {
-      cx.new(|cx| ChangeForm::new(changes, original, Rc::new(|_| {}), window, cx))
+      cx.new(|cx| ChangeForm::new(changes, subject, Rc::new(|_| {}), window, cx))
     });
     (window, form.unwrap())
   }

@@ -3,11 +3,11 @@
 use chrono::NaiveDateTime;
 use gpui::{
   AnyElement, App, Context, Div, Hsla, IntoElement, ParentElement, Role, SharedString,
-  Styled, div, prelude::*, px,
+  Styled, Window, div, prelude::*, px,
 };
 use hardviz_core::models::SensorSupport;
 
-use super::{CoolingView, mark_label, part_names};
+use super::{CoolingView, Subject, mark_label, part_names, show_change};
 use crate::{
   cooling_timeline::{Load, Timeline, has_value},
   format,
@@ -113,11 +113,13 @@ impl CoolingView {
       .enumerate()
       .map(|(index, row)| {
         let times = (index == last).then(|| times(timeline, cx));
-        self.chart(row, times, lines.clone(), hover, cx)
+        let on_press = pick(timeline, changes, cx);
+        self.chart(row, times, lines.clone(), hover, on_press, cx)
       })
       .collect();
     let missing = missing(timeline, self.support(cx));
     card
+      .child(note(t(cx, Text::CoolingTimelineHint), cx))
       .when(timeline.temperature.is_empty(), |card| {
         card.child(note(t(cx, Text::NoTemperatureInPeriod), cx))
       })
@@ -146,6 +148,7 @@ impl CoolingView {
     times: Option<Vec<(usize, SharedString)>>,
     marks: Vec<usize>,
     hover: Option<usize>,
+    on_press: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &Context<Self>,
   ) -> AnyElement {
     let title = t(cx, row.title);
@@ -154,16 +157,21 @@ impl CoolingView {
       .times(times.unwrap_or_default())
       .marks(marks)
       .hover(hover)
-      .on_event(move |event, _, cx| {
-        let ChartEvent::Hover(index) = event else {
-          return;
-        };
-        let _ = view.update(cx, |this, cx| {
-          if this.hover != Some(index) {
-            this.hover = Some(index);
-            cx.notify();
-          }
-        });
+      .on_event(move |event, window, cx| match event {
+        ChartEvent::Hover(index) => {
+          let _ = view.update(cx, |this, cx| {
+            if this.hover != Some(index) {
+              this.hover = Some(index);
+              cx.notify();
+            }
+          });
+        }
+        ChartEvent::Press(index) => {
+          // The press would go on to focus the window behind the dialog it opens.
+          window.prevent_default();
+          on_press(index, window, cx);
+        }
+        _ => {}
       });
     let legend = row.legend.into_iter().map(|entry| {
       div()
@@ -197,6 +205,7 @@ impl CoolingView {
       .child(
         div()
           .id(row.id)
+          .debug_selector(|| row.id.into())
           .role(Role::Image)
           .aria_label(title)
           .h(px(row.height))
@@ -211,6 +220,22 @@ impl CoolingView {
     latest.map_or([SensorSupport::Unknown; 2], |snapshot| {
       [snapshot.cpu_power_support, snapshot.motherboard_fan_support]
     })
+  }
+}
+
+/// Records a change at the column that was clicked. A column of a day has no time.
+fn pick(
+  timeline: &Timeline,
+  changes: &HardwareChanges,
+  cx: &Context<CoolingView>,
+) -> impl Fn(usize, &mut Window, &mut App) + use<> {
+  let (times, changes) = (timeline.times.clone(), changes.clone());
+  let (is_daily, view) = (timeline.is_daily(), cx.weak_entity());
+  move |index, window, cx| {
+    if let Some(time) = times.get(index) {
+      let subject = Subject::On(time.date(), (!is_daily).then(|| time.time()));
+      show_change(&changes, subject, &view, window, cx);
+    }
   }
 }
 

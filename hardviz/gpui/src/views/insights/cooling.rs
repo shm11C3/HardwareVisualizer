@@ -9,8 +9,8 @@ mod timeline;
 use chrono::NaiveDate;
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, IntoElement, ParentElement,
-  Render, Role, ScrollHandle, SharedString, Styled, Task, Window, div, prelude::*, px,
-  relative,
+  Render, Role, ScrollHandle, SharedString, Styled, Task, WeakEntity, Window, div,
+  prelude::*, px, relative,
 };
 use gpui_component::{Sizable, button::Button};
 use hardviz_persistence::{
@@ -23,7 +23,7 @@ use changes::OpenChange;
 
 use super::{
   column,
-  hardware_change::{self, part_names, when},
+  hardware_change::{self, Subject, part_names, when},
 };
 use crate::{
   backend::{Backend, Cooling},
@@ -195,18 +195,26 @@ fn loaded<T>(result: Result<T, String>) -> Loadable<T> {
 /// Opens the dialog for one change, or for a new one.
 fn open_change(
   changes: &HardwareChanges,
-  change: Option<HardwareChange>,
+  subject: Subject,
   cx: &Context<CoolingView>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
   let changes = changes.clone();
   let view = cx.weak_entity();
-  move |_, window, cx| {
-    let view = view.clone();
-    let on_saved = move |cx: &mut App| {
-      let _ = view.update(cx, |view, cx| view.read(cx));
-    };
-    hardware_change::open(changes.clone(), change.clone(), on_saved, window, cx);
-  }
+  move |_, window, cx| show_change(&changes, subject.clone(), &view, window, cx)
+}
+
+fn show_change(
+  changes: &HardwareChanges,
+  subject: Subject,
+  view: &WeakEntity<CoolingView>,
+  window: &mut Window,
+  cx: &mut App,
+) {
+  let view = view.clone();
+  let on_saved = move |cx: &mut App| {
+    let _ = view.update(cx, |view, cx| view.read(cx));
+  };
+  hardware_change::open(changes.clone(), subject, on_saved, window, cx);
 }
 
 /// Names the parts at a mark on the chart, and opens the change.
@@ -227,7 +235,7 @@ fn mark_label(
     .accessibility_label(all.clone())
     .tooltip(all)
     .child(div().min_w_0().truncate().child(names))
-    .on_click(open_change(changes, Some(change.clone()), cx))
+    .on_click(open_change(changes, Subject::Edit(change.clone()), cx))
     .into_any_element()
 }
 
