@@ -7,7 +7,7 @@ use gpui_component::{
 };
 
 use crate::{
-  i18n::{Language, Text, language, message, t},
+  text::i18n::{Language, Text, language, message, t},
   ui::parts::note,
 };
 

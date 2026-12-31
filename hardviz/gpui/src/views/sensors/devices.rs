@@ -15,10 +15,12 @@ use hardviz_core::models::{
 
 use super::{ROW_WIDTH, rows};
 use crate::{
-  format,
-  i18n::{Text, t},
+  appearance::theme::Palette,
   settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     label::{heading_label, label},
     parts::{note, numeric, pill},

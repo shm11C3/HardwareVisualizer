@@ -14,10 +14,12 @@ use uuid::Uuid;
 
 use super::{percent, percent_slider, row};
 use crate::{
-  i18n::{Text, message, t},
-  pictures::{self, Failure, Picture, Pictures},
+  appearance::{
+    pictures::{self, Failure, Picture, Pictures},
+    theme::Palette,
+  },
   settings::{ImageOpacity, Settings},
-  theme::Palette,
+  text::i18n::{Text, message, t},
   ui::{
     label::named,
     parts::{failure_note, note},

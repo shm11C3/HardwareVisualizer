@@ -27,10 +27,10 @@ pub use self::{
   package::Package,
 };
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  i18n::{Text, message, t},
   main_window,
-  theme::Palette,
+  text::i18n::{Text, message, t},
   ui::{label::label, parts::announced_note},
   view_state::ViewState,
 };

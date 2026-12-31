@@ -9,12 +9,14 @@ use hardviz_core::models::SensorSupport;
 
 use super::{CoolingView, Subject, mark_label, part_names, show_change};
 use crate::{
+  appearance::theme::{Palette, color, metric},
   cooling_timeline::{Load, Timeline, has_value},
-  format,
   hardware_changes::HardwareChanges,
-  i18n::{Text, language, t},
   settings::{self, Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  text::{
+    format,
+    i18n::{Text, language, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, mark_labels},
     icon::Icon,

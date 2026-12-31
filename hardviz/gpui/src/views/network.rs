@@ -9,11 +9,13 @@ use gpui::{
 use hardviz_core::models::hardware::NetworkInfo;
 
 use crate::{
-  format,
-  i18n::{Text, t},
+  appearance::theme::Palette,
   live::{Inventory, Loadable},
   panels::Panel,
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     label::named,
     layout::columns,

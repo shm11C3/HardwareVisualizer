@@ -21,9 +21,9 @@ use tray_icon::{
 
 use crate::{
   folders::IDENTIFIER,
-  i18n::{Text, message, t},
   live::Live,
   settings::Settings,
+  text::i18n::{Text, message, t},
   update::{self, Update},
 };
 

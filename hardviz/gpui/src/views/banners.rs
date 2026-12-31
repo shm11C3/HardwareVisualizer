@@ -18,12 +18,12 @@ use super::{
   shell::{ShowCompatibilityReport, ShowSensorSettings},
 };
 use crate::{
-  i18n::{Text, message, t},
+  appearance::theme::Palette,
   live::Live,
   panels::Panel,
   sensor_setup::{Run, SensorSetup},
   settings::Settings,
-  theme::Palette,
+  text::i18n::{Text, message, t},
   ui::icon::{Icon, icon},
   view_state::ViewState,
 };

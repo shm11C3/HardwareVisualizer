@@ -16,11 +16,10 @@ use gpui_component::{
 };
 
 use crate::{
+  appearance::theme::Palette,
   backend::{Backend, HistoryProblem, SetAside},
-  consent,
-  i18n::{Text, t},
-  main_window,
-  theme::Palette,
+  consent, main_window,
+  text::i18n::{Text, t},
   ui::{label::label, parts::placeholder},
   view_state::ViewState,
   views::shell::ShowHistorySettings,

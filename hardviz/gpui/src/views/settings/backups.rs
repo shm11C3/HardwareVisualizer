@@ -16,12 +16,15 @@ use hardviz_persistence::backup::BackupContents;
 
 use super::row;
 use crate::{
+  appearance::theme::Palette,
   backend::{Backend, UnusableBackup},
   backup::{self, RestoreFailure},
-  format, history_problem,
-  i18n::{Text, language, message, t},
+  history_problem,
   settings::Settings,
-  theme::Palette,
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::parts::{announced_note, failure_note, note},
 };
 

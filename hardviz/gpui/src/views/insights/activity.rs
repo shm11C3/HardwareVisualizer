@@ -25,14 +25,16 @@ use super::{
 };
 use crate::{
   activity::{self, Day, Driver, Hours, Key, Reach, Rule},
+  appearance::theme::{Palette, color, metric},
   backend::Backend,
-  format,
   history::{Band, History, Range, Read},
   history_problem,
-  i18n::{Language, Text, language, message, t},
   live::Loadable,
   settings::{self, Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  text::{
+    format,
+    i18n::{Language, Text, language, message, t},
+  },
   ui::{
     chart::{Axis, ChartEvent},
     icon::{Icon, icon},

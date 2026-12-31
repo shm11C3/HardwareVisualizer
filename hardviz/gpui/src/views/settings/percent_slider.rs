@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::slider::{Slider, SliderState, SliderValue};
 
 use crate::{
-  i18n::{Text, t},
+  text::i18n::{Text, t},
   ui::parts::numeric,
 };
 

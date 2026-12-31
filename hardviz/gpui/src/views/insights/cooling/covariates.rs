@@ -11,11 +11,13 @@ use hardviz_persistence::cooling_covariate_comparison::{
 
 use super::{CoolingView, comparison::load_name, dates, establishing};
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::Cooling,
-  format,
-  i18n::{Text, message, t},
   settings::{Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, Series},
     icon::Icon,
@@ -457,7 +459,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{backend::demo, i18n::Language};
+  use crate::{backend::demo, text::i18n::Language};
 
   fn comparison() -> EstablishedCovariateComparison {
     match demo::cooling().covariates {

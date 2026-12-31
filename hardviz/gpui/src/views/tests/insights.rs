@@ -8,7 +8,7 @@ use super::*;
 use crate::{
   backend::{Cooling, demo},
   hardware_changes::Edit,
-  i18n::Text,
+  text::i18n::Text,
   views::insights::export::ExportForm,
 };
 

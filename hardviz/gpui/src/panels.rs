@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
+  appearance::theme::{Palette, color, metric},
   document::or_default,
-  i18n::Text,
   settings::Load,
-  theme::{Palette, color, metric},
+  text::i18n::Text,
   ui::icon::Icon,
 };
 

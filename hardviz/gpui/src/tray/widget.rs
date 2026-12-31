@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
   document::or_default,
-  format::{MISSING, temperature},
-  i18n::{Text, t},
   live::Live,
   settings::{Settings, TemperatureUnit},
+  text::{
+    format::{MISSING, temperature},
+    i18n::{Text, t},
+  },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +203,7 @@ mod tests {
       })
     };
     let enable = |values: &mut crate::settings::Values| {
-      values.language = Some(crate::i18n::Language::En);
+      values.language = Some(crate::text::i18n::Language::En);
       values.tray_widget.enabled = true;
       values.tray_widget.visible_metrics = vec![Metric::Gpu, Metric::Cpu];
       values.tray_widget.metric_order = vec![Metric::Gpu, Metric::Cpu];
@@ -212,7 +214,8 @@ mod tests {
     assert_eq!(shown(cx), None);
     cx.update(|cx| Settings::update(cx, enable));
     let (gpu, cpu) = (Text::GpuUsage, Text::CpuUsage);
-    let [gpu, cpu] = [gpu, cpu].map(|text| text.in_language(crate::i18n::Language::En));
+    let [gpu, cpu] =
+      [gpu, cpu].map(|text| text.in_language(crate::text::i18n::Language::En));
     let expected = format!("{gpu}: 70% | {cpu}: 10%");
     assert_eq!(shown(cx).as_deref(), Some(&*expected));
     live.update(cx, |live, _| live.latest = None);

@@ -3,7 +3,7 @@
 
 use gpui::{App, Pixels, Window, px};
 
-use crate::{burn_in, settings::Settings, view_state::ViewState};
+use crate::{appearance::burn_in, settings::Settings, view_state::ViewState};
 
 const MENU_CLOSED: f32 = 64.;
 const MENU_OPEN: f32 = 232.;

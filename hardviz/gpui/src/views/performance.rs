@@ -26,15 +26,17 @@ use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
+  appearance::theme::{CARD_RADIUS, Palette, numeric_font},
   backend::Cpu,
-  format,
-  i18n::{Text, message, t},
   live::{
     Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, Slide, WINDOW, memory_type,
   },
   panels::Panel,
   settings::{Load, Settings},
-  theme::{CARD_RADIUS, Palette, numeric_font},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,

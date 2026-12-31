@@ -10,15 +10,17 @@ use hardviz_core::models::hardware::{StorageHealthStatus, StorageWarningLevel};
 
 use super::{column, storage::projection_legend};
 use crate::{
+  appearance::theme::{CARD_RADIUS, Palette, color, metric},
   backend::Backend,
-  format,
-  i18n::{Text, language, message, t},
   live::Loadable,
   settings::Settings,
   storage_history::{
     CounterSummary, Drive, HealthPeriod, Signal, StorageHistory, Warning, Wear, Writes,
   },
-  theme::{CARD_RADIUS, Palette, color, metric},
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, Span, Sparkline, Strip},
     icon::{Icon, icon},

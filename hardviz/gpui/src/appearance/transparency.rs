@@ -5,9 +5,9 @@ use gpui::{App, Global, Window, WindowBackgroundAppearance};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  i18n::Text,
+  appearance::theme,
   settings::{Settings, Values},
-  theme,
+  text::i18n::Text,
 };
 
 /// Less would leave nothing to read.
