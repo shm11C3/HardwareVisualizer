@@ -82,6 +82,24 @@ fn without_sensors(app: &mut Interface) {
   app.settle();
 }
 
+/// The user may have set the sensors up in the meantime.
+#[gpui::test]
+fn the_notice_goes_when_the_sensors_answer(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let live = app.window.update(|_, cx| main_window::live(cx));
+  let mut is_shown = |change: fn(&mut Live, &mut Context<Live>)| {
+    app.window.update(|_, cx| live.update(cx, change));
+    app.settle();
+    app.find("Status", SENSORS).is_some()
+  };
+  assert!(!is_shown(|live, cx| live.stay_at(|_| {}, cx)));
+  assert!(is_shown(miss_sensors));
+  assert!(!is_shown(|live, cx| live.stay_at(
+    |snapshot| snapshot.external_component_guidance_candidates.clear(),
+    cx,
+  )));
+}
+
 #[gpui::test]
 fn missing_sensors_are_named_where_they_would_be(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
