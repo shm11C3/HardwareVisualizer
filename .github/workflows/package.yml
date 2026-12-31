@@ -151,6 +151,19 @@ jobs:
       - name: List the licenses
         run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp
 
+      # The same app with the version of an earlier prerelease, for the checks of the
+      # update below. It is not made when signing, which has a quota.
+      - name: Make the packages of an earlier prerelease
+        if: ${{ !inputs.sign && runner.os != 'macOS' }}
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $earlier = "$($env:VERSION.Split('-')[0])-1"
+          cargo run --locked --manifest-path packager/Cargo.toml -- target/$env:PROFILE $earlier
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item target/$env:PROFILE/bundle target/$env:PROFILE/earlier
+
       - name: Make the packages
         if: ${{ !inputs.sign }}
         shell: pwsh
@@ -241,6 +254,19 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      - name: Keep the packages of the earlier prerelease
+        if: ${{ !inputs.sign && runner.os != 'macOS' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: earlier-${{ runner.os }}
+          path: |
+            target/${{ inputs.profile }}/earlier/msi/*.msi
+            target/${{ inputs.profile }}/earlier/deb/*.deb
+            target/${{ inputs.profile }}/earlier/rpm/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
       # The same list for every system.
       - name: Keep the list of licenses
         if: runner.os == 'Linux'
@@ -269,6 +295,13 @@ jobs:
           name: packages-Linux
           path: new
 
+      - name: Download the earlier prerelease
+        if: ${{ !inputs.sign }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: earlier-Linux
+          path: new-earlier
+
       - name: Download 1.x
         run: packager/download-1x.sh old
 
@@ -279,15 +312,21 @@ jobs:
           # The artifact has one folder for each kind.
           mkdir packages
           find new -type f -exec mv -t packages {} +
+          folders=(packages old)
+          if [[ -d new-earlier ]]; then
+            mkdir earlier
+            find new-earlier -type f -exec mv -t earlier {} +
+            folders+=(earlier)
+          fi
           docker run --rm -v "$PWD":/work:ro -w /work "$IMAGE" \
-            packager/linux/check-package.sh packages old
+            packager/linux/check-package.sh "${folders[@]}"
 
   install-on-windows:
     needs: package
     strategy:
       fail-fast: false
       matrix:
-        kind: ["msi", "msi-updater", "nsis", "msi-fresh"]
+        kind: ${{ fromJSON(inputs.sign && '["msi", "msi-updater", "nsis", "msi-fresh"]' || '["msi", "msi-updater", "nsis", "msi-fresh", "msi-prerelease"]') }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -300,8 +339,16 @@ jobs:
           path: new
 
       - name: Download 1.x
+        if: matrix.kind != 'msi-prerelease'
         shell: bash
         run: packager/download-1x.sh old
+
+      - name: Download the earlier prerelease
+        if: matrix.kind == 'msi-prerelease'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: earlier-Windows
+          path: old
 
       - name: Install over 1.x, start and remove
         shell: pwsh

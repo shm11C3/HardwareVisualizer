@@ -50,6 +50,22 @@ Started by hand it keeps the files as an artifact and makes no release.
   release therefore carries the `latest.json` of the bridge release, named by
   `BRIDGE_TAG` in `publish.yml`, and is not built before that one is published.
 
+A prerelease has one of these tags. A version can leave out any of them.
+
+| Tag              | Version in the packages | What it means                                                   |
+| ---------------- | ----------------------- | --------------------------------------------------------------- |
+| `v2.0.0-alpha.1` | 2.0.0-10001             | A planned feature is still missing                              |
+| `v2.0.0-beta.1`  | 2.0.0-20001             | Every planned feature is in it, and only mistakes are corrected |
+| `v2.0.0-rc.1`    | 2.0.0-30001             | It becomes the stable version unless somebody finds a problem   |
+
+The number after the hyphen keeps their order in the MSI. Windows itself compares only
+2.0.0, so to it a prerelease and the stable version are the same one, and the MSI replaces
+one by the other. A `.deb` and an RPM have `2.0.0~10001` inside, because Linux takes
+2.0.0-10001 for newer than 2.0.0. The names of the files have the hyphen everywhere.
+
+GitHub does not show a prerelease as the latest release, `install.sh` does not find it and
+WinGet does not get it. Whoever wants one downloads it from the list of releases.
+
 The order for v2.0.0 is: publish the bridge release from `v1.x`, try the update to a
 prerelease of 2.x, then tag v2.0.0 on `main`. Publishing the draft also submits the MSI
 to WinGet, but not for a prerelease.
@@ -71,7 +87,8 @@ On Windows and macOS the packager signs the packages when `ENABLE_WINDOWS_SIGNIN
 
 ## Checks
 
-`package.yml` also installs the packages over v1.14.0, starts the app and removes it.
+`package.yml` also installs the packages over v1.14.0 and over an earlier prerelease of
+the same version, starts the app and removes it.
 Both scripts change the system they run on, so they refuse to run outside a container
 or a GitHub runner.
 

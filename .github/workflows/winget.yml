@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to submit, for example v1.7.0. Defaults to the latest release."
+        description: "Release tag to submit, for example v2.0.0. Defaults to the latest release. A prerelease is refused."
         required: false
         type: string
       installer-url:
@@ -29,7 +29,8 @@ concurrency:
 jobs:
   submit-winget:
     name: Submit WinGet manifest
-    if: github.event_name != 'release' || github.event.release.prerelease == false
+    # By the tag as well, because the box "pre-release" of a draft can be cleared.
+    if: github.event_name != 'release' || (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-'))
     runs-on: windows-latest
     env:
       PACKAGE_IDENTIFIER: shm11C3.HardwareVisualizer
@@ -66,18 +67,25 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($tag)) {
             throw 'Could not resolve a release tag.'
           }
+          if ($tag -match '-') {
+            throw "$tag is a prerelease, which WinGet does not get."
+          }
 
-          # Older MIT releases must retain the license declared at their tag.
+          # Older MIT releases must retain the license declared at their tag. 2.x
+          # declares it in the manifest of the app, 1.x in that of its interface.
           $encodedTag = [System.Uri]::EscapeDataString($tag)
-          $packageContent = gh api "repos/$env:GITHUB_REPOSITORY/contents/package.json?ref=$encodedTag" --jq '.content'
+          $isBefore2 = $tag -match '^v[01]\.'
+          $manifest = if ($isBefore2) { 'package.json' } else { 'hardviz/gpui/Cargo.toml' }
+          $content = gh api "repos/$env:GITHUB_REPOSITORY/contents/${manifest}?ref=$encodedTag" --jq '.content'
           if ($LASTEXITCODE -ne 0) {
-            throw "Could not read package.json at '$tag'."
+            throw "Could not read $manifest at '$tag'."
           }
-          $packageJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($packageContent -join ''))) | ConvertFrom-Json
-          if ([string]::IsNullOrWhiteSpace($packageJson.license)) {
-            throw "package.json at '$tag' does not declare a license."
+          $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($content -join '')))
+          $license = if ($isBefore2) { ($text | ConvertFrom-Json).license } else { [regex]::Match($text, '(?m)^license = "(.+)"').Groups[1].Value }
+          if ([string]::IsNullOrWhiteSpace($license)) {
+            throw "$manifest at '$tag' does not declare a license."
           }
-          "license=$($packageJson.license)" >> $env:GITHUB_OUTPUT
+          "license=$license" >> $env:GITHUB_OUTPUT
           "license-url=https://github.com/$env:GITHUB_REPOSITORY/blob/$encodedTag/LICENSE" >> $env:GITHUB_OUTPUT
 
           $version = $tag -replace '^v', ''
