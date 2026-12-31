@@ -71,6 +71,10 @@ GitHub リポジトリの **Settings > Secrets and variables > Actions** で以�
   うえで元のパスへ署名済みファイルを戻します。
 - この経路により、`tauri-action` のビルドで生成される NSIS (`.exe`) / MSI が
   署名されます。
+- eSigner は署名 1 回ごとに月の枠を使います。後の手順が失敗しても、再実行しても数えられます。
+  そのため、ラッパーは配布物に入らない `Wix*Extension.dll` に署名せず、同じ内容のファイルには
+  前の署名済みファイルを使います。1.x の 1 回のリリースで使うのは 11 回です（センサーサービス、
+  MSI 用と NSIS 用のアプリ、MSI、NSIS のプラグイン 5 個、アンインストーラー、`setup.exe`）。
 - CodeSignTool はクラウド署名時に RFC 3161 タイムスタンプを自動付与します
   （`tauri.conf.json` の `timestampUrl` は空のままで問題ありません）。
 

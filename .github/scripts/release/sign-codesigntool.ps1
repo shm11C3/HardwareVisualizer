@@ -8,6 +8,11 @@
 # directory and then move the signed file back over the original path, which is
 # what Tauri expects `%1` to be after signing.
 #
+# eSigner counts every signature against a monthly quota, also when a later step
+# fails. So a file that nobody receives is left unsigned, and a file with the same
+# content as an earlier one gets the same signature: tauri-bundler signs the app
+# once for each kind of installer.
+#
 # Required environment variables (provided by the GitHub Actions workflow):
 #   CODESIGNTOOL_DIR - directory that contains CodeSignTool.bat
 #   ES_USERNAME      - SSL.com / eSigner account username
@@ -37,6 +42,21 @@ $absInput = (Resolve-Path -LiteralPath $FilePath).Path
 
 $tempBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
 $tempBase = [System.IO.Path]::GetFullPath($tempBase)
+
+# Tools that build the MSI and are not part of it.
+if ([System.IO.Path]::GetFileName($absInput) -like "Wix*Extension.dll") {
+  Write-Host "Not signed, because no installer contains it: $absInput"
+  exit 0
+}
+
+$signedBefore = Join-Path $tempBase "codesign-signed"
+$known = Join-Path $signedBefore (Get-FileHash -LiteralPath $absInput -Algorithm SHA256).Hash
+if (Test-Path -LiteralPath $known -PathType Leaf) {
+  Copy-Item -LiteralPath $known -Destination $absInput -Force
+  Write-Host "Signed as before: $absInput"
+  exit 0
+}
+
 $workDir = Join-Path $tempBase ("codesign-" + [System.Guid]::NewGuid().ToString("N"))
 $outDir = Join-Path $workDir "signed"
 try {
@@ -87,6 +107,8 @@ try {
     throw "CodeSignTool failed (exit code $code) for: $absInput`n$($toolOutput -join "`n")"
   }
 
+  New-Item -ItemType Directory -Path $signedBefore -Force | Out-Null
+  Copy-Item -LiteralPath $signedFile -Destination $known
   Move-Item -LiteralPath $signedFile -Destination $absInput -Force
   Write-Host "Signed: $absInput"
 }
