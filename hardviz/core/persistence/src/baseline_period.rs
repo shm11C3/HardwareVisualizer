@@ -28,7 +28,7 @@
 //! period before it. The native Hardware Change writes enforce both in the
 //! same transaction as the record itself.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 
 use crate::change_day;
 use crate::cooling_rollup::DayRollup;
@@ -130,6 +130,9 @@ pub async fn load_current() -> Result<BaselinePeriod, DispatchError> {
 #[derive(Debug, Clone)]
 pub struct CurrentPeriod {
   pub period: BaselinePeriod,
+  /// The time that divides the change day here. A baseline is pinned only while
+  /// the change still has it.
+  pub(crate) change_time: Option<NaiveTime>,
   change_day: DayRollup,
 }
 
@@ -167,11 +170,15 @@ pub(crate) async fn load_current_period() -> Result<CurrentPeriod, DispatchError
     }
     _ => None,
   };
-  let change_day = match change {
-    Some(change) => change_day::load_after(&change).await?,
+  let change_day = match &change {
+    Some(change) => change_day::load_after(change).await?,
     None => DayRollup::default(),
   };
-  Ok(CurrentPeriod { period, change_day })
+  Ok(CurrentPeriod {
+    period,
+    change_time: change.and_then(|change| change.time),
+    change_day,
+  })
 }
 
 /// Every Hardware Change date, oldest first, or none while SQLite is
@@ -238,7 +245,11 @@ mod tests {
 
   #[test]
   fn a_period_starts_on_the_change_day_if_a_part_of_it_was_recorded_after_the_change() {
-    let period = |period, change_day| CurrentPeriod { period, change_day };
+    let period = |period, change_day| CurrentPeriod {
+      period,
+      change_time: None,
+      change_day,
+    };
     let whole = period(BaselinePeriod::FromHistoryStart, DayRollup::default());
     assert_eq!(whole.first_day(), None);
     let change = BaselinePeriod::AfterChange(day("2026-10-24"));

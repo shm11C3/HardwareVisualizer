@@ -82,7 +82,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 
-use crate::baseline_period::BaselinePeriod;
+use crate::baseline_period::{BaselinePeriod, CurrentPeriod};
 use crate::cooling_band_comparison::dominant_delta_source;
 use crate::cooling_baseline::{
   BaselineWindow, COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS, DailyBaselineSample,
@@ -513,17 +513,17 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
 /// band comparison, the baseline delta and the co-variate comparison) uses
 /// this, not the `_from_pool` variant.
 ///
-/// `days` must already be `period`'s days ([`BaselinePeriod::retain`]), as
+/// `days` must already be `current`'s days ([`BaselinePeriod::retain`]), as
 /// for [`crate::cooling_baseline::resolve_baseline_state`]: the period after a
 /// Hardware Change establishes its own Thermal Delta Baseline, and pins it in
 /// its own row.
 pub(crate) async fn resolve_delta_baseline_state(
-  period: BaselinePeriod,
+  current: &CurrentPeriod,
   days: &[ThermalDeltaDailySummary],
 ) -> Result<DeltaBaselineState, crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match select_pinned_delta_baseline(period).await? {
+  match select_pinned_delta_baseline(current.period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_delta_baseline_state(days);
@@ -537,7 +537,7 @@ pub(crate) async fn resolve_delta_baseline_state(
           // failure must not turn a valid derivation into a read error.
           // Retried on the next resolution, same rule as the `_from_pool`
           // resolver above.
-          if let Err(e) = pin_delta_baseline(period, &baseline).await {
+          if let Err(e) = pin_delta_baseline(current, &baseline).await {
             hardviz_core::log_error!(
               "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
               "persistence::cooling_delta_baseline::resolve_delta_baseline_state",
@@ -578,18 +578,19 @@ async fn select_pinned_delta_baseline(
 /// Pin `baseline` as `period`'s Thermal Delta Baseline, unless the period
 /// already has one.
 async fn pin_delta_baseline(
-  period: BaselinePeriod,
+  current: &CurrentPeriod,
   baseline: &EstablishedDeltaBaseline,
 ) -> Result<(), crate::database::dispatch::DispatchError> {
   use crate::database::dispatch;
 
-  match period {
+  match current.period {
     BaselinePeriod::FromHistoryStart => {
       dispatch::cooling_delta_baseline::insert_established_delta_baseline(baseline).await
     }
     BaselinePeriod::AfterChange(change_date) => {
       dispatch::cooling_period_baseline::insert_established_delta_baseline(
         change_date,
+        current.change_time,
         baseline,
       )
       .await
@@ -616,7 +617,7 @@ pub(crate) async fn ensure_delta_baseline_pinned() {
       |day| day.date,
       |own| own.thermal_deltas.clone(),
     );
-    resolve_delta_baseline_state(current.period, &days).await
+    resolve_delta_baseline_state(&current, &days).await
   };
 
   if let Err(e) = resolve.await {

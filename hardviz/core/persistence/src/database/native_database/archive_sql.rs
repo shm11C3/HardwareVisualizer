@@ -95,8 +95,9 @@ pub(super) fn preserving_delete_sql(
 /// Delete the rows of a one-minute archive table stamped before `cutoff`, except
 /// those in `[start, end)` of a kept range, returning how many went.
 ///
-/// The membership rule is SQLite's byte-wise text comparison, reproduced for
-/// the reason spelled out in [`super::process_stats::delete_old_data`].
+/// The cutoff is SQLite's byte-wise text comparison, reproduced for the reason
+/// spelled out in [`super::process_stats::delete_old_data`]. What is kept is found
+/// by its instant, as the reads of those minutes do, however it is spelled.
 pub(super) fn delete_expired_minutes(
   transaction: &NativeTransactionContext<'_, '_>,
   table: &'static str,
@@ -104,14 +105,15 @@ pub(super) fn delete_expired_minutes(
   kept: &[(DateTime<Utc>, DateTime<Utc>)],
 ) -> Result<u64, NativeDatabaseError> {
   let mut sql = format!("DELETE FROM {table} WHERE \"timestamp\" < ?");
-  let mut bounds = vec![cutoff];
+  let mut bounds = vec![Value::Text(sqlite_timestamp_text(cutoff))];
   for (start, end) in kept {
-    sql.push_str(" AND NOT (\"timestamp\" >= ? AND \"timestamp\" < ?)");
-    bounds.extend([start, end]);
+    // Without an instant, no read finds it.
+    sql.push_str(
+      " AND NOT coalesce(__hv_timestamp_epoch_ms >= ? \
+       AND __hv_timestamp_epoch_ms < ?, false)",
+    );
+    bounds.extend([start, end].map(|bound| Value::BigInt(bound.timestamp_millis())));
   }
-  let bounds = bounds
-    .into_iter()
-    .map(|bound| Value::Text(sqlite_timestamp_text(bound)));
   let deleted = transaction
     .connection()
     .execute(&sql, params_from_iter(bounds))

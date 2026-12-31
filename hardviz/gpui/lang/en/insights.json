@@ -55,7 +55,7 @@
   "changeOpenCalendar": "Choose in the calendar",
   "changeDateOutOfRange": "Choose a date from {{earliest}} to {{latest}}.",
   "changeDateTaken": "{{date}} already has a record ({{parts}}). Edit that record instead, or choose another date.",
-  "changeAddsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it. The baseline does not start over unless you enter another time.",
+  "changeAddsToExisting": "{{date}} already has a record ({{parts}}). Changes on the same day are kept as one record, so the parts you select are added to it. The baseline does not start over unless you change or clear the time.",
   "changeEditExisting": "Edit or delete this record instead",
   "changeParts": "Changed parts",
   "changePartsHint": "Select at least one. For a rebuild, select every part you changed.",

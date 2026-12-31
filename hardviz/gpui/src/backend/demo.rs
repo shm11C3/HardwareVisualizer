@@ -1146,6 +1146,11 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
     above_room: recent(read(&|age| temperature(age) - room(age))),
     idle: daily(read(&|age| 39.5 + warm(age))),
     coverage: daily(read(&|age| 62. + wave(age * 9., 5.) * 30.)),
+    width: if is_daily {
+      chrono::Duration::days(1)
+    } else {
+      chrono::Duration::milliseconds(range.bucket_ms)
+    },
     times,
   }
 }
