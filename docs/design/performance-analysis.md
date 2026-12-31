@@ -420,6 +420,10 @@ be called low. The question needs **a reference**: earlier runs of the same test
 the same PC. Without one, the result shows the score and the observations, and names
 no cause.
 
+The rules below need a score that is a rate, where higher is better. A completion time
+is first turned into one by dividing 1 by it. A result of another kind, such as a
+latency, is shown and compared, but not split.
+
 ### From score to answer
 
 1. **Check that the runs can be compared.** The benchmark, its version, the test,
@@ -460,6 +464,12 @@ higher with the competing program, and the same with the lower clock.
 | **Other programs took CPU time** | Clearly less CPU time received, clearly more CPU time used by other programs, and none of the processors that the benchmark could use was free | Processors that the benchmark could use were free during the test | A test that used fewer threads                     | Close the program that used the CPU time  |
 | **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                                           | The same clock in both runs                                       | Slower memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
 
+- **The easily confused causes must be ruled out for "likely".** Otherwise the answer is
+  at most "possible", and names them:
+  - Fewer threads are ruled out when the test used the same number of threads in both runs.
+  - Slower memory is ruled out when the memory speed was the same in both runs.
+  - Slower cores are ruled out when the CPU has only one kind of core, or the threads
+    ran on the same kinds in both runs.
 - **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
   limit all lower it. The reason is named only when a signal identifies it.
   Otherwise the answer is "a lower CPU clock, reason unknown".
@@ -472,13 +482,17 @@ higher with the competing program, and the same with the lower clock.
 
 ### What a benchmark run must keep
 
-- The benchmark, its version, the test, its settings, the device, the score and its
-  unit, and whether the score was read from the program or entered by the user
+- The benchmark, its version, the test, its settings, the device, the score, its
+  unit, whether higher or lower is better, and whether the score was read from the
+  program or entered by the user
 - The start and end of the scored part. When the program does not report them, the user
   marks them. They are never guessed from the load, because preparation also loads the
   CPU
-- Which processors the benchmark could use. A free processor outside that set does not
-  rule out competition for the others
+- The number of threads, which processors the benchmark could use, and the kinds of
+  cores that its threads ran on
+- The busy time of each processor over the scored part. A free processor outside the set
+  that the benchmark could use does not rule out competition for the others
+- The memory speed
 - The CPU time of the benchmark and of other programs, the CPU clock and the limit
   flag over that time
 
