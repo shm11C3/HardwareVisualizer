@@ -85,7 +85,7 @@ use crate::{
 
 /// A year of history, of which the retention period of the backup keeps 90 days.
 pub fn backup_contents() -> BackupContents {
-  let last = Utc::now() - chrono::Duration::days(3);
+  let last = crate::clock::now() - chrono::Duration::days(3);
   let settings = json!({ "hardwareArchive": { "retentionDays": 90 } });
   BackupContents {
     label: BackupLabel {
@@ -111,7 +111,7 @@ pub fn kept_histories() -> Vec<KeptHistory> {
   let kept = kept.map(|(reason, days, bytes)| KeptHistory {
     path: format!("{reason:?}").into(),
     reason,
-    at: Utc::now() - chrono::Duration::days(days),
+    at: crate::clock::now() - chrono::Duration::days(days),
     bytes,
   });
   kept.into()
@@ -167,7 +167,7 @@ pub fn room_sensors() -> Vec<DiscoveredSensor> {
       device_id: id.into(),
       temperature_celsius: temperature,
       humidity_percent: Some(humidity),
-      last_seen: Utc::now(),
+      last_seen: crate::clock::now(),
     })
     .into()
 }
@@ -223,14 +223,14 @@ fn moment(time: i64) -> Moment {
 
 pub async fn publish(bus: EventBus) {
   // Fill the charts at once instead of making a viewer wait a minute.
-  let now = Utc::now().timestamp();
+  let now = crate::clock::now().timestamp();
   for time in now - 59..now {
     bus.publish(snapshot(time));
   }
   let mut ticker = tokio::time::interval(Duration::from_secs(1));
   loop {
     ticker.tick().await;
-    bus.publish(snapshot(Utc::now().timestamp()));
+    bus.publish(snapshot(crate::clock::now().timestamp()));
   }
 }
 
@@ -338,7 +338,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
 }
 
 pub fn cpu_temperatures() -> CpuTemperatures {
-  let time = Utc::now().timestamp();
+  let time = crate::clock::now().timestamp();
   let now = moment(time);
   let near = |seed: u8| {
     let offset = 2. * wave((time % 86_400) as f32 / 4., f32::from(seed));
@@ -366,7 +366,7 @@ pub fn cooling_devices() -> ExternalSensorDeviceCollection {
   use ExternalSensorQuantity as Quantity;
   use ExternalSensorValue::Reading;
 
-  let now = moment(Utc::now().timestamp());
+  let now = moment(crate::clock::now().timestamp());
   let output = 60. + now.cpu * 1.1 + now.gpu * 1.8;
   let device = |provider, kind, name: &str, channels: Vec<(Role, Quantity)>| {
     ExternalSensorDevice::new(
@@ -465,7 +465,7 @@ const SIBLINGS: [(&str, f32, Option<f32>, f32); 4] = [
 ];
 
 pub fn processes() -> Processes {
-  let time = Utc::now().timestamp();
+  let time = crate::clock::now().timestamp();
   let now = moment(time);
   let list = PROCESSES
     .iter()
@@ -489,7 +489,7 @@ pub fn processes() -> Processes {
 }
 
 pub fn memory_bytes() -> MemoryBytes {
-  let now = moment(Utc::now().timestamp());
+  let now = moment(crate::clock::now().timestamp());
   MemoryBytes {
     used: (now.memory / 100. * (32 * GIB) as f32) as u64,
     total: 32 * GIB,
@@ -608,8 +608,8 @@ pub fn platform() -> Platform {
 }
 
 pub fn storage_health() -> StorageHealth {
-  let today = Local::now().format("%Y-%m-%d").to_string();
-  let collected_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+  let today = crate::clock::local_now().format("%Y-%m-%d").to_string();
+  let collected_at = crate::clock::now().to_rfc3339_opts(SecondsFormat::Millis, true);
   let record = |id: &str, name: &str, wear: f32, status, level| StorageHealthRecord {
     device_id: id.into(),
     display_name: name.into(),
@@ -653,7 +653,7 @@ pub fn storage_health() -> StorageHealth {
     display_name: "Example SSD 1TB".into(),
     smart_health_status: SmartHealthStatus::Passed,
     temperature_celsius: Some(
-      44. + 4. * wave((Utc::now().timestamp() % 86_400) as f32, 7.),
+      44. + 4. * wave((crate::clock::now().timestamp() % 86_400) as f32, 7.),
     ),
     available_spare_percent: Some(100.),
     percentage_used: Some(7.),
@@ -682,7 +682,7 @@ pub fn storage_history(days: u32) -> StorageHistory {
   /// Days for which the worn drive has been a warning.
   const WARNED: u32 = 21;
 
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let current = storage_health().records;
   let device = |newest: &StorageHealthRecord, back_from: u32| {
     // Off for a few days now and then.
@@ -764,7 +764,7 @@ pub fn gpu_names() -> Vec<String> {
 
 pub fn history(range: Range, gpu: Option<&str>) -> History {
   let buckets = range.buckets();
-  let now = Utc::now().timestamp_millis();
+  let now = crate::clock::now().timestamp_millis();
   // The machine was off for a while in the small hours, which must read as a
   // gap and not as zero.
   let recorded = |bucket: i64| {
@@ -839,7 +839,7 @@ pub fn history(range: Range, gpu: Option<&str>) -> History {
   });
   History {
     range,
-    read_at: Utc::now(),
+    read_at: crate::clock::now(),
     cpu: Ok(band(9., 100., |m| m.cpu)),
     memory: Ok(band(2., 100., |m| m.memory)),
     cpu_temperature: Ok(band(4., 95., |m| m.cpu_temperature)),
@@ -874,7 +874,7 @@ pub fn volume_capacity(days: u32) -> VolumeCapacity {
   /// How long ago the last one was unplugged.
   const GONE: u32 = 12;
 
-  let now = Utc::now();
+  let now = crate::clock::now();
   let today = now.with_timezone(&Local).date_naive();
   let since = |volume| if volume == 2 { GONE } else { 0 };
   let records = |days: u32| {
@@ -963,7 +963,7 @@ pub fn apps(range: Range) -> AppHistory {
     .collect();
   AppHistory {
     apps,
-    gpu_since: Some(Utc::now() - chrono::Duration::days(120)),
+    gpu_since: Some(crate::clock::now() - chrono::Duration::days(120)),
   }
 }
 
@@ -1097,9 +1097,9 @@ pub fn workload_periods(start: DateTime<Utc>, end: DateTime<Utc>) -> WorkloadPer
 
 /// The daily periods start 75 days ago, and the PC was off for three days.
 pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
-  let range = Selection::Latest(period.period()).resolve(Utc::now());
+  let range = Selection::Latest(period.period()).resolve(crate::clock::now());
   let is_daily = period.days().is_some();
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let times: Vec<_> = match period.days() {
     Some(days) => (1..=u64::from(days))
       .rev()
@@ -1111,7 +1111,8 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
   let recorded: Vec<Option<f32>> = times
     .iter()
     .map(|time| {
-      let age = (Local::now().naive_local() - *time).num_minutes() as f32 / 1_440.;
+      let age =
+        (crate::clock::local_now().naive_local() - *time).num_minutes() as f32 / 1_440.;
       (age < 76. && !(31. ..34.).contains(&age)).then_some(age)
     })
     .collect();
@@ -1170,7 +1171,7 @@ pub fn cooling_timeline(period: CoolingPeriod) -> Timeline {
 
 /// High load was rare at first, so its baseline took longer.
 fn cooling_bands() -> CoolingBandComparison {
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
   let bands = [
     (CpuLoadBand::Idle, 53, (40.2, 1_260), (41.7, 1_845)),
@@ -1224,7 +1225,7 @@ fn cooling_bands() -> CoolingBandComparison {
 
 /// The PC cools as before; the fan runs a little faster.
 fn cooling_covariates() -> CoolingCovariateComparison {
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
   let factor = |baseline, recent, judgement| FactorComparison {
     baseline: Some(baseline),
@@ -1531,7 +1532,7 @@ fn bands_above(
 }
 
 pub fn cooling() -> Cooling {
-  let today = Local::now().date_naive();
+  let today = crate::clock::local_now().date_naive();
   let day = |back: u64| today - chrono::Days::new(back);
   let change = |days, parts: &[HardwareChangePart], note: Option<&str>| {
     let parts = HardwareChangeParts::new(parts.iter().copied())?;
@@ -1608,7 +1609,7 @@ mod tests {
 
   #[test]
   fn generated_history_covers_every_bucket() {
-    let range = Selection::Latest(Period::Day).resolve(Utc::now());
+    let range = Selection::Latest(Period::Day).resolve(crate::clock::now());
     let history = history(range, Some(GPU_NAME));
     let cpu = history.cpu.unwrap();
     assert_eq!(cpu.average.len(), history.buckets.len());
@@ -1618,7 +1619,7 @@ mod tests {
 
   #[test]
   fn each_adapter_has_its_own_history() {
-    let range = Selection::Latest(Period::Day).resolve(Utc::now());
+    let range = Selection::Latest(Period::Day).resolve(crate::clock::now());
     let read = |name| history(range, Some(name)).gpu.unwrap();
     let (discrete, integrated) = (read(GPU_NAME), read(INTEGRATED_GPU_NAME));
     assert_ne!(discrete.usage, integrated.usage);

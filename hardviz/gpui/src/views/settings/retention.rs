@@ -1,6 +1,6 @@
 //! How long records are kept, and from which day on.
 
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use gpui::{
   App, Context, Empty, Entity, Focusable, IntoElement, ParentElement, Render,
   SharedString, Styled, Subscription, Window, div, prelude::*, px,
@@ -71,7 +71,7 @@ impl Kept {
     let Some(days) = days else {
       return t(cx, Text::RetentionForever).to_owned();
     };
-    let first = first_kept_day(Local::now().date_naive(), days);
+    let first = first_kept_day(crate::clock::local_now().date_naive(), days);
     let first = first.format(language(cx).date_pattern());
     match self {
       Self::History => message::retention_deletes(cx, first),

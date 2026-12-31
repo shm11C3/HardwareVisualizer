@@ -12,6 +12,7 @@ mod autostart;
 mod backend;
 mod backup;
 mod burn_in;
+mod clock;
 mod consent;
 mod cooling_timeline;
 mod crash;

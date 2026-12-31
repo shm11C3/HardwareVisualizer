@@ -5,7 +5,6 @@ use std::{
   sync::mpsc,
 };
 
-use chrono::Utc;
 use gpui::{App, Global};
 use hardviz_core::settings::{HardwareArchiveSettings, RetentionDays};
 use hardviz_persistence::backup::{BackupLabel, SettingsDocument};
@@ -23,7 +22,7 @@ pub fn label(settings: Option<&Path>, panels: &Layout) -> BackupLabel {
   let settings = settings.map_or(Ok(Default::default()), document::read);
   BackupLabel {
     app_version: env!("CARGO_PKG_VERSION").to_owned(),
-    created_at: Utc::now(),
+    created_at: crate::clock::now(),
     settings: settings.unwrap_or_else(|error| {
       tracing::warn!(%error, "a backup without the settings");
       Default::default()

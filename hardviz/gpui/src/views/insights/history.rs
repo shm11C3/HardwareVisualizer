@@ -4,7 +4,7 @@
 
 use std::{mem, time::Duration};
 
-use chrono::{Local, Utc};
+use chrono::Local;
 use gpui::{
   AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
   MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
@@ -56,8 +56,8 @@ const HOLD: Duration = Duration::from_millis(300);
 const GLIDE: Duration = Duration::from_millis(100);
 /// How much of the period one of them passes.
 const GLIDE_SHARE: f64 = 0.05;
-/// What is above and below an enlarged chart.
-const AROUND_ENLARGED: f32 = 250.;
+/// The title of the screen and the margins, which an enlarged chart leaves room for.
+const AROUND_TAB: f32 = 94.;
 
 #[derive(Debug, Clone, Copy)]
 struct Drag {
@@ -247,7 +247,9 @@ impl HistoryView {
     if self.hold.is_none() || self.is_refreshing {
       return;
     }
-    let selection = self.selection.glided(Utc::now(), share, self.period);
+    let selection = self
+      .selection
+      .glided(crate::clock::now(), share, self.period);
     if selection == self.selection {
       return;
     }
@@ -296,7 +298,7 @@ impl HistoryView {
     self.form = if self.form.is_some() {
       None
     } else {
-      let range = self.selection.resolve(Utc::now());
+      let range = self.selection.resolve(crate::clock::now());
       let form = cx.new(|cx| RangeForm::new(range, window, cx));
       let applied = cx.subscribe(&form, |this, _, Applied(selection), cx| {
         this.form = None;
@@ -327,7 +329,7 @@ impl HistoryView {
       cx.background_executor().timer(delay).await;
       let mut is_new = true;
       loop {
-        let range = selection.resolve(Utc::now());
+        let range = selection.resolve(crate::clock::now());
         let started = this.update(cx, |this, cx| {
           if !is_passing {
             this
@@ -434,11 +436,13 @@ impl HistoryView {
       ChartEvent::Zoom { at, factor } => {
         // The chart still shows the period from before the wheel was turned.
         let anchor = range.time_at(at);
-        let zoomed = self.selection.scaled(Utc::now(), anchor, factor.into());
+        let zoomed = self
+          .selection
+          .scaled(crate::clock::now(), anchor, factor.into());
         self.select(zoomed, cx);
       }
       ChartEvent::Pan(share) => {
-        self.select(self.selection.moved(Utc::now(), share.into()), cx);
+        self.select(self.selection.moved(crate::clock::now(), share.into()), cx);
       }
       ChartEvent::Release => {
         let Some(drag) = self.drag.take() else {
@@ -473,7 +477,7 @@ impl HistoryView {
         if this.has_glided && matches!(event, ClickEvent::Mouse(_)) {
           return;
         }
-        let now = Utc::now();
+        let now = crate::clock::now();
         let selection = if share < 0. {
           this.selection.older(now)
         } else {
@@ -514,7 +518,7 @@ impl HistoryView {
       .accessibility_label(t(cx, name))
       .tooltip(t(cx, name))
       .on_click(cx.listener(move |this, _, _, cx| {
-        let now = Utc::now();
+        let now = crate::clock::now();
         let range = this.selection.resolve(now);
         let middle = range.start + (range.end - range.start) / 2;
         let middle = middle.timestamp_millis();
@@ -546,7 +550,7 @@ impl HistoryView {
         }),
       )
     });
-    let range = self.selection.resolve(Utc::now());
+    let range = self.selection.resolve(crate::clock::now());
     let language = Settings::get(cx).language();
     div()
       .flex()
@@ -637,7 +641,7 @@ impl HistoryView {
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
-    let start = self.selection.resolve(Utc::now()).start;
+    let start = self.selection.resolve(crate::clock::now()).start;
     if let Some(since) = Settings::get(cx).history_kept_since()
       && start < since
     {
@@ -851,21 +855,21 @@ impl HistoryView {
         Wheel::WithKeys
       },
     };
-    let (columns, card_height) = if let Some(enlarged) = self.enlarged {
+    let columns = if let Some(enlarged) = self.enlarged {
       charts.retain(|metric| metric.id == enlarged);
       if charts.is_empty() {
         // Not every reading was recorded in every period.
         parts.push(self.all_charts(cx).into_any_element());
         parts.push(placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element());
       }
-      (1, (height - AROUND_ENLARGED).max(CHART_HEIGHT))
+      1
     } else {
-      (columns, CHART_HEIGHT)
+      columns
     };
     let mut charts = charts.into_iter().peekable();
     while charts.peek().is_some() {
       grid = grid.child(
-        div().flex().gap_3().children(
+        div().flex().flex_grow(1.).gap_3().children(
           charts
             .by_ref()
             .take(columns)
@@ -885,13 +889,24 @@ impl HistoryView {
                 cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
                 cx,
               );
-              card.h(px(card_height))
+              if self.enlarged.is_some() {
+                card.h_auto().min_h(px(CHART_HEIGHT))
+              } else {
+                card
+              }
             })
             .collect::<Vec<_>>(),
         ),
       );
     }
-    parts.push(grid.into_any_element());
+    if self.enlarged.is_some() {
+      // The chart takes what the rows above it leave of the window.
+      parts.push(grid.flex_grow(1.).into_any_element());
+      let filled = column(parts).min_h(px(height - AROUND_TAB));
+      parts = vec![filled.into_any_element()];
+    } else {
+      parts.push(grid.into_any_element());
+    }
     parts.push(self.apps.clone().into_any_element());
     parts
   }

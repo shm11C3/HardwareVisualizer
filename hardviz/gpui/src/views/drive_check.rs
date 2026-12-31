@@ -227,7 +227,7 @@ mod tests {
   ) {
     cx.update(|cx| {
       cx.set_global(crate::settings::Settings::in_memory());
-      let at = chrono::Local::now();
+      let at = crate::clock::local_now();
       let text = |count| found_text(&DrivesFound { count, at }, cx);
       assert!(text(0).starts_with("Search finished, no drive read ("));
       assert!(text(1).starts_with("1 drive found ("));

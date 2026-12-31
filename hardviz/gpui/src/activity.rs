@@ -289,7 +289,7 @@ mod tests {
     WorkloadPeriod {
       process_cpu_usage: cpu,
       process_gpu_usage: gpu,
-      ..period("app", Utc::now())
+      ..period("app", crate::clock::now())
     }
   }
 
@@ -373,7 +373,7 @@ mod tests {
           dedicated_memory: MetricSummary::default(),
         })
         .collect(),
-      ..period("app", Utc::now())
+      ..period("app", crate::clock::now())
     };
     let mut periods = [
       with(100, &[("integrated", 5.), ("card", 60.)]),

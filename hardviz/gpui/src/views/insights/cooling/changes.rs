@@ -698,7 +698,7 @@ mod tests {
   }
 
   fn before() -> ChangeBeforeReadings {
-    match demo::collecting_change(chrono::Local::now().date_naive()).state {
+    match demo::collecting_change(crate::clock::local_now().date_naive()).state {
       ChangeComparisonState::Collecting {
         before_readings, ..
       } => *before_readings,
