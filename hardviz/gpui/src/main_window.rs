@@ -23,8 +23,9 @@ use crate::{
   placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
+  update,
   view_state::{Placement, ViewState},
-  views::shell::Shell,
+  views::shell::{Shell, ShowUpdate},
 };
 
 /// Closes to the tray without asking and whatever is saved, for measuring the
@@ -92,6 +93,7 @@ pub fn start(
         #[cfg(windows)]
         Request::Icon(_) => show(cx),
         Request::Open => show(cx),
+        Request::Update => show_with(ShowUpdate, cx),
         Request::Quit => quit(cx),
       });
     }
@@ -397,6 +399,7 @@ fn ask(window: &mut Window, cx: &mut App) {
   history_problem::dismiss(window, cx);
   msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
+  update::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
   }

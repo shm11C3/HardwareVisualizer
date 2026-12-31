@@ -122,6 +122,17 @@ statistics:
 What the user hid for good in 1.x stays hidden. Drives that need smartctl say so on System
 Specifications, in place of the dialog of 1.x.
 
+## Updates
+
+The packages look for a newer version at the start and every six hours (`src/update.rs`). They read
+`latest-v2.json` of the newest stable release on GitHub, which lists the file for each kind of package. An
+installed prerelease looks at all releases, so it also learns of the next prerelease.
+
+A new version is announced once in a dialog, after every other notice. A later check does not interrupt: the
+dialog waits for the next window. After that the side menu and the menu of the tray icon lead to it. An
+installation by pacman is not told, because its package comes from elsewhere, and neither is an app that was
+only unpacked. A build without a package, `--demo` and `--data-dir` do not look at all.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of

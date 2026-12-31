@@ -70,6 +70,7 @@ use crate::{
   report::Evidence,
   settings::{Settings, Values},
   storage_history::StorageHistory,
+  update::release::{self, Release},
   volume_capacity::VolumeCapacity,
 };
 
@@ -407,6 +408,11 @@ impl Backend {
 
   pub fn decide_on_analytics(&self, decision: ProductAnalyticsDecision) -> Fetch<()> {
     Fetch::new(self.analytics.decide(decision, &self.runtime))
+  }
+
+  /// Asks GitHub, see [`crate::update::release::newer`].
+  pub fn newer_release(&self, package: &'static str) -> Fetch<Option<Release>> {
+    fetch!(self, |_machine| release::newer(package), None)
   }
 
   /// Counts one use, if the user agreed to that.

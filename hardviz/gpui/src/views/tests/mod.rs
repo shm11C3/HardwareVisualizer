@@ -15,6 +15,7 @@ mod reads;
 mod settings;
 mod shell;
 mod specifications;
+mod update;
 mod window;
 
 use std::{path::Path, sync::Arc, time::Duration};

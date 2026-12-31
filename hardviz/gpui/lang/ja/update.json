@@ -1,0 +1,7 @@
+{
+  "updateTo": "{{version}} に更新",
+  "updateTitle": "新しいバージョンがあります",
+  "newVersion": "新しいバージョン：{{version}}",
+  "currentVersion": "現在のバージョン：{{version}}",
+  "updateLater": "あとで"
+}

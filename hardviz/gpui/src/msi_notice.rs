@@ -36,7 +36,7 @@ struct Notice {
 impl Global for Notice {}
 
 /// Only `setup.exe` leaves its uninstaller beside the app.
-fn is_from_setup(app: &Path) -> bool {
+pub fn is_from_setup(app: &Path) -> bool {
   app.with_file_name("uninstall.exe").is_file()
 }
 

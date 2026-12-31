@@ -21,12 +21,14 @@ use tray_icon::{
 
 use crate::{
   folders::IDENTIFIER,
-  i18n::{Text, t},
+  i18n::{Text, message, t},
   live::Live,
   settings::Settings,
+  update::{self, Update},
 };
 
 const OPEN: &str = "open";
+const UPDATE: &str = "update";
 const QUIT: &str = "quit";
 
 /// What the user asked for at the icon or in its menu.
@@ -36,17 +38,22 @@ pub enum Request {
   #[cfg(windows)]
   Icon(Rect),
   Open,
+  /// Tell of the newer version.
+  Update,
   Quit,
 }
 
 struct Tray {
   icon: TrayIcon,
+  menu: Menu,
   open: MenuItem,
+  /// Before the last one while there is a newer version.
+  update: MenuItem,
   quit: MenuItem,
   /// At the top of the menu while there are readings, because GNOME shows no
   /// tooltip.
   #[cfg(target_os = "linux")]
-  readings: (Menu, MenuItem),
+  readings: MenuItem,
   shown: Option<Shown>,
 }
 
@@ -98,6 +105,7 @@ pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
   MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
     let request = match event.id().as_ref() {
       OPEN => Request::Open,
+      UPDATE => Request::Update,
       QUIT => Request::Quit,
       _ => return,
     };
@@ -113,6 +121,7 @@ pub fn create(live: &Entity<Live>, cx: &mut App) -> UnboundedReceiver<Request> {
         show_readings(&readings, true, cx);
       })
       .detach();
+      cx.observe_global::<Update>(show_update).detach();
       cx.observe(live, |live, cx| show_readings(&live, false, cx))
         .detach();
     }
@@ -141,10 +150,12 @@ fn build(cx: &App) -> Result<Tray, String> {
     .map_err(|e| e.to_string())?;
   Ok(Tray {
     icon,
+    menu,
     open,
+    update: MenuItem::with_id(UPDATE, "", true, None),
     quit,
     #[cfg(target_os = "linux")]
-    readings: (menu, MenuItem::new("", false, None)),
+    readings: MenuItem::new("", false, None),
     shown: None,
   })
 }
@@ -179,11 +190,11 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
   tray.icon.set_title(readings.as_deref().map(widget::title));
   #[cfg(target_os = "linux")]
   {
-    let (menu, item) = &tray.readings;
+    let (menu, item) = (&tray.menu, &tray.readings);
     match &readings {
       Some(readings) => {
         item.set_text(widget::labelled(readings, "  ·  ", cx));
-        if !menu.items().iter().any(|other| other.id() == item.id()) {
+        if !has(menu, item) {
           let _ = menu.prepend(item);
         }
       }
@@ -208,6 +219,27 @@ fn show_readings(live: &Entity<Live>, now: bool, cx: &mut App) {
   });
 }
 
+fn has(menu: &Menu, item: &MenuItem) -> bool {
+  menu.items().iter().any(|other| other.id() == item.id())
+}
+
+fn show_update(cx: &mut App) {
+  let Some(Tray { menu, update, .. }) = cx.try_global::<Tray>() else {
+    return;
+  };
+  match update::available(cx) {
+    Some(release) => {
+      update.set_text(message::update_to(cx, release.tag()));
+      if !has(menu, update) {
+        let _ = menu.insert(update, menu.items().len().saturating_sub(1));
+      }
+    }
+    None => {
+      let _ = menu.remove(update);
+    }
+  }
+}
+
 /// Empty when the user wants none or none has arrived.
 #[cfg(windows)]
 pub fn shown_readings(cx: &App) -> &[(widget::Metric, String)] {
@@ -221,6 +253,7 @@ fn translate(cx: &mut App) {
   };
   tray.open.set_text(t(cx, Text::TrayOpen));
   tray.quit.set_text(t(cx, Text::TrayQuit));
+  show_update(cx);
 }
 
 /// Windows keeps an icon that was not taken back until the mouse passes over it.
@@ -241,6 +274,7 @@ pub fn insist(cx: &mut App) -> bool {
   tracing::info!("the taskbar did not take the icon");
   if let Ok(tray) = build(cx) {
     cx.set_global(tray);
+    show_update(cx);
   }
   false
 }

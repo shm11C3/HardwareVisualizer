@@ -99,6 +99,9 @@ pub struct ViewState {
   is_mini: bool,
   #[serde(rename = "miniMonitorPlacement", deserialize_with = "or_default")]
   pub mini_window: Option<Placement>,
+  /// The tag of the newer version that the user has been told of.
+  #[serde(rename = "announcedUpdate", deserialize_with = "or_default")]
+  pub announced_update: Option<String>,
 }
 
 /// Where the window was when it was closed, in logical pixels.
