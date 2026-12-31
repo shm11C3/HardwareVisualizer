@@ -182,12 +182,58 @@ pub fn elevated_handoff_args(this_process: &ProcessIdentity) -> Vec<String> {
   with_wait_for_parent(relaunch_args(), this_process)
 }
 
-/// The arguments for a same-privilege restart of this process. The restarted
-/// process has the same reasons to wait as the elevated child (this process
-/// still holds the single-instance lock and the database while it drains),
-/// so it gets the same handoff wherever the platform can name this process.
-/// Where it cannot, the restart proceeds without one, as it always has.
-pub fn restart_args() -> Vec<String> {
+/// Starts `executable` as the same-privilege restart of this process. The
+/// restarted process has the same reasons to wait as the elevated child: this
+/// process still holds the single-instance lock and the database while it
+/// drains.
+#[cfg(windows)]
+pub fn start_again(executable: &std::path::Path) -> std::io::Result<()> {
+  std::process::Command::new(executable)
+    .args(restart_args())
+    .spawn()
+    .map(drop)
+}
+
+/// The same for Linux and macOS, where a shell does the waiting. After an
+/// update `executable` is another version, and 2.x neither knows
+/// [`WAIT_FOR_PARENT_FLAG`] nor waits by itself: it starts faster than this
+/// process ends, takes it for a running instance and exits.
+#[cfg(unix)]
+pub fn start_again(executable: &std::path::Path) -> std::io::Result<()> {
+  // The shell would only find out after this process has ended.
+  std::fs::metadata(executable)?;
+  start_after(std::process::id(), executable, &restart_args())
+    .spawn()
+    .map(drop)
+}
+
+/// Starts `executable` when the process `pid` has ended, or after 30 seconds
+/// if it never does.
+#[cfg(unix)]
+fn start_after(
+  pid: u32,
+  executable: &std::path::Path,
+  args: &[String],
+) -> std::process::Command {
+  const WAIT_THEN_START: &str = r#"
+    pid=$1
+    shift
+    tries=0
+    while [ "$tries" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    exec "$@"
+  "#;
+  let mut command = std::process::Command::new("/bin/sh");
+  command
+    .args(["-c", WAIT_THEN_START, "sh", &pid.to_string()])
+    .arg(executable)
+    .args(args);
+  command
+}
+
+fn restart_args() -> Vec<String> {
   let this_process =
     PlatformFactory::shared().and_then(|platform| platform.current_process_identity());
   restart_args_from(relaunch_args(), this_process)
@@ -608,6 +654,33 @@ mod tests {
       restart_args_from(args.clone(), Err(PlatformError::unsupported("no identity"))),
       args
     );
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn the_restarted_app_starts_only_after_this_process_has_ended() {
+    let folder = tempfile::tempdir().unwrap();
+    // A path with a space, as "Application Support" has one.
+    let started = folder.path().join("started again");
+    let mut running = std::process::Command::new("sleep")
+      .arg("60")
+      .spawn()
+      .unwrap();
+    let mut restarted = start_after(
+      running.id(),
+      std::path::Path::new("touch"),
+      &[started.to_str().unwrap().to_string()],
+    )
+    .spawn()
+    .unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!started.exists());
+
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(restarted.wait().unwrap().success());
+    assert!(started.exists());
   }
 
   fn handoff_args() -> CliArgs {
