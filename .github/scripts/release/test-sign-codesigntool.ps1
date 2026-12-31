@@ -75,7 +75,9 @@ exit 0
     $errorPath = Join-Path $testRoot 'wrapper.err'
     $env:SIGN_TEST_TRACE = Join-Path $testRoot 'trace.json'
     $env:SIGN_TEST_MODE = $case.mode
-    [IO.File]::WriteAllText($inputPath, 'fixture')
+    # The same content would get the signature of the case before.
+    $content = "fixture of $($case.file)"
+    [IO.File]::WriteAllText($inputPath, $content)
     # Keep the error stream apart: it is all Tauri shows when a signing command fails.
     & pwsh -NoProfile -File $wrapper -FilePath $inputPath > $logPath 2> $errorPath
     $code = $LASTEXITCODE
@@ -93,14 +95,31 @@ exit 0
     if ([IO.Path]::GetExtension($trace.inputPath) -ne $case.extension -or $trace.cwd -ne $toolDir) {
       throw "Unexpected signer input or working directory for $($case.file)"
     }
-    $expected = if ($case.succeeds) { 'fixture:signed' } else { 'fixture' }
+    $expected = if ($case.succeeds) { "${content}:signed" } else { $content }
     if ([IO.File]::ReadAllText($inputPath) -ne $expected) {
       throw "Original path was not restored or was changed on failure: $($case.file)"
     }
-    if (@(Get-ChildItem -LiteralPath $staging -Force).Count -ne 0) {
+    if (@(Get-ChildItem -LiteralPath $staging -Force | Where-Object Name -NE 'codesign-signed').Count -ne 0) {
       throw "Signing workspace leaked for $($case.file)"
     }
     Write-Output "PASS: $($case.file) / $($case.mode)"
+  }
+
+  # Each signature costs a part of the quota, so these must not reach the signer.
+  $env:SIGN_TEST_MODE = 'success'
+  $unsigned = @(
+    @{ file = 'app again.exe'; content = 'fixture of plugin.dll'; expected = 'fixture of plugin.dll:signed' },
+    @{ file = 'WixUtilExtension.dll'; content = 'a tool'; expected = 'a tool' }
+  )
+  foreach ($case in $unsigned) {
+    $inputPath = Join-Path $testRoot $case.file
+    [IO.File]::WriteAllText($inputPath, $case.content)
+    Remove-Item -LiteralPath $env:SIGN_TEST_TRACE -ErrorAction SilentlyContinue
+    & pwsh -NoProfile -File $wrapper -FilePath $inputPath
+    if ($LASTEXITCODE -ne 0) { throw "Unexpected wrapper exit $LASTEXITCODE for $($case.file)" }
+    if (Test-Path -LiteralPath $env:SIGN_TEST_TRACE) { throw "$($case.file) used up a signature" }
+    if ([IO.File]::ReadAllText($inputPath) -ne $case.expected) { throw "Unexpected content of $($case.file)" }
+    Write-Output "PASS: $($case.file) / no signature used"
   }
 }
 finally {
