@@ -209,7 +209,13 @@ main() {
       ;;
     rpm-zypper)
       say "Running: zypper install ${asset} (as root)"
-      as_root zypper --non-interactive install --allow-unsigned-rpm "${tmp}/${asset}"
+      # zypper installs and then has a remark: a restart is due (102, 103), a
+      # repository could not be reached (106), or a script of a package failed (107).
+      as_root zypper --non-interactive install --allow-unsigned-rpm "${tmp}/${asset}" ||
+        case $? in
+          102 | 103 | 106 | 107) ;;
+          *) die "zypper could not install ${asset}" ;;
+        esac
       remove="sudo zypper remove hardware-visualizer"
       ;;
     pacman)
