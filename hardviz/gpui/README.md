@@ -38,6 +38,9 @@ Neither a test nor a screen reader can see a plain string. Text that stands on i
 `heading_label` (`src/ui/label.rs`), as `note`, `numeric` and `pill` already are. When the name of a
 row or a control repeats the text inside it, wrap that in `named`, or it is read twice.
 
+Text that appears while the user is elsewhere is not read out either, whatever its role. Use
+`announced_note` for the outcome of an action and `failure_note` for a failure (`src/ui/parts.rs`).
+
 Windows and macOS offer assistive technology a press or a choice only for some combinations of role,
 state and handler. `assistive.rs` checks this for the controls of every screen, so add new menus and
 forms to it. It also compares the texts that the app draws with those in the accessibility tree, and
@@ -114,8 +117,6 @@ statistics:
   the backups that the app made itself are listed too; the restore then moves the old files the same way.
   For a history of a newer version it leads to the download page instead of trying again. A start at
   sign-in opens the window for this instead of staying in the tray. Insights leads back to it.
-- An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
-  again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next
   start or for good.
 
@@ -177,7 +178,7 @@ the app.
 
 ## Started by an installer
 
-On Windows the MSI and `setup.exe` start the app with these arguments. It then opens no window and ends
+On Windows the MSI starts the app with these arguments. It then opens no window and ends
 with an exit code.
 
 | Arguments                               | What it does                                                                                                                                               |
@@ -185,6 +186,8 @@ with an exit code.
 | `--external-component-setup pawnio`     | Installs PawnIO ([ADR 0024](../../docs/adr/0024-external-component-setup.md)). Needs administrator rights                                                  |
 | `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
+| `--replace-setup user`                  | Removes what `setup.exe` of 1.x has installed for this user, see `src/former_setup.rs`                                                                     |
+| `--replace-setup machine`               | Changes the entry that starts 1.x with the system for every user. Needs administrator rights                                                               |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
 installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
@@ -230,12 +233,12 @@ screen or end the app.
 - `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
 - `src/elevation.rs`: running as administrator on Windows.
 - `src/installer.rs`: the arguments an installer starts the app with.
+- `src/former_setup.rs`: takes over from `setup.exe` of 1.x after the MSI has installed the app.
 - `src/instance/`: one running app per user, found the same way as by 1.x.
 - `src/live.rs`: live state shared by the screens.
 - `src/main_window.rs`: opening and closing the window while the app keeps running.
 - `src/placement.rs`: on which display a window opens, and where on it.
 - `src/motion.rs`: whether the system asks for less motion.
-- `src/msi_notice.rs`: the advice to change from `setup.exe` to the MSI.
 - `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
 - `src/tray.rs`: the tray icon and its menu.
 - `src/tray/widget.rs`: the live readings at the icon.

@@ -426,6 +426,9 @@ impl ActivityView {
     let line = palette.muted_foreground.opacity(0.2);
     let other: f32 = columns.iter().filter_map(|column| column.width()).sum();
     let mut table = div()
+      .id("comparison-table")
+      .role(Role::Table)
+      .aria_label(t(cx, Text::ActivityByApp))
       .flex()
       .flex_col()
       .w_full()

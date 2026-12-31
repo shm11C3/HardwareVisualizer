@@ -16,10 +16,9 @@ use crate::{
   i18n::{Text, t},
   live::{Inventory, Live},
   report,
-  theme::Palette,
   ui::{
     label::label,
-    parts::{announced_note, card, note},
+    parts::{announced_note, card, failure_note, note},
   },
 };
 
@@ -119,8 +118,7 @@ impl Render for ReportPage {
       if is_saved {
         announced_note("report-saved", t(cx, Text::ReportSaved), cx)
       } else {
-        announced_note("report-saved", t(cx, Text::ReportNotSaved), cx)
-          .text_color(Palette::get(cx).danger)
+        failure_note("report-saved", t(cx, Text::ReportNotSaved), cx)
       }
     });
     // An empty line has no height of its own.

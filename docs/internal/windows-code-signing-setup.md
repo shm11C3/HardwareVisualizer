@@ -4,7 +4,7 @@
 クラウド署名 (CodeSignTool) を適用するための手順を説明します。
 
 署名は `packager/` が `tauri-bundler` に渡す署名コマンドに CodeSignTool を据える方式で行います。
-これにより NSIS (`.exe`) / MSI、およびインストーラ内部にネストされたバイナリが、
+これにより MSI、およびインストーラ内部にネストされたバイナリが、
 単一の経路で署名されます。
 
 ## 前提条件
@@ -69,11 +69,11 @@ GitHub リポジトリの **Settings > Secrets and variables > Actions** で以�
 - `tauri-bundler` はビルド成果物ごとにこのラッパーを呼び出します。CodeSignTool は in-place
   署名ではなく出力ディレクトリへ署名するため、ラッパーは一時ディレクトリへ署名した
   うえで元のパスへ署名済みファイルを戻します。
-- この経路により、NSIS (`.exe`) / MSI とその中の実行ファイルが署名されます。
+- この経路により、MSI とその中の実行ファイルが署名されます。
 - eSigner は署名 1 回ごとに月の枠を使います。後の手順が失敗しても、再実行しても数えられます。
   そのため、ラッパーは配布物に入らない `Wix*Extension.dll` に署名せず、同じ内容のファイルには
-  前の署名済みファイルを使います。2.x の 1 回のリリースで使うのは 10 回です（センサーサービス、
-  アプリ、MSI、NSIS のプラグイン 5 個、アンインストーラー、`setup.exe`）。
+  前の署名済みファイルを使います。2.x の 1 回のリリースで使うのは 3 回です（センサーサービス、
+  アプリ、MSI）。
 - CodeSignTool はクラウド署名時に RFC 3161 タイムスタンプを自動付与します。
 
 ## 5. 動作確認
@@ -91,7 +91,7 @@ GitHub Actions のログで以下を確認します。
 
 ```powershell
 Get-AuthenticodeSignature .\HardwareVisualizer_x.x.x_x64_en-US.msi | Format-List
-signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
+signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64_en-US.msi
 ```
 
 ## トラブルシューティング
@@ -112,9 +112,8 @@ signtool verify /pa /v .\HardwareVisualizer_x.x.x_x64-setup.exe
   出る場合は、eSigner がそのファイルを malware と判定して署名を拒否している
   （`sign` コマンドでも判定される）。CodeSignTool は終了コード 0 を返すため、
   ログの本文で確認する。再実行では直らない。
-- `tauri-bundler` 2.11 以降が同梱する NSIS プラグイン `nsis_tauri_utils` 0.6.1 は、
-  `v1.14.0-alpha.1` でこの判定を受けた。そのため `packager/Cargo.toml` は
-  `tauri-bundler` を 2.10.6 に固定している。
+- 1.x の `setup.exe` に入る NSIS プラグイン `nsis_tauri_utils` 0.6.1 は、
+  `v1.14.0-alpha.1` でこの判定を受けた。
 
 ## ポリシー更新
 

@@ -7,7 +7,6 @@
 ![Platforms](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20MacOS-blue)
 ![Downloads](https://img.shields.io/github/downloads/shm11C3/HardwareVisualizer/total?link=https%3A%2F%2Fgithub.com%2Fshm11C3%2FHardwareVisualizer%2Freleases%2Flatest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/shm11C3/HardwareVisualizer/badge)](https://scorecard.dev/viewer/?uri=github.com/shm11C3/HardwareVisualizer)
 
 ![image](https://github.com/user-attachments/assets/c474a132-5768-4046-9703-766e74ee3e66)
 
@@ -59,14 +58,14 @@ For checksum and provenance checks, see the
 
 #### Using the Installer
 
-1. Download `HardwareVisualizer_x.x.x_x64_en-US.msi` (recommended) or `HardwareVisualizer_x.x.x_x64-setup.exe` from the download page
-2. Run the installer (`.msi` or `.exe` file)
+1. Download `HardwareVisualizer_x.x.x_x64_en-US.msi` from the download page
+2. Run the installer
 3. Follow the installation wizard
 4. Launch **HardwareVisualizer** from Start Menu or Desktop shortcut
 
-The `.msi` installer is recommended. It installs HardwareVisualizer under Program Files and includes the Windows sensor service on new installs and updates.
+The installer puts HardwareVisualizer under Program Files and includes the Windows sensor service on new installs and updates.
 
-The `.msi` installer offers to set up [PawnIO](https://pawnio.eu/), which enables CPU temperature and power and motherboard sensors. The option is selected by default and you can deselect it. When selected, the installer downloads the pinned PawnIO release, verifies it, and installs only what is missing. The option is available when HardwareVisualizer is installed under Program Files (the default location). PawnIO is not removed when you uninstall HardwareVisualizer. With the `.exe` installer, or at any later time, set it up from **Settings → Advanced**.
+It offers to set up [PawnIO](https://pawnio.eu/), which enables CPU temperature and power and motherboard sensors. The option is selected by default and you can deselect it. When selected, the installer downloads the pinned PawnIO release, verifies it, and installs only what is missing. The option is available when HardwareVisualizer is installed under Program Files (the default location). PawnIO is not removed when you uninstall HardwareVisualizer. You can also set it up later from **Settings → Advanced**.
 
 Silent MSI installs do not set up PawnIO unless you opt in:
 

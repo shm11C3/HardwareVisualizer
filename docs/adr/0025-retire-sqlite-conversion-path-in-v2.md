@@ -67,6 +67,13 @@ bridge release has to read that as "no update". A 1.x release after v2.0.0
 is never marked as the latest one, and reaches older versions through the next 2.x. The
 preconditions are unchanged.
 
+Status update (2026-12-31): the required step ships in the bridge release, v1.15.0, so
+the hold above is lifted and the "Later" precondition below closes when that release is
+published. v1.14.0 announced the change, and the maintainer judged from the current
+analytics that SQLite is no longer observed in use. The bridge release moves up to
+December 31, 2026 or January 1, 2027, before v2.0.0-alpha.1, so that it runs on real
+machines before the first 2.x does.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are

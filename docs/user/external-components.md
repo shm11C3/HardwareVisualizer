@@ -100,7 +100,7 @@ does not show a migration CTA merely because elevated startup remains enabled.
 The sensor failure notice is not shown on the Settings screen.
 
 Without the service, ordinary monitoring and available ACPI fallback continue.
-The NSIS/portable app may use a compatible installed service; first-time setup
+An app that the MSI has not installed may use a compatible installed service; first-time setup
 requires the protected MSI. Product uninstall removes the app-owned service
 while retaining shared PawnIO. A compatible signed module from the app's known
 release catalog is required; unsigned test modules and unrecognized files are
@@ -155,7 +155,7 @@ offers installation or an update when needed. When you choose it, HardwareVisual
 An MSI upgrade under Program Files also refreshes outdated module files after
 the product installation succeeds, including unattended updates. This refresh
 never installs the runtime or adds missing files. A failed refresh does not
-fail the upgrade; use Settings to retry. NSIS upgrades use the Settings action.
+fail the upgrade; use Settings to retry.
 
 Restart HardwareVisualizer afterwards. If Windows reports that a restart is
 required, restart Windows first.

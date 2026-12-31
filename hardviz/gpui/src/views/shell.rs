@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::{
   Sizable,
   button::{Button, ButtonVariants},
+  live_region::LiveRegion,
   tooltip::Tooltip,
 };
 use hardviz_product_analytics::{self as product, ProductEvent};
@@ -545,9 +546,6 @@ fn settings_notice(cx: &App) -> Option<impl IntoElement> {
   let palette = Palette::get(cx);
   Some(
     div()
-      .id("settings-problem")
-      .role(Role::Alert)
-      .aria_label(problem)
       .flex()
       .flex_none()
       .items_center()
@@ -556,7 +554,10 @@ fn settings_notice(cx: &App) -> Option<impl IntoElement> {
       .py_2()
       .bg(palette.muted)
       .child(icon(Icon::Warning, px(20.), palette.danger))
-      .child(div().flex_1().min_w_0().text_size(px(14.)).child(problem))
+      .child(div().flex_1().min_w_0().text_size(px(14.)).child(
+        // The switch or the choice is back where it was, which is easy to miss.
+        LiveRegion::new("settings-problem", problem).assertive(),
+      ))
       .child(
         Button::new("dismiss-settings-problem")
           .ghost()

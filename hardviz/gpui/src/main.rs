@@ -21,6 +21,8 @@ mod document;
 mod elevation;
 mod folders;
 mod format;
+#[cfg(windows)]
+mod former_setup;
 mod hardware_changes;
 mod history;
 mod history_problem;
@@ -32,7 +34,6 @@ mod live;
 mod logging;
 mod main_window;
 mod motion;
-mod msi_notice;
 mod panels;
 mod pictures;
 mod placement;
@@ -187,6 +188,9 @@ fn start(
   // A folder given by hand is somebody's copy, which has nothing to do with the
   // instance that owns the usual one.
   if options.data_directory.is_none() {
+    // Before the claim, which would hand over to a former version that still runs.
+    #[cfg(windows)]
+    former_setup::remove_at_start();
     match instance::claim(IDENTIFIER)? {
       Launch::First(launches) => *shown_again = Some(launches),
       Launch::HandedOver => return Ok(Start::HandedOver),
@@ -282,7 +286,9 @@ fn main() -> Result<(), String> {
     .map(|argument| argument.to_string_lossy().into_owned())
     .collect();
   #[cfg(windows)]
-  if let Some(exit_code) = installer::handle(&arguments) {
+  if let Some(exit_code) =
+    installer::handle(&arguments).or_else(|| former_setup::handle(&arguments))
+  {
     std::process::exit(exit_code);
   }
   if !has_display() {

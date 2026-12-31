@@ -24,8 +24,7 @@ use crate::{
   live::{Live, Loadable},
   main_window,
   sensor_setup::{self, Run, SensorSetup, Step},
-  theme::Palette,
-  ui::parts::{load_failure, note},
+  ui::parts::{failure_note, load_failure, note},
 };
 
 pub struct SensorSettings {
@@ -355,7 +354,7 @@ impl SensorSettings {
         .child(note(facts(sensors, cx), cx))
         .children(
           problem(setup.run)
-            .map(|problem| note(t(cx, problem), cx).text_color(Palette::get(cx).danger)),
+            .map(|problem| failure_note("setup-failure", t(cx, problem), cx)),
         )
         .children(advice.into_iter().map(|line| note(line, cx)))
         .children(report.map(|button| div().flex().pt_2().child(button))),

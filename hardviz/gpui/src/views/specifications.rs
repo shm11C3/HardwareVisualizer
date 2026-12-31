@@ -34,7 +34,10 @@ use crate::{
     icon::{Icon, icon},
     label::{heading_label, label, named},
     layout::{columns, content_width},
-    parts::{announced_note, load_failure, note, numeric, pill, screen_title, skeleton},
+    parts::{
+      announced_note, failure_note, load_failure, note, numeric, pill, screen_title,
+      skeleton,
+    },
   },
   view_state::ViewState,
 };
@@ -346,7 +349,9 @@ fn memory_details(inventory: &Entity<Inventory>, cx: &App) -> Option<Div> {
             inventory.update(cx, |inventory, cx| inventory.read_memory_details(cx));
           }),
       )
-      .children(problem.map(|(text, hue)| note(t(cx, text), cx).text_color(hue))),
+      .children(problem.map(|(text, hue)| {
+        announced_note("memory-details-outcome", t(cx, text), cx).text_color(hue)
+      })),
   )
 }
 
@@ -1168,8 +1173,8 @@ impl Render for Specifications {
       )
       .when(self.failed_copies > 0, |page| {
         let id = ("copy-failed", self.failed_copies);
-        let failed = announced_note(id, t(cx, Text::CopyFailed), cx);
-        page.child(failed.text_right().text_color(palette.danger))
+        let failed = failure_note(id, t(cx, Text::CopyFailed), cx);
+        page.child(failed.text_right())
       })
       .child(section(Icon::Cpu, Palette::get(cx).load(Load::Cpu), "CPU", cx).child(cpu))
       .child(

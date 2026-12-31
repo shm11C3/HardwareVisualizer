@@ -16,7 +16,7 @@ use crate::{
   theme::{Palette, color, metric},
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
-    parts::{note, skeleton},
+    parts::{failure_note, note, skeleton},
   },
 };
 
@@ -186,9 +186,9 @@ impl Render for DayChart {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let content = self.day.as_ref().map(|(date, timeline)| match timeline {
       Loadable::Loading => skeleton(HEIGHT),
-      Loadable::Failed => note(t(cx, Text::CoolingLoadFailed), cx)
-        .text_color(Palette::get(cx).danger)
-        .into_any_element(),
+      Loadable::Failed => {
+        failure_note("day-failure", t(cx, Text::CoolingLoadFailed), cx).into_any_element()
+      }
       // The minutes of today are still being recorded.
       Loadable::Ready(timeline)
         if timeline.is_empty() && *date == crate::clock::local_now().date_naive() =>

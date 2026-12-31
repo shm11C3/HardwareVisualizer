@@ -19,7 +19,6 @@ use crate::{
   autostart, consent, history_problem,
   i18n::{Text, t},
   live::Live,
-  msi_notice,
   placement::{self, Place},
   settings::{Settings, Values},
   tray::{self, Request},
@@ -285,7 +284,7 @@ fn open(cx: &mut App) {
           }
           // One at a time. Each offers the next one itself when it closes.
           let _ = window.update(cx, |_, window, cx| {
-            if !history_problem::offer(window, cx) && !msi_notice::offer(window, cx) {
+            if !history_problem::offer(window, cx) {
               consent::offer(window, cx);
             }
           });
@@ -414,7 +413,6 @@ fn ask(window: &mut Window, cx: &mut App) {
   // It can be closed from the taskbar while it is minimized.
   window.activate_window();
   history_problem::dismiss(window, cx);
-  msi_notice::dismiss(window, cx);
   consent::dismiss(window, cx);
   update::dismiss(window, cx);
   if window.has_active_dialog(cx) {
@@ -849,6 +847,19 @@ mod tests {
     assert!(!app.settings(|s| s.values().close_to_tray_choice_made));
   }
 
+  #[gpui::test]
+  fn the_answer_to_closing_is_kept(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.window.update(ask);
+    app.activate("Button", "Quit app");
+    assert!(!app.is_open());
+    let values = TestAppContext::update(&app.window, |cx| {
+      let values = Settings::get(cx).values();
+      (values.close_to_tray_choice_made, values.close_to_tray)
+    });
+    assert_eq!(values, (true, false));
+  }
+
   /// Both questions at once would leave the window without a way to close it.
   #[gpui::test]
   fn closing_answers_the_question_about_sharing(cx: &mut TestAppContext) {
@@ -904,7 +915,7 @@ mod tests {
       .window
       .simulate_new_path_selection(|_| Some("chosen.hvbackup".into()));
     app.settle();
-    app.get("Label", "Saved: chosen.hvbackup");
+    app.get("Status", "Saved: chosen.hvbackup");
     assert!(app.get("Button", "Restore…").is_enabled());
   }
 

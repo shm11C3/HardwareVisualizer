@@ -11,8 +11,7 @@ use super::row;
 use crate::{
   consent::{self, Sharing},
   i18n::{Text, message, t},
-  theme::Palette,
-  ui::parts::note,
+  ui::parts::{failure_note, note},
 };
 
 pub fn rows(cx: &App) -> impl IntoElement + use<> {
@@ -34,9 +33,8 @@ pub fn rows(cx: &App) -> impl IntoElement + use<> {
     Sharing::Off => t(cx, Text::NotSharingUsage).to_owned(),
     Sharing::Outdated => message::contract_changed(cx, version),
   };
-  let failure = consent::has_failed(cx).then(|| {
-    note(t(cx, Text::ShareChoiceNotSaved), cx).text_color(Palette::get(cx).danger)
-  });
+  let failure = consent::has_failed(cx)
+    .then(|| failure_note("share-failure", t(cx, Text::ShareChoiceNotSaved), cx));
   row(
     Text::ProductAnalytics,
     Some(Text::ProductAnalyticsHint),

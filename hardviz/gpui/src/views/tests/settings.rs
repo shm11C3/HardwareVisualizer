@@ -1,11 +1,19 @@
 use gpui::{TestAppContext, WindowVisibility, px};
-use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
+use hardviz_core::models::{
+  ConfigurationSequence, MotherboardNotAnswered, ProviderAttemptOutcome,
+};
 use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
 use crate::{
-  backend::HistoryProblem, history_problem, i18n::Text, settings::ThemeChoice, tray,
+  backend::{HistoryProblem, demo_sensors},
+  history_problem,
+  i18n::Text,
+  live::Loadable,
+  sensor_setup::SensorSetup,
+  settings::ThemeChoice,
+  tray,
 };
 
 fn saved(folder: &Path) -> Value {
@@ -65,12 +73,12 @@ fn a_change_that_cannot_be_saved_is_not_shown(cx: &mut TestAppContext) {
   app.activate("Switch", "Record history");
   assert!(app.get("Switch", "Record history").is("toggled"));
   let failed = "Could not save this setting. The previous value was restored.";
-  app.get("Alert", failed);
+  app.get("Status", failed);
 
   std::fs::remove_dir(&file).unwrap();
   app.activate("Switch", "Record history");
   assert!(!app.get("Switch", "Record history").is("toggled"));
-  assert_eq!(app.names("Alert"), Vec::<String>::new());
+  assert_eq!(app.find("Status", failed), None);
 }
 
 #[gpui::test]
@@ -83,10 +91,10 @@ fn unreadable_settings_are_reported_on_every_screen_until_dismissed(
   let failed = "Could not read the settings file. Defaults are in use and nothing will be written to it.";
   for keys in ["secondary-1", "secondary-2", "secondary-3", "secondary-,"] {
     app.press(keys);
-    app.get("Alert", failed);
+    app.get("Status", failed);
   }
   app.activate("Button", "Close");
-  assert_eq!(app.names("Alert"), Vec::<String>::new());
+  assert_eq!(app.find("Status", failed), None);
 }
 
 #[gpui::test]
@@ -240,7 +248,7 @@ fn a_backup_is_saved_where_the_user_chooses(cx: &mut TestAppContext) {
       is_chosen.then(|| Path::new("chosen.hvbackup").to_path_buf())
     });
     app.settle();
-    let saved = app.find("Label", "Saved: chosen.hvbackup");
+    let saved = app.find("Status", "Saved: chosen.hvbackup");
     assert_eq!(saved.is_some(), is_chosen);
     assert!(app.get("Button", "Back Up Now…").is_enabled());
   }
@@ -342,6 +350,44 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   app.wait(Duration::from_secs(3));
   app.get("Button", "Restart the app");
   assert_eq!(app.find("Button", "Install PawnIO"), None);
+}
+
+/// Only a report of the chip can lead to support for it.
+#[gpui::test]
+fn an_unknown_motherboard_chip_can_be_reported(cx: &mut TestAppContext) {
+  const REPORT: &str = "Hardware Compatibility Report";
+  const ADVICE: &str = "A motherboard chip was detected but not recognized, \
+                        so its temperatures and fan speeds are not shown.";
+
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  // Without PawnIO nothing asked the chip.
+  app.window.update(|_, cx| {
+    let setup = cx.global_mut::<SensorSetup>();
+    setup.sensors = Loadable::Ready(demo_sensors(true));
+  });
+  let mut offers = |reason| {
+    app.window.update(|_, cx| {
+      main_window::live(cx).update(cx, |live, cx| {
+        live.stay_at(
+          |snapshot| {
+            snapshot.optional_sensor_providers.motherboard_sensors =
+              Some(ProviderAttemptOutcome::NotAnswered(reason));
+          },
+          cx,
+        );
+      });
+    });
+    app.settle();
+    let is_explained = app.names("Label").iter().any(|text| text == ADVICE);
+    let buttons = app.names("Button");
+    let reports = buttons.iter().filter(|name| *name == REPORT).count();
+    (is_explained, reports)
+  };
+  // The other one is always there, at the end of the page.
+  assert_eq!(offers(MotherboardNotAnswered::NoChip), (false, 1));
+  let unknown = MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite);
+  assert_eq!(offers(unknown), (true, 2));
 }
 
 #[gpui::test]

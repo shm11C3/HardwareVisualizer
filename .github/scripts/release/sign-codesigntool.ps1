@@ -10,8 +10,7 @@
 #
 # eSigner counts every signature against a monthly quota, also when a later step
 # fails. So a file that nobody receives is left unsigned, and a file with the same
-# content as an earlier one gets the same signature: tauri-bundler signs the app
-# once for each kind of installer.
+# content as an earlier one gets the same signature.
 #
 # Required environment variables (provided by the GitHub Actions workflow):
 #   CODESIGNTOOL_DIR - directory that contains CodeSignTool.bat
@@ -61,23 +60,11 @@ $workDir = Join-Path $tempBase ("codesign-" + [System.Guid]::NewGuid().ToString(
 $outDir = Join-Path $workDir "signed"
 try {
   New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-  $signInput = $absInput
-  if ([System.IO.Path]::GetExtension($absInput) -eq ".tmp") {
-    # NSIS !uninstfinalize supplies a PE uninstaller named nst*.tmp, but
-    # CodeSignTool rejects that extension. Sign a copy as .exe, then restore
-    # the signed bytes to NSIS's original path. Keep input outside the output
-    # directory so an exit-0 signing error cannot pass the artifact check.
-    $inputDir = Join-Path $workDir "input"
-    New-Item -ItemType Directory -Path $inputDir | Out-Null
-    $signInput = Join-Path $inputDir ([System.IO.Path]::ChangeExtension([System.IO.Path]::GetFileName($absInput), ".exe"))
-    Copy-Item -LiteralPath $absInput -Destination $signInput
-  }
-
   $signArgs = @(
     "sign",
     "-username=$($env:ES_USERNAME)",
     "-password=$($env:ES_PASSWORD)",
-    "-input_file_path=$signInput",
+    "-input_file_path=$absInput",
     "-output_dir_path=$outDir"
   )
   $signArgs += "-totp_secret=$($env:ES_TOTP_SECRET)"
@@ -99,7 +86,7 @@ try {
   }
   $toolOutput | ForEach-Object { Write-Host $_ }
 
-  $signedFile = Join-Path $outDir ([System.IO.Path]::GetFileName($signInput))
+  $signedFile = Join-Path $outDir ([System.IO.Path]::GetFileName($absInput))
 
   # CodeSignTool sometimes exits 0 while printing an error and producing no output,
   # so verify the signed artifact actually exists before trusting the result.
