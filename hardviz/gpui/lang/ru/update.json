@@ -3,5 +3,11 @@
   "updateTitle": "Доступна новая версия",
   "newVersion": "Новая версия: {{version}}",
   "currentVersion": "Текущая версия: {{version}}",
-  "updateLater": "Позже"
+  "updateLater": "Позже",
+  "updateNow": "Обновить сейчас",
+  "releaseNotes": "Что нового",
+  "updateRestarts": "После обновления приложение перезапустится.",
+  "downloadingUpdate": "Загрузка обновления…",
+  "installingUpdate": "Установка обновления…",
+  "updateFailed": "Не удалось выполнить обновление: {{message}}"
 }

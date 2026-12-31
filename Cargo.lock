@@ -3816,6 +3816,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "auto-launch",
+ "base64 0.22.1",
  "chrono",
  "core-graphics 0.24.0",
  "gpui",
@@ -3830,6 +3831,7 @@ dependencies = [
  "image",
  "intl_pluralrules",
  "jiff 1.1.1",
+ "minisign-verify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "raw-window-handle",

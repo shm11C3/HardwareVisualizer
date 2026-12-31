@@ -133,6 +133,23 @@ dialog waits for the next window. After that the side menu and the menu of the t
 installation by pacman is not told, because its package comes from elsewhere, and neither is an app that was
 only unpacked. A build without a package, `--demo` and `--data-dir` do not look at all.
 
+The app installs the update when the user says so, and starts again. It accepts only a file that was signed with
+the key of the releases, for the version that was offered (`src/update/download.rs`). What follows depends on the
+package (`src/update/install/`):
+
+- **Windows**: the app quits first, because the files of a running app cannot be replaced, and then starts the
+  installer, which starts the new version. If the installer fails, or the user refuses it the rights, the app
+  starts again as it was.
+- **deb and rpm**: `apt-get`, `dnf` or `zypper` installs the package through `pkexec`, so that new dependencies are
+  installed too.
+- **AppImage and macOS**: the file or the bundle is replaced. macOS asks for a password when the user may not
+  change the folder.
+
+Another program of the same user must not exchange the file while the system asks for administrator rights. On
+Linux and macOS the commands that run as root install a copy of their own, which they compare with the digest of
+the checked file first. On Windows the file stays open, and nobody can write or delete it, until the installer has
+ended.
+
 ## Closing and the tray
 
 The first close asks whether to keep running in the background. After that, "Close to tray instead of

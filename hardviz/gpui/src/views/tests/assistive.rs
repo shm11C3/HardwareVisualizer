@@ -215,6 +215,15 @@ fn dialogs_can_be_read(cx: &mut TestAppContext) {
   app.settle();
   app.get("Label", "New version: v9.1.0");
   check_texts(&mut app, "the dialog about a new version");
+  for step in [
+    update::Step::Downloading(Some(40)),
+    update::Step::Installing,
+    update::Step::Failed("no network".into()),
+  ] {
+    TestAppContext::update(&app.window, |cx| update::reached(step, cx));
+    app.settle();
+    check_texts(&mut app, "a step of the update");
+  }
   app.press("escape");
   check(&mut app, "the entry about a new version");
   app.press("secondary-3");
