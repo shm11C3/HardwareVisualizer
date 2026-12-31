@@ -428,7 +428,12 @@ impl Settings {
     Self {
       values: Values::default(),
       path: None,
-      os_language: Language::from_os(),
+      // Tests compare English texts, whatever this machine speaks.
+      os_language: if cfg!(test) {
+        Language::En
+      } else {
+        Language::from_os()
+      },
       history_kept_since: None,
       problem: None,
     }
