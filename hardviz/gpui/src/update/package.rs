@@ -1,6 +1,8 @@
 //! Which package installed the app, because an update has to be of the same kind.
 
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Package {
@@ -55,14 +57,19 @@ impl Package {
 
   #[cfg(target_os = "macos")]
   fn of(app: &Path) -> Option<Self> {
+    Self::bundle(app).map(|_| Self::App)
+  }
+
+  #[cfg(target_os = "macos")]
+  pub fn bundle(app: &Path) -> Option<&Path> {
     let bundle = app.ancestors().nth(3)?;
     let is_bundle = bundle.extension().is_some_and(|name| name == "app");
-    is_bundle.then_some(Self::App)
+    is_bundle.then_some(bundle)
   }
 
   #[cfg(target_os = "linux")]
   fn of(app: &Path) -> Option<Self> {
-    if std::env::var_os("APPIMAGE").is_some() {
+    if app_image(app).is_some() {
       return Some(Self::AppImage);
     }
     let knows = |program: &str, question: &str| {
@@ -80,6 +87,20 @@ impl Package {
       None
     }
   }
+}
+
+/// The file that holds the running app.
+#[cfg(target_os = "linux")]
+pub fn app_image(app: &Path) -> Option<PathBuf> {
+  let variable = |name| std::env::var_os(name).map(PathBuf::from);
+  app_image_of(app, &variable("APPDIR")?, variable("APPIMAGE")?)
+}
+
+/// An app that was started from another AppImage, such as a terminal, has the variables
+/// of that one.
+#[cfg(target_os = "linux")]
+fn app_image_of(app: &Path, contents: &Path, file: PathBuf) -> Option<PathBuf> {
+  app.starts_with(contents).then_some(file)
 }
 
 #[cfg(windows)]
@@ -112,6 +133,18 @@ mod tests {
   #[test]
   fn an_app_that_nobody_installed_has_no_package() {
     assert_eq!(Package::of_this_app(), None);
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn the_app_image_is_the_one_that_holds_the_app() {
+    let of = |app: &str| {
+      app_image_of(Path::new(app), Path::new("/tmp/.mount_a"), "/home/a".into())
+    };
+    let inside = of("/tmp/.mount_a/usr/bin/hardware-visualizer");
+    assert_eq!(inside.as_deref(), Some(Path::new("/home/a")));
+    assert_eq!(of("/usr/bin/hardware-visualizer"), None);
+    assert_eq!(of("/tmp/.mount_ab/usr/bin/hardware-visualizer"), None);
   }
 
   #[cfg(target_os = "macos")]

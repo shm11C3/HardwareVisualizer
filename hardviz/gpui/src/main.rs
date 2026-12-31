@@ -344,6 +344,8 @@ fn main() -> Result<(), String> {
     }
   }
   runtime.shutdown_background();
+  #[cfg(windows)]
+  update::start_installer();
   WINDOW_PROBLEM.get().cloned().map_or(Ok(()), Err)
 }
 
@@ -543,6 +545,7 @@ fn application() -> Application {
 
 fn prepare(settings: Settings, cx: &mut App) {
   gpui_component::init(cx);
+  update::remember_path(cx);
   gpui_component::set_locale(settings.language().code());
   cx.set_global(settings);
   theme::apply(cx);
