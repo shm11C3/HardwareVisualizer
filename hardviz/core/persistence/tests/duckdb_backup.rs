@@ -10,6 +10,9 @@ use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{
   HardwareArchiveRow, HardwareData, ProcessStatData,
 };
+use hardviz_persistence::archive_export::{
+  ArchiveExportError, ArchiveExportKind, export_csv,
+};
 use hardviz_persistence::backup::{
   BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored, create_backup,
   read_backup, restore_backup,
@@ -350,6 +353,22 @@ async fn a_backup_brings_the_history_back() {
     label("2026-12-08T00:00:00Z")
   );
   restore(&backup, "2026-12-09T00:00:00Z").await;
+
+  // --- An export does not go on with the history of a backup. ---
+  // So many days to read that it is still running when the history is replaced.
+  let long_ago = at("1990-01-01T00:00:00Z");
+  record("long ago", long_ago).await;
+  let table = elsewhere.path().join("table.csv");
+  let kind = ArchiveExportKind::Process;
+  let (exported, _) = tokio::join!(
+    export_csv(kind, long_ago, at("2027-01-01T00:00:00Z"), &table),
+    restore(&backup, "2026-12-09T12:00:00Z"),
+  );
+  assert!(
+    matches!(exported, Err(ArchiveExportError::Replaced)),
+    "{exported:?}"
+  );
+  assert!(!table.exists());
 
   // --- A restore is done also when the history cannot be opened again. ---
   let marker = std::fs::read(&paths.marker).unwrap();

@@ -12,7 +12,7 @@ mod old_copy;
 mod sensors;
 
 pub use analytics::Analytics;
-pub use database::{HistoryProblem, SetAside, is_unconverted};
+pub use database::{HistoryProblem, RestoreEnd, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
 pub use old_copy::OldCopy;
@@ -24,6 +24,7 @@ use std::{
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc,
   },
 };
 
@@ -43,6 +44,7 @@ use hardviz_core::{
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
+  archive_export::ArchiveExportKind,
   backup::{BackupContents, BackupLabel, KeptHistory},
   cooling_band_comparison::CoolingBandComparison,
   cooling_covariate_comparison::CoolingCovariateComparison,
@@ -57,7 +59,7 @@ use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision
 use tokio::{
   runtime::Handle,
   sync::broadcast::Receiver,
-  task::{JoinError, JoinHandle},
+  task::{AbortHandle, JoinError, JoinHandle},
 };
 
 use crate::{
@@ -97,6 +99,12 @@ impl<T> Fetch<T> {
   fn stop_when_dropped(mut self) -> Self {
     self.stops_when_dropped = true;
     self
+  }
+
+  /// To stop it and still learn whether it had finished: [`Self::settle`] then
+  /// returns either what came of it or an error.
+  pub fn abort_handle(&self) -> AbortHandle {
+    self.task.abort_handle()
   }
 
   pub async fn settle(mut self) -> Result<T, String> {
@@ -268,6 +276,9 @@ pub struct Backend {
   /// What was saved. The generated data does not change by it.
   #[cfg(test)]
   pub edits: std::sync::Mutex<Vec<Edit>>,
+  /// What the next read of the history waits for, for tests of a late answer.
+  #[cfg(test)]
+  pub history_gate: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 #[derive(Clone)]
@@ -302,6 +313,8 @@ impl Backend {
       reads: Default::default(),
       #[cfg(test)]
       edits: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
@@ -334,6 +347,8 @@ impl Backend {
       reads: Default::default(),
       #[cfg(test)]
       edits: Default::default(),
+      #[cfg(test)]
+      history_gate: Default::default(),
     };
     (backend, receiver)
   }
@@ -432,17 +447,29 @@ impl Backend {
     })
   }
 
-  /// Replaces the history, so only after the user agreed. `current` labels the
-  /// history that is kept. Returns what the backup holds beside its history.
+  /// Replaces the history, also one that could not be opened, so only after the user
+  /// agreed. `current` labels the history that is kept, if it can be labelled.
+  /// `restored` also gets the label of the backup, for a caller that cannot await.
   pub fn restore_backup(
     &self,
     backup: PathBuf,
     current: BackupLabel,
-  ) -> Fetch<BackupLabel> {
-    fetch!(self, |machine| machine.restore_backup(backup, current), {
-      let _ = backup;
-      current
-    })
+    restored: mpsc::Sender<BackupLabel>,
+  ) -> Fetch<RestoreEnd> {
+    let machine = match &self.source {
+      Source::Machine(machine) => Some(machine.restore_backup(backup, current.clone())),
+      Source::Demo(_) => None,
+    };
+    Fetch::new(self.runtime.spawn(async move {
+      let end = match machine {
+        Some(restoring) => restoring.await?,
+        None => RestoreEnd::Restored(current),
+      };
+      if let RestoreEnd::Restored(label) = &end {
+        let _ = restored.send(label.clone());
+      }
+      Ok(end)
+    }))
   }
 
   /// What a restore or an update replaced, the newest one first.
@@ -606,11 +633,30 @@ impl Backend {
   }
 
   pub fn history(&self, range: Range, gpu: Option<String>) -> Fetch<History> {
-    fetch!(
-      self,
-      |machine| machine.history(range, gpu),
+    #[cfg(test)]
+    let gate = self.history_gate.lock().unwrap().take();
+    fetch!(self, |machine| machine.history(range, gpu), {
+      #[cfg(test)]
+      if let Some(gate) = gate {
+        let _ = gate.await;
+      }
       demo::history(range, gpu.as_deref())
-    )
+    })
+    .stop_when_dropped()
+  }
+
+  /// Writes the recorded minutes of `range` to `file` and returns how many rows it
+  /// has. The file appears only once it is complete, so this may be stopped.
+  pub fn export_csv(
+    &self,
+    kind: ArchiveExportKind,
+    range: Range,
+    file: PathBuf,
+  ) -> Fetch<u64> {
+    fetch!(self, |machine| machine.export_csv(kind, range, file), {
+      let _ = file;
+      demo::exported_rows(kind, range)
+    })
     .stop_when_dropped()
   }
 

@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{hardware_changes::Edit, i18n::Text};
+use crate::{hardware_changes::Edit, i18n::Text, views::insights::export::ExportForm};
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -138,6 +138,31 @@ fn one_chart_is_enlarged_and_left_with_escape(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_late_answer_does_not_replace_a_newer_period(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "6h");
+  app.pause(pause);
+
+  let (answer, gate) = tokio::sync::oneshot::channel();
+  let backend = app.window.read(Backend::get);
+  *backend.history_gate.lock().unwrap() = Some(gate);
+  app.activate("Tab", "7d");
+  app.pause(pause);
+  assert!(backend.history_gate.lock().unwrap().is_none());
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  // Nobody may wait for it any more.
+  let _ = answer.send(());
+  app.settle();
+
+  // Only what was on the charts is gone back to, and the week never was.
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "6h").is("selected"));
+}
+
+#[gpui::test]
 fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
@@ -256,6 +281,29 @@ fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
   assert!(enlarged.y >= top.y, "{enlarged:?} {top:?}");
   app.press("escape");
   assert_eq!(app.place("gpu"), scrolled);
+}
+
+#[gpui::test]
+fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  app.activate("Button", "Save as CSV");
+  app.activate("Button", "Processes…");
+  assert!(!app.get("Button", "Fans…").is_enabled());
+  app
+    .window
+    .simulate_new_path_selection(|_| Some("chosen.csv".into()));
+  app.settle();
+  assert!(app.get("Button", "Fans…").is_enabled());
+  let nodes = app.nodes();
+  assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
+  // Five processes a minute, of the period on screen.
+  let rows = app
+    .window
+    .update(|_, cx| ExportForm::shared(cx).read(cx).saved_rows());
+  assert_eq!(rows, Some(24 * 60 * 5));
 }
 
 #[gpui::test]

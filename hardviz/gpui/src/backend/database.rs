@@ -18,6 +18,7 @@ use hardviz_persistence::database::{
 };
 use hardviz_persistence::{
   archive_data::ProcessExecutable,
+  archive_export::{self, ArchiveExportKind},
   backup::{self, BackupError, BackupLabel, upgrade_with_backup},
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
@@ -157,6 +158,37 @@ fn why_not_moved(error: BackupError) -> String {
     BackupError::File(error) => error.to_string(),
     BackupError::Unreadable(error) => error.to_string(),
     error => error.to_string(),
+  }
+}
+
+/// How a restore ended. An error means that nothing has changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RestoreEnd {
+  /// With what the backup holds beside its history.
+  Restored(BackupLabel),
+  /// The history that [`open`] failed for can be opened by now, and is as it was.
+  HistoryUsable,
+  /// As [`SetAside::Split`].
+  Split { folder: PathBuf, reason: String },
+}
+
+/// Puts `backup` in the place of the history that [`open`] failed for, whose files
+/// are kept as [`set_aside`] keeps them. Only after the user agreed.
+pub async fn restore_unopenable(
+  directory: &Path,
+  backup: &Path,
+) -> Result<RestoreEnd, String> {
+  match backup::restore_unopenable(&paths(directory), backup, Utc::now()).await {
+    Ok(restored) => {
+      let folder = restored.previous.display();
+      tracing::info!(%folder, "restored a backup and set the history aside");
+      Ok(RestoreEnd::Restored(restored.contents.label))
+    }
+    Err(BackupError::HistoryUsable) => Ok(RestoreEnd::HistoryUsable),
+    Err(BackupError::HistorySplit { folder, reason }) => {
+      Ok(RestoreEnd::Split { folder, reason })
+    }
+    Err(error) => Err(error.to_string()),
   }
 }
 
@@ -613,6 +645,16 @@ pub async fn edit_hardware_changes(
   }
 }
 
+/// How many rows the file has.
+pub async fn export_csv(
+  kind: ArchiveExportKind,
+  range: Range,
+  file: &Path,
+) -> Result<u64, String> {
+  let export = archive_export::export_csv(kind, range.start, range.end, file).await;
+  Ok(native(export.map_err(|e| e.to_string())?)?.rows)
+}
+
 /// This app opens no other database, so anything else is a failure.
 pub fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
   match answer {
@@ -834,6 +876,30 @@ mod tests {
     let error = std::io::Error::other("used by another process");
     let reason = why_not_moved(BackupError::File(error));
     assert_eq!(reason, "used by another process");
+  }
+
+  #[tokio::test]
+  async fn a_backup_takes_the_place_of_a_history_that_cannot_be_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chosen.hvbackup");
+    let data = folder.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    open(&data, label()).await.unwrap();
+    let made = backup::create_backup(label(), &file).await.unwrap();
+    native(made).unwrap();
+    dispatch::shutdown().await.unwrap();
+
+    let usable = restore_unopenable(&data, &file).await;
+    assert_eq!(usable, Ok(RestoreEnd::HistoryUsable));
+
+    let live = paths(&data).native_database;
+    std::fs::write(&live, "damaged").unwrap();
+    // The damaged file is no backup either.
+    assert!(restore_unopenable(&data, &live).await.is_err());
+    assert_eq!(std::fs::read(&live).unwrap(), b"damaged");
+    let restored = restore_unopenable(&data, &file).await.unwrap();
+    assert!(matches!(restored, RestoreEnd::Restored(_)), "{restored:?}");
+    prepare_existing(&paths(&data), &label()).unwrap();
   }
 
   #[tokio::test]

@@ -18,7 +18,9 @@ use gpui_component::{
 use super::{
   apps::AppsView,
   chart_card::{CHART_HEIGHT, Metric, Pointer},
-  column, moment,
+  column,
+  export::ExportForm,
+  moment,
   range_form::{Applied, RangeForm},
 };
 use crate::{
@@ -86,10 +88,14 @@ pub struct HistoryView {
   earlier: Vec<Selection>,
   /// Open while the user enters a period.
   form: Option<(Entity<RangeForm>, Subscription)>,
+  /// Goes on with a file while it is not shown.
+  export: Entity<ExportForm>,
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
-  hover: Option<usize>,
+  /// Where the pointer is, as a share of the width of a chart. It rests there while
+  /// the wheel changes the period, and with it the buckets.
+  hover: Option<f32>,
   /// The chart a drag started on, and the buckets it covers.
   drag: Option<Drag>,
   gpus: Vec<String>,
@@ -151,6 +157,7 @@ impl HistoryView {
       shown: None,
       earlier: Vec::new(),
       form: None,
+      export: ExportForm::shared(cx),
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
@@ -192,7 +199,6 @@ impl HistoryView {
       return;
     }
     self.selection = selection;
-    self.hover = None;
     self.read(DEBOUNCE, cx);
   }
 
@@ -403,10 +409,11 @@ impl HistoryView {
       ChartEvent::Hover(index) => {
         // The button was released outside the window.
         let stale_drag = self.drag.take().is_some();
-        if self.hover == Some(index) && !stale_drag {
+        let hover = Some(range.share_of(index));
+        if self.hover == hover && !stale_drag {
           return;
         }
-        self.hover = Some(index);
+        self.hover = hover;
       }
       ChartEvent::Press(index) => {
         self.drag = Some(Drag {
@@ -422,7 +429,7 @@ impl HistoryView {
           return;
         };
         drag.to = range.bucket_start(index);
-        self.hover = Some(index);
+        self.hover = Some(range.share_of(index));
       }
       ChartEvent::Zoom { at, factor } => {
         // The chart still shows the period from before the wheel was turned.
@@ -438,6 +445,8 @@ impl HistoryView {
           return;
         };
         if let Some(selection) = range.zoom(drag.from, drag.to) {
+          // It may have been released off the charts, which nothing tells later.
+          self.hover = None;
           self.select(selection, cx);
         }
       }
@@ -569,6 +578,17 @@ impl HistoryView {
               .selected(self.form.is_some())
               .label(t(cx, Text::ExactPeriod))
               .on_click(cx.listener(|this, _, window, cx| this.toggle_form(window, cx))),
+          )
+          .child(
+            Button::new("export")
+              .outline()
+              .small()
+              .selected(self.export.read(cx).is_open())
+              .label(t(cx, Text::ExportCsv))
+              .on_click(cx.listener(|this, _, _, cx| {
+                this.export.update(cx, |form, _| form.toggle());
+                cx.notify();
+              })),
           ),
       )
       .child(
@@ -597,7 +617,7 @@ impl HistoryView {
     &self,
     width: f32,
     height: f32,
-    hover: Option<usize>,
+    hover: Option<f32>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
     if let Some(notice) = history_problem::notice(cx) {
@@ -606,6 +626,13 @@ impl HistoryView {
     let mut parts = vec![self.controls(cx).into_any_element()];
     if let Some((form, _)) = &self.form {
       parts.push(form.clone().into_any_element());
+    }
+    if self.export.read(cx).is_open() {
+      let selection = self.selection;
+      self
+        .export
+        .update(cx, |form, _| form.set_selection(selection));
+      parts.push(self.export.clone().into_any_element());
     }
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
@@ -814,7 +841,7 @@ impl HistoryView {
       }));
     let range = history.range;
     let pointer = Pointer {
-      hover,
+      hover: hover.map(|share| range.position_at(share)),
       selection: self
         .drag
         .map(|drag| (range.position(drag.from), range.position(drag.to))),

@@ -377,6 +377,7 @@ fn run(
     // done in the handler itself, because the future it returns gets 200 ms.
     cx.on_app_quit(move |cx| {
       tray::remove(cx);
+      backup::finish_at_quit(cx);
       at_quit.shutdown();
       async {}
     })

@@ -149,6 +149,8 @@ pub enum ArchiveExportError {
   Read(#[from] DispatchError),
   #[error("the export file could not be written: {0}")]
   Write(#[from] io::Error),
+  #[error("the history was replaced during the export")]
+  Replaced,
 }
 
 /// Write the minutes recorded from `start` up to, but not including, `end` to
@@ -163,6 +165,8 @@ pub async fn export_csv(
   end: DateTime<Utc>,
   destination: &Path,
 ) -> Result<NativeOnly<ArchiveExport>, ArchiveExportError> {
+  // A file must not mix two histories.
+  let times_replaced = dispatch::archive_export::times_replaced();
   let end = stamp_bound(&end);
   let recorded = match dispatch::archive_export::recorded_stamps(
     kind,
@@ -189,6 +193,9 @@ pub async fn export_csv(
       NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
       NativeOnly::Available(window) => window,
     };
+    if dispatch::archive_export::times_replaced() != times_replaced {
+      return Err(ArchiveExportError::Replaced);
+    }
     rows += window.len() as u64;
     file.write_all(lines(&window, &Local).as_bytes()).await?;
   }
