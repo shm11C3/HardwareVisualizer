@@ -1,6 +1,8 @@
 //! Tells of a newer version: once in a dialog, and after that in the side menu and the
 //! menu of the tray icon.
 
+#[expect(dead_code, reason = "the dialog does not install yet")]
+mod install;
 mod package;
 pub mod release;
 
@@ -13,6 +15,9 @@ use gpui_component::{
   dialog::DialogFooter,
 };
 
+pub use self::install::remember_path;
+#[cfg(windows)]
+pub use self::install::start_installer;
 use self::{package::Package, release::Release};
 use crate::{
   backend::Backend,
