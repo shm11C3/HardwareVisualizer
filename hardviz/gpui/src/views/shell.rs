@@ -20,7 +20,6 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
-  app_menu,
   appearance::{
     burn_in::{self, BurnInShift},
     motion, pictures,
@@ -28,7 +27,6 @@ use crate::{
     transparency,
   },
   backend::Backend,
-  main_window,
   monitoring::live::{Inventory, Live},
   saved::{settings::Settings, view_state::ViewState},
   text::i18n::{Text, message, t},
@@ -40,6 +38,7 @@ use crate::{
     parts::expander,
   },
   update,
+  window::{app_menu, main_window},
 };
 
 actions!(

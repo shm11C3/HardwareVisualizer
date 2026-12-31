@@ -36,11 +36,10 @@ use tokio::{
 
 use crate::{
   backend::{Backend, SharedBackend},
-  main_window,
   monitoring::live::Live,
-  placement,
   saved::{settings::Settings, view_state::ViewState},
   text::i18n::Language,
+  window::{main_window, placement},
 };
 
 /// More steps than any screen has controls.
@@ -84,7 +83,7 @@ pub fn launch(
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);
     });
-    crate::app_menu::start(true, cx);
+    crate::window::app_menu::start(true, cx);
     let live = cx.new(|cx| Live::new(receiver, cx));
     main_window::save_at_quit(cx);
     main_window::start(live, by_system, None, requests, cx);

@@ -6,32 +6,20 @@
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
-mod app_menu;
 mod appearance;
-mod autostart;
 mod backend;
 mod clock;
-mod consent;
-mod crash;
-#[cfg(windows)]
-mod elevation;
-#[cfg(windows)]
-mod former_setup;
-mod history_problem;
 mod insights;
-#[cfg(windows)]
-mod installer;
-mod instance;
-mod logging;
-mod main_window;
 mod monitoring;
-mod placement;
+mod notices;
 mod saved;
+mod startup;
 mod text;
 mod tray;
 mod ui;
 mod update;
 mod views;
+mod window;
 
 use std::{
   fs::{File, TryLockError},
@@ -52,16 +40,23 @@ use tokio::{
   task::JoinHandle,
 };
 
+#[cfg(windows)]
+use crate::startup::{elevation, former_setup, installer};
 use crate::{
   appearance::{motion, pictures, theme},
   backend::{Backend, SharedBackend},
-  instance::Launch,
   monitoring::live::Live,
+  notices::history_problem,
   saved::{
     backup,
     folders::{Folders, IDENTIFIER},
     settings::Settings,
     view_state::ViewState,
+  },
+  startup::{
+    autostart, crash,
+    instance::{self, Launch},
+    logging,
   },
   text::i18n::Text,
   ui::icon::Assets,
@@ -69,6 +64,7 @@ use crate::{
     notice::{Problem, Unconverted},
     shell,
   },
+  window::{app_menu, main_window, placement},
 };
 
 /// Why no window could be opened. Read after the event loop has ended.

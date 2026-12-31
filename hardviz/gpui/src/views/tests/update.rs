@@ -3,7 +3,7 @@ use tempfile::tempdir;
 
 use super::*;
 use crate::{
-  consent,
+  notices::consent,
   update::{self, Step},
 };
 

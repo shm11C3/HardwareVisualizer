@@ -13,10 +13,11 @@ use gpui_component::{
 
 use crate::{
   appearance::theme::Palette,
-  crash, main_window,
+  startup::crash,
   text::i18n::{Text, message, t},
   ui::label::{heading_label, label},
   update::Package,
+  window::main_window,
 };
 
 pub struct Problem {

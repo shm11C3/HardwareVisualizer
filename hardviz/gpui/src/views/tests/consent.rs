@@ -6,7 +6,7 @@ use hardviz_product_analytics::settings::ProductAnalyticsConsent::{
 };
 
 use super::*;
-use crate::{consent, main_window};
+use crate::{notices::consent, window::main_window};
 
 fn choice(app: &mut Interface) -> ProductAnalyticsConsent {
   app

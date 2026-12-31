@@ -87,7 +87,7 @@ pub struct ViewState {
   )]
   seen_in_1_x: panels::Discovered,
   /// 1.x keeps this in physical pixels in a file of its own, see
-  /// [`crate::placement::take_over`].
+  /// [`crate::window::placement::take_over`].
   #[serde(rename = "windowPlacement", deserialize_with = "or_default")]
   pub window: Option<Placement>,
   /// `Some(false)` in full screen, which 1.x saves this way.

@@ -10,11 +10,11 @@ use super::{column, drives::DrivesView};
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
-  history_problem,
   insights::volume_capacity::{
     CapacityPeriod, LastRecorded, Times, Volume, VolumeCapacity,
   },
   monitoring::live::Loadable,
+  notices::history_problem,
   saved::{settings::Settings, view_state::ViewState},
   text::{
     format,

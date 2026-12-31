@@ -46,13 +46,13 @@ use transparency::TransparencySettings;
 
 use crate::{
   appearance::{burn_in::Strength, theme::Palette},
-  autostart,
   backend::Backend,
   monitoring::live::{Inventory, Live},
   saved::{
     settings::{Settings, TemperatureUnit, ThemeChoice, Values, shows_screen_titles},
     view_state::ViewState,
   },
+  startup::autostart,
   text::i18n::{Language, Text, message, t},
   tray::{
     self,
@@ -418,7 +418,7 @@ impl SettingsView {
 
   #[cfg(windows)]
   fn elevation_row(&self, cx: &App) -> Option<Div> {
-    use crate::elevation;
+    use crate::startup::elevation;
 
     if !self.offers_elevation {
       return None;

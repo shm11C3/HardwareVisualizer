@@ -11,9 +11,10 @@ use hardviz_persistence::backup::{BackupLabel, SettingsDocument};
 
 use crate::{
   backend::{Backend, RestoreEnd},
-  history_problem, main_window,
   monitoring::panels::Layout,
+  notices::history_problem,
   saved::{document, settings::Settings, view_state::ViewState},
+  window::main_window,
 };
 
 /// `settings` is the settings file, if it could be read.

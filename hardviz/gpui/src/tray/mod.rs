@@ -323,10 +323,10 @@ fn picture(cx: &App) -> Result<Icon, String> {
   use gpui::{Image, ImageFormat};
 
   let (format, bytes) = if cfg!(target_os = "macos") {
-    let bytes: &[u8] = include_bytes!("../assets/tray-template.svg");
+    let bytes: &[u8] = include_bytes!("../../assets/tray-template.svg");
     (ImageFormat::Svg, bytes)
   } else {
-    let bytes: &[u8] = include_bytes!("../assets/tray.png");
+    let bytes: &[u8] = include_bytes!("../../assets/tray.png");
     (ImageFormat::Png, bytes)
   };
   let picture = Image::from_bytes(format, bytes.to_vec())

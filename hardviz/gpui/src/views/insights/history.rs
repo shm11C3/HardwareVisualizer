@@ -26,9 +26,9 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::Backend,
-  history_problem,
   insights::history::{Band, History, Period, Range, Selection},
   monitoring::live::{Inventory, Live, Loadable},
+  notices::history_problem,
   saved::{
     settings::{Load, Settings},
     view_state::{self, ViewState},

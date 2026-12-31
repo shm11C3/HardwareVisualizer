@@ -18,11 +18,12 @@ use gpui_component::{
 use crate::{
   appearance::theme::Palette,
   backend::{Backend, HistoryProblem, SetAside},
-  consent, main_window,
+  notices::consent,
   saved::view_state::ViewState,
   text::i18n::{Text, t},
   ui::{label::label, parts::placeholder},
   views::shell::ShowHistorySettings,
+  window::main_window,
 };
 
 const DOWNLOAD: &str = "https://hardviz.com/#download";

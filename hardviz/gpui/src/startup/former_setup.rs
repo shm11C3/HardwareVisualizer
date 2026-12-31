@@ -55,7 +55,7 @@ pub fn handle(arguments: &[String]) -> Option<i32> {
     .map_err(|error| error.to_string())
     .and_then(|app| match scope.as_str() {
       "user" => {
-        crate::logging::init(
+        crate::startup::logging::init(
           crate::saved::folders::Folders::of_this_user().map(|f| f.logs),
         );
         replace(CURRENT_USER, &app)

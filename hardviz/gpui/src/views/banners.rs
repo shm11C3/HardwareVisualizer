@@ -93,7 +93,7 @@ fn banner(
 /// Says that the app does not run as administrator although the user wants it to.
 #[cfg(windows)]
 pub fn elevation(cx: &App) -> Option<AnyElement> {
-  use crate::elevation;
+  use crate::startup::elevation;
 
   let turn_off = Button::new("elevation-off")
     .outline()

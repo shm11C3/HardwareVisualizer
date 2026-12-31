@@ -29,12 +29,12 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::{Backend, Cooling},
-  history_problem,
   insights::{
     cooling_timeline::{CoolingPeriod, Timeline},
     hardware_changes::HardwareChanges,
   },
   monitoring::live::{Live, Loadable},
+  notices::history_problem,
   saved::{settings::Settings, view_state::ViewState},
   text::{
     format,

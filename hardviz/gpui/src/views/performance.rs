@@ -943,10 +943,10 @@ mod tests {
 
   use super::*;
   use crate::{
-    main_window::live,
     monitoring::live::tests::{gpu, snapshot},
     saved::settings::Settings,
     views::tests::{Interface, launch, settle},
+    window::main_window::live,
   };
 
   /// The base clock must not look like a live one.

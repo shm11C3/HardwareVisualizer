@@ -14,19 +14,20 @@ use gpui_component::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[cfg(windows)]
-use crate::elevation;
+use crate::startup::elevation;
 use crate::{
-  autostart, consent, history_problem,
   monitoring::live::Live,
-  placement::{self, Place},
+  notices::{consent, history_problem},
   saved::{
     settings::{Settings, Values},
     view_state::{Placement, ViewState},
   },
+  startup::autostart,
   text::i18n::{Text, t},
   tray::{self, Request},
   update,
   views::shell::{Shell, ShowUpdate},
+  window::placement::{self, Place},
 };
 
 /// Closes to the tray without asking and whatever is saved, for measuring the
