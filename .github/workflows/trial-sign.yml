@@ -1,0 +1,73 @@
+name: "Trial: sign the bridge release with a stand-in"
+# Not for merging. The Windows part of a release, with the real wrapper but a signer
+# that uses a certificate made in the job. It counts the signatures a release needs.
+on:
+  push:
+    branches: ["test/bridge-to-v2-trial"]
+    paths: ["trial/fake-sign.ps1", ".github/workflows/trial-sign.yml"]
+permissions:
+  contents: read
+env:
+  R2_CACHE_ALLOWED: "true"
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: "windows-latest", bundles: "msi,nsis" }
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        uses: $/.github/actions/setup-linux-deps
+        with:
+          extra-packages: "libfuse2 libayatana-appindicator3-dev patchelf"
+      - uses: $/.github/actions/setup-node
+      - uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: tauri-build-ci
+      - if: runner.os == 'Windows'
+        uses: $/.github/actions/setup-windows-tauri-cli
+      - uses: $/.github/actions/cache-sccache
+        with:
+          expect-cpp: "true"
+          wrap-rustc: ${{ runner.os != 'Windows' }}
+          bucket-name: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+          endpoint: ${{ vars.CLOUDFLARE_R2_ENDPOINT }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      - shell: pwsh
+        run: ./trial/fake-sign.ps1
+      # pwsh, because Git Bash puts its own link.exe first.
+      - name: Build
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
+          HARDVIZ_SENSOR_SERVICE_PROFILE: ci
+          HARDVIZ_V2_UPDATE_ENDPOINT: "http://127.0.0.1:8765/latest-v2.json"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: trial
+        run: |
+          npx --no-install tauri signer generate --ci -p trial -w "$env:RUNNER_TEMP/trial.key" | Out-Null
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content "$env:RUNNER_TEMP/trial.key" -Raw).Trim()
+          $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
+          node .github/scripts/release/update-tauri-config.ts --tag v1.15.0 --sign "pwsh -NoProfile -ExecutionPolicy Bypass -File $workspace/.github/scripts/release/sign-codesigntool.ps1 %1"
+          New-Item -ItemType Directory -Force tmp | Out-Null
+          Set-Content tmp/THIRD_PARTY_NOTICES.md 'Not for release.'
+          npx --no-install tauri build --bundles ${{ matrix.bundles }} -- --profile ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory bridge | Out-Null
+          Get-ChildItem target/ci/bundle -Recurse -File |
+            Where-Object Name -Match '(\.msi|-setup\.exe|\.app\.tar\.gz|\.AppImage|\.deb|\.rpm)$' | Copy-Item -Destination bridge
+          Get-ChildItem bridge
+          $signed = @(Get-Content "$env:RUNNER_TEMP/fake-signatures.txt")
+          "$($signed.Count) signatures"
+          $signed
+          Start-Process msiexec "/a `"$((Get-ChildItem bridge/*.msi).FullName)`" /qn TARGETDIR=`"$env:RUNNER_TEMP\unpacked`"" -Wait
+          $files = @(Get-ChildItem bridge) + @(Get-ChildItem "$env:RUNNER_TEMP\unpacked" -Recurse -Filter *.exe)
+          $files | Get-AuthenticodeSignature | Format-Table Status, Path, @{ n = 'Signer'; e = { $_.SignerCertificate.Subject } } -Wrap
+          if ($files | Get-AuthenticodeSignature | Where-Object { -not $_.SignerCertificate }) { throw 'a file is not signed' }
+          if ($signed.Count -ne 11) { throw 'not the expected number of signatures' }
