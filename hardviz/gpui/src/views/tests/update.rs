@@ -2,7 +2,11 @@ use gpui::TestAppContext;
 use tempfile::tempdir;
 
 use super::*;
-use crate::{consent, update, views::shell::ShowUpdate};
+use crate::{
+  consent,
+  update::{self, Step},
+  views::shell::ShowUpdate,
+};
 
 const ENTRY: &str = "Update to v9.1.0";
 
@@ -106,13 +110,69 @@ fn the_tray_leaves_the_mini_monitor_for_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_page_of_the_release_opens_in_the_browser(cx: &mut TestAppContext) {
+fn the_release_notes_open_in_the_browser(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   find(&mut app, Some("9.1.0-10002"), true);
-  app.activate("Button", "Open download page");
+  app.activate("Button", "Release notes");
   let page = "https://github.com/shm11C3/HardwareVisualizer/releases/tag/v9.1.0-alpha.2";
   assert_eq!(app.window.opened_url().as_deref(), Some(page));
+  assert!(is_told(&mut app));
+}
+
+fn reach(app: &mut Interface, step: Step) {
+  TestAppContext::update(&app.window, |cx| update::reached(step, cx));
+  app.settle();
+}
+
+/// The demo has nothing to download and to install, so this is about the rest.
+#[cfg(not(windows))]
+#[gpui::test]
+fn the_app_starts_again_after_the_update(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let mut restart = app.window.expect_restart();
+  find(&mut app, Some("9.1.0"), true);
+  app.get("Status", "The app starts again after the update.");
+  assert!(restart.try_recv().unwrap().is_none());
+  app.activate("Button", "Update now");
+  assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui::test]
+fn a_download_can_be_cancelled_but_not_an_installation(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  find(&mut app, Some("9.1.0"), true);
+  reach(&mut app, Step::Downloading(Some(40)));
+  app.get("Status", "Downloading the update…");
+  app.get("ProgressIndicator", "Downloading the update…");
+  assert_eq!(app.find("Button", "Update now"), None);
+  // What a check finds in the meantime does not change what is under way.
+  find(&mut app, Some("9.2.0"), true);
+  app.get("Label", "New version: v9.1.0");
+  app.activate("Button", "Cancel");
+  assert_eq!(app.find("Status", "Downloading the update…"), None);
+  app.activate("Button", ENTRY);
+  assert!(is_told(&mut app));
+
+  reach(&mut app, Step::Installing);
+  app.press("escape");
+  app.get("Status", "Installing the update…");
   assert!(!is_told(&mut app));
+}
+
+#[gpui::test]
+fn a_failure_is_explained_and_can_be_tried_again(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  find(&mut app, Some("9.1.0"), true);
+  reach(&mut app, Step::Failed("no network".into()));
+  app.get("Status", "The update failed: no network");
+  app.get("Button", "Try again");
+  app.activate("Button", "Open download page");
+  assert!(app.window.opened_url().is_some());
+  // A newer one has not failed yet.
+  find(&mut app, Some("9.2.0"), true);
+  app.press("escape");
+  app.activate("Button", "Update to v9.2.0");
+  app.get("Button", "Update now");
 }
 
 /// The first close has a question of its own, which is the only one then.

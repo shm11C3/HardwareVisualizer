@@ -59,7 +59,7 @@ use hardviz_persistence::{
 use hardviz_product_analytics::{ProductEvent, settings::ProductAnalyticsDecision};
 use tokio::{
   runtime::Handle,
-  sync::broadcast::Receiver,
+  sync::{broadcast::Receiver, mpsc::UnboundedSender},
   task::{AbortHandle, JoinError, JoinHandle},
 };
 
@@ -70,7 +70,10 @@ use crate::{
   report::Evidence,
   settings::{Settings, Values},
   storage_history::StorageHistory,
-  update::release::{self, Release},
+  update::{
+    self, Package,
+    release::{self, Release},
+  },
   volume_capacity::VolumeCapacity,
 };
 
@@ -413,6 +416,31 @@ impl Backend {
   /// Asks GitHub, see [`crate::update::release::newer`].
   pub fn newer_release(&self, package: &'static str) -> Fetch<Option<Release>> {
     fetch!(self, |_machine| release::newer(package), None)
+  }
+
+  /// Sends each new percentage.
+  pub fn download_update(
+    &self,
+    release: Release,
+    progress: UnboundedSender<u8>,
+  ) -> Fetch<Vec<u8>> {
+    fetch!(self, |_machine| release.download(progress), {
+      drop((release, progress));
+      Vec::new()
+    })
+    .stop_when_dropped()
+  }
+
+  pub fn install_update(&self, package: Package, content: Vec<u8>) -> Fetch<()> {
+    let install = move || update::install(package, &content);
+    fetch!(
+      self,
+      |_machine| async {
+        let end = tokio::task::spawn_blocking(install).await;
+        end.unwrap_or_else(|error| Err(error.to_string()))
+      },
+      drop(install)
+    )
   }
 
   /// Counts one use, if the user agreed to that.

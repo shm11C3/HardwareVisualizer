@@ -5,25 +5,33 @@ use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::Client;
 use semver::Version;
-use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
+use serde::{Deserialize, de::DeserializeOwned};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::download::File;
 
 const REPOSITORY: &str = "https://github.com/shm11C3/HardwareVisualizer";
 const RELEASES: &str =
   "https://api.github.com/repos/shm11C3/HardwareVisualizer/releases?per_page=30";
 const FILES: &str = "latest-v2.json";
+const TIMEOUT: Duration = Duration::from_secs(30);
 /// More than either answer has.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
   version: Version,
+  file: File,
 }
 
 impl Release {
   #[cfg(test)]
   pub fn new(version: &str) -> Self {
     let version = Version::parse(version).unwrap();
-    Self { version }
+    Self {
+      version,
+      file: File::default(),
+    }
   }
 
   /// As the release on GitHub is called.
@@ -33,6 +41,12 @@ impl Release {
 
   pub fn page(&self) -> String {
     format!("{REPOSITORY}/releases/tag/{}", self.tag())
+  }
+
+  /// The package, after its signature was checked.
+  pub async fn download(self, progress: UnboundedSender<u8>) -> Result<Vec<u8>, String> {
+    let client = client(true).map_err(described)?;
+    self.file.download(&client, &self.version, progress).await
   }
 }
 
@@ -57,23 +71,24 @@ fn tag(version: &Version) -> String {
   }
 }
 
-pub fn current() -> Release {
-  let version = Version::parse(env!("CARGO_PKG_VERSION"));
-  Release {
-    version: version.expect("Cargo has checked it"),
-  }
+fn current() -> Version {
+  Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo has checked it")
+}
+
+pub fn current_tag() -> String {
+  tag(&current())
 }
 
 /// The packages have at least version 2. Only what a developer built has another one.
 pub fn is_packaged() -> bool {
-  current().version.major >= 2
+  current().major >= 2
 }
 
-/// The part of `latest-v2.json` that is read before the user agrees to a download.
+/// `latest-v2.json`
 #[derive(Deserialize)]
 struct Files {
   version: Version,
-  platforms: BTreeMap<String, IgnoredAny>,
+  platforms: BTreeMap<String, File>,
 }
 
 #[derive(Deserialize)]
@@ -91,8 +106,8 @@ struct Asset {
 /// The newer release that has a file for `package`, which is a key of its
 /// `platforms`.
 pub async fn newer(package: &str) -> Result<Option<Release>, String> {
-  let client = client(true).map_err(|error| error.to_string())?;
-  let current = current().version;
+  let client = client(true).map_err(described)?;
+  let current = current();
   let address = if current.pre.is_empty() {
     Some(format!("{REPOSITORY}/releases/latest/download/{FILES}"))
   } else {
@@ -126,23 +141,25 @@ async fn newer_in(
   package: &str,
 ) -> Result<Option<Release>, String> {
   let files = read::<Files>(client, address).await?;
-  Ok(
-    files
-      .filter(|files| files.version > *current && files.platforms.contains_key(package))
-      .map(|files| Release {
-        version: files.version,
-      }),
-  )
+  let files = files.filter(|files| files.version > *current);
+  Ok(files.and_then(|mut files| {
+    Some(Release {
+      file: files.platforms.remove(package)?,
+      version: files.version,
+    })
+  }))
 }
 
-fn client(https_only: bool) -> reqwest::Result<Client> {
+pub(super) fn client(https_only: bool) -> reqwest::Result<Client> {
   // reqwest does not choose a provider itself, see `HttpTransport::build` in
   // `hardviz-product-analytics`. A second installation changes nothing.
   #[allow(deprecated)]
   let _ = rustls::crypto::ring::default_provider().install_default();
   Client::builder()
     .https_only(https_only)
-    .timeout(Duration::from_secs(30))
+    .connect_timeout(TIMEOUT)
+    // For each part, because a package can take minutes.
+    .read_timeout(TIMEOUT)
     .user_agent("HardwareVisualizer")
     .build()
 }
@@ -172,7 +189,7 @@ async fn read<T: DeserializeOwned>(
 }
 
 /// reqwest names the cause only as the source of its error.
-fn described(error: reqwest::Error) -> String {
+pub(super) fn described(error: reqwest::Error) -> String {
   let causes = std::iter::successors(std::error::Error::source(&error), |error| {
     std::error::Error::source(*error)
   });
@@ -180,7 +197,7 @@ fn described(error: reqwest::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
   use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -190,7 +207,7 @@ mod tests {
   use super::*;
 
   /// Answers one request.
-  fn serve(status: &'static str, content: String) -> String {
+  pub fn serve(status: &'static str, content: String) -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/{FILES}", server.local_addr().unwrap());
     thread::spawn(move || {

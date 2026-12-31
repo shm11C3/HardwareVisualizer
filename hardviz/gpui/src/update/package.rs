@@ -21,6 +21,13 @@ pub enum Package {
 }
 
 impl Package {
+  #[cfg(all(test, windows))]
+  pub const ANY: Self = Self::Msi;
+  #[cfg(all(test, target_os = "macos"))]
+  pub const ANY: Self = Self::App;
+  #[cfg(all(test, target_os = "linux"))]
+  pub const ANY: Self = Self::Deb;
+
   /// Its key in `latest-v2.json`.
   pub fn key(self) -> &'static str {
     match self {
