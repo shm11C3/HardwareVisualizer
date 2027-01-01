@@ -206,8 +206,10 @@ PawnIO, a button leads there.
 | Insights: Storage     | The health, wear and writes of each drive, how full each volume was, and where the recent trend leads                     |
 | Settings              | General, appearance, history, sensors, privacy and About on one page, with the licenses and the compatibility report      |
 
-"Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel
-onto another one moves it there. What a hidden panel shows is not read.
+"Edit panels" on Performance hides, shows and orders what is below the cards, as in 1.x. While it is on, each
+panel has a button to hide it and a grip to drag it by, and the hidden panels are in a strip above. With the
+keyboard, Space on the grip picks a panel up, the arrow keys move it, Space puts it down and Escape cancels.
+What a hidden panel shows is not read.
 
 "Monitor" shows only the graph, with the current values in large type above it. A click on one hides its
 line. One graph or one per line, the power graph and the margin are changed there as well.

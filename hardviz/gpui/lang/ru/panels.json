@@ -1,0 +1,17 @@
+{
+  "editPanels": "Изменить панели",
+  "editPanelsWithUnseen_one": "Изменить панели ({{count}} непросмотренная скрытая панель)",
+  "editPanelsWithUnseen_few": "Изменить панели ({{count}} непросмотренные скрытые панели)",
+  "editPanelsWithUnseen_many": "Изменить панели ({{count}} непросмотренных скрытых панелей)",
+  "editPanelsWithUnseen_other": "Изменить панели ({{count}} непросмотренной скрытой панели)",
+  "doneEditing": "Готово",
+  "hiddenPanels": "Скрытые панели:",
+  "showPanel": "Показать {{panel}}",
+  "hidePanel": "Скрыть {{panel}}",
+  "reorderPanel": "Изменить порядок: {{panel}}",
+  "reorderPanelHint": "Пробел — взять панель, клавиши со стрелками — переместить, ещё раз пробел — положить, Escape — отменить.",
+  "panelPickedUp": "{{panel}}: панель взята",
+  "panelPosition": "{{panel}}: позиция {{place}} из {{count}}",
+  "panelPutDown": "{{panel}}: панель на позиции {{place}} из {{count}}",
+  "panelPutBack": "{{panel}}: панель возвращена на место"
+}

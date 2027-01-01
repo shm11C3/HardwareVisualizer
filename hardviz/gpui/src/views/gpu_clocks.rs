@@ -6,6 +6,7 @@ use gpui::{
 };
 use hardviz_core::models::SensorSupport;
 
+use super::panel_editor::panel_header;
 use super::performance::{seconds, span};
 use crate::{
   appearance::theme::{Palette, color, metric},
@@ -22,7 +23,6 @@ use crate::{
     chart::{Axis, Chart, ChartEvent, Series},
     label::label,
     layout::columns,
-    panel::panel_heading,
     parts::{card, note, numeric},
   },
 };
@@ -194,18 +194,14 @@ impl Render for GpuClocks {
     };
     card(cx)
       .flex_grow_1()
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .justify_between()
-          .gap_4()
-          .child(panel_heading(Panel::GpuClocks, cx).flex_none())
-          .children(
-            adapter_name(live, cx)
-              .map(|name| name.min_w_0().text_color(Palette::get(cx).muted_foreground)),
-          ),
-      )
+      .child(panel_header(
+        Panel::GpuClocks,
+        adapter_name(live, cx).map(|name| {
+          let muted = Palette::get(cx).muted_foreground;
+          name.min_w_0().text_color(muted).into_any_element()
+        }),
+        cx,
+      ))
       .child(
         div()
           .id("gpu-clocks")

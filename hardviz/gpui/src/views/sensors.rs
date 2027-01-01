@@ -20,6 +20,7 @@ use hardviz_core::models::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::panel_editor::panel_header;
 use super::shell::ShowSensorSettings;
 use crate::{
   appearance::theme::Palette,
@@ -37,7 +38,6 @@ use crate::{
     icon::{Icon, icon},
     label::label,
     layout::columns,
-    panel::panel_heading,
     parts::{card, expander, note, numeric, pill, skeleton},
   },
 };
@@ -520,10 +520,11 @@ fn blocked_note(blocker: &MotherboardSensorBlocker, cx: &App) -> SharedString {
 
 impl Render for Sensors {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let panel = card(cx)
-      .flex_grow_1()
-      .gap_2()
-      .child(panel_heading(Panel::Sensors, cx));
+    let panel =
+      card(cx)
+        .flex_grow_1()
+        .gap_2()
+        .child(panel_header(Panel::Sensors, None, cx));
     let Some(snapshot) = self.live.read(cx).latest.clone() else {
       return panel;
     };

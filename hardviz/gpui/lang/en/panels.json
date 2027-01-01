@@ -1,0 +1,15 @@
+{
+  "editPanels": "Edit panels",
+  "editPanelsWithUnseen_one": "Edit panels ({{count}} hidden panel not yet reviewed)",
+  "editPanelsWithUnseen_other": "Edit panels ({{count}} hidden panels not yet reviewed)",
+  "doneEditing": "Done",
+  "hiddenPanels": "Hidden panels:",
+  "showPanel": "Show {{panel}}",
+  "hidePanel": "Hide {{panel}}",
+  "reorderPanel": "Reorder {{panel}}",
+  "reorderPanelHint": "Press Space to pick it up, the arrow keys to move it, Space again to put it down, and Escape to cancel.",
+  "panelPickedUp": "{{panel}}: picked up",
+  "panelPosition": "{{panel}}: position {{place}} of {{count}}",
+  "panelPutDown": "{{panel}}: put down at position {{place}} of {{count}}",
+  "panelPutBack": "{{panel}}: back in its place"
+}

@@ -5,6 +5,7 @@ use gpui::{
   Window, div, prelude::*, px, transparent_black,
 };
 
+use super::panel_editor::panel_controls;
 use crate::{
   appearance::theme::{Palette, color, metric},
   monitoring::{live::Live, panels::Panel},
@@ -15,7 +16,6 @@ use crate::{
   },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
-    panel::panel_heading,
     parts::{card, heading, note, numeric},
   },
 };
@@ -274,24 +274,30 @@ impl Render for LiveGraph {
       div().flex_1().min_h_0().child(chart)
     });
 
-    let title = if self.is_in_monitor {
-      heading(panel.symbol(), panel.hue(cx), t(cx, panel.title()), cx).into_any_element()
-    } else {
-      panel_heading(panel, cx).into_any_element()
-    };
+    let title = heading(panel.symbol(), panel.hue(cx), t(cx, panel.title()), cx);
+    let controls = (!self.is_in_monitor)
+      .then(|| panel_controls(panel, cx))
+      .flatten();
     card(cx)
       .size_full()
       .when(has_legend, |card| {
         card.child(
           div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_x_4()
+            .gap_2()
             .mb_3()
-            .child(title)
-            .child(legend),
+            .child(
+              div()
+                .flex()
+                .flex_1()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_x_4()
+                .child(title)
+                .child(legend),
+            )
+            .children(controls),
         )
       })
       .child(

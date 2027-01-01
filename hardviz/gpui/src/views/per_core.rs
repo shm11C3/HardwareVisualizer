@@ -5,6 +5,7 @@ use gpui::{
   Window, div, prelude::*, px,
 };
 
+use super::panel_editor::panel_header;
 use super::performance::{bar, span};
 use crate::{
   appearance::theme::Palette,
@@ -23,7 +24,6 @@ use crate::{
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     layout::columns,
-    panel::panel_heading,
     parts::{card, note, numeric, segmented},
   },
 };
@@ -160,15 +160,11 @@ impl Render for PerCore {
     );
     card(cx)
       .flex_grow_1()
-      .child(
-        div()
-          .flex()
-          .items_center()
-          .justify_between()
-          .gap_2()
-          .child(panel_heading(Panel::Cores, cx))
-          .child(choice),
-      )
+      .child(panel_header(
+        Panel::Cores,
+        Some(choice.into_any_element()),
+        cx,
+      ))
       .child(
         div()
           .id("per-core")
