@@ -1,3 +1,5 @@
+#[expect(dead_code, reason = "no operation of the service starts a capture yet")]
+mod capture;
 #[cfg_attr(not(feature = "full"), allow(dead_code))]
 mod client;
 mod core_temperatures;
