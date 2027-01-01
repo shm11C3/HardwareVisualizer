@@ -37,6 +37,11 @@ full = [
     "dep:nvml-wrapper",
     "dep:regex",
     "dep:core-foundation",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+    "dep:objc2-foundation",
     "windows/Wdk_Graphics_Direct3D",
     "windows/Wdk_System_SystemInformation",
     "windows/Win32_Devices_DeviceAndDriverInstallation",
@@ -113,6 +118,34 @@ regex = { version = "1.12.3", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { version = "0.2", optional = true }
 core-foundation = { version = "0.10.1", optional = true }
+# The icons of the apps come from NSWorkspace. The versions of `hardviz-gpui`.
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSWorkspace",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+], optional = true }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+], optional = true }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
+    "CGImage",
+], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSDictionary",
+    "NSGeometry",
+    "NSString",
+], optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"

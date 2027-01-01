@@ -11,6 +11,7 @@ use crate::platform::traits::{
 use crate::providers::external_sensor_device::ExternalSensorDeviceProvider;
 use async_trait::async_trait;
 
+pub(crate) mod app_icon;
 pub mod cache;
 pub mod gpu;
 pub mod gpu_archive_name;

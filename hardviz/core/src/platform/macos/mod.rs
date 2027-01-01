@@ -10,6 +10,7 @@ use crate::platform::traits::{
 use async_trait::async_trait;
 use tokio::task;
 
+pub(crate) mod app_icon;
 mod gpu;
 pub mod memory;
 pub mod motherboard;
