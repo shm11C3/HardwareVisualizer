@@ -447,9 +447,12 @@ fn a_picture_is_chosen_and_deleted(cx: &mut TestAppContext) {
   app.activate("RadioButton", "None");
   assert!(!chosen(&mut app));
   app.activate("RadioButton", "Image 1");
+  assert_eq!(app.find("Button", "Choose an image"), None);
   app.activate("Button", "Delete image 1");
   assert!(!chosen(&mut app));
   assert_eq!(app.find("RadioButton", "Image 1"), None);
+  assert_eq!(app.find("RadioButton", "None"), None);
+  assert!(app.get("Button", "Choose an image").is_enabled());
 }
 
 /// A picture that 1.x added, and one that can no longer be read.

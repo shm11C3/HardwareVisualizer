@@ -17,6 +17,7 @@
   "backgroundPicture": "背景画像",
   "backgroundPictureHint": "ウィンドウの内容の後ろに表示する JPEG または PNG 画像です。コピーはこのデバイスにのみ保存されます。",
   "addPicture": "画像を追加…",
+  "choosePicture": "画像を選ぶ",
   "addingPicture": "追加中…",
   "noPicture": "なし",
   "pictureNumber": "画像 {{number}}",

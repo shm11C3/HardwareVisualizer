@@ -17,6 +17,7 @@
   "backgroundPicture": "Фоновое изображение",
   "backgroundPictureHint": "Изображение JPEG или PNG позади содержимого окна. Копия хранится только на этом устройстве.",
   "addPicture": "Добавить изображение…",
+  "choosePicture": "Выбрать изображение",
   "addingPicture": "Добавление…",
   "noPicture": "Нет",
   "pictureNumber": "Изображение {{number}}",
