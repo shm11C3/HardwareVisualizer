@@ -12,6 +12,15 @@ cargo build --release --manifest-path perf-monitor/Cargo.toml
 cargo perf-test -- --binary hardviz/app/target/release/hardware-visualizer.exe
 ```
 
+The GPUI app has limits of its own. Always give it a data folder, or it opens the
+history and the settings of the installed app:
+
+```bash
+cargo build -p hardviz-gpui --profile ci
+cargo perf-test -- --binary target/ci/hardviz-gpui.exe \
+  --config perf-monitor/perf-thresholds-gpui.toml -- --data-dir path/to/empty-folder
+```
+
 ## CLI Options
 
 | Option                 | Default                             | Description                         |
@@ -21,6 +30,7 @@ cargo perf-test -- --binary hardviz/app/target/release/hardware-visualizer.exe
 | `--warmup <SECONDS>`   | From config (15)                    | Minimum warmup before stabilization |
 | `--duration <SECONDS>` | From config (60)                    | Measurement duration                |
 | `--output <FORMAT>`    | `text`                              | Output format: `text` or `json`     |
+| `-- <ARGUMENTS>`       | _(none)_                            | Arguments for the target binary     |
 
 ### Examples
 
@@ -36,7 +46,8 @@ When `--output json` is used, machine-readable JSON is written to stdout and the
 
 ## Configuration
 
-Thresholds are defined in `perf-monitor/perf-thresholds.toml`.
+Thresholds are defined in `perf-monitor/perf-thresholds.toml` for the Tauri app and
+in `perf-monitor/perf-thresholds-gpui.toml` for the GPUI app.
 
 ```toml
 [thresholds]
@@ -99,7 +110,7 @@ max_avg_memory_mb = 400.0
 2. **Minimum warmup** - Waits for the configured startup delay
 3. **Stabilize** - Samples once per second until the same helper PID set and stable component RSS are observed for 10 consecutive samples, or fails after `stabilization_timeout_seconds`
 4. **Measure desktop** - Samples CPU and process-tree RSS at `sample_interval_ms` intervals using `sysinfo`
-5. **Close to background** - Posts `WM_CLOSE` to the visible Tauri windows (class `Tauri Window`) and waits up to 15 seconds for them to hide. Other top-level windows the app owns, such as the single-instance and event-target windows, report themselves visible and are left alone. This is the same close path a user takes, including the WebView2 suspension
+5. **Close to background** - Posts `WM_CLOSE` to the visible windows of the app (class `Tauri Window`, or `Zed::Window` for GPUI) and waits up to 15 seconds for them to hide. Other top-level windows the app owns, such as the single-instance and event-target windows, report themselves visible and are left alone. This is the same close path a user takes, including the WebView2 suspension of the Tauri app
 6. **Stabilize and measure background** - Waits at least `background_warmup_seconds`, then repeats steps 3 and 4. The minimum is needed because WebView2 releases its memory some time after suspension, after RSS has already looked flat for a full stability window
 7. **Terminate** - Kills the process (RAII guard ensures cleanup on errors)
 8. **Report** - Computes statistics (avg, max, P95, memory growth) per phase and checks each against its thresholds
@@ -130,7 +141,7 @@ Memory samples track both the launched app process RSS and the total process-tre
 
 ### Troubleshooting
 
-If the monitor fails with `Process exited during desktop warmup (exit status: exit code: 0)`, check for an already-running HardwareVisualizer instance. The app uses Tauri's single-instance plugin, so a second launch can hand off to the existing instance and exit before sampling begins.
+If the monitor fails with `Process exited during desktop warmup (exit status: exit code: 0)`, check for an already-running HardwareVisualizer instance. The app uses Tauri's single-instance plugin, so a second launch can hand off to the existing instance and exit before sampling begins. The GPUI app does the same, but not with `--data-dir`.
 
 ```powershell
 Get-Process hardware-visualizer -ErrorAction SilentlyContinue
@@ -141,7 +152,7 @@ Stop-Process -Name hardware-visualizer
 
 The GitHub Actions workflow (`.github/workflows/perf-test.yml`) runs daily at 03:00 JST:
 
-- Builds the app and perf-monitor on the active performance matrix
+- Builds the Tauri app and perf-monitor on the active performance matrix, and the GPUI app in a job of its own
 - Currently runs the performance gate on Windows only
 - Uploads JSON results as artifacts
 - Creates or updates a GitHub Issue when any threshold is exceeded

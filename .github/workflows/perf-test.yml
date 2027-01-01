@@ -103,8 +103,46 @@ jobs:
           name: perf-results-${{ matrix.platform }}
           path: perf-results.json
 
+  # The app without Tauri and WebView. It takes over from `perf-test`, which goes
+  # together with the Tauri app.
+  perf-test-gpui:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+        with:
+          components: ""
+          cache-key: perf-test-gpui
+
+      - name: Build perf-monitor
+        run: cargo build --release --manifest-path perf-monitor/Cargo.toml
+
+      - name: Build the app
+        run: cargo build --locked -p hardviz-gpui --profile ci
+
+      # An empty data folder of its own, so that nothing depends on the machine.
+      - name: Run performance test
+        shell: bash
+        run: |
+          ./perf-monitor/target/release/perf-monitor.exe \
+            --binary target/ci/hardviz-gpui.exe \
+            --config perf-monitor/perf-thresholds-gpui.toml \
+            --output json \
+            -- --data-dir "$RUNNER_TEMP/perf-data" \
+          > perf-results.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: perf-results-gpui-windows-latest
+          path: perf-results.json
+
   notify:
-    needs: perf-test
+    needs: [perf-test, perf-test-gpui]
     if: failure()
     runs-on: ubuntu-slim
     permissions:

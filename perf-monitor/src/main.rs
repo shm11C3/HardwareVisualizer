@@ -3,6 +3,7 @@ mod main_window;
 mod monitor;
 mod report;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -35,6 +36,10 @@ struct Cli {
   /// Output format
   #[arg(long, default_value = "text")]
   output: OutputFormat,
+
+  /// Arguments for the target binary, after `--`
+  #[arg(last = true)]
+  arguments: Vec<OsString>,
 }
 
 fn main() -> ExitCode {
@@ -64,7 +69,7 @@ fn main() -> ExitCode {
   let desktop_thresholds = config.effective_thresholds(Phase::Desktop);
   let background_thresholds = config.effective_thresholds(Phase::Background);
 
-  match run_monitor(&cli.binary, &config.timing) {
+  match run_monitor(&cli.binary, &cli.arguments, &config.timing) {
     Ok(run) => {
       let passed = format_report(
         &run,
