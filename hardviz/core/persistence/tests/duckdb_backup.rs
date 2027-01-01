@@ -154,11 +154,10 @@ async fn a_backup_brings_the_history_back() {
   let first = at("2026-12-01T00:00:00Z");
   let second = at("2026-12-02T00:00:00Z");
 
-  assert_eq!(
+  assert!(
     create_backup(label("2026-12-01T00:00:00Z"), &backup)
       .await
-      .unwrap(),
-    NativeOnly::NeedsNativeDatabase
+      .is_err()
   );
 
   create_empty_native_database(paths.clone(), get_native_schema())

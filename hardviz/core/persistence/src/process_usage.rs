@@ -209,25 +209,3 @@ async fn period_usage<K: Eq + Hash + Ord>(
   });
   Ok(NativeOnly::Available(usage))
 }
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// Nothing in this crate's unit tests selects a native database, so SQLite
-  /// answers in both builds and the reads need the native database.
-  #[tokio::test]
-  async fn while_sqlite_answers_the_reads_need_the_native_database() {
-    let start = "2026-12-01T00:00:00Z".parse().unwrap();
-    let end = "2026-12-02T00:00:00Z".parse().unwrap();
-
-    assert_eq!(
-      app_usage(start, end).await.unwrap(),
-      NativeOnly::NeedsNativeDatabase
-    );
-    assert_eq!(
-      app_process_usage("game.exe", start, end).await.unwrap(),
-      NativeOnly::NeedsNativeDatabase
-    );
-  }
-}

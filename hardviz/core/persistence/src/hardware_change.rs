@@ -356,28 +356,12 @@ mod tests {
     );
   }
 
-  /// Nothing in this crate's unit tests selects a native database through
-  /// the process-wide boundary, so SQLite answers and every call reports that
-  /// it needs the native database - after the date rule, which needs no
-  /// database.
+  /// The date rule needs no database, and none is open here.
   #[tokio::test]
-  async fn while_sqlite_answers_records_need_the_native_database() {
+  async fn a_change_is_not_recorded_in_the_future() {
     let change =
       HardwareChange::new(today(), HardwareChangeParts::new([Cooler]).unwrap(), None);
 
-    assert_eq!(list().await.unwrap(), NativeOnly::NeedsNativeDatabase);
-    assert!(matches!(
-      record(change.clone()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
-    assert!(matches!(
-      update(today(), change.clone()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
-    assert!(matches!(
-      delete(today()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
     assert!(matches!(
       record(HardwareChange {
         date: today().succ_opt().unwrap(),

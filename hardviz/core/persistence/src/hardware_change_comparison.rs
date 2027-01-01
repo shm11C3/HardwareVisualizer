@@ -1707,15 +1707,4 @@ mod tests {
     assert_eq!(low.comparability, BandComparability::TooFewSampleMinutes);
     assert_eq!(bands[3].delta_per_watt.before, None);
   }
-
-  /// Nothing in this crate's unit tests selects a native database through
-  /// the process-wide boundary, so SQLite answers, and the comparison needs
-  /// the native database like the records it is built on.
-  #[tokio::test]
-  async fn while_sqlite_answers_the_comparison_needs_the_native_database() {
-    assert_eq!(
-      load_hardware_change_comparisons().await.unwrap(),
-      NativeOnly::NeedsNativeDatabase
-    );
-  }
 }

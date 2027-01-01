@@ -1,86 +1,20 @@
 //! The single boundary every database consumer is answered through.
 //!
-//! # What decides the answer
-//!
-//! The boundary holds the *durable selection state* recorded by
-//! [`super::native_database::selection`] - never a per-call flag, and never a
-//! copy taken once at startup that could go stale the moment a later
-//! selection is recorded. Concretely: a live [`NativeDatabase`] owner, or the
-//! absence of one, sitting behind an [`RwLock`] that every dispatch function
+//! The process has exactly one live [`NativeDatabase`] owner, because a second
+//! DuckDB instance on the same file is refused on Windows and unsafe elsewhere.
+//! It sits behind an [`RwLock`](tokio::sync::RwLock) that every function here
 //! reads at call time.
 //!
-//! The boundary does **not** poll [`observe_authority`] per call to decide.
-//! Doing so would violate the ordering contract documented there - reading the
-//! native metadata opens a second DuckDB instance beside this boundary's own
-//! live owner, which Windows refuses and Linux and macOS let through unsafely.
-//! Instead the boundary's answer
-//! changes only when something tells it to: once at App startup ([`init`] +
-//! [`reobserve_authority`]), and again whenever the App lifecycle owner records
-//! a new selection (see "Seam for #2135" below). Between those calls the
-//! `RwLock` is the single source of truth, so every consumer - including one
-//! called in the instant after [`super::native_database::select_native_database`]
-//! has committed but before this boundary has been told - keeps getting a
-//! consistent answer instead of racing a filesystem check.
-//! Process shutdown also closes the boundary after its database-backed workers
-//! drain, so later consumers are refused without reopening either backend.
+//! - [`init`] tells the boundary where the database is. It opens nothing.
+//! - [`adopt_startup_native_selected`] opens it, once the app has checked that
+//!   the durable record names it.
+//! - [`shutdown`] closes it after the database-backed workers have drained, so
+//!   that the DuckDB lane threads are joined and not torn down with the
+//!   process.
 //!
-//! # Consumers routed here
-//!
-//! Process Stats, the four raw archive families (`DATA_ARCHIVE`,
-//! `GPU_DATA_ARCHIVE`, Ambient, Fan), Storage Health, Cooling's six
-//! projections (daily, hourly, fan, thermal delta, and both co-variate
-//! shapes), both cooling baselines and the cooling rollup persistence are
-//! all routed. The rollup write stays one native transaction on the
-//! selected path - see [`cooling_rollup::persist_day_rollup`].
-//!
-//! A family added after ADR 0030 is native-only and answers [`NativeOnly`]
-//! instead: the native database's answer, or "needs the native database"
-//! while SQLite answers. Per-process GPU usage ([`process_gpu_stats`]) is the first.
-//!
-//! # Seam for #2135
-//!
-//! The App-side conversion lifecycle (#2135) owns resolving paths, driving
-//! candidate/finalize/reconcile/select, and quiescing SQLite writers around
-//! the final reconciliation and selection. This boundary exposes exactly two
-//! entry points for that owner:
-//!
-//! - [`init(paths, expected_schema_version)`](init) - called once at App
-//!   startup, next to `db::init`, before any consumer runs. Tells the boundary
-//!   where to look; does not open anything.
-//! - [`reobserve_authority()`](reobserve_authority) - called after
-//!   [`super::native_database::select_native_database`] returns (or at startup,
-//!   after `init`, to establish the first answer). Closes whatever live owner
-//!   this boundary currently holds (a no-op the first time), re-runs
-//!   [`observe_authority`]/[`inspect_authority`], and - only if the durable
-//!   state is [`AuthorityState::NativeSelected`] - opens exactly one new
-//!   [`NativeDatabase`] and adopts it. The three states where SQLite is
-//!   genuinely still authoritative
-//!   ([`AuthorityState::SqliteAuthoritative`],
-//!   [`AuthorityState::ConversionInProgress`],
-//!   [`AuthorityState::FinalizedUnselected`]) leave the boundary on SQLite.
-//!   Anything else - a failed open, or [`AuthorityState::Inconsistent`] -
-//!   leaves every consumer refused with
-//!   [`DispatchError::NativeUnavailable`] until a later call reports
-//!   something else: once the durable record says native is or may be
-//!   selected, answering from SQLite would silently diverge from the
-//!   authoritative backend, so the boundary answers nothing rather than
-//!   guess. See `boundary::reobserve_authority`'s own doc for the exact
-//!   three-way split.
-//! - [`shutdown()`](shutdown) - close the live native owner and move the
-//!   boundary to a closed state without deciding a new backend. Idempotent;
-//!   call it during process shutdown, after database-backed workers have
-//!   drained and before the process exits, so the two DuckDB lane threads are
-//!   joined deliberately instead of torn down with the process. Any later
-//!   consumer is refused before it can reopen SQLite or native storage.
-//!
-//! `reobserve_authority` was chosen over a "hand me an already-open database"
-//! entry point because it is the one that cannot race a second instance
-//! opening the file: it always closes its own current owner (if any) before it
-//! looks at disk again, and it is the only thing that ever opens a
-//! [`NativeDatabase`] on this boundary's behalf. A lifecycle owner that has
-//! just called `select_native_database` (which opens and closes its own
-//! scoped connection to record the selection, and is not this boundary's
-//! owner) simply calls `reobserve_authority()` next; nothing else is needed.
+//! Before it is opened, after it has been closed, and when it cannot be served,
+//! every call is refused with a [`DispatchError`] of its own. Nothing is read
+//! from or written to another place.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
@@ -113,28 +47,18 @@ use hardviz_core::models::hardware::{
 #[derive(Debug, thiserror::Error)]
 pub enum DispatchError {
   #[error(transparent)]
-  Sqlite(#[from] sqlx::Error),
-  #[error(transparent)]
   ArchiveSeries(#[from] ArchiveSeriesError),
   #[error(transparent)]
   Native(#[from] super::native_database::NativeDatabaseError),
-  /// No native database has been opened to answer from.
+  /// Nothing has opened the database yet.
   #[error("the history database is not open")]
   NotOpened,
-  /// The durable authority state says a native database is (or may be)
-  /// selected, but this boundary cannot currently serve it - a failed
-  /// `NativeDatabase::open`, or any `AuthorityState::Inconsistent` finding.
-  /// Falling through to SQLite here would answer from a backend the durable
-  /// record no longer treats as authoritative, silently diverging from
-  /// whatever was written natively; refusing is the only response that
-  /// cannot lose history. See `boundary::reobserve_authority`.
-  #[error(
-    "the native database is not safely servable ({reason}); refusing to answer from SQLite \
-     because the durable authority record no longer treats it as authoritative"
-  )]
+  /// The database exists, but it cannot be served: opening it failed, or its
+  /// durable record does not name it.
+  #[error("the history database cannot be served ({reason})")]
   NativeUnavailable { reason: String },
-  /// The App has drained database-backed workers and shut down this boundary.
-  /// A late consumer must not reopen SQLite or the native database.
+  /// The app has drained its database-backed workers and shut down this
+  /// boundary. A late consumer must not open the database again.
   #[error("the database dispatch boundary has shut down; refusing database access")]
   Shutdown,
 }
@@ -156,50 +80,26 @@ mod boundary {
     expected_schema_version: u32,
   }
 
-  /// Which backend this boundary currently answers from. `Unavailable`
-  /// refuses a consumer rather than silently reading stale SQLite rows - see
-  /// the module doc's "What decides the answer" and
-  /// [`DispatchError::NativeUnavailable`]. `Shutdown` refuses any consumer
-  /// after the App has drained its database-backed workers.
+  /// What this boundary currently answers with.
   enum Active {
-    Sqlite,
+    /// Before [`adopt_startup_native_selected`].
+    NotOpened,
     Native(NativeDatabase),
-    /// Non-serving state installed before the first reobserve await. Recovery
-    /// runs in a detached task while holding the write lock, so readers cannot
-    /// reach this state or serve stale SQLite during the handoff.
+    /// Installed before the first await of a reopening. Recovery runs in a
+    /// detached task while holding the write lock, so readers cannot see it.
     Reobserving,
     Unavailable(String),
     Shutdown,
   }
 
-  /// What a dispatch function actually dispatches to. Not `Unavailable`:
-  /// that case is resolved into an `Err` by [`resolve_backend`] before any
-  /// caller sees it.
-  pub(super) enum Backend {
-    Sqlite,
-    Native(NativeDatabase),
-  }
-
-  /// A native-only family has no SQLite answer, so the SQLite backend means
-  /// the family needs the native database.
-  impl From<Backend> for super::NativeOnly<NativeDatabase> {
-    fn from(backend: Backend) -> Self {
-      match backend {
-        Backend::Sqlite => Self::NeedsNativeDatabase,
-        Backend::Native(database) => Self::Available(database),
-      }
-    }
-  }
+  const INTERRUPTED: &str =
+    "reopening the database was interrupted; restart the app to open it again";
 
   static CONFIG: OnceLock<Config> = OnceLock::new();
   static ACTIVE: OnceLock<Arc<RwLock<Active>>> = OnceLock::new();
 
-  /// The ordinary state before [`reobserve_authority`] has ever run - a
-  /// fresh install, or a consumer called before App startup wiring reaches
-  /// it (every current test does this deliberately, to prove the
-  /// not-selected path needs no configuration).
   fn active() -> Arc<RwLock<Active>> {
-    Arc::clone(ACTIVE.get_or_init(|| Arc::new(RwLock::new(Active::Sqlite))))
+    Arc::clone(ACTIVE.get_or_init(|| Arc::new(RwLock::new(Active::NotOpened))))
   }
 
   fn config() -> &'static Config {
@@ -209,16 +109,10 @@ mod boundary {
     )
   }
 
-  /// App-owned initialisation. App resolves paths (Core never resolves
-  /// app-data paths itself) and hands them here once at startup, next to
-  /// `db::init`. Returns `true` if this call set the process-wide
-  /// configuration, `false` if an earlier call already had - mirroring
-  /// `db::init`'s contract, for the same reason: a `OnceLock` cannot be
-  /// replaced, so a caller that needs to know whether its paths took effect
-  /// (test fixtures sharing a process) should check the return value.
+  /// Where the database is. The app resolves the paths and calls this once at
+  /// startup. Returns `false` if an earlier call has already set them.
   ///
-  /// Does not open the native database; call [`reobserve_authority`]
-  /// afterwards to establish the first answer.
+  /// Opens nothing; [`adopt_startup_native_selected`] does.
   pub fn init(paths: AuthorityPaths, expected_schema_version: u32) -> bool {
     CONFIG
       .set(Config {
@@ -228,212 +122,92 @@ mod boundary {
       .is_ok()
   }
 
-  /// Close whatever native owner this boundary currently holds, then look at
-  /// disk again and decide the next answer. See the module doc's "Seam for
-  /// #2135" for when to call this. Once [`shutdown`] has run, reobservation
-  /// returns [`DispatchError::Shutdown`] without changing the terminal state.
-  ///
-  /// Three outcomes, by durable state:
-  /// - [`AuthorityState::SqliteAuthoritative`],
-  ///   [`AuthorityState::ConversionInProgress`] or
-  ///   [`AuthorityState::FinalizedUnselected`]: SQLite is genuinely still
-  ///   authoritative, so the boundary answers from it.
-  /// - [`AuthorityState::NativeSelected`]: the boundary opens exactly one new
-  ///   [`NativeDatabase`] and answers from it. If the open itself fails -
-  ///   the durable record says selected, but the file cannot be opened - the
-  ///   boundary is left [`Active::Unavailable`] and this call returns `Err`:
-  ///   the caller must not silently keep going on SQLite, because SQLite is
-  ///   a stale recovery copy the instant a selection is durable.
-  /// - [`AuthorityState::Inconsistent`]: same refusal. The state is still
-  ///   returned as `Ok` (it already carries the `reason` and `recovery`
-  ///   [`super::super::native_database::AuthorityRecovery`] a caller needs to
-  ///   decide whether repair is safe - see
-  ///   [`super::super::native_database::repair_authority_marker`]), but the
-  ///   boundary answers nothing until a later `reobserve_authority` call
-  ///   reports something else.
-  pub async fn reobserve_authority() -> Result<AuthorityState, DispatchError> {
-    reobserve(Expectation::Observed).await
-  }
-
-  /// [`reobserve_authority`] for a caller that has just durably selected the
-  /// native database and is handing it to this boundary. Any observation
-  /// other than [`AuthorityState::NativeSelected`] leaves the boundary
-  /// [`Active::Unavailable`] instead of answering from SQLite, decided under
-  /// the same write lock, so no consumer can reach the stale SQLite source
-  /// between the observation and the caller's refusal. The observed state is
-  /// still returned as `Ok` for the caller to report.
-  pub async fn reobserve_expecting_selected() -> Result<AuthorityState, DispatchError> {
-    reobserve(Expectation::Selected).await
-  }
-
-  /// Whether a SQLite-authoritative observation may answer from SQLite.
-  #[derive(Clone, Copy)]
-  enum Expectation {
-    Observed,
-    Selected,
-  }
-
-  async fn reobserve(expectation: Expectation) -> Result<AuthorityState, DispatchError> {
-    let active = active();
-    tokio::spawn(async move {
-      let mut guard = active.write().await;
-      reobserve_authority_locked(&mut guard, config(), expectation).await
-    })
-    .await
-    .map_err(|error| DispatchError::NativeUnavailable {
-      reason: format!("the native authority reobservation task failed: {error}"),
-    })?
-  }
-
-  /// Adopt a `NativeSelected` authority decision that App startup has just
-  /// verified via `inspect_startup_authority`, opening the live
-  /// [`NativeDatabase`] directly without opening DuckDB a second time to
-  /// re-run `observe_authority`.
+  /// Open the database, which startup has just found to be the selected one.
+  /// It is not inspected again here, because that would open DuckDB twice.
   pub async fn adopt_startup_native_selected() -> Result<(), DispatchError> {
     let active = active();
     tokio::spawn(async move {
       let mut guard = active.write().await;
-      if matches!(&*guard, Active::Shutdown) {
-        return Err(DispatchError::Shutdown);
-      }
-      if matches!(&*guard, Active::Reobserving) {
-        return Err(DispatchError::NativeUnavailable {
-          reason: "a previous native authority reobservation was interrupted; restart the app to establish a new owner".to_owned(),
-        });
-      }
-      let previous = std::mem::replace(&mut *guard, Active::Reobserving);
-      if let Active::Native(database) = previous {
-        close_or_refuse(&mut guard, database).await?;
-      }
-      let config = config();
-      match NativeDatabase::open(
-        &config.paths.native_database,
-        NativeDatabaseOptions::new(config.expected_schema_version),
-      )
-      .await
-      {
-        Ok(database) => {
-          *guard = Active::Native(database);
-          Ok(())
-        }
-        Err(error) => {
-          *guard = Active::Unavailable(format!(
-            "the durable state says selected, but opening it failed: {error}"
-          ));
-          Err(DispatchError::Native(error))
-        }
-      }
+      close_previous(&mut guard).await?;
+      open_native(&mut guard, config()).await
     })
     .await
     .map_err(|error| DispatchError::NativeUnavailable {
-      reason: format!("the native authority startup adoption task failed: {error}"),
+      reason: format!("the native database startup task failed: {error}"),
     })?
   }
 
-  /// Reobserve while the caller holds the active-state write lock. Keeping
-  /// the lock across close and reopen preserves the one-owner handoff.
-  async fn reobserve_authority_locked(
+  /// Close the owner and open the database again, if its durable record still
+  /// names it. The caller holds the write lock across both, so there is never a
+  /// second owner.
+  async fn reopen_locked(
     guard: &mut Active,
     config: &Config,
-    expectation: Expectation,
-  ) -> Result<AuthorityState, DispatchError> {
-    if matches!(&*guard, Active::Shutdown) {
-      return Err(DispatchError::Shutdown);
-    }
-    if matches!(&*guard, Active::Reobserving) {
-      return Err(DispatchError::NativeUnavailable {
-        reason: "a previous native authority reobservation was interrupted; restart the app to establish a new owner".to_owned(),
-      });
-    }
-    // Set a non-serving state before close/open can yield. If this future is
-    // cancelled at either await, the write guard may be released, but SQLite
-    // must not answer while native remains durably selected.
-    let previous = std::mem::replace(guard, Active::Reobserving);
-    if let Active::Native(database) = previous {
-      close_or_refuse(guard, database).await?;
-    }
+  ) -> Result<(), DispatchError> {
+    close_previous(guard).await?;
     let paths = config.paths.clone();
     let expected_schema_version = config.expected_schema_version;
-    let facts = tokio::task::spawn_blocking(move || {
-      observe_authority(&paths, expected_schema_version)
+    let state = tokio::task::spawn_blocking(move || {
+      inspect_authority(&observe_authority(&paths, expected_schema_version))
     })
     .await
-    .map_err(|error| {
-      let reason = format!("the native authority observation task failed: {error}");
-      *guard = Active::Unavailable(reason.clone());
-      DispatchError::NativeUnavailable { reason }
-    })?;
-    let state = inspect_authority(&facts);
-    let next = match state {
-      AuthorityState::SqliteAuthoritative
-      | AuthorityState::ConversionInProgress { .. }
-      | AuthorityState::FinalizedUnselected => match expectation {
-        Expectation::Observed => Active::Sqlite,
-        Expectation::Selected => Active::Unavailable(format!(
-          "expected the selected native database, but observed {state:?}"
-        )),
-      },
-      AuthorityState::NativeSelected => {
-        match NativeDatabase::open(
-          &config.paths.native_database,
-          NativeDatabaseOptions::new(config.expected_schema_version),
-        )
-        .await
-        {
-          Ok(database) => Active::Native(database),
-          Err(error) => {
-            // The durable record says selected, but the file cannot be
-            // opened. Leaving the boundary unavailable - never falling back
-            // to `Active::Sqlite` - is the point of this whole change: SQLite
-            // is a stale recovery copy the instant a selection is durable.
-            *guard = Active::Unavailable(format!(
-              "the durable state says selected, but opening it failed: {error}"
-            ));
-            return Err(DispatchError::Native(error));
-          }
-        }
-      }
-      AuthorityState::Inconsistent { reason, recovery } => {
-        Active::Unavailable(format!("{reason:?} ({recovery:?})"))
-      }
-    };
-    *guard = next;
-    Ok(state)
+    .map_err(|error| refuse(guard, format!("the inspection task failed: {error}")))?;
+    if state != AuthorityState::NativeSelected {
+      return Err(refuse(
+        guard,
+        format!("the selected database was expected, but found {state:?}"),
+      ));
+    }
+    open_native(guard, config).await
   }
 
-  /// Close the live native owner, if any, without deciding a new backend, and
-  /// refuse every later consumer. The App calls this after database-backed
-  /// workers have drained; returning to SQLite here could let a late consumer
-  /// recreate the database file while the process is shutting down.
-  pub async fn shutdown() -> Result<(), NativeDatabaseError> {
-    let active = active();
-    let mut guard = active.write().await;
-    if let Active::Native(database) = std::mem::replace(&mut *guard, Active::Shutdown) {
-      close_or_refuse(&mut guard, database).await?;
+  /// Take the live owner out and close it. What is left refuses every consumer,
+  /// also when this is cancelled while closing.
+  async fn close_previous(guard: &mut Active) -> Result<(), DispatchError> {
+    match &*guard {
+      Active::Shutdown => return Err(DispatchError::Shutdown),
+      Active::Reobserving => {
+        return Err(DispatchError::NativeUnavailable {
+          reason: INTERRUPTED.to_owned(),
+        });
+      }
+      _ => {}
+    }
+    if let Active::Native(database) = std::mem::replace(guard, Active::Reobserving) {
+      close_or_refuse(guard, database).await?;
     }
     Ok(())
   }
 
-  /// Refuse every consumer until a later [`reobserve_authority`] decides
-  /// again, closing a live native owner first.
-  ///
-  /// For a caller that knows more than the files can show right now: a
-  /// selection may have committed even though a fresh read cannot prove it,
-  /// so the refusal must not depend on what [`reobserve_authority`] would
-  /// infer from the files at that moment. Refusal holds on every path,
-  /// including a failed close ([`close_or_refuse`]). After [`shutdown`], or
-  /// after an interrupted reobservation, this is a no-op: both already refuse
-  /// every consumer, and unlike a refusal no later [`reobserve_authority`]
-  /// may reopen them.
-  pub async fn refuse_consumers(reason: String) -> Result<(), NativeDatabaseError> {
+  async fn open_native(guard: &mut Active, config: &Config) -> Result<(), DispatchError> {
+    match NativeDatabase::open(
+      &config.paths.native_database,
+      NativeDatabaseOptions::new(config.expected_schema_version),
+    )
+    .await
+    {
+      Ok(database) => {
+        *guard = Active::Native(database);
+        Ok(())
+      }
+      Err(error) => {
+        refuse(guard, format!("opening it failed: {error}"));
+        Err(DispatchError::Native(error))
+      }
+    }
+  }
+
+  fn refuse(guard: &mut Active, reason: String) -> DispatchError {
+    *guard = Active::Unavailable(reason.clone());
+    DispatchError::NativeUnavailable { reason }
+  }
+
+  /// Close the live owner, if any, and refuse every later consumer. The app calls
+  /// this after its database-backed workers have drained.
+  pub async fn shutdown() -> Result<(), NativeDatabaseError> {
     let active = active();
     let mut guard = active.write().await;
-    if matches!(&*guard, Active::Shutdown | Active::Reobserving) {
-      return Ok(());
-    }
-    if let Active::Native(database) =
-      std::mem::replace(&mut *guard, Active::Unavailable(reason))
-    {
+    if let Active::Native(database) = std::mem::replace(&mut *guard, Active::Shutdown) {
       close_or_refuse(&mut guard, database).await?;
     }
     Ok(())
@@ -448,7 +222,7 @@ mod boundary {
   /// is there afterwards, also when `exchange` failed. An error means that
   /// `exchange` did not replace it.
   ///
-  /// Detached like [`reobserve_authority`], so dropping the caller cannot leave
+  /// Detached like [`adopt_startup_native_selected`], so dropping the caller cannot leave
   /// the boundary without an owner. Consumers wait for the lock meanwhile.
   pub(super) async fn exchange_native<T: Send + 'static>(
     exchange: impl FnOnce(&Path) -> Result<T, NativeDatabaseError> + Send + 'static,
@@ -456,11 +230,7 @@ mod boundary {
     let active = active();
     tokio::spawn(async move {
       let mut guard = active.write().await;
-      if let Backend::Sqlite = backend_from_active(&guard)? {
-        return Err(DispatchError::NativeUnavailable {
-          reason: "the native database is no longer selected".to_owned(),
-        });
-      }
+      native_from_active(&guard)?;
       let reason = "the history is being replaced".to_owned();
       if let Active::Native(database) =
         std::mem::replace(&mut *guard, Active::Unavailable(reason))
@@ -474,17 +244,16 @@ mod boundary {
             message: error.to_string(),
           })
         });
-      let reopened =
-        reobserve_authority_locked(&mut guard, config(), Expectation::Selected).await;
+      let reopened = reopen_locked(&mut guard, config()).await;
       let exchanged = exchanged?;
       super::archive_export::count_replacement();
       // The files are exchanged, and the caller has to learn that to finish the
       // rest of the restore. The next start opens the database again.
-      if !matches!(reopened, Ok(AuthorityState::NativeSelected)) {
+      if let Err(error) = reopened {
         hardviz_core::log_warn!(
           "the replaced database could not be opened again",
           "dispatch::exchange_native",
-          Some(format!("{reopened:?}"))
+          Some(error.to_string())
         );
       }
       Ok(exchanged)
@@ -498,9 +267,7 @@ mod boundary {
   /// Close a native owner that was just taken out of the boundary.
   ///
   /// The caller has already replaced the owner with a non-serving transition
-  /// state. If close fails, the durable state may still say native is selected,
-  /// so the boundary is left [`Active::Unavailable`] rather than answering
-  /// from a stale SQLite copy.
+  /// state. If close fails, the boundary is left [`Active::Unavailable`].
   async fn close_or_refuse(
     guard: &mut Active,
     database: NativeDatabase,
@@ -521,39 +288,29 @@ mod boundary {
     }
   }
 
-  /// The native database, or a refusal while there is none to answer from.
+  /// The live database, or why there is none to answer from. A failed DuckDB
+  /// checkpoint marks the current owner invalid; the next consumer closes and
+  /// reopens it before it can issue another request.
   pub(super) async fn native() -> Result<NativeDatabase, DispatchError> {
-    match resolve_backend().await? {
-      Backend::Native(database) => Ok(database),
-      Backend::Sqlite => Err(DispatchError::NotOpened),
-    }
+    native_with(active(), None).await
   }
 
-  /// The backend to dispatch to, or the typed refusal if the durable state
-  /// says native is selected (or ambiguous) and this boundary cannot safely
-  /// serve either engine. A failed DuckDB checkpoint marks the current owner
-  /// invalid; the next consumer reuses the same close-and-reobserve handoff
-  /// before it can issue another request.
-  pub(super) async fn resolve_backend() -> Result<Backend, DispatchError> {
-    resolve_backend_with(active(), None).await
-  }
-
-  async fn resolve_backend_with(
+  async fn native_with(
     active: Arc<RwLock<Active>>,
     configured: Option<Arc<Config>>,
-  ) -> Result<Backend, DispatchError> {
+  ) -> Result<NativeDatabase, DispatchError> {
     {
       let guard = active.read().await;
       match &*guard {
         Active::Native(database) if database.is_invalidated() => {}
-        state => return backend_from_active(state),
+        state => return native_from_active(state),
       }
     }
 
     // Another request can observe the same invalidation. Recheck after taking
     // the write lock so only the first task closes and reopens the owner.
     // Detaching the handoff means cancelling this consumer only drops its join
-    // handle; it cannot interrupt close/open or expose stale SQLite.
+    // handle; it cannot interrupt close/open.
     let recovery = tokio::spawn(async move {
       let mut guard = active.write().await;
       let should_reobserve =
@@ -563,9 +320,9 @@ mod boundary {
           Some(config) => config,
           None => config(),
         };
-        reobserve_authority_locked(&mut guard, config, Expectation::Observed).await?;
+        reopen_locked(&mut guard, config).await?;
       }
-      backend_from_active(&guard)
+      native_from_active(&guard)
     });
     recovery
       .await
@@ -574,16 +331,16 @@ mod boundary {
       })?
   }
 
-  fn backend_from_active(active: &Active) -> Result<Backend, DispatchError> {
+  fn native_from_active(active: &Active) -> Result<NativeDatabase, DispatchError> {
     match active {
-      Active::Sqlite => Ok(Backend::Sqlite),
+      Active::NotOpened => Err(DispatchError::NotOpened),
       // Cloning is an `Arc` bump, not a new connection.
-      Active::Native(database) => Ok(Backend::Native(database.clone())),
+      Active::Native(database) => Ok(database.clone()),
       Active::Unavailable(reason) => Err(DispatchError::NativeUnavailable {
         reason: reason.clone(),
       }),
       Active::Reobserving => Err(DispatchError::NativeUnavailable {
-        reason: "native authority reobservation did not finish; restart the app to establish a new owner".to_owned(),
+        reason: INTERRUPTED.to_owned(),
       }),
       Active::Shutdown => Err(DispatchError::Shutdown),
     }
@@ -600,9 +357,9 @@ mod boundary {
     use tokio::sync::RwLock;
 
     use super::{
-      Active, Backend, Config, DispatchError, NativeDatabase, NativeDatabaseError,
-      NativeDatabaseOptions, backend_from_active, mark_unavailable_after_close_failure,
-      resolve_backend_with,
+      Active, Config, DispatchError, NativeDatabase, NativeDatabaseError,
+      NativeDatabaseOptions, mark_unavailable_after_close_failure, native_from_active,
+      native_with,
     };
     use crate::database::native_database::NativeCancellation;
     use crate::database::native_database::{
@@ -688,7 +445,7 @@ mod boundary {
 
     #[test]
     fn native_close_failure_refuses_consumers_before_shutdown() {
-      let mut active = Active::Sqlite;
+      let mut active = Active::NotOpened;
 
       mark_unavailable_after_close_failure(
         &mut active,
@@ -698,52 +455,22 @@ mod boundary {
       assert!(matches!(active, Active::Unavailable(_)));
     }
 
-    /// ADR 0030: a native-only family answers from the selected native
-    /// database, needs it while SQLite answers, and keeps every refusal an
-    /// error rather than reading it as "not selected yet".
     #[tokio::test]
-    async fn native_only_families_map_each_boundary_state() {
-      use super::super::NativeOnly;
-
-      let native_only = |active: Active| async move {
-        resolve_backend_with(Arc::new(RwLock::new(active)), None)
-          .await
-          .map(NativeOnly::from)
+    async fn a_boundary_without_a_live_database_says_why() {
+      let refusal = |active: Active| async move {
+        native_with(Arc::new(RwLock::new(active)), None).await.err()
       };
       assert!(matches!(
-        native_only(Active::Sqlite).await,
-        Ok(NativeOnly::NeedsNativeDatabase)
+        refusal(Active::NotOpened).await,
+        Some(DispatchError::NotOpened)
       ));
       assert!(matches!(
-        native_only(Active::Unavailable("selected but unopenable".to_owned())).await,
-        Err(DispatchError::NativeUnavailable { .. })
+        refusal(Active::Unavailable("unopenable".to_owned())).await,
+        Some(DispatchError::NativeUnavailable { .. })
       ));
       assert!(matches!(
-        native_only(Active::Shutdown).await,
-        Err(DispatchError::Shutdown)
-      ));
-
-      let directory = tempfile::tempdir().unwrap();
-      let (active, config) = selected_boundary(directory.path(), 7).await;
-      let Ok(NativeOnly::Available(database)) =
-        resolve_backend_with(Arc::clone(&active), Some(config))
-          .await
-          .map(NativeOnly::from)
-      else {
-        panic!("a selected native database answers a native-only family");
-      };
-      insert_probe(&database, 42).await;
-      assert_eq!(read_probe(&database).await, 42);
-      database.close().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn sqlite_dispatch_does_not_require_native_configuration() {
-      let active = Arc::new(RwLock::new(Active::Sqlite));
-
-      assert!(matches!(
-        resolve_backend_with(Arc::clone(&active), None).await,
-        Ok(Backend::Sqlite)
+        refusal(Active::Shutdown).await,
+        Some(DispatchError::Shutdown)
       ));
     }
 
@@ -766,13 +493,9 @@ mod boundary {
       );
       assert!(original.is_invalidated());
 
-      let Backend::Native(reopened) =
-        resolve_backend_with(Arc::clone(&active), Some(Arc::clone(&config)))
-          .await
-          .unwrap()
-      else {
-        panic!("the durable selection still names the native database");
-      };
+      let reopened = native_with(Arc::clone(&active), Some(Arc::clone(&config)))
+        .await
+        .unwrap();
       assert_eq!(read_probe(&reopened).await, 42);
       assert!(matches!(
         original
@@ -814,13 +537,9 @@ mod boundary {
       assert_eq!(attempts.load(Ordering::Relaxed), 1);
       assert!(original.is_invalidated());
 
-      let Backend::Native(reopened) =
-        resolve_backend_with(Arc::clone(&active), Some(Arc::clone(&config)))
-          .await
-          .unwrap()
-      else {
-        panic!("the durable selection still names the native database");
-      };
+      let reopened = native_with(Arc::clone(&active), Some(Arc::clone(&config)))
+        .await
+        .unwrap();
       assert_eq!(attempts.load(Ordering::Relaxed), 1);
       assert_eq!(read_probe(&reopened).await, 42);
     }
@@ -855,19 +574,15 @@ mod boundary {
       assert_eq!(attempts.load(Ordering::Relaxed), 1);
       assert!(original.is_invalidated());
 
-      let Backend::Native(reopened) =
-        resolve_backend_with(Arc::clone(&active), Some(Arc::clone(&config)))
-          .await
-          .unwrap()
-      else {
-        panic!("the durable selection still names the native database");
-      };
+      let reopened = native_with(Arc::clone(&active), Some(Arc::clone(&config)))
+        .await
+        .unwrap();
       assert_eq!(attempts.load(Ordering::Relaxed), 1);
       assert_eq!(read_probe(&reopened).await, 42);
     }
 
     #[tokio::test]
-    async fn failed_reopen_refuses_the_native_request_instead_of_using_sqlite() {
+    async fn failed_reopen_refuses_the_request() {
       let directory = tempfile::tempdir().unwrap();
       let (active, config) = selected_boundary(directory.path(), 8).await;
       let original = match &*active.read().await {
@@ -883,12 +598,12 @@ mod boundary {
       );
 
       assert!(matches!(
-        resolve_backend_with(Arc::clone(&active), Some(Arc::clone(&config))).await,
+        native_with(Arc::clone(&active), Some(Arc::clone(&config))).await,
         Err(DispatchError::NativeUnavailable { .. })
       ));
       let guard = active.read().await;
       assert!(matches!(
-        backend_from_active(&guard),
+        native_from_active(&guard),
         Err(DispatchError::NativeUnavailable { .. })
       ));
     }
@@ -937,7 +652,7 @@ mod boundary {
       let recovery = {
         let active = Arc::clone(&active);
         let config = Arc::clone(&config);
-        tokio::spawn(async move { resolve_backend_with(active, Some(config)).await })
+        tokio::spawn(async move { native_with(active, Some(config)).await })
       };
       tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -953,11 +668,11 @@ mod boundary {
       assert!(matches!(recovery.await, Err(error) if error.is_cancelled()));
 
       // A later consumer waits for the detached handoff instead of being
-      // refused or starting to serve SQLite while the old owner is closing.
+      // refused while the old owner is closing.
       let mut next_consumer = {
         let active = Arc::clone(&active);
         let config = Arc::clone(&config);
-        tokio::spawn(async move { resolve_backend_with(active, Some(config)).await })
+        tokio::spawn(async move { native_with(active, Some(config)).await })
       };
       assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut next_consumer)
@@ -975,9 +690,6 @@ mod boundary {
         .unwrap_or_else(|error| {
           panic!("the selected native database should reopen: {error}")
         });
-      let Backend::Native(reopened) = reopened else {
-        panic!("the durable selection still names the native database");
-      };
       assert_eq!(read_probe(&reopened).await, 42);
       reopened.close().await.unwrap();
       original.close().await.unwrap();
@@ -985,74 +697,34 @@ mod boundary {
   }
 }
 
-pub use boundary::{
-  adopt_startup_native_selected, init, refuse_consumers, reobserve_authority,
-  reobserve_expecting_selected, shutdown,
-};
+pub use boundary::{adopt_startup_native_selected, init, shutdown};
 
-/// Checkpoint the native database if it is the currently selected backend;
-/// a no-op on SQLite (there is nothing to checkpoint, and no live owner to
-/// reach one through).
-///
-/// This is the one operation every dispatch consumer function's own
-/// `resolve_backend`/`Backend::Native(database)` pattern would otherwise
-/// have to repeat just to reach the same live owner
-/// [`NativeDatabase::checkpoint`][cp] measures the cost of - see its own
-/// documentation for the measured schedule. #2135's App lifecycle owner
-/// calls this once, after a daily expiry pass
-/// (`persistence::archive::cleanup_old_data`), through the boundary rather
-/// than a second `NativeDatabase` instance of its own.
-///
-/// [cp]: super::native_database::NativeDatabase::checkpoint
+/// Checkpoint the database. The app calls this after a daily expiry pass; see
+/// [`super::native_database::NativeDatabase::checkpoint`] for what it costs.
 pub async fn checkpoint() -> Result<(), DispatchError> {
-  match boundary::resolve_backend().await? {
-    boundary::Backend::Native(database) => database
-      .checkpoint(super::native_database::NativeCancellation::new())
-      .await
-      .map_err(DispatchError::from),
-    boundary::Backend::Sqlite => Ok(()),
-  }
+  boundary::native()
+    .await?
+    .checkpoint(super::native_database::NativeCancellation::new())
+    .await
+    .map_err(DispatchError::from)
 }
 
 /// What a native-only family answers (ADR 0030 decisions 4 and 6).
 ///
-/// A family added after ADR 0030 exists only on the native database. While
-/// SQLite is authoritative, it answers [`NativeOnly::NeedsNativeDatabase`]: a state of its own, distinct
-/// from empty data (`Available` with nothing in it), from a read failure, and
-/// from [`DispatchError`]'s `NativeUnavailable` refusal, which stays an `Err`.
-/// The caller may point to the Settings conversion action, but never starts a
-/// conversion.
+/// A family added after ADR 0030 exists only on the native database. The boundary
+/// no longer answers from SQLite, so a family answers `Available` or an `Err`, and
+/// [`NativeOnly::NeedsNativeDatabase`] is no longer produced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeOnly<T> {
   Available(T),
   NeedsNativeDatabase,
 }
 
-/// The backend a native-only family answers from: the selected native
-/// database, or [`NativeOnly::NeedsNativeDatabase`] while SQLite is
-/// authoritative. Refusals (`NativeUnavailable`, `Shutdown`) stay `Err`, so a
-/// family never mistakes an unservable native database for one that is simply
-/// not selected yet.
+/// The native database a native-only family answers from. While none is open, or it
+/// cannot be served, this is an `Err`.
 async fn native_only_backend()
 -> Result<NativeOnly<super::native_database::NativeDatabase>, DispatchError> {
-  boundary::resolve_backend().await.map(NativeOnly::from)
-}
-
-#[cfg(test)]
-mod native_only_tests {
-  use super::{NativeOnly, native_only_backend};
-
-  /// Nothing in this crate's unit tests selects a native database through the
-  /// process-wide boundary, so it answers from SQLite here - which a
-  /// native-only family reports as needing the native database, in both
-  /// builds.
-  #[tokio::test]
-  async fn a_native_only_family_needs_the_native_database_while_sqlite_answers() {
-    assert!(matches!(
-      native_only_backend().await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
-  }
+  boundary::native().await.map(NativeOnly::Available)
 }
 
 /// The per-process GPU usage family (#2720), native-only (ADR 0030):

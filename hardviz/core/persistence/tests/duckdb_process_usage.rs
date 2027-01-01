@@ -4,16 +4,15 @@
 //! One sequential test, like `duckdb_dispatch.rs`, because the boundary's state is
 //! process-wide. Each part has minutes of its own.
 
+mod selected_database;
+
 use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{ProcessGpuStatData, ProcessStatData};
 use hardviz_persistence::database::dispatch::{self, NativeOnly};
-use hardviz_persistence::database::native_database::{
-  AuthorityPaths, AuthorityState, create_empty_native_database,
-};
-use hardviz_persistence::database::native_schema;
 use hardviz_persistence::process_usage::{
   AppProcessUsage, AppUsage, PeriodGpuUsage, app_process_usage, app_usage,
 };
+use selected_database::SelectedDatabase;
 
 /// A stamp with a fractional second, as the archive's ticks carry.
 fn minute(offset: i64) -> DateTime<Utc> {
@@ -50,19 +49,6 @@ fn gpu(pid: i32, name: &str, gpu_usage: f64, covered_seconds: f64) -> ProcessGpu
     gpu_usage,
     covered_seconds,
   }
-}
-
-async fn select_native_database(directory: &std::path::Path) {
-  let paths =
-    AuthorityPaths::in_directory(directory, "hv-database.db", "hv-database.duckdb");
-  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
-    .await
-    .unwrap();
-  assert!(dispatch::init(paths, native_schema::NATIVE_SCHEMA_VERSION));
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
 }
 
 /// One archive minute. `collected_seconds` of 0 is a minute in which GPU
@@ -102,8 +88,7 @@ async fn processes(name: &str, first: i64, end: i64) -> Vec<AppProcessUsage> {
 
 #[tokio::test]
 async fn a_period_says_what_each_app_used() {
-  let directory = tempfile::tempdir().unwrap();
-  select_native_database(directory.path()).await;
+  let _database = SelectedDatabase::open().await;
 
   an_empty_archive_has_no_apps().await;
   long_use_ranks_above_a_short_peak(0).await;
