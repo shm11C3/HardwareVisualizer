@@ -62,7 +62,7 @@ use crate::{
     label::{heading_label, label},
     panel::Dragged,
     parts::{choice_menu, failure_note, note, screen_title, segmented},
-    switch::{locked, switch},
+    switch::switch,
   },
 };
 
@@ -621,7 +621,7 @@ impl Render for SettingsView {
       self.autostart == Some(true),
       cx,
     )
-    .map(|switch| locked(switch, self.autostart.is_none() || self.autostart_locked))
+    .disabled(self.autostart.is_none() || self.autostart_locked)
     .on_click(cx.listener(|view, enabled, _, cx| view.set_autostart(*enabled, cx)));
     let autostart_hint = if self.autostart_locked {
       Text::AutostartForAllUsers
@@ -640,7 +640,7 @@ impl Render for SettingsView {
       self.has_tray && values.close_to_tray,
       cx,
     )
-    .map(|switch| locked(switch, !self.has_tray))
+    .disabled(!self.has_tray)
     .on_click(|enabled, _, cx| {
       let enabled = *enabled;
       Settings::update(cx, |values| values.set_close_to_tray(enabled));
@@ -664,7 +664,7 @@ impl Render for SettingsView {
 
     let has_tray_widget = self.has_tray && values.tray_widget.enabled;
     let tray_widget = switch("tray-widget", Text::TrayWidget, has_tray_widget, cx)
-      .map(|switch| locked(switch, !self.has_tray))
+      .disabled(!self.has_tray)
       .on_click(|enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.tray_widget.enabled = enabled);
