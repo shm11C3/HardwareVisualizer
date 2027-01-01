@@ -531,6 +531,14 @@ fn burn_in_rows(values: &Values, cx: &App) -> Div {
     ))
 }
 
+/// The button of a menu of choices that looks like the select box it stands for.
+fn select_box(id: &'static str, cx: &App) -> Button {
+  Button::new(id)
+    .secondary()
+    .border_1()
+    .border_color(Palette::get(cx).muted_foreground.opacity(0.3))
+}
+
 fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> Div {
   explained_row(label, hint.map(|hint| t(cx, hint).into()), control, cx)
 }
@@ -570,23 +578,25 @@ impl Render for SettingsView {
     let settings = Settings::get(cx);
     let values = settings.values().clone();
 
-    let languages = std::iter::once(t(cx, Text::FollowSystem))
-      .chain(Language::ALL.iter().map(|language| language.native_name()))
-      .map(SharedString::from)
-      .collect::<Vec<_>>();
-    let language = values
-      .language
-      .and_then(|chosen| Language::ALL.iter().position(|l| *l == chosen))
-      .map_or(0, |index| index + 1);
-    let language = segmented("language", languages, language, |index, _, cx| {
-      let chosen = index
-        .checked_sub(1)
-        .and_then(|i| Language::ALL.get(i))
-        .copied();
-      Settings::update(cx, |values| values.language = chosen);
+    let current = settings.language();
+    let language = select_box("language", cx)
+      .label(current.native_name())
+      .accessibility_label(format!(
+        "{}: {}",
+        t(cx, Text::LanguageLabel),
+        current.native_name()
+      ));
+    let languages = Language::ALL
+      .iter()
+      .map(|language| (language.native_name().into(), *language == current))
+      .collect();
+    let language = choice_menu(language, Anchor::TopRight, languages, |index, _, cx| {
+      if let Some(chosen) = Language::ALL.get(index) {
+        Settings::update(cx, |values| values.language = Some(*chosen));
+      }
     });
 
-    let theme = Button::new("theme")
+    let theme = select_box("theme", cx)
       .label(t(cx, values.theme.label()))
       .accessibility_label(format!(
         "{}: {}",
