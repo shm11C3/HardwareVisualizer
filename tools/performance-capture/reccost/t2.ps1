@@ -1,0 +1,1 @@
+$p=Get-WinEvent -ListProvider 'Microsoft-Windows-DxgKrnl'; foreach($id in 30,32,31){ $p.Events | ? Id -eq $id | % { $x=[xml]$_.Template; "$id v$($_.Version): " + (($x.template.data | % { "$($_.name):$($_.inType -replace 'win:','')" }) -join ' ') } }

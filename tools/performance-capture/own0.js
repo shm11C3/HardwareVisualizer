@@ -1,0 +1,3 @@
+const fs=require('fs');const [,,f]=process.argv;const b=fs.readFileSync(f);const own=new Map();let first=0,zero=[],late=0,seen=new Set(),n=0;const t0=b.readBigInt64LE(0);const un=new Map();
+for(let p=0;p+24<=b.length;p+=24){const k=b[p+20],a=b.readUInt32LE(p+8),c=b.readUInt32LE(p+12);if(k==1){if(a==0||c==0)zero.push([Number(b.readBigInt64LE(p)-t0)/1e4,a,c]);if(seen.has(a)&&!own.has(a))late++;own.set(a,c)}if(k==36){n++;seen.add(a);if(!own.get(a)){const key=a==0?'idle':'unknown';un.set(key,(un.get(key)||0)+1)}}}
+console.log(f.split('/').pop(),'switches',n,'owner events with thread or process 0:',zero.length,JSON.stringify(zero.slice(0,4)),'owners after the first switch:',late,'switches to',[...un]);

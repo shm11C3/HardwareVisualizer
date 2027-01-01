@@ -1,0 +1,20 @@
+// node eval.js <folder>: what each condition costs, compared with "off" of the same round. 95% intervals (t) over the rounds.
+const fs=require('fs'),path=require('path');const d=process.argv[2];
+const W=fs.readFileSync(path.join(d,'windows.csv'),'utf8').trim().split('\n').slice(1).map(l=>l.split(',')).map(l=>({round:+l[0],place:+l[1],c:l[2],from:+l[3],to:+l[4],ready:+l[5],rows:+l[6],front:l[7]=='true',last:l[8],note:l.slice(9).join(',')}));
+const R=fs.readFileSync(path.join(d,'ref.csv'),'utf8').trim().split('\n');const freq=+/freq=(\d+)/.exec(R[0])[1];const P=R.slice(2).map(l=>l.split(','));
+const chains={};for(const p of P)chains[p[4]]=(chains[p[4]]||0)+1;const main=Object.entries(chains).sort((a,b)=>b[1]-a[1])[0];
+const threads={};for(const p of P)if(p[4]==main[0])threads[p[2]]=(threads[p[2]]||0)+1;
+console.log('reference:',R[0].slice(2));console.log(`presents ${P.length}, swap chains ${Object.keys(chains).length}, main chain ${(100*main[1]/P.length).toFixed(1)}%, presenting threads of it:`,threads);
+const q=P.filter(p=>p[4]==main[0]).map(p=>[+p[0],+p[1]]);const F=q.slice(1).map((x,i)=>({a:q[i][0],b:x[0],ms:(x[0]-q[i][0])*1e3/freq,in:(q[i][1]-q[i][0])*1e3/freq}));
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,med=a=>{a=[...a].sort((x,y)=>x-y);const n=a.length;return n%2?a[n>>1]:(a[n/2-1]+a[n/2])/2};
+const T=[,12.706,4.303,3.182,2.776,2.571,2.447,2.365,2.306,2.262,2.228,2.201,2.179,2.160,2.145,2.131];
+const V={};let skipped=[];for(const w of W){const f=F.filter(x=>x.a>=w.from&&x.b<=w.to).map(x=>x.ms);if(f.length<20||/not started|no session|killed|was left/.test(w.note)||(w.c!='off'&&!w.rows&&w.c!='light')){skipped.push(`${w.round}/${w.c} (${f.length} frames, ${w.rows} rows, ${w.note.trim()})`);continue}(V[w.round]??={})[w.c]={median:med(f),mean:mean(f),n:f.length}}
+const C=['pm','pm-noinput','pm-nogpu','pm-present','light'];const label={pm:'as the service runs it','pm-noinput':'without input','pm-nogpu':'without input, GPU','pm-present':'without input, GPU, display',light:'light (second session)'};
+const ci=(a,b,k)=>{const D=Object.values(V).filter(v=>v[a]&&v[b]).map(v=>v[a][k]-v[b][k]),n=D.length;if(n<2)return'too few rounds';const m=mean(D),s=Math.sqrt(D.reduce((x,y)=>x+(y-m)**2,0)/(n-1)),h=(T[n-1]??2.1)*s/Math.sqrt(n),z=x=>(x>=0?'+':'')+x.toFixed(3);return`${z(m)} ms (${z(m-h)} to ${z(m+h)}), slower in ${D.filter(x=>x>0).length} of ${n}`};
+const off=Object.values(V).filter(v=>v.off).map(v=>v.off);console.log(`off: median ${mean(off.map(v=>v.median)).toFixed(3)} ms, mean ${mean(off.map(v=>v.mean)).toFixed(3)} ms, ${Math.round(mean(off.map(v=>v.n)))} frames per window; rounds ${Object.keys(V).length}`);
+for(const k of ['median','mean']){console.log(`\n${k} frame time against off`);for(const c of C)console.log('  '+label[c].padEnd(30),ci(c,'off',k));console.log(` what each part adds (${k})`);for(const [n,a,b] of [['input','pm','pm-noinput'],['GPU','pm-noinput','pm-nogpu'],['display','pm-nogpu','pm-present'],['the rest, against light','pm-present','light']])console.log('  '+n.padEnd(30),ci(a,b,k))}
+const bad=W.filter(w=>!w.front);if(bad.length)console.log(`\nthe target was not in front in ${bad.length} of ${W.length} windows`);if(skipped.length)console.log('skipped:',skipped.join('; '));
+const r=W.filter(w=>w.ready>0).map(w=>w.ready);if(r.length)console.log(`session up after ${med(r).toFixed(2)} s (longest ${Math.max(...r).toFixed(2)})`);
+const ex=W.filter(w=>w.c!='off').map(w=>+/in ([\d.]+)s/.exec(w.note)?.[1]||0);if(ex.length)console.log(`recorder gone after ${med(ex).toFixed(2)} s (longest ${Math.max(...ex).toFixed(2)})`);
+const lost=W.filter(w=>/Lost=[1-9]/.test(w.last));if(lost.length)console.log('PresentMon reported loss in',lost.length,'windows');
+if(fs.existsSync(path.join(d,'own.csv'))){const own=fs.readFileSync(path.join(d,'own.csv'),'utf8').trim().split('\n').slice(1).map(Number);let hit=0,i=0,far=[];for(const [a] of q){while(i<own.length-1&&own[i+1]<=a)i++;if(a-own[i]<freq/1000&&a>=own[i]){hit++;far.push(a-own[i])}}console.log(`presents that match the load's own log: ${hit} of ${q.length}, called ${(med(far)*1e6/freq).toFixed(1)} us earlier at the median`)}

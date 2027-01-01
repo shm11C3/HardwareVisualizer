@@ -1,0 +1,3 @@
+const fs=require('fs');const o=process.argv[2],b=fs.readFileSync(o+'/thr.bin'),N=b.length/24|0;const runs=JSON.parse(fs.readFileSync(o+'/runs.json'));const c={};let all=0,ff=0,dpc=0;const own=new Map();for(let i=0;i<N;i++){const p=i*24;if(b[p+20]==1)own.set(b.readUInt32LE(p+8),b.readUInt32LE(p+12))}
+for(let i=0;i<N;i++){const p=i*24;if(b[p+20]==50){all++;const w=b.readUInt32LE(p+12);if(w==0xffffffff)ff++;if(b[p+21]&1)dpc++;const r=runs.find(r=>r.tid==b.readUInt32LE(p+8));if(r){const k=r.m+' waker '+(w==0xffffffff?'FFFFFFFF':own.get(w)==r.pid?'own':'pid'+own.get(w))+' flag'+b[p+21];c[k]=(c[k]||0)+1}}}
+console.log('ready events',all,'without a waker id',ff,'from interrupts',dpc);console.log(Object.entries(c).filter(x=>x[1]>20).map(x=>x.join(' = ')).join('\n'));

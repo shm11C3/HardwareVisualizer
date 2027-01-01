@@ -1,0 +1,9 @@
+[package]
+name = "capclient"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+hardviz-core = { path = "../../../hardviz/core", default-features = false }
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"

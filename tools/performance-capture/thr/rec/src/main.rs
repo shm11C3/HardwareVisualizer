@@ -1,0 +1,18 @@
+// Issue 3215: saves context switches, wake-ups, thread owners and disk reads until a stop file appears.
+// Args: out.bin stop-file max-seconds. Record: t i64, a u32, b u32, c u32, kind u8, s u8, w u8, 0
+use std::{ffi::c_void, io::Write, mem::{size_of, zeroed}, ptr::{null, read_unaligned}, time::{Duration, Instant}};
+use windows_sys::Win32::System::{Diagnostics::Etw::*, Threading::*};
+const NAME: &str = "HVProbeThr"; #[repr(C)] struct Props { p: EVENT_TRACE_PROPERTIES, name: [u16; 128] }
+fn wname() -> Vec<u16> { NAME.encode_utf16().chain([0]).collect() }
+fn props() -> Props { unsafe { let mut p: Props = zeroed(); p.p.Wnode.BufferSize = size_of::<Props>() as u32; p.p.Wnode.Flags = 0x20000; p.p.Wnode.ClientContext = 1; p.p.BufferSize = 256; p.p.MinimumBuffers = 128; p.p.MaximumBuffers = 512; p.p.FlushTimer = 1; p.p.LogFileMode = 0x100 | 0x0200_0000; p.p.EnableFlags = 0x1 | 0x2 | 0x10 | 0x800 | 0x100; p.p.LoggerNameOffset = size_of::<EVENT_TRACE_PROPERTIES>() as u32; p } }
+struct Ctx { tx: std::sync::mpsc::Sender<Vec<u8>>, cur: Vec<u8>, n: u64 }
+unsafe extern "system" fn on(r: *mut EVENT_RECORD) { let r = &*r; let c = &mut *(r.UserContext as *mut Ctx); let g = r.EventHeader.ProviderId.data1; let (d, n, k) = (r.UserData as *const u8, r.UserDataLength as usize, r.EventHeader.EventDescriptor.Opcode); let u = |o: usize| read_unaligned(d.add(o) as *const u32);
+  let v = if g == 0x3d6fa8d1 { match k { 36 if n >= 24 => (u(0), u(4), 0, 36u8, *d.add(14), *d.add(12)), 50 if n >= 7 => (u(0), r.EventHeader.ThreadId, 0, 50, *d.add(6), *d.add(4)), 1 | 3 if n >= 8 => (u(4), u(0), 0, 1, 0, 0), _ => return } } else if g == 0x3d6fa8d4 && k == 10 && n >= 52 { (u(48), u(8), u(40), 10, 0, 0) } else { return };
+  c.n += 1; c.cur.extend(r.EventHeader.TimeStamp.to_le_bytes()); for x in [v.0, v.1, v.2] { c.cur.extend(x.to_le_bytes()); } c.cur.extend([v.3, v.4, v.5, r.BufferContext.Anonymous.ProcessorIndex as u8]); if c.cur.len() > 1 << 20 { let _ = c.tx.send(std::mem::replace(&mut c.cur, Vec::with_capacity(1 << 21))); } }
+fn main() { unsafe { let a: Vec<String> = std::env::args().collect(); let ctl = |h: CONTROLTRACE_HANDLE, code| { let mut p = props(); let rc = ControlTraceW(h, wname().as_ptr(), &mut p.p, code); (rc, p.p.EventsLost, p.p.RealTimeBuffersLost) }; ctl(zeroed(), 1);
+  let mut h: CONTROLTRACE_HANDLE = zeroed(); let rc = StartTraceW(&mut h, wname().as_ptr(), &mut props().p); if rc != 0 { println!("start failed {rc}"); std::process::exit(1); }
+  let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>(); let mut f = std::fs::File::create(&a[1]).unwrap(); let w = std::thread::spawn(move || { for v in rx { f.write_all(&v).unwrap(); } });
+  let ctx = Box::into_raw(Box::new(Ctx { tx, cur: Vec::with_capacity(1 << 21), n: 0 })) as usize; let n = wname(); let mut l: EVENT_TRACE_LOGFILEW = zeroed(); l.LoggerName = n.as_ptr() as *mut _; l.Anonymous1.ProcessTraceMode = 0x100 | 0x1000_0000 | 0x1000; l.Anonymous2.EventRecordCallback = Some(on); l.Context = ctx as *mut c_void;
+  let th = OpenTraceW(&mut l); let v = th.Value; let cb = std::thread::spawn(move || { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); let h = PROCESSTRACE_HANDLE { Value: v }; ProcessTrace(&h, 1, null(), null()); });
+  println!("started"); std::io::stdout().flush().unwrap(); let t = Instant::now(); let max: f64 = a[3].parse().unwrap(); while !std::path::Path::new(&a[2]).exists() && t.elapsed().as_secs_f64() < max { std::thread::sleep(Duration::from_millis(50)); }
+  let r = ctl(h, 1); cb.join().unwrap(); CloseTrace(th); let c = *Box::from_raw(ctx as *mut Ctx); let _ = c.tx.send(c.cur); drop(c.tx); w.join().unwrap(); println!("stopped after {:.1}s events={} lost={} buffers lost={}", t.elapsed().as_secs_f64(), c.n, r.1, r.2); } }

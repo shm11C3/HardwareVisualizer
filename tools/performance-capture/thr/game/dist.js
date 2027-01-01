@@ -1,0 +1,6 @@
+const fs=require('fs');const [,,o,pid,...ls]=process.argv;const q=(a,p)=>a[Math.min(a.length-1,Math.floor(a.length*p))];
+for(const l of ls){const L=fs.readFileSync(`${o}/${l}-pm.csv`,'latin1').split(/\r?\n/);const h=L.find(x=>x.startsWith('Application,')).split(',');const i=n=>h.indexOf(n);
+const r=L.filter(x=>x.startsWith('Cities2.exe,'+pid+',')&&x.split(',').length==h.length).map(x=>x.split(','));const c=n=>r.map(x=>+x[i(n)]);const ft=c('FrameTime'),gb=c('GPUBusy'),cb=c('CPUBusy'),cw=c('CPUWait');
+const f=a=>[.05,.25,.5,.75,.95].map(p=>q([...a].sort((x,y)=>x-y),p).toFixed(2)).join(' ');const ra=ft.map((x,k)=>gb[k]/x);const sec=ft.reduce((a,b)=>a+b)/1000;
+console.log(l,'n',r.length,'sec',sec.toFixed(1),'avg fps',(r.length/sec).toFixed(1),'modes',JSON.stringify(r.reduce((a,x)=>(a[x[i('PresentMode')]+'/sync'+x[i('SyncInterval')]]=(a[x[i('PresentMode')]+'/sync'+x[i('SyncInterval')]]||0)+1,a),{})));
+console.log('  frame p5 25 50 75 95',f(ft),'\n  gpuBusy ms',f(gb),'\n  cpuWait ms',f(cw),'\n  gpuBusy/frame',f(ra),'\n  share of frames with ratio >=.9',(ra.filter(x=>x>=.9).length/ra.length*100).toFixed(1)+'%, >=.95',(ra.filter(x=>x>=.95).length/ra.length*100).toFixed(1)+'%, <.8',(ra.filter(x=>x<.8).length/ra.length*100).toFixed(1)+'%')}

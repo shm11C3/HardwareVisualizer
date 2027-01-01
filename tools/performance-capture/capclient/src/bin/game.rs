@@ -1,0 +1,36 @@
+// Issue 3215: the capture with a real game. Usage: game <out dir> <scratch dir> [exe] [dry]. A separate PresentMon records the frames of every part, also those without a capture.
+use hardviz_core::sensor_service::{protocol::*, windows::{PIPE_NAME, PerformanceCapture as Cap}};
+use std::{collections::HashMap, fmt::Write as _, process::{Child, Command}, time::{Duration, Instant}}; use tokio::{sync::watch, time::sleep};
+#[link(name = "kernel32")] unsafe extern "system" { fn QueryPerformanceCounter(v: *mut i64) -> i32; fn Beep(f: u32, ms: u32) -> i32; }
+fn qpc() -> i64 { let mut v = 0; unsafe { QueryPerformanceCounter(&mut v) }; v } fn beep(n: u32) { std::thread::spawn(move || for _ in 0..n { unsafe { Beep(880, 220) }; std::thread::sleep(Duration::from_millis(120)); }); }
+fn secs(s: f64) -> Duration { Duration::from_secs_f64(s) } struct Kill(Child); impl Drop for Kill { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+#[derive(Default)] struct Found { hits: HashMap<u32, usize>, times: usize, first: u32 }
+impl Found { fn best(&self) -> u32 { self.hits.iter().max_by_key(|h| h.1).map_or(0, |h| *h.0) } fn top(&self) -> Vec<(u32, usize)> { let mut v: Vec<_> = self.hits.iter().map(|h| (*h.0, *h.1)).collect(); v.sort_by_key(|h| std::cmp::Reverse(h.1)); v.truncate(4); v } }
+struct Done { rows: Vec<serde_json::Value>, note: String, found: Found }
+// What the product would do: read frames, find the thread that presents, ask about every frame.
+async fn work(mut c: Cap, e: Evidence, mut stop: watch::Receiver<bool>, mut found: Found, drain: bool) -> Done {
+  let (mut rows, mut pending, mut late, mut n, mut marks, mut b) = (Vec::new(), Vec::<FrameSample>::new(), 0, 0, 0, None); let mut ended = None;
+  loop { if ended.is_none() && *stop.borrow() { ended = Some(c.stop().await.unwrap()); if !drain { pending.clear(); } }
+    if e.frames { loop { let mut x = c.read_frames().await.unwrap(); marks += x.breaks.len(); n += x.frames.len(); pending.append(&mut x.frames); let more = x.remaining > 0; b = Some(x); if !more { break; } } }
+    if e.threads && (drain || ended.is_none()) { let r = c.explain(0, vec![]).await.unwrap(); if let Some(v) = r.covered {
+      if e.frames { let mut some = false; for _ in 0..4 { let end = |f: &FrameSample| f.start_qpc + (f.frame_ms.unwrap_or(0.) as f64 * 1e4) as i64; let part: Vec<_> = pending.iter().take(MAX_INTERVALS).take_while(|f| end(f) < v.to_qpc).copied().collect(); pending.drain(..part.len()); late += part.iter().filter(|f| f.start_qpc < v.from_qpc).count();
+        if part.is_empty() { break; } some = true; { if found.times < 3000 { let times: Vec<i64> = part.iter().flat_map(|f| [f.start_qpc, f.start_qpc + (f.cpu_busy_ms.unwrap_or(0.) as f64 * 1e4) as i64, end(f)]).take(MAX_TIMES).collect(); found.times += times.len(); for t in c.running_threads(times).await.unwrap().running { *found.hits.entry(t.thread_id).or_default() += t.times; } if found.first == 0 { found.first = found.best(); } }
+          let ui = found.best(); let x = c.explain(ui, part.iter().filter(|f| end(f) > f.start_qpc).map(|f| Interval { from_qpc: f.start_qpc, to_qpc: end(f) }).collect()).await.unwrap(); for (f, x) in part.iter().filter(|f| end(f) > f.start_qpc).zip(x.explanations) { rows.push(serde_json::json!({"s": f.start_qpc, "ms": f.frame_ms, "busy": f.cpu_busy_ms, "wait": f.cpu_wait_ms, "gpu": f.gpu_busy_ms, "ui": ui, "x": x})); } } } if some { continue; } }
+      else { let from = v.from_qpc.max(v.to_qpc - 10_000_000); if from < v.to_qpc { let a = c.active_threads(Interval { from_qpc: from, to_qpc: v.to_qpc }).await.unwrap().active; if let Some(a) = a.first() { let s = ((v.to_qpc - from) / 64).max(1); let _ = c.explain(a.thread_id, (0..64).map(|i| Interval { from_qpc: from + i * s, to_qpc: from + (i + 1) * s }).collect()).await.unwrap(); } } } } }
+    if ended.is_some() { let r = c.explain(0, vec![]).await.ok(); let h = r.as_ref().and_then(|r| r.covered).map_or(0., |c| (c.to_qpc - c.from_qpc) as f64 / 1e7); return Done { rows, note: format!("{ended:?} frames {n} late {late} marks {marks} history {h:.1}s {:?} {:?} unidentified {:?}", b.as_ref().and_then(|b| b.loss), r.and_then(|r| r.loss), b.map(|b| b.unidentified_rows)), found }; }
+    tokio::select! { _ = stop.changed() => {} _ = sleep(secs(0.05)) => {} } } }
+#[tokio::main]
+async fn main() {
+  let a: Vec<String> = std::env::args().collect(); let (o, s) = (a[1].clone(), a[2].clone()); let exe = a.get(3).cloned().unwrap_or("Cities2.exe".into()); let dry = a.get(4).is_some_and(|m| m == "dry"); let short = a.get(4).is_some(); println!("pipe {PIPE_NAME} target {exe}"); let t0 = Instant::now(); let mut log = String::from("part,rep,condition,start,end,notes\n"); let mut all = Vec::new(); let mut found = Found::default();
+  let burn = |n: u32| Kill(Command::new(format!("{s}/stall/helper.exe")).args(["burn", "32", &n.to_string()]).spawn().unwrap());
+  let _app = short.then(|| Kill(Command::new(format!("{s}/impact/target/release/impact-load.exe")).args(["game", &format!("{o}/own.csv"), "66", "24"]).spawn().unwrap())); let beep = |n: u32| if !dry { beep(n) };
+  sleep(secs(if short { 3. } else { 20. })).await; beep(1); println!("== {:.0}s start", t0.elapsed().as_secs_f64()); sleep(secs(1.5)).await;
+  for (part, mut reps, conds, mut len, warm) in [("paused", 8, &["off", "threads", "both"][..], 3., 1.2), ("paused-explain", 1, &["both"], 10., 1.5), ("paused-burn", 5, &["off", "both"], 3., 1.2), ("running", 1, &["both"], 20., 1.5), ("running-burn", 1, &["both"], 8., 1.5), ("running-again", 1, &["both"], 10., 1.5)] {
+    if short { reps = reps.min(2); len /= 3.; }
+    if part == "running" { beep(2); println!("== {:.0}s unpause now", t0.elapsed().as_secs_f64()); sleep(secs(if short { 1. } else { 10. })).await; } println!("== {:.0}s {part}", t0.elapsed().as_secs_f64());
+    let busy = part.ends_with("burn").then(|| burn((reps as f64 * conds.len() as f64 * (len + warm + 1.) + 4.) as u32)); if busy.is_some() { sleep(secs(1.)).await; }
+    for rep in 0..reps { for k in 0..conds.len() { let cond = conds[(k + rep) % conds.len()]; let begin = Instant::now(); let (stop, stopped) = watch::channel(false); let mut task = None;
+      if !dry && cond != "off" { let e = Evidence { frames: cond == "both", threads: true }; match Cap::start(exe.clone(), e).await { Ok(Ok(c)) => task = Some(tokio::spawn(work(c, e, stopped, std::mem::take(&mut found), reps == 1))), e => println!("no capture: {:?}", e.map(|x| x.err())) } }
+      sleep(secs(warm).saturating_sub(begin.elapsed())).await; let from = qpc(); sleep(secs(len)).await; let to = qpc(); let _ = stop.send(true); let mut note = String::new(); if let Some(t) = task { let d = t.await.unwrap(); note = d.note; found = d.found; for mut r in d.rows { r["part"] = part.into(); all.push(r); } } writeln!(log, "{part},{rep},{cond},{from},{to},{}", note.replace(',', ";")).unwrap(); sleep(secs(0.2)).await; } } drop(busy); }
+  if let Some(mut a) = _app { let _ = a.0.wait(); }
+  beep(3); println!("presenting thread: first guess {}, after {} times {:?}", found.first, found.times, found.top()); std::fs::write(format!("{o}/windows.csv"), log).unwrap(); std::fs::write(format!("{o}/explained.json"), serde_json::to_string(&all).unwrap()).unwrap(); println!("finished {:.0}s", t0.elapsed().as_secs_f64()); }
