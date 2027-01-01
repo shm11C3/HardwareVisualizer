@@ -115,12 +115,16 @@ impl Render for Background {
     let Some(step) = step else {
       return Empty.into_any_element();
     };
+    let (level, is_fading) = pictures::fading(cx);
+    if is_fading {
+      window.request_animation_frame();
+    }
     img(step.picture.clone())
       .absolute()
       .inset_0()
       .size_full()
       .object_fit(ObjectFit::Cover)
-      .opacity(pictures::opacity(cx))
+      .opacity(pictures::opacity(cx) * level)
       .into_any_element()
   }
 }
@@ -161,6 +165,104 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_picture_goes_before_the_next_one_comes(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("BgImages")).unwrap();
+    let [first, second] = [1, 2].map(|number| {
+      let id = Uuid::from_u128(number);
+      let file = folder.path().join(format!("BgImages/bg-img-{id}.png"));
+      image::RgbImage::new(4, 4).save(file).unwrap();
+      id
+    });
+    cx.update(|cx| {
+      cx.set_global(Settings::in_memory());
+      pictures::start(Some(folder.path().into()), cx);
+    });
+    let (_, cx) = cx.add_window_view(Background::new);
+    let choose = |id, cx: &mut VisualTestContext| {
+      cx.update(|_, cx| pictures::choose(id, cx));
+      cx.run_until_parked();
+    };
+    let state = |cx: &mut VisualTestContext| {
+      cx.update(|_, cx| {
+        let id = pictures::shown(cx).map(|(id, _)| id);
+        (id, pictures::fading(cx).0)
+      })
+    };
+    let half = pictures::FADE.as_millis() as u64 / 2;
+
+    choose(Some(first), cx);
+    assert_eq!(state(cx), (Some(first), 0.));
+    pass(half, cx);
+    assert_eq!(state(cx), (Some(first), 0.5));
+    pass(half, cx);
+    assert_eq!(state(cx), (Some(first), 1.));
+
+    choose(Some(second), cx);
+    pass(half, cx);
+    assert_eq!(state(cx), (Some(first), 0.5));
+    // The one before comes back from where it is, in the time that it took to go.
+    choose(Some(first), cx);
+    assert_eq!(state(cx), (Some(first), 0.5));
+    pass(half, cx);
+    assert_eq!(state(cx), (Some(first), 1.));
+
+    choose(Some(second), cx);
+    pass(2 * half, cx);
+    assert_eq!(state(cx), (Some(second), 0.));
+    pass(2 * half, cx);
+    assert_eq!(state(cx), (Some(second), 1.));
+
+    choose(None, cx);
+    pass(half, cx);
+    assert_eq!(state(cx), (Some(second), 0.5));
+    pass(half, cx);
+    assert_eq!(state(cx).0, None);
+
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    choose(Some(first), cx);
+    assert_eq!(state(cx), (Some(first), 1.), "reduced motion");
+    choose(Some(second), cx);
+    assert_eq!(state(cx), (Some(second), 1.), "reduced motion");
+  }
+
+  #[gpui::test]
+  fn an_added_picture_is_shown_and_listed(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("photo.png");
+    image::RgbImage::new(4, 4).save(&original).unwrap();
+    cx.update(|cx| {
+      cx.set_global(Settings::in_memory());
+      pictures::start(Some(folder.path().into()), cx);
+      pictures::add(original.clone(), cx);
+    });
+    cx.run_until_parked();
+    let listed = |cx: &mut TestAppContext| {
+      cx.update(|cx| {
+        let list = cx.global::<pictures::Pictures>().list.iter();
+        let made =
+          list.map(|picture| (picture.id, picture.thumbnail.clone().unwrap().id));
+        made.collect::<Vec<_>>()
+      })
+    };
+    let first = listed(cx);
+    assert_eq!(first.len(), 1);
+    let shown = |cx: &mut TestAppContext| {
+      cx.update(|cx| pictures::shown(cx).map(|(id, steps)| (id, steps.len())))
+    };
+    assert_eq!(shown(cx), Some((first[0].0, 1)));
+
+    cx.update(|cx| pictures::add(original, cx));
+    cx.run_until_parked();
+    let both = listed(cx);
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1], first[0], "its thumbnail is not made again");
+    cx.executor().advance_clock(pictures::FADE);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), Some((both[0].0, 1)));
+  }
+
+  #[gpui::test]
   fn a_gif_plays_only_while_it_can_be_seen(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     std::fs::create_dir(folder.path().join("BgImages")).unwrap();
@@ -191,6 +293,7 @@ mod tests {
     pass(100, cx);
     cx.update(|_, cx| pictures::choose(Some(second), cx));
     cx.run_until_parked();
+    pass(pictures::FADE.as_millis() as u64, cx);
     assert_eq!(
       state(cx),
       (true, 0),

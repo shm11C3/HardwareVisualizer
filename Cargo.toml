@@ -80,6 +80,36 @@ opt-level = 1
 [profile.dev.package.tiny-skia-path]
 opt-level = 1
 
+# Reading, reducing and writing the background picture, which happens while the user
+# waits. Without this a photo of 24 megapixels takes half a minute to add in a
+# development build. At level 1 it takes over twice as long as at 3, which builds as fast.
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.gif]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3
+
+[profile.dev.package.weezl]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
 [profile.release]
 opt-level = "s"
 debug = false

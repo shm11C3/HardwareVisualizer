@@ -2,13 +2,15 @@
 //! 1.x uses.
 
 use std::{
+  borrow::Cow,
+  collections::HashMap,
   io::Cursor,
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
-  time::Duration,
+  time::{Duration, Instant},
 };
 
-use gpui::{App, Global, RenderImage, Task};
+use gpui::{App, Global, RenderImage, Task, ease_in_out};
 use hardviz_core::utils::sync::lock_unpoisoned;
 use image::{
   AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits,
@@ -27,6 +29,8 @@ const ANIMATION_BYTES: u64 = 64 * 1024 * 1024;
 /// Browsers show a delay up to `TOO_FAST` as `SLOWED`, and GIFs are made for that.
 const TOO_FAST: Duration = Duration::from_millis(10);
 const SLOWED: Duration = Duration::from_millis(100);
+/// How long a picture takes to go or to come, as in 1.x.
+pub(super) const FADE: Duration = Duration::from_millis(500);
 /// A GIF that moves is kept as `gif`, everything else as `png`.
 const EXTENSIONS: [&str; 2] = ["png", "gif"];
 
@@ -47,6 +51,15 @@ impl Original {
     } else {
       Self::Still(first)
     })
+  }
+
+  /// Nothing shows more of a picture than this, and writing and reading a photo of
+  /// the full size takes seconds.
+  fn reduced(self) -> Self {
+    match self {
+      Self::Still(picture) => Self::Still(at_most(picture, LARGEST)),
+      moving @ Self::Moving(_) => moving,
+    }
   }
 
   /// The picture, or the first frame of it.
@@ -123,8 +136,11 @@ fn thumbnail(picture: &DynamicImage) -> DynamicImage {
 fn for_the_screen(picture: DynamicImage) -> Arc<RenderImage> {
   let mut picture = picture.into_rgba8();
   // GPUI wants blue first.
-  for pixel in picture.pixels_mut() {
-    pixel.0.swap(0, 2);
+  // `pixels_mut` takes most of a second for a large picture in a development build.
+  let bytes: &mut [u8] = &mut picture;
+  for pixel in bytes.as_chunks_mut().0 {
+    let [red, green, blue, alpha] = *pixel;
+    *pixel = [blue, green, red, alpha];
   }
   Arc::new(RenderImage::new(vec![Frame::new(picture)]))
 }
@@ -250,24 +266,26 @@ impl Store {
     }
   }
 
-  /// Copies the picture, so that the original can go away.
-  fn add(&self, original: &Path) -> Result<Uuid, String> {
+  /// Copies the picture, so that the original can go away. Also returns the copy, so
+  /// that it does not have to be read again.
+  fn add(&self, original: &Path) -> Result<(Uuid, Original), String> {
     let picture = std::fs::read(original)
       .map_err(|e| e.to_string())
       .and_then(Original::of)
-      .map_err(|error| format!("{}: {error}", original.display()))?;
+      .map_err(|error| format!("{}: {error}", original.display()))?
+      .reduced();
     let id = Uuid::now_v7();
     match self {
       Self::Folder(folder) => {
-        let (extension, bytes) = match picture {
+        let (extension, bytes) = match &picture {
           Original::Still(picture) => {
             let mut png = Vec::new();
             picture
               .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
               .map_err(|e| e.to_string())?;
-            ("png", png)
+            ("png", Cow::Owned(png))
           }
-          Original::Moving(gif) => ("gif", gif),
+          Original::Moving(gif) => ("gif", Cow::Borrowed(gif.as_slice())),
         };
         let target = file(folder, id, extension);
         std::fs::create_dir_all(folder)
@@ -280,10 +298,10 @@ impl Store {
       }
       Self::Memory(kept) => {
         let mut kept = lock_unpoisoned(kept);
-        kept.push((id, picture));
+        kept.push((id, picture.clone()));
       }
     }
-    Ok(id)
+    Ok((id, picture))
   }
 
   fn remove(&self, id: Uuid) -> Result<(), String> {
@@ -315,6 +333,29 @@ pub struct Picture {
   pub thumbnail: Option<Arc<RenderImage>>,
 }
 
+/// How much of the shown picture is there while it comes or goes.
+struct Fade {
+  from: f32,
+  to: f32,
+  since: Instant,
+  lasts: Duration,
+}
+
+impl Fade {
+  fn is_over(&self, now: Instant) -> bool {
+    now.saturating_duration_since(self.since) >= self.lasts
+  }
+
+  fn level(&self, now: Instant) -> f32 {
+    if self.is_over(now) {
+      return self.to;
+    }
+    let passed = now.saturating_duration_since(self.since);
+    let progress = ease_in_out(passed.div_duration_f32(self.lasts));
+    self.from + (self.to - self.from) * progress
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
   Add,
@@ -330,7 +371,9 @@ pub struct Pictures {
   opacity: Option<u8>,
   /// The chosen picture, with no steps when it cannot be read.
   shown: Option<(Uuid, Vec<Step>)>,
-  reading: Option<(Uuid, Task<()>)>,
+  fade: Fade,
+  /// The picture that comes next, `None` for no picture, until it is shown.
+  switching: Option<(Option<Uuid>, Task<()>)>,
   listing: Option<Task<()>>,
 }
 
@@ -354,7 +397,13 @@ pub fn start(folder: Option<PathBuf>, cx: &mut App) {
     failure: None,
     opacity: None,
     shown: None,
-    reading: None,
+    fade: Fade {
+      from: 0.,
+      to: 0.,
+      since: cx.background_executor().now(),
+      lasts: Duration::ZERO,
+    },
+    switching: None,
     listing: None,
   });
   cx.observe_global::<Settings>(follow).detach();
@@ -374,59 +423,108 @@ fn follow(cx: &mut App) {
   let chosen = chosen(cx);
   let pictures = cx.global::<Pictures>();
   if pictures.shown.as_ref().map(|(id, _)| *id) == chosen {
-    if pictures.reading.is_some() {
+    if pictures.switching.is_some() {
       // The one before was chosen again.
-      cx.global_mut::<Pictures>().reading = None;
+      cx.global_mut::<Pictures>().switching = None;
+      fade(1., cx);
     }
     return;
   }
-  let store = pictures.store.clone();
-  let Some(id) = chosen else {
-    show(None, cx);
-    return;
-  };
   if pictures
-    .reading
+    .switching
     .as_ref()
-    .is_some_and(|(read, _)| *read == id)
+    .is_some_and(|(next, _)| *next == chosen)
   {
     return;
   }
-  let read = cx
-    .background_executor()
-    .spawn(async move { store.read(id).and_then(steps) });
-  let reading = cx.spawn(async move |cx| {
-    let steps = read
-      .await
-      .inspect_err(|error| tracing::warn!(%error, "no background picture"));
-    cx.update(|cx| show(Some((id, steps.unwrap_or_default())), cx));
+  let steps = chosen.map_or_else(
+    || Task::ready(Vec::new()),
+    |id| {
+      let store = pictures.store.clone();
+      cx.background_executor()
+        .spawn(async move { steps_or_none(store.read(id)) })
+    },
+  );
+  switch(chosen, steps, cx);
+}
+
+/// A picture that cannot be read shows nothing.
+fn steps_or_none(original: Result<Original, String>) -> Vec<Step> {
+  original
+    .and_then(steps)
+    .inspect_err(|error| tracing::warn!(%error, "no background picture"))
+    .unwrap_or_default()
+}
+
+/// Lets the shown picture go once the next one is there, and then shows that one.
+fn switch(next: Option<Uuid>, steps: Task<Vec<Step>>, cx: &mut App) {
+  let switching = cx.spawn(async move |cx| {
+    let steps = steps.await;
+    let gone = cx.update(|cx| fade(0., cx));
+    if !gone.is_zero() {
+      cx.background_executor().timer(gone).await;
+    }
+    cx.update(|cx| show(next.map(|id| (id, steps)), cx));
   });
-  cx.global_mut::<Pictures>().reading = Some((id, reading));
+  cx.global_mut::<Pictures>().switching = Some((next, switching));
+}
+
+/// Starts from what shows now and says how long it takes.
+fn fade(to: f32, cx: &mut App) -> Duration {
+  let now = cx.background_executor().now();
+  let is_still = cx.reduce_motion();
+  let pictures = cx.global_mut::<Pictures>();
+  let from = pictures.fade.level(now);
+  let is_empty = pictures
+    .shown
+    .as_ref()
+    .is_none_or(|(_, steps)| steps.is_empty());
+  let lasts = if is_still || is_empty {
+    Duration::ZERO
+  } else {
+    FADE.mul_f32((to - from).abs())
+  };
+  pictures.fade = Fade {
+    from,
+    to,
+    since: now,
+    lasts,
+  };
+  cx.refresh_windows();
+  lasts
 }
 
 fn show(next: Option<(Uuid, Vec<Step>)>, cx: &mut App) {
   let pictures = cx.global_mut::<Pictures>();
-  pictures.reading = None;
+  pictures.switching = None;
   let previous = std::mem::replace(&mut pictures.shown, next);
   for step in previous.into_iter().flat_map(|(_, steps)| steps) {
     cx.drop_image(step.picture, None);
   }
-  cx.refresh_windows();
+  fade(1., cx);
 }
 
 /// Reads the list again, for what 1.x or the user did to the folder.
 pub fn list(cx: &mut App) {
-  let store = cx.global::<Pictures>().store.clone();
+  let pictures = cx.global::<Pictures>();
+  let store = pictures.store.clone();
+  // A file never changes under its id, so a thumbnail is made only once.
+  let made = pictures.list.iter();
+  let mut made: HashMap<_, _> = made
+    .filter_map(|picture| Some((picture.id, picture.thumbnail.clone()?)))
+    .collect();
   let read = cx.background_executor().spawn(async move {
     let ids = store.ids()?;
     let pictures = ids.into_iter().map(|id| Picture {
       id,
-      thumbnail: store
-        .read(id)
-        .and_then(Original::still)
-        .inspect_err(|error| tracing::warn!(%error, "no thumbnail"))
-        .ok()
-        .map(|picture| for_the_screen(thumbnail(&picture))),
+      thumbnail: made.remove(&id).or_else(|| {
+        store
+          .read(id)
+          .and_then(Original::still)
+          .inspect_err(|error| tracing::warn!(%error, "no thumbnail"))
+          .ok()
+          .map(|picture| for_the_screen(thumbnail(&picture)))
+      }),
     });
     Ok::<_, String>(pictures.collect::<Vec<_>>())
   });
@@ -442,7 +540,8 @@ pub fn list(cx: &mut App) {
       };
       let pictures = cx.global_mut::<Pictures>();
       pictures.listing = None;
-      let previous = std::mem::replace(&mut pictures.list, list);
+      let mut previous = std::mem::replace(&mut pictures.list, list);
+      previous.retain(|old| pictures.list.iter().all(|new| new.id != old.id));
       for thumbnail in previous.into_iter().filter_map(|p| p.thumbnail) {
         cx.drop_image(thumbnail, None);
       }
@@ -460,17 +559,28 @@ pub fn add(original: PathBuf, cx: &mut App) {
   pictures.is_adding = true;
   pictures.failure = None;
   let store = pictures.store.clone();
-  let adding = cx
-    .background_executor()
-    .spawn(async move { store.add(&original) });
+  let adding = cx.background_executor().spawn(async move {
+    let (id, original) = store.add(&original)?;
+    let small = original.clone().still().ok();
+    let thumbnail = small.map(|picture| for_the_screen(thumbnail(&picture)));
+    let steps = steps_or_none(Ok(original));
+    Ok::<_, String>((Picture { id, thumbnail }, steps))
+  });
   cx.spawn(async move |cx| {
     let added = adding.await;
     cx.update(|cx| {
       let pictures = cx.global_mut::<Pictures>();
       pictures.is_adding = false;
       match added {
-        Ok(id) => {
+        Ok((picture, steps)) => {
+          let id = picture.id;
+          pictures.list.insert(0, picture);
           choose(Some(id), cx);
+          // The choice may not have been saved.
+          if chosen(cx) == Some(id) {
+            switch(Some(id), Task::ready(steps), cx);
+          }
+          // For the thumbnails that were still being made.
           list(cx);
         }
         Err(error) => {
@@ -542,6 +652,14 @@ pub(super) fn opacity(cx: &App) -> f32 {
   f32::from(opacity) / 100. * transparency::window(cx)
 }
 
+/// How much of the picture is there while it comes or goes, from 0 to 1, and whether
+/// that still changes.
+pub(super) fn fading(cx: &App) -> (f32, bool) {
+  let now = cx.background_executor().now();
+  let fade = &cx.global::<Pictures>().fade;
+  (fade.level(now), !fade.is_over(now))
+}
+
 /// Something to look at in the demo.
 fn hills() -> DynamicImage {
   let (width, height) = (1600_u32, 1000_u32);
@@ -607,8 +725,8 @@ pub(super) mod tests {
     let store = Store::Folder(folder.path().join("BgImages"));
     assert_eq!(store.ids(), Ok(Vec::new()));
 
-    let first = store.add(&original).unwrap();
-    let second = store.add(&original).unwrap();
+    let (first, _) = store.add(&original).unwrap();
+    let (second, _) = store.add(&original).unwrap();
     std::fs::remove_file(&original).unwrap();
     std::fs::write(folder.path().join("BgImages/notes.txt"), "").unwrap();
     assert_eq!(store.ids(), Ok(vec![second, first]));
@@ -628,7 +746,7 @@ pub(super) mod tests {
     let pictures = folder.path().join("BgImages");
     let store = Store::Folder(pictures.clone());
 
-    let id = store.add(&original).unwrap();
+    let (id, _) = store.add(&original).unwrap();
     let kept = file(&pictures, id, "gif");
     assert_eq!(std::fs::read(&kept).unwrap(), bytes);
     assert_eq!(store.ids(), Ok(vec![id]));
@@ -647,7 +765,7 @@ pub(super) mod tests {
     let pictures = folder.path().join("BgImages");
     let store = Store::Folder(pictures.clone());
 
-    let id = store.add(&original).unwrap();
+    let (id, _) = store.add(&original).unwrap();
     assert!(file(&pictures, id, "png").exists());
     assert!(!file(&pictures, id, "gif").exists());
   }
@@ -714,6 +832,26 @@ pub(super) mod tests {
     ));
     assert_eq!(decode(&gif).err(), Some(limit.to_string()));
     assert!(animation(&gif, ANIMATION_BYTES).is_err());
+  }
+
+  #[test]
+  fn a_large_photo_is_kept_in_the_size_that_is_shown() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("photo.png");
+    DynamicImage::new_rgb8(LARGEST * 2, 10)
+      .save(&original)
+      .unwrap();
+    let store = Store::Folder(folder.path().join("BgImages"));
+    let (id, _) = store.add(&original).unwrap();
+    let kept = store.read(id).unwrap().still().unwrap();
+    assert_eq!((kept.width(), kept.height()), (LARGEST, 5));
+  }
+
+  #[test]
+  fn the_screen_gets_blue_first() {
+    let picture = image::RgbaImage::from_pixel(2, 1, image::Rgba([1, 2, 3, 4]));
+    let shown = for_the_screen(picture.into());
+    assert_eq!(shown.as_bytes(0).unwrap(), [3, 2, 1, 4, 3, 2, 1, 4]);
   }
 
   #[test]
