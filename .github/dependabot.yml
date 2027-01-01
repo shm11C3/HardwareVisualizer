@@ -18,10 +18,6 @@ updates:
     labels:
       - "change:deps"
       - "area:javascript"
-      - "area:frontend"
-
-    ignore:
-      - dependency-name: "@tauri-apps/*"
 
     groups:
       default:
@@ -31,25 +27,10 @@ updates:
           - "patch"
           - "minor"
         exclude-patterns:
-          - "react*"
-          - "@types/react*"
           - "typescript"
-          - "@tauri-apps/*"
-          - "vitest"
-          - "@vitest/*"
-      react:
-        patterns:
-          - "react"
-          - "react-dom"
       biome:
         patterns:
           - "@biomejs/biome"
-      # vitest and @vitest/* plugins must share the same version; group all
-      # update types (including major) so they land in a single PR.
-      vitest:
-        patterns:
-          - "vitest"
-          - "@vitest/*"
 
   - package-ecosystem: "cargo"
     directory: "/"
@@ -64,26 +45,6 @@ updates:
     labels:
       - "change:deps"
       - "area:core"
-      - "area:tauri"
-    ignore:
-      - dependency-name: "tauri"
-      - dependency-name: "tauri-build"
-      - dependency-name: "tauri-plugin-*"
-      # Keep aligned with Tauri's dependency; a second semver-incompatible copy duplicates macOS Objective-C symbols under release LTO.
-      - dependency-name: "window-vibrancy"
-      # Keep aligned with webview2-com (windows-core ^0.62); its COM interfaces implement only that version's Interface trait, so a newer 0.x fails to compile with "no method named `cast`".
-      - dependency-name: "windows-core"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
-    groups:
-      # tauri-specta pins the exact specta version it builds against, so these
-      # crates only resolve when they move in the same PR.
-      specta:
-        patterns:
-          - "tauri-specta"
-          - "specta"
-          - "specta-typescript"
 
   - package-ecosystem: "rust-toolchain"
     directory: "/"
@@ -97,7 +58,6 @@ updates:
     labels:
       - "change:deps"
       - "area:core"
-      - "area:tauri"
 
   - package-ecosystem: "github-actions"
     directories:

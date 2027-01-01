@@ -30,41 +30,6 @@ function runs(name, changed) {
     .some(Boolean);
 }
 
-test("frontend-only changes retain native coverage without regenerating bindings", () => {
-  assert.equal(runs("check-tauri-bindings", ["frontend-changed"]), false);
-  assert.equal(runs("test-e2e-native", ["frontend-changed"]), true);
-  assert.equal(
-    runs("check-tauri-bindings", ["frontend-changed", "core-changed"]),
-    true,
-  );
-});
-
-test("generated-file edits, producers and fail-closed checks still regenerate bindings", () => {
-  assert.match(
-    workflow,
-    /bindings-changed: \$\{\{ steps\.changes\.outputs\.bindings \}\}/,
-  );
-  assert.match(
-    workflow,
-    /^ {12}bindings:\n {14}- 'hardviz\/frontend\/src\/rspc\/bindings\.ts'\n/m,
-  );
-  for (const output of [
-    "bindings-changed",
-    "core-changed",
-    "tauri-changed",
-    "backend-deps-changed",
-    "actions-changed",
-    "unclassified-changed",
-    "is-push",
-  ]) {
-    assert.equal(runs("check-tauri-bindings", [output]), true, output);
-  }
-  for (const name of ["check-tauri-bindings", "test-e2e-native"]) {
-    assert.equal(runs(name, ["is-push"]), true);
-    assert.match(block("merge-gate"), new RegExp(`^ {6}- ${name}$`, "m"));
-  }
-});
-
 // Patterns of one paths-filter filter in the change-detection job.
 function filterPatterns(name) {
   const lines = workflow.split(`\n            ${name}:\n`)[1]?.split("\n");
@@ -284,24 +249,22 @@ test("test-persistence runs every shard of each platform's partition", () => {
   }
 });
 
-test("native acceleration keeps the existing driver cache and credential trust guard", () => {
-  const native = block("test-e2e-native");
-  assert.match(native, /cache-key: tauri-driver\n {10}cache-targets: "false"/);
-  assert.match(
-    native,
-    /if: env\.R2_CACHE_ALLOWED == 'true'\n {8}uses: \$\/\.github\/actions\/cache-sccache/,
-  );
-  assert.match(native, /expect-cpp: "true"/);
-  assert.match(native, /xvfb-run npm run test:e2e:native/);
+test("the cache credentials stay away from Dependabot and forks", () => {
   assert.match(
     workflow,
     /R2_CACHE_ALLOWED:.*dependabot\[bot\].*head\.repo\.full_name == github\.repository/,
   );
+  // Each job that uses the cache asks for it.
+  const guarded = workflow.match(
+    /if: env\.R2_CACHE_ALLOWED == 'true'\n {8}uses: \$\/\.github\/actions\/cache-sccache/g,
+  );
+  const uses = workflow.match(/uses: \$\/\.github\/actions\/cache-sccache/g);
+  assert.ok(uses?.length);
+  assert.equal(guarded?.length, uses.length);
 });
 
 test("sensor-service is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
   assert.ok(filterMatches("core", "hardviz/sensor-service/src/main.rs"));
-  assert.ok(filterMatches("tauri", "hardviz/sensor-service/src/main.rs"));
   assert.ok(filterMatches("packages", "hardviz/sensor-service/src/main.rs"));
   assert.equal(
     filterMatches("unclassified", "hardviz/sensor-service/src/main.rs"),
@@ -331,7 +294,6 @@ test("the GPUI interface is linted, tested and started, and excluded from unclas
     assert.ok(filterMatches(name, source), name);
   }
   assert.equal(filterMatches("unclassified", source), false);
-  assert.equal(filterMatches("tauri", source), false);
   // Core has no compatibility promise, so its changes must compile here.
   assert.equal(runs("lint-gpui", ["core-changed"]), true);
   for (const name of ["lint-gpui", "test-gpui"]) {
@@ -350,6 +312,7 @@ test("changes to the packages build them, and the gate waits for it", () => {
     "hardviz/app/windows/wix/main.wxs",
     "scripts/licenses/generate-licenses.ts",
     "docs/licenses/manual/phosphor-icons.md",
+    "docs/licenses/LICENSE_INFORMATION.md",
     ".github/workflows/package.yml",
   ]) {
     assert.ok(filterMatches("packages", file), file);
@@ -373,12 +336,4 @@ test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassi
     "utf8",
   );
   assert.match(codeql, /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/mcp\b/);
-});
-
-test("check-core-tauri-integration checks Windows, Linux, and macOS", () => {
-  const integration = block("check-core-tauri-integration");
-  assert.match(
-    integration,
-    /platform:\s*\["windows-latest",\s*"ubuntu-26\.04",\s*"macos-latest"\]/,
-  );
 });

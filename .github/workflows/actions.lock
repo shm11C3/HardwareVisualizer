@@ -32,13 +32,6 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.5.0'
         - 'peter-evans/create-pull-request@v8.1.4'
-    '.github/workflows/auto-update-tauri.yml':
-        - 'actions/cache@v6.1.0'
-        - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.5.0'
-        - 'actions/setup-node@v7.2.0'
-        - 'peter-evans/create-pull-request@v8.1.4'
-        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/cache-health.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
@@ -52,14 +45,11 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'davelosert/vitest-coverage-report-action@v2.13.2'
         - 'dorny/paths-filter@v4.0.3'
         - 'ilammy/msvc-dev-cmd@v1.13.0'
-        - 'marocchino/sticky-pull-request-comment@v4.0.2'
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.91.6'
-        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.7'
@@ -93,13 +83,10 @@ workflows:
         - 'mozilla-actions/sccache-action@v0.0.11'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/perf-test.yml':
-        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
-        - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'tauri-apps/tauri-action@v1.0.1'
     '.github/workflows/pr-branch-name.yml': []
     '.github/workflows/pr-labeler.yml':
         - 'actions/labeler@v7.0.0'
@@ -179,11 +166,6 @@ dependencies:
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         owner_id: 44036562
         repo_id: 192625955
-    'davelosert/vitest-coverage-report-action@v2.13.2':
-        ref: 'v2.13.2'
-        commit: 'sha1-74c2d9210b4fc44c84d8213f61d7ec99837b7aa0'
-        owner_id: 4287128
-        repo_id: 501176456
     'dependabot/fetch-metadata@v3.1.0':
         ref: 'v3.1.0'
         commit: 'sha1-25dd0e34f4fe68f24cc83900b1fe3fe149efef98'
@@ -209,11 +191,6 @@ dependencies:
         commit: 'sha1-0b201ec74fa43914dc39ae48a89fd1d8cb592756'
         owner_id: 1256587
         repo_id: 212181767
-    'marocchino/sticky-pull-request-comment@v4.0.2':
-        ref: 'v4.0.2'
-        commit: 'sha1-c3e6139e1aa911ef0265c0fbefdcf036f68acdfe'
-        owner_id: 128431
-        repo_id: 223043916
     'mozilla-actions/sccache-action@v0.0.11':
         ref: 'v0.0.11'
         commit: 'sha1-fc920bf0ec8de6ee65d409111f7ec508035751ba'
@@ -234,8 +211,3 @@ dependencies:
         commit: 'sha1-cb21635faa06ceaf680d847699fdb2eecaf38b39'
         owner_id: 43724913
         repo_id: 442947557
-    'tauri-apps/tauri-action@v1.0.1':
-        ref: 'v1.0.1'
-        commit: 'sha1-2bdb93444bec41549fade7826d20ae1631b599eb'
-        owner_id: 54536011
-        repo_id: 277927923

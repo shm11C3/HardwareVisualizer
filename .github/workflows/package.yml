@@ -58,8 +58,6 @@ jobs:
       - name: Setup Linux dependencies
         if: runner.os == 'Linux'
         uses: $/.github/actions/setup-linux-deps
-        with:
-          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
 
       - name: Cache WiX binary
         if: runner.os == 'Windows'

@@ -138,7 +138,7 @@ jobs:
           if ! git fetch --depth=1 origin "$sha"; then
             decision="full analysis (the analysed commit could not be fetched)"
             reuse=false
-          elif git diff --quiet "$sha" HEAD -- hardviz/core hardviz/sensor-service hardviz/mcp hardviz/app hardviz/gpui Cargo.toml Cargo.lock rust-toolchain.toml .cargo \
+          elif git diff --quiet "$sha" HEAD -- hardviz/core hardviz/sensor-service hardviz/mcp hardviz/gpui Cargo.toml Cargo.lock rust-toolchain.toml .cargo \
               .github/workflows/codeql.yml .github/actions/setup-rust .github/actions/setup-rust-toolchain \
               .github/actions/cache-sccache; then
             decision="reuse the base analysis (Rust inputs are identical)"
@@ -206,7 +206,7 @@ jobs:
       # `dependency-caching` input explicitly excludes Rust (it only covers Java,
       # Go and C#: see the `codeql_dependency_caching_languages` variable in
       # github/docs), so reuse this repo's own Rust cache actions instead, the
-      # same way ci.yml's lint-core/test-core/lint-tauri jobs do. The Rust
+      # same way ci.yml's lint-core and test-core jobs do. The Rust
       # extractor enables all Cargo features of the workspace crates by default
       # (its `cargo_features` option: "By default all features are enabled"), and
       # duckdb-archive is among them, so this also triggers the DuckDB C++ build
