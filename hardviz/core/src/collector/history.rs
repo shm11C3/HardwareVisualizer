@@ -228,6 +228,7 @@ impl HistoryStore {
           process.start_time(),
           ProcessInfo {
             pid: pid.as_u32() as i32,
+            start_time: process.start_time(),
             name: process.name().to_string_lossy().into_owned(),
             cpu_usage,
             memory_usage: memory_usage_mb,

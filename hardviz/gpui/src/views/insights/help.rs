@@ -13,6 +13,7 @@ use super::Tab;
 use crate::{
   appearance::theme::Palette,
   text::i18n::{Text, message, t},
+  ui::icon::Icon,
 };
 
 /// The texts about one tab. The lists have one entry per line.
@@ -64,6 +65,7 @@ impl Topic {
 pub fn button(tab: Tab, cx: &App) -> Button {
   Button::new("insights-help")
     .ghost()
+    .icon(gpui_component::Icon::default().path(Icon::Unknown.path()))
     .label(t(cx, Text::Help))
     .on_click(move |_, window, cx| open(tab, window, cx))
 }

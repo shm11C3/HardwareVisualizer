@@ -17,9 +17,13 @@ use hardviz_core::models::{
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
+use super::process_icons::ProcessIcons;
 use crate::{
-  backend::{Backend, Cpu, Fetch, MemoryBytes, Platform, Processes, StorageHealth},
+  backend::{
+    Backend, Cpu, Fetch, FoundIcons, MemoryBytes, Platform, Processes, StorageHealth,
+  },
   saved::view_state::ViewState,
+  ui::app_icon::sized_picture,
 };
 
 /// Samples across a live chart, one per second.
@@ -33,6 +37,8 @@ const GAP: Duration = Duration::from_secs(3);
 /// Samples an adapter may miss before its readings are dropped.
 const GPU_MISSED_LIMIT: u8 = 3;
 const READ_INTERVAL: Duration = Duration::from_secs(3);
+/// Twice the size in the list, so that an icon is sharp at 200 % and even at 100 %.
+const PROCESS_ICON_PIXELS: u32 = 32;
 /// For what changes seldom: the temperature of a drive, the speed of a link.
 const SLOW_READ_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -272,6 +278,8 @@ pub struct Live {
   pub slide: Slide,
   selected_gpu: Option<String>,
   pub processes: Loadable<Vec<ProcessInfo>>,
+  pub process_icons: ProcessIcons,
+  reading_icons: Option<Task<()>>,
   pub memory_bytes: Option<MemoryBytes>,
   reads: Option<Reads>,
   read_poll: Option<Task<()>>,
@@ -288,7 +296,7 @@ pub enum Reads {
   Processes,
 }
 
-/// A new process list arrived, successfully or not.
+/// A new process list arrived, successfully or not, or icons for the current one.
 pub struct ProcessesRead;
 
 impl EventEmitter<ProcessesRead> for Live {}
@@ -339,6 +347,8 @@ impl Live {
       slide: Slide::new(Instant::now()),
       selected_gpu: None,
       processes: Loadable::Loading,
+      process_icons: ProcessIcons::default(),
+      reading_icons: None,
       memory_bytes: None,
       reads: None,
       read_poll: None,
@@ -478,6 +488,38 @@ impl Live {
     cx.notify();
   }
 
+  /// Reads the icons that `processes` lacks. What starts while it reads is found with
+  /// the next list.
+  fn read_icons(&mut self, processes: &[ProcessInfo], cx: &mut Context<Self>) {
+    let asked = self.process_icons.follow(processes);
+    if asked.is_empty() || self.reading_icons.is_some() {
+      return;
+    }
+    let known = self.process_icons.known();
+    let fetch = Backend::get(cx).process_icons(asked.clone(), known, PROCESS_ICON_PIXELS);
+    let renderer = cx.svg_renderer();
+    self.reading_icons = Some(cx.spawn(async move |this, cx| {
+      // Only a panic gets here. The same file would panic with every list, so these
+      // processes keep the general icon instead of being asked for again.
+      let found = fetch.settle().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "process icons read failed");
+        FoundIcons::default()
+      });
+      let pictures = cx.background_executor().spawn(async move {
+        let pictures = found.icons.into_iter().filter_map(|(file, icon)| {
+          Some((file, sized_picture(icon, PROCESS_ICON_PIXELS, &renderer)?))
+        });
+        pictures.collect()
+      });
+      let pictures = pictures.await;
+      let _ = this.update(cx, |this, cx| {
+        this.process_icons.add(asked, found.files, pictures);
+        this.reading_icons = None;
+        cx.emit(ProcessesRead);
+      });
+    }));
+  }
+
   fn apply_processes(
     &mut self,
     result: Result<Processes, String>,
@@ -485,6 +527,7 @@ impl Live {
   ) {
     match result {
       Ok(processes) => {
+        self.read_icons(&processes.list, cx);
         self.processes = Loadable::Ready(processes.list);
         self.memory_bytes = processes.memory.or(self.memory_bytes);
       }
@@ -784,6 +827,37 @@ pub mod tests {
       assert!(inventory.pending.is_empty());
       assert!(inventory.cpu.ready().is_some() && inventory.platform.ready().is_some());
     });
+  }
+
+  #[gpui::test]
+  fn the_icons_of_the_processes_are_read_once(cx: &mut TestAppContext) {
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    let (backend, receiver) = Backend::demo(runtime.handle().clone());
+    let backend = Arc::new(backend);
+    cx.update(|cx| {
+      cx.set_global(SharedBackend(Arc::clone(&backend)));
+      ViewState::load(None, cx);
+    });
+    let live = cx.new(|cx| Live::new(receiver, cx));
+    live.update(cx, |live, cx| live.set_reads(Some(Reads::Processes), cx));
+    for _ in 0..3 {
+      settle(&runtime, cx);
+      cx.executor().advance_clock(READ_INTERVAL);
+    }
+    settle(&runtime, cx);
+    live.read_with(cx, |live, _| {
+      let has_icon = |name| {
+        let mut all = live.processes.ready().unwrap().iter();
+        let process = all.find(|process| process.name == name).unwrap();
+        live.process_icons.of(process).is_some()
+      };
+      assert!(has_icon("browser.exe"));
+      assert!(!has_icon("updater.exe"));
+    });
+    let reads = backend.reads.lock().unwrap();
+    let count = |part| reads.iter().filter(|name| name.contains(part)).count();
+    assert!(count("processes()") >= 3, "{reads:?}");
+    assert_eq!(count("process_icons("), 1, "{reads:?}");
   }
 
   #[gpui::test]

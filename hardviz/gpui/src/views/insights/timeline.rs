@@ -7,12 +7,11 @@ use std::sync::Arc;
 
 use chrono::Local;
 use gpui::{
-  AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderImage, SharedString,
-  Styled, div, img, prelude::*, px, relative,
+  AnyElement, App, Div, Hsla, ParentElement, RenderImage, SharedString, Styled, div,
+  prelude::*, px, relative,
 };
 use gpui_component::tooltip::Tooltip;
 use hardviz_core::platform::process_executable::IconPixels;
-use image::{Frame, RgbaImage};
 
 use super::activity::clock_span;
 use crate::{
@@ -24,8 +23,8 @@ use crate::{
   saved::settings::Load,
   text::i18n::{Text, language, t},
   ui::{
+    app_icon::{app_icon, picture},
     chart::{Axis, Chart, Series},
-    icon::{Icon, icon},
     label::label,
     parts::{card, note, numeric},
   },
@@ -57,28 +56,9 @@ impl AppIcons {
     }
   }
 
-  /// It only decorates the name that is next to it.
   pub fn show(&self, name: &str, size: f32, cx: &App) -> AnyElement {
-    match self.0.get(name) {
-      Some(picture) => img(picture.clone())
-        .flex_none()
-        .size(px(size))
-        .into_any_element(),
-      None => icon(Icon::AppWindow, px(size), Palette::get(cx).muted_foreground)
-        .flex_none()
-        .into_any_element(),
-    }
+    app_icon(self.0.get(name), size, cx)
   }
-}
-
-fn picture(icon: IconPixels) -> Option<Arc<RenderImage>> {
-  let mut pixels = icon.rgba;
-  // GPUI wants blue first.
-  for pixel in pixels.as_chunks_mut::<4>().0 {
-    pixel.swap(0, 2);
-  }
-  let picture = RgbaImage::from_raw(icon.width, icon.height, pixels)?;
-  Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
 }
 
 pub fn driver_color(driver: Driver, cx: &App) -> Hsla {

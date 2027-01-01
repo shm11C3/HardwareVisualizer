@@ -163,8 +163,10 @@ impl Performance {
     })
     .detach();
     cx.subscribe(&live, |this, live, _: &ProcessesRead, cx| {
-      if let Loadable::Ready(processes) = &live.read(cx).processes {
-        let rows = processes.iter().map(Row::from).collect();
+      let live = live.read(cx);
+      if let Loadable::Ready(processes) = &live.processes {
+        let row = |process| Row::new(process, &live.process_icons);
+        let rows = processes.iter().map(row).collect();
         this.table.update(cx, |table, cx| table.set_rows(rows, cx));
       }
     })

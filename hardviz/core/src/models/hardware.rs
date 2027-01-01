@@ -124,6 +124,9 @@ pub struct NetworkInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessInfo {
   pub pid: i32,
+  /// Seconds since the epoch. With `pid` it identifies the process, because a
+  /// PID is used again.
+  pub start_time: u64,
   pub name: String,
   pub cpu_usage: f32,
   pub memory_usage: f32,
