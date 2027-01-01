@@ -499,6 +499,8 @@ impl Live {
     let fetch = Backend::get(cx).process_icons(asked.clone(), known, PROCESS_ICON_PIXELS);
     let renderer = cx.svg_renderer();
     self.reading_icons = Some(cx.spawn(async move |this, cx| {
+      // Only a panic gets here. The same file would panic with every list, so these
+      // processes keep the general icon instead of being asked for again.
       let found = fetch.settle().await.unwrap_or_else(|error| {
         tracing::warn!(%error, "process icons read failed");
         FoundIcons::default()
