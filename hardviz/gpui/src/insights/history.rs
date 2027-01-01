@@ -5,6 +5,7 @@ use gpui::App;
 use hardviz_persistence::cooling_rollup::local_day_utc_bounds;
 use serde::{Deserialize, Serialize};
 
+use super::steps;
 use crate::text::i18n::message;
 
 /// The archive writes one row per minute, so nothing is finer than that.
@@ -171,6 +172,15 @@ impl Selection {
       },
       Self::Fixed { start, end } => {
         let span = (end - start).num_milliseconds();
+        // A step away from the latest period must not change how finely it is drawn.
+        let mut periods = Period::ALL.into_iter();
+        if let Some(period) = periods.find(|period| period.length() == end - start) {
+          return Range {
+            start,
+            end,
+            bucket_ms: period.minutes().1 * MINUTE_MS,
+          };
+        }
         let minutes = (span / TARGET_BUCKETS).max(MINUTE_MS) as u64;
         Range {
           start,
@@ -229,19 +239,32 @@ impl Selection {
     Self::ending_by(now, start + step, length).unwrap_or(self)
   }
 
-  /// Moved like [`Self::moved`], but reaching now returns to the moving period when
-  /// this one is as long.
-  pub fn glided(self, now: DateTime<Utc>, share: f64, latest: Period) -> Self {
-    let moved = self.moved(now, share);
-    match moved {
-      Self::Fixed { start, end }
-        if end.timestamp_millis() == now.timestamp_millis()
-          && end - start == latest.length() =>
-      {
-        Self::Latest(latest)
-      }
-      _ => moved,
+  /// One small step back in time or towards now, in whole buckets, so that the chart
+  /// moves evenly. Reaching now returns to the moving period when this one is as long,
+  /// and so does ending up just before it: some time has passed since the step back.
+  pub fn stepped(self, now: DateTime<Utc>, towards_now: bool, latest: Period) -> Self {
+    let Range {
+      start,
+      end,
+      bucket_ms,
+    } = self.resolve(now);
+    let length = end.timestamp_millis() - start.timestamp_millis();
+    let buckets = (length as f64 * steps::MOVE / bucket_ms as f64)
+      .round()
+      .max(1.);
+    let step = buckets as i64 * bucket_ms;
+    let start = start.timestamp_millis();
+    if !towards_now {
+      return Self::ending_by(now, start - step, length).unwrap_or(self);
     }
+    if matches!(self, Self::Latest(_)) {
+      return self;
+    }
+    let is_near = start + length + step + step / 2 >= now.timestamp_millis();
+    if is_near && length == latest.length().num_milliseconds() {
+      return Self::Latest(latest);
+    }
+    Self::ending_by(now, start + step, length).unwrap_or(self)
   }
 
   fn ending_by(now: DateTime<Utc>, start: i64, length: i64) -> Option<Self> {
@@ -250,32 +273,6 @@ impl Selection {
       start: Utc.timestamp_millis_opt(end - length).single()?,
       end: Utc.timestamp_millis_opt(end).single()?,
     })
-  }
-
-  pub fn older(self, now: DateTime<Utc>) -> Self {
-    let Range { start, end, .. } = self.resolve(now);
-    let step = (end - start) / 2;
-    Self::Fixed {
-      start: start - step,
-      end: end - step,
-    }
-  }
-
-  /// Step towards now. Reaching it returns to the moving period, and so does ending
-  /// up just before it: some time has passed since the step back.
-  pub fn newer(self, now: DateTime<Utc>, latest: Period) -> Self {
-    let Self::Fixed { start, end } = self else {
-      return self;
-    };
-    let step = (end - start) / 2;
-    if end + step + step / 2 >= now {
-      Self::Latest(latest)
-    } else {
-      Self::Fixed {
-        start: start + step,
-        end: end + step,
-      }
-    }
   }
 }
 
@@ -488,20 +485,29 @@ mod tests {
   }
 
   #[test]
-  fn gliding_to_now_returns_to_the_moving_period_of_the_same_length() {
-    let now = at(0) + Duration::nanoseconds(1_500);
+  fn a_step_moves_a_period_by_a_few_buckets() {
     let hour = Period::Hour;
     let fixed = |minutes: i64, ago: i64| Selection::Fixed {
       start: at(-ago - minutes),
       end: at(-ago),
     };
-    assert_eq!(
-      fixed(60, 1).glided(now, 0.05, hour),
-      Selection::Latest(hour)
-    );
-    assert_eq!(fixed(60, 4).glided(now, 0.05, hour), fixed(60, 1));
+    for (period, step) in [
+      (Period::TenMinutes, 1),
+      (Period::Hour, 1),
+      (Period::ThreeHours, 4),
+      (Period::Day, 30),
+      (Period::Month, 720),
+    ] {
+      let latest = Selection::Latest(period);
+      let stepped = latest.stepped(at(0), false, period);
+      assert_eq!(stepped, fixed(period.length().num_minutes(), step));
+      let buckets = [latest, stepped].map(|selection| selection.resolve(at(0)).bucket_ms);
+      assert_eq!(buckets[0], buckets[1]);
+    }
+    assert_eq!(fixed(60, 4).stepped(at(0), true, hour), fixed(60, 3));
     // A period that the user zoomed to keeps its length.
-    assert_eq!(fixed(20, 1).glided(now, 0.05, hour), fixed(20, 0));
+    let now = at(0) + Duration::nanoseconds(1_500);
+    assert_eq!(fixed(20, 1).stepped(now, true, hour), fixed(20, 0));
   }
 
   #[test]
@@ -667,14 +673,18 @@ mod tests {
   #[test]
   fn stepping_back_and_forward_returns_to_the_moving_period() {
     let latest = Selection::Latest(Period::Hour);
-    let older = latest.older(at(0));
+    let older = latest.stepped(at(0), false, Period::Hour);
     assert!(matches!(older, Selection::Fixed { .. }));
-    assert_eq!(older.newer(at(0), Period::Hour), latest);
+    let newer =
+      |selection: Selection, now| selection.stepped(at(now), true, Period::Hour);
+    assert_eq!(newer(older, 0), latest);
+    let twice = older.stepped(at(0), false, Period::Hour);
+    assert_eq!(newer(twice, 5), older);
+    assert_eq!(newer(latest, 0), latest);
     // Reading the chart took a few minutes.
-    assert_eq!(older.newer(at(5), Period::Hour), latest);
-    let twice = older.older(at(0));
-    assert_eq!(twice.newer(at(5), Period::Hour), older);
-    assert_eq!(latest.newer(at(0), Period::Hour), latest);
+    let day = Selection::Latest(Period::Day);
+    let older = day.stepped(at(0), false, Period::Day);
+    assert_eq!(older.stepped(at(5), true, Period::Day), day);
   }
 
   #[test]

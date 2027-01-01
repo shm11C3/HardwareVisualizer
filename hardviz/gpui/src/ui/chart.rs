@@ -8,9 +8,9 @@ use std::rc::Rc;
 use gpui::{
   AnyElement, App, BorderStyle, Bounds, ContentMask, CursorStyle, DispatchPhase, Div,
   Hitbox, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, ScrollEvent, SharedString,
-  Styled, TextAlign, Window, canvas, div, fill, outline, point, prelude::*, px, relative,
-  size,
+  MouseUpEvent, PathBuilder, Pixels, Point, RenderOnce, ScrollDelta, ScrollEvent,
+  SharedString, Styled, TextAlign, Window, canvas, div, fill, outline, point, prelude::*,
+  px, relative, size,
 };
 
 use crate::{
@@ -24,8 +24,8 @@ const TOP_GUTTER: f32 = 6.;
 const LABEL_SIZE: f32 = 11.;
 /// Pixels for one line of the wheel.
 const WHEEL_LINE: f32 = 20.;
-/// Pixels that make a period about 2.7 times as long or as short.
-const WHEEL_ZOOM: f32 = 250.;
+/// Lines in one notch of a mouse wheel on most systems.
+const NOTCH_LINES: f32 = 3.;
 /// Opacity of the area under a line, as the existing chart effectively has.
 const AREA_OPACITY: f32 = 0.18;
 const BAND_OPACITY: f32 = 0.22;
@@ -117,15 +117,23 @@ pub enum ChartEvent {
   /// Moved with the button held.
   Drag(usize),
   Release,
-  /// The wheel, see [`Wheel`]. `at` is the share of the width where
-  /// the pointer is, and `factor` how many times as long the period becomes.
+  /// The wheel, see [`Wheel`]. `at` is the share of the width where the pointer is.
+  /// Away from the user is positive.
   Zoom {
     at: f32,
-    factor: f32,
+    notches: f32,
   },
-  /// The wheel with Shift or sideways, as a share of the width. Later times are
-  /// positive.
-  Pan(f32),
+  /// The wheel with Shift or sideways. Later times are positive.
+  Pan(Turned),
+}
+
+/// How far the wheel was turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Turned {
+  /// Notches of a mouse wheel.
+  Notches(f32),
+  /// The way of the fingers on a touchpad, as a share of the width.
+  Share(f32),
 }
 
 /// What a chart does with the wheel. What it does not take scrolls the page.
@@ -594,14 +602,18 @@ fn listen_to_wheel(
     // Some systems turn the wheel sideways while Shift is held.
     let is_sideways = delta.x.abs() > delta.y.abs();
     let turned = if is_sideways { delta.x } else { delta.y };
+    let notches = turned / px(WHEEL_LINE * NOTCH_LINES);
     let is_free = wheel == Wheel::Always;
     let action = if event.modifiers.shift || is_free && is_sideways {
-      ChartEvent::Pan(-(turned / plot.size.width))
+      ChartEvent::Pan(match event.delta {
+        ScrollDelta::Lines(_) => Turned::Notches(-notches),
+        ScrollDelta::Pixels(_) => Turned::Share(-(turned / plot.size.width)),
+      })
     } else if event.modifiers.secondary(cx) || is_free {
       let at = (event.position.x - plot.left()) / plot.size.width;
       ChartEvent::Zoom {
         at: at.clamp(0., 1.),
-        factor: (-turned.as_f32() / WHEEL_ZOOM).exp(),
+        notches,
       }
     } else {
       return;

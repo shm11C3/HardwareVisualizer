@@ -1,5 +1,6 @@
 {
   "holdToMove": "Hold to keep moving",
+  "holdToZoom": "Hold to keep zooming",
   "enlargedHint": "The wheel zooms, and moves in time when turned sideways or with Shift. Drag across the chart to narrow the period.",
   "enlargeChart": "Enlarge {{chart}}"
 }

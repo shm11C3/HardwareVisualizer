@@ -25,7 +25,10 @@ use super::{
 use crate::{
   appearance::theme::{Palette, color, metric},
   backend::Backend,
-  insights::history::{Band, History, Period, Range, Selection},
+  insights::{
+    history::{Band, History, Period, Range, Selection},
+    steps,
+  },
   monitoring::live::{Inventory, Live, Loadable},
   notices::history_problem,
   saved::{
@@ -37,7 +40,7 @@ use crate::{
     i18n::{Text, language, message, t},
   },
   ui::{
-    chart::{Axis, ChartEvent, Wheel},
+    chart::{Axis, ChartEvent, Turned, Wheel},
     icon::Icon,
     layout::content_width,
     parts::{load_failure, note, numeric, opener, placeholder, segmented, skeleton},
@@ -53,12 +56,9 @@ const DAYS_FROM: usize = 7;
 /// Stepping quickly through periods reads only the one the user stops at.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
-/// A button that is held this long moves on until it is released.
-const HOLD: Duration = Duration::from_millis(300);
-/// The pause between two moves, as in 1.x.
-const GLIDE: Duration = Duration::from_millis(100);
-/// How much of the period one of them passes.
-const GLIDE_SHARE: f64 = 0.05;
+/// Small steps with shorter pauses than this are one way to go back, and the apps are
+/// read only after them.
+const REST: Duration = Duration::from_millis(500);
 /// Of the one chart in a dialog. The chart behind it reports the pointer as well.
 const IN_DIALOG: &str = "in-dialog";
 
@@ -69,6 +69,15 @@ struct Drag {
   /// the buckets to other positions.
   from: i64,
   to: i64,
+}
+
+/// What a button does to the period, again and again while it is held.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+  Older,
+  Newer,
+  /// To this many times the length, around the middle.
+  Zoom(f64),
 }
 
 /// What the user chose to see.
@@ -106,7 +115,11 @@ pub struct HistoryView {
   /// The GPU the charts describe.
   shown_gpu: Option<String>,
   apps: Entity<AppsView>,
-  /// Moves while a button for older or newer times is held down.
+  /// Small steps follow each other, and the charts are read after each of them.
+  is_passing: bool,
+  /// Ends them.
+  rest: Option<Task<()>>,
+  /// Takes one step after the other while a button is held down.
   hold: Option<Task<()>>,
   /// The last press of such a button moved already, so its release is not a click,
   /// even when the pointer left the button in between.
@@ -162,6 +175,8 @@ impl HistoryView {
       gpu: choice.gpu,
       shown_gpu: None,
       apps,
+      is_passing: false,
+      rest: None,
       hold: None,
       has_glided: false,
       is_visible: false,
@@ -180,6 +195,8 @@ impl HistoryView {
     } else {
       self.reading = None;
       self.hold = None;
+      self.rest = None;
+      self.is_passing = false;
       self.is_refreshing = false;
       self.apps.update(cx, |apps, _| apps.stop());
     }
@@ -190,7 +207,51 @@ impl HistoryView {
       return;
     }
     self.selection = selection;
+    self.is_passing = false;
+    self.rest = None;
     self.read(DEBOUNCE, cx);
+  }
+
+  /// Goes on by a small step, which shows at once. The way back leads to where the
+  /// first of them started.
+  fn pass_to(&mut self, selection: Selection, cx: &mut Context<Self>) {
+    if self.selection == selection {
+      return;
+    }
+    let was_passing = mem::replace(&mut self.is_passing, true);
+    if !was_passing {
+      self.leave_shown();
+    }
+    self.shown = Some(selection);
+    self.selection = selection;
+    // A read on the way goes on to the newest step by itself. Starting over at each
+    // step would show none of them while the wheel turns quickly.
+    if !(was_passing && self.is_refreshing) {
+      self.read(Duration::ZERO, cx);
+    }
+    self.rest = Some(cx.spawn(async move |this, cx| {
+      cx.background_executor().timer(REST).await;
+      let _ = this.update(cx, |this, cx| {
+        if this.hold.is_none() {
+          this.end_passing(cx);
+        }
+      });
+    }));
+    cx.notify();
+  }
+
+  /// Reads what was left out on the way.
+  fn end_passing(&mut self, cx: &mut Context<Self>) {
+    if !mem::take(&mut self.is_passing) {
+      return;
+    }
+    match self.selection {
+      Selection::Latest(_) => self.read(Duration::ZERO, cx),
+      Selection::Fixed { .. } => {
+        let range = self.selection.resolve(crate::clock::now());
+        self.apps.update(cx, |apps, cx| apps.read(range, true, cx));
+      }
+    }
   }
 
   /// After the dialog with one chart closed.
@@ -201,47 +262,44 @@ impl HistoryView {
     cx.notify();
   }
 
-  /// Starts to move while a button is held. The next move waits for the charts, so
+  /// Starts to go on while a button is held. The next step waits for the charts, so
   /// a long period moves more slowly instead of not being drawn at all.
-  fn hold(&mut self, share: f64, cx: &mut Context<Self>) {
+  fn hold(&mut self, step: Step, cx: &mut Context<Self>) {
     self.has_glided = false;
     self.hold = Some(cx.spawn(async move |this, cx| {
-      cx.background_executor().timer(HOLD).await;
-      while this.update(cx, |this, cx| this.glide(share, cx)).is_ok() {
-        cx.background_executor().timer(GLIDE).await;
+      cx.background_executor().timer(steps::HOLD).await;
+      while this.update(cx, |this, cx| this.glide(step, cx)).is_ok() {
+        cx.background_executor().timer(steps::PAUSE).await;
       }
     }));
   }
 
-  fn glide(&mut self, share: f64, cx: &mut Context<Self>) {
+  fn glide(&mut self, step: Step, cx: &mut Context<Self>) {
     if self.hold.is_none() || self.is_refreshing {
       return;
     }
-    let selection = self
-      .selection
-      .glided(crate::clock::now(), share, self.period);
-    if selection == self.selection {
-      return;
-    }
-    // The way back leads to where the button was pressed, not to every step.
-    if !mem::replace(&mut self.has_glided, true) {
-      self.earlier.extend(self.shown);
-    }
-    self.shown = Some(selection);
-    self.selection = selection;
+    self.has_glided = true;
     self.hover = None;
-    self.read(Duration::ZERO, cx);
+    self.pass_to(self.after(step), cx);
   }
 
-  /// Whether a held button is moving the period.
-  fn is_gliding(&self) -> bool {
-    self.hold.is_some() && self.has_glided
+  fn after(&self, step: Step) -> Selection {
+    let now = crate::clock::now();
+    match step {
+      Step::Older => self.selection.stepped(now, false, self.period),
+      Step::Newer => self.selection.stepped(now, true, self.period),
+      Step::Zoom(factor) => {
+        let range = self.selection.resolve(now);
+        let middle = range.start + (range.end - range.start) / 2;
+        let middle = middle.timestamp_millis();
+        self.selection.scaled(now, middle, factor)
+      }
+    }
   }
 
   fn release(&mut self, cx: &mut Context<Self>) {
     if self.hold.take().is_some() && self.has_glided {
-      // The apps were left out on the way.
-      self.read(Duration::ZERO, cx);
+      self.end_passing(cx);
     }
   }
 
@@ -272,8 +330,8 @@ impl HistoryView {
       return;
     }
     self.is_refreshing = true;
-    let selection = self.selection;
-    let is_passing = self.is_gliding();
+    let mut selection = self.selection;
+    let is_passing = self.is_passing;
     // Until the user picks one here, show the GPU the live screen shows.
     let preferred = self.gpu.clone().or_else(|| {
       let live = self.live.read(cx);
@@ -313,9 +371,18 @@ impl HistoryView {
             }
             Err(error) => tracing::warn!(%error, "recorded GPU names read failed"),
           }
-          this.remember(selection);
+          if !is_passing {
+            this.remember(selection);
+          }
           this.apply(result, cx);
+          let is_behind = is_passing && this.selection != selection;
+          this.is_refreshing = is_behind;
+          is_behind.then_some(this.selection)
         });
+        if let Ok(Some(newest)) = applied {
+          selection = newest;
+          continue;
+        }
         let Selection::Latest(period) = selection else {
           break;
         };
@@ -331,10 +398,15 @@ impl HistoryView {
   /// Only a period that was on screen is worth going back to.
   fn remember(&mut self, selection: Selection) {
     if self.shown != Some(selection) {
-      self.earlier.extend(self.shown.replace(selection));
-      let surplus = self.earlier.len().saturating_sub(EARLIER);
-      self.earlier.drain(..surplus);
+      self.leave_shown();
+      self.shown = Some(selection);
     }
+  }
+
+  fn leave_shown(&mut self) {
+    self.earlier.extend(self.shown);
+    let surplus = self.earlier.len().saturating_sub(EARLIER);
+    self.earlier.drain(..surplus);
   }
 
   fn apply(&mut self, result: Result<History, String>, cx: &mut Context<Self>) {
@@ -387,16 +459,20 @@ impl HistoryView {
         drag.to = range.bucket_start(index);
         self.hover = Some(range.share_of(index));
       }
-      ChartEvent::Zoom { at, factor } => {
+      ChartEvent::Zoom { at, notches } => {
+        let factor = steps::factor(steps::NOTCH_ZOOM, notches.into());
         // The chart still shows the period from before the wheel was turned.
         let anchor = range.time_at(at);
-        let zoomed = self
-          .selection
-          .scaled(crate::clock::now(), anchor, factor.into());
-        self.select(zoomed, cx);
+        let zoomed = self.selection.scaled(crate::clock::now(), anchor, factor);
+        self.pass_to(zoomed, cx);
       }
-      ChartEvent::Pan(share) => {
-        self.select(self.selection.moved(crate::clock::now(), share.into()), cx);
+      ChartEvent::Pan(turned) => {
+        let share = match turned {
+          Turned::Notches(notches) => f64::from(notches) * steps::NOTCH_MOVE,
+          Turned::Share(share) => f64::from(share) * steps::TOUCHPAD_MOVE,
+        };
+        let moved = self.selection.moved(crate::clock::now(), share);
+        self.pass_to(moved, cx);
       }
       ChartEvent::Release => {
         let Some(drag) = self.drag.take() else {
@@ -412,39 +488,36 @@ impl HistoryView {
     cx.notify();
   }
 
-  /// Moves by half a period when it is pressed, and on and on while it is held.
-  fn mover(
+  /// Takes a small step when it is pressed, and one after the other while it is held.
+  fn stepper(
     &self,
     id: &'static str,
-    name: Text,
-    is_disabled: bool,
-    share: f64,
+    label: SharedString,
+    (name, hint): (Text, Text),
+    step: Step,
     cx: &mut Context<Self>,
-  ) -> impl IntoElement {
+  ) -> impl IntoElement + use<> {
+    let is_latest = matches!(self.selection, Selection::Latest(_));
+    let is_disabled = is_latest && matches!(step, Step::Newer);
     let button = Button::new(id)
       .outline()
       .small()
       .disabled(is_disabled)
-      .label(t(cx, name))
-      .tooltip(t(cx, Text::HoldToMove))
+      .label(label)
+      .accessibility_label(t(cx, name))
+      .tooltip(t(cx, hint))
       .on_click(cx.listener(move |this, event, _, cx| {
         if this.has_glided && matches!(event, ClickEvent::Mouse(_)) {
           return;
         }
-        let now = crate::clock::now();
-        let selection = if share < 0. {
-          this.selection.older(now)
-        } else {
-          this.selection.newer(now, this.period)
-        };
-        this.select(selection, cx);
+        this.pass_to(this.after(step), cx);
       }));
     div()
       .id(SharedString::from(format!("hold-{id}")))
       .debug_selector(|| id.to_owned())
       .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
         if event.button == MouseButton::Left && !is_disabled {
-          this.hold(share, cx);
+          this.hold(step, cx);
         }
       }))
       .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.release(cx)))
@@ -454,30 +527,6 @@ impl HistoryView {
         }
       }))
       .child(button)
-  }
-
-  /// Zooms around the middle of the period.
-  fn zoom(
-    &self,
-    id: &'static str,
-    label: &'static str,
-    name: Text,
-    factor: f64,
-    cx: &mut Context<Self>,
-  ) -> Button {
-    Button::new(id)
-      .outline()
-      .small()
-      .label(label)
-      .accessibility_label(t(cx, name))
-      .tooltip(t(cx, name))
-      .on_click(cx.listener(move |this, _, _, cx| {
-        let now = crate::clock::now();
-        let range = this.selection.resolve(now);
-        let middle = range.start + (range.end - range.start) / 2;
-        let middle = middle.timestamp_millis();
-        this.select(this.selection.scaled(now, middle, factor), cx);
-      }))
   }
 
   /// What goes over the charts. A dialog shows the period without fields, because
@@ -506,6 +555,25 @@ impl HistoryView {
         }),
       )
     });
+    let [move_hint, zoom_hint] = [Text::HoldToMove, Text::HoldToZoom];
+    let [older, newer] = [Text::Older, Text::Newer].map(|name| t(cx, name).into());
+    let steppers = [
+      ("older", older, (Text::Older, move_hint), Step::Older),
+      ("newer", newer, (Text::Newer, move_hint), Step::Newer),
+      (
+        "zoom-out",
+        "−".into(),
+        (Text::ZoomOut, zoom_hint),
+        Step::Zoom(steps::factor(steps::ZOOM, -1.)),
+      ),
+      (
+        "zoom-in",
+        "+".into(),
+        (Text::ZoomIn, zoom_hint),
+        Step::Zoom(steps::factor(steps::ZOOM, 1.)),
+      ),
+    ]
+    .map(|(id, label, texts, step)| self.stepper(id, label, texts, step, cx));
     div()
       .flex()
       .flex_wrap()
@@ -517,10 +585,7 @@ impl HistoryView {
         div()
           .flex()
           .gap_1()
-          .child(self.mover("older", Text::Older, false, -GLIDE_SHARE, cx))
-          .child(self.mover("newer", Text::Newer, is_latest, GLIDE_SHARE, cx))
-          .child(self.zoom("zoom-out", "−", Text::ZoomOut, 2., cx))
-          .child(self.zoom("zoom-in", "+", Text::ZoomIn, 0.5, cx))
+          .children(steppers)
           .child(
             Button::new("back")
               .outline()
@@ -668,8 +733,8 @@ impl HistoryView {
 
   /// Around charts, which are dimmed while newer ones are read.
   fn grid(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-    // Every step of a glide reads, and dimming each of them would flicker.
-    let is_moving = self.drag.is_some() || self.is_gliding();
+    // Every small step reads, and dimming each of them would flicker.
+    let is_moving = self.drag.is_some() || self.is_passing;
     let opacity = if self.is_refreshing && !is_moving {
       0.75
     } else {
