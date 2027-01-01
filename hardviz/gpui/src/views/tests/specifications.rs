@@ -67,28 +67,40 @@ const IDENTIFIERS: [&str; 8] = [
   "IPv6 Gateway: 2001:db8::1",
 ];
 
-fn copied(app: &mut Interface) -> String {
-  app.activate("Button", "Copy specs");
+/// What the clipboard has, once the button no longer says so.
+fn clipboard(app: &mut Interface) -> String {
   let item = app.window.read_from_clipboard();
   let text = item.and_then(|item| item.text());
+  app.get("Button", "Copied");
   app.window.executor().advance_clock(Duration::from_secs(3));
   app.settle();
   text.unwrap()
+}
+
+fn copied(app: &mut Interface) -> String {
+  app.activate("Button", "Copy specs");
+  clipboard(app)
 }
 
 #[gpui::test]
 fn identifiers_are_copied_only_when_asked_for(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-2");
-  let text = copied(&mut app);
-  for identifier in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
-    assert!(!text.contains(identifier), "{identifier}");
-  }
-  app.activate("CheckBox", "Include serial number and addresses");
-  let text = copied(&mut app);
+  let has_none = |text: String| {
+    for identifier in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
+      assert!(!text.contains(identifier), "{identifier}");
+    }
+  };
+  has_none(copied(&mut app));
+  app.activate("Button", "Copy options");
+  app.get("MenuItem", "Copy with serial number and addresses");
+  app.press("down enter");
+  let text = clipboard(&mut app);
   for line in IDENTIFIERS {
     assert!(text.lines().any(|copied| copied == line), "{line}");
   }
+  // It was asked for one copy, not for the next ones.
+  has_none(copied(&mut app));
 }
 
 #[gpui::test]

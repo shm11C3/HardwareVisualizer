@@ -142,6 +142,9 @@ fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
   app.resize(size(px(1_400.), px(2_000.)));
   app.press("secondary-2");
   check(&mut app, "System Specifications");
+  app.activate("Button", "Copy options");
+  check(&mut app, "Copy options");
+  app.press("escape");
   app.press("secondary-1");
   for tab in ["Apps", "Graphs", "Monitor", "Panels"] {
     app.activate("Tab", tab);

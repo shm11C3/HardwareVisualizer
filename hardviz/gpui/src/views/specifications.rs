@@ -2,13 +2,12 @@
 
 use chrono::{DateTime, Local};
 use gpui::{
-  AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, FontWeight, Hsla,
-  IntoElement, ParentElement, Render, Role, SharedString, Styled, Task, Window, div,
-  prelude::*, px, relative,
+  Anchor, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, FontWeight,
+  Hsla, IntoElement, ParentElement, Render, Role, SharedString, Styled, Task, Window,
+  div, prelude::*, px, relative,
 };
 use gpui_component::{
-  Disableable, button::Button, checkbox::Checkbox, scroll::ScrollableElement,
-  tooltip::Tooltip,
+  Disableable, button::Button, scroll::ScrollableElement, tooltip::Tooltip,
 };
 use hardviz_core::{
   models::hardware::{
@@ -40,8 +39,8 @@ use crate::{
     label::{heading_label, label, named},
     layout::{columns, content_width},
     parts::{
-      announced_note, failure_note, load_failure, note, numeric, pill, screen_title,
-      skeleton,
+      announced_note, choice_menu, failure_note, load_failure, note, numeric, pill,
+      screen_title, skeleton,
     },
   },
 };
@@ -61,9 +60,6 @@ pub struct Specifications {
   copied: Option<Task<()>>,
   /// How many times in a row.
   failed_copies: usize,
-  /// Whether a copy has the serial number and the addresses. Asked for each time
-  /// the app runs.
-  with_identifiers: bool,
   /// The compatibility report, which takes the place of the screen.
   report: Option<Entity<ReportPage>>,
 }
@@ -107,7 +103,6 @@ impl Specifications {
       usage_sources: live.read(cx).usage_sources(),
       copied: None,
       failed_copies: 0,
-      with_identifiers: false,
       report: None,
     }
   }
@@ -129,11 +124,11 @@ impl Specifications {
     self.report = None;
   }
 
-  fn copy(&mut self, cx: &mut Context<Self>) {
+  fn copy(&mut self, with_identifiers: bool, cx: &mut Context<Self>) {
     let copied = Capability::HardwareReportExported;
     Backend::get(cx).record(ProductEvent::Capability(copied));
     let inventory = self.inventory.read(cx);
-    let text = report(inventory, &self.usage_sources, self.with_identifiers, cx);
+    let text = report(inventory, &self.usage_sources, with_identifiers, cx);
     if write_to_clipboard(text, cx) {
       self.failed_copies = 0;
     } else {
@@ -1041,6 +1036,7 @@ impl Render for Specifications {
     let copied = self.copied.is_some();
     let copy = Button::new("copy")
       .outline()
+      .rounded_r(px(0.))
       .icon(gpui_component::Icon::default().path(if copied {
         Icon::Check.path()
       } else {
@@ -1054,20 +1050,26 @@ impl Render for Specifications {
           Text::CopySpecs
         },
       ))
-      .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
+      .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx)));
 
     let report = Button::new("compatibility-report")
       .outline()
       .label(t(cx, Text::CompatibilityReport))
       .on_click(cx.listener(|this, _, _, cx| this.show_report(cx)));
 
-    let with_identifiers = Checkbox::new("copy-identifiers")
-      .label(t(cx, Text::CopyIdentifiers))
-      .checked(self.with_identifiers)
-      .on_change(cx.listener(|this, checked: &bool, _, cx| {
-        this.with_identifiers = *checked;
-        cx.notify();
-      }));
+    // Joined to the button, so that it is seen to be about the copy.
+    let options = Button::new("copy-options")
+      .outline()
+      .accessibility_label(t(cx, Text::CopyOptions))
+      .rounded_l(px(0.))
+      .border_l_0();
+    let this = cx.entity();
+    let options = choice_menu(
+      options,
+      Anchor::TopRight,
+      vec![(t(cx, Text::CopyWithIdentifiers).into(), false)],
+      move |_, _, cx| this.update(cx, |this, cx| this.copy(true, cx)),
+    );
 
     let inventory = self.inventory.read(cx);
     let failed = Text::InventoryFailed;
@@ -1170,8 +1172,7 @@ impl Render for Specifications {
               .items_center()
               .justify_end()
               .gap_4()
-              .child(with_identifiers)
-              .child(copy)
+              .child(div().flex().child(copy).child(options))
               .child(report),
           ),
       )
