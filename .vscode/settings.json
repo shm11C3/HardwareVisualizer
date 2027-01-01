@@ -11,24 +11,13 @@
   },
   "rust-analyzer.check.command": "clippy",
   "cSpell.words": [
-    "burnin",
     "clippy",
-    "consts",
     "cpus",
     "directx",
     "fullscreen",
-    "microsoftstore",
     "nvapi",
     "oklab",
-    "rspc",
-    "shadcn",
-    "specta",
-    "sysinfo",
-    "tauri",
-    "unlisten"
-  ],
-  "tailwindCSS.experimental.classRegex": [
-    "tv\\(([^)(]*(?:\\([^)(]*(?:\\([^)(]*(?:\\([^)(]*\\)[^)(]*)*\\)[^)(]*)*\\)[^)(]*)*)\\)"
+    "sysinfo"
   ],
   "terminal.integrated.env.linux": {
     "GTK_PATH": "",

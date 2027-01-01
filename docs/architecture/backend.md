@@ -37,7 +37,7 @@ Use this document together with:
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
 - [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
 - [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
-- [`hardviz/app/README.md`](../../hardviz/app/README.md)
+- [`hardviz/app/README.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/hardviz/app/README.md)
 - [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
 
 ## High-Level Flow
@@ -218,7 +218,7 @@ Responsibilities:
 - keep Tauri-specific DTO conversion out of Core;
 - handle UI-owned settings and presentation behavior.
 - contain a mix of thin Core wrappers and App-owned services. See
-  [`hardviz/app/README.md`](../../hardviz/app/README.md) for App crate details.
+  [`hardviz/app/README.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/hardviz/app/README.md) for App crate details.
 
 ### App Adapters (`hardviz/app/src/adapters/`)
 

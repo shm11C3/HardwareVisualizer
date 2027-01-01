@@ -50,11 +50,10 @@ documentation.
 - [Relicense to GPL-3.0-or-later decision](adr/0020-relicense-to-gpl-3.0-or-later.md)
 - [Sensor hardware specs (clean-room)](specs/sensors/README.md), including
   specification revisions and model-specific enablement limits.
-- [Frontend architecture](../hardviz/frontend/README.md)
+- [GPUI app guide](../hardviz/gpui/README.md)
 - [Frontend layer boundaries decision](adr/0027-frontend-layer-boundaries-and-state-ownership.md)
 - [Frontend architecture Design Doc](design/frontend-architecture.md)
 - [Core crate guide](../hardviz/core/README.md)
-- [Tauri app crate guide](../hardviz/app/README.md)
 - [Add a new language](development/add-language.md)
 - [E2E capture harness](development/e2e-captures.md)
 - [Linux hardware captures](development/linux-hardware-captures.md)
@@ -63,7 +62,6 @@ documentation.
 - [CI fast feedback](design/ci-fast-feedback.md)
 - [Rust build cache (local and CI)](development/local-build-cache.md)
 - [Mutation testing](development/mutation-testing.md)
-- [macOS native window opacity evidence](agents/lessons/macos-native-window-opacity.md)
 - [CI telemetry](development/ci-telemetry.md)
 - [Download verification](download-verification.md)
 - [Release vulnerability response](security/release-vulnerability-response.md)

@@ -5,8 +5,8 @@ These instructions add to the repository root `AGENTS.md` for work under
 
 ## Ownership
 
-- `hardviz-core` owns Tauri-independent collection, realtime history, the
-  EventBus, platform traits and factory, OS/vendor providers, raw models, and
+- `hardviz-core` owns collection, realtime history, the EventBus,
+  platform traits and factory, OS/vendor providers, raw models, and
   Core-consumed settings. Core persistence lives in the
   [`hardviz-persistence`](persistence/README.md) feature crate, and External
   Component Setup execution in
@@ -20,8 +20,7 @@ These instructions add to the repository root `AGENTS.md` for work under
   criterion (different dependencies, privilege or process) and an update to
   the README. The App imports each crate directly; do not re-export one crate
   through another.
-- Core publishes raw facts; `hardviz/app` adapters own presentation conversion and
-  Tauri delivery.
+- Core publishes raw facts; `hardviz/gpui` owns presentation conversion.
 - Shared hardware access belongs behind `hardviz/core/src/platform/**`. Low-level OS or
   vendor access belongs under `hardviz/core/src/providers/**`.
 - `hardviz/core/src/utils/**` holds domain-neutral helpers only; its
@@ -39,8 +38,8 @@ shared rule: [`rust.md`](../../.agents/rules/rust.md),
 
 - Preserve partial results and explicit availability. A missing vendor metric is
   usually `None`/empty plus availability context, not an aggregate error.
-- Keep raw units and hardware facts in Core. Presentation units and wire policy
-  belong at the App boundary.
+- Keep raw units and hardware facts in Core. Presentation units belong
+  to the App.
 - Treat temporary enumeration failure as uncertainty. Do not deactivate or
   delete persisted subjects without positive evidence.
 - Keep continuous collection independent from slow persistence consumers; use

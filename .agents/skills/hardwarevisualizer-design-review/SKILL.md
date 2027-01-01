@@ -52,9 +52,9 @@ Identify who owns each part:
 - lifecycle and background work;
 - persisted value and migration.
 
-Reject designs that move Tauri into Core, OS access into commands/frontend,
-Application Preferences into frontend Tauri Store, or a second refresh state
-for a fact an existing collector already samples, for convenience. See
+Reject designs that move GPUI into Core, OS access into screens, Application
+Preferences into `store.json`, or a second refresh state for a fact an existing
+collector already samples, for convenience. See
 [Design Rule 8](../../../docs/architecture/backend.md#design-rules).
 
 ### 3. Check Semantics
@@ -97,10 +97,10 @@ telemetry or portable identity without an explicit product decision.
 Choose evidence that proves the actual claim:
 
 - focused unit/integration contract;
-- runtime log or SQLite state;
-- web/mock UI behavior;
-- native Tauri integration;
-- rendered screenshot at relevant viewports;
+- runtime log or database state;
+- a screen test on generated data;
+- behavior of the started app on the operating system;
+- rendered screenshot at relevant window sizes;
 - measured performance/CI timing;
 - release artifact/signature inspection.
 
