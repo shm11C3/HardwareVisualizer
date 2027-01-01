@@ -189,8 +189,19 @@ fn a_custom_period_is_saved_only_when_it_is_entered_whole(cx: &mut TestAppContex
 #[gpui::test]
 fn another_language_is_used_at_once(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
+  // As after the first start: the language of the system, which is English in tests.
+  app
+    .window
+    .update(|_, cx| Settings::update(cx, |values| values.language = None));
   app.press("secondary-,");
-  app.activate("Tab", "日本語");
+  app.activate("Button", "Language: English");
+  assert_eq!(app.names("MenuItem"), ["English", "日本語", "Русский"]);
+  assert!(app.get("MenuItem", "English").is("toggled"));
+  assert_eq!(app.settings(|s| s.values().language), None);
+  // The first press of the arrow key goes to the first item.
+  app.press("down down enter");
+  assert_eq!(app.settings(|s| s.values().language), Some(Language::Ja));
+  app.get("Button", "言語: 日本語");
   assert_eq!(app.find("Tab", "Settings"), None);
   let name = Text::Settings.in_language(Language::Ja);
   assert!(app.get("Tab", name).is("selected"));
