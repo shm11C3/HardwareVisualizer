@@ -7,7 +7,7 @@ trigger: explaining why a live or historical sensor lane has no values
 failure_signature: a recorded period with no values was presented as proof that the current hardware does not support the sensor
 root_cause: historical value presence and hardware support were collapsed into one frontend capability flag
 guardrail: carry hardware support as an explicit Core-owned fact and combine it with period-specific recording presence only at presentation time
-canonical_refs: docs/design-principles.md, hardviz/core/src/models/metrics.rs, hardviz/frontend/src/features/hardware/insights/cooling/model/sensorNotice.ts
+canonical_refs: docs/design-principles.md, hardviz/core/src/models/metrics.rs, hardviz/gpui/src/views/insights/cooling/timeline.rs
 verification: test unsupported, supported-but-not-collected, unknown-support, present, and wholly unrecorded states independently
 evidence: maintainer correction on 2026-09-04; src/features/hardware/insights/cooling/model/thermalTimeline.ts; src/features/hardware/insights/cooling/model/fanTimeline.ts
 revalidate_when: the archive persists sensor support transitions alongside readings
@@ -29,4 +29,4 @@ Keep these facts separate:
   supported path with no values, and avoid guessing when support is unknown.
 
 Do not derive hardware support from an empty series, elapsed time, platform
-name, or frontend inspection of sensor labels.
+name, or the labels of the sensors in the interface.

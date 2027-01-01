@@ -1,21 +1,20 @@
 ---
-scope: "hardviz/core/**/*.rs,hardviz/app/**/*.rs,hardviz/gpui/**/*.rs,hardviz/mcp/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/app/Cargo.toml,hardviz/gpui/Cargo.toml,hardviz/mcp/Cargo.toml"
+scope: "hardviz/core/**/*.rs,hardviz/gpui/**/*.rs,hardviz/mcp/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/gpui/Cargo.toml,hardviz/mcp/Cargo.toml"
 ---
 
 # Rust coding instructions (HardwareVisualizer)
 
 These instructions apply to Rust code in the App and Core crates of the
-workspace: the Tauri-aware `hardviz/app/`, the Tauri-independent base crate
-`hardviz-core` at `hardviz/core/`, and the Tauri-independent feature crates
-in its subdirectories (`hardviz/core/<name>/`). They also apply to the GPUI
-interface at `hardviz/gpui/`.
+workspace: the app with its GPUI interface at `hardviz/gpui/`, the base crate
+`hardviz-core` at `hardviz/core/`, and the feature crates in its subdirectories
+(`hardviz/core/<name>/`).
 
 ## Logging macros
 
 The logging macros (`log_debug!`, `log_info!`, `log_warn!`, `log_error!`,
 `log_internal!`) live in `hardviz/core/src/utils/logger.rs`. `hardviz-core`
-and `hardviz/app` (through a re-export in `hardviz/app/src/lib.rs`) import them
-with `use crate::log_warn;`; a feature crate imports them from `hardviz_core`
+imports them with `use crate::log_warn;`; a feature crate imports them from
+`hardviz_core`
 (`use hardviz_core::{log_info, log_warn};`). The macros expand to `tracing::`
 paths, so the calling crate also needs a `tracing` dependency. Prefer the
 level-named macros over calling `log_internal!` directly.
@@ -40,11 +39,9 @@ log_warn!("something happened", "my_function", None::<&str>);
 Crate ownership and dependency direction are owned by
 `docs/architecture/backend.md`,
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md),
-and the scoped `hardviz/core/AGENTS.md` and `hardviz/app/AGENTS.md`. For
-hardware access, the direction is **Commands → Services →
-`hardviz_core::platform` → `hardviz_core::providers` / OS APIs**. App wire
-DTOs and their `From<core::...>` conversions are generated from the allowlist
-or implemented at the boundary; follow ADR 0009.
+and the scoped `hardviz/core/AGENTS.md`. For hardware access, the direction is
+**`hardviz/gpui/src/backend/` → `hardviz_core::platform` →
+`hardviz_core::providers` / OS APIs**.
 
 ## Platform-conditional code
 
@@ -58,7 +55,7 @@ or implemented at the boundary; follow ADR 0009.
   `cargo nextest run -p hardviz-persistence` /
   `cargo nextest run -p hardviz-component-setup` /
   `cargo nextest run -p hardviz-product-analytics` /
-  `cargo nextest run -p hardware_visualizer` for one crate. Install it once with
+  `cargo nextest run -p hardviz-gpui` for one crate. Install it once with
   `cargo install cargo-nextest --locked`. Plain `cargo test` runs the tests of
   each binary inside one shared process, so it does not give the per-test
   process isolation CI relies on; use nextest for results that match CI.
@@ -68,8 +65,8 @@ or implemented at the boundary; follow ADR 0009.
   `No space left on device` as a build-artifact/environment diagnosis before
   treating it as a code failure.
 - Prefer inline `#[cfg(test)] mod tests { ... }` for pure module-local helpers.
-  Shared App test setup may remain under `hardviz/app/src/_tests/`; integration
-  tests should cover cross-module contracts rather than duplicating unit tests.
+  Integration tests should cover cross-module contracts rather than duplicating
+  unit tests.
 - Prefer testing pure functions. Extract platform-dependent logic into pure helpers where practical.
 - A Linux provider that reads `/sys`, `/proc` or `/dev`, or runs a command
   (`ip`, `lspci`, `dmidecode`, ...), takes the root path or a command runner

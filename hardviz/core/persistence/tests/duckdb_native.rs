@@ -11,12 +11,10 @@
 // that rely on one database path per binary remain separate targets.
 mod native_support;
 
-// This App-owned wrapper retains its unit tests in one Core target. The
-// other DuckDB targets import the definitions-only sibling through
-// `native_support`, so the 29 migration tests are not compiled once per
-// integration binary.
-#[path = "../../../app/src/database/migration.rs"]
-mod app_migrations;
+// The unit tests of the SQLite migrations run in this target only. The other
+// DuckDB targets import `definitions.rs` alone through `native_support`, so
+// the 29 migration tests are not compiled once per integration binary.
+mod sqlite_migrations;
 
 #[path = "duckdb/native.rs"]
 mod native;

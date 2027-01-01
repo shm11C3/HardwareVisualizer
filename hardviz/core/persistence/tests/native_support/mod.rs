@@ -27,7 +27,7 @@ use sqlx::sqlite::{
 };
 use tempfile::TempDir;
 
-#[path = "../../../../app/src/database/migration_definitions.rs"]
+#[path = "../sqlite_migrations/definitions.rs"]
 pub mod app_migrations;
 
 /// A SQLite source, the candidate copied from it, and the finalized native

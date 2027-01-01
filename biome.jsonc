@@ -1,7 +1,5 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  // Frontend layer boundaries live in their own file; see its header.
-  "extends": ["./.config/biome/frontend-boundaries.jsonc"],
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "vcs": {
     "enabled": true,
@@ -17,7 +15,6 @@
         "useLiteralKeys": "off"
       },
       "correctness": {
-        "noNestedComponentDefinitions": "error",
         "noUndeclaredDependencies": "error"
       },
       "performance": {
@@ -28,9 +25,6 @@
         "noConstantBinaryExpressions": "error",
         "noEmptySource": "error",
         "noImportCycles": "error",
-        "noPlaywrightForceOption": "error",
-        "noPlaywrightNetworkidle": "error",
-        "noPlaywrightPagePause": "error",
         "noSkippedTests": "error",
         "useExpect": "error"
       },
@@ -38,14 +32,8 @@
         // Only nursery rules that catch bugs; they may change in a patch release.
         "noFloatingPromises": "error",
         "noMisusedPromises": "error",
-        "noTailwindConflictingClasses": "error",
         "useAwaitThenable": "error",
-        "useExhaustiveSwitchCases": "error",
-        "useTailwindSortedClasses": {
-          "level": "error",
-          "fix": "safe",
-          "options": {}
-        }
+        "useExhaustiveSwitchCases": "error"
       },
       "style": {
         "noParameterAssign": "error",
@@ -62,106 +50,6 @@
       }
     }
   },
-  // Frontend file names match their export: components are PascalCase .tsx,
-  // every other module is camelCase .ts. components/ui is the shadcn
-  // generated kebab-case exception. A test mirrors its subject's name, so it
-  // may be either. A later matching override replaces this rule's options
-  // (not the boundary rules' options, which are a different rule). Keep the
-  // exemptions last.
-  "overrides": [
-    {
-      "includes": ["hardviz/frontend/src/**/*.tsx"],
-      "linter": {
-        "rules": {
-          "style": {
-            "useFilenamingConvention": {
-              "level": "error",
-              "options": {
-                "strictCase": false,
-                "requireAscii": true,
-                "filenameCases": ["PascalCase"]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["hardviz/frontend/src/**/*.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "useFilenamingConvention": {
-              "level": "error",
-              "options": {
-                "strictCase": false,
-                "requireAscii": true,
-                "filenameCases": ["camelCase"]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["hardviz/frontend/src/components/ui/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "useFilenamingConvention": {
-              "level": "error",
-              "options": {
-                "strictCase": false,
-                "requireAscii": true,
-                "filenameCases": ["kebab-case"]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "hardviz/frontend/src/**/*.test.ts",
-        "hardviz/frontend/src/**/*.test.tsx"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "useFilenamingConvention": {
-              "level": "error",
-              "options": {
-                "strictCase": false,
-                "requireAscii": true,
-                "filenameCases": ["camelCase", "PascalCase"]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "hardviz/frontend/src/main.tsx",
-        "hardviz/frontend/src/main.e2e.tsx",
-        "hardviz/frontend/src/**/*.d.ts",
-        "hardviz/frontend/src/rspc/**"
-      ],
-      "linter": {
-        "rules": { "style": { "useFilenamingConvention": "off" } }
-      }
-    },
-    {
-      // Biome (2.6.2+) fails to parse utilities it doesn't know that have a
-      // dashed name and an arbitrary value, such as tailwindcss-animate's
-      // `slide-out-to-top-[48%]`. Remove once this is fixed:
-      // https://github.com/biomejs/biome/issues/12882
-      "includes": ["hardviz/frontend/src/components/ui/dialog.tsx"],
-      "linter": {
-        "rules": { "nursery": { "useTailwindSortedClasses": "off" } }
-      }
-    }
-  ],
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2
@@ -170,7 +58,6 @@
     "includes": [
       "**",
       "!hardviz/gpui/assets",
-      "!**/src/rspc",
       "!.codex",
       "!.claude",
       // Markdown written for AI agents. Only documents people read are formatted;
@@ -187,13 +74,6 @@
       // as fixtures. It stays byte-for-byte as captured.
       "!hardviz/core/src/**/testdata"
     ]
-  },
-  // Lets the Tailwind rules read the theme, utilities, and variants.
-  "tailwind": { "stylesheet": "./hardviz/frontend/src/index.css" },
-  "css": {
-    "parser": {
-      "tailwindDirectives": true
-    }
   },
   // Off by default in Biome. Without it, a frontmatter `---` block is rewritten
   // as a heading.
