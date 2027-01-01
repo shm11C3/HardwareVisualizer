@@ -12,7 +12,7 @@ use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 13;
+pub const NATIVE_SCHEMA_VERSION: u32 = 14;
 
 /// The tables of the version 1 baseline, ordered so a table is created after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -96,7 +96,8 @@ const NATIVE_ONLY_TABLES: &[&str] = &[
   "process_executables",
   "detected_hardware",
   "analysis_runs",
-  "analysis_benchmark_results",
+  "analysis_run_conditions",
+  "analysis_run_results",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -186,6 +187,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 12,
     to: 13,
     sql: ANALYSIS_RUNS_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 13,
+    to: 14,
+    sql: RUN_OUTCOMES_SQL,
   },
 ];
 
@@ -402,6 +408,36 @@ CREATE TABLE analysis_benchmark_results (
   unit VARCHAR,
   higher_is_better BOOLEAN NOT NULL,
   source VARCHAR NOT NULL
+);
+";
+
+/// Version 14 (#3218, #3221): one form of outcome for every Analysis Goal.
+///
+/// It replaces the scores of version 13, which could hold only a benchmark. They are
+/// dropped without a copy, because no build of the App ever saved one.
+///
+/// A condition that nobody stated has no row, and one that does not apply has a row
+/// without a value. A result without a unit has `NULL` there. `condition` and
+/// `source` are the keys in `crate::analysis_run`.
+const RUN_OUTCOMES_SQL: &str = "
+DROP TABLE analysis_benchmark_results;
+CREATE TABLE analysis_run_conditions (
+  run_id BIGINT NOT NULL,
+  condition VARCHAR NOT NULL,
+  applies BOOLEAN NOT NULL,
+  value VARCHAR,
+  source VARCHAR NOT NULL,
+  PRIMARY KEY (run_id, condition),
+  CHECK (applies = (value IS NOT NULL))
+);
+CREATE TABLE analysis_run_results (
+  run_id BIGINT NOT NULL,
+  name VARCHAR NOT NULL,
+  value DOUBLE NOT NULL,
+  unit VARCHAR,
+  higher_is_better BOOLEAN NOT NULL,
+  source VARCHAR NOT NULL,
+  PRIMARY KEY (run_id, name)
 );
 ";
 

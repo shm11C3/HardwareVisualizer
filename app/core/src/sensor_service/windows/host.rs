@@ -117,6 +117,9 @@ unsafe extern "system" fn control(
 
     SERVICE_CONTROL_POWEREVENT if should_invalidate_for_power_event(event_type) => {
       super::server::invalidate();
+      if event_type == PBT_APMSUSPEND {
+        super::capture::suspend();
+      }
     }
 
     _ => {}

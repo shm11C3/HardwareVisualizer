@@ -51,6 +51,35 @@ lto = false
 debug = false
 opt-level = "s"
 
+# The screen tests of hardviz-gpui lay out and paint the real window, and
+# unoptimized gpui code kept every core busy. With these crates at level 1 the
+# tests run in less than half the time. `package."*"` runs them faster still,
+# but every dependency then costs build time after each Cargo.lock change. See
+# docs/development/local-build-cache.md for the measurements.
+[profile.dev.package.gpui]
+opt-level = 1
+
+[profile.dev.package.gpui-base]
+opt-level = 1
+
+[profile.dev.package.gpui-component]
+opt-level = 1
+
+[profile.dev.package.gpui_refineable]
+opt-level = 1
+
+[profile.dev.package.http]
+opt-level = 1
+
+[profile.dev.package.read-fonts]
+opt-level = 1
+
+[profile.dev.package.serde_json]
+opt-level = 1
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 1
+
 [profile.release]
 opt-level = "s"
 debug = false

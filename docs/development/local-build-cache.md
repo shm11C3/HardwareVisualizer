@@ -70,6 +70,31 @@ profile for that command only:
 CARGO_PROFILE_DEV_DEBUG=true cargo test -p hardviz-core
 ```
 
+### The drawing crates are optimized in dev builds
+
+The screen tests of `hardviz-gpui` open the real main window and lay out and
+paint every frame. In a profile of three of them, unoptimized `gpui` code and
+the code it calls took most of the time. `Cargo.toml` therefore sets
+`opt-level = 1` for a few crates from that profile. Overflow checks and debug
+assertions stay on.
+
+Measured on 2027-01-01 in a Linux container with 4 cores, without sccache.
+"Clean build" is `cargo nextest run -p hardviz-gpui --no-run` into an empty
+`target/`, "App only" the same after a change in the app, and "Tests" the mean
+of two runs of the 519 tests:
+
+| Optimized crates           | Clean build | App only | Tests |
+| -------------------------- | ----------- | -------- | ----- |
+| none                       | 9 m 24 s    | 23 s     | 265 s |
+| the crates in `Cargo.toml` | 11 m 49 s   | 25 s     | 103 s |
+
+Without `gpui-base` and `gpui-component` the tests took 124 s. Optimizing every
+dependency (`package."*"`), measured on an older commit, brought the tests from
+about 200 s to 56 s but the clean build from 9 m 22 s to 14 m 14 s. A clean
+build is rare: CI repeats it only when `Cargo.lock`, the toolchain or a profile
+changes, and sccache covers rustc there on Linux and macOS but not in the
+Windows GPUI jobs.
+
 ## CI keeps the build dir under `target/`
 
 `.github/actions/setup-rust/action.yml` exports
