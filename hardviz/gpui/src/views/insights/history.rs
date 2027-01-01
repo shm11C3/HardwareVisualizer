@@ -196,7 +196,7 @@ impl HistoryView {
   pub fn forget_pointer(&mut self, cx: &mut Context<Self>) {
     self.hover = None;
     self.drag = None;
-    self.hold = None;
+    self.release(cx);
     cx.notify();
   }
 
@@ -590,21 +590,7 @@ impl HistoryView {
 
     let hint = message::drag_to_zoom(cx, zoom_key(cx));
     parts.push(note(hint, cx).flex_none().into_any_element());
-    if self.gpus.len() > 1 {
-      parts.push(self.gpu_choice(cx));
-    }
-    if self.are_gpus_unknown {
-      parts.push(
-        load_failure(
-          "retry-gpus",
-          Text::GpuNamesFailed,
-          cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
-          cx,
-        )
-        .flex_none()
-        .into_any_element(),
-      );
-    }
+    parts.extend(self.gpu_parts(cx));
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
     let pointer = self.pointer(history.range, hover, Wheel::WithKeys);
     let mut grid = self.grid("charts", cx);
@@ -646,6 +632,9 @@ impl HistoryView {
     };
     let hint = note(t(cx, Text::EnlargedHint), cx).flex_none();
     parts.push(hint.into_any_element());
+    if chart.starts_with("gpu") {
+      parts.extend(self.gpu_parts(cx));
+    }
     let metrics = self.metrics(history, cx);
     let Some(metric) = metrics.into_iter().find(|metric| metric.id == chart) else {
       // Not every reading was recorded in every period.
@@ -873,6 +862,27 @@ impl HistoryView {
       }
     }
     charts
+  }
+
+  /// Which GPU the charts describe, when there is a choice.
+  fn gpu_parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    let mut parts = Vec::new();
+    if self.gpus.len() > 1 {
+      parts.push(self.gpu_choice(cx));
+    }
+    if self.are_gpus_unknown {
+      parts.push(
+        load_failure(
+          "retry-gpus",
+          Text::GpuNamesFailed,
+          cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+          cx,
+        )
+        .flex_none()
+        .into_any_element(),
+      );
+    }
+    parts
   }
 
   fn gpu_choice(&self, cx: &mut Context<Self>) -> AnyElement {

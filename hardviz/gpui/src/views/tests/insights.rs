@@ -292,6 +292,8 @@ fn the_page_keeps_its_place_behind_an_enlarged_chart(cx: &mut TestAppContext) {
   // With the pointer, because the keyboard scrolls to what it reaches.
   app.hold("enlarge-gpu", Duration::ZERO, false);
   app.get("Dialog", "GPU Usage");
+  // Reached only inside the dialog, which keeps the focus.
+  app.activate("Tab", "Graphics");
   app.turn_wheel("gpu", -5.);
   app.press("escape");
   app.pause(Duration::from_secs(1));
@@ -305,13 +307,13 @@ fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.pause(Duration::from_secs(1));
   app.activate("Button", "Save as CSV");
-  app.activate("Button", "Processes…");
-  assert!(!app.get("Button", "Fans…").is_enabled());
+  app.activate("Button", "Processes");
+  assert!(!app.get("Button", "Fans").is_enabled());
   app
     .window
     .simulate_new_path_selection(|_| Some("chosen.csv".into()));
   app.settle();
-  assert!(app.get("Button", "Fans…").is_enabled());
+  assert!(app.get("Button", "Fans").is_enabled());
   let nodes = app.nodes();
   assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
   // Five processes a minute, of the period on screen.

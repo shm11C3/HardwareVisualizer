@@ -150,7 +150,6 @@ impl Insights {
   }
 }
 
-/// The blocks of a tab, one below the other.
 /// The last dialog that was opened only to look at something or to start an export.
 /// Every window counts its dialogs from the beginning.
 struct Passing(WindowId, DialogId);
@@ -166,6 +165,7 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
   }
 }
 
+/// The blocks of a tab, one below the other.
 fn column(parts: Vec<AnyElement>) -> Div {
   div().flex().flex_col().flex_none().gap_3().children(parts)
 }

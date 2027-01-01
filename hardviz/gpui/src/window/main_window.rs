@@ -885,7 +885,7 @@ mod tests {
     let mut app = Interface::open(cx);
     app.press("secondary-3");
     app.activate("Button", "Save as CSV");
-    app.activate("Button", "Fans…");
+    app.activate("Button", "Fans");
     app.window.update(ask);
     app.activate("Button", "Continue in background");
     assert!(!app.is_open());
@@ -894,13 +894,13 @@ mod tests {
     let mut app = app.reopened();
     app.press("secondary-3");
     app.activate("Button", "Save as CSV");
-    assert!(!app.get("Button", "Fans…").is_enabled());
+    assert!(!app.get("Button", "Fans").is_enabled());
 
     app
       .window
       .simulate_new_path_selection(|_| Some("chosen.csv".into()));
     app.settle();
-    assert!(app.get("Button", "Fans…").is_enabled());
+    assert!(app.get("Button", "Fans").is_enabled());
     app.get("Status", "Saved: chosen.csv");
   }
 
