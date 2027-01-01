@@ -91,6 +91,36 @@ pub enum Payload {
   Failure(String),
 }
 
+/// Why a capture did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureRefusal {
+  /// Windows denied the trace session.
+  SessionDenied,
+  RecorderFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureEnd {
+  Stopped,
+  SystemSuspended,
+  TimeLimit,
+  /// The recorder or its trace session ended without being asked to.
+  RecorderFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureState {
+  Recording,
+  Ended(CaptureEnd),
+}
+
+/// Performance counter ticks, without the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interval {
+  pub from_qpc: i64,
+  pub to_qpc: i64,
+}
+
 /// What a thread did in a part of an interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadWork {
@@ -175,6 +205,34 @@ pub struct ActiveThread {
   pub running_ticks: i64,
   pub ready_ticks: i64,
   pub read_ticks: i64,
+}
+
+/// Totals since the capture started. With any loss, a wait can have the wrong
+/// reason.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadLoss {
+  pub etw_events: u64,
+  pub etw_buffers: u64,
+  /// Events the service could not process in time. The capture ends with the first
+  /// of them, and no answer contains anything after it.
+  pub dropped_events: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadReport {
+  pub state: CaptureState,
+  pub qpc_frequency: i64,
+  /// The time that can be asked about. Events arrive up to about a second late.
+  pub covered: Option<Interval>,
+  /// `None` while the loss is unknown, which is not the same as no loss.
+  pub loss: Option<ThreadLoss>,
+  /// Processes that could not be checked and are not part of the target.
+  pub unidentified_processes: u64,
+  /// One for each requested interval, in the same order.
+  pub explanations: Vec<ThreadExplanation>,
+  pub active: Vec<ActiveThread>,
 }
 
 // The most one answer carries.
