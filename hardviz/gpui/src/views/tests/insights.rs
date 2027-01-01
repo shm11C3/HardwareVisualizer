@@ -305,6 +305,24 @@ fn small_steps_show_at_once_and_are_one_way_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_short_press_does_not_keep_a_run_of_steps_going(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  app.activate("Tab", "24h");
+  app.pause(Duration::from_secs(1));
+  app.activate("Button", "Older");
+  // The run would end while the button is down, and the press changes nothing.
+  app.pause(Duration::from_millis(400));
+  app.hold("older", Duration::from_millis(200), true);
+  app.activate("Button", "Older");
+  // Back to where the second run started, not the first.
+  app.activate("Button", "Back");
+  assert!(!app.get("Tab", "24h").is("selected"));
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
 fn a_touchpad_zooms_more_than_a_wheel(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
