@@ -200,6 +200,87 @@ impl Connection {
   }
 }
 
+/// A capture that ends when this is dropped. The service also ends it when it is
+/// not asked anything for 15 seconds.
+///
+/// A request that fails or is cancelled ends it too. Its answer could still
+/// arrive, and would be taken for the answer to the next request.
+pub struct PerformanceCapture(Option<Connection>);
+
+impl PerformanceCapture {
+  fn new(connection: Connection) -> Self {
+    Self(Some(connection))
+  }
+
+  pub async fn start(
+    executable: String,
+  ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
+    let mut connection = handshake().await.map_err(PlatformError::unavailable)?;
+    let operation = Operation::StartCapture { executable };
+    let reply = connection.request(operation).await;
+    match reply.map_err(PlatformError::unavailable)? {
+      Payload::CaptureStarted(started) => Ok(started.map(|()| Self::new(connection))),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  /// Explains up to `MAX_INTERVALS` intervals of one thread. Without any, this
+  /// only returns the state of the capture.
+  pub async fn explain(
+    &mut self,
+    thread_id: u32,
+    intervals: Vec<Interval>,
+  ) -> Result<ThreadReport, PlatformError> {
+    let operation = Operation::ExplainThread {
+      thread_id,
+      intervals,
+    };
+    self.threads(operation).await
+  }
+
+  pub async fn active_threads(
+    &mut self,
+    interval: Interval,
+  ) -> Result<ThreadReport, PlatformError> {
+    self
+      .threads(Operation::ListActiveThreads { interval })
+      .await
+  }
+
+  /// Stops recording. What was recorded can still be asked about.
+  pub async fn stop(&mut self) -> Result<CaptureEnd, PlatformError> {
+    match self.request(Operation::StopCapture).await? {
+      Payload::CaptureEnded(Some(end)) => Ok(end),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  async fn threads(
+    &mut self,
+    operation: Operation,
+  ) -> Result<ThreadReport, PlatformError> {
+    match self.request(operation).await? {
+      Payload::Threads(Some(report)) => Ok(*report),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  async fn request(&mut self, operation: Operation) -> Result<Payload, PlatformError> {
+    let mut connection = self
+      .0
+      .take()
+      .ok_or_else(|| PlatformError::unavailable("The capture has ended"))?;
+    let reply = connection.request(operation).await;
+    let payload = reply.map_err(PlatformError::unavailable)?;
+    self.0 = Some(connection);
+    Ok(payload)
+  }
+}
+
+fn unexpected_capture_response() -> PlatformError {
+  PlatformError::fault("Unexpected capture response from the Windows sensor service")
+}
+
 pub(super) async fn handshake() -> Result<Connection, String> {
   let mut pipe = security::connect().await?;
   let reply = exchange(&mut pipe, Operation::Hello).await?;
@@ -218,7 +299,12 @@ async fn exchange(
   pipe: &mut NamedPipeClient,
   operation: Operation,
 ) -> Result<Reply, String> {
-  tokio::time::timeout(Duration::from_secs(2), async {
+  let limit = match operation {
+    // The service answers once the recorder has started or fully stopped.
+    Operation::StartCapture { .. } | Operation::StopCapture => Duration::from_secs(10),
+    _ => Duration::from_secs(2),
+  };
+  tokio::time::timeout(limit, async {
     write_frame(
       pipe,
       &Request {
@@ -331,6 +417,36 @@ pub(crate) async fn collect(mut ticks: mpsc::Receiver<()>) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn a_late_answer_is_not_taken_for_the_next_one() {
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+    let name = format!(r"\\.\pipe\hardviz-late-answer-{}", std::process::id());
+    let mut server = ServerOptions::new().create(&name).unwrap();
+    let pipe = ClientOptions::new().open(&name).unwrap();
+    server.connect().await.unwrap();
+    let mut capture = PerformanceCapture::new(Connection {
+      pipe,
+      generation: 1,
+    });
+
+    let cancelled =
+      tokio::time::timeout(Duration::from_millis(50), capture.explain(10, Vec::new()));
+    assert!(cancelled.await.is_err());
+
+    let _: Request = read_frame(&mut server).await.unwrap();
+    let late = Reply {
+      version: VERSION,
+      generation: 1,
+      payload: Payload::CaptureEnded(Some(CaptureEnd::Stopped)),
+    };
+    let _ = write_frame(&mut server, &late).await;
+
+    assert!(capture.stop().await.is_err());
+    // The service ends the capture when the pipe closes.
+    assert!(read_frame::<Request>(&mut server).await.is_err());
+  }
 
   #[test]
   fn a_motherboard_failure_is_logged_once_per_reason() {

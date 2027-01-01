@@ -28,6 +28,23 @@ pub enum Operation {
   // so a service predating it can keep serving ordinary sample batches.
   CpuCoreTemperatures,
   CpuCcdTemperatures,
+  /// Record the caller's own processes with this executable name, including ones
+  /// that start later. The capture belongs to the connection.
+  StartCapture {
+    executable: String,
+  },
+  /// Explain intervals of one thread of the target. Without intervals, this only
+  /// keeps the capture alive and returns its state.
+  ExplainThread {
+    thread_id: u32,
+    intervals: Vec<Interval>,
+  },
+  /// List the threads of the target that were active in the interval.
+  ListActiveThreads {
+    interval: Interval,
+  },
+  /// What was recorded can still be asked about afterwards.
+  StopCapture,
 }
 
 impl Request {
@@ -36,8 +53,30 @@ impl Request {
       return Err("Sensor service protocol mismatch");
     }
 
-    Ok(())
+    match &self.operation {
+      Operation::StartCapture { executable } if !is_plain_file_name(executable) => {
+        Err("The capture target must be a plain file name")
+      }
+      Operation::ExplainThread { intervals, .. }
+        if intervals.len() > MAX_INTERVALS
+          || !intervals.iter().all(Interval::is_valid) =>
+      {
+        Err("Invalid capture intervals")
+      }
+      Operation::ListActiveThreads { interval } if !interval.is_valid() => {
+        Err("Invalid capture interval")
+      }
+      _ => Ok(()),
+    }
   }
+}
+
+fn is_plain_file_name(name: &str) -> bool {
+  const MAX_UTF16_UNITS: usize = 255;
+
+  !name.trim_matches([' ', '.']).is_empty()
+    && name.encode_utf16().count() <= MAX_UTF16_UNITS
+    && !name.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c))
 }
 
 /// A provider result timed on the monotonic clock shared by both processes.
@@ -83,17 +122,28 @@ pub struct Reply {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Payload {
-  Hello { service_version: String },
+  Hello {
+    service_version: String,
+  },
   Snapshot(Box<Snapshot>),
   Diagnostics(SuperIoChipIdDiagnostics),
   CpuCoreTemperatures(Option<Reading<Vec<CpuCoreTemperature>>>),
   CpuCcdTemperatures(Option<Reading<Vec<CpuCcdTemperature>>>),
+  CaptureStarted(Result<(), CaptureRefusal>),
+  /// `None` when this connection has not started a capture. The same goes for
+  /// `CaptureEnded`.
+  Threads(Option<Box<ThreadReport>>),
+  CaptureEnded(Option<CaptureEnd>),
   Failure(String),
 }
 
 /// Why a capture did not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureRefusal {
+  /// Another capture is running on this machine.
+  Busy,
+  /// Windows did not identify the user and session of the caller.
+  CallerUnknown,
   /// Windows denied the trace session.
   SessionDenied,
   RecorderFailed,
@@ -119,6 +169,12 @@ pub enum CaptureState {
 pub struct Interval {
   pub from_qpc: i64,
   pub to_qpc: i64,
+}
+
+impl Interval {
+  fn is_valid(&self) -> bool {
+    0 <= self.from_qpc && self.from_qpc < self.to_qpc
+  }
 }
 
 /// What a thread did in a part of an interval.
@@ -235,7 +291,9 @@ pub struct ThreadReport {
   pub active: Vec<ActiveThread>,
 }
 
-// The most one answer carries.
+// The most one request asks for and one reply carries, so that it always fits
+// `MAX_FRAME`.
+pub const MAX_INTERVALS: usize = 50;
 pub const MAX_THREAD_PARTS: usize = 12;
 pub const MAX_NAMED_PROGRAMS: usize = 4;
 pub const MAX_ACTIVE_THREADS: usize = 64;
@@ -358,6 +416,125 @@ mod tests {
     let encoded = serde_json::to_value(&package).unwrap();
     assert_eq!(encoded["cpu_temperature"], 63.0);
     assert_eq!(encoded["sensor_temperatures"], serde_json::json!([]));
+  }
+
+  fn accepts(operation: &str) -> bool {
+    let request = format!(r#"{{"version":{VERSION},"operation":{operation}}}"#);
+    decode_request(request.as_bytes()).is_ok()
+  }
+
+  #[test]
+  fn capture_requests_carry_only_a_plain_file_name() {
+    let start = |executable: &str| {
+      let executable = serde_json::to_string(executable).unwrap();
+      accepts(&format!(
+        r#"{{"StartCapture":{{"executable":{executable}}}}}"#
+      ))
+    };
+    for name in ["game.exe", "テスト窓.exe", "My Game.exe", "a,b.exe"] {
+      assert!(start(name), "{name}");
+    }
+    for name in [
+      "",
+      " ",
+      "..",
+      r"C:\game.exe",
+      r"..\game.exe",
+      "a/b.exe",
+      "game.exe:stream",
+      "*.exe",
+      "game\n.exe",
+      "game\" --x.exe",
+      &"a".repeat(256),
+    ] {
+      assert!(!start(name), "{name:?}");
+    }
+    assert!(!accepts(
+      r#"{"StartCapture":{"executable":"a.exe","arguments":"--x"}}"#
+    ));
+  }
+
+  #[test]
+  fn capture_requests_carry_a_limited_number_of_ordered_intervals() {
+    let list = |from: i64, to: i64| {
+      accepts(&format!(
+        r#"{{"ListActiveThreads":{{"interval":{{"from_qpc":{from},"to_qpc":{to}}}}}}}"#
+      ))
+    };
+    assert!(list(0, 1));
+    for (from, to) in [(1, 1), (2, 1), (-1, 1), (i64::MIN, i64::MAX)] {
+      assert!(!list(from, to), "{from} {to}");
+    }
+
+    let explain = |count: usize, interval: &str| {
+      let intervals = vec![interval; count].join(",");
+      accepts(&format!(
+        r#"{{"ExplainThread":{{"thread_id":1,"intervals":[{intervals}]}}}}"#
+      ))
+    };
+    let valid = r#"{"from_qpc":0,"to_qpc":1}"#;
+    assert!(explain(0, valid));
+    assert!(explain(MAX_INTERVALS, valid));
+    assert!(!explain(MAX_INTERVALS + 1, valid));
+    assert!(!explain(1, r#"{"from_qpc":1,"to_qpc":0}"#));
+  }
+
+  #[test]
+  fn the_largest_thread_report_fits_one_reply() {
+    let explanation = ThreadExplanation {
+      parts: vec![
+        ThreadPart {
+          work: ThreadWork::WaitingForMessages,
+          actor: Actor::OtherProgram(Some(u32::MAX)),
+          ticks: i64::MAX,
+        };
+        MAX_THREAD_PARTS
+      ],
+      omitted_ticks: i64::MAX,
+      sleeps: u32::MAX,
+      while_ready: ProcessorUse {
+        application: i64::MAX,
+        programs: vec![(u32::MAX, i64::MAX); MAX_NAMED_PROGRAMS],
+        others: i64::MAX,
+      },
+    };
+    let active = ActiveThread {
+      thread_id: u32::MAX,
+      running_ticks: i64::MAX,
+      ready_ticks: i64::MAX,
+      read_ticks: i64::MAX,
+    };
+    // One reply carries only one of the lists.
+    for (explanations, active) in [
+      (vec![explanation; MAX_INTERVALS], Vec::new()),
+      (Vec::new(), vec![active; MAX_ACTIVE_THREADS]),
+    ] {
+      let reply = Reply {
+        version: VERSION,
+        generation: u64::MAX,
+        payload: Payload::Threads(Some(Box::new(ThreadReport {
+          state: CaptureState::Ended(CaptureEnd::SystemSuspended),
+          qpc_frequency: i64::MAX,
+          covered: Some(Interval {
+            from_qpc: i64::MAX,
+            to_qpc: i64::MAX,
+          }),
+          loss: Some(ThreadLoss {
+            etw_events: u64::MAX,
+            etw_buffers: u64::MAX,
+            dropped_events: u64::MAX,
+          }),
+          unidentified_processes: u64::MAX,
+          explanations,
+          active,
+        }))),
+      };
+
+      let bytes = serde_json::to_vec(&reply).unwrap();
+      assert!(bytes.len() <= MAX_FRAME, "{}", bytes.len());
+      let decoded: Reply = serde_json::from_slice(&bytes).unwrap();
+      assert!(matches!(decoded.payload, Payload::Threads(Some(_))));
+    }
   }
 
   #[test]

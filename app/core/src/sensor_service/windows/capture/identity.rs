@@ -1,10 +1,11 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
+use tokio::net::windows::named_pipe::NamedPipeServer;
 use windows::Win32::Foundation::HANDLE;
 
 /// The user and Windows session a token belongs to.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Identity {
+pub(in crate::sensor_service::windows) struct Identity {
   user: Vec<u8>,
   session: u32,
 }
@@ -56,6 +57,31 @@ pub(super) fn process_identity(process: HANDLE) -> Result<Identity, String> {
   }
 }
 
+/// Who opened this connection, from the token Windows recorded for the pipe. A
+/// process ID could belong to another process by the time it is looked up.
+/// Windows allows this only after the server has read from the pipe.
+pub(in crate::sensor_service::windows) fn caller(
+  pipe: &NamedPipeServer,
+) -> Result<Identity, String> {
+  use windows::Win32::Security::{RevertToSelf, TOKEN_QUERY};
+  use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
+  use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+  unsafe {
+    ImpersonateNamedPipeClient(HANDLE(pipe.as_raw_handle()))
+      .map_err(|e| e.to_string())?;
+    let mut token = HANDLE::default();
+    let opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token);
+    if RevertToSelf().is_err() {
+      // This thread would keep running other clients' work as this caller.
+      std::process::abort();
+    }
+    opened.map_err(|e| e.to_string())?;
+    let token = OwnedHandle::from_raw_handle(token.0);
+    token_identity(HANDLE(token.as_raw_handle()))
+  }
+}
+
 #[cfg(test)]
 pub(super) fn current_process_identity() -> Result<Identity, String> {
   use windows::Win32::System::Threading::GetCurrentProcess;
@@ -74,5 +100,37 @@ impl Identity {
       user: sid.to_vec(),
       ..self
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+  use windows::Win32::Storage::FileSystem::{
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+  };
+
+  use super::*;
+
+  #[tokio::test]
+  async fn a_caller_is_identified_by_its_pipe_token_at_identification_level() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let name = format!(r"\\.\pipe\Hardviz.CallerTest.{}", std::process::id());
+    let mut server = ServerOptions::new()
+      .first_pipe_instance(true)
+      .create(&name)
+      .unwrap();
+    let mut client = ClientOptions::new()
+      .security_qos_flags((SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION).0)
+      .open(&name)
+      .unwrap();
+    server.connect().await.unwrap();
+    client.write_all(b"x").await.unwrap();
+    server.read_u8().await.unwrap();
+
+    let caller = caller(&server).unwrap();
+    assert!(caller == current_process_identity().unwrap());
+    assert!(caller != current_process_identity().unwrap().in_session(u32::MAX));
   }
 }
