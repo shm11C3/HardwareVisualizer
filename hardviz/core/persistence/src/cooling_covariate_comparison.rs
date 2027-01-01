@@ -558,45 +558,48 @@ fn quantile(sorted: &[f32], p: f32) -> f32 {
 /// than re-deriving it, for the same reason every other reader does: the
 /// pinned row must win once one exists.
 /// Test-only since #2134: [`load_cooling_covariate_comparison`] is routed
-/// through the dispatch boundary instead of an explicit pool.
+/// through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn load_cooling_covariate_comparison_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn load_cooling_covariate_comparison_from(
+  database: &crate::database::native_database::NativeDatabase,
   band: CpuLoadBand,
   today: NaiveDate,
-) -> Result<CoolingCovariateComparison, sqlx::Error> {
-  use crate::database;
+) -> Result<
+  CoolingCovariateComparison,
+  crate::database::native_database::NativeDatabaseError,
+> {
+  use crate::database::native_database::NativeCancellation;
 
   let delta_days =
-    database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries_from_pool(
-      pool,
+    crate::database::native_database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries(database, NativeCancellation::new(),
     )
     .await?;
   let delta_baseline_state =
-    crate::cooling_delta_baseline::resolve_delta_baseline_state_from_pool(
-      pool,
+    crate::cooling_delta_baseline::resolve_delta_baseline_state_from(
+      database,
       &delta_days,
     )
     .await?;
   let covariate_days =
-        database::cooling_covariate_daily_summary::select_all_covariate_daily_summaries_from_pool(
-            pool,
+        crate::database::native_database::cooling_covariate_daily_summary::select_all_covariate_daily_summaries(database, NativeCancellation::new(),
         )
         .await?;
   let fan_days =
-    database::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries_from_pool(
-      pool,
+    crate::database::native_database::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries(database, NativeCancellation::new(),
     )
     .await?;
   // The hardware rollup's recorded days, for the recent window only - see
   // `derive_covariate_comparison` on why this view's window is not derived
   // from the rows it otherwise reads.
   let recorded_dates: Vec<NaiveDate> =
-    database::cooling_daily_summary::select_daily_idle_samples_from_pool(pool)
-      .await?
-      .iter()
-      .map(|day| day.date)
-      .collect();
+    crate::database::native_database::cooling_daily_summary::select_daily_idle_samples(
+      database,
+      NativeCancellation::new(),
+    )
+    .await?
+    .iter()
+    .map(|day| day.date)
+    .collect();
   let yesterday = today - Duration::days(1);
 
   Ok(derive_covariate_comparison(
@@ -610,8 +613,8 @@ pub(crate) async fn load_cooling_covariate_comparison_from_pool(
   ))
 }
 
-/// [`load_cooling_covariate_comparison_from_pool`], routed through the
-/// dispatch boundary (#2134) instead of Core's process-wide SQLite pool, for
+/// [`load_cooling_covariate_comparison_from`], routed through the
+/// dispatch boundary (#2134) instead of Core's process-wide SQLite database, for
 /// `band` - the App command names the band the observation strip compares
 /// under.
 ///
@@ -1407,42 +1410,28 @@ mod tests {
 
   #[tokio::test]
   async fn the_loader_reads_the_baseline_window_from_the_pinned_delta_baseline() {
+    use crate::cooling_covariate_rollup::CovariateDaySummary;
     use crate::cooling_delta_baseline::EstablishedDeltaBaseline;
-    use crate::database::test_schema::{
-      COOLING_COVARIATE_DAILY_SUMMARY_DDL, COOLING_DAILY_SUMMARY_DDL,
-      COOLING_DELTA_BASELINE_DDL, COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL,
-      COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL, create_tables,
+    use crate::cooling_rollup::DayRollup;
+    use crate::database::native_database::{
+      NativeCancellation, cooling_delta_baseline, cooling_rollup::persist_day_rollup,
     };
-    use crate::database::{
-      cooling_covariate_daily_summary, cooling_delta_baseline,
-      cooling_thermal_delta_daily_summary,
-    };
+    use crate::database::test_database::TestDatabase;
 
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    create_tables(
-      &pool,
-      &[
-        COOLING_DAILY_SUMMARY_DDL,
-        COOLING_DELTA_BASELINE_DDL,
-        COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL,
-        COOLING_COVARIATE_DAILY_SUMMARY_DDL,
-        COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL,
-      ],
-    )
-    .await;
+    let database = TestDatabase::open().await;
     // The hardware rollup recorded every day of the recent window, which
     // is what the loader reads the window from.
     for date in days((RECENT_START, RECENT_END)) {
-      sqlx::query(
-        "INSERT INTO cooling_daily_summary (date, coverage_minutes) VALUES ($1, 1440)",
-      )
-      .bind(date.format("%Y-%m-%d").to_string())
-      .execute(&pool)
-      .await
-      .unwrap();
+      database
+        .execute(format!(
+          "INSERT INTO cooling_daily_summary (date, coverage_minutes) \
+           VALUES ('{date}', 1440)"
+        ))
+        .await;
     }
-    cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-      &pool,
+    cooling_delta_baseline::insert_established_delta_baseline(
+      &database,
+      NativeCancellation::new(),
       &EstablishedDeltaBaseline {
         source: "Desk".to_string(),
         delta_temperature_avg: 15.0,
@@ -1455,26 +1444,27 @@ mod tests {
     .await
     .unwrap();
     let (rows, coverage) = both_windows("Desk", Some(20.0), Some(24.0));
-    for row in &rows {
-      cooling_covariate_daily_summary::upsert_with(&pool, row)
-        .await
-        .unwrap();
-    }
-    for day in &coverage {
-      cooling_thermal_delta_daily_summary::upsert_with(&pool, day)
-        .await
-        .unwrap();
-    }
-    cooling_covariate_daily_summary::upsert_fan_with(
-      &pool,
-      &fan_row(RECENT_END, "Desk", "Fan 1", 900.0),
+    persist_day_rollup(
+      &database,
+      NativeCancellation::new(),
+      DayRollup {
+        summary: None,
+        hours: Vec::new(),
+        fans: Vec::new(),
+        thermal_deltas: coverage,
+        covariates: CovariateDaySummary {
+          bands: rows,
+          fans: vec![fan_row(RECENT_END, "Desk", "Fan 1", 900.0)],
+        },
+        band_power_fans: Default::default(),
+      },
     )
     .await
     .unwrap();
 
     let result = established_result(
-      load_cooling_covariate_comparison_from_pool(
-        &pool,
+      load_cooling_covariate_comparison_from(
+        &database,
         CpuLoadBand::Idle,
         RECENT_END + Duration::days(1),
       )
@@ -1504,27 +1494,11 @@ mod tests {
 
   #[tokio::test]
   async fn the_loader_reports_establishing_while_no_delta_baseline_exists() {
-    use crate::database::test_schema::{
-      COOLING_COVARIATE_DAILY_SUMMARY_DDL, COOLING_DAILY_SUMMARY_DDL,
-      COOLING_DELTA_BASELINE_DDL, COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL,
-      COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL, create_tables,
-    };
-
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    create_tables(
-      &pool,
-      &[
-        COOLING_DAILY_SUMMARY_DDL,
-        COOLING_DELTA_BASELINE_DDL,
-        COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL,
-        COOLING_COVARIATE_DAILY_SUMMARY_DDL,
-        COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL,
-      ],
-    )
-    .await;
+    use crate::database::test_database::TestDatabase;
+    let database = TestDatabase::open().await;
 
     let result =
-      load_cooling_covariate_comparison_from_pool(&pool, CpuLoadBand::Idle, RECENT_END)
+      load_cooling_covariate_comparison_from(&database, CpuLoadBand::Idle, RECENT_END)
         .await
         .unwrap();
 
