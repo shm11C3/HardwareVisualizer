@@ -544,12 +544,39 @@ The competing load was not the same for the two benchmarks, so their sizes are n
 comparable. Total CPU usage was no help in any of these cases: it stayed close to that of a
 normal run.
 
+### The same two values for a GPU benchmark
+
+- **GPU time received:** the time that the work of the benchmark ran on the GPU, as a
+  share of the scored part.
+- **Work per unit of GPU time:** the score divided by that share.
+
+The Cinebench GPU test was measured with a
+[competing program](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8268962839) and with a
+[lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8269163448) on one GPU:
+
+| Imposed cause       | Score | GPU time received | Work per unit of GPU time | GPU clock |
+| ------------------- | ----- | ----------------- | ------------------------- | --------- |
+| A competing program | -23%  | -15%              | -9%                       | No change |
+| A lower clock       | -20%  | +2%               | -21%                      | -33%      |
+
+- **Total GPU usage was no help here either.** It stayed close to that of a normal run.
+- **The split is less clean than on the CPU.** The competing program lowered both values,
+  and why is not known. Less work per unit of GPU time therefore does not point to
+  the clock unless the clock itself is lower.
+- **The size of a clock change is not the size of its effect.** The score fell less than
+  the clock.
+- **The reason that NVML reports for the clock did not reveal the limit.** It was almost
+  always the same with and without the limit. So the clock itself is compared, and a
+  reported reason is shown as an observation, not as the cause.
+
 ### Benchmark hypotheses
 
 | Hypothesis                       | Needs                                                                                                                            | Evidence against it                                                                                             | Easily confused with                                                                   | Experiment                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
 | **Other programs took CPU time** | Clearly less CPU time received, and on the processors that the benchmark could use, clearly more CPU time used by other programs | None yet. Free time during the run leaves this undecided, because competition can happen in only one part of it | A benchmark that ran less in parallel, with fewer or blocked threads                   | Close the program that used the CPU time  |
 | **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                             | The same clock in both runs                                                                                     | Slower memory, other programs that use the memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
+| **Other programs took GPU time** | Clearly less GPU time received, and clearly more GPU time used by other programs                                                 | None yet                                                                                                        | A benchmark that waited for the CPU or for data                                        | Close the program that used the GPU time  |
+| **Lower GPU clock**              | Clearly less work per unit of GPU time, and a clearly lower clock while the test ran                                             | The same clock in both runs                                                                                     | Another program on the GPU, or slower memory                                           | Depends on the reason for the lower clock |
 
 - **For now, one comparison gives at most "possible".** The answer names the easily
   confused causes. "Likely" needs a way to rule them out, and none has been tested. The
@@ -571,8 +598,8 @@ normal run.
   dropped silently.
 - **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
   limit all lower it. The reason is named only when a signal identifies it.
-  Otherwise the answer is "a lower CPU clock, reason unknown".
-- **Windows reports a performance limit flag.** It was set in every run with a lower
+  Otherwise the answer is "a lower clock, reason unknown".
+- **Windows reports a performance limit flag for the CPU.** It was set in every run with a lower
   maximum in the power plan, and in no normal run. What it reports for a power or
   temperature limit is not known, so it does not name the reason.
 - **When neither value explains the difference**, the answer is indeterminate.
@@ -595,6 +622,8 @@ normal run.
 - The memory speed
 - The CPU time of the benchmark and of every other process, the CPU clock and the limit
   flag over that time
+- For a GPU benchmark, the GPU time of the benchmark and of every other process, and the
+  GPU clock over that time
 
 ### Open questions for benchmarks
 
@@ -606,9 +635,13 @@ normal run.
   needs measurements that tell a thread waiting for a processor from a blocked one, and
   slower memory from a lower clock
 - Which signal identifies a power or temperature limit of the CPU
-- The hypotheses for GPU and storage benchmarks. They have not been measured
+- Why a competing program also lowers work per unit of GPU time
+- How a lower GPU power limit shows. It was not tested, because on average the benchmark drew
+  less power than the lowest limit that the GPU accepts
+- The hypotheses for storage benchmarks. They have not been measured
 - Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
-  cores. Only 7-Zip and Cinebench on one CPU have been measured with a known cause
+  cores. Only 7-Zip and Cinebench on one CPU, and Cinebench on one GPU, have been measured
+  with a known cause
 
 ## Windows capture (proposed)
 
